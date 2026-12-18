@@ -244,7 +244,7 @@ describe("provider call circuits and retry guidance", () => {
   });
 
   it("routeSelectedModel forwards circuit options to the selected provider", async () => {
-    let now = 1_000_000;
+    const now = 1_000_000;
     const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 1_000 });
     let calls = 0;
     const routed = await routeSelectedModel({

@@ -1,8 +1,16 @@
 import { PROVIDER_MODALITIES, providerInventory } from "@/lib/mind/provider-inventory";
 
-export function ProviderCapabilityInventory(props: Parameters<typeof providerInventory>[0]) {
-  const rows = providerInventory(props);
-  return <section className="settings-card space-y-3 rounded-panel p-4" aria-labelledby="provider-capability-title">
+export function ProviderCapabilityInventory(props: Partial<Parameters<typeof providerInventory>[0]> = {}) {
+  const rows = providerInventory({
+    catalogs: Array.isArray(props.catalogs) ? props.catalogs : [],
+    configured: props.configured ?? {},
+    selected: typeof props.selected === "string" ? props.selected : "",
+    models: props.models ?? {},
+    choices: Array.isArray(props.choices) ? props.choices : [],
+    custom: Array.isArray(props.custom) ? props.custom : [],
+    usage: Array.isArray(props.usage) ? props.usage : [],
+  });
+  return <section role="region" className="settings-card space-y-3 rounded-panel p-4" aria-labelledby="provider-capability-title">
     <h3 id="provider-capability-title" className="font-semibold">Provider capabilities</h3>
     <p className="text-sm text-muted">Vision refers to the listed Chat model. Audio and image generation use separate adapters. Review MCP permissions separately for workspace tools.</p>
     <div className="divide-y divide-line">

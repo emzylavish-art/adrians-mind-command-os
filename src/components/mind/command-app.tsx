@@ -14,22 +14,23 @@ import type { TurnErrorCode } from "@/lib/mind/turn-error";
 import { DictationSettings } from "./dictation-settings";
 import { VOICE_PREFS, readVoicePreferences, defaultVoicePreferences, formatDictation, recordDictation, type VoicePreferences } from "@/lib/mind/voice-preferences";
 import { ChatBits } from "./chat-bits";
-import { AppearanceSettings, KeyboardSettings, ModeInstructionsSettings, SendKey, useInterfaceSettings } from "./interface-settings";
+import { AppearanceSettings, DefaultLandingPageSettings, KeyboardSettings, ModeInstructionsSettings, SendKey, useInterfaceSettings } from "./interface-settings";
+import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue, StagedTextActions } from "./chat-pane";
+import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
-import { useViewScrollPosition } from "@/lib/mind/use-view-scroll-position";
+import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
 import { GeneratedArtifactWorkspace } from "@/components/mind/generated-artifact-workspace";
 import { saveGeneratedArtifact } from "@/lib/mind/generated-artifacts";
 import { accountImageStore } from "@/lib/mind/media/blob-store";
-import { retrieveProjectPassages, MAX_DOCUMENT_INPUT_BYTES, MAX_DOCUMENT_TEXT_CHARS, MAX_LIBRARY_FILES, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
-import { effectiveContextPolicy, freshContextPolicy, contextDisclosure } from "@/lib/mind/memory/context-policy";
+import { retrieveProjectPassages, MAX_CHAT_MESSAGE_TEXT_CHARS, LONG_TEXT_PASTE_THRESHOLD, captureAndStageLongTextPaste, exportStagedLongText } from "@/lib/mind/knowledge";
+import { effectiveContextPolicy } from "@/lib/mind/memory/context-policy";
 import { conversationRecall, memoryPolicyRevision, validateMemoryDispatch } from "@/lib/mind/memory/dispatch-policy";
 import { DataRetentionCenter } from "@/components/mind/data-retention-center";
 import { loadMindCopy, readExecutionControl } from "@/lib/mind/server";
@@ -38,6 +39,7 @@ import { beginRecoverableVideo, pollRecoverableVideo } from "@/lib/mind/media/vi
 import { loadVideoSettings } from "@/lib/mind/media/video-settings";
 import type { VideoJob } from "@/lib/mind/media/video-jobs";
 import { resolveEditableImage, imageEditLineage, type EditableImage } from "@/lib/mind/media/image-reference";
+import type { GrokImagineModel } from "@/lib/mind/media/imagine-shared";
 import { loadImagePreparationQuality } from "@/lib/mind/media/image-metadata";
 import { accountSkillCatalog, collectAccountSkillApplications } from "@/lib/mind/skill-activation";
 import { retrieveAccountKnowledge, type KnowledgePassage } from "@/lib/mind/knowledge-index";
@@ -68,12 +70,12 @@ import type { ResearchResult } from "@/lib/mind/research";
 import { useAccountPhoto, WorkspaceProfile } from "./workspace-profile";
 import { InboxNotificationSettings, NotificationInbox, useWorkspaceInbox } from "./notification-inbox";
 import { BackgroundNotifications } from "./background-notifications";
-import { ARCHIVE_CATEGORIES, selectArchiveCategories, type ArchiveCategory } from "@/lib/mind/workspace";
+import { ARCHIVE_CATEGORIES, selectArchiveCategories, type ArchiveCategory, deleteLocalFile, deleteProject, refreshBotChat, createSavedStyleHandlers } from "@/lib/mind/workspace";
 import { WorkspaceDialog as Overlay } from "./workspace-dialog";
 import type { NotionPage } from "@/lib/mind/notion";
 import { AccountPreferencesProvider, useAccountPreferences } from "./account-preferences-context";
 import { accountPreferenceKey } from "@/lib/mind/account-preferences";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useSyncExternalStore, useDeferredValue } from "react";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import "./command-search.css";
 import "./command-voice-mode.css";
@@ -82,7 +84,7 @@ import "./visual-system.css";
 import "./workspace-navigation.css";
 import { BrowserActivity, ChatComposerExtras } from "./chat-composer-extras";
 import { WorkspaceDivider } from "./workspace-divider";
-import { WorkspaceControlCenter, ToolPermissionSettings } from "./workspace-control-center";
+import { WorkspaceControlCenter, WorkspacePersistenceControls, WorkspaceFinancialControls, ToolPermissionSettings, EmergencyStopPanel } from "./workspace-control-center";
 import { applySocialConnectionOwner, SocialWorkspace, TradingWorkspace } from "./sidebar-desks";
 import { WorkspaceShortcuts } from "./workspace-shortcuts";
 import "./workspace-layout.css";
@@ -108,7 +110,6 @@ import {
   Folder,
   Home,
   Image,
-  Lock,
   LayoutDashboard,
   MessageSquare,
   Mic,
@@ -119,7 +120,6 @@ import {
   Search,
   Send,
   Settings,
-  Shield,
   Square,
   Video,
   CalendarClock,
@@ -180,6 +180,7 @@ import { formatMicCaptureError, VOICE_CONNECTION_DROPPED } from "@/lib/mind/voic
 import {
   keyboardEventTargets,
   keyboardPathHasOpenDialog,
+  isEditableKeyboardTarget,
   matchesVoiceToggleShortcut,
   voiceMicAriaLabel,
   VOICE_TOGGLE_SHORTCUT,
@@ -309,9 +310,9 @@ import { exportChat, prepareRegenerate, prepareRetry, renameChat, createEditedBr
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
 import { useMindWorkspace } from "@/lib/mind/use-mind-workspace";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
-import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
-import { planRouting, readRatings, readRoutingMode, readRoutingPanel, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
+import { COMPOSER_MODES, effortForModelTier, effortModelTier, loadComposerEffort, resolveSendPath, saveComposerEffort, type ComposerModeId } from "@/lib/mind/composer-modes";
+import { ADRIAN_MIND_IDENTITY, CONSULT_MODEL_KEY, builtinModules, customModules, loadConsultModel, planModelConsult, resolveActiveModelDisplay, saveConsultModel, type ConsultModule } from "@/lib/mind/model-consult";
+import { planRouting, readRatings, readRoutingMode, readRoutingPanel, ROUTING_MODE_LABEL, saveRating, writeRoutingMode, writeRoutingPanel, type ResponseRating, type RoutingMode } from "@/lib/mind/routing-modes";
 import { canSend } from "@/lib/mind/send-gate";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedFile, type CuedMessage } from "@/lib/mind/message-cue";
 import { saveFailureMessage } from "@/lib/mind/save-error";
@@ -789,6 +790,46 @@ export function CommandApp() {
   return <AccountPreferencesProvider ownerId={account?.id ?? null}><SurfaceErrorBoundary key={JSON.stringify([account?.id, account?.sessionEpoch])} name="Workspace"><CommandSession account={account} accountPending={isPending} /></SurfaceErrorBoundary></AccountPreferencesProvider>;
 }
 
+function imaginePromptFromDraft(draft: string): string | undefined {
+  const commandPrompt = parseImagineCommand(draft);
+  return (commandPrompt !== null ? commandPrompt : draft.trim()) || undefined;
+}
+
+type RefCell<T> = { current: T };
+function cleanupCommandSessionResources(resources: {
+  turnOwner: RefCell<string | null>;
+  sessionCallbacks: RefCell<{ cancelDictation: (announce?: boolean) => void; stopVoiceSession: () => void; setFailure: (change: null) => void }>;
+  taskStream: RefCell<MediaStream | null>;
+  taskRecorder: RefCell<ReturnType<typeof createTaskRecorder>>;
+  setTaskRecording: (value: boolean) => void;
+  researchRunGuard: RefCell<ReturnType<typeof createResearchRunGuard>>;
+  turnGen: RefCell<number>;
+  turnAbort: RefCell<AbortController | null>;
+  turnInFlight: RefCell<boolean>;
+  cueQueue: RefCell<{ clear: () => void }>;
+  setPending: (value: null) => void;
+  setBusy: (value: boolean) => void;
+  setLiveText: (value: string) => void;
+  setTurnChat: (value: null) => void;
+}) {
+  resources.turnOwner.current = null;
+  resources.sessionCallbacks.current.cancelDictation(false);
+  resources.sessionCallbacks.current.stopVoiceSession();
+  resources.taskStream.current = releaseTaskCapture(resources.taskStream.current, resources.taskRecorder.current);
+  resources.setTaskRecording(false);
+  resources.researchRunGuard.current.cancel();
+  resources.turnGen.current++;
+  resources.turnAbort.current?.abort();
+  resources.turnAbort.current = null;
+  resources.turnInFlight.current = false;
+  resources.cueQueue.current.clear();
+  resources.setPending(null);
+  resources.setBusy(false);
+  resources.setLiveText("");
+  resources.setTurnChat(null);
+  resources.sessionCallbacks.current.setFailure(null);
+}
+
 function CommandSession({ account, accountPending }: { account: ReturnType<typeof useCurrentUserState>["user"]; accountPending: boolean }) {
   const preferenceStorage = useAccountPreferences();
   const profilePhoto = useAccountPhoto(account?.isDevFallback ? null : account?.id ?? null);
@@ -812,7 +853,8 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [settingsQuery, setSettingsQuery] = useState("");
   const [bitsPanel, setBitsPanel] = useState<HTMLDivElement | null>(null);
   const loopback = typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost");
-  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const { ws, setWs, ready, syncNote, serverHeld, saveError, retrySave, refreshAfterOwnerCommand, clearStoredCopy, ensureChatMedia, prioritizeChatMedia, mediaProgress } = useMindWorkspace(account?.id ?? null, account?.emailVerified ? account.primaryEmail : null, false, activeId);
   const applyAccessibility = (value: AccessibilityPreferences) => { document.documentElement.style.setProperty("--mind-text-scale", String(value.textScale / 100)); document.documentElement.dataset.contrast = value.contrast; document.documentElement.dataset.readingSpacing = value.spacing; };
   useEffect(() => { applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY))); return () => { document.documentElement.style.removeProperty("--mind-text-scale"); delete document.documentElement.dataset.contrast; delete document.documentElement.dataset.readingSpacing; }; }, [preferenceStorage]);
   const router = useRouter();
@@ -956,6 +998,8 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setWorkspaceReturn((entry) => entry?.surface === next ? entry : null);
     setViewState(next);
   }
+  const [notice, setNotice] = useState<string | null>(null);
+  const viewHistory = useWorkspaceViewHistory(view, setView, setNotice, () => { setNavOpen(false); closeMenus(); });
   const [imagineEdit, setImagineEdit] = useState<{ image: string; source: EditableImage; chatId: string | null; draftScope: string; text: string; operationId: string; result?: ImageAttachment; returnFocus: HTMLElement | null } | null>(null);
   const [imagineEditError, setImagineEditError] = useState<string | null>(null);
   const [researchPending, setResearchPending] = useState(false);
@@ -1070,7 +1114,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       desktop.removeEventListener("change", closeAtDesktop);
       document.removeEventListener("keydown", onDrawerKeyDown, true);
     };
-  }, [navOpen]);
+  }, [navOpen, setNavOpen]);
   const openNav = (event: ReactMouseEvent<HTMLButtonElement>) => {
     navTriggerRef.current = event.currentTarget;
     closeMenus();
@@ -1105,7 +1149,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   });
   const [guide, setGuide] = useState<FirstStepsState>({ step: 0, dismissed: false });
   const [commandMode, setCommandMode] = useState<CommandMode>("ask");
-  const [activeId, setActiveId] = useState<string | null>(null);
   const [temporary, setTemporary] = useState(false);
   const draftOwner = account?.id ?? (loopback ? "dev-user" : null);
   const personalityKey = "amcos.default-style." + (draftOwner ?? "guest");
@@ -1225,7 +1268,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setTaskSeconds(0);
     setNotice(blob ? "Recording stopped in this tab. It cannot continue after the browser is closed." : "Recording was already stopped.");
   }
-  const [surfaceMenu, setSurfaceMenu] = chromeMenus.bind("surface");
   const [controlsOpen, setControlsOpen] = chromeMenus.bind("controls");
   const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
   const chatSettingsTrigger = useRef<HTMLButtonElement>(null);
@@ -1242,8 +1284,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
   }, [view, chatSettingsOpen]);
-  const [surfaceAnchor, setSurfaceAnchor] = useState<DOMRect | null>(null);
   const controlsTrigger = useRef<HTMLButtonElement>(null);
+const controlsPopoverAnchor = useCallback(() => {
+  const trigger = controlsTrigger.current?.getBoundingClientRect();
+  const header = document.querySelector(".topbar")?.getBoundingClientRect();
+  return trigger && header ? new DOMRect(trigger.left, header.bottom, trigger.width, 0) : null;
+}, []);
   const [navMoreOpen, setNavMoreOpen] = chromeMenus.bind("nav-more");
   const [navMoreHold, setNavMoreHold] = useState(false);
   const [navMoreAnchor, setNavMoreAnchor] = useState<DOMRect | null>(null);
@@ -1271,7 +1317,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const stageGenRef = useRef(0);
   const voiceActiveRef = useRef(false);
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
-  const cancelDictationRef = useRef<(announce?: boolean) => void>(() => undefined);
+  const sessionCallbacksRef = useRef({
+    cancelDictation: (_announce?: boolean): void => undefined,
+    stopVoiceSession: (): void => undefined,
+    setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
+  });
   const turnGen = useRef(0);
   const turnInFlight = useRef(false);
   const deliverStoredUser = useRef(false);
@@ -1284,31 +1334,17 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [turnChat, setTurnChat] = useState<{ ownerId: string | null; chatId: string } | null>(null);
   const cueRef = useRef(new Map<string, QueueDispatch>());
   useEffect(() => {
-    return () => {
-      turnOwner.current = null;
-      cancelDictationRef.current(false);
-      stopVoiceSession();
-      taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current);
-      setTaskRecording(false);
-      researchRunGuard.current.cancel();
-      turnGen.current++;
-      turnAbort.current?.abort();
-      turnAbort.current = null;
-      turnInFlight.current = false;
-      cueRef.current.clear();
-      setPending(null);
-      setBusy(false);
-      setLiveText("");
-      setTurnChat(null);
-      setFailure(null);
-    };
+    return () => cleanupCommandSessionResources({
+      turnOwner, sessionCallbacks: sessionCallbacksRef,
+      taskStream, taskRecorder, setTaskRecording, researchRunGuard, turnGen, turnAbort,
+      turnInFlight, cueQueue: cueRef, setPending, setBusy, setLiveText, setTurnChat,
+    });
   }, [draftOwner]);
   const imagineInFlight = useRef(false);
   const videoInFlight = useRef(false);
   const [videoStatus, setVideoStatus] = useState<{ chatId: string; text: string; failed?: boolean }>();
   const mcpInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     const warn = () => setNotice("This draft is available in this tab only. Browser storage could not save the latest change for reload.");
     const warnQueue = () => setNotice("Browser storage could not save the queue change. The saved queue has been kept.");
@@ -1340,6 +1376,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       return next ? upsertRecovery(rows, next) : active ? dismissRecovery(rows, active.auditId) : rows;
     });
   }
+  sessionCallbacksRef.current.setFailure = setFailure;
   const reportFailureRef = useRef<(message: string, action: string, target: string, retry: (() => void) | null) => void>(() => undefined);
   const [toolActivityScope, setToolActivityScope] = useState("");
   const [toolTimeline, setToolTimeline] = useState<ToolTimelineRow[]>([]);
@@ -1480,6 +1517,18 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [accountOpen, setAccountOpen] = chromeMenus.bind("account");
   const accountLabel = account?.isDevFallback ? "Local workspace" : account?.displayName || account?.primaryEmail || "Guest";
   const [bellOpen, setBellOpen] = chromeMenus.bind("notifications");
+  type ChromeMenu = "palette" | "bell" | "account" | "controls" | "nav";
+  const closeMenus = useCallback((keep?: ChromeMenu) => {
+    if (keep !== "palette") setPaletteOpen(false);
+    if (keep !== "bell") setBellOpen(false);
+    if (keep !== "account") setAccountOpen(false);
+    if (keep !== "controls") setControlsOpen(false);
+    if (keep !== "nav") setNavMoreOpen(false);
+    document.querySelectorAll("details.composer-more[open]").forEach((node) => node.removeAttribute("open"));
+    setContextOpen(false);
+    setToolsOpen(false);
+    setNavOpen(false);
+  }, [setPaletteOpen, setBellOpen, setAccountOpen, setControlsOpen, setNavMoreOpen, setContextOpen, setToolsOpen, setNavOpen]);
   useEffect(() => {
     if (window.location.hash !== "#alerts") return;
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
@@ -1546,7 +1595,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     const choice = readStoredVoiceChoice(storage);
     voiceChoiceRef.current = choice;
     setVoiceChoice(choice);
-  }, []);
+  }, [preferenceStorage]);
 
   useEffect(() => {
     if (!ready || typeof window === "undefined") return;
@@ -1560,7 +1609,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       applyingLocation.current = true;
       locationHistory.current = "push";
       const resolved = resolveShare(window.location.search, wsRef.current, known);
-      setViewState(resolved.view as View);
+      setViewState((["section", "pane", "chat", "project", "file", "bot", "agentId"].some(key => params.has(key)) ? resolved.view : readInterface(preferenceStorage).defaultLandingPage) as View);
       if (resolved.view === "build") setWorkTarget(workLocation(window.location.search));
       setSettingsPane(settingsPaneFromSearch(window.location.search));
       if (params.get("resume") === "speak") {
@@ -1653,12 +1702,12 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setActiveId(opened.chat.id);
     setView("chat");
     setNotice(`${agent.name} is open in Chat.`);
-  }, [ready, ws, setWs]);
+  }, [ready, ws, setWs, account?.id, preferenceStorage, router.history]);
 
   useEffect(() => {
     const storage = preferenceStorage;
     setComposerEffort(loadComposerEffort(storage));
-  }, []);
+  }, [preferenceStorage]);
 
   useEffect(() => {
     voiceModeRef.current = voiceMode;
@@ -1687,7 +1736,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [account?.id, preferenceStorage]);
 
   useEffect(() => {
     const devices = typeof navigator !== "undefined" ? navigator.mediaDevices : null;
@@ -1696,7 +1745,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       const session = voiceSession.current;
       if (!session?.isCapturing) return;
       // Mic unplugged / device change while listening — stop cleanly, no stuck Listening.
-      stopVoiceSession();
+      sessionCallbacksRef.current.stopVoiceSession();
       setError("The microphone changed or was removed. Voice capture stopped.");
       setNotice("The microphone changed or was removed. Voice capture stopped.");
     };
@@ -1729,6 +1778,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     setComposerEffort(mode);
     const resolved = resolveSendPath(mode);
     if (resolved.notice) setNotice(resolved.notice);
+    if (mode === "orchestrator" && !consultModules.some((item) => item.id === consultModel && item.connected)) {
+      const preferred = consultModules.find((item) => item.id === providerChoice && item.connected)
+        ?? consultModules.find((item) => item.connected);
+      if (preferred) chooseConsultModel(preferred.id);
+    }
     const tier = effortModelTier(mode);
     if (tier) {
       setLogicRoute(null);
@@ -1765,7 +1819,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     } else {
       setNotice((current) => current === "That model is not connected. Nothing was sent. Another model was not substituted." ? null : current);
     }
-  }, [consultModules]);
+  }, [consultModules, preferenceStorage]);
 
   function toggleConsultHelper(id: string) {
     const next = consultHelpers.includes(id) ? consultHelpers.filter((value) => value !== id) : [...consultHelpers, id].slice(0, 8);
@@ -1876,7 +1930,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       voiceActiveRef.current = false;
       speakQueueRef.current.active = null;
       speakQueueRef.current.pending = null;
-      cancelDictationRef.current(false);
+      sessionCallbacksRef.current.cancelDictation(false);
       overlayOpenRef.current = false;
       setVoiceOverlayOpen(false);
       setOverlayPhase("idle");
@@ -1938,6 +1992,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [notionPages, setNotionPages] = useState<{ id: string; title: string; url: string }[]>([]);
   const [notionNote, setNotionNote] = useState<string | null>(null);
   const [mcpServers, setMcpServers] = useState<SavedMcpServer[]>([]);
+  const [imagineModel, setImagineModel] = useState<GrokImagineModel>("grok-imagine-image");
   const discovered = discoveredCapabilities({
     models: customAiProviders,
     mcp: mcpServers,
@@ -1974,7 +2029,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   const [skillNoteQuery, setSkillNoteQuery] = useState("");
   const [skillResult, setSkillResult] = useState<{ id: string; text: string; receipt: SkillReceipt } | null>(null);
   const [skillStorageError, setSkillStorageError] = useState("");
-  const visibleSkillCatalog = useMemo(() => accountSkillCatalog(preferenceStorage), [preferenceStorage, skillRefreshNonce]);
+  const visibleSkillCatalog = accountSkillCatalog(preferenceStorage);
   const visibleSkills = visibleSkillCatalog.filter((skill) => {
     const inGroup = skillBand === "device" ? skill.kind === "built-in" : skillBand === "installed" ? skill.kind === "installed" : skill.kind === "not-installed";
     return inGroup && `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(skillQuery.trim().toLocaleLowerCase());
@@ -2005,30 +2060,31 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   ].map((option) => {
     const catalog = catalogForProvider(environmentCatalogs, option.id);
     const selectedModel = option.id === "grok" ? grokModel : providerModels[option.id];
+    const label = option.id === "openrouter" && selectedModel ? `OpenRouter · ${selectedModel}` : option.label;
     if (catalog && option.id === "grok" && !selectedModel) {
       const automatic = tierCatalog.find(row => row.id === "Auto");
       return automatic && !["catalogued", "unverified"].includes(automatic.availability)
-        ? { ...option, enabled: false, reason: automatic.note } : option;
+        ? { ...option, enabled: false, reason: automatic.note } : { ...option, label };
     }
-    if (!catalog || !selectedModel) return option;
+    if (!catalog || !selectedModel) return label === option.label ? option : { ...option, label };
     const readiness = environmentModelReadiness(catalog, selectedModel);
-    return readiness.ok ? { ...option, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
-      : { ...option, enabled: false, reason: readiness.error };
+    return readiness.ok
+      ? { ...option, label, reason: `${option.reason} ${readiness.availability === "catalogued" ? "Model is listed; inference is not verified." : "Model availability is unverified."}` }
+      : { ...option, label, enabled: false, reason: readiness.error };
   });
   const effectiveRoute = routeForBotChat(active, { provider: providerChoice, modelTier });
   const effectiveProvider = effectiveRoute.fromBot ? effectiveRoute.provider : logicRoute ?? effectiveRoute.provider;
-  const researchFreeOnly = effectiveProvider === "openrouter" || effectiveProvider === "nemotron" || /(?:%3A|:)free$/i.test(effectiveProvider)
-    || /:free$/i.test(providerModels[effectiveProvider] || "");
+  const { researchFreeOnly, directControlsModelLabel, controlsModelLabel } = resolveActiveModelDisplay({
+    mode: composerEffort, consultModules, consultModel, effectiveProvider, grokModel,
+    modelTier: effectiveRoute.modelTier, providerOptions, logicRoutes, providerModels,
+  });
   const currentFreeOnly = useRef(researchFreeOnly);
   currentFreeOnly.current = researchFreeOnly;
   useEffect(() => {
     if (!researchFreeOnly) return;
-    if (listenMintAbortRef.current || voiceSession.current) stopVoiceSession();
+    if (listenMintAbortRef.current || voiceSession.current) sessionCallbacksRef.current.stopVoiceSession();
     if (speakAbortRef.current) interruptSpeakPlayback();
   }, [researchFreeOnly]);
-  const controlsModelLabel = effectiveProvider === "grok" ? grokModel ?? effectiveRoute.modelTier
-    : providerOptions.find((option) => option.id === effectiveProvider)?.label
-      ?? logicRoutes.find((option) => option.id === effectiveProvider)?.label ?? "Selected module unavailable";
   const currentVoiceStages = loadVoiceStages(preferenceStorage);
   const speakRouting = buildSpeakModelRouting({
     logicRoutes, providerOptions, catalogs: environmentCatalogs, effectiveProvider,
@@ -2261,7 +2317,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       mcpMutationGeneration.current += 1;
       mcpMutationInFlight.current = false;
     };
-  }, [ready, setWs]);
+  }, [ready, setWs, preferenceStorage]);
 
   useEffect(() => {
     if (statusSignedIn !== true) return;
@@ -2297,7 +2353,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     } finally {
       setSelectionLoaded(true);
     }
-  }, []);
+  }, [preferenceStorage]);
 
   useEffect(() => {
     if (!selectionLoaded) return;
@@ -2307,7 +2363,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     } catch {
       /* a private browser can refuse storage */
     }
-  }, [selectionLoaded, providerChoice, modelTier, logicRoute, grokModel, failoverPolicy]);
+  }, [selectionLoaded, providerChoice, modelTier, logicRoute, grokModel, failoverPolicy, preferenceStorage]);
 
   useEffect(() => {
     const tick = () => setNow(new Date());
@@ -2317,7 +2373,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   }, []);
 
   useEffect(() => {
-    if (!ready || accountPending || !account) return;
+    if (!ready || accountPending || !account?.id) return;
     const step = () => {
       const current = wsRef.current;
       if (current.halted) return;
@@ -2334,14 +2390,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        const socialHost = keyboardEventTargets(event).some((node) => node instanceof Element && node.matches("[data-adrian-social]"));
-        if (socialHost || keyboardPathHasOpenDialog(event)) return;
-        event.preventDefault();
-        closeMenus("palette");
-        setPaletteOpen(true);
-        searchRef.current?.focus();
-      }
       if (event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest("dialog[open]")) && !keyboardPathHasOpenDialog(event)) {
         if (speakStageOpenRef.current && !speakMinimized) {
           event.preventDefault();
@@ -2354,6 +2402,11 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
           closeVoiceOverlayRef.current();
           return;
         }
+        if (busy && active && !isEditableKeyboardTarget(event.target, event)) {
+          event.preventDefault();
+          window.dispatchEvent(new Event("mind:stop-generation"));
+          return;
+        }
         closeMenus();
         setNavOpen(false);
       }
@@ -2364,7 +2417,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [speakMinimized]);
+  }, [speakMinimized, busy, active, closeMenus, setNavOpen, setPaletteOpen]);
 
   useEffect(() => {
     const hold = createHoldToTalkController({
@@ -2486,7 +2539,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   };
 
   const paletteSkills = useMemo(() => accountSkillCatalog(preferenceStorage, enabledSkills), [preferenceStorage, enabledSkills]);
-  const buildPaletteIndex = useMemo(() => createPaletteIndexBuilder(), [draftOwner]);
+  const buildPaletteIndex = useMemo(() => createPaletteIndexBuilder(), []);
   const paletteChats = useMemo(() => ws.chats.map(chat => ({ ...chat, title: shownChatTitle(chat), humanCode: isIntelligenceThread(chat.customPersonality) })), [ws.chats]);
   const paletteSearchIndex = useMemo(() => buildPaletteIndex({
     projects: ws.projects, chats: paletteChats, memories: ws.memories, files: ws.files, agents: ws.agents, runs: ws.runs,
@@ -2499,20 +2552,6 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
     return paletteFilter && paletteFilter !== "all" ? result.filter(hit => hit.view === paletteFilter) : result;
   }, [paletteOpen, paletteSearchIndex, deferredQuery, paletteFilter]);
 
-  type ChromeMenu = "palette" | "surface" | "bell" | "account" | "controls" | "nav";
-
-  function closeMenus(keep?: ChromeMenu) {
-    if (keep !== "palette") setPaletteOpen(false);
-    if (keep !== "surface") setSurfaceMenu(false);
-    if (keep !== "bell") setBellOpen(false);
-    if (keep !== "account") setAccountOpen(false);
-    if (keep !== "controls") setControlsOpen(false);
-    if (keep !== "nav") setNavMoreOpen(false);
-    document.querySelectorAll("details.composer-more[open]").forEach((node) => node.removeAttribute("open"));
-    setContextOpen(false);
-    setToolsOpen(false);
-    setNavOpen(false);
-  }
 
   function openPaletteHit(hit: (typeof hits)[number]) {
     setFocusRunId(hit.view === "runs" && hit.ref ? hit.ref : null);
@@ -2536,6 +2575,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       if (report) { setActiveResearchId(report.id); setResearchReportQuestion(report.question); setResearchText(report.question); setResearchNote(report.summary); setResearchCitations(report.citations); setResearchSteps(report.steps); setResearchBand("search"); }
     }
     if (hit.view === "activity" && hit.ref) { setFocusAuditId(hit.ref); setActivityQuery(""); }
+    if (hit.view === "dashboard" && hit.ref) { const url = new URL(window.location.href); url.searchParams.set("nexusWorld", hit.ref); window.history.pushState(window.history.state, "", url.pathname + url.search + url.hash); window.dispatchEvent(new PopStateEvent("popstate")); }
     if (hit.view === "scheduled" && hit.ref) setCardFocus({ id: `schedule-${hit.ref}` });
     if (hit.view === "projects" && hit.ref) setShareProjectId(hit.ref);
     if (hit.view === "agents" && hit.ref) setShareBotId(hit.ref);
@@ -4559,7 +4599,7 @@ ${message.content}`;
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ prompt, operationId: imageOperationId, taskId: imageOperationId, projectId: chat.projectId, n: 1, freeOnly: currentFreeOnly.current }),
+        body: JSON.stringify({ prompt, model: imagineModel, operationId: imageOperationId, taskId: imageOperationId, projectId: chat.projectId, n: 1, freeOnly: currentFreeOnly.current }),
       });
       const payload = (await response.json()) as {
         ok?: boolean;
@@ -4746,7 +4786,7 @@ ${message.content}`;
           "content-type": "application/json",
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ prompt, image: imageDataUrl, operationId: imagineEdit?.operationId, taskId: imagineEdit?.operationId, projectId: wsRef.current.chats.find((chat) => chat.id === targetChatId)?.projectId ?? null, mode: "edit", n: 1, freeOnly: currentFreeOnly.current }),
+        body: JSON.stringify({ prompt, model: imagineModel, image: imageDataUrl, operationId: imagineEdit?.operationId, taskId: imagineEdit?.operationId, projectId: wsRef.current.chats.find((chat) => chat.id === targetChatId)?.projectId ?? null, mode: "edit", n: 1, freeOnly: currentFreeOnly.current }),
       });
       const payload = (await response.json()) as {
         ok?: boolean;
@@ -5236,6 +5276,9 @@ ${message.content}`;
     setMcpToken("");
     setView("connected");
     setCardFocus({ id: "owner-mcp-connect" });
+    setNotice(url
+      ? `${label} endpoint loaded below. Add your token if required and press Save to connect.`
+      : `Enter your ${label} HTTPS MCP endpoint and token below to connect your account. Nothing is connected until the server responds.`);
   }
 
   async function saveConnectedMcp() {
@@ -5644,7 +5687,13 @@ ${message.content}`;
             aborted: () => abort.signal.aborted || !current(),
             primary: () => observedStage("output", async () => {
               noteSpokenText(reply);
-              return speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+              const spoken = await speakText({ data: { text: reply, voiceId: voice, provider: outputProvider, operationId: `${voiceReceipt.operationId}:output`, taskId: voiceReceipt.operationId, projectId: voiceProjectId, freeOnly: currentFreeOnly.current } });
+              if (spoken && typeof spoken === "object" && "ok" in spoken && spoken.ok) {
+                const audio = "audio" in spoken && typeof spoken.audio === "string" ? spoken.audio.trim() : "";
+                if (!audio) return { ok: false, error: "The provider returned no audio. Nothing was played." };
+                if ("provider" in spoken && typeof spoken.provider === "string" && spoken.provider) spokeProvider = spoken.provider;
+              }
+              return spoken as { ok: boolean; audio?: string; mime?: string; provider?: string; error?: string; model?: string; requestId?: string };
             }),
             onPrimaryProvider: (provider) => { spokeProvider = provider; },
             browserFallback: async () => {
@@ -5745,7 +5794,7 @@ ${message.content}`;
   }
 
   useEffect(() => () => {
-    if (voiceSession.current || listenMintAbortRef.current) stopVoiceSession();
+    if (voiceSession.current || listenMintAbortRef.current) sessionCallbacksRef.current.stopVoiceSession();
     serverDictationRef.current?.cancel();
     serverDictationRef.current = null;
     auxiliaryHistory.current = null;
@@ -5799,6 +5848,7 @@ ${message.content}`;
     bargeRef.current = createBargeInState();
     holdInterruptedRef.current = false;
   }
+  sessionCallbacksRef.current.stopVoiceSession = stopVoiceSession;
 
   function setVoiceMicMuted(desired: boolean) {
     if (!desired && speakAbortRef.current) interruptSpeakPlayback();
@@ -5813,7 +5863,7 @@ ${message.content}`;
   }
 
   useEffect(() => {
-    if (ws.halted) stopVoiceSession();
+    if (ws.halted) sessionCallbacksRef.current.stopVoiceSession();
   }, [ws.halted]);
 
   function toggleVoiceMute() {
@@ -6699,7 +6749,7 @@ ${message.content}`;
           ? { state: "Connected", detail: `${mcpServers.filter((server) => server.state === "connected").length} MCP server answered. Tools are only the ones it returned.` }
           : { state: "Not connected", detail: mcpServers.find((server) => server.error)?.error || "No MCP server has answered a handshake. Nothing is called." };
   closeVoiceOverlayRef.current = closeVoiceOverlay;
-  cancelDictationRef.current = cancelBrowserDictation;
+  sessionCallbacksRef.current.cancelDictation = cancelBrowserDictation;
   const shortcutHandler = useRef<(id: ShortcutAction, event: KeyboardEvent) => boolean>(() => false);
   shortcutHandler.current = (id, event) => {
     const elements = keyboardEventTargets(event).filter((node): node is Element => node instanceof Element);
@@ -6711,6 +6761,7 @@ ${message.content}`;
       catch { return false; }
     });
     const target = editor instanceof HTMLElement ? editor : event.target instanceof HTMLElement ? event.target : null;
+    if (editor && !["send", "queue", "background", "focusComposer"].includes(id)) return false;
     if (id === "send" || id === "queue" || id === "background") {
       const composer = target?.matches("textarea") ? target.closest<HTMLFormElement>("form[data-mind-chat-composer]") : null;
       if (!composer || !["command", "chat"].includes(view)) return false;
@@ -6721,7 +6772,35 @@ ${message.content}`;
     }
     const socialHost = elements.some((node) => node.matches("[data-adrian-social]"));
     if (editor && socialHost) return false;
+    if (id === "commandPalette" || id === "searchChats") {
+      closeMenus("palette"); setPaletteOpen(true); searchRef.current?.focus(); return true;
+    }
     if (id === "newChat") { openChat(); return true; }
+    if (id === "settings") { setSettingsPane(null); setView("settings"); setNavOpen(false); closeMenus(); return true; }
+    if (id === "toggleSidebar") { setRailCollapsed(value => !value); return true; }
+    if (id === "scheduleCentre") { setView("scheduled"); setNavOpen(false); closeMenus(); return true; }
+    if (id === "focusComposer") { window.dispatchEvent(new Event("mind:focus-composer")); return true; }
+    if (id === "modelPicker") { closeMenus(); setView(active ? "chat" : "command"); setControlsOpen(true); setModelRowsOpen(true); setNavOpen(false); return true; }
+    if (id === "retryGeneration") {
+      if (!active || busy) { setNotice("Retry is available after a response finishes in an open conversation."); return true; }
+      window.dispatchEvent(new Event("mind:retry-last-message")); return true;
+    }
+    if (id === "stopGeneration") {
+      if (!busy || !active) { setNotice("No response is currently running."); return true; }
+      window.dispatchEvent(new Event("mind:stop-generation")); return true;
+    }
+    if (id === "navigateBack") { viewHistory.back(); return true; }
+    if (id === "navigateForward") { viewHistory.forward(); return true; }
+    if (id === "fontIncrease" || id === "fontDecrease" || id === "fontReset") {
+      const current = readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY));
+      const levels = [100, 125, 150, 200] as const;
+      const index = Math.max(0, levels.indexOf(current.textScale));
+      const textScale = id === "fontReset" ? 100 : id === "fontIncrease" ? levels[Math.min(levels.length - 1, index + 1)] : levels[Math.max(0, index - 1)];
+      preferenceStorage.setItem(ACCESSIBILITY_KEY, JSON.stringify({ ...current, textScale }));
+      applyAccessibility(readAccessibility(preferenceStorage.getItem(ACCESSIBILITY_KEY)));
+      setNotice("Workspace text size: " + textScale + "%.");
+      return true;
+    }
     if (id === "branch") {
       if (!active?.messages.length || busy) { setNotice("Open a completed conversation to branch it."); return true; }
       const branchId = crypto.randomUUID();
@@ -6734,8 +6813,9 @@ ${message.content}`;
     }
     if (id === "documents") { setLibraryBand("files"); setView("files"); }
     else if (id === "build") setView("build");
-    else { setSettingsPane(id === "pets" ? "bits" : null); setView("settings"); }
-    setNavOpen(false); return true;
+    else if (id === "pets") { setSettingsPane("bits"); setView("settings"); }
+    else return false;
+    setNavOpen(false); closeMenus(); return true;
   };
   useEffect(() => {
     function handle(event: KeyboardEvent) {
@@ -6800,15 +6880,7 @@ ${message.content}`;
       {showGlobalMicrophoneBanner({ taskRecording, dictating: dictation.phase === "recording", voiceListening, voiceMuted }) && <p role="status" className="fixed top-2 right-3 z-[180] rounded-panel bg-surface px-3 py-2 text-sm">Microphone in use</p>}
       <MenuMotion />
       {navOpen ? <button type="button" className="fixed inset-0 md:hidden" aria-label="Close menu" style={{ zIndex: 150, background: "transparent" }} onClick={() => setNavOpen(false)} /> : null}
-      <WorkspaceShortcuts key={draftOwner ?? "guest"} collapsed={railCollapsed} onToggle={() => setRailCollapsed(value => !value)} items={[
-        { id: "command", label: "Home", icon: Home, current: view === "command", open: () => setView("command") },
-        { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: openSpeakStage },
-        { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => setView("dashboard") },
-        { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: openControlCenter },
-        { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
-        ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
-      ]} />
-      <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[4.5rem]" : "md:w-72"} md:shrink-0`}>
+      <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[68px]" : "md:w-[240px]"} md:shrink-0`}>
         <div className="gpt-rail-head flex items-center gap-3 px-4 py-4">
           {!compactRail && (
             <p className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-semibold tracking-tight">
@@ -6831,10 +6903,7 @@ ${message.content}`;
           <button ref={navCloseRef} type="button" className="grid size-11 place-items-center rounded-full bg-white/8 md:hidden" aria-label="Close menu" onClick={() => setNavOpen(false)}>
             <span className="icon-x" aria-hidden="true" />
           </button>
-          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label="Collapse sidebar" onClick={() => {
-            setRailCollapsed(true);
-            requestAnimationFrame(() => document.getElementById("workspace-sidebar-visibility")?.focus());
-          }}>
+          <button type="button" className="hidden size-11 place-items-center rounded-full bg-white/8 md:grid" aria-label={compactRail ? "Open sidebar" : "Collapse sidebar"} title={compactRail ? "Open sidebar" : "Collapse sidebar"} aria-controls="workspace-sidebar" aria-expanded={!compactRail} onClick={() => setRailCollapsed(value => !value)}>
             <PanelLeft className="size-4" />
           </button>
         </div>
@@ -7041,6 +7110,19 @@ ${message.content}`;
             </div>
           )}
         </nav>
+        <WorkspaceShortcuts
+          inline
+          collapsed={compactRail}
+          onToggle={() => setRailCollapsed(value => !value)}
+          items={[
+            { id: "command", label: "Home", icon: Home, current: view === "command", open: () => { setView("command"); setNavOpen(false); } },
+            { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: () => { openSpeakStage(); setNavOpen(false); } },
+            { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => { setView("dashboard"); setNavOpen(false); } },
+            { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: () => { openControlCenter(); setNavOpen(false); } },
+            { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
+            ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
+          ]}
+        />
         <div className={`gpt-rail-foot shrink-0 bg-bg p-3 ${compactRail ? "flex flex-col items-center gap-2" : "flex items-center justify-between gap-3"}`}>
           <button
             type="button"
@@ -7078,66 +7160,10 @@ ${message.content}`;
          <button type="button" className="grid size-11 shrink-0 place-items-center rounded-panel border border-line md:hidden" aria-label="Open menu" onClick={openNav}>
            <Menu className="size-4" />
          </button>
-          <div className="surface-switch relative shrink-0">
-            <button
-              type="button"
-              className="surface-switch__button shrink-0 whitespace-nowrap"
-              aria-expanded={surfaceMenu}
-              aria-haspopup="menu"
-              aria-label={`Current surface: ${TITLES[view] ?? "Chat"}. Switch between Chat, Build, and Intelligence Layer`}
-              onClick={(event) => {
-                const next = !surfaceMenu;
-                closeMenus("surface");
-                setSurfaceAnchor(event.currentTarget.getBoundingClientRect());
-                setSurfaceMenu(next);
-              }}
-            >
-              <img className="adrian-mark" src="/brand/logo-mark.jpg" alt="" width={28} height={28} />
-              <span>{TITLES[view] ?? "Chat"}</span>
-              <span aria-hidden="true">▾</span>
-            </button>
-            {surfaceMenu ? (
-              <AnchoredCard anchor={surfaceAnchor} label="Places" onClose={() => setSurfaceMenu(false)} testId="surface-menu" width={440} align="start">
-                <MenuShelf width="100%" testId="places-shelf">
-                  <MenuCluster label="Talk">
-                    {([
-                      ["command", "Chat", "Conversation"],
-                      ["code", "Intelligence", "Coding conversation"],
-                    ] as const).map(([id, label, detail]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        className={`flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left ${view === id || (id === "command" && view === "chat") ? "bg-white/10" : ""}`}
-                        style={menuChip}
-                        onClick={() => { setView(id); setSurfaceMenu(false); setNavOpen(false); }}
-                      >
-                        <span className="text-sm">{label}</span>
-                        <span className="text-xs text-muted">{detail}</span>
-                      </button>
-                    ))}
-                  </MenuCluster>
-                  <MenuCluster label="Make">
-                    {([
-                      ["build", "Build", "Coding workspace"],
-                      ["intelligence", "Intelligence Layer", "Emma appears only here"],
-                    ] as const).map(([id, label, detail]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        className={`flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left ${view === id ? "bg-white/10" : ""}`}
-                        style={menuChip}
-                        onClick={() => { setView(id); setSurfaceMenu(false); setNavOpen(false); }}
-                      >
-                        <span className="text-sm">{label}</span>
-                        <span className="text-xs text-muted">{detail}</span>
-                      </button>
-                    ))}
-                  </MenuCluster>
-                </MenuShelf>
-              </AnchoredCard>
-            ) : null}
+          <div className="surface-breadcrumb hidden min-w-0 shrink-0 items-center gap-2 text-sm text-muted sm:flex" aria-label="Current location">
+            <span className="truncate">Adrian's Mind OS</span>
+            <span aria-hidden="true" className="text-muted/60">/</span>
+            <span className="max-w-40 truncate font-medium text-fg">{TITLES[view] ?? "Chat"}</span>
           </div>
           <div className="command-search relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
@@ -7169,8 +7195,9 @@ ${message.content}`;
             />
             <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted">{typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</span>
             {paletteOpen && (
-              <div id="command-palette" ref={finishMenu} className="command-palette floating-menu absolute z-30 mt-2 w-full" role="listbox" aria-label="Search results">
-                <label className="flex items-center gap-2 px-3 text-xs">Filter<select className="min-h-11 max-w-full bg-bg px-2" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+              <>
+              <button type="button" className="fixed inset-0 z-[145] cursor-default bg-black/55 backdrop-blur-[2px]" aria-label="Close Spotlight search" onClick={() => { setPaletteOpen(false); searchRef.current?.focus(); }} /><div id="command-palette" ref={finishMenu} className="command-palette floating-menu fixed left-1/2 top-[12vh] z-[160] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2" role="listbox" aria-label="Spotlight search results">
+                <label className="flex items-center gap-2 px-3 text-xs">Filter<select className="min-h-11 max-w-full bg-bg px-2" value={paletteFilter} onChange={(event) => { setPaletteFilter(event.target.value as typeof paletteFilter); setPaletteIndex(0); setPaletteLimit(50); }}><option value="all">All resources</option>{[["dashboard", "Dashboard worlds"], ["chat", "Chats"], ["projects", "Projects"], ["files", "Files"], ["memory", "Notes"], ["agents", "Agents"], ["runs", "Runs"], ["research", "Research"], ["scheduled", "Schedules"], ["connected", "Connections"], ["skills", "Skills"], ["activity", "Activity"]].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
                 <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">{hits.length} results</p>
                 {palettePinKind(hits[paletteIndex]) && <button type="button" className="min-h-11 px-3 text-xs" aria-keyshortcuts="Alt+P" aria-pressed={selectedHitPinned} onClick={() => pinPaletteHit(hits[paletteIndex])}>{selectedHitPinned ? "Unpin" : "Pin"} selected result · Alt P</button>}
                 {hits.length === 0 && <p className="px-3 py-3 text-sm text-muted">No matches.</p>}
@@ -7207,7 +7234,7 @@ ${message.content}`;
                           openPaletteHit(hit);
                         }}
                       >
-                        <span className="min-w-0 truncate">{hit.label}{hit.excerpt && <small className="block truncate text-muted">{hit.excerpt}</small>}</span>
+                        <span className="min-w-0 truncate text-fg">{hit.label}{hit.excerpt && <small className="block truncate text-muted">{hit.excerpt}</small>}</span>
                         <span className="text-xs text-muted">{hit.meta}</span>
                       </button>
                       {kind && hit.ref ? <button type="button" className="min-h-11 shrink-0 rounded-panel border border-line px-2 text-xs" aria-label={`${ws.pins.some((pin) => pin.kind === kind && pin.ref === hit.ref) ? "Unpin" : "Pin"} ${hit.label}`} onClick={() => pinPaletteHit(hit)}>{ws.pins.some((pin) => pin.kind === kind && pin.ref === hit.ref) ? "Unpin" : "Pin"}</button> : null}
@@ -7216,6 +7243,7 @@ ${message.content}`;
                 })}
                 {hits.length > paletteLimit ? <button type="button" className="min-h-11 w-full text-sm text-accent" onClick={() => setPaletteLimit((count) => count + 50)}>Show 50 more results</button> : null}
               </div>
+              </>
             )}
           </div>
           <div className="surface-switch relative shrink-0" data-testid="header-controls">
@@ -7253,7 +7281,7 @@ ${message.content}`;
               </button>
             ) : null}
             {controlsOpen ? (
-              <AnchoredCard anchor={null} trigger={controlsTrigger} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start">
+              <AnchoredCard anchor={null} trigger={controlsTrigger} positionAnchor={controlsPopoverAnchor} label="Controls" onClose={() => setControlsOpen(false)} testId="controls-menu" width={640} align="start" maxHeight={440} scrollable={true}>
                 <div className="controls-shelf" data-testid="controls-shelf">
                 <MenuCluster label="Active model" wide>
                   <button
@@ -7287,71 +7315,70 @@ ${message.content}`;
                       onChooseLogic={selectProviderInChat}
                     /> : null}
                   </> : null}
-                </MenuCluster>
-                <MenuCluster label="Intelligence" wide>
-                  <button type="button" role="menuitem" className="flex min-h-12 w-full flex-col items-start justify-center rounded-2xl border border-accent/40 bg-accent/10 px-3 text-left" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>
-                    <span className="text-sm font-semibold">Open Intelligence &amp; Model Control Center</span>
-                    <span className="text-xs text-muted">Providers, grouped models, free-first routes, defaults and live evidence</span>
-                  </button>
-                  <button type="button" role="menuitem" className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl px-3 text-left text-sm" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}>
-                    <span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Plugins" wide>
-                  <button type="button" role="menuitem" className="flex min-h-11 w-full flex-col items-start justify-center rounded-2xl px-3 text-left" style={menuChip} onClick={() => { setView("connected"); setControlsOpen(false); setNavOpen(false); }}>
-                    <span className="text-sm">Open Plugins</span>
-                    <span className="text-xs text-muted">Services and tool connections stay separate from model controls</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Control center" wide>
-                  <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={openControlCenter}>Open Control Center</button>
-                  <div className="grid w-full grid-cols-2 gap-1">
-                    {([
-                      ["dashboard", "Fleet graph"], ["runs", "Runs and approvals"],
-                      ["scheduled", "Schedules"], ["activity", "Activity and receipts"],
-                      ["skills", "Reusable skills"], ["agents", "Bots"],
-                      ["connected", "Plugins and connections"], ["settings", "Account and preferences"],
-                    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-11 items-center gap-2 rounded-panel px-2 text-left text-sm hover:bg-surface-2" onClick={() => { setView(destination); if (destination === "settings") setSettingsPane(null); closeMenus(); }}>
-                      <img alt="" className="size-5 rounded" src={navMark(destination)} />{label}
-                    </button>)}
-                  </div>
-                </MenuCluster>
-                <MenuCluster label="Share">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex min-h-11 flex-col items-start justify-center rounded-2xl px-3 text-left"
-                    style={menuChip}
-                    onClick={() => {
-                      const search = writeShareSearch(window.location.search, shareWriteForView(view, {
-                        chat: activeId,
-                        project: shareProjectId,
-                        file: openFileId,
-                        bot: shareBotId,
-                      }), Object.keys(TITLES));
-                      const url = `${window.location.origin}${window.location.pathname}${search}${window.location.hash}`;
-                      void navigator.clipboard?.writeText(url).then(
-                        () => setNotice("Link copied. It opens this item on a device that already has it."),
-                        () => setNotice("Clipboard copy was blocked. The address bar has the link."),
-                      );
-                      setControlsOpen(false);
-                    }}
-                  >
-                    <span className="text-sm">Copy link</span>
-                    <span className="text-xs text-muted">Share this page</span>
-                  </button>
-                </MenuCluster>
-                <MenuCluster label="Connection">
-                  <p className="flex min-h-11 flex-col justify-center rounded-2xl px-3 text-left" style={menuChip} aria-label="Voice route Direct">
-                    <span className="text-sm">Direct</span>
-                    <span className="text-xs text-muted">Voice route</span>
-                  </p>
-                </MenuCluster>
-                <MenuCluster label="Install" wide>
-                  <a role="menuitem" className="flex min-h-11 items-center rounded-2xl px-3 text-sm" style={menuChip} href={PUBLIC_INSTALLER} data-testid="header-download-installer">Windows release · four parts</a>
-                  <p className="px-3 pb-2 text-xs text-muted" data-testid="installer-note">Unsigned Windows app. It contains this product, including Build. It does not control the mouse, keyboard, or browser.</p>
-                  <DesktopUpdateNote />
-                </MenuCluster>
+                <div className="grid w-full grid-cols-2 gap-1">
+  <button type="button" role="menuitem" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => { setSettingsPane("connections"); setView("settings"); setControlsOpen(false); setNavOpen(false); }}>Open Intelligence &amp; Model Control Center</button>
+  <button type="button" role="menuitem" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" style={menuChip} onClick={() => { chooseComposerEffort(composerEffort === "orchestrator" ? "auto" : "orchestrator"); setControlsOpen(false); }}><span>Orchestrator mode</span><span className="text-xs text-muted">{composerEffort === "orchestrator" ? "On" : "Off"}</span></button>
+</div></MenuCluster>
+                
+                {account && !account.isDevFallback && draftOwner ? (
+                  <MenuCluster label="Persistence Mode">
+                    <WorkspacePersistenceControls
+                      ownerId={draftOwner}
+                      onOpenSafety={() => {
+                        setControlsOpen(false);
+                        setView("dashboard");
+                        requestAnimationFrame(() => {
+                          const panel = document.querySelector('[data-testid="nexus-emergency-control"]');
+                          panel?.scrollIntoView({ block: "center" });
+                          panel?.querySelector("button")?.focus({ preventScroll: true });
+                        });
+                      }}
+                    />
+                  </MenuCluster>
+                ) : null}
+                {account && !account.isDevFallback && draftOwner ? (
+                  <MenuCluster label="Budget controls">
+                    <WorkspaceFinancialControls ownerId={draftOwner} />
+                  </MenuCluster>
+                ) : null}
+                
+                <MenuCluster label="Control center">
+  <div className="grid w-full grid-cols-2 gap-1">
+    <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={openControlCenter}>Open Control Center</button>
+    <button type="button" className="min-h-10 rounded-panel border border-line px-2 text-left text-xs" onClick={() => {
+      const search = writeShareSearch(window.location.search, shareWriteForView(view, { chat: activeId, project: shareProjectId, file: openFileId, bot: shareBotId }), Object.keys(TITLES));
+      const url = `${window.location.origin}${window.location.pathname}${search}${window.location.hash}`;
+      void navigator.clipboard?.writeText(url).then(() => setNotice("Link copied. It opens this item on a device that already has it."), () => setNotice("Clipboard copy was blocked. The address bar has the link."));
+      setControlsOpen(false);
+    }}>Copy page link</button>
+  </div>
+  <div className="grid w-full grid-cols-2 gap-1">
+    {([
+      ["dashboard", "Dashboard · Fleet graph"], ["runs", "Runs and approvals"],
+      ["scheduled", "Schedules"], ["connected", "Plugins and connections"],
+    ] as const).map(([destination, label]) => <button type="button" key={destination} className="flex min-h-10 items-center gap-2 rounded-panel px-2 text-left text-xs hover:bg-surface-2" onClick={() => {
+        if (destination === "dashboard") {
+          const url = new URL(window.location.href);
+          const mapMode = url.searchParams.get("nexusMap") === "2d" ? "2d" : "3d";
+          url.searchParams.set("section", "dashboard");
+          url.searchParams.set("nexusWorld", "nexus");
+          url.searchParams.set("nexusState", "all");
+          url.searchParams.set("nexusList", "worlds");
+          url.searchParams.set("nexusMap", mapMode);
+          url.searchParams.set("nexusMode", mapMode === "2d" ? "2d" : "panels");
+          window.history.pushState({}, "", url);
+          setView("dashboard");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        } else setView(destination);
+        closeMenus();
+      }}>
+      <img alt="" className="size-5 shrink-0 rounded" src={navMark(destination)} />{label}
+    </button>)}
+  </div>
+</MenuCluster>
+                
+                
+                
                 </div>
               </AnchoredCard>
             ) : null}
@@ -7554,7 +7581,7 @@ ${message.content}`;
           </Suspense>}
           {view === "intelligence" && (
             <EveWorkbench
-              workspace={ws}
+              workspace={ws} ownerId={account?.id ?? null}
               personalityId={active?.personalityId ?? "assistant"}
               customPersonality={active?.customPersonality ?? ""}
               chatTitle={active?.title ?? ""}
@@ -8032,38 +8059,11 @@ ${message.content}`;
                 </Panel>
               </div>
 
-              <section className="flex flex-col gap-3 rounded-panel border border-accent/40 bg-surface p-4 md:flex-row md:items-center">
-                <Shield className="size-8 shrink-0 text-accent" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">Protected actions require your approval.</p>
-                  <p className="text-sm text-muted">Deletes, replacements, and governance changes ask even in Automatic mode. Stop blocks them.</p>
-                </div>
-                <button
-                  type="button"
-                  className="inline-flex min-h-11 w-full items-center justify-center rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink md:w-auto"
-                  onClick={() => void toggleStop()}
-                >
-                  {ws.halted ? "Clear stop" : "Emergency stop"}
-                </button>
-                <div className="grid grid-cols-3 gap-2 text-center text-xs text-muted">
-                  <span className="rounded-panel border border-line px-2 py-2"><Lock className="mx-auto mb-1 size-4 text-accent" />Owner control</span>
-                  <span className="rounded-panel border border-line px-2 py-2"><Database className="mx-auto mb-1 size-4 text-info" />Data isolation</span>
-                  <span className="rounded-panel border border-line px-2 py-2"><Shield className="mx-auto mb-1 size-4 text-ok" />Safe by default</span>
-                </div>
-              </section>
+              <EmergencyStopPanel halted={ws.halted} onToggle={() => void toggleStop()} />
             </div>
           )}
 
-          {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && (
-            <section aria-label="Notion result" className="mx-auto w-full max-w-3xl rounded-panel border border-line bg-surface p-3">
-              <div className="flex items-center justify-between">
-                <strong>Notion preview</strong>
-                <button type="button" className="min-h-11 px-2" onClick={() => setNotionPreview(null)}>Dismiss</button>
-              </div>
-              <p className="text-sm text-muted">Visible here only. Copy any passage you want to include in your next message.</p>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words">{notionPreview.text}</pre>
-            </section>
-          )}
+          {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
           {view === "chat" && (
             <ChatPane
               workspaceCards={operator.cardsForReceipt}
@@ -8081,6 +8081,7 @@ ${message.content}`;
               onPersonalityChange={(personalityId) => { if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId)); }}
               customPersonality={active?.customPersonality ?? ""}
               onCustomPersonalityChange={(value) => { if (active) setWs((prev) => updateChatCustomPersonality(prev, active.id, value)); }}
+              {...createSavedStyleHandlers({ ws, activeChatId: active?.id ?? null, setWs, setNotice })}
               projectId={chatProjectId}
               projectName={ws.projects.find((project) => project.id === chatProjectId)?.name ?? null}
               onClearProject={() => setChatProjectId(null)}
@@ -8215,11 +8216,7 @@ ${message.content}`;
               onOpenCamera={() => setCameraOpen(true)}
               onOpenCloud={() => openCloudPicker()}
               driveConnected={driveConnected}
-              onImagine={() => {
-                const viaCmd = parseImagineCommand(draft);
-                const prompt = viaCmd !== null ? viaCmd : draft.trim();
-                void runImagine(prompt || undefined, active);
-              }}
+              onImagine={() => void runImagine(imaginePromptFromDraft(draft), active)} imagineModel={imagineModel} onImagineModelChange={setImagineModel}
               onEditImagine={openImagineEditor}
               onSaveImage={(src, alt) => saveImageToComposer(src, alt)}
               onDownloadImage={(src, alt) => downloadImageDataUrl(src, alt)}
@@ -8236,6 +8233,7 @@ ${message.content}`;
               }}
               providerChoices={providerOptions}
               providerChoice={effectiveProvider}
+              activeModelLabel={directControlsModelLabel}
               onProvider={(id) => {
                 if (isLogicRouteId(id)) {
                   const view = logicRoutes.find((item) => item.id === id);
@@ -8608,7 +8606,7 @@ ${message.content}`;
             <section className="page-shell">
               <div className="page-hero mb-4 flex items-center gap-3"><img src="/brand/marks/plugins.png" alt="" className="size-8 rounded-lg" /><div><h2 className="font-display text-3xl font-bold">Plugins &amp; connections</h2><p className="text-sm text-muted">Browse apps, authorize accounts and manage your AI providers.</p></div></div>
               {statusSignedIn === false ? <div className="sign-in-summary" role="status">Sign in to check your connections. <Link to="/login" search={{ next: loginReturnPath() }}>Sign in</Link></div> : null}
-              <ServiceBoard onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
+              <ServiceBoard owner={account?.id ?? null} halted={ws.halted} onChooseRemote={chooseDirectoryRemote} key={account?.id ?? "guest"}
                 temporaryDraft={(pluginOrigin === "chat" && active?.temporary) || (pluginOrigin === "command" && temporary)}
                 oauthReturnTo={pluginOrigin === "build" ? "/?section=build" : pluginOrigin === "chat" && active && !active.temporary ? `/?section=chat&chat=${encodeURIComponent(active.id)}` : pluginOrigin === "command" ? "/?section=command" : undefined}
                 providers={customAiProviders}
@@ -8668,7 +8666,7 @@ ${message.content}`;
                 <ul className="mt-2 space-y-2">
                   {notionPages.map((page) => (
                     <li key={page.id}>
-                      <a className="text-sm text-accent" href={page.url} target="_blank" rel="noreferrer">{page.title}</a>
+                      <a className="text-sm text-accent" href={page.url} target="_blank" rel="noopener noreferrer">{page.title}</a>
                     </li>
                   ))}
                 </ul>
@@ -8730,7 +8728,7 @@ ${message.content}`;
               {notice && <p className="voice-copy rounded-panel border border-line bg-surface px-3 py-2 text-sm text-muted">{presentVoiceCopy(notice)}</p>}
               <details className="intelligence-group">
                 <summary className="cursor-pointer text-sm font-semibold">API keys</summary>
-              <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} />
+              <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} selectedImageModel={imagineModel} onUseImageModel={setImagineModel} />
               </details>
               <details className="intelligence-group">
                 <summary className="cursor-pointer text-sm font-semibold">Provider routes</summary>
@@ -8779,7 +8777,7 @@ ${message.content}`;
                 default: setView(destination);
               }
             }} />}
-          {view === "scheduled" && <FleetPanel key="scheduled" mode="scheduled" ws={ws} setWs={setWs} initialAgentId={botDestinationId} />}
+          {view === "scheduled" && <FleetPanel key="scheduled" mode="scheduled" ws={ws} setWs={setWs} initialAgentId={botDestinationId} activeChatId={activeId} onAskAdrian={(prompt) => { setDraft(prompt); setView("chat"); }} />}
           {view === "tools" && <FleetPanel browserActivity={<BrowserActivity owner={draftOwner} halted={ws.halted} scope="tools" />} mode="tools" ws={ws} setWs={setWs} onFailure={(message, retry, surface) => reportFailure(message, surface === "mcp" ? "mcp_tool_failed" : "open_page_failed", surface === "mcp" ? "mcp:tools" : "browser", retry)} />}
           {view === "build" && (
             <section className="page-shell">
@@ -8877,7 +8875,7 @@ ${message.content}`;
                   <ul className="mt-3 space-y-2 text-sm">
                     {researchCitations.filter((item) => /^https?:\/\//i.test(item.url)).map((item) => (
                       <li key={item.url} className="dense-row">
-                        <a className="text-accent underline" href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+                        <a className="text-accent underline" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
                       </li>
                     ))}
                   </ul>
@@ -8948,7 +8946,7 @@ ${message.content}`;
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="skill-refresh" data-asked-permission="false" onClick={() => setSkillRefreshNonce((n) => n + 1)}>Refresh</button>
               </div>
               <p role="status" className="text-sm text-muted" data-testid="skill-refresh-status">{skillInventoryStatus}</p>
-              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} />
+              <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} ownerKey={account?.id ?? null} accessToken={getBearerToken()} agents={ws.agents.map((agent) => ({ id: agent.id, name: agent.name }))} skillSources={ws.skillSources ?? []} onSkillSourcesChange={(next) => setWs((prev) => ({ ...prev, skillSources: next }))} />
               <input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="min-h-11 w-full rounded-panel border border-line bg-surface px-3 text-sm" />
               <nav className="flex flex-wrap gap-2" aria-label="Skill groups">
                 {([
@@ -9355,11 +9353,11 @@ ${message.content}`;
               {settingsPane === "keyboard" && <KeyboardSettings {...interfaceSettings}/>}
               {settingsPane === "bits" && <div ref={setBitsPanel}/>}
               {settingsPane === "sessions" && (account ? <SessionCenter key={account.id} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check sessions</Link>)}
-              {settingsPane === "usage" && (account ? <SpendingControls usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
+              {settingsPane === "usage" && (account ? <SpendingControls ownerId={account.id} usage={ws.usage} /> : <Link to="/login" search={{ next: loginReturnPath() }}>Sign in to check usage</Link>)}
               {settingsPane === "archived" && <ArchiveSettings chats={ws.chats} ready={ready} onRestore={(id)=>runConversationAction("archive",[id])}/>}
               {settingsPane === "storage" && <StorageSettings ws={ws} ready={ready} onOpen={(kind)=>{setLibraryBand(kind);setLibraryProjectId(null);setView("files");}}/>}
-              {settingsPane === "general" && <><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
-              {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} onBuild={() => setView("build")} />}
+              {settingsPane === "general" && <><DefaultLandingPageSettings {...interfaceSettings}/><AppearanceSettings {...interfaceSettings} light={theme==="light" || (theme==="system" && typeof window!=="undefined" && window.matchMedia("(prefers-color-scheme: light)").matches)}/><div className="settings-card rounded-panel p-4"><SendKey {...interfaceSettings}/></div></>}
+              {settingsPane === "profile" && account && <WorkspaceProfile key={account.id} account={account} workspace={ws} accountPhoto={profilePhoto} defaultPersonalityId={defaultPersonalityId} onDefaultPersonalityChange={setDefaultPersonalityId} onOpenGeneralSettings={() => { setSettingsPane("general"); setView("settings"); }} onBuild={() => setView("build")} />}
               {settingsPane === "personalization" && <label className="settings-card grid gap-2 rounded-panel p-4 text-sm">
                 Default style for new conversations
                 <select value={defaultPersonalityId} onChange={(event) => setDefaultPersonalityId(resolvePersonalityId(event.target.value))} className="min-h-11 rounded-panel border border-line bg-surface px-3">
@@ -9367,7 +9365,7 @@ ${message.content}`;
                 </select>
               </label>}
               {settingsPane === "personalization" && <><ModeInstructionsSettings key={draftOwner ?? "guest"} /><AccessibilitySettings onChange={applyAccessibility} /></>}
-              {settingsPane === "safety" && <ToolPermissionSettings workspace={ws} onChange={setWs} halted={ws.halted} />}
+              {settingsPane === "safety" && <ToolPermissionSettings workspace={ws} onChange={setWs} halted={ws.halted} ownerId={draftOwner ?? "guest"} onToggleStop={() => void toggleStop()} />}
               {settingsPane === "browser" && <CloudBrowserSettings key={draftOwner ?? "signed-out"} owner={draftOwner} halted={ws.halted} />}
               {settingsPane === "notifications" && <div className="space-y-3">
                 <InboxNotificationSettings preferences={notificationPreferences} change={changeNotificationPreferences} browser={browserNotices} />
@@ -9442,7 +9440,7 @@ ${message.content}`;
                   </fieldset>
                   <p className="text-sm text-muted">Add an OpenAI-compatible HTTPS endpoint below to use a phone model. Its model must appear in discovery or be set in the provider's settings.</p>
                 </section>
-                <SpendingControls usage={ws.usage} />
+                <SpendingControls ownerId={account?.id ?? ""} usage={ws.usage} />
                 <ProviderCapabilityInventory catalogs={environmentCatalogs} configured={{ ...liveProviders, grok: grokConfigured }} selected={effectiveProvider}
                   models={{ ...providerModels, grok: grokModel }} choices={providerOptions} custom={customAiProviders} usage={ws.usage} />
                 <ModelResponseSettings reasoningEnabled={supportsTierReasoning(grokModel || "")} />
@@ -9465,7 +9463,7 @@ ${message.content}`;
                   <span className={`h-6 w-11 rounded-full ${failoverPolicy === "grok" ? "bg-accent-ink/30" : "bg-line"}`} />
                 </button>
               </div>
-                <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} />
+                <AiProviderConnections onChange={setCustomAiProviders} onUseModel={selectProviderInChat} selectedImageModel={imagineModel} onUseImageModel={setImagineModel} />
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setSettingsPane("keys")}>Open Safe keys</button>
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setView("connected")}>Open connections</button>
               </div>}
@@ -10092,7 +10090,7 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
   useEffect(() => {
     const storage = preferenceStorage;
     setSettings(loadVoiceSettings(storage));
-  }, []);
+  }, [preferenceStorage]);
   function update(patch: Partial<VoiceSettings>) {
     setSettings((current) => {
       const next = { ...current, ...patch };
@@ -10165,10 +10163,3 @@ function VoiceSettingsBlock({ onReset }: { onReset: () => void }) {
     </div>
   );
 }
-
-
-
-
-
-
-

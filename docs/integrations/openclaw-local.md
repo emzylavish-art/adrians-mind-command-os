@@ -4,7 +4,7 @@
 **Upstream:** [openclaw/openclaw](https://github.com/openclaw/openclaw)  
 **Pinned package:** `openclaw@2026.12.7`  
 **License:** MIT (retain the upstream license and notices)  
-**Execution target:** The owner's own computer. No VPS or Mind OS production worker is required.
+**Execution target:** The owner's computer or an owner-controlled VPS. Local installation is simplest; VPS access must use an SSH tunnel and loopback-only listeners. No Mind OS production worker is required.
 
 ## What this integration is
 
@@ -28,6 +28,19 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```
 
 The installer checks Node and npm, installs the pinned `openclaw@2026.12.7` CLI if it is missing, and runs `openclaw onboard` only when there is no existing config. It does not replace an existing `~/.openclaw/openclaw.json`, set up a paid key, or create a cloud service.
+
+## Install on macOS / Linux
+
+Install Node.js 24.24.0 or newer and Git, then install the pinned official CLI:
+
+```sh
+npm install --global openclaw@2026.12.7
+openclaw onboard
+openclaw --version
+openclaw doctor
+```
+
+Complete the official onboarding once. If an OpenClaw configuration already exists, preserve it and merge the dedicated `adrian-research` agent and loopback Gateway settings below rather than replacing the file.
 
 ## Configure a dedicated research agent
 
@@ -112,18 +125,29 @@ openclaw security audit
 openclaw gateway
 ```
 
-Obtain the Gateway token from your local OpenClaw configuration without pasting it into ChatGPT, a GitHub issue, or the repository. In PowerShell window 2, set it only in that local process environment, then start the Mind OS bridge:
+In terminal / PowerShell window 2, run the secure local launcher from your Adrian's Mind OS checkout:
 
-```powershell
-$env:OPENCLAW_GATEWAY_TOKEN = "<your-local-gateway-token>"
-npm run openclaw:bridge
+```sh
+npm run openclaw:bridge:secure
 ```
+
+It prompts for the Gateway token with terminal echo disabled and passes it only to the child bridge process. The token is not typed into the website, saved in browser storage, or written to the repository. The lower-level `npm run openclaw:bridge` command remains available for operators who already inject the token through a local process manager.
 
 The bridge listens only on `127.0.0.1:18790`, reads a bounded public GitHub evidence snapshot, then forwards a fixed, read-only analysis request to `http://127.0.0.1:18789/v1/chat/completions` using the fixed agent target `openclaw/adrian-research`. Each GitHub run reads repository metadata, recent commits, open pull requests, open issues, a default-branch tree, and no more than five text source/configuration files. It accepts only the configured Adrian Mind OS web origins, limits request size and rate, and does not offer arbitrary Gateway routes, agent IDs, model overrides, or request headers.
 
 Every bridge response now carries a stable `code` alongside its human `error` text (`ok`, `origin_not_allowed`, `route_not_found`, `gateway_token_not_configured`, `rate_limited`, `body_invalid`, `repository_invalid`, `task_invalid`, `evidence_too_large`, `gateway_unreachable`, `gateway_http_error`, `gateway_invalid_json`, `gateway_empty_reply`, `gateway_timeout`, `output_too_large`). `GET /health` also returns process-local `metrics` counters (`healthChecks`, `researchRequests`, `researchSucceeded`, `researchRateLimited`, `researchRejected`, `researchFailed`, `gatewayFailures`). Counters are integers only — never repository text, request bodies or the Gateway token — and reset when the local process restarts.
 
 The token does **not** enter the browser. The upstream OpenAI-compatible Gateway endpoint treats a bearer token as full operator access, not a narrow chat-only credential. That is why the bridge is local, restricts the route and agent target, and keeps the secret in the local Node process. Keep the Gateway bound to loopback, retain token authentication, and never expose port 18789 or 18790 to the public internet. Do not add `allowedOrigins: ["*"]`, `gateway.auth.mode: "none"`, or a LAN/public bind.
+
+### Optional VPS deployment through SSH
+
+A VPS is supported only when you control it and run both the OpenClaw Gateway and Adrian bridge on that VPS. Keep both services bound to `127.0.0.1` on the VPS. From the computer running the Adrian's Mind OS browser, open an SSH tunnel:
+
+```sh
+ssh -N -L 18790:127.0.0.1:18790 your-user@your-vps-host
+```
+
+Leave the tunnel open while using the feature. The browser reaches the forwarded local port `127.0.0.1:18790`; the bridge reaches the VPS Gateway over its own loopback interface. Do not publish ports 18789 or 18790 in the VPS firewall, reverse proxy, or public interface. Use SSH keys, restrict the VPS account, and keep the Gateway token only in the bridge process environment on the VPS. This path has not been live-tested from this repository; the UI must show disconnected until the health probe succeeds through the tunnel.
 
 The defaults allow:
 - `https://adrians-mind.vercel.app`

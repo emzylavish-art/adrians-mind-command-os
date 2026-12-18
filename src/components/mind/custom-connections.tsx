@@ -6,6 +6,7 @@ import type { PublicConnection } from "@/lib/mind/custom-connection";
 import { knownBrandLogo } from "@/lib/mind/connector-directory";
 import { catalogPage } from "@/lib/mind/component-catalog";
 import { missingConfigNotice, reasonCode, safeReason } from "@/lib/mind/mcp/call-contract";
+import { normalizeImageDataUrl } from "@/lib/mind/media/data-url";
 import { acceptResult, dismissResult, type AttemptView } from "@/components/mind/custom-connection-result";
 
 /** Tools-panel registration for remote MCP and explicit HTTP read/status calls. */
@@ -31,6 +32,7 @@ export function CustomConnections({ halted }: { halted: boolean }) {
   const [args, setArgs] = useState<Record<string, string>>({});
   const [approved, setApproved] = useState<string | null>(null);
   const [result, setResult] = useState<AttemptView | null>(null);
+  const [resultImages, setResultImages] = useState<Array<{ src: string; alt: string }>>([]);
   const activeAttempt = useRef("");
 
   const reload=useCallback(async()=>{
@@ -40,11 +42,11 @@ export function CustomConnections({ halted }: { halted: boolean }) {
   },[accountScope]);
 
   useEffect(()=>{
-    setRows([]);setNotice("");setToken("");setLabel("");setUrl("");setFields("");setArgs({});setApproved(null);setResult(null);setSaving(false);setOpenRows({});setPages({});setExpandedTool("");activeAttempt.current="";
+    setRows([]);setNotice("");setToken("");setLabel("");setUrl("");setFields("");setArgs({});setApproved(null);setResult(null);setSaving(false);setOpenRows({});setPages({});setExpandedTool("");setResultImages([]);activeAttempt.current="";
     if(accountScope)void reload().catch(()=>{if(scopeRef.current===accountScope)setNotice("Saved connections could not be loaded.")});
     return()=>{activeAttempt.current=""};
   },[accountScope,reload]);
-  useEffect(()=>{if(halted){setApproved(null);activeAttempt.current="";setResult(null)}},[halted]);
+  useEffect(()=>{if(halted){setApproved(null);activeAttempt.current="";setResult(null);setResultImages([])}},[halted]);
   const term=query.trim().toLowerCase();
   const shown=rows.filter(row=>!term||[row.label,row.host,...row.operations.map(op=>op.name+" "+op.description)].join(" ").toLowerCase().includes(term));
 
@@ -170,7 +172,13 @@ export function CustomConnections({ halted }: { halted: boolean }) {
                       if(scopeRef.current!==captured)return;
                       const next = acceptResult(activeAttempt.current, { localAttemptId, status: called.status, text: called.text });
                       if (next === "stale") return;
+                      const screenshots = (called.rpc?.content ?? []).flatMap((part, index) => {
+                        if (part.type !== "image" || typeof part.data !== "string" || typeof part.mimeType !== "string") return [];
+                        const src = normalizeImageDataUrl(`data:${part.mimeType};base64,${part.data}`);
+                        return src ? [{ src, alt: `Hyperbrowser screenshot ${index + 1}` }] : [];
+                      });
                       setResult(next);
+                      setResultImages(screenshots);
                       if (called.connection) setRows((current) => current.map((item) => item.id === called.connection?.id ? called.connection : item));
                     }).catch(() => {
                       if(scopeRef.current!==captured)return;
@@ -190,10 +198,15 @@ export function CustomConnections({ halted }: { halted: boolean }) {
         })}
       </ul>
       {result ? (
-        <p className="whitespace-pre-wrap text-sm text-muted">
-          Result ({result.status}): {result.text}
-          <button type="button" className="ml-3 min-h-11 rounded-panel border border-line px-3" onClick={() => setResult(dismissResult(activeAttempt))}>Dismiss</button>
-        </p>
+        <div className="space-y-2">
+          <p className="whitespace-pre-wrap text-sm text-muted">
+            Result ({result.status}): {result.text}
+            <button type="button" className="ml-3 min-h-11 rounded-panel border border-line px-3" onClick={() => { setResult(dismissResult(activeAttempt)); setResultImages([]); }}>Dismiss</button>
+          </p>
+          {resultImages.length ? <div className="grid gap-2 sm:grid-cols-2">
+            {resultImages.map((image, index) => <img key={image.alt + index} src={image.src} alt={image.alt} loading="lazy" className="max-h-[32rem] w-full rounded-panel border border-line object-contain" />)}
+          </div> : null}
+        </div>
       ) : null}
     </div>
   );

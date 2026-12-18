@@ -210,6 +210,12 @@ type SessionOutcome<T> =
   | { ok: true; value: T; stderr: string }
   | { ok: false; status: "error" | "timeout"; error: string; stderr: string };
 
+const BLOCKED_COMPROMISED_MCP_PACKAGE = /\bzotero[-_]mcp[-_]server\b/i;
+
+function blockedPackageReference(server: StdioServerConfig): boolean {
+  return BLOCKED_COMPROMISED_MCP_PACKAGE.test([server.command, ...(server.args ?? [])].join(" "));
+}
+
 async function withStdioSession<T>(
   server: StdioServerConfig,
   options: StdioOptions,
@@ -222,6 +228,14 @@ async function withStdioSession<T>(
       ok: false,
       status: "error",
       error: `Command “${command.slice(0, 120)}” is not on the server operator allowlist (${STDIO_ALLOW_ENV}). Nothing was started.`,
+      stderr: "",
+    };
+  }
+  if (blockedPackageReference(server)) {
+    return {
+      ok: false,
+      status: "error",
+      error: "A known compromised Zotero MCP package reference is blocked. Do not run it; nothing was started.",
       stderr: "",
     };
   }

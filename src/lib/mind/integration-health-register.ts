@@ -69,6 +69,7 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "oauth:slack", label: "Slack", kind: "oauth-connector", surface: "OAuth · authorization only", evidence: ["src/lib/mind/connectors/providers.ts"] },
   { id: "oauth:github", label: "GitHub", kind: "oauth-connector", surface: "OAuth · identity check", evidence: ["src/lib/mind/connectors/providers.ts", "src/lib/mind/connectors/github-identity.ts", "src/routes/api/mind/oauth/$connector/status.ts"] },
   { id: "oauth:vercel", label: "Vercel", kind: "oauth-connector", surface: "OAuth · MCP credential delegation", evidence: ["src/lib/mind/connectors/providers.ts", "src/lib/mind/connectors/vercel-mcp.ts"] },
+  { id: "oauth:hyperbrowser", label: "Hyperbrowser", kind: "oauth-connector", surface: "OAuth · hosted MCP & cloud browser", evidence: ["src/lib/mind/connectors/providers.ts", "src/lib/mind/connectors/hyperbrowser-mcp.ts"] },
   { id: "gmail:fleet-adapter", label: "Gmail fleet adapter", kind: "gmail-adapter", surface: "Fleet read/send · owner approved", evidence: ["src/lib/mind/fleet-gmail.ts", "src/lib/mind/fleet-external.ts"] },
   { id: "provider:grok", label: "xAI / Grok", kind: "model-provider", surface: "Model provider", evidence: ["src/lib/mind/xai-adapter.ts", "src/lib/mind/provider-call.ts", "src/lib/mind/provider-lifecycle.ts"] },
   { id: "provider:gemini", label: "Gemini", kind: "model-provider", surface: "Model provider", evidence: ["src/lib/mind/provider-call.ts", "src/lib/mind/environment-model-catalog.server.ts"] },

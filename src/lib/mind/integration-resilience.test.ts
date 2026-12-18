@@ -170,7 +170,7 @@ describe("circuit breaker", () => {
   });
 
   it("records and describes state using pure helpers without a registry", () => {
-    let now = 0;
+    const now = 0;
     const opened = circuitRecordFailure(undefined, "k", { now: () => now, failureThreshold: 1, cooldownMs: 1_000 });
     assert.equal(opened.state, "open");
     assert.equal(opened.openedAt, new Date(0).toISOString());

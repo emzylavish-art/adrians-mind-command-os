@@ -37,6 +37,7 @@ export type LegacyTurnDependencies = {
 export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, deps: LegacyTurnDependencies = {}) {
   const operationId = rpcOperationId(prepared.operationId, "legacy-chat");
   const refused = (error: string) => ({ ok: false as const, error, operationId, dispatched: false as const });
+  if (!prepared.userId?.trim()) return refused("Sign in is required. This chat request was not sent.");
   const stop = await (deps.halt ?? readHaltState)(prepared.userId);
   if (stop !== "off") return refused(stop === "on" ? "Emergency stop is on. This chat request was not sent." : "Emergency stop status is unavailable. This chat request was not sent.");
   if (prepared.dispatchBody) {

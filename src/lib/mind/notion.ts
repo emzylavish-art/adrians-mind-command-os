@@ -2,7 +2,7 @@ import type { NotionWriteOutcome } from "./notion-write-receipt.ts";
 import { classifyNotionFailure, type NotionFailureEvidence, type NotionOperation as NotionOperationKind } from "./notion-operation-status.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { NotionOperation, NotionOperationStore } from "./notion-operation-store.ts";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 
@@ -57,9 +57,19 @@ function prefFile(userId: string) {
   return join(directory, `${createHash("sha256").update(userId).digest("hex")}.json`);
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export function readNotionPref(userId: string): { disabled: boolean; ownerId: string | null } {
   try {
-    const parsed = JSON.parse(readFileSync(prefFile(userId), "utf8")) as { disabled?: boolean; ownerId?: string };
+    const file = prefFile(userId);
+    if (isSymlink(file)) return { disabled: false, ownerId: null };
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { disabled?: boolean; ownerId?: string };
     return { disabled: parsed.disabled === true, ownerId: typeof parsed.ownerId === "string" ? parsed.ownerId : null };
   } catch {
     return { disabled: false, ownerId: null };
@@ -67,8 +77,19 @@ export function readNotionPref(userId: string): { disabled: boolean; ownerId: st
 }
 
 export function writeNotionPref(userId: string, disabled: boolean) {
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(prefFile(userId), JSON.stringify({ disabled, ownerId: userId }));
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const file = prefFile(userId);
+  if (isSymlink(directory) || isSymlink(file)) {
+    throw new Error("Refusing to write Notion preferences through a symbolic link.");
+  }
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify({ disabled, ownerId: userId }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, file);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort cleanup */ }
+    throw err;
+  }
 }
 
 export function notionConnection(
@@ -165,6 +186,8 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(15_000),
       headers: { Authorization: `Bearer ${token}`, "Notion-Version": "2022-06-28", "Content-Type": "application/json" },
     });
   } catch {

@@ -10,10 +10,12 @@ function controlRevision(row?: { halted: boolean; stamp: string }): string {
   return row ? createHash("sha256").update(JSON.stringify([row.halted, row.stamp])).digest("hex") : "missing";
 }
 export async function readSharedHalt(sql: Sql, userId: string): Promise<HaltSnapshot> {
+  if (!userId || !userId.trim()) return { state: "unknown", revision: null };
   const [row] = await sql.query<{ halted: boolean; stamp: string }>("select halted, updated_at::text as stamp from mind_control where user_id=$1", [userId]);
   return { state: row?.halted ? "on" : "off", revision: controlRevision(row) };
 }
 export async function updateSharedHalt(sql: Sql, userId: string, on: boolean, expectedRevision?: string): Promise<ReturnType<typeof cancelOwnerJobsWithBuildSummary> | undefined> {
+  if (!userId || !userId.trim()) throw new Error("Sign in is required.");
   if (typeof on !== "boolean") throw new Error("Emergency stop requires an explicit boolean.");
   if (!sql.transaction) throw new Error("Atomic emergency control is unavailable.");
   return sql.transaction(async (tx) => {
@@ -30,7 +32,7 @@ export async function updateSharedHalt(sql: Sql, userId: string, on: boolean, ex
 }
 
 function sharedStorageRequired() {
-  return Boolean(resolveDatabaseUrl() || process.env.VERCEL || process.env.GROK_PROJECT_ID);
+  return Boolean(resolveDatabaseUrl() || process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID);
 }
 
 async function sharedSql() {
@@ -41,7 +43,7 @@ async function sharedSql() {
 }
 
 export async function readHaltState(userId: string): Promise<"on" | "off" | "unknown"> {
-  if (!userId) return "unknown";
+  if (!userId || !userId.trim()) return "unknown";
   try {
     if (!sharedStorageRequired()) return readHaltFile(userId).halted ? "on" : "off";
     const sql = await sharedSql();
@@ -54,7 +56,7 @@ export async function readHaltState(userId: string): Promise<"on" | "off" | "unk
 }
 
 export async function readHaltSnapshot(userId: string): Promise<HaltSnapshot> {
-  if (!userId) return { state: "unknown", revision: null };
+  if (!userId || !userId.trim()) return { state: "unknown", revision: null };
   try {
     if (sharedStorageRequired()) return await readSharedHalt(await sharedSql(), userId);
     const revision = haltFileRevision(userId);
@@ -80,7 +82,7 @@ export async function setDurableHalt(userId: string, on: boolean, expectedRevisi
 }
 
 async function applyDurableHalt(userId: string, on: boolean, expectedRevision?: string): Promise<HaltSaveResult> {
-  if (!userId) return { ok: false, error: "Sign in is required." };
+  if (!userId || !userId.trim()) return { ok: false, error: "Sign in is required." };
   if (typeof on !== "boolean") return { ok: false, error: "Emergency stop requires an explicit boolean. Existing state was preserved." };
   try {
     let sharedCancellation: ReturnType<typeof cancelOwnerJobsWithBuildSummary> | undefined;

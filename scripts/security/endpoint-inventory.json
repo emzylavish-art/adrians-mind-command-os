@@ -58,6 +58,28 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/account-profile.ts",
+      "path": "/api/mind/account-profile",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Reads bind to the verified account. Same-origin edits require the owner, valid profile fields and current profile revision.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/account-profile.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "searchParams.get(\"owner\") !== owner",
+            "body.owner !== owner",
+            "saveAccountProfile(sql, owner"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/agent.ts",
       "path": "/api/mind/agent",
       "methods": [
@@ -70,11 +92,30 @@
           "file": "src/lib/mind/agent-run.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite",
+            "decideRequestIsolation",
             "read.body.expectedOwnerId !== userId",
             "await readAuthorizedAgentContext(userId, read.body)",
             "readAuthorizedNativeConnector(userId, native",
             "await haltIsOn(userId)"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/build/acceptance.ts",
+      "path": "/api/mind/build/acceptance",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner scopes records and dispatch; origin guard and emergency stop precede the isolated 10-step hosted Build acceptance sequence.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/build/acceptance.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin",
+            "haltIsOn"
           ]
         }
       ]
@@ -426,6 +467,27 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/hyperbrowser/key.ts",
+      "path": "/api/mind/hyperbrowser/key",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner manages a per-account encrypted Hyperbrowser API key; same-origin protection and rate limiting precede credential changes.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/hyperbrowser/key.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin",
+            "allowSharedMindRequest",
+            "saveOwnerHyperbrowserApiKey",
+            "removeOwnerHyperbrowserApiKey"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/kimi/browser.ts",
       "path": "/api/mind/kimi/browser",
       "methods": [
@@ -649,19 +711,11 @@
         {
           "file": "src/routes/api/mind/managed-browser.ts",
           "requires": [
-            "assertSameOrigin(request)",
             "requireUserId",
-            "parsed.body.owner !== owner",
-            "managedBrowserRequest(await getSql(), owner"
-          ]
-        },
-        {
-          "file": "src/lib/mind/managed-browser.server.ts",
-          "requires": [
-            "workerId(owner, id)",
-            "where user_id=$1 and session_id=$2",
-            "options.origins.has(target.origin)",
-            "pending=$3"
+            "assertSameOrigin",
+            "readOwnerHyperbrowserApiKey",
+            "managedBrowserConfig",
+            "managedBrowserRequest(sql, owner, parsed.body, options)"
           ]
         }
       ]
@@ -753,7 +807,7 @@
           "file": "src/lib/mind/media/cloud/http.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -771,7 +825,7 @@
           "file": "src/lib/mind/media/cloud/http.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -789,7 +843,7 @@
           "file": "src/lib/mind/media/cloud/http.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -808,7 +862,7 @@
           "file": "src/lib/mind/media/imagine-http.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -826,7 +880,7 @@
           "file": "src/lib/mind/media/storage/http.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -844,7 +898,7 @@
           "file": "src/lib/mind/media/storage/http.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -1438,6 +1492,46 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/permissions.ts",
+      "path": "/api/mind/permissions",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Unified owner-scoped Permission Center gate; origin guard precedes mutation, non-owner actors are refused, and Windows OS grants remain false.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/permissions.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/provider-brain-vault.ts",
+      "path": "/api/mind/provider-brain-vault",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Verified session/bearer owner inspects native desktop vault availability and performs owner-scoped read/write/remove operations; same-origin, rate limit and expectedOwnerId guards precede host bridge calls.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/provider-brain-vault.ts",
+          "requires": [
+            "requireUserId",
+            "assertSameOrigin(request)",
+            "allowSharedMindRequest",
+            "input.expectedOwnerId !== ownerId"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/providers.ts",
       "path": "/api/mind/providers",
       "methods": [
@@ -1685,7 +1779,7 @@
           "file": "src/lib/mind/turn.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -1742,7 +1836,7 @@
           "file": "src/lib/mind/voice/http.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -1760,7 +1854,7 @@
           "file": "src/lib/mind/voice/http.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]
@@ -1778,7 +1872,7 @@
           "file": "src/lib/mind/voice/http.server.ts",
           "requires": [
             "requireUserId",
-            "decideFetchSite"
+            "decideRequestIsolation"
           ]
         }
       ]

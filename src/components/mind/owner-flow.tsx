@@ -105,7 +105,7 @@ export function OwnerFlow(props: {
         <div>
           <p className="text-xs uppercase tracking-wide text-muted">Windows software</p>
           <h2 className="mt-1 text-lg font-semibold">Download Adrian's Mind</h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted" data-testid="windows-installer-ready">The Windows release is a 6.4 GB download in four parts. Download part00 through part03, join them in order and verify the full SHA-256 before opening the installer. The full package is unsigned.</p>
+          <p className="mt-1 max-w-2xl text-sm text-muted" data-testid="windows-installer-ready">The Windows release is a 6.4 GB download in four parts. Download part00 through part03, join them in order and verify the full SHA-256 before opening the installer. The full package is unsigned. A download is not a permission Windows has granted; Windows desktop actions stay refused until a companion is installed and you approve each exact action.</p>
           <a className="mt-3 inline-flex min-h-11 items-center rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink" href={INSTALLER_HREF} data-testid="download-installer">Open Windows release</a>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -117,7 +117,7 @@ export function OwnerFlow(props: {
         {props.recording ? <>Recording this tab · <ElapsedTime startedAt={props.recordingStartedAt} seconds={props.recordingSeconds ?? 0} />s. Closing this tab stops it. It cannot continue after the tab closes.</> : "Microphone is off. Open Speak and press the mic. Recording stays in this tab only. Closing the tab stops it."}
       </p>
       {props.recording ? <button type="button" className="mt-2 inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm" onClick={props.onStopRecording}>Stop recording</button> : null}
-      <p className={"mt-3 text-sm font-semibold " + (props.halted ? "text-rose-300" : "text-emerald-300")} data-testid="owner-flow-halt">{props.halted ? "Emergency stop is on. EVE can press Clear on Speak." : "Emergency stop is off. Only you can press the stop. EVE can press Clear."}</p>
+      <p className={"mt-3 text-sm font-semibold " + (props.halted ? "text-rose-300" : "text-emerald-300")} data-testid="owner-flow-halt">{props.halted ? "Emergency stop is on. Approve and Run stay disabled. EVE cannot clear it." : "Emergency stop is off. Only you can press the stop. EVE cannot press or clear it."}</p>
       <h3 className="mt-4 text-sm font-semibold">Hosted workspace</h3>
       <ul className="mt-2 grid gap-3">
         {HOSTED_ACTIONS.map((action) => (

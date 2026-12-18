@@ -283,6 +283,7 @@ async function importLegacy(db: RegistryDb, userId: string, fileServers: Registr
 }
 
 export async function loadRegistry(userId: string, db?: RegistryDb | null): Promise<RegistryLoad> {
+  if (!userId?.trim()) return { servers: withBuiltin([]), persistence: "missing_config", legacyFilePresent: false };
   const registryFile = readLegacyRegistryFile(userId);
   const connectedFile = readConnectedLegacyFile(userId);
   const legacyServers = mergeLegacy(registryFile.servers, connectedFile.servers);
@@ -315,6 +316,9 @@ export async function saveRegistry(
   servers: RegistryRecord[],
   db?: RegistryDb | null,
 ): Promise<{ ok: true; persistence: RegistryPersistence } | { ok: false; code: "missing_config"; error: string }> {
+  if (!userId?.trim()) {
+    return { ok: false, code: "missing_config", error: "Sign in is required. Nothing was saved." };
+  }
   const next = withBuiltin(servers);
   if (next.some((server) => server.secretUnreadable)) {
     return {
@@ -347,6 +351,7 @@ export function registryCanPersist(load: RegistryLoad, db?: RegistryDb | null): 
 
 /** Delete only this owner's row, retaining a secret-free marker for legacy imports. */
 export async function deleteRegistryServer(userId: string, id: string, db?: RegistryDb | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required. Nothing was removed." };
   if (!id || id === BUILTIN_ID) return { ok: false, error: "That MCP server cannot be removed. Nothing was removed." };
   const tombstone: RegistryRecord = { id, label: "", kind: "http", enabled: false, deleted: true };
   if (db) {

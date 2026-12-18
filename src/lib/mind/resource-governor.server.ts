@@ -10,8 +10,8 @@ export async function getResourcePolicy(owner: string, db?: Sql): Promise<{ poli
   return row ? { policy: readResourcePolicy(row.policy), revision: row.revision } : { policy: { ...DEFAULT_RESOURCE_POLICY, prices: {} }, revision: 0 };
 }
 export async function saveResourcePolicy(owner: string, value: unknown, expectedRevision: number, db?: Sql): Promise<number> {
-  const policy = readResourcePolicy(value);
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("Invalid policy revision.");
+  const policy = readResourcePolicy(value);
   const sql = db ?? await database();
   if (!sql.transaction) throw new Error("Atomic policy storage is unavailable.");
   return sql.transaction(async (tx) => {
@@ -22,6 +22,9 @@ export async function saveResourcePolicy(owner: string, value: unknown, expected
   });
 }
 export async function reserveResourceOperation(input: { owner: string; taskId: string; provider: string; model: string; free: boolean; freeOnly?: boolean; unknownCost?: boolean; unknownTokens?: boolean; inputTokens: number; outputTokens: number; db?: Sql }): Promise<ResourceReservation> {
+  if (!Number.isSafeInteger(input.inputTokens) || input.inputTokens < 0 || !Number.isSafeInteger(input.outputTokens) || input.outputTokens < 0) {
+    throw new Error("Invalid token reservation estimate.");
+  }
   const sql = input.db ?? await database();
   if (!sql.transaction) throw new Error("Atomic resource authorization is unavailable.");
   const day = new Date().toISOString().slice(0, 10);
@@ -71,7 +74,10 @@ export async function governedModelCall<T extends { ok: boolean; usage?: { promp
   let reservation: ResourceReservation;
   try {
     if (input.signal?.aborted) throw new Error("Canceled before dispatch.");
-    reservation = await reserveResourceOperation({ owner: input.owner, taskId: input.taskId, provider: input.provider, model: input.model, free: isAutomaticallyFreeModelRoute(input.provider, input.model, process.env.LOCAL_MODEL_URL), freeOnly: input.freeOnly, unknownTokens: input.unknownTokens, unknownCost: input.unknownCost, inputTokens: Math.ceil(input.inputChars / 3), outputTokens: input.outputTokens ?? 1024 });
+    if (!Number.isFinite(input.inputChars) || input.inputChars < 0) throw new Error("Invalid input size for resource reservation.");
+    const outputTokens = input.outputTokens ?? 1024;
+    if (!Number.isSafeInteger(outputTokens) || outputTokens < 0) throw new Error("Invalid output token estimate.");
+    reservation = await reserveResourceOperation({ owner: input.owner, taskId: input.taskId, provider: input.provider, model: input.model, free: isAutomaticallyFreeModelRoute(input.provider, input.model, process.env.LOCAL_MODEL_URL), freeOnly: input.freeOnly, unknownTokens: input.unknownTokens, unknownCost: input.unknownCost, inputTokens: Math.ceil(input.inputChars / 3), outputTokens });
   } catch (error) { return { ok: false, text: "", model: input.model, httpStatus: 403, error: error instanceof Error ? error.message : "Resource authorization unavailable. Nothing was sent." }; }
   let started = false;
   try {

@@ -5,6 +5,8 @@ import { writeToolRun } from "./notion-record.ts";
 
 /** Called only after a server-side adapter supplies the outcome. Never accepts client outcomes. */
 export async function issueDurableExecution(sql: Sql, ownerId: string, outcome: ExecutionOutcome, now = Date.now()): Promise<string> {
+  if (!ownerId.trim()) throw new Error("Sign in is required.");
+  if (!outcome.tool.trim()) throw new Error("Execution tool identity is required.");
   const id = randomUUID();
   const safe: ExecutionOutcome = {
     tool: outcome.tool.slice(0, 80), action: outcome.action === "voice" ? "voice" : "chat",

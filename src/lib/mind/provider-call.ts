@@ -216,7 +216,7 @@ export async function callConfiguredProvider(input: {
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     input.onDispatch?.();
-    response = await input.fetch(target.url, { method: "POST", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
+    response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
   } catch {
     if (circuits) circuits.failure(circuitKey, { status: null });
     const backoff = adaptiveBackoffMs({ attempt: 1, baseMs: input.backoffBaseMs, maxMs: input.backoffMaxMs, rng: input.rng });
@@ -333,7 +333,7 @@ export async function routeSelectedModel(input: {
     let response: Awaited<ReturnType<FetchLike>>;
     try {
       input.onDispatch?.();
-      response = await input.fetch(url, { method: "POST", signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
+      response = await input.fetch(url, { method: "POST", redirect: "error", signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
     } catch {
       return { ...route, dispatched: true, ok: false, text: "", error: "Local model runner could not be reached. Nothing was substituted.", model: "model unknown" };
     }

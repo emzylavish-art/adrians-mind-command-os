@@ -1,8 +1,9 @@
 import { readBearerToken } from "@/lib/auth/bearer";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { haltIsOn } from "@/lib/mind/halt.server";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import { requireUserId } from "@/lib/auth/verify.server";
-import { decideFetchSite } from "@/lib/mind/request-guard";
+import { decideRequestIsolation } from "@/lib/mind/request-guard";
 import { storeMedia, storageStatusForOwner } from "./rotation.ts";
 import { MAX_UPLOAD_BYTES } from "./types.ts";
 import { sanitizeFolderSegments, sanitizeStorageFileName } from "./safe-name.ts";
@@ -14,6 +15,13 @@ const MAX_HITS = 30;
 
 function rateLimited(userId: string): boolean {
   const now = Date.now();
+  if (hits.size > 512) {
+    for (const [key, timestamps] of hits) {
+      const active = timestamps.filter((t) => now - t < WINDOW_MS);
+      if (active.length) hits.set(key, active);
+      else hits.delete(key);
+    }
+  }
   const prev = (hits.get(userId) ?? []).filter((t) => now - t < WINDOW_MS);
   if (prev.length >= MAX_HITS) {
     hits.set(userId, prev);
@@ -32,14 +40,7 @@ function json(body: unknown, status = 200) {
 }
 
 function guardSite(request: Request): Response | null {
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked" }, 403);
   }
   return null;
@@ -79,6 +80,14 @@ export async function handleStorageUpload(request: Request): Promise<Response> {
 
   if (rateLimited(userId)) {
     return json({ ok: false, error: "Too many storage uploads. Wait a minute and try again." }, 429);
+  }
+
+  try {
+    if (await haltIsOn(userId)) {
+      return json({ ok: false, error: "Emergency stop is on. Storage upload was blocked." }, 403);
+    }
+  } catch {
+    return json({ ok: false, error: "Emergency stop status is unavailable. Storage upload was blocked." }, 503);
   }
 
   const parsed = await readJsonObjectBody(request, MAX_UPLOAD_BYTES * 2 + 4096);
@@ -151,10 +160,10 @@ export async function handleStorageStatus(request: Request): Promise<Response> {
   try {
     userId = await userIdFrom(request);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unauthorized";
+    const status = sessionErrorStatus(error);
     return json(
-      { ok: false, error: message === "Unauthorized" ? "Sign in is required." : stripSecrets(message) },
-      message === "Unauthorized" ? 401 : 403,
+      { ok: false, error: status === 401 ? "Sign in is required." : stripSecrets(error instanceof Error ? error.message : "Session verification is unavailable.") },
+      status,
     );
   }
 

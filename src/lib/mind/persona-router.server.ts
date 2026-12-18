@@ -62,7 +62,7 @@ export async function recordRouterClassification(
   receipt: PersonaRouteReceipt | undefined,
   db?: Sql,
 ): Promise<{ logged: boolean; messageHash?: string }> {
-  if (!ownerId || !receipt) return { logged: false };
+  if (!ownerId?.trim() || !receipt) return { logged: false };
   try {
     const record = await buildClassificationLogRecord(message, {
       label: receipt.label,

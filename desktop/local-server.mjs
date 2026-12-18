@@ -1,10 +1,11 @@
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
-import { extname, join, normalize } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const serverDir = fileURLToPath(new URL(".", import.meta.url));
-const publicDir = join(serverDir, "..", "public");
+const publicDir = resolve(join(serverDir, "..", "public"));
+const MAX_BODY_BYTES = 256 * 1024;
 const host = process.env.NITRO_HOST || process.env.HOST || "127.0.0.1";
 const port = Number(process.env.NITRO_PORT || process.env.PORT || 41731);
 
@@ -52,6 +53,8 @@ async function grokText(text) {
   try {
     response = await fetch("https://api.x.ai/v1/responses", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(25_000),
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify({
         model: "grok-4.3",
@@ -74,8 +77,9 @@ async function grokText(text) {
 }
 
 async function serveFile(pathname) {
-  const file = normalize(join(publicDir, pathname));
-  if (!file.startsWith(normalize(publicDir))) return null;
+  const decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
+  const file = resolve(publicDir, decoded);
+  if (file !== publicDir && !file.startsWith(publicDir + sep)) return null;
   const info = await stat(file);
   if (!info.isFile()) return null;
   return { body: await readFile(file), type: types[extname(file)] || "application/octet-stream" };
@@ -86,7 +90,16 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === "POST" && url.pathname === "/api/mind/turn") {
       const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
+      let total = 0;
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > MAX_BODY_BYTES) {
+          res.writeHead(413, { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff" });
+          res.end(JSON.stringify({ error: "Request body too large." }));
+          return;
+        }
+        chunks.push(chunk);
+      }
       let text = "";
       try {
         text = String(JSON.parse(Buffer.concat(chunks).toString("utf8")).text || "");
@@ -95,24 +108,24 @@ const server = createServer(async (req, res) => {
       }
       const local = text.trim() ? await localText(text) : null;
       if (local) {
-        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" });
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         res.end(sse(local));
         return;
       }
       const model = await grokText(text);
-      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
       res.end(sse(model, model.startsWith("grok-4.3") ? "grok-4.3" : "adrian-local"));
       return;
     }
     if (req.method === "GET") {
       const found = await serveFile(url.pathname === "/" ? "/index.html" : url.pathname).catch(() => null);
       if (found) {
-        res.writeHead(200, { "content-type": found.type, "cache-control": "no-store" });
+        res.writeHead(200, { "content-type": found.type, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         res.end(found.body);
         return;
       }
       if (!url.pathname.startsWith("/api/") && !url.pathname.startsWith("/assets/")) {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         res.end(shell);
         return;
       }

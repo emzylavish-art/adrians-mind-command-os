@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDraft, emptyLibrary, latestVersion, loadLibrary, reviewDraft, reviseDraft, serializeLibrary, suggestCuration } from "./skill-library.ts";
+import { createDraft, emptyLibrary, latestVersion, loadLibrary, reviewDraft, reviseDraft, restoreDraftVersion, serializeLibrary, suggestCuration } from "./skill-library.ts";
 
 const content = { title: "Weekly review", summary: "Review", body: "Read and list work; this is inert text." };
 
@@ -53,4 +53,17 @@ test("curation returns deterministic suggestions without mutating drafts", () =>
   assert.deepEqual(suggestCuration(draft), suggestCuration(draft));
   assert.equal(serializeLibrary(draft), before);
   assert.equal(draft.drafts[0]?.versions[0]?.status, "draft");
+});
+
+test("restoring a historical version appends a new inactive version without rewriting history", () => {
+  const first = createDraft(emptyLibrary(), { title: "Original", summary: "First version", body: "original instructions" });
+  const id = first.drafts[0]!.id;
+  const second = reviseDraft(first, id, { title: "Updated", summary: "Second version", body: "updated instructions" });
+  const restored = restoreDraftVersion(second, id, 1);
+  const versions = restored.drafts[0]!.versions;
+  assert.equal(versions.length, 3);
+  assert.equal(versions[0]!.content.body, "original instructions");
+  assert.equal(versions[1]!.content.body, "updated instructions");
+  assert.equal(versions[2]!.content.body, "original instructions");
+  assert.equal(versions[2]!.status, "draft");
 });

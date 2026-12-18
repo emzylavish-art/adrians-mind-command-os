@@ -68,6 +68,42 @@ jobs:
           REHEARSAL_PORT: ${{ job.services.postgres.ports[5432] }}
           REHEARSAL_CONTAINER: ${{ job.services.postgres.id }}
 
+  repo-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - name: Run the repository's aggregate npm test command
+        run: npm test
+      - name: Run the reviewed frontend architecture budget
+        run: node scripts/frontend-architecture.mjs
+      - name: Start app-env-aware development server
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 8080 > "$RUNNER_TEMP/mind-vite.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/mind-vite.pid"
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:8080/__app-env > "$RUNNER_TEMP/mind-app-env.json"; then
+              cat "$RUNNER_TEMP/mind-app-env.json"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/mind-vite.log"
+          exit 1
+      - name: Verify development and build authentication invariants
+        run: npm run check:auth -- --dev-url http://127.0.0.1:8080
+      - name: Stop development server
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/mind-vite.pid"; then
+            kill "$(cat "$RUNNER_TEMP/mind-vite.pid")" 2>/dev/null || true
+          fi
+
   dependency-audit-diagnostic:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -203,7 +239,7 @@ jobs:
           test -s "$report/eslint.json"
       - name: Record production baseline diagnostics
         run: |
-          baseline=18d5b9364e6bdcfec028eeccf56fe596946ed8ce
+          baseline="${{ github.event.pull_request.base.sha || github.event.before }}"
           report="$RUNNER_TEMP/mind-lint"
           worktree="$RUNNER_TEMP/mind-lint-base"
           git fetch --no-tags --depth=1 origin "$baseline"

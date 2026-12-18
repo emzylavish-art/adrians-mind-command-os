@@ -1,4 +1,4 @@
-"""Pluggable backend slot — model-agnostic. Zack plugs Chatterbox / CosyVoice3 on his PC."""
+"""Pluggable model-agnostic voice backend contract for the dedicated voice host."""
 
 from __future__ import annotations
 

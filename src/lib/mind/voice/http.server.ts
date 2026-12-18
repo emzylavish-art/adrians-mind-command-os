@@ -12,7 +12,8 @@ import { dispatchContext, reserveDispatchAttempt, runSettledDispatch, type Reser
 import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { STT_MODEL } from "./stt.ts";
 import { OPENAI_STT_MODEL, OPENAI_TTS_MODEL } from "./provider-fallback.ts";
-import { decideFetchSite } from "../request-guard.ts";
+import { decideRequestIsolation } from "../request-guard.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
@@ -60,14 +61,7 @@ async function defaultRequireUser(request: Request): Promise<string> {
 
 async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
   if (request.method !== "POST") return { ok: false, response: json({ ok: false, error: "Method not allowed.", dispatched: false }, 405) };
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return { ok: false, response: json({ ok: false, error: "Forbidden: cross-site request blocked", dispatched: false }, 403) };
   }
   try {
@@ -76,7 +70,8 @@ async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; 
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
     if (message === "Unauthorized") return { ok: false, response: coded("unauthenticated", 401, false) };
-    return { ok: false, response: json({ ok: false, code: "unauthenticated", error: message, dispatched: false }, 403) };
+    const status = sessionErrorStatus(error);
+    return { ok: false, response: json({ ok: false, code: status === 401 ? "unauthenticated" : "auth_unavailable", error: message, dispatched: false }, status) };
   }
 }
 
@@ -95,10 +90,10 @@ async function reserveAudio(ownerId: string, context: MonetaryDispatchContext, d
   return reserved.ok ? reserved : { ok: false as const, response: json({ ok: false, error: reserved.error, approvalId: reserved.approvalId, dispatched: false }, reserved.status) };
 }
 
-function speechContext(request: Request, body: Record<string, unknown>, selected: { provider: "xai" | "openai" }, stage: "stt" | "tts", args: unknown) {
+function speechContext(request: Request, body: Record<string, unknown>, selected: { provider: "xai" | "openai" | "local-vps" }, stage: "stt" | "tts", args: unknown) {
   const provider = typeof body.provider === "string" && body.provider.startsWith("custom:") ? body.provider : selected.provider;
   // The xAI TTS contract has no model parameter. A monetary policy requires a separately priced model/session contract.
-  const model = stage === "stt" ? selected.provider === "xai" ? STT_MODEL : OPENAI_STT_MODEL : selected.provider === "openai" ? OPENAI_TTS_MODEL : "";
+  const model = stage === "stt" ? selected.provider === "xai" ? STT_MODEL : OPENAI_STT_MODEL : selected.provider === "openai" ? OPENAI_TTS_MODEL : selected.provider === "local-vps" ? "VoxCPM2" : "";
   return dispatchContext({ operationId: request.headers.get("x-mind-operation-id") || body.operationId, taskId: body.taskId ?? body.operationId, projectId: body.projectId,
     provider, model, stage, args, textOnly: false });
 }

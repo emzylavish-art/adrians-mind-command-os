@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createECDH, randomBytes, randomUUID } from "node:crypto";
+import { createECDH, createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -36,6 +36,13 @@ test("validates background zones, quiet hours and approved browser endpoints", (
   assert.equal(deliveryAllowed({ urgent: true }, quiet, duringQuiet), true);
   assert.equal(deliveryAllowed({ urgent: true }, { ...quiet, urgent: false }, duringQuiet), false);
   assert.equal(deliveryAllowed({ urgent: false }, quiet, new Date("2026-11-28T12:00:00Z")), true);
+  assert.equal(deliveryAllowed({ urgent: false, channels: [] }, quiet, new Date("2026-11-28T12:00:00Z"), "push"), false);
+  assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, new Date("2026-11-28T12:00:00Z"), "push"), true);
+  assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, new Date("2026-11-28T12:00:00Z"), "email"), false);
+  const midday = new Date("2026-11-28T12:00:00Z");
+  assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, midday, "push"), true);
+  assert.equal(deliveryAllowed({ urgent: false, channels: ["push"] }, quiet, midday, "email"), false);
+  assert.equal(deliveryAllowed({ urgent: false, channels: [] }, quiet, midday, "push"), false);
   assert.equal(deliveryPreferences({ ...settings, zone: "fake" }), null);
   const subscription = deviceSubscription();
   assert.deepEqual(parseDeviceSubscription(subscription), subscription);
@@ -196,6 +203,12 @@ test("durable delivery binds consent and current recipient, deduplicates competi
     ws.audit.push({ id: "old", action: "previous activity", at: new Date(enrolled - 86_400_000).toISOString(), target: "", result: "" });
     ws.audit.push({ id: "new", action: "new activity", at: new Date(enrolled).toISOString(), target: "", result: "private" });
     ws.audit.push({ id: "future", action: "future activity", at: new Date(enrolled + 60_000).toISOString(), target: "", result: "" });
+    // Existing reminders have no explicit push/email consent and must stay in-app.
+    ws.schedules.push({
+      id: "legacy-reminder", kind: "reminder", name: "Legacy reminder", reminderText: "Private reminder text",
+      occurrences: [{ id: "legacy-reminder-occurrence", dueAt: new Date(enrolled).toISOString(),
+        updatedAt: new Date(enrolled).toISOString(), state: "completed", detail: "Private reminder text" }],
+    } as unknown as typeof ws.schedules[number]);
     await sql.query("insert into mind_snapshot(user_id,payload) values($1,$2::jsonb)", ["a", JSON.stringify(ws)]);
     const now = new Date(enrolled + 1000);
     await Promise.all([runNotificationPass(sql, transports, now), runNotificationPass(sql, transports, now)]);
@@ -272,4 +285,44 @@ test("durable delivery binds consent and current recipient, deduplicates competi
     assert.equal(revokedAfterClaim, true);
     assert.deepEqual(mail, [recipient]);
   } finally { await db.close(); }
+});
+
+test("notification reconciliation advances past already-covered recent events", async t => {
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0026_notification_delivery.sql", "0032_notification_preference_revisions.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  await sql.query('insert into "user"(id,name,email,"emailVerified") values($1,$1,$2,true)', ["owner", recipient]);
+  const delivered: string[] = [];
+  const transports: NotificationTransports = { email: { send: async to => { delivered.push(to); return "accepted"; } } };
+  assert.equal((await updateNotificationDelivery(sql, "owner", {
+    action: "enable", channel: "email", preferences: settings,
+  }, transports)).status, 200);
+  const now = new Date(Date.now() + 5_000);
+  const ws = emptyWorkspace();
+  for (let index = 0; index < 50; index += 1) {
+    ws.audit.push({ id: "backlog-" + String(index).padStart(2, "0"), action: "completed", at: new Date(now.getTime() - 1000).toISOString(), target: "", result: "event " + index });
+  }
+  await sql.query("insert into mind_snapshot(user_id,payload) values($1,$2::jsonb)", ["owner", JSON.stringify(ws)]);
+  const [target] = await sql.query<{ id: string; preference_revision: string }>(
+    "select id,preference_revision::text from mind_notification_target where user_id=$1 and channel='email'", ["owner"],
+  );
+  assert.ok(target);
+  const covered = Array.from({ length: 48 }, (_, index) => createHash("sha256").update("activity:backlog-" + String(index).padStart(2, "0")).digest("hex"));
+  for (const hash of covered) {
+    await sql.query("insert into mind_notification_delivery(target_id,event_hash,urgent,state,attempted_at,preference_revision) values($1,$2,false,'accepted',$3,$4)",
+      [target.id, hash, now.toISOString(), target.preference_revision]);
+  }
+  const first = await runNotificationPass(sql, transports, now);
+  assert.equal(first.accepted, 1);
+  assert.deepEqual(delivered, [recipient]);
+  const second = await runNotificationPass(sql, transports, now);
+  assert.equal(second.accepted, 1);
+  assert.deepEqual(delivered, [recipient, recipient]);
+  const receipts = await sql.query<{ event_hash: string }>(
+    "select event_hash from mind_notification_delivery where target_id=$1 order by event_hash", [target.id],
+  );
+  assert.equal(receipts.length, 50);
 });

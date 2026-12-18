@@ -43,8 +43,14 @@ def _hash(value: str) -> str:
 
 
 def _safe_redirect(uri: str) -> bool:
+    if not isinstance(uri, str) or any(ch.isspace() or ord(ch) < 32 for ch in uri):
+        return False
     parsed = urlparse(uri)
-    return bool(parsed.scheme and parsed.netloc and parsed.fragment == "")
+    if parsed.fragment != "" or parsed.username is not None or parsed.password is not None or not parsed.hostname:
+        return False
+    if parsed.scheme == "https":
+        return True
+    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1")
 
 
 def _synchronized(method):
@@ -61,7 +67,16 @@ class OAuthManager:
 
     def __init__(self, issuer: str, *, audience: str | None = None, ttl: int = 600,
                  access_ttl: int = 3600, secret: str | None = None):
-        if not issuer.startswith("https://"):
+        parsed_issuer = urlparse(issuer) if isinstance(issuer, str) else None
+        if (
+            not parsed_issuer
+            or parsed_issuer.scheme != "https"
+            or not parsed_issuer.hostname
+            or parsed_issuer.username is not None
+            or parsed_issuer.password is not None
+            or parsed_issuer.query
+            or parsed_issuer.fragment
+        ):
             raise ValueError("OAuth issuer must be an HTTPS URL")
         self.issuer = issuer.rstrip("/")
         self.audience = audience or self.issuer
@@ -105,6 +120,9 @@ class OAuthManager:
     @_synchronized
     def authorize(self, params: dict, *, subject: str, now: int | None = None) -> str:
         now = int(time.time() if now is None else now)
+        for key, item in list(self.codes.items()):
+            if item["expires"] <= now:
+                self.codes.pop(key, None)
         client_id = params.get("client_id", "")
         client = self.clients.get(client_id)
         redirect_uri = params.get("redirect_uri", "")
@@ -137,7 +155,11 @@ class OAuthManager:
             raise OAuthError("unsupported_grant_type", "Only authorization_code and refresh_token are supported.")
         if grant_type == "refresh_token":
             refresh_hash = _hash(params.get("refresh_token", ""))
-            previous = next((record for record in self.tokens.values() if record.get("refresh_hash") == refresh_hash), None)
+            previous = next(
+                (record for record in self.tokens.values()
+                 if hmac.compare_digest(record.get("refresh_hash", ""), refresh_hash)),
+                None,
+            )
             if not previous or previous.get("refresh_expires", 0) <= now:
                 raise OAuthError("invalid_grant", "Refresh token is invalid or expired.")
             if params.get("client_id") != previous["client_id"]:
@@ -162,7 +184,7 @@ class OAuthManager:
         verifier = params.get("code_verifier", "")
         if not isinstance(verifier, str) or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier):
             raise OAuthError("invalid_grant", "PKCE verifier must contain 43..128 unreserved ASCII characters.")
-        if _b64(hashlib.sha256(verifier.encode("ascii")).digest()) != record["challenge"]:
+        if not hmac.compare_digest(_b64(hashlib.sha256(verifier.encode("ascii")).digest()), record["challenge"]):
             raise OAuthError("invalid_grant", "PKCE verification failed.")
         access = secrets.token_urlsafe(48)
         refresh = secrets.token_urlsafe(48)

@@ -34,6 +34,7 @@ export async function transcribeWavBytes(input: {
   try {
     response = await fetchImpl(STT_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(input.timeoutMs ?? 30_000),
       headers: { Authorization: `Bearer ${input.apiKey}` },
       body: form,

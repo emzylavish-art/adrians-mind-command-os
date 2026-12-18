@@ -26,6 +26,7 @@ import { isStatusUnavailable, unavailableStatus } from "./service-board-status.t
 import { OwnerRequestGate } from "./owner-request-gate.ts";
 import { discoveryFailureState } from "./provider-health.ts";
 import { buildProviderChatRequest, parseProviderText, providerWireProtocol, modelDiscoveryHeaders } from "./ai-provider-native.ts";
+import { modelProviderDirectory } from "./service-board-provider.ts";
 
 function compile(path: URL, imports: Record<string, unknown>) {
   const module = { exports: {} as Record<string, any> };
@@ -132,6 +133,14 @@ test("C5 AA013 actual provider route rejects a stale form owner before any mutat
     "@/lib/mind/rate-limit.server": { allowSharedMindRequest: () => true },
     "@/lib/mind/environment-model-catalog.server": { listEnvironmentModelCatalogs: async () => [] },
     "@/lib/mind/halt.server": { readHaltState: () => "off" },
+    "@/lib/mind/ai-hub-policy.server": {
+      loadAiHubGuardrails: () => ({ version: 1, zeroSpendByDefault: true, paidOptInProviders: [], requireApprovedFallbackRules: true, blockConfidentialFallback: true, approvedFallbackRules: [] }),
+      buildHubProviderStatuses: () => [],
+      saveAiHubGuardrails: async () => ({ ok: true, guardrails: { version: 1, zeroSpendByDefault: true, paidOptInProviders: [], requireApprovedFallbackRules: true, blockConfidentialFallback: true, approvedFallbackRules: [] } }),
+    },
+    "@/lib/mind/permission-center.server": {
+      recordPermissionCenterEvent: async () => {},
+    },
     "@/lib/mind/ai-provider-config.server": {
       listAiProviders: async () => [],
       saveAiProvider: async () => { mutations++; return { ok: true, provider: { id: "new" } }; },
@@ -192,16 +201,19 @@ test("C5 AA003 rendered Plugins badges distinguish sign-in, unavailable and a co
       "@/lib/mind/connectors/oauth-return": { rememberOAuthReturn: () => undefined },
       "lucide-react": { AudioLines: () => null, Image: () => null, Monitor: () => null, Search: () => null, Cpu: () => null },
       "./connector-directory": { ConnectorDirectory: () => null },
+      "./cloud-browser-settings": { CloudBrowserSettings: () => null },
       "@/lib/mind/connector-directory": { knownBrandLogo },
       "./focus-connection": { focusConnection: () => undefined },
       "./notion-workspaces": { NotionWorkspaces: () => null },
       "@/components/mind/kimi-device-connect": { KimiDeviceConnect: () => null },
       "@/lib/mind/mcp-storage-status": { checkMcpStorage: () => { throw new Error("no transport in render"); } },
       "@/lib/mind/connection-board": { oauthBoardState },
+      "@/lib/mind/service-board-provider": { modelProviderDirectory },
       "@/lib/mind/service-board-status": { isStatusUnavailable },
       "@/lib/mind/oauth-board-action": { OauthBoardActionStatusRows: () => null },
     }).ServiceBoard;
-    const html = renderToStaticMarkup(React.createElement(component, { grokConfigured: null, onSetup: () => undefined }));
+    const html = renderToStaticMarkup(React.createElement(component, { grokConfigured: null, onSetup: () => undefined, owner: "owner-a", halted: false }));
+    assert.match(html, /data-testid="hyperbrowser-cloud-browser"/);
     const notion = html.slice(html.indexOf('id="connection-notion"')).split("</article>")[0];
     const stateBadge = [...notion.matchAll(/<span\b([^>]*)>([^<]*)<\/span>/g)]
       .find((match) => /class="[^"]*\bplugin-link__state\b[^"]*"/.test(match[1] ?? ""));

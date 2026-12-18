@@ -92,6 +92,24 @@ class OAuthTests(unittest.TestCase):
         with self.assertRaisesRegex(OAuthError, "PKCE verifier"):
             self.oauth.exchange({"code": code, "client_id": "client", "redirect_uri": self.params["redirect_uri"], "code_verifier": "short"}, now=100)
 
+    def test_unsafe_redirect_uris_and_issuers_are_rejected(self):
+        for bad in (
+            "javascript://x/%0aalert(1)",
+            "http://evil.example.test/callback",
+            "https://user:pass@client.example.test/callback",
+            "https://client.example.test/callback#frag",
+        ):
+            with self.assertRaises(OAuthError, msg=bad):
+                self.oauth.register_client("bad", [bad])
+        self.oauth.register_client("loopback", ["http://127.0.0.1:8080/callback"])
+        for bad_issuer in (
+            "http://mcp.example.test",
+            "https://user:pass@mcp.example.test",
+            "https://mcp.example.test?next=https://evil.test",
+        ):
+            with self.assertRaises(ValueError, msg=bad_issuer):
+                OAuthManager(bad_issuer)
+
 
 if __name__ == "__main__":
     unittest.main()

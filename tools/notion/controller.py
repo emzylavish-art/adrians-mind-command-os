@@ -15,6 +15,17 @@ import urllib.request
 API = "https://api.notion.com/v1"
 VERSION = "2022-06-28"
 ID_RE = re.compile(r"^[0-9a-fA-F-]{32,36}$")
+MAX_BLOCKS_PER_APPEND = 100
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise NotionControllerError(f"Notion API attempted unexpected HTTP {code} redirect.")
+
+
+def _open_url(request, timeout):
+    opener = urllib.request.build_opener(_NoRedirect())
+    return opener.open(request, timeout=timeout)
 
 
 class NotionControllerError(RuntimeError):
@@ -25,8 +36,9 @@ def _request(method, path, payload=None, *, token=None, timeout=30):
     secret = token or os.environ.get("NOTION_API_KEY") or os.environ.get("NOTION_TOKEN")
     if not secret:
         raise NotionControllerError("NOTION_API_KEY or NOTION_TOKEN is not configured.")
-    if not path.startswith("/") or ".." in path:
+    if not path.startswith("/") or ".." in path or "#" in path or any(ord(ch) < 32 for ch in path):
         raise NotionControllerError("Invalid Notion API path.")
+    bounded_timeout = max(1, min(int(timeout), 120))
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(
         API + path, data=data, method=method,
@@ -38,10 +50,12 @@ def _request(method, path, payload=None, *, token=None, timeout=30):
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=int(timeout)) as response:
+        with _open_url(request, timeout=bounded_timeout) as response:
             body = response.read(2_000_001)
             if len(body) > 2_000_000:
                 raise NotionControllerError("Notion response exceeded the 2 MB limit.")
+    except NotionControllerError:
+        raise
     except urllib.error.HTTPError as exc:
         raise NotionControllerError(f"Notion API returned HTTP {exc.code}.") from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -78,6 +92,8 @@ def append_text(block_id, text, *, timeout=30):
     if not isinstance(text, str) or not text.strip():
         raise NotionControllerError("Append text must be non-empty.")
     chunks = [text[i:i + 1800] for i in range(0, len(text), 1800)]
+    if len(chunks) > MAX_BLOCKS_PER_APPEND:
+        raise NotionControllerError(f"Append text exceeds Notion's {MAX_BLOCKS_PER_APPEND}-block request limit.")
     blocks = [{
         "object": "block",
         "type": "paragraph",

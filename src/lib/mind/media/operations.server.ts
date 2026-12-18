@@ -40,7 +40,7 @@ export function sqlMediaOperations(sql: Sql): MediaOperationStore {
 }
 export async function durableMediaOperations(): Promise<MediaOperationStore> {
   const { getSql, dbSource } = await import("../../db.ts");
-  if (process.env.VERCEL && dbSource === "pglite") throw new Error("Durable media recovery storage is unavailable.");
+  if ((process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID) && dbSource === "pglite") throw new Error("Durable media recovery storage is unavailable.");
   return sqlMediaOperations(await getSql());
 }
 

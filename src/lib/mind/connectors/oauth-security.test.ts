@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, existsSync, readFileSync, mkdtempSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync, mkdtempSync, symlinkSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -73,6 +73,49 @@ describe("oauth security H2 path traversal", () => {
     assert.equal(existsSync(victim), true);
     assert.equal(JSON.parse(readFileSync(victim, "utf8")).keep, "me");
   });
+
+  it("refuses a symlinked pending-state file without reading or deleting its target", () => {
+    const root = mkdtempSync(join(tmpdir(), "mind-oauth-symlink-file-"));
+    const connectorRoot = join(root, "conn");
+    const pending = join(connectorRoot, "pending");
+    mkdirSync(pending, { recursive: true });
+    setConnectorDirectory(connectorRoot);
+    const victim = join(root, "victim.json");
+    writeFileSync(victim, JSON.stringify({ keep: "me" }));
+    const { state } = newOAuthState();
+    symlinkSync(victim, join(pending, `${state}.json`));
+
+    assert.equal(pendingOAuthPath(state), null);
+    assert.equal(takePendingOAuth(state), null);
+    assert.throws(() => savePendingOAuth({
+      state, ownerId: "owner", connector: "github", codeVerifier: "v",
+      redirectUri: "https://app.example/callback", createdAt: new Date().toISOString(),
+    }), /Invalid OAuth state path/);
+    assert.equal(JSON.parse(readFileSync(victim, "utf8")).keep, "me");
+    assert.equal(existsSync(join(pending, `${state}.json`)), true);
+  });
+
+  it("refuses a symlinked pending directory before creating, reading, or pruning state", () => {
+    const root = mkdtempSync(join(tmpdir(), "mind-oauth-symlink-dir-"));
+    const connectorRoot = join(root, "conn");
+    const outside = join(root, "outside");
+    mkdirSync(connectorRoot, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    const victim = join(outside, "victim.json");
+    writeFileSync(victim, JSON.stringify({ keep: "me" }));
+    symlinkSync(outside, join(connectorRoot, "pending"), "dir");
+    setConnectorDirectory(connectorRoot);
+    const { state } = newOAuthState();
+
+    assert.equal(pendingOAuthPath(state), null);
+    assert.equal(takePendingOAuth(state), null);
+    assert.throws(() => savePendingOAuth({
+      state, ownerId: "owner", connector: "github", codeVerifier: "v",
+      redirectUri: "https://app.example/callback", createdAt: new Date().toISOString(),
+    }), /Invalid OAuth state path/);
+    assert.deepEqual(readdirSync(outside), ["victim.json"]);
+    assert.equal(JSON.parse(readFileSync(victim, "utf8")).keep, "me");
+  });
 });
 
 describe("oauth security H3 TTL single-use cross-provider", () => {
@@ -103,12 +146,9 @@ describe("oauth security H3 TTL single-use cross-provider", () => {
     const started = buildConnectorAuthorizeUrl("gmail", { ownerId: "owner-a", env });
     assert.equal(started.ok, true);
     if (!started.ok) return;
-    const fetchOk = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ access_token: "tok", token_type: "bearer", scope: "x" }),
-      text: async () => "",
-    });
+    const fetchOk = async (url: string) => url === "https://openidconnect.googleapis.com/v1/userinfo"
+      ? { ok: true, status: 200, json: async () => ({ sub: "google-subject-security", email: "security@example.test" }), text: async () => "" }
+      : { ok: true, status: 200, json: async () => ({ access_token: "tok", token_type: "bearer", scope: "x" }), text: async () => "" };
     const first = await exchangeConnectorCode("gmail", {
       code: "c1",
       state: started.state,
@@ -158,6 +198,24 @@ describe("oauth security H3 TTL single-use cross-provider", () => {
       fetch: fetchOk,
     });
     assert.equal(badOwner.ok, false);
+
+    const invalidState = await exchangeConnectorCode("gmail", { code: "c5", state: "forged-state", expectedOwnerId: "owner-a", env, fetch: fetchOk });
+    assert.equal(invalidState.ok, false);
+    const expectedStateError = "OAuth state is invalid or expired. Nothing was stored.";
+    for (const result of [reuse, wrongProvider, badOwner, invalidState]) {
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.equal(result.error, expectedStateError);
+    }
+
+    const redirectPending = buildConnectorAuthorizeUrl("gmail", { ownerId: "owner-a", env });
+    assert.equal(redirectPending.ok, true);
+    if (!redirectPending.ok) return;
+    const redirectMismatch = await exchangeConnectorCode("gmail", {
+      code: "c6", state: redirectPending.state, expectedOwnerId: "owner-a",
+      env: { ...env, redirectUri: "http://127.0.0.1:8099/other-callback" }, fetch: fetchOk,
+    });
+    assert.equal(redirectMismatch.ok, false);
+    if (!redirectMismatch.ok) assert.equal(redirectMismatch.error, expectedStateError);
   });
 
   it("pruneStalePendingOAuth removes expired files", () => {
@@ -219,12 +277,9 @@ describe("oauth security attacker pass extras", () => {
       state: started.state,
       expectedOwnerId: "owner",
       env,
-      fetch: async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ access_token: "secret-tok", token_type: "bearer" }),
-        text: async () => "",
-      }),
+      fetch: async (url: string) => url === "https://openidconnect.googleapis.com/v1/userinfo"
+        ? { ok: true, status: 200, json: async () => ({ sub: "google-subject-revoke", email: "revoke@example.test" }), text: async () => "" }
+        : { ok: true, status: 200, json: async () => ({ access_token: "secret-tok", token_type: "bearer" }), text: async () => "" },
     });
     const after = await disconnectConnector("gmail", {
       ownerId: "owner",

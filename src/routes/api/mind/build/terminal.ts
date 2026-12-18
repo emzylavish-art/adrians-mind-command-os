@@ -5,6 +5,7 @@ import { machineRequired } from "@/lib/mind/kimi/account-workspace";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { haltIsOn } from "@/lib/mind/halt.server";
+import { recordPermissionCenterEvent } from "@/lib/mind/permission-center.server";
 import { createPcApproval } from "@/lib/mind/pc-pairing/approvals";
 import { onlineAgents } from "@/lib/mind/pc-pairing/coordination.server";
 import { createHostedTerminalApproval, runHostedTerminal } from "@/lib/mind/kimi/hosted/shell.server.ts";
@@ -42,7 +43,10 @@ export const Route = createFileRoute("/api/mind/build/terminal")({
           const agent = selected === "hosted" ? undefined : selected ? online.find((item) => item.id === selected) : online[0];
           if (selected && selected !== "hosted" && !agent) return json({ ok: false, error: "The selected computer is unavailable. No replacement target was chosen." }, 409);
           if (agent?.capabilities && (!agent.capabilities.shell || agent.capabilities.busy)) return json({ ok: false, error: "The selected computer is not ready for shell execution." }, 409);
-          const command = typeof body.command === "string" ? body.command.trim().slice(0, 500) : "";
+          if (typeof body.command === "string" && body.command.trim().length > 500) {
+            return json({ ok: false, error: "command exceeds 500 characters." }, 400);
+          }
+          const command = typeof body.command === "string" ? body.command.trim() : "";
           if (!command) return json({ ok: false, error: "command is required." }, 400);
           if (!agent) {
             if (ownerId !== "dev-user") return json({ ok: false, error: machineRequired }, 409);
@@ -52,8 +56,28 @@ export const Route = createFileRoute("/api/mind/build/terminal")({
                 token: typeof body.token === "string" ? body.token : "",
                 command,
               });
+              await recordPermissionCenterEvent(ownerId, {
+                requester: "build-terminal",
+                action: "terminal",
+                target: command,
+                kind: result.ok ? "executed" : "refused",
+                actor: result.ok ? "owner" : "system",
+                status: result.ok ? "approved" : "denied",
+                emergencyStopOn: false,
+                detail: result.ok ? `Executed owner-approved hosted terminal command.` : result.error || "Terminal command refused.",
+              });
               return json({ ok: result.ok, text: result.text, error: result.error, hosted: true }, result.ok ? 200 : 400);
             }
+            await recordPermissionCenterEvent(ownerId, {
+              requester: "build-terminal",
+              action: "terminal",
+              target: command,
+              kind: "requested",
+              actor: "agent",
+              status: "pending",
+              emergencyStopOn: false,
+              detail: "Awaiting exact owner approval for hosted terminal command.",
+            });
             return json({ ok: true, hosted: true, approval: createHostedTerminalApproval(command) }, 202);
           }
           const approval = createPcApproval({ ownerId, command, agentId: agent.id, agentLabel: agent.label });

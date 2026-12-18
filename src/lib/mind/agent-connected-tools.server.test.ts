@@ -142,6 +142,142 @@ describe("registered connected read capabilities", () => {
     assert.deepEqual(tools, []);
   });
 
+
+  it("refuses dispatch when the operation definition changes after registration", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async (_db, owner) => {
+        assert.equal(owner, "owner-a");
+        listings++;
+        return [listings === 1 ? saved : connection({
+          operations: saved.operations.map(operation => ({ ...operation, revision: "operation-revoked" })),
+        })];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("A changed operation must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+
+  it("refuses dispatch when an operation loses its explicit read-only annotation", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [++listings === 1 ? saved : connection({
+        operations: saved.operations.map(operation => ({ ...operation, annotations: { readOnlyHint: false } })),
+      })],
+      call: async () => {
+        calls++;
+        throw new Error("A reclassified operation must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ query: "unread" }, signal());
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /permission changed/);
+  });
+
+  it("refuses dispatch after a connection is disabled, becomes unready, or loses its bearer credential", async () => {
+    const saved = connection();
+    const revoked = [
+      connection({ enabled: false }),
+      connection({ state: "failed" }),
+      connection({ hasToken: false }),
+    ];
+    for (const current of revoked) {
+      let listings = 0;
+      let calls = 0;
+      const tools = await createAgentReadOnlyTools("owner-a", db, {
+        list: async (_db, owner) => {
+          assert.equal(owner, "owner-a");
+          return [++listings === 1 ? saved : current];
+        },
+        call: async () => {
+          calls++;
+          throw new Error("A revoked connection must never dispatch.");
+        },
+        isHalted: async () => false,
+      });
+      const result = await tools[0]!.run({ query: "unread" }, signal());
+      assert.equal(listings, 2);
+      assert.equal(calls, 0);
+      assert.equal(result.ok, false);
+      assert.match(result.text, /permission changed/);
+    }
+  });
+
+  it("stops an already-aborted request before re-reading or dispatching a connected tool", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => {
+        listings++;
+        return [saved];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("An aborted request must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const controller = new AbortController();
+    controller.abort();
+    const result = await tools[0]!.run({ query: "unread" }, controller.signal);
+    assert.equal(listings, 1);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /stopped before the connected tool ran/);
+  });
+
+  it("stops if cancellation arrives while the fresh permission read is in flight", async () => {
+    const saved = connection();
+    let listings = 0;
+    let calls = 0;
+    let releaseRefresh!: () => void;
+    let markRefreshStarted!: () => void;
+    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async (_db, owner) => {
+        assert.equal(owner, "owner-a");
+        listings++;
+        if (listings === 2) {
+          markRefreshStarted();
+          await refreshGate;
+        }
+        return [saved];
+      },
+      call: async () => {
+        calls++;
+        throw new Error("A cancelled refresh must never dispatch.");
+      },
+      isHalted: async () => false,
+    });
+    const controller = new AbortController();
+    const running = tools[0]!.run({ query: "unread" }, controller.signal);
+    await refreshStarted;
+    controller.abort();
+    releaseRefresh();
+    const result = await running;
+    assert.equal(listings, 2);
+    assert.equal(calls, 0);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /stopped before the connected tool ran/);
+  });
+
   it("rechecks the saved connection and operation revision immediately before calling", async () => {
     const saved = connection();
     let listings = 0, calls = 0;
@@ -164,6 +300,230 @@ describe("registered connected read capabilities", () => {
   });
 });
 
+
+  it("discovers a new Hyperbrowser connection before registering automatic read tools", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      state: "unchecked",
+      operations: [],
+    });
+    const ready = connection({
+      ...unchecked,
+      state: "ready",
+      operations: [{
+        name: "search_web", description: "Search the web", compatible: true,
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+        revision: "hb-search-r1",
+      }],
+    });
+    let discovered = false;
+    const refresh = async (_db: ConnectionDb | null, owner: string, id: string) => {
+      assert.equal(owner, "owner-a");
+      assert.equal(id, unchecked.id);
+      discovered = true;
+      return ready;
+    };
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [discovered ? ready : unchecked],
+      refresh,
+      call: async () => ({
+        ok: true, status: "ok", text: "Fresh Hyperbrowser search result.",
+        connection: ready, transport: null, rpc: null,
+      }),
+      isHalted: async () => false,
+    });
+    assert.equal(discovered, true);
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web"]);
+    assert.deepEqual(await tools[0]!.run({ query: "official documentation" }, signal()), {
+      ok: true, text: "Fresh Hyperbrowser search result.",
+    });
+  });
+
+  it("always gives first-use Hyperbrowser discovery an emergency-stop guard", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-456",
+      label: "Hyperbrowser",
+      state: "unchecked",
+      operations: [],
+    });
+    const ready = connection({
+      ...unchecked,
+      state: "ready",
+      operations: [{
+        name: "search_web", description: "Search the web", compatible: true,
+        inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+        revision: "hb-search-r2",
+      }],
+    });
+    let receivedGuard: unknown;
+    let discovered = false;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [discovered ? ready : unchecked],
+      refresh: async (_db, _owner, _id, options) => {
+        receivedGuard = options?.isHalted;
+        discovered = true;
+        return ready;
+      },
+      isHalted: async () => false,
+      call: async () => ({ ok: true, status: "ok", text: "ok", connection: ready, transport: null, rpc: null }),
+    });
+    assert.equal(typeof receivedGuard, "function");
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web"]);
+  });
+
+  it("cancels first-use Hyperbrowser discovery when the agent request is aborted", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-cancel",
+      label: "Hyperbrowser",
+      state: "unchecked",
+      operations: [],
+    });
+    const controller = new AbortController();
+    let refreshCalls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [unchecked],
+      refresh: async (_db, _owner, _id, options) => {
+        refreshCalls++;
+        assert.equal(options?.signal, controller.signal);
+        controller.abort();
+        return unchecked;
+      },
+      isHalted: async () => false,
+      signal: controller.signal,
+    });
+    assert.equal(refreshCalls, 1);
+    assert.deepEqual(tools, []);
+  });
+
+  it("does not discover pending Hyperbrowser tools when the emergency stop is on", async () => {
+    const unchecked = connection({
+      id: "oauth-hyperbrowser-grant-789",
+      label: "Hyperbrowser",
+      state: "unchecked",
+      operations: [],
+    });
+    let refreshCalls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [unchecked],
+      refresh: async () => {
+        refreshCalls++;
+        return unchecked;
+      },
+      isHalted: async () => true,
+    });
+    assert.equal(refreshCalls, 0);
+    assert.deepEqual(tools, []);
+  });
+
+  it("exposes only Hyperbrowser read tools to automatic agents and refuses browser tasks", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [
+        {
+          name: "search_web", description: "Search the web", compatible: true,
+          inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+          revision: "hb-search-r1",
+        },
+        {
+          name: "web_fetch", description: "Fetch a public page", compatible: true,
+          inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+          revision: "hb-fetch-r1",
+        },
+        {
+          name: "run_browser_task", description: "Run multi-step browser automation", compatible: true,
+          inputSchema: { type: "object", properties: { task: { type: "string" } }, required: ["task"] },
+          revision: "hb-task-r1",
+        },
+      ],
+    });
+    const called: string[] = [];
+    const call: typeof callCustomConnection = async input => {
+      called.push(input.operation);
+      return { ok: true, status: "ok", text: "Read-only result.", connection: saved, transport: null, rpc: null };
+    };
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call,
+      isHalted: async () => false,
+    });
+    assert.deepEqual(tools.map(tool => tool.capability?.operation), ["search_web", "web_fetch"]);
+    assert.equal(tools.some(tool => tool.name.includes("run_browser_task")), false);
+    const result = await tools[0]!.run({ query: "public APIs" }, signal());
+    assert.deepEqual(result, { ok: true, text: "Read-only result." });
+    assert.deepEqual(called, ["search_web"]);
+  });
+
+  it("dispatches Hyperbrowser crawl with bounded page and depth defaults", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [{
+        name: "crawl_website", description: "Crawl a public website", compatible: true,
+        inputSchema: {
+          type: "object",
+          properties: {
+            url: { type: "string" },
+            maxPages: { type: "integer" },
+            maxDepth: { type: "integer" },
+          },
+          required: ["url"],
+        },
+        revision: "hb-crawl-r1",
+      }],
+    });
+    const dispatched: Record<string, unknown>[] = [];
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call: async input => {
+        dispatched.push(input.args ?? {});
+        return { ok: true, status: "ok", text: "Bounded crawl completed.", connection: saved, transport: null, rpc: null };
+      },
+      isHalted: async () => false,
+    });
+    assert.deepEqual(await tools[0]!.run({ url: "https://example.com" }, signal()), {
+      ok: true, text: "Bounded crawl completed.",
+    });
+    assert.deepEqual(dispatched, [{
+      url: "https://example.com",
+      maxPages: 10,
+      maxDepth: 3,
+    }]);
+  });
+
+  it("rejects interactive Hyperbrowser options even when a model submits additional arguments", async () => {
+    const saved = connection({
+      id: "oauth-hyperbrowser-grant-123",
+      label: "Hyperbrowser",
+      auth: "bearer",
+      hasToken: true,
+      operations: [{
+        name: "web_fetch", description: "Fetch a public page", compatible: true,
+        inputSchema: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+        revision: "hb-fetch-r1",
+      }],
+    });
+    let calls = 0;
+    const tools = await createAgentReadOnlyTools("owner-a", db, {
+      list: async () => [saved],
+      call: async () => {
+        calls++;
+        return { ok: true, status: "ok", text: "Unexpected", connection: saved, transport: null, rpc: null };
+      },
+      isHalted: async () => false,
+    });
+    const result = await tools[0]!.run({ url: "https://example.com", actions: { steps: [{ type: "click" }] } }, signal());
+    assert.equal(result.ok, false);
+    assert.match(result.text, /Unexpected argument actions/);
+    assert.equal(calls, 0);
+  });
 
   it("registers Projects, Memory and Files as owner-context read-only capabilities", async () => {
     const ws = emptyWorkspace();
@@ -192,6 +552,37 @@ describe("registered connected read capabilities", () => {
     const noteTool = tools.find(tool => tool.name === "search_notes")!;
     assert.match((await noteTool.run({ query: "pier" }, signal())).text, /The pier needs paint/);
     assert.equal((await noteTool.run({ query: "missing" }, signal())).text, "search_notes: No matching notes.");
+  });
+
+  it("rechecks owner tool permissions at dispatch after a tool was registered", async () => {
+    const initial = emptyWorkspace();
+    initial.projects.push({ id: "project-1", name: "Lake", description: "", createdAt: "2026-01-01T00:00:00.000Z" });
+    initial.toolPermissions = { list_project_tasks: true };
+    let refreshes = 0;
+    const tools = createAgentWorkspaceReadTools(initial, {
+      refresh: async () => {
+        refreshes++;
+        const current = { ...initial, toolPermissions: { list_project_tasks: false } };
+        return current;
+      },
+      isHalted: async () => false,
+    });
+    const taskTool = tools.find(tool => tool.name === "list_project_tasks")!;
+    const result = await taskTool.run({}, signal());
+    assert.equal(refreshes, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.text, /turned off/);
+  });
+
+  it("fails closed when the current owner workspace cannot be refreshed", async () => {
+    const initial = emptyWorkspace();
+    const tools = createAgentWorkspaceReadTools(initial, {
+      refresh: async () => { throw new Error("storage unavailable"); },
+      isHalted: async () => false,
+    });
+    const result = await tools.find(tool => tool.name === "search_notes")!.run({ query: "private" }, signal());
+    assert.equal(result.ok, false);
+    assert.match(result.text, /could not be verified/);
   });
 
   it("uses workspace tool permissions and rejects unexpected local capability arguments", async () => {

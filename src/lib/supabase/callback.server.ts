@@ -18,7 +18,12 @@ export async function handleAuthCallback(request: Request): Promise<Response> {
     target.searchParams.set("error", message.slice(0, 240));
     return new Response(null, {
       status: 302,
-      headers: { Location: target.toString(), "Cache-Control": "no-store" },
+      headers: {
+        Location: target.toString(),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
     });
   };
 
@@ -44,7 +49,12 @@ export async function handleAuthCallback(request: Request): Promise<Response> {
 
   return new Response(null, {
     status: 302,
-    headers: { Location: new URL(next, url.origin).toString(), "Cache-Control": "no-store" },
+    headers: {
+      Location: new URL(next, url.origin).toString(),
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    },
   });
 }
 

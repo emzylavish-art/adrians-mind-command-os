@@ -366,8 +366,9 @@ const server = createServer(async (req, res) => {
         ]
       }),
     });
-    const text = await response.text();
-    if (text.length > 200_000) { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.outputTooLarge, error: "The local Gateway response exceeded the bridge output limit." }, origin); }
+    let text;
+    try { text = await readBoundedResponse(response, 200_000); }
+    catch { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.outputTooLarge, error: "The local Gateway response exceeded the bridge output limit." }, origin); }
     if (!response.ok) { metrics.gatewayFailures += 1; metrics.researchFailed += 1; return json(res, response.status, { ok: false, code: ERR.gatewayHttpError, error: "OpenClaw Gateway returned HTTP " + response.status + ". Check the dedicated agent, token, and Gateway logs." }, origin); }
     let payload;
     try { payload = JSON.parse(text); } catch { metrics.researchFailed += 1; return json(res, 502, { ok: false, code: ERR.gatewayInvalidJson, error: "OpenClaw Gateway returned invalid JSON." }, origin); }

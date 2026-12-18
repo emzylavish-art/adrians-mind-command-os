@@ -165,6 +165,8 @@ export async function mintNuanceSession(input: {
   try {
     response = await fetchImpl(`${input.apiUrl ?? NUANCE_API_URL}/session-tokens`, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${input.key}`,
         "content-type": "application/json",

@@ -3,7 +3,7 @@ import { haltIsOn } from "../halt.server.ts";
 import { readBearerToken } from "@/lib/auth/bearer";
 import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
-import { decideFetchSite } from "@/lib/mind/request-guard";
+import { decideRequestIsolation } from "@/lib/mind/request-guard";
 import {
   MAX_IMAGINE_BODY_CHARS,
   mapImagineHttpError,
@@ -35,14 +35,7 @@ function mediaJson(body: unknown, status = 200, subsystem: "image" | "video" = "
 const json = mediaJson;
 
 function guardSite(request: Request): Response | null {
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked" }, 403);
   }
   return null;
@@ -80,12 +73,26 @@ export async function handleImagineGenerate(request: Request): Promise<Response>
 
   let rawText: string;
   try {
-    rawText = await request.text();
+    if (!request.body) {
+      rawText = "";
+    } else {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_IMAGINE_BODY_CHARS) {
+          await reader.cancel().catch(() => {});
+          return json({ ok: false, error: "That Imagine request body is too large." }, 413);
+        }
+        chunks.push(value);
+      }
+      rawText = Buffer.concat(chunks).toString("utf8");
+    }
   } catch {
     return json({ ok: false, error: "Request body could not be read." }, 400);
-  }
-  if (rawText.length > MAX_IMAGINE_BODY_CHARS) {
-    return json({ ok: false, error: "That Imagine request body is too large." }, 413);
   }
 
   let body: unknown;

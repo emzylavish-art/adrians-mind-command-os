@@ -30,7 +30,8 @@ export function resolveVoiceCloneLocalUrl(
     return { ok: false, error: LOCAL_URL_REJECTED };
   }
   const allowRemote = options.allowRemote === true;
-  if (!allowRemote && !isLoopbackHostname(url.hostname)) {
+  const loopback = isLoopbackHostname(url.hostname);
+  if ((!loopback && !allowRemote) || (!loopback && url.protocol !== "https:")) {
     return { ok: false, error: LOCAL_URL_REJECTED };
   }
   return { ok: true, base: `${url.protocol}//${url.host}` };

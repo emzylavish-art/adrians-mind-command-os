@@ -46,6 +46,7 @@ export function connectedMcpPublic(connection: PublicConnection): McpPublic {
 
 export async function listConnectedMcp(db: RegistryDb | null, userId: string): Promise<McpPublic[]> {
   if (!db) throw new Error(NO_DB);
+  if (!userId?.trim()) return [];
   return (await listCustomConnections(db, userId)).filter((connection) => connection.kind === "mcp").map(connectedMcpPublic);
 }
 
@@ -56,6 +57,7 @@ export async function saveConnectedMcp(
   deps: Dependencies = {},
 ): Promise<{ ok: true; servers: McpPublic[]; savedId: string } | { ok: false; error: string }> {
   if (!db) return { ok: false, error: NO_DB };
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required. Nothing was saved." };
   if (await halted(userId, deps)) return { ok: false, error: STOPPED };
   const secret = connectorTokenSecretStatus();
   if (!secret.ok) return { ok: false, error: `${secret.error} Nothing was saved.` };
@@ -71,6 +73,7 @@ export async function saveConnectedMcp(
 
 export async function removeConnectedMcp(db: RegistryDb | null, userId: string, id: string): Promise<McpPublic[]> {
   if (!db) throw new Error(NO_DB);
+  if (!userId?.trim()) return [];
   await removeRegistryServer(userId, id, db);
   return listConnectedMcp(db, userId);
 }
@@ -88,6 +91,7 @@ export async function runConnectedMcpTurn(input: {
 } & Dependencies): Promise<TurnResult> {
   const refused = (error: string, servers: McpPublic[] = [], needsConfirmation = false): TurnResult => ({ ok: false, needsConfirmation, servers, text: "", error });
   if (!input.db) return refused(NO_DB);
+  if (!input.userId?.trim()) return refused("Sign in is required. Nothing was called.");
   if (await halted(input.userId, input)) return refused(STOPPED);
   const connections = (await listCustomConnections(input.db, input.userId)).filter((connection) => connection.kind === "mcp");
   const servers = connections.map(connectedMcpPublic);

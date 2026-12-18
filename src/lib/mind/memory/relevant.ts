@@ -49,36 +49,64 @@ export function rankMemories<T extends RetrievalNote>(items: T[], query: string)
   }).sort((a, b) => b.score - a.score || (Date.parse(b.item.updatedAt ?? "") || 0) - (Date.parse(a.item.updatedAt ?? "") || 0) || a.item.id.localeCompare(b.item.id));
 }
 
-export type MemorySelectionReceipt = { method: "local-lexical-concepts"; candidateCount: number; includedIds: string[]; excluded: { id: string; reason: "archived" | "not-relevant" | "preference-budget" | "evidence-budget" | "superseded" }[]; characters: number; characterBudget: number; preferenceCharacters: number; evidenceCharacters: number };
+export type MemorySelectionReceipt = { method: "local-lexical-concepts"; candidateCount: number; includedIds: string[]; excluded: { id: string; reason: "archived" | "not-relevant" | "preference-budget" | "evidence-budget" | "superseded" | "duplicate" }[]; characters: number; characterBudget: number; preferenceCharacters: number; evidenceCharacters: number };
+
+function normalizedMemoryText(text: string): string {
+  return text.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
 
 /** Separate byte budgets prevent always-apply preferences from starving relevant evidence. Input must already be owner/project/chat scoped. */
-export function selectMemoryContext<T extends RetrievalNote>(items: T[], query: string, options: { maxNotes?: number; maxChars?: number; preferenceChars?: number } = {}): { notes: T[]; receipt: MemorySelectionReceipt } {
+export function selectMemoryContext<T extends RetrievalNote>(items: T[], query: string, options: { maxNotes?: number; maxChars?: number; preferenceChars?: number; deduplicate?: boolean } = {}): { notes: T[]; receipt: MemorySelectionReceipt } {
   const maxNotes = Math.max(1, Math.min(64, options.maxNotes ?? 32));
   const maxChars = Math.max(256, Math.min(32000, options.maxChars ?? 12000));
-  const preferenceBudget = Math.min(Math.max(128, options.preferenceChars ?? 4000), maxChars);
+  const requestedPreferenceBudget = Math.min(Math.max(128, options.preferenceChars ?? 4000), maxChars);
   const ranked = rankMemories(items, query);
   const preferences = ranked.filter(({ item, superseded }) => item.alwaysApply && !superseded);
   const relevant = ranked.filter(({ item, score, superseded }) => !item.alwaysApply && score > 0 && !superseded);
+  const seenTexts = new Set<string>();
+  const duplicateIds = new Set<string>();
+  const dedupe = <U extends { item: T }>(entries: U[]): U[] => {
+    if (!options.deduplicate) return entries;
+    const kept: U[] = [];
+    for (const entry of entries) {
+      const key = normalizedMemoryText(entry.item.text);
+      if (key && seenTexts.has(key)) {
+        duplicateIds.add(entry.item.id);
+        continue;
+      }
+      if (key) seenTexts.add(key);
+      kept.push(entry);
+    }
+    return kept;
+  };
+  const uniquePreferences = dedupe(preferences);
+  const uniqueRelevant = dedupe(relevant);
+  // Reserve at least one slot and text budget for task evidence when present so
+  // always-apply preferences cannot starve relevant evidence even when preferenceChars == maxChars.
+  const reservedEvidenceChars = uniqueRelevant.length
+    ? Math.min(uniqueRelevant[0]!.item.text.length, Math.floor(maxChars * 0.5))
+    : 0;
+  const preferenceBudget = Math.min(requestedPreferenceBudget, Math.max(0, maxChars - reservedEvidenceChars));
   const chosen = new Set<string>();
   let preferenceCharacters = 0;
   let evidenceCharacters = 0;
   const notes: T[] = [];
   // Reserve at least one slot and its text budget for task evidence if it exists.
-  for (const { item } of preferences) {
-    if (notes.length >= maxNotes - (relevant.length ? 1 : 0) || preferenceCharacters + item.text.length > preferenceBudget) continue;
+  for (const { item } of uniquePreferences) {
+    if (notes.length >= maxNotes - (uniqueRelevant.length ? 1 : 0) || preferenceCharacters + item.text.length > preferenceBudget) continue;
     notes.push(item); chosen.add(item.id); preferenceCharacters += item.text.length;
   }
-  for (const { item } of relevant) {
+  for (const { item } of uniqueRelevant) {
     if (notes.length >= maxNotes || preferenceCharacters + evidenceCharacters + item.text.length > maxChars) continue;
     notes.push(item); chosen.add(item.id); evidenceCharacters += item.text.length;
   }
   // If no evidence needed the unused evidence budget can retain further owner preferences.
-  if (!relevant.length) for (const { item } of preferences) {
+  if (!uniqueRelevant.length) for (const { item } of uniquePreferences) {
     if (chosen.has(item.id) || notes.length >= maxNotes || preferenceCharacters + item.text.length > maxChars) continue;
     notes.push(item); chosen.add(item.id); preferenceCharacters += item.text.length;
   }
   const scored = new Map(ranked.map((entry) => [entry.item.id, entry]));
-  const excluded: MemorySelectionReceipt["excluded"] = items.filter((item) => !chosen.has(item.id)).map((item) => ({ id: item.id, reason: item.archived ? "archived" : scored.get(item.id)?.superseded ? "superseded" : item.alwaysApply ? "preference-budget" : (scored.get(item.id)?.score ?? 0) <= 0 ? "not-relevant" : "evidence-budget" }));
+  const excluded: MemorySelectionReceipt["excluded"] = items.filter((item) => !chosen.has(item.id)).map((item) => ({ id: item.id, reason: item.archived ? "archived" : scored.get(item.id)?.superseded ? "superseded" : duplicateIds.has(item.id) ? "duplicate" : item.alwaysApply ? "preference-budget" : (scored.get(item.id)?.score ?? 0) <= 0 ? "not-relevant" : "evidence-budget" }));
   return { notes, receipt: { method: "local-lexical-concepts", candidateCount: items.length, includedIds: notes.map((item) => item.id), excluded, characters: preferenceCharacters + evidenceCharacters, characterBudget: maxChars, preferenceCharacters, evidenceCharacters } };
 }
 

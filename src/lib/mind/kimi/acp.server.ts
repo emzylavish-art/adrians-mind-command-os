@@ -1,5 +1,5 @@
 import { readBearerToken } from "../../auth/bearer.ts";
-import { sessionErrorStatus } from "../../auth/session-resolution.ts";
+import { sessionErrorStatus, SessionResolutionError } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { buildRuntimeCapabilities } from "./runtime-capabilities.ts";
 import { isManagedBuildAgent, managedBuildBinding, managedBuildCwd, managedBuildReady } from "./managed-build-authority.ts";
@@ -8,6 +8,8 @@ import { getSql } from "../../db.ts";
 import { requireUserId } from "../../auth/verify.server";
 import { assertSameOrigin } from "../connectors/oauth-csrf";
 import { haltIsOn } from "../halt.server";
+import { resolveAiHubBuildTarget } from "../ai-hub-policy.server.ts";
+import { recordPermissionCenterEvent } from "../permission-center.server.ts";
 import { enqueueJob, listAgents, listJobEvents, onlineAgents, readJob } from "../pc-pairing/coordination.server.ts";
 import { readCodingFileSnapshot } from "./hosted/file-receipts.ts";
 import { HOSTED_BUILD_MODEL, adrianBuildCommand, adrianHostedWorkspace, closeHostedCodingSession, packageLabel, resolveBuildWorkspace, runCodingTurn, runHostedPrompt, type CodingMode } from "./hosted/acp-client.ts";
@@ -19,7 +21,6 @@ import { buildRuntimeUsage, observeBuildRuntime, recordUsageObservation, type Us
 import { prepareBuildTask } from "./build-guidance.ts";
 import { pairedBuildPayload, pairedBuildReceipt, pairedBuildReviewScope, pairedBuildRunResult } from "./paired-build-receipt.ts";
 import { dispatchContext, reserveDispatchAttempt, runSettledDispatch } from "../dispatch-attempt.ts";
-import { resolveXaiInferenceApiKey } from "../media/xai-key.ts";
 import { buildBranchName } from "./build-scope.ts";
 import { isShareId } from "../app-location.ts";
 import { buildArtifactName } from "./build-artifact.ts";
@@ -120,7 +121,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       }
       if (!agent) {
         if (ownerId !== "dev-user") return json({ ok: false, executed: false, error: machineRequired }, 409);
-        if (!resolveXaiInferenceApiKey()) return json({ ok: false, executed: false, error: "The hosted Build provider is not configured. Nothing was sent." }, 503);
+        const hubRoute = await resolveAiHubBuildTarget(ownerId);
+        if (!hubRoute.available || !hubRoute.apiKey) return json({ ok: false, executed: false, error: `AI Hub route unavailable (${hubRoute.status}): ${hubRoute.reason}` }, 503);
         const cwd = resolveBuildWorkspace(requestedCwd);
         if (expectedBranch && await readHostedGitBranch(cwd) !== expectedBranch) return json({ ok: false, executed: false, error: "The active Git branch could not be verified against the target. Check the workspace and branch before running." }, 409);
         for (const file of sourceReceipt?.files ?? []) {
@@ -128,14 +130,44 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
           if (!current.ok || !current.exists || createHash("sha256").update(current.content).digest("hex") !== file.sha256) return json({ ok: false, error: "A reviewed source file changed or is unavailable. Review it before running." }, 409);
         }
         const context = dispatchContext({ operationId: body.operationId || body.jobKey || request.headers.get("x-mind-operation-id"), taskId: body.taskId, projectId: body.projectId,
-          provider: "xai", model: HOSTED_BUILD_MODEL, stage: "hosted-build", args: { prompt, cwd, mode, resumeSessionId, sourceReceipt, expectedBranch, fork: body.fork === true }, textOnly: false });
+          provider: "xai", model: hubRoute.model || HOSTED_BUILD_MODEL, stage: "hosted-build", args: { prompt, cwd, mode, resumeSessionId, sourceReceipt, expectedBranch, fork: body.fork === true }, textOnly: false });
         const reserved = await reserveDispatchAttempt(ownerId, context);
         if (!reserved.ok) return json({ ok: false, executed: false, error: reserved.error, approvalId: reserved.approvalId }, reserved.status);
         if (mode || resumeSessionId || body.fork === true) {
           const workspace = cwd || adrianHostedWorkspace();
           const checkpoint = snapshotHostedWorkspace();
           const watched = fileChange(workspace, prompt);
-          const turn = await runSettledDispatch(ownerId, reserved.reservationId, async () => { const result = await observeBuildRuntime({ ownerId, operationId: context.operationId, record, run: () => runCodingTurn({ prompt, cwd: workspace, ownerId, mode, resumeSessionId: resumeSessionId || undefined, fork: body.fork === true }), state: result => result.ok ? "completed" : "failed" }); return { ...result, dispatched: result.requestDispatched === true }; });
+          const turn = await runSettledDispatch(ownerId, reserved.reservationId, async () => {
+            const result = await observeBuildRuntime({
+              ownerId,
+              operationId: context.operationId,
+              record,
+              run: () => runCodingTurn({
+                prompt,
+                cwd: workspace,
+                ownerId,
+                mode,
+                hubRoute: { model: hubRoute.model, baseUrl: hubRoute.baseUrl, apiKey: hubRoute.apiKey },
+                isHalted: () => haltIsOn(ownerId),
+                onPermission: (entry) => {
+                  void recordPermissionCenterEvent(ownerId, {
+                    requester: "build-acp",
+                    action: entry.action,
+                    target: entry.target,
+                    kind: entry.allowed ? "executed" : "refused",
+                    actor: entry.allowed ? "owner" : "system",
+                    status: entry.allowed ? "approved" : "denied",
+                    emergencyStopOn: entry.halted,
+                    detail: entry.detail,
+                  });
+                },
+                resumeSessionId: resumeSessionId || undefined,
+                fork: body.fork === true,
+              }),
+              state: result => result.ok ? "completed" : "failed",
+            });
+            return { ...result, dispatched: result.requestDispatched === true };
+          });
           const current = watched?.ok ? readCodingFileSnapshot(workspace, watched.path) : null;
           const observed = watched?.ok && current?.ok && (watched.content !== current.content || watched.exists !== current.exists) ? [{ path: watched.path, before: watched.content, after: current.content, beforeExists: watched.exists, afterExists: current.exists }] : [];
           const fileReviewWarnings = [watched && !watched.ok ? watched.error : "", current && !current.ok ? current.error : ""].filter(Boolean);
@@ -219,7 +251,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       }, 202);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unauthorized";
-      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+      const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
     }
   }
 
@@ -269,7 +302,8 @@ export async function handleKimiSession(request: Request, deps: { recordUsage?: 
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unauthorized";
-      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+      const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+      return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
     }
   }
 

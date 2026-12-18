@@ -74,7 +74,7 @@ export async function reserveFinancialWithinTransaction(tx: Sql, owner: string, 
   return { ok: true, reservationId: id };
 }
 export async function saveFinancialPolicy(owner: string, value: unknown, injected?: Sql) {
-  const input = parseFinancialPolicy(value); if (!owner || !input.ok) return { ok: false as const, error: input.ok ? "Owner required." : input.error };
+  const input = parseFinancialPolicy(value); if (!owner.trim() || !input.ok) return { ok: false as const, error: input.ok ? "Owner required." : input.error };
   const sql = await connection(injected); if (!sql.transaction) return { ok: false as const, error: "Atomic monetary policy storage is unavailable." };
   return sql.transaction(async tx => {
     const updated = input.expectedRevision === 0
@@ -98,6 +98,7 @@ export async function approveFinancialRequest(owner: string, id: string, approve
 }
 export async function settleFinancialReservation(owner: string, id: string | undefined, receipt: MonetarySettlement, injected?: Sql): Promise<{ ok: boolean; error?: string }> {
   if (!id) return { ok: true };
+  if (!owner.trim()) return { ok: false, error: "Owner required." };
   try {
     const sql = await connection(injected); if (!sql.transaction) throw new Error("Atomic settlement required");
     return await sql.transaction(async tx => {

@@ -8,7 +8,44 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<{
   arrayBuffer: () => Promise<ArrayBuffer>;
   text: () => Promise<string>;
   headers: { get(name: string): string | null };
+  body?: ReadableStream<Uint8Array> | null;
 }>;
+
+async function readDriveBytesCapped(res: Awaited<ReturnType<FetchLike>>, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
 
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
 
@@ -62,6 +99,8 @@ export async function listGoogleDriveFiles(input: {
   let res: Awaited<ReturnType<FetchLike>>;
   try {
     res = await fetchImpl(url.toString(), {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: { authorization: `Bearer ${input.token}`, accept: "application/json" },
     });
   } catch {
@@ -143,7 +182,7 @@ export async function fetchGoogleDriveFile(input: {
   const effectiveName = exportMime ? input.name + DRIVE_EXPORT_SUFFIX[exportMime] : input.name;
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchImpl(url, { headers: { authorization: `Bearer ${input.token}` } });
+    res = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { authorization: `Bearer ${input.token}` } });
   } catch {
     circuit?.failure(input.circuitKey ?? "", { status: null });
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
@@ -157,11 +196,11 @@ export async function fetchGoogleDriveFile(input: {
   }
   circuit?.success(input.circuitKey ?? "");
 
-  const buffer = new Uint8Array(await res.arrayBuffer());
-  if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
-  if (buffer.byteLength > maxBytes) {
-    return { ok: false, error: `That Drive file is too large to attach (${buffer.byteLength} bytes).` };
+  const buffer = await readDriveBytesCapped(res, maxBytes);
+  if (!buffer) {
+    return { ok: false, error: `That Drive file is too large to attach (limit ${maxBytes} bytes).` };
   }
+  if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
 
   if (isDriveImageMime(effectiveMime) || /\.(png|jpe?g|gif|webp)$/i.test(effectiveName)) {
     return {

@@ -26,6 +26,7 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
   const lookup = async () => {
     try {
       const response = await fetchImpl("https://openidconnect.googleapis.com/v1/userinfo", {
+        redirect: "error",
         headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
         signal: controller.signal,
       });

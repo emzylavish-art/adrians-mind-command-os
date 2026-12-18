@@ -23,6 +23,9 @@ export function assertPinnedOrigin(input: {
   if (dash.protocol !== "https:" && dash.protocol !== "http:") {
     return { ok: false, error: "Unsupported URL scheme." };
   }
+  if (dash.username || dash.password || origin.username || origin.password) {
+    return { ok: false, error: "Dashboard URL and origin must not include embedded credentials." };
+  }
   if (origin.origin !== dash.origin) {
     return { ok: false, error: "Origin does not match the pinned dashboard URL (MITM/downgrade blocked)." };
   }

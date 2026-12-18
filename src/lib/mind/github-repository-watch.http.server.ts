@@ -1,6 +1,7 @@
 import { readBearerToken } from "../auth/bearer.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server.ts";
+import { decideFetchSite } from "./request-guard.ts";
 import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
 import { readJsonObjectBody } from "./request-body.ts";
 import { readHaltState } from "./halt.server.ts";
@@ -15,6 +16,9 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
     headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed." }, 405);
+  if (decideFetchSite({ site: request.headers.get("sec-fetch-site"), mode: request.headers.get("sec-fetch-mode"), dest: request.headers.get("sec-fetch-dest"), method: request.method }) === "block") {
+    return json({ ok: false, error: "Cross-site request blocked." }, 403);
+  }
   const origin = assertSameOrigin(request);
   if (!origin.ok) return json({ ok: false, error: origin.error }, 403);
   let owner: string;
@@ -47,7 +51,8 @@ export async function handleGithubRepositoryWatch(request: Request): Promise<Res
     return json({ ok: false, error: "Local source references must be a list of at most 32 URLs." }, 400);
   }
   const analysisSources = Array.isArray(body.body.analysisSources) ? body.body.analysisSources as string[] : undefined;
-  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
+  const repoPart = repository.split("/")[1] ?? "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(repository) || repoPart === "." || repoPart === "..") {
     return json({ ok: false, error: "Enter a public GitHub repository as owner/repository." }, 400);
   }
   const limit = await consumeSharedMindRateLimit("github-research-watch", owner, 4);

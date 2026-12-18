@@ -6,7 +6,7 @@ export type SharedRateLimitResult = RateLimitResult | { ok: false; retryAfterSec
 
 /** An atomic shared fixed window. A rejected request cannot reset a window or choose another owner. */
 export async function consumeSqlRateLimit(sql: Sql, bucket: string, ownerId: string, limit: number, windowMs = 60_000, now = Date.now()): Promise<RateLimitResult> {
-  if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1 || !Number.isSafeInteger(now)) {
+  if (!ownerId.trim() || !bucket.trim() || !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1 || !Number.isSafeInteger(now)) {
     return { ok: false, retryAfterSec: 60 };
   }
   const rows = await sql.query<{ request_count: number; window_started_ms: number | string }>(
@@ -22,8 +22,9 @@ export async function consumeSqlRateLimit(sql: Sql, bucket: string, ownerId: str
 
 /** Production requires shared storage; local development keeps the bounded in-process fixture path. */
 export async function consumeSharedMindRateLimit(bucket: string, ownerId: string, limit: number, windowMs = 60_000, now = Date.now()): Promise<SharedRateLimitResult> {
+  if (!ownerId.trim() || !bucket.trim()) return { ok: false, retryAfterSec: 60 };
   const configured = Boolean(resolveDatabaseUrl());
-  if (!configured && !process.env.VERCEL && !process.env.GROK_PROJECT_ID) return consumeMindRateLimit(bucket, ownerId, limit, windowMs, now);
+  if (!configured && !process.env.VERCEL && !process.env.VERCEL_ENV && !process.env.GROK_PROJECT_ID) return consumeMindRateLimit(bucket, ownerId, limit, windowMs, now);
   if (!configured) return { ok: false, retryAfterSec: 60, unavailable: true };
   try {
     const { getSql } = await import("../db.ts");

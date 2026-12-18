@@ -109,13 +109,12 @@ def tool_specs(manifest):
                     "worker": {"type": "string"},
                     "worker_id": {"type": "string"},
                     "id": {"type": "string"},
-                    "job_id": {"type": "string"},
                     "claim_token": {"type": "string", "minLength": 1},
                     "result": {"type": "object"},
                     "error": {"type": "string"},
                     "max_attempts": {"type": "integer", "minimum": 1, "maximum": 20},
                     "lease_seconds": {"type": "integer", "minimum": 5, "maximum": 3600},
-                    "status": {"type": "string", "enum": ["queued", "claimed", "succeeded", "failed"]},
+                    "status": {"type": "string", "enum": ["queued", "claimed", "succeeded", "failed", "cancelled", "dead_letter"]},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
                     "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120},
                 },
@@ -228,9 +227,25 @@ def handle(message, manifest):
     }
 
 
+MAX_FRAME_BYTES = 4_000_000
+
+
 def main():
     manifest = runner.load_manifest()
-    for line in sys.stdin:
+    while True:
+        line = sys.stdin.readline(MAX_FRAME_BYTES + 1)
+        if not line:
+            break
+        if len(line) > MAX_FRAME_BYTES:
+            while line and not line.endswith("\n"):
+                line = sys.stdin.readline(MAX_FRAME_BYTES)
+            sys.stdout.write(json.dumps({
+                "jsonrpc": "2.0", "id": None,
+                "error": {"code": -32600, "message": "JSON-RPC frame exceeded maximum size."},
+            }) + "\n")
+            sys.stdout.flush()
+            continue
+        message = None
         try:
             message = json.loads(line)
             if not isinstance(message, dict):

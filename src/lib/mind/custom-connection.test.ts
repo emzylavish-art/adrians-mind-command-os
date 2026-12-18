@@ -6,11 +6,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { callCustomConnection, listCustomConnections, saveCustomConnection } from "./custom-connection.ts";
+import { callCustomConnection, listCustomConnections, refreshMcp, resetMcpRefreshProtectionForTests, saveCustomConnection } from "./custom-connection.ts";
 import { privacyErrorText, toMcpCallContract } from "./mcp/call-contract.ts";
 import { callRegistryTool, listRegistryServers } from "./mcp/registry.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
-import { readLegacyRegistryFile, resetRegistryStoreForTests, setMcpRegistryDirectory, toDurableRecord, type RegistryDb } from "./mcp/registry-store.ts";
+import { readLegacyRegistryFile, resetRegistryStoreForTests, saveRegistry, setMcpRegistryDirectory, toDurableRecord, type RegistryDb, type RegistryRecord } from "./mcp/registry-store.ts";
 
 const SECRET = "test-connector-secret";
 
@@ -134,7 +134,7 @@ describe("shared durable registry", { concurrency: false }, () => {
             id: message.id,
             result: {
               isError: false,
-              content: [{ type: "text", text: `status:${args.id}` }, { type: "image", data: "abc", mimeType: "image/png" }],
+              content: [{ type: "text", text: `status:${args.id}` }, { type: "image", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=", mimeType: "image/png" }],
               structuredContent: { id: args.id },
             },
           }));
@@ -570,6 +570,117 @@ describe("custom connection blueprint regressions", { concurrency: false }, () =
       assert.equal(result.text, "The server did not answer in time. Nothing was retried.");
     } finally {
       delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });
+});
+
+describe("MCP discovery recovery controls", { concurrency: false }, () => {
+  function record(id: string, state: string, operations: unknown[]): RegistryRecord {
+    return {
+      id,
+      label: "Recovery fixture",
+      kind: "http",
+      enabled: true,
+      url: "http://127.0.0.1:43123/mcp",
+      protocol: "mcp",
+      state,
+      operations,
+      error: "",
+    };
+  }
+
+  function successfulDiscoveryFetch() {
+    return async (_url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body ?? "{}")) as { method?: string; id?: number };
+      const result = request.method === "initialize"
+        ? { protocolVersion: "2024-11-05" }
+        : { tools: [{ name: "new_read", description: "Fresh read", inputSchema: { type: "object", properties: {}, required: [] } }] };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id ?? 1, result }), { status: 200 });
+    };
+  }
+
+  it("coalesces concurrent discovery for the same owner, connection and revision", async () => {
+    resetRegistryStoreForTests();
+    resetMcpRefreshProtectionForTests();
+    const db = memoryDb();
+    const id = "aaaaaaaa-2222-4333-8444-555555555555";
+    const saved = await saveRegistry("owner-flight", [record(id, "ready", [])], db);
+    assert.equal(saved.ok, true);
+
+    let calls = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const firstRequest = new Promise<void>((resolve) => { started = resolve; });
+    const fetch = async (_url: string, init?: RequestInit) => {
+      calls += 1;
+      if (calls === 1) started();
+      await gate;
+      const request = JSON.parse(String(init?.body ?? "{}")) as { method?: string; id?: number };
+      const result = request.method === "initialize"
+        ? { protocolVersion: "2024-11-05" }
+        : { tools: [{ name: "new_read", description: "Fresh read", inputSchema: { type: "object", properties: {}, required: [] } }] };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id ?? 1, result }), { status: 200 });
+    };
+
+    try {
+      const first = refreshMcp(db, "owner-flight", id, { fetch });
+      await firstRequest;
+      const second = refreshMcp(db, "owner-flight", id, { fetch });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      const [a, b] = await Promise.all([first, second]);
+      assert.equal(calls, 2, "one initialize and one tools/list should serve both callers");
+      assert.equal(a.state, "ready");
+      assert.equal(b.state, "ready");
+      assert.equal(a.operations[0]?.name, "new_read");
+      assert.equal(b.operations[0]?.name, "new_read");
+    } finally {
+      release();
+      resetMcpRefreshProtectionForTests();
+      resetRegistryStoreForTests();
+    }
+  });
+
+  it("preserves last-known-good tools and throttles repeated failed discovery until recovery", async () => {
+    resetRegistryStoreForTests();
+    resetMcpRefreshProtectionForTests();
+    const db = memoryDb();
+    const id = "bbbbbbbb-2222-4333-8444-555555555555";
+    const previous = [{
+      name: "last_good_read",
+      description: "Previously reviewed read tool",
+      compatible: true,
+      inputSchema: { type: "object", properties: {}, required: [] },
+      revision: "last-good-r1",
+    }];
+    const saved = await saveRegistry("owner-recovery", [record(id, "ready", previous)], db);
+    assert.equal(saved.ok, true);
+
+    let now = 1_000;
+    let failedCalls = 0;
+    const failingFetch = async () => {
+      failedCalls += 1;
+      return new Response("", { status: 503 });
+    };
+    try {
+      const first = await refreshMcp(db, "owner-recovery", id, { fetch: failingFetch, now: () => now });
+      assert.equal(first.state, "failed");
+      assert.equal(first.operations[0]?.name, "last_good_read");
+
+      const throttled = await refreshMcp(db, "owner-recovery", id, { fetch: failingFetch, now: () => now });
+      assert.equal(failedCalls, 1, "cooldown must prevent another network request");
+      assert.equal(throttled.state, "failed");
+      assert.match(throttled.error, /recovery cooldown/);
+      assert.equal(throttled.operations[0]?.name, "last_good_read");
+
+      now += 2_000;
+      const recovered = await refreshMcp(db, "owner-recovery", id, { fetch: successfulDiscoveryFetch(), now: () => now });
+      assert.equal(recovered.state, "ready");
+      assert.equal(recovered.operations[0]?.name, "new_read");
+    } finally {
+      resetMcpRefreshProtectionForTests();
       resetRegistryStoreForTests();
     }
   });

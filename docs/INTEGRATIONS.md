@@ -11,6 +11,7 @@ This is the human overview. The evidence-based per-integration register — impl
 | Slack | OAuth authorization only. | No workspace read/write adapter is implemented. |
 | GitHub | OAuth with identity verification, public repository research watcher, owner-gated repository tooling. | Public API research is read-only; no code edit/merge/deploy. |
 | Vercel | OAuth with credential delegation bound to one reviewed MCP origin. | The delegated bearer travels only to the reviewed Vercel resource and matching grant generation. |
+| Hyperbrowser | OAuth dynamic registration for hosted MCP (`/api/mind/oauth/hyperbrowser/*`) plus encrypted cloud browser sessions (`migrations/0039`–`0040`). | Requires migration readiness and `CONNECTOR_TOKEN_SECRET`; stop paths confirm provider shutdown even when saved endpoints cannot decrypt. |
 | Model providers | xAI/Grok, Gemini, OpenRouter (free models only), owner-saved OpenAI-compatible connections, local Ollama runner; catalogue discovery and lifecycle restrictions. | No provider is silently substituted. Restrictions (rejected credentials, billing, rate limit) block and suggest review. |
 | MCP | Owner registry (HTTP/command, DNS pin, manual redirects), built-in server, connected MCP, SSRF and schema checks. | A registered server is not a tested server; tool calls are individually reviewed. |
 | Custom connections | Owner-saved registry/API connections with fixed origins, timeouts, size caps and token redaction. | Discovery success is not an executed tool call. |

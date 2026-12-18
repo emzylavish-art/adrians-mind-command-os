@@ -167,7 +167,7 @@ def get_job(db_path, job_id):
 def claim(db_path, worker_id, lease_seconds=120):
     if not isinstance(worker_id, str) or not worker_id.strip():
         raise ValueError("worker_id must be a non-empty string")
-    if not isinstance(lease_seconds, int) or not 5 <= lease_seconds <= 3600:
+    if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 5 <= lease_seconds <= 3600:
         raise ValueError("lease_seconds must be between 5 and 3600")
     conn = connect(db_path)
     try:
@@ -217,7 +217,7 @@ def renew(db_path, job_id, worker_id, claim_token, lease_seconds=120):
     """Extend only a live claim held by this worker and exact claim token."""
     if not isinstance(claim_token, str) or not claim_token:
         raise ValueError("claim_token is required")
-    if not isinstance(lease_seconds, int) or not 5 <= lease_seconds <= 3600:
+    if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 5 <= lease_seconds <= 3600:
         raise ValueError("lease_seconds must be between 5 and 3600")
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -329,7 +329,7 @@ def check_job(db_path, job_id):
 
 
 def list_dead_letters(db_path, limit=100):
-    if not isinstance(limit, int) or not 1 <= limit <= 1000:
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
     with connect(db_path) as conn:
         rows = conn.execute("""SELECT j.*,d.dead_lettered_at,d.reason AS dead_letter_reason,d.replay_count,d.replayed_at
@@ -342,10 +342,10 @@ def replay_dead_letter(db_path, job_id):
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         now = time.time()
-        row = conn.execute("SELECT j.status,d.replayed_at FROM jobs j JOIN dead_letters d ON d.job_id=j.id WHERE j.id=?", (job_id,)).fetchone()
-        if row is None or row["replayed_at"] is not None or row["status"] != "failed":
+        row = conn.execute("SELECT j.status,j.cancelled_at,d.replayed_at FROM jobs j JOIN dead_letters d ON d.job_id=j.id WHERE j.id=?", (job_id,)).fetchone()
+        if row is None or row["replayed_at"] is not None or row["status"] != "failed" or row["cancelled_at"] is not None:
             raise ValueError("job is not an active dead letter")
-        conn.execute("UPDATE jobs SET status='queued',attempts=0,available_at=?,error=NULL,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL WHERE id=? AND status='failed'", (now, now, job_id))
+        conn.execute("UPDATE jobs SET status='queued',attempts=0,available_at=?,error=NULL,updated_at=?,worker_id=NULL,claim_token=NULL,lease_until=NULL WHERE id=? AND status='failed' AND cancelled_at IS NULL", (now, now, job_id))
         conn.execute("UPDATE dead_letters SET replayed_at=?,replay_count=replay_count+1 WHERE job_id=?", (now, job_id))
         replayed = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
         record_event(conn, job_id, replayed["trace_id"], "replayed", {"replay_count": conn.execute("SELECT replay_count FROM dead_letters WHERE job_id=?", (job_id,)).fetchone()[0]}, now)
@@ -355,7 +355,7 @@ def replay_dead_letter(db_path, job_id):
 def list_jobs(db_path, status=None, limit=100):
     if status and status not in {"queued", "claimed", "succeeded", "failed", "cancelled"}:
         raise ValueError("invalid status")
-    if not isinstance(limit, int) or not 1 <= limit <= 1000:
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
     columns = "id,task,payload_json,status,created_at,updated_at,available_at,attempts,max_attempts,worker_id,lease_until,result_json,error,idempotency_key,trace_id,cancelled_at,cancel_reason"
     with connect(db_path) as conn:
@@ -375,7 +375,7 @@ def list_events(db_path, job_id=None, trace_id=None, limit=100):
         raise ValueError("job_id must be a non-empty string")
     if trace_id is not None and (not isinstance(trace_id, str) or not trace_id.strip()):
         raise ValueError("trace_id must be a non-empty string")
-    if not isinstance(limit, int) or not 1 <= limit <= 1000:
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
     if job_id is None and trace_id is None:
         raise ValueError("events requires job_id or trace_id")

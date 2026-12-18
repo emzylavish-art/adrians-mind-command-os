@@ -130,6 +130,9 @@ export type Chat = {
   personalityFallback?: string;
   customPersonalityTruncated?: boolean;
   customPersonality?: string;
+  /** Reusable library source; customPersonality remains the immutable conversation snapshot. */
+  activeStyleId?: string;
+  activeStyleVersion?: number;
   projectId: string | null;
   messages: Msg[];
   retrievalLog: Retrieval[];
@@ -251,6 +254,59 @@ export type LocalFile = {
   document?: { kind: "pdf"; pages: number; coverage: string; partial: boolean; chunks: import("./pdf-text.ts").PdfChunk[] };
 };
 
+export type ScheduleDiscoveryScope = "disabled" | "current_only" | "all_non_archived" | "all" | "selected" | "exclude_selected";
+export type ScheduleSuggestionCategory = "task" | "meeting" | "appointment" | "payment" | "bill" | "deadline" | "follow_up" | "recurring" | "travel" | "event" | "personal" | "work" | "health" | "finance" | "purchase" | "delivery" | "return" | "subscription" | "milestone" | "application";
+export type ScheduleSuggestionCandidate = {
+  title: string; description: string; category: ScheduleSuggestionCategory;
+  confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";
+  timeKind: "explicit" | "suggested"; dueAt: string | null; timeZone: string; quote: string; terms: string[];
+};
+export type ScheduleSuggestionSource = { chatId: string; messageId: string; chatTitle: string; messageAt: string; quote: string; contentHash?: string };
+export type ScheduleIndexEntry = { chatId: string; messageId: string; projectId: string | null; messageAt: string; contentHash: string; indexedAt: string; candidate?: ScheduleSuggestionCandidate };
+export type ScheduleSuggestion = {
+  id: string; dedupeKey: string; title: string; description: string; category: ScheduleSuggestionCategory;
+  confidence: "low" | "medium" | "high"; dateKind: "explicit" | "inferred" | "suggested" | "unknown";
+  timeKind: "explicit" | "suggested"; dueAt: string | null; timeZone: string;
+  sources: ScheduleSuggestionSource[]; status: "pending" | "approved" | "rejected" | "snoozed" | "stale";
+  createdAt: string; updatedAt: string; snoozedUntil?: string; scheduleId?: string;
+};
+export type ScheduleDiscoverySettings = {
+  scope: ScheduleDiscoveryScope; selectedChatIds: string[]; selectedProjectIds: string[]; excludedChatIds: string[];
+  /** Explicit active conversation for current_only; null fails closed. */
+  currentChatId: string | null;
+  reviewIntervalMinutes: number;
+  /** Optional owner-configured end of the model-assisted review window. */
+  expiresAt: string | null; timeZone: string; modelAssisted: boolean;
+  /** Scheduler model routing is local-only unless the user explicitly opts into OpenRouter. */
+  modelProvider: "ollama" | "openrouter"; modelId: string; fallbackModels: string[]; localOnly: boolean;
+};
+export type ScheduleConversationSummary = {
+  chatId: string; projectId: string | null; chatTitle: string; messageCount: number;
+  firstMessageAt: string | null; lastMessageAt: string | null; summary: string;
+  keywords: string[]; entities: string[]; recentMessageIds: string[]; contentHash: string; updatedAt: string;
+};
+
+export type ScheduleDiscoveryState = {
+  settings: ScheduleDiscoverySettings; index: ScheduleIndexEntry[]; suggestions: ScheduleSuggestion[];
+  summaries: ScheduleConversationSummary[];
+  lastIndexedAt: string | null; lastReviewedAt: string | null;
+  modelReviewedAt?: string | null; modelReviewedFingerprint?: string | null;
+  modelStatus?: "idle" | "ready" | "unavailable" | "error"; modelName?: string | null; modelError?: string | null;
+};
+
+export type SavedConversationStyle = {
+  id: string; name: string; description: string; category: string; tone: string; responseDepth: string;
+  technicalLevel: string; keywords: string; instructions: string; icon?: string; accent?: string; createdAt: string; updatedAt: string;
+  version: number; favorite: boolean; lastUsedAt: string | null;
+};
+
+export type SkillSourceWatch = {
+  id: string; repository: string; path: string; importedCommit: string; autoCheck: boolean; draftId: string | null;
+  latestCommit: string | null; latestLicense: string | null; latestSourceUrl: string | null;
+  latestContentHash: string | null; pendingMarkdown: string | null; latestTitle: string | null; latestSummary: string | null;
+  lastCheckedAt: string | null; status: "unchecked" | "up_to_date" | "update_available" | "error"; lastError: string;
+};
+
 export type Workspace = {
   recovery?: RecoveryRecord[];
   version: 1;
@@ -276,6 +332,12 @@ export type Workspace = {
   syncConflicts?: WorkspaceConflict[];
   toolPermissions?: Record<string, boolean>;
   deletedFileIds?: string[];
+  /** Opt-in, account-scoped conversation index and approval-only schedule suggestions. */
+  scheduleDiscovery?: ScheduleDiscoveryState;
+  /** Account-scoped reusable styles; each conversation stores its own customPersonality snapshot. */
+  styleLibrary?: SavedConversationStyle[];
+  /** Owner-scoped upstream skill watches; background checks never auto-activate updates. */
+  skillSources?: SkillSourceWatch[];
 };
 
 export type RecoveryRecord = {

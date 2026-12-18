@@ -2,10 +2,12 @@ import { haltIsOn } from "@/lib/mind/halt.server";
 import { externalResourceCall } from "@/lib/mind/external-resource-call.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { readBearerToken } from "@/lib/auth/bearer";
+import { sessionErrorStatus } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { allowSharedMindRequest as allowMindRequest } from "@/lib/mind/rate-limit.server";
 import { NUANCE_PERSONAS, redactSecrets } from "@/lib/mind/nuance-live";
+import { hasForbiddenPollutionKey } from "@/lib/mind/request-body";
 import {
   endSavedConversation,
   listSavedActiveConversations,
@@ -23,9 +25,40 @@ function reply(data: unknown, status = 200): Response {
 async function caller(request: Request): Promise<string | Response> {
   try {
     return await requireUserId(readBearerToken(request));
-  } catch {
-    return reply({ ok: false, error: "Sign in is required." }, 401);
+  } catch (error) {
+    const status = sessionErrorStatus(error);
+    return reply({ ok: false, error: status === 401 ? "Sign in is required." : "Nuance session could not verify your account." }, status);
   }
+}
+
+async function readOptionalBoundedText(request: Request, maxBytes: number): Promise<{ ok: true; text: string } | { ok: false; status: 413 }> {
+  const declared = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, status: 413 };
+  if (!request.body) return { ok: true, text: "" };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413 };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder("utf-8", { fatal: true }).decode(merged) };
 }
 
 export const Route = createFileRoute("/api/mind/nuance/session")({
@@ -58,10 +91,13 @@ export const Route = createFileRoute("/api/mind/nuance/session")({
         let action = "start";
         let endId = "";
         try {
-          const text = await request.text();
-          if (text.length > 2000) return reply({ ok: false, error: "That request is too large." }, 400);
-          if (text.trim()) {
-            const body = JSON.parse(text) as { camera?: unknown; persona?: unknown; action?: unknown; id?: unknown };
+          const limited = await readOptionalBoundedText(request, 2_000);
+          if (!limited.ok) return reply({ ok: false, error: "That request is too large." }, 413);
+          if (limited.text.trim()) {
+            const body = JSON.parse(limited.text) as Record<string, unknown>;
+            if (!body || typeof body !== "object" || Array.isArray(body) || hasForbiddenPollutionKey(body)) {
+              return reply({ ok: false, error: "The video call request was not understood." }, 400);
+            }
             camera = body.camera === true;
             if (typeof body.persona === "string") persona = body.persona;
             if (body.action === "end") action = "end";

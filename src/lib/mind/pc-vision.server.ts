@@ -4,6 +4,8 @@ import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 /** Website-side authorization only; this does not alter the installed companion or its controls. */
 export function ownerScreenshotReader(owner: string) {
   return async (png: Buffer): Promise<string> => {
+    if (!owner?.trim()) return "Sign in is required. The screenshot was not sent.";
+    if (!png?.length) return "No screenshot image was provided. Nothing was sent.";
     const apiKey = resolveXaiInferenceApiKey();
     if (!apiKey) return "No configured vision provider is available. The screenshot was not sent.";
     const model = process.env.GROK_VISION_MODEL?.trim() || "grok-4.7";
@@ -15,7 +17,7 @@ export function ownerScreenshotReader(owner: string) {
       return "Vision is paused after repeated upstream failures. The screenshot was not sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".";
     }
     const result = await externalResourceCall({ owner, provider: "xai-vision", unknownTokens: true, model }, async () => {
-      const response = await fetch("https://api.x.ai/v1/responses", { method: "POST", signal: AbortSignal.timeout(25_000), headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ model, max_output_tokens: 1024, input: [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}` }, { type: "input_text", text: "Describe only what is visible in this screenshot. Do not guess hidden content." }] }] }) });
+      const response = await fetch("https://api.x.ai/v1/responses", { method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000), headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ model, max_output_tokens: 1024, input: [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}` }, { type: "input_text", text: "Describe only what is visible in this screenshot. Do not guess hidden content." }] }] }) });
       if (!response.ok) {
         if (response.status === 429 || response.status >= 500) sharedIntegrationCircuits.failure(circuitKey, { status: response.status });
         return { ok: false, error: `The selected vision model returned HTTP ${response.status}. No fallback model was called.` };

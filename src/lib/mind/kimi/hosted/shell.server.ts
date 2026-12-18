@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { localDataPath } from "../../../local-data.ts";
 import { adrianHostedWorkspace } from "./acp-client.ts";
 
 type Pending = { id: string; token: string; command: string; expires: number };
@@ -8,9 +10,13 @@ type Pending = { id: string; token: string; command: string; expires: number };
 const pending = new Map<string, Pending>();
 
 export function createHostedTerminalApproval(command: string) {
+  const now = Date.now();
+  for (const [key, item] of pending) {
+    if (item.expires < now) pending.delete(key);
+  }
   const id = randomBytes(8).toString("hex");
   const token = randomBytes(16).toString("hex");
-  const expires = Date.now() + 5 * 60_000;
+  const expires = now + 5 * 60_000;
   pending.set(id, { id, token, command, expires });
   return { id, token, command, hosted: true as const, expiresAt: new Date(expires).toISOString() };
 }
@@ -101,7 +107,7 @@ export async function commitHostedGit(message: string) {
 
 export async function branchHostedGit(name: string) {
   const branch = name.trim();
-  if (!/^[\w.-]{1,60}$/.test(branch) || branch.includes("..")) return { ok: false, error: "Use a short branch name with letters, numbers, dots, or dashes. Nothing was created or pushed." };
+  if (!/^[\w.-]{1,60}$/.test(branch) || branch.startsWith("-") || branch.endsWith(".lock") || branch.includes("..")) return { ok: false, error: "Use a short branch name with letters, numbers, dots, or dashes. Nothing was created or pushed." };
   const started = await initHostedGit();
   if (!("repo" in started) || !started.ok) return { ok: false, error: "error" in started ? started.error : "Local Git is not ready. Nothing was pushed." };
   const made = await runGit(["checkout", "-b", branch]);
@@ -110,24 +116,41 @@ export async function branchHostedGit(name: string) {
   return { ...report, ok: true, notice: `Local branch ${branch} is checked out. Nothing was pushed or deployed.` };
 }
 
+function checkpointsRoot(): string {
+  return process.env.ADRIAN_BUILD_CHECKPOINTS || localDataPath("adrian-build-checkpoints");
+}
+
 export function snapshotHostedWorkspace(): string {
   const id = new Date().toISOString().replace(/[:.]/g, "-");
-  const dest = `/tmp/adrian-build-checkpoints/${id}`;
-  mkdirSync(dest, { recursive: true });
+  const dest = join(checkpointsRoot(), id);
+  mkdirSync(dest, { recursive: true, mode: 0o700 });
   cpSync(adrianHostedWorkspace(), dest, { recursive: true });
   return id;
 }
 
 export function listHostedCheckpoints(): string[] {
-  const root = "/tmp/adrian-build-checkpoints";
+  const root = checkpointsRoot();
   if (!existsSync(root)) return [];
-  return readdirSync(root).filter((id) => existsSync(`${root}/${id}`)).sort().reverse().slice(0, 8);
+  return readdirSync(root)
+    .filter((id) => {
+      if (!/^[\dTZ-]+$/.test(id)) return false;
+      try { return lstatSync(join(root, id)).isDirectory(); } catch { return false; }
+    })
+    .sort()
+    .reverse()
+    .slice(0, 8);
 }
 
 export function restoreHostedCheckpoint(id: string): boolean {
   if (!/^[\dTZ-]+$/.test(id)) return false;
-  const source = `/tmp/adrian-build-checkpoints/${id}`;
+  const source = join(checkpointsRoot(), id);
   if (!existsSync(source)) return false;
+  try {
+    const stat = lstatSync(source);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
   const workspace = adrianHostedWorkspace();
   rmSync(workspace, { recursive: true, force: true });
   mkdirSync(workspace, { recursive: true });
@@ -135,9 +158,15 @@ export function restoreHostedCheckpoint(id: string): boolean {
   return true;
 }
 
+function tokensEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
 export function runHostedTerminal(input: { id: string; token: string; command: string }): Promise<{ ok: boolean; text: string; error?: string }> {
   const item = pending.get(input.id);
-  if (!item || item.token !== input.token || item.command !== input.command || item.expires < Date.now()) {
+  if (!item || !tokensEqual(item.token, String(input.token ?? "")) || item.command !== input.command || item.expires < Date.now()) {
     return Promise.resolve({ ok: false, text: "", error: "That approval does not match the command. Nothing ran." });
   }
   pending.delete(input.id);

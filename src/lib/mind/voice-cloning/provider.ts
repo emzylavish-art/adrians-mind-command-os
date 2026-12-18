@@ -89,6 +89,7 @@ export function createXaiCustomVoicesProvider(deps: {
     try {
       const list = await fetchImpl(XAI_CUSTOM_VOICES_URL, {
         method: "GET",
+        redirect: "error",
         signal: AbortSignal.timeout(15_000),
         headers: { Authorization: `Bearer ${deps.apiKey}` },
       });

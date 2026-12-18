@@ -14,7 +14,7 @@ export const ownerConnections = createServerFn({ method: "POST" })
     const { getSql } = await import("@/lib/db");
     const durable = hasDurableOAuthStore();
     const results = await Promise.allSettled(CONNECTOR_IDS.map(async (id): Promise<DashboardConnection | null> => {
-      if (id === "notion") return null;
+      if (id === "notion" || id === "gmail") return null;
       const record = durable ? await readDurableConnection(context.userId, id) : readConnection(context.userId, id);
       if (!record) return null;
       return { section: "connected", id, name: CONNECTOR_DISPLAY_NAMES[id], detail: record.workspaceName || record.accountLabel || "", status: "Authorization saved" };
@@ -25,6 +25,16 @@ export const ownerConnections = createServerFn({ method: "POST" })
       if (result.status === "rejected") unavailable.push(CONNECTOR_DISPLAY_NAMES[CONNECTOR_IDS[i]]);
       else if (result.value) connections.push(result.value);
     });
+    try {
+      const gmailRecords = durable
+        ? await (await import("../connectors/durable-oauth.server")).listDurableGmailConnections(context.userId)
+        : [readConnection(context.userId, "gmail")].filter((record): record is NonNullable<typeof record> => Boolean(record));
+      const activeGmail = durable
+        ? await readDurableConnection(context.userId, "gmail")
+        : readConnection(context.userId, "gmail");
+      const { gmailConnectionCards } = await import("./owner-connections-core");
+      connections.push(...gmailConnectionCards(gmailRecords, activeGmail?.externalAccountId));
+    } catch { unavailable.push("Gmail accounts"); }
     try {
       const { savedNotionWorkspaces } = await import("../connectors/notion-oauth");
       for (const space of await savedNotionWorkspaces(context.userId)) {

@@ -18,6 +18,7 @@ export async function listOwnerMemories(
   userId: string,
   opts: { includeArchived?: boolean } = {},
 ): Promise<OwnerMemoryList> {
+  if (!userId?.trim()) throw new Error("Sign in is required.");
   const payload = await readSnapshot(sql, userId);
   const ws = loadOwnerWorkspace(payload);
   const memories = ws.memories.filter((item) => (opts.includeArchived ? true : !item.archived));
@@ -35,6 +36,7 @@ export async function createOwnerMemory(
     chatId?: string | null;
   },
 ): Promise<{ ok: true; item: MemoryItem } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   if ((input.scope === "chat" && !input.chatId?.trim()) || (input.scope === "project" && !input.projectId?.trim())) {
     return { ok: false, error: "Select a target for this memory scope." };
   }
@@ -55,6 +57,7 @@ export async function editOwnerMemory(
   id: string,
   text: string,
 ): Promise<{ ok: true; item: MemoryItem } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   if (!id) return { ok: false, error: "Memory id is required." };
   const next = sanitizeMemoryText(text);
   if (!isStorableMemoryText(next)) return { ok: false, error: "Memory text is empty." };
@@ -71,6 +74,7 @@ export async function deleteOwnerMemory(
   userId: string,
   id: string,
 ): Promise<{ ok: true; deletedId: string } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   if (!id) return { ok: false, error: "Memory id is required." };
   return updateOwnerWorkspace<Awaited<ReturnType<typeof deleteOwnerMemory>>>(sql, userId, (ws) => {
     if (!ws.memories.some((item) => item.id === id)) return { result: { ok: false, error: "Memory not found." } };

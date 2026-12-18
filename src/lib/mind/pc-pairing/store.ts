@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, linkSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync, existsSync, readdirSync, linkSync, statSync, unlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../../local-data.ts";
 import { completionBuildArtifact } from "../kimi/build-artifact.server.ts";
@@ -96,9 +96,29 @@ function eventPath(eventId: string): string | null {
 }
 
 function ensure() {
-  mkdirSync(agentsDir(), { recursive: true });
-  mkdirSync(jobsDir(), { recursive: true });
-  mkdirSync(eventsDir(), { recursive: true });
+  mkdirSync(agentsDir(), { recursive: true, mode: 0o700 });
+  mkdirSync(jobsDir(), { recursive: true, mode: 0o700 });
+  mkdirSync(eventsDir(), { recursive: true, mode: 0o700 });
+}
+
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function atomicWrite0600(target: string, contents: string) {
+  if (isSymlink(target)) throw new Error("Refusing to write through a symbolic link.");
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, contents, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, target);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup error */ }
+    throw error;
+  }
 }
 
 export function hashToken(token: string): string {
@@ -126,7 +146,7 @@ export function registerAgent(input: {
   const expected = input.expectedPairingSecret?.trim();
   if (expected) {
     const provided = (input.pairingSecret || "").trim();
-    if (!provided || provided.length !== expected.length || !timingSafeEqual(Buffer.from(provided), Buffer.from(expected))) {
+    if (!provided || !safeEqualHex(hashToken(provided), hashToken(expected))) {
       return { ok: false, error: "Invalid pairing secret. Nothing was registered." };
     }
   }
@@ -141,7 +161,7 @@ export function registerAgent(input: {
     registeredAt: now,
     lastSeenAt: now,
   };
-  writeFileSync(join(agentsDir(), `${agentId}.json`), JSON.stringify(agent));
+  atomicWrite0600(join(agentsDir(), `${agentId}.json`), JSON.stringify(agent));
   return { ok: true, agentId, agentToken, label: agent.label };
 }
 
@@ -150,13 +170,16 @@ export function listAgents(ownerId: string): PairedAgent[] {
   const out: PairedAgent[] = [];
   for (const name of readdirSync(agentsDir())) {
     if (!name.endsWith(".json")) continue;
+    const file = join(agentsDir(), name);
+    if (isSymlink(file)) continue;
     try {
-      const agent = JSON.parse(readFileSync(join(agentsDir(), name), "utf8")) as PairedAgent;
+      const agent = JSON.parse(readFileSync(file, "utf8")) as PairedAgent;
       if (agent.ownerId === ownerId) {
-        agent.lastSeenAt = statSync(join(agentsDir(), name)).mtime.toISOString();
-        if (existsSync(join(agentsDir(), name + ".file-v2"))) agent.fileProtocol = 2;
-        const capabilitiesPath = join(agentsDir(), name + ".capabilities");
-        if (existsSync(capabilitiesPath)) { try { agent.capabilities = parseDeviceCapabilities(JSON.parse(readFileSync(capabilitiesPath, "utf8"))) ?? undefined; } catch { /* unknown */ } }
+        agent.lastSeenAt = statSync(file).mtime.toISOString();
+        const fileV2 = file + ".file-v2";
+        if (existsSync(fileV2) && !isSymlink(fileV2)) agent.fileProtocol = 2;
+        const capabilitiesPath = file + ".capabilities";
+        if (existsSync(capabilitiesPath) && !isSymlink(capabilitiesPath)) { try { agent.capabilities = parseDeviceCapabilities(JSON.parse(readFileSync(capabilitiesPath, "utf8"))) ?? undefined; } catch { /* unknown */ } }
         out.push(agent);
       }
     } catch {
@@ -171,8 +194,10 @@ export function findAgentByToken(token: string): PairedAgent | null {
   const want = hashToken(token);
   for (const name of readdirSync(agentsDir())) {
     if (!name.endsWith(".json")) continue;
+    const file = join(agentsDir(), name);
+    if (isSymlink(file)) continue;
     try {
-      const agent = JSON.parse(readFileSync(join(agentsDir(), name), "utf8")) as PairedAgent;
+      const agent = JSON.parse(readFileSync(file, "utf8")) as PairedAgent;
       if (safeEqualHex(agent.tokenHash, want)) return agent;
     } catch {
       /* skip */
@@ -198,7 +223,7 @@ export function recordFileProtocol(agentId: string, supportsPreconditions: boole
   if (!path) return;
   const marker = path + ".file-v2";
   if (supportsPreconditions) {
-    if (!existsSync(marker)) writeFileSync(marker, "");
+    if (!existsSync(marker)) atomicWrite0600(marker, "");
   } else if (existsSync(marker)) {
     try { unlinkSync(marker); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -207,7 +232,7 @@ export function recordFileProtocol(agentId: string, supportsPreconditions: boole
 
 export function unregisterAgent(ownerId: string, agentId: string): boolean {
   const path = agentPath(agentId);
-  if (!path || !existsSync(path)) return false;
+  if (!path || !existsSync(path) || isSymlink(path)) return false;
   try {
     const agent = JSON.parse(readFileSync(path, "utf8")) as PairedAgent;
     if (agent.ownerId !== ownerId) return false;
@@ -265,7 +290,7 @@ export type JobTransition = Pick<PcJob, "status"> & Partial<Pick<PcJob, "receipt
 
 function snapshot(jobId: string) {
   const path = jobPath(jobId);
-  if (!path) return null;
+  if (!path || isSymlink(path)) return null;
   let job: PcJob;
   try {
     job = JSON.parse(readFileSync(path, "utf8")) as PcJob;
@@ -277,7 +302,9 @@ function snapshot(jobId: string) {
   // Older jobs start at sequence zero and are readable without a migration.
   let sequence = 0;
   while (existsSync(`${path}.${sequence + 1}`)) {
-    Object.assign(job, JSON.parse(readFileSync(`${path}.${++sequence}`, "utf8")));
+    const deltaPath = `${path}.${++sequence}`;
+    if (isSymlink(deltaPath)) throw new Error("Refusing to read job delta through a symbolic link.");
+    Object.assign(job, JSON.parse(readFileSync(deltaPath, "utf8")));
   }
   return { job, path, sequence };
 }
@@ -410,7 +437,7 @@ export function appendJobEvent(input: {
     payload: input.payload ?? {},
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(join(eventsDir(), `${event.id}.json`), JSON.stringify(event));
+  atomicWrite0600(join(eventsDir(), `${event.id}.json`), JSON.stringify(event));
   touchAgent(input.agentId);
   return event;
 }
@@ -424,6 +451,7 @@ export function listJobEvents(ownerId: string, jobId: string, limit = 200): PcJo
     .map((name) => name.slice(0, -5))
     .map((id) => eventPath(id))
     .filter((path): path is string => Boolean(path))
+    .filter((path) => !isSymlink(path))
     .map((path) => {
       try {
         return JSON.parse(readFileSync(path, "utf8")) as PcJobEvent;
@@ -486,9 +514,9 @@ export function parseDeviceCapabilities(value: unknown): DeviceCapabilities | nu
 }
 export function recordCapabilities(agentId: string, value: unknown): boolean {
   const capabilities = parseDeviceCapabilities(value); const path = agentPath(agentId);
-  if (!capabilities || !path || !existsSync(path)) return false;
+  if (!capabilities || !path || !existsSync(path) || isSymlink(path)) return false;
   // Separate immutable credential file: a heartbeat must never recreate a revoked agent.
-  writeFileSync(path + ".capabilities", JSON.stringify(capabilities), { mode: 0o600 });
+  atomicWrite0600(path + ".capabilities", JSON.stringify(capabilities));
   return existsSync(path);
 }
 export function deviceReadiness(agent: PairedAgent, now = Date.now()) {

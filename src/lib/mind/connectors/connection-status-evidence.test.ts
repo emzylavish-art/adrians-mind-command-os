@@ -29,6 +29,7 @@ test("local-FS connection status now carries scope and expiry evidence", () => {
     connector: "gmail",
     accessToken: "fixture-access",
     refreshToken: "fixture-refresh",
+    externalAccountId: "gmail-fixture-account-1",
     accountLabel: "fixture@example.invalid",
     scopes: "gmail.readonly gmail.send",
     expiresAt: future,

@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { runAdrianPc } from "./adrian-pc.server.ts";
+import { psSingleQuote, runAdrianPc } from "./adrian-pc.server.ts";
 
 describe("Adrian PC", () => {
   it("lists the owner folder and does not move a pointer off Windows", async () => {
@@ -46,8 +46,16 @@ describe("Adrian PC", () => {
     assert.match(wrote.output, /wrote/i);
     const read = await runAdrianPc({ text: "read file notes.txt", halted: false, root, platform: "linux" });
     assert.match(read.output, /hello adrian/);
-    const ran = await runAdrianPc({ text: "run command printf ok", halted: false, root, platform: "linux" });
-    assert.match(ran.output, /ok/);
+    const ran = await runAdrianPc({ text: "run command pwd", halted: false, root, platform: "linux" });
+    assert.match(ran.output, /read-only diagnostic pwd/);
+    assert.ok(ran.output.includes(root));
+  });
+
+  it("blocks shell metacharacters and arbitrary evaluation commands", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "adrian-pc-shell-"));
+    const result = await runAdrianPc({ text: "run command pwd; touch injected.txt", halted: false, root, platform: "linux" });
+    assert.match(result.output, /Blocked: arbitrary shell commands are disabled/);
+    assert.doesNotMatch(result.output, /ran the read-only diagnostic/);
   });
 
   it("does not click on Linux", async () => {
@@ -109,6 +117,11 @@ describe("Adrian PC", () => {
       readImage: async () => "A browser dialog titled Open xdg-open is visible.",
     });
     assert.match(read.output, /Vision reading: A browser dialog/);
+  });
+
+  it("single-quotes PowerShell arguments so subexpressions, quotes, and newlines cannot expand", () => {
+    const escaped = psSingleQuote("$(calc)'`n\r\n‘test’");
+    assert.equal(escaped, "'$(calc)''`n  ''test'''");
   });
 });
 

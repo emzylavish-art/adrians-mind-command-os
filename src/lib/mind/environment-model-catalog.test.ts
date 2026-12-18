@@ -95,28 +95,16 @@ test("rejected or incomplete discovery blocks known catalogue readiness without 
   assert.equal(malformed.ok, false); assert.equal(calls, 3);
 });
 
-test("Groq environment catalogue uses the OpenAI-compatible models endpoint and never marks inference verified", async () => {
-  const f = fixture({ GROQ_API_KEY: "synthetic-groq-key" });
+test("Groq is excluded from server-wide environment discovery even when a legacy global key exists", async () => {
+  const f = fixture({ GROQ_API_KEY: "synthetic-global-groq-key" });
   let calls = 0;
   const result = await refreshEnvironmentModelCatalog("A", "groq", {
     ...f.deps,
-    fetchImpl: (async (url, init) => {
-      calls++;
-      assert.equal(String(url), "https://api.groq.com/openai/v1/models");
-      assert.equal(init?.method, "GET");
-      const headers = new Headers(init?.headers);
-      assert.equal(headers.get("authorization"), "Bearer synthetic-groq-key");
-      return Response.json({ data: [{ id: "llama-3.3-70b-versatile", supported_parameters: ["tools"] }] });
-    }) as typeof fetch,
+    fetchImpl: (async () => { calls++; throw new Error("Global Groq discovery must not run"); }) as typeof fetch,
   });
-  assert.equal(result.ok, true);
-  if (!result.ok) throw new Error("Expected Groq catalogue fixture to succeed");
-  assert.equal(result.catalog.provider, "groq");
-  assert.deepEqual(result.catalog.models, ["llama-3.3-70b-versatile"]);
-  assert.equal(result.catalog.capabilities["llama-3.3-70b-versatile"]?.supportsTools, true);
-  assert.equal(result.catalog.inferenceVerified, false);
-  assert.equal(calls, 1);
-  assert.equal((await validateEnvironmentModel("A", "groq", "llama-3.3-70b-versatile", { tools: true }, f.deps)).ok, true);
+  assert.deepEqual(result, { ok: false, error: "Unknown environment provider." });
+  assert.equal(calls, 0);
+  assert.equal(f.records.size, 0);
 });
 
 test("documented Gemini and Anthropic pagination is bounded and preserves model limits", async () => {
