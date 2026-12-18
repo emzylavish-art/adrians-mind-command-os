@@ -12,19 +12,25 @@
     "Supabase Issues no longer reports rls_enabled_no_policy for the four archive tables.",
     "Social panel save source-contract test prevents reintroduction of undeclared linkState.",
     "No production app database, environment, OAuth, provider, Vercel or Cloudflare deployment is changed.",
-    "Implementation task identity fields are protected while status, verification notes and metadata remain updateable; DELETE/TRUNCATE are denied."
+    "Implementation task identity fields are protected while status, verification notes and metadata remain updateable; DELETE/TRUNCATE are denied.",
+    "Implementation task identity is immutable while status and verification notes remain updateable; DELETE/TRUNCATE are denied.",
+    "Original run_started_at and run_completed_at values are immutable and regression-tested."
   ],
   "implementation": {
     "summary": "Applied three Supabase migrations: append-only guards for runs/artifacts, explicit restrictive deny policies for anon/authenticated, and append-only finding identity guards. Corrected a table-specific PL/pgSQL trigger branch after fault injection exposed a field-resolution bug. Verified six append-only triggers, four restrictive deny policies, zero client table grants, mutation denial and permitted metadata/evidence/status updates. Added three SQL regression contracts and a Social source-contract test. Added a fourth migration for implementation-task identity/delete/truncate guards and a CI PostgreSQL fixture that executes all four migrations.",
     "files": [
+      ".github/workflows/research-archive-sql-tests.yml",
       "research-archive/migrations/20261218010000_append_only_guardrails.sql",
+      "research-archive/migrations/20261218015000_correct_append_only_trigger_function.sql",
       "research-archive/migrations/20261218020000_explicit_client_deny_policies.sql",
       "research-archive/migrations/20261218030000_findings_append_only_guardrails.sql",
+      "research-archive/migrations/20261218040000_implementation_tasks_append_only.sql",
       "research-archive/tests/append_only_guardrails.sql",
       "research-archive/tests/findings_append_only_guardrails.sql",
+      "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
       "scripts/social-panel-save-contract.test.mjs",
-      "research-archive/migrations/20261218040000_implementation_tasks_append_only.sql"
+      "research-archive/migrations/20261218050000_original_run_timestamps_immutable.sql"
     ]
   },
   "verification": [
@@ -35,7 +41,9 @@
     "Fault-injection DO blocks verified run/artifact/finding immutable fields, DELETE and TRUNCATE/CASCADE are blocked; allowed metadata/evidence/status updates pass.",
     "Supabase Issues no longer reports four rls_enabled_no_policy notices; only an informational unused index notice remains.",
     "GitHub PR #142 exact-head APEX gate is pending a rerun after this record is added; other workflow checks are tracked separately.",
-    "Applied implementation-task append-only migration to the dedicated research project; fault injection verified immutable title, DELETE and TRUNCATE are blocked while status/verification updates remain permitted."
+    "Applied implementation-task append-only migration to the dedicated research project; fault injection verified immutable title, DELETE and TRUNCATE are blocked while status/verification updates remain permitted.",
+    "The full migration sequence, including the corrective trigger migration, task guard and original timestamp guard, is replayed by the isolated PostgreSQL CI workflow.",
+    "Service-role fault injection verified immutable run timestamps and task identity, destructive mutation denial and permitted metadata/status updates."
   ],
   "risks": "GitHub exact-head browser, production-verification and CI results must complete. The production app database remains unmapped and was not accessed. Historical binary artifacts remain not migrated to Supabase Storage. Database superuser/table owner can still disable triggers; no ordinary service writer can do so. No live production deployment was performed."
 }
