@@ -1,3 +1,5 @@
+import { isOpenRouterFreeModel, NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
+
 export function providerRestriction(status: number): string | null {
   if (status === 401 || status === 403) return "credentials_rejected";
   if (status === 402) return "billing_required";
@@ -13,10 +15,33 @@ export function providerRetryAt(value: string | null | undefined, now = Date.now
   return new Date(Math.min(now + 24 * 60 * 60_000, Math.max(now + 1000, proposed))).toISOString();
 }
 
-export function preserveProviderModel(selected: string, models: string[]): { model: string; available: boolean } {
-  // First discovery can establish the default. Later discovery cannot replace an explicit selection.
-  const model = selected || models[0] || "";
-  return { model, available: Boolean(model && models.includes(model)) };
+/**
+ * Resolve the effective default model for a provider catalogue.
+ * Explicit selections are kept when still listed.
+ * Dead OpenRouter `:free` selections auto-recover to NEMOTRON_FREE_MODEL (or the first live free model)
+ * so every account past and future keeps a working free route without a manual click.
+ * Non-free explicit selections are never silently replaced.
+ */
+export function preserveProviderModel(selected: string, models: string[]): { model: string; available: boolean; recovered?: boolean } {
+  if (selected && models.includes(selected)) {
+    return { model: selected, available: true };
+  }
+  if (selected && isOpenRouterFreeModel(selected)) {
+    if (models.includes(NEMOTRON_FREE_MODEL)) {
+      return { model: NEMOTRON_FREE_MODEL, available: true, recovered: true };
+    }
+    const free = models.find((id) => isOpenRouterFreeModel(id));
+    if (free) return { model: free, available: true, recovered: true };
+  }
+  // First discovery can establish the default when nothing was selected yet.
+  if (!selected) {
+    const preferred = models.includes(NEMOTRON_FREE_MODEL)
+      ? NEMOTRON_FREE_MODEL
+      : (models.find((id) => isOpenRouterFreeModel(id)) || models[0] || "");
+    return { model: preferred, available: Boolean(preferred) };
+  }
+  // Preserve an explicit non-free selection that left the catalogue; caller must replace it.
+  return { model: selected, available: false };
 }
 
 export type ProviderCapabilities = {
