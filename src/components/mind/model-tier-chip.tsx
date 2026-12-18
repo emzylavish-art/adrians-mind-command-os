@@ -178,7 +178,7 @@ export function ModelTierChip({
         title={reasonText}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="max-w-[14rem] truncate">{label}</span>
+        <span className="max-w-[14rem] truncate" title={label}>{label}</span>
         <ChevronDown className="size-3.5 opacity-70" />
       </button>
       {open && (

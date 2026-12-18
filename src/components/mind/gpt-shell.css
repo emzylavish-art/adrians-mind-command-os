@@ -3632,6 +3632,19 @@ button[aria-pressed="true"] {
     padding-right: 6px !important;
     font-size: 12px !important;
   }
+  /* The surface name must read whole: drop the redundant brand mark and
+     caret inside the 84px cap, and ellipsize the label instead of letting
+     overflow:hidden cut it mid-glyph ("Connecte"). */
+  .topbar .surface-switch__button > img.adrian-mark,
+  .topbar .surface-switch__button > span[aria-hidden="true"] {
+    display: none;
+  }
+  .topbar .surface-switch__button > span:not([aria-hidden]) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   [data-testid="open-chat-settings"] {
     flex: 0 0 auto;
     padding-left: 8px !important;
