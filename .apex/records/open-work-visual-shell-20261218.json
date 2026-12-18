@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Bring the clean visual and shell fixes that were still only on side branches into the single integration line: onboarding first-steps, empty-state glow, 375px surface switch, and MCP saved-list reads that stay an empty board when the database is down.",
+  "constraints": "Do not rewrite command-app navigation icons or the shell rail where those patches conflict with the current main shell. Do not change secrets, production data, or deployment config. Keep the existing shell behaviour except for the files listed.",
+  "sourceOfTruth": "Cherry-picks from arena/3c5495b1-adrians-mind-command-os commits 8ff62b18, ef41031a, b8e685f7, and c4dc2a10 onto the integration branch after the open PR merges.",
+  "scope": "Onboarding first-steps accessibility, empty-state illustration glow, model chip and surface-switch layout at 375px, and the MCP servers list degrading without a database.",
+  "acceptanceCriteria": [
+    "First-steps onboarding keeps the accessibility and auto-advance behaviour from the visual pass.",
+    "Empty states no longer squeeze the illustration and the well keeps its glow.",
+    "The surface switch reads as a whole control at 375px and the model chip label stays inspectable.",
+    "GET of saved MCP servers returns an empty board instead of failing when the database is unavailable."
+  ],
+  "implementation": {
+    "summary": "Applied the non-conflicting visual and API patches onto the unified integration branch and left the conflicting shell-rail, sidebar-icon, and citation-clipboard patches off because those areas already differ on main.",
+    "files": [
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/first-steps.tsx",
+      "src/components/mind/gpt-shell.css",
+      "src/components/mind/model-tier-chip.test.ts",
+      "src/components/mind/model-tier-chip.tsx",
+      "src/lib/mind/mcp-saved-no-db.test.ts",
+      "src/routes/api/mind/mcp/servers.ts",
+      "src/styles.css"
+    ]
+  },
+  "verification": [
+    "Confirmed git cherry-pick applied these four commits with no conflict.",
+    "Aborted conflicting cherry-picks for os-shell-rail, kimi-device-connect, command-app sidebar icons, research citation clipboard, and Cycle 3 header rewrite so main behaviour stays intact.",
+    "node scripts/apex-guard.mjs --base origin/main must pass on this integration head before merge."
+  ],
+  "risks": "Sidebar destination icons, light-theme contrast on the shell rail, and the Cycle 3 header rewrite were not included because they conflict with the current shell. They stay on their original branches for a follow-up that resolves those files by hand."
+}

@@ -16,11 +16,9 @@
   "implementation": {
     "summary": "Changed budgetDecision in all three executable Worker copies to pause whenever spent >= limit regardless of owner override; cap_enforced is always true and app_cap is bounded. Updated tool description, test assertion and test/production Worker README documentation. Kept Wrangler configuration untouched.",
     "files": [
-      "workers/adrians-mind-mcp-tools/README.md",
       "workers/adrians-mind-mcp-tools/bundle/index.js",
       "workers/adrians-mind-mcp-tools/src/index.js",
       "workers/adrians-mind-mcp-tools/src/index.test.js",
-      "workers/adrians-mind-mcp/README.md",
       "workers/adrians-mind-mcp/bundle/index.js",
       ".github/workflows/rea-tests.yml"
     ]
