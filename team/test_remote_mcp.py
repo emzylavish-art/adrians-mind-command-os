@@ -121,36 +121,36 @@ class RemoteMCPConfigTests(unittest.TestCase):
             remote_mcp._tool_fingerprint({"name": "read"})
 
     def test_remote_post_rejects_redirects_without_following_them(self):
-        with patch.object(remote_mcp.urllib.request, "build_opener") as build_opener:
-            build_opener.return_value.open.side_effect = urllib.error.HTTPError(
-                "https://example.com/mcp", 302, "Found", {}, None
-            )
+        with patch.object(remote_mcp, "pinned_https_post", return_value=(302, b"")) as request:
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "HTTP 302"):
                 remote_mcp._post("https://example.com/mcp", "sensitive-token", {"jsonrpc": "2.0"})
-            build_opener.assert_called_once()
-            handler = build_opener.call_args.args[0]
-            self.assertIsInstance(handler, remote_mcp._NoRedirect)
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(request.call_args.args[1]["Authorization"], "Bearer sensitive-token")
+    def test_private_dns_answer_is_blocked_before_transport(self):
+        with patch.object(remote_mcp.pinned_https, "socket") as sock, patch.object(remote_mcp, "pinned_https_post") as request:
+            sock.getaddrinfo.return_value = [(None, None, None, None, ("127.0.0.1", 0))]
+            with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "non-public address"):
+                remote_mcp._post("https://attacker.example/mcp", None, {"jsonrpc": "2.0"})
+            request.assert_not_called()
 
-    def test_redirect_handler_never_returns_a_follow_up_request(self):
-        handler = remote_mcp._NoRedirect()
-        request = urllib.request.Request("https://example.com/mcp")
-        self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://attacker.example/collect"))
-
-
+    def test_mixed_public_and_private_dns_answers_are_blocked(self):
+        with patch.object(remote_mcp.pinned_https, "socket") as sock:
+            sock.getaddrinfo.return_value = [
+                (None, None, None, None, ("93.184.216.34", 0)),
+                (None, None, None, None, ("10.0.0.8", 0)),
+            ]
+            with self.assertRaisesRegex(remote_mcp.PinnedRequestError, "non-public address"):
+                remote_mcp.pinned_https._public_pin("attacker.example")
     def test_rpc_rejects_mismatched_response_id(self):
-        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
-            response = type("Response", (), {"status": 200, "__enter__": lambda self: self, "__exit__": lambda self, *a: None, "read": lambda self, n: b'{"jsonrpc":"2.0","id":999,"result":{}}'})()
-            opener.return_value.open.return_value = response
+        raw = b'{"jsonrpc":"2.0","id":999,"result":{}}'
+        with patch.object(remote_mcp, "pinned_https_post", return_value=(200, raw)):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "mismatched"):
                 remote_mcp._rpc("https://example.com/mcp", None, "tools/list", request_id=7)
-
     def test_rpc_rejects_malformed_error_object(self):
-        with patch.object(remote_mcp.urllib.request, "build_opener") as opener:
-            response = type("Response", (), {"status": 200, "__enter__": lambda self: self, "__exit__": lambda self, *a: None, "read": lambda self, n: b'{"jsonrpc":"2.0","id":1,"error":"bad"}'})()
-            opener.return_value.open.return_value = response
+        raw = b'{"jsonrpc":"2.0","id":1,"error":"bad"}'
+        with patch.object(remote_mcp, "pinned_https_post", return_value=(200, raw)):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "malformed"):
                 remote_mcp._rpc("https://example.com/mcp", None, "tools/list")
-
     def test_timeout_is_bounded(self):
         for value in (0, -1, 121, float("inf"), True):
             with self.subTest(value=value):
@@ -226,38 +226,13 @@ class RemoteMCPConfigTests(unittest.TestCase):
 
     def test_post_rejects_deeply_nested_response_json(self):
         raw = b'{"nested":' * 1_500 + b'0' + b'}' * 1_500
-
-        class Response:
-            status = 200
-            def __enter__(self):
-                return self
-            def __exit__(self, *_args):
-                return False
-            def read(self, _limit):
-                return raw
-
-        opener = Mock()
-        opener.open.return_value = Response()
-        with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
+        with patch.object(remote_mcp, "pinned_https_post", return_value=(200, raw)):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
                 remote_mcp._post("https://example.com/mcp", None, {})
-
     def test_post_rejects_invalid_utf8_response(self):
-        class Response:
-            status = 200
-            def __enter__(self):
-                return self
-            def __exit__(self, *_args):
-                return False
-            def read(self, _limit):
-                return bytes((0xFF, 0xFE))
-
-        opener = Mock()
-        opener.open.return_value = Response()
-        with patch.object(remote_mcp.urllib.request, "build_opener", return_value=opener):
+        with patch.object(remote_mcp, "pinned_https_post", return_value=(200, bytes((0xFF, 0xFE)))):
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "invalid JSON"):
                 remote_mcp._post("https://example.com/mcp", None, {})
-
 
 if __name__ == "__main__":
     unittest.main()
