@@ -684,3 +684,25 @@ describe("diagnostics oauth loop covers every connector", () => {
     assert.doesNotMatch(source, /for \(const connector of \["notion", "youtube"/);
   });
 });
+
+describe("kimi catalogue circuit evidence", () => {
+  it("only claims a paused kimi catalogue surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "kimi:catalog"), false);
+    const paused = report({ integrationCircuits: { "kimi:catalog": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "kimi:catalog")!;
+    assert.equal(cap.kind, "kimi-catalog");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "kimi:catalog")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "kimi:catalog": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "kimi:catalog"), false);
+  });
+
+  it("diagnostics snapshot the owner's kimi:plugins breaker into the kimi:catalog id", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /"owner:" \+ context\.userId \+ ":kimi:plugins"/);
+    assert.match(source, /integrationCircuits\["kimi:catalog"\]/);
+  });
+});

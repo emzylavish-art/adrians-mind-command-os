@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification" | "media-generation" | "notion-turn";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification" | "media-generation" | "notion-turn" | "kimi-catalog";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -490,6 +490,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "notion:turn",
         label: "Built-in Notion read and append",
         kind: "notion-turn",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const kimiCircuit = input.integrationCircuits?.["kimi:catalog"];
+    const kimiPaused = Boolean(kimiCircuit && kimiCircuit.state === "open"
+      && (!kimiCircuit.openUntil || !Number.isFinite(Date.parse(kimiCircuit.openUntil)) || Date.parse(kimiCircuit.openUntil) > now));
+    if (kimiPaused) {
+      evidence["kimi:catalog"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Kimi's plugin catalogue is paused after repeated upstream failures; next explicit attempt after " + String(kimiCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "kimi:catalog",
+        label: "Kimi plugin catalogue",
+        kind: "kimi-catalog",
         usable: false,
         blockedReason: "circuit_open",
         health: null,

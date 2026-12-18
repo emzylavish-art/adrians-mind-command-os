@@ -177,6 +177,11 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["nuance:live"] = { state: "open", openUntil: nuanceCircuit.openUntil };
     }
 
+    const kimiCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":kimi:plugins");
+    if (kimiCircuit && kimiCircuit.state === "open") {
+      integrationCircuits["kimi:catalog"] = { state: "open", openUntil: kimiCircuit.openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,

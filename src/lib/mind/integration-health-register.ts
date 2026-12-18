@@ -48,7 +48,8 @@ export type IntegrationKind =
   | "paperclip-bridge"
   | "notification"
   | "media-generation"
-  | "notion-turn";
+  | "notion-turn"
+  | "kimi-catalog";
 
 export type IntegrationCatalogueEntry = {
   id: string;
@@ -102,6 +103,7 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "voice:xai", label: "xAI voice and speech", kind: "voice", surface: "Server-side speech · realtime client secret", evidence: ["src/lib/mind/voice/client-secret.ts", "src/lib/mind/voice/http.server.ts", "src/lib/mind/voice/call.server.ts"] },
   { id: "vision:analysis", label: "Vision analysis", kind: "vision", surface: "OpenAI image analysis · xAI screenshot reader", evidence: ["src/lib/mind/image-analyze.ts", "src/lib/mind/image-analysis-dispatch.server.ts", "src/lib/mind/pc-vision.server.ts", "src/lib/mind/adrian-pc.server.ts"] },
   { id: "nuance:live", label: "Nuance live video", kind: "nuance", surface: "Nuance session mint · active-call and usage reads", evidence: ["src/lib/mind/nuance-live.ts", "src/lib/mind/nuance-live.server.ts"] },
+  { id: "kimi:catalog", label: "Kimi plugin catalogue", kind: "kimi-catalog", surface: "Kimi Code plugin marketplace · owner token only", evidence: ["src/lib/mind/kimi/plugin-catalog.server.ts"], docs: "docs/integrations/resilience.md" },
 ];
 
 export type IntegrationEvidenceInput = {
