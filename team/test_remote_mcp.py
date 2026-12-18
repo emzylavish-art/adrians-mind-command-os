@@ -127,11 +127,11 @@ class RemoteMCPConfigTests(unittest.TestCase):
             self.assertEqual(request.call_count, 1)
             self.assertEqual(request.call_args.args[1]["Authorization"], "Bearer sensitive-token")
     def test_private_dns_answer_is_blocked_before_transport(self):
-        with patch.object(remote_mcp.pinned_https, "socket") as sock, patch.object(remote_mcp, "pinned_https_post") as request:
+        with patch.object(remote_mcp.pinned_https, "socket") as sock:
             sock.getaddrinfo.return_value = [(None, None, None, None, ("127.0.0.1", 0))]
             with self.assertRaisesRegex(remote_mcp.RemoteMCPError, "non-public address"):
                 remote_mcp._post("https://attacker.example/mcp", None, {"jsonrpc": "2.0"})
-            request.assert_not_called()
+            sock.create_connection.assert_not_called()
 
     def test_mixed_public_and_private_dns_answers_are_blocked(self):
         with patch.object(remote_mcp.pinned_https, "socket") as sock:
