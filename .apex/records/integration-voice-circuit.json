@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the voice routes repeatedly calling a failing xAI/OpenAI speech endpoint: gate session minting, TTS and STT with the owner-scoped shared circuit breaker and refuse honestly while open.",
+  "constraints": "Injected fetchImpl (tests) and injected registries stay exempt unless a registry is passed explicitly. Auth/config failures and input-validation refusals never count. While open, no provider request and no dispatch reservation are made. No new routes, no dashboard/component edits.",
+  "sourceOfTruth": "src/lib/mind/voice/http.server.ts, src/lib/mind/voice/http-budget.test.ts, src/lib/mind/integration-resilience.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for the voice HTTP handlers, tests and documentation.",
+  "acceptanceCriteria": [
+    "VoiceHttpDeps accepts an optional circuits registry; production routes (no injected fetchImpl) resolve sharedIntegrationCircuits.",
+    "handleVoiceSession, handleVoiceTts and handleVoiceStt admit on owner:<userId>:voice:session|tts|stt before any dispatch reservation or provider request.",
+    "While open each route answers ok:false, dispatched:false with a paused message naming the retry time and sends nothing.",
+    "A provider 429/5xx, transport failure or dispatch-record failure records a failure; a successful session, speech or transcript records success and closes the circuit.",
+    "A test covers repeated failures opening the circuit, no request/sends while open and recovery after the cooldown."
+  ],
+  "implementation": {
+    "summary": "Added an optional circuits registry to VoiceHttpDeps, a helper that resolves the shared registry only for production (no injected fetch), admission before reserves/provider calls in all three handlers, failure recording from provider error text or non-ok transcription codes, success recording on completion, a test, and documentation.",
+    "files": [
+      "src/lib/mind/voice/http.server.ts",
+      "src/lib/mind/voice/http-budget.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/voice/http-budget.test.ts src/lib/mind/voice/explicit-provider.test.ts -> 22 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Session, TTS and STT keep separate keys per owner, so an STT outage does not pause TTS. Error-text classification of provider failures is heuristic; a miss simply leaves the circuit closed rather than opening wrongly."
+}
