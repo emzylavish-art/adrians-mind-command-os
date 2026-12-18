@@ -10,7 +10,8 @@
     "Budget status reports cap_enforced=true and app_cap=bounded while retaining owner_override visibility for audit.",
     "Tool description and documentation no longer claim that owner override bypasses the cap.",
     "Regression test asserts that owner override cannot bypass the cap.",
-    "Production Worker configuration and deployment remain unchanged."
+    "Production Worker configuration and deployment remain unchanged.",
+    "Agent team and REA workflow runs the MCP Worker source and production-bundle budget regression suite whenever Worker code changes."
   ],
   "implementation": {
     "summary": "Changed budgetDecision in all three executable Worker copies to pause whenever spent >= limit regardless of owner override; cap_enforced is always true and app_cap is bounded. Updated tool description, test assertion and test/production Worker README documentation. Kept Wrangler configuration untouched.",
@@ -20,7 +21,8 @@
       "workers/adrians-mind-mcp-tools/src/index.js",
       "workers/adrians-mind-mcp-tools/src/index.test.js",
       "workers/adrians-mind-mcp/README.md",
-      "workers/adrians-mind-mcp/bundle/index.js"
+      "workers/adrians-mind-mcp/bundle/index.js",
+      ".github/workflows/rea-tests.yml"
     ]
   },
   "verification": [
@@ -28,7 +30,8 @@
     "Verified all three executable Worker copies have identical fail-closed budget logic.",
     "Verified the previous ownerOverride bypass expression and bypass tool description are absent.",
     "GitHub exact-head CI is running/pending; no test/build success is claimed until final results return.",
-    "No Cloudflare configuration or deployed Worker changed."
+    "No Cloudflare configuration or deployed Worker changed.",
+    "Added worker path triggers and a pinned Node 22 step to the Agent team and REA workflow so the MCP budget regression runs on future Worker changes."
   ],
   "risks": "Cloudflare deployed version and runtime variables are not accessible in this session. This source fix does not protect the live Worker until the owner separately reviews, merges and deploys it. Provider-side billing allowance remains unknown. No provider calls or spend actions were performed."
 }
