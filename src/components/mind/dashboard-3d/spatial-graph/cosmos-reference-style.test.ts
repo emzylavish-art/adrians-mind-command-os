@@ -3,6 +3,72 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { cosmosNearPointAngle, cosmosNearPointColor, cosmosNearPointRadius, edgeIsEmphasized, QUIET_COSMOS_STYLE, quietCosmosActive } from "./cosmos-reference-style.ts";
 
+function seededRandom(seed: number) {
+  let state = seed >>> 0;
+  return {
+    next() {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 4294967296;
+    },
+    getState() {
+      return state >>> 0;
+    },
+  };
+}
+
+/** Compare the pre-extraction inline mapping with the helper on identical seeded streams. */
+function sampleStarfield(useAngleHelper: boolean, quietCosmos: boolean) {
+  const random = seededRandom(913);
+  const colorRandom = seededRandom(914);
+  const nearPoints: number[] = [];
+  const nearColors: number[] = [];
+  const farPoints: number[] = [];
+  const nearCount = quietCosmos ? QUIET_COSMOS_STYLE.nearPointCount : 300;
+  const farCount = quietCosmos ? QUIET_COSMOS_STYLE.farPointCount : 180;
+
+  for (let i = 0; i < nearCount; i++) {
+    let angle: number;
+    if (quietCosmos) {
+      const regionRoll = random.next();
+      const angleRoll = random.next();
+      if (useAngleHelper) {
+        angle = cosmosNearPointAngle(regionRoll, angleRoll, true);
+      } else if (regionRoll < QUIET_COSMOS_STYLE.nearPointUpperArcBias) {
+        angle = Math.PI * 0.25 + angleRoll * Math.PI * 0.5;
+      } else if (regionRoll < QUIET_COSMOS_STYLE.nearPointUpperArcBias + QUIET_COSMOS_STYLE.nearPointLowerWarmBias) {
+        angle = Math.PI * QUIET_COSMOS_STYLE.nearPointLowerWarmArcStart + angleRoll * Math.PI * QUIET_COSMOS_STYLE.nearPointLowerWarmArcSpan;
+      } else {
+        angle = angleRoll * Math.PI * 2;
+      }
+    } else {
+      const angleRoll = random.next();
+      angle = useAngleHelper ? cosmosNearPointAngle(0, angleRoll, false) : angleRoll * Math.PI * 2;
+    }
+
+    const sample = random.next();
+    const radius = cosmosNearPointRadius(sample, quietCosmos);
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius * 0.84 + (quietCosmos ? radius * QUIET_COSMOS_STYLE.nearPointVerticalBias : 0);
+    const z = -18 - random.next() * 65;
+    nearPoints.push(x, y, z);
+
+    if (quietCosmos) {
+      const colorSample = (angle / (Math.PI * 2) + (colorRandom.next() - 0.5) * 0.08 + 1) % 1;
+      nearColors.push(cosmosNearPointColor(colorSample, true));
+    }
+  }
+
+  for (let i = 0; i < farCount; i++) {
+    const angle = random.next() * Math.PI * 2;
+    const radius = 140 + random.next() * 240;
+    farPoints.push(Math.cos(angle) * radius, Math.sin(angle) * radius * 0.88, -105 - random.next() * 90);
+  }
+
+  return { nearPoints, nearColors, farPoints, randomState: random.getState(), colorRandomState: colorRandom.getState() };
+}
+
 describe("root cosmos reference styling", () => {
   it("activates only for the root world with Graph on and Cosmos selected", () => {
     assert.equal(quietCosmosActive("nexus", true, "cosmos"), true);
@@ -34,6 +100,14 @@ describe("root cosmos reference styling", () => {
     closeTo(cosmosNearPointAngle(-1, -1, true), Math.PI * 0.25);
     closeTo(cosmosNearPointAngle(2, 2, true), Math.PI * 2);
     closeTo(cosmosNearPointAngle(0.95, 0.25, false), Math.PI * 0.5, "non-quiet views keep uniform angle sampling");
+  });
+
+  it("preserves seeded positions and post-loop PRNG state when angle mapping is extracted", () => {
+    for (const quietCosmos of [true, false]) {
+      const inlineMapping = sampleStarfield(false, quietCosmos);
+      const helperMapping = sampleStarfield(true, quietCosmos);
+      assert.deepEqual(helperMapping, inlineMapping, quietCosmos ? "quiet Cosmos keeps identical seeded positions and draw order" : "non-quiet views keep identical seeded positions and draw order");
+    }
   });
 
   it("uses deterministic green-forward color variation only for quiet near stars", () => {
