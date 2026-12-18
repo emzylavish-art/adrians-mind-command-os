@@ -2,7 +2,7 @@ import * as T from "three";
 import collarMesh from "./nexus-station-collar.json";
 import type { NexusNode } from "@/lib/mind/dashboard/nexus-data";
 import { NEXUS_STATE_COLORS,nexusNodeRadius } from "@/lib/mind/dashboard/nexus-visual-model";
-import { cosmosNearPointColor,cosmosNearPointRadius,QUIET_COSMOS_STYLE } from "./spatial-graph/cosmos-reference-style";
+import { cosmosNearPointAngle,cosmosNearPointColor,cosmosNearPointRadius,QUIET_COSMOS_STYLE } from "./spatial-graph/cosmos-reference-style";
 
 const icons:Record<string,string[]> = {
  nexus:["M12 3v18 M12 6c-3-5-8-2-8 1-3 2-2 6 0 7-1 4 4 7 8 4 M12 6c3-5 8-2 8 1 3 2 2 6 0 7 1 4-4 7-8 4 M6 8l3 2v4 M18 8l-3 2v4 M6 16l3-2 M18 16l-3-2"],
@@ -269,11 +269,9 @@ export function createNexusArt(){
    for(let i=0;i<nearCount;i++){
     let a:number;
     if(quietSpatial){
-     const upperRoll=random();
-     if(upperRoll<QUIET_COSMOS_STYLE.nearPointUpperArcBias)a=Math.PI*.25+random()*Math.PI*.5;
-     else if(upperRoll<QUIET_COSMOS_STYLE.nearPointUpperArcBias+QUIET_COSMOS_STYLE.nearPointLowerWarmBias)a=Math.PI*QUIET_COSMOS_STYLE.nearPointLowerWarmArcStart+random()*Math.PI*QUIET_COSMOS_STYLE.nearPointLowerWarmArcSpan;
-     else a=random()*Math.PI*2;
-    }else a=random()*Math.PI*2;
+     const regionRoll=random();
+     a=cosmosNearPointAngle(regionRoll,random(),true);
+    }else a=cosmosNearPointAngle(0,random(),false);
     const sample=random(),r=cosmosNearPointRadius(sample,quietSpatial);
     const x=Math.cos(a)*r,y=Math.sin(a)*r*.84+(quietSpatial?r*QUIET_COSMOS_STYLE.nearPointVerticalBias:0),z=-18-random()*65;
     nearPoints.push(x,y,z);

@@ -56,6 +56,18 @@ export function cosmosNearPointRadius(sample: number, quietCosmos: boolean): num
     : 95 + normalized * 175;
 }
 
+/** Map seeded placement rolls to the quiet arc bands or the existing uniform circle. */
+export function cosmosNearPointAngle(regionSample: number, angleSample: number, quietCosmos: boolean): number {
+  const region = Math.max(0, Math.min(1, regionSample));
+  const angle = Math.max(0, Math.min(1, angleSample));
+  if (!quietCosmos) return angle * Math.PI * 2;
+  if (region < QUIET_COSMOS_STYLE.nearPointUpperArcBias) return Math.PI * 0.25 + angle * Math.PI * 0.5;
+  if (region < QUIET_COSMOS_STYLE.nearPointUpperArcBias + QUIET_COSMOS_STYLE.nearPointLowerWarmBias) {
+    return Math.PI * QUIET_COSMOS_STYLE.nearPointLowerWarmArcStart + angle * Math.PI * QUIET_COSMOS_STYLE.nearPointLowerWarmArcSpan;
+  }
+  return angle * Math.PI * 2;
+}
+
 /** Select a deterministic green-forward tint only for the quiet root starfield. */
 export function cosmosNearPointColor(sample: number, quietCosmos: boolean): number {
   if (!quietCosmos) return 0x93c5fd;
