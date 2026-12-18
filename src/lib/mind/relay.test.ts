@@ -319,3 +319,45 @@ describe("nonexistent model id fails closed", () => {
     assert.equal(label, "Heavy");
   });
 });
+
+describe("provider relay circuit breaker", () => {
+  it("refuses without calling the provider while the breaker is open, and closes on a healthy reply", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 4_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:relay-owner:grok";
+    let calls = 0;
+    const failing = (async () => { calls += 1; return new Response("down", { status: 503 }); }) as typeof fetch;
+    for (let i = 0; i < 2; i += 1) {
+      const raw = await readAll(relayModelStream({
+        apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+        requestSignal: new AbortController().signal, timeoutMs: 5_000, fetchImpl: failing,
+        circuits, circuitKey: key,
+      }));
+      assert.match(raw, /event: error/);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await readAll(relayModelStream({
+      apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+      requestSignal: new AbortController().signal, timeoutMs: 5_000, fetchImpl: failing,
+      circuits, circuitKey: key,
+    }));
+    assert.match(paused, /Grok is paused after repeated upstream failures/);
+    assert.equal(calls, before, "no provider request while the breaker is open");
+    clock += 6_000;
+    const healthy = await readAll(relayModelStream({
+      apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+      requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key,
+      fetchImpl: (async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n'));
+          controller.enqueue(encoder.encode("data: [DONE]\n"));
+          controller.close();
+        },
+      }), { status: 200 })) as typeof fetch,
+    }));
+    assert.match(healthy, /event: done/);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});

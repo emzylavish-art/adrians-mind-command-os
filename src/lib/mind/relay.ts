@@ -5,6 +5,7 @@ export { CHAT_DISCONNECT_REPLY };
 import type { DispatchOutcome } from "./dispatch-attempt.ts";
 import type { ChatContent } from "./media/types.ts";
 import { providerErrorCode } from "./turn-error.ts";
+import type { CircuitRegistry } from "./integration-resilience.ts";
 
 export const STOPPED_REPLY = "Stopped. The unfinished reply was not saved.";
 const PROVIDER_URL = "https://api.x.ai/v1/chat/completions";
@@ -76,6 +77,9 @@ export function relayModelStream(input: {
   onSettled?: (result: DispatchOutcome) => Promise<void>;
   /** Called only after an xAI 401 or 400 auth failure. Must not receive the key. */
   authFallback?: () => Promise<{ ok: true; text: string; model: string; provider: string } | { ok: false; error: string }>;
+  /** Optional provider breaker; callers pass owner:<id>:grok. */
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Response {
   const linked = combineAbort(input.requestSignal, input.timeoutMs ?? chatTurnTimeoutMs());
   const encoder = new TextEncoder();
@@ -128,6 +132,8 @@ export function relayModelStream(input: {
           } catch {
             /* the provider reader is already closed */
           }
+          // An upstream timeout counts toward the provider breaker; a caller abort does not.
+          if (input.circuits && input.circuitKey) input.circuits.failure(input.circuitKey, { status: null });
           send("error", { error: CHAT_TIMEOUT_REPLY, code: "chat_timeout" });
           await finish();
           return;
@@ -144,6 +150,19 @@ export function relayModelStream(input: {
           return;
         }
         const fetchImpl = input.fetchImpl ?? fetch;
+        const circuits = input.circuits;
+        const circuitKey = input.circuitKey;
+        if (circuits && circuitKey) {
+          const admitted = circuits.admit(circuitKey);
+          if (!admitted.allowed) {
+            send("error", {
+              error: "Grok is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + String(admitted.retryAt ?? "the cooldown") + ".",
+              code: "rate_limited",
+            });
+            await finish();
+            return;
+          }
+        }
         input.onDispatch?.();
         dispatched = true;
         const res = await fetchImpl(input.url ?? PROVIDER_URL, {
@@ -160,6 +179,7 @@ export function relayModelStream(input: {
           return;
         }
         if (!res.ok || !res.body) {
+          if (circuits && circuitKey) circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
           const bodyText = await res.text().catch(() => "");
           const authFailed = res.status === 401 || (res.status === 400 && /incorrect api key|invalid api key|invalid_api_key|authentication/i.test(bodyText));
           if (authFailed && input.authFallback) {
@@ -226,6 +246,7 @@ export function relayModelStream(input: {
           return;
         }
         const usage: ModelUsage | null = feed.usage;
+        if (circuits && circuitKey) circuits.success(circuitKey);
         send("done", {
           text: feed.text.trim(),
           model: reportedModel(feed.model),
@@ -239,6 +260,7 @@ export function relayModelStream(input: {
       } catch (caught) {
         if (linked.signal.aborted) await stopped();
         else {
+          if (input.circuits && input.circuitKey) input.circuits.failure(input.circuitKey, { status: null });
           // Network / mid-stream drop — never mislabel as a turn timeout.
           const msg = caught instanceof Error ? caught.message : "";
           void msg;

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the primary xAI chat stream (relayModelStream) — the default Grok reply path — which admitted no breaker even though every other provider route did, and shared no key with the voice answer path's owner:<id>:grok breaker.",
+  "constraints": "Use sharedProviderCircuits key owner:<id>:grok (passed from turn.server.ts), admit via registry.admit so the injected clock is honoured; caller abort/cancel and 400/404 model errors never count, 429/5xx/transport/timeout do; paused stream emits error(rate_limited) and no done event, with onDispatch not called. Injected fetchImpl without a registry (tests) stays exempt.",
+  "sourceOfTruth": "src/lib/mind/relay.ts, src/lib/mind/relay.test.ts, src/lib/mind/turn.server.ts, docs/integrations/resilience.md.",
+  "scope": "Add optional circuits/circuitKey inputs to relayModelStream, admit before the fetch, record failure on non-ok/timeout/catch, close on a finished stream, pass the owner key from turn.server.ts, add a behavioural test and doc line.",
+  "acceptanceCriteria": [
+    "While owner:<id>:grok is open in sharedProviderCircuits (or an injected registry), relayModelStream emits an error naming retryAt and makes no provider request.",
+    "Two 503 replies open a threshold-2 registry; a healthy stream after the cooldown closes it.",
+    "The primary Grok turn passes circuits: sharedProviderCircuits and circuitKey: owner:<id>:grok.",
+    "Existing relay/dispatch/failure-envelope/hardening tests stay green."
+  ],
+  "implementation": {
+    "summary": "relayModelStream now accepts optional circuits/circuitKey, calls circuits.admit before fetchImpl (paused → error event code rate_limited, no dispatch), records failure on non-ok bodies, timeouts and transport errors, and closes on a completed stream; turn.server.ts passes the shared provider registry with owner:<id>:grok; test covers open refusal and cooldown recovery.",
+    "files": [
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/relay.test.ts",
+      "src/lib/mind/turn.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/relay.test.ts -> 11 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/relay.test.ts src/lib/mind/turn.server.test.ts src/lib/mind/dispatch-attempt.test.ts src/lib/mind/failure-envelope.test.ts src/lib/mind/hardening-adversarial.test.ts src/lib/mind/turn-primary-selection.test.ts -> 48 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/stream-integrity.test.ts src/components/mind/os-cycle8-a11y-security.test.ts -> 20 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The primary Grok stream and the voice answer chat now share one breaker per owner: an xAI outage pauses both, intentionally, and a recovered stream closes it for both. The breaker is admitted inside the stream's start() so a paused turn still returns a 200 text/event-stream response with an error event (matching the existing timeout/network failure shape) rather than an HTTP error status."
+}
