@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Correct the APEX engineering gate so multi-scope changes can be covered by multiple independently valid current task records, while preserving exact file coverage and stale-record protections.",
+  "constraints": "Do not weaken the APEX contract, permit undeclared engineering files, permit stale records, merge, deploy, promote, modify production data/configuration, change credentials, or invoke external providers. Each record must remain current in the change set and exactly cover its own declared engineering-file subset.",
+  "sourceOfTruth": "Production commit a1eeb659e9aae2cf9b6eac52dd07af91ee32a658 failed the protected-branch APEX gate. The merged Wave 2 PR #137 changed multiple independent workstreams and included multiple current .apex/records/*.json records, but loadRecord required one record to declare the entire combined engineering change set. The current validateRecord already enforces exact file coverage per record.",
+  "scope": "scripts/apex-guard.mjs and scripts/apex-guard.test.mjs only.",
+  "acceptanceCriteria": [
+    "One current task record continues to pass when it exactly covers all changed engineering files.",
+    "Multiple current task records may collectively cover a multi-scope change set.",
+    "Every changed engineering file must be covered by at least one valid current task record.",
+    "Each task record must declare only engineering files in the current change set.",
+    "Malformed, stale, out-of-scope, or absent task records continue to fail the gate.",
+    "The gate reports all accepted record paths and aggregate acceptance/verification counts."
+  ],
+  "implementation": {
+    "summary": "Add pure collective record-set validation, load every current task record from the current change set, validate each record against its exact declared subset, and require the union to cover every changed engineering file. Add regression tests for collective coverage, missing coverage, stale claims and absent records.",
+    "files": [
+      "scripts/apex-guard.mjs",
+      "scripts/apex-guard.test.mjs"
+    ]
+  },
+  "verification": [
+    "Run node --test scripts/apex-guard.test.mjs.",
+    "Run the repository APEX guard in staged and base modes.",
+    "Run npm run typecheck, npm test and npm run build.",
+    "Inspect the exact final diff and confirm no APEX security/coverage criteria were relaxed."
+  ],
+  "risks": "The previous failed protected-branch check remains a historical failure on its original commit. This patch improves future multi-record changes; it does not retroactively rewrite or certify the already-merged PR #137."
+}
