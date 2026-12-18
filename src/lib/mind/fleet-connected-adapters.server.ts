@@ -40,7 +40,7 @@ export async function executeConnectedFleetStep(owner: string, request: External
   if (provider === "grok") {
     const tier = resolveModelTier(request.modelTier ?? "Auto", request.goal, process.env);
     return withFleetModelBudget(owner, request, { provider: "xai", model: tier.model },
-      async () => { const result = await callXaiChat({ prompt: `${request.instructions}\n\n${prompt}`, model: tier.model, maxTokens: tier.params.max_tokens, maxRetries: 0 }); return !result.ok && ["missing_key", "malformed_key", "misconfigured_management_key"].includes(result.reason) ? { ...result, dispatched: false } : result; }, limits);
+      async () => { const result = await callXaiChat({ prompt: `${request.instructions}\n\n${prompt}`, model: tier.model, maxTokens: tier.params.max_tokens, maxRetries: 0, circuits: sharedProviderCircuits, circuitKey: "owner:" + owner + ":grok" }); return !result.ok && ["missing_key", "malformed_key", "misconfigured_management_key"].includes(result.reason) ? { ...result, dispatched: false } : result; }, limits);
   }
   if (provider === "nemotron" || provider === "ollama") return withFleetModelBudget(owner, request,
     { provider: provider === "nemotron" ? "openrouter" : "ollama", model: provider === "nemotron" ? NEMOTRON_MODEL : process.env.OLLAMA_MODEL || "local" },
