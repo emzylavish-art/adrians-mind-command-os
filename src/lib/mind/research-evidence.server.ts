@@ -13,7 +13,7 @@ export const RESEARCH_SOURCE_CIRCUIT_KEY = "research:source";
 const NON_UPSTREAM_SOURCE_ERROR = /^(?:Source URL is not a public web page\.|Source address is not publicly accessible\.|This source format cannot be inspected\.|Source exceeds the inspection size limit\.|No readable supporting passage was found\.|Source redirected too many times\.)/;
 
 const MAX_SOURCE_BYTES = 128_000;
-type SourceResponse = { status: number; type: string; location: string | null; text: string };
+type SourceResponse = { status: number; type: string; location: string | null; text: string; retryAfter?: string | null };
 export type SourceFetcher = (url: URL, address: string, signal: AbortSignal) => Promise<SourceResponse>;
 
 /** No cookies, provider credentials, or automatic redirects are forwarded to source sites. */
@@ -34,7 +34,7 @@ const pinnedSourceFetch: SourceFetcher = (url, address, signal) => new Promise((
       chunks.push(part);
     });
     response.on("error", reject);
-    response.on("end", () => resolve({ status: response.statusCode ?? 0, type: String(response.headers["content-type"] ?? ""), location: typeof response.headers.location === "string" ? response.headers.location : null, text: Buffer.concat(chunks).toString("utf8") }));
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, type: String(response.headers["content-type"] ?? ""), location: typeof response.headers.location === "string" ? response.headers.location : null, text: Buffer.concat(chunks).toString("utf8"), retryAfter: typeof response.headers["retry-after"] === "string" ? response.headers["retry-after"] : null }));
   });
   const abort = () => request.destroy(new Error("Source inspection stopped."));
   signal.addEventListener("abort", abort, { once: true });
@@ -82,7 +82,11 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       if (!pin.ok) throw new Error("Source address is not publicly accessible.");
       const response = await (options.fetchSource ?? pinnedSourceFetch)(url, pin.pinnedAddress, signal);
       if ([301, 302, 303, 307, 308].includes(response.status) && response.location) { url = new URL(response.location, url); continue; }
-      if (response.status < 200 || response.status >= 300) throw new Error(`Source returned HTTP ${response.status}.`);
+      if (response.status < 200 || response.status >= 300) {
+        const failure = new Error(`Source returned HTTP ${response.status}.`) as Error & { retryAfterHeader?: string | null };
+        failure.retryAfterHeader = response.status === 429 ? response.retryAfter ?? null : null;
+        throw failure;
+      }
       if (!/^text\/(?:html|plain)\b/i.test(response.type)) throw new Error("This source format cannot be inspected.");
       if (Buffer.byteLength(response.text) > MAX_SOURCE_BYTES) throw new Error("Source exceeds the inspection size limit.");
       const excerpt = sourcePassage(response.text, source.query);
@@ -100,7 +104,8 @@ export async function inspectResearchSource(source: ResearchSource, options: {
     const isUpstream = upstreamStatus !== null
       ? (upstreamStatus === 429 || upstreamStatus === 408 || upstreamStatus >= 500)
       : (!NON_UPSTREAM_SOURCE_ERROR.test(message) && !(message === "Source inspection stopped." && options.signal?.aborted === true));
-    if (circuits && isUpstream) circuits.failure(circuitKey, { status: upstreamStatus });
+    const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
+    if (circuits && isUpstream) circuits.failure(circuitKey, { status: upstreamStatus, retryAfterHeader });
     const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: message, fetchedAt: null, contentHash: null, latestCheck: undefined };
     return mergeSourceObservations([source], [failed])[0];
   }

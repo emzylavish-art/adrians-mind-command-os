@@ -98,3 +98,5 @@ Circuits are never shared across owners: the production keys above are prefixed 
 - **Auth-side breakers match:** the account verification/reset email sender (`src/lib/auth/account-mail.server.ts`) and the gate JWKS fetcher (`src/lib/auth/gate-identity.server.ts`) now forward Retry-After on 429, and the account mail breaker counts 408 like every other gated path. A guard test keeps both assertions.
 
 - **Paperclip snapshot breaker honours Retry-After:** `getJson` in `src/lib/mind/paperclip-bridge.server.ts` now carries the upstream `Retry-After` on a 429 (health, agents, or heartbeat-runs) into the `paperclip:snapshot` failure record, so a throttled Paperclip instance pauses for the server's stated time instead of only the default cooldown.
+
+- **Research source inspection honours Retry-After:** `inspectResearchSource` in `src/lib/mind/research-evidence.server.ts` carries the upstream `Retry-After` on a 429 out of the pinned fetch and records it on the `research:source` breaker failure; the error classification (429/408/5xx, timeouts, transport errors count; refusals, size limits, no-passage and caller aborts do not) is unchanged.
