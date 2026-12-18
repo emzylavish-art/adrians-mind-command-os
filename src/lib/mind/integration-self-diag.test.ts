@@ -706,3 +706,14 @@ describe("kimi catalogue circuit evidence", () => {
     assert.match(source, /integrationCircuits\["kimi:catalog"\]/);
   });
 });
+
+describe("diagnostics reports unnamed owner-scoped breakers", () => {
+  it("enumerates open owner keys and skips ones already named", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /sharedIntegrationCircuits\.openKeys\(\)/);
+    assert.match(source, /key\.startsWith\(ownerPrefix\)/);
+    assert.match(source, /integrationCircuits\["owner:" \+ short\]/);
+    assert.match(source, /namedPrefixes\.some/);
+  });
+});

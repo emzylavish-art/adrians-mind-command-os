@@ -273,6 +273,20 @@ export class CircuitRegistry {
     return current.consecutiveFailures ? `${current.consecutiveFailures} recent failure(s); circuit remains closed.` : null;
   }
 
+  /** Keys whose breaker is currently open (or half-open) at `now`, oldest expiry last. */
+  openKeys(now = Date.now()): string[] {
+    const keys: string[] = [];
+    for (const [key, current] of this.snapshots) {
+      if (current.state === "closed") continue;
+      if (current.state === "open" && current.openUntil) {
+        const until = Date.parse(current.openUntil);
+        if (Number.isFinite(until) && until <= now) continue;
+      }
+      keys.push(key);
+    }
+    return keys.sort();
+  }
+
   reset(): void { this.snapshots.clear(); }
 }
 

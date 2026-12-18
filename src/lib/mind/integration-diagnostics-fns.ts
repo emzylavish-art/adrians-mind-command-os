@@ -182,6 +182,20 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["kimi:catalog"] = { state: "open", openUntil: kimiCircuit.openUntil };
     }
 
+    // Any owner-scoped breaker that is still open but not represented by a named
+    // row above (e.g. owner:<id>:custom:<providerId>) is reported under its own
+    // short key, so a pause can never be invisible. Process-wide keys and other
+    // owners' keys never appear here.
+    const ownerPrefix = "owner:" + context.userId + ":";
+    const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins"];
+    for (const key of sharedIntegrationCircuits.openKeys()) {
+      if (!key.startsWith(ownerPrefix)) continue;
+      const short = key.slice(ownerPrefix.length);
+      if (namedPrefixes.some((prefix) => short.startsWith(prefix))) continue;
+      const snapshot = sharedIntegrationCircuits.snapshot(key);
+      if (snapshot) integrationCircuits["owner:" + short] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,

@@ -328,3 +328,20 @@ describe("408 Request Timeout counts toward every gated breaker", () => {
     assert.deepEqual(missing, [], "adapters that do not count 408: " + missing.join(", "));
   });
 });
+
+describe("CircuitRegistry.openKeys", () => {
+  it("lists only open breakers whose cooldown has not elapsed", () => {
+    let clock = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    registry.failure("owner:a:one", { status: 503 });
+    assert.deepEqual(registry.openKeys(clock), ["owner:a:one"]);
+    assert.deepEqual(registry.openKeys(clock + 5_001), []);
+    registry.success("owner:a:one");
+    assert.deepEqual(registry.openKeys(clock), []);
+    clock += 10_000;
+    registry.failure("owner:a:two", { status: 503 });
+    registry.admit("owner:a:three");
+    assert.deepEqual(registry.openKeys(clock), ["owner:a:two"]);
+    assert.deepEqual(registry.openKeys(clock + 5_001), []);
+  });
+});
