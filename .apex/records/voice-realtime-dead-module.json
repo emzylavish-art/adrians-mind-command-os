@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Remove the superseded, unimported src/lib/mind/voice/realtime.ts module (and its test) so there is no ungated duplicate xAI client-secret mint path left in the tree.",
+  "constraints": "The live path stays voice/client-secret.ts (used by http.server.ts and server.ts) and voice/realtime-session.ts for the browser; transcribeWithXai was referenced only from the removed test; no other module imports realtime.ts.",
+  "sourceOfTruth": "src/lib/mind/voice/realtime.ts (deleted, 86 lines), src/lib/mind/voice/realtime.test.ts (deleted), src/lib/mind/voice/client-secret.ts, src/lib/mind/voice/http.server.ts, src/lib/mind/server.ts.",
+  "scope": "Delete the dead realtime.ts helper and its test; verify tsc and the voice suite remain green.",
+  "acceptanceCriteria": [
+    "No source file imports voice/realtime.ts (grep clean).",
+    "tsc still exits 0 after removal.",
+    "Voice-facing behaviour is unchanged (client-secret.ts and realtime-session.ts untouched)."
+  ],
+  "implementation": {
+    "summary": "Deleted src/lib/mind/voice/realtime.ts and src/lib/mind/voice/realtime.test.ts; its mintRealtimeClientSecret/transcribeWithXai/ws helpers had no production caller.",
+    "files": [
+      "src/lib/mind/voice/realtime.ts",
+      "src/lib/mind/voice/realtime.test.ts"
+    ]
+  },
+  "verification": [
+    "grep -rn 'voice/realtime' src -> only realtime-session imports remain",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "If any external script or doc referenced voice/realtime.ts directly it would now 404; grep over src and scripts found none."
+}
