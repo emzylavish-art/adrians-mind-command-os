@@ -483,6 +483,26 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     assert.match(payload.error, /exhausted/);
   });
 
+  it("does not call upstream when the app cap is exhausted with owner override", async () => {
+    const runtime = env({
+      MIND_COMMAND_BUDGET_OWNER_OVERRIDE: "1",
+      MIND_COMMAND_BUDGET_LIMIT_USD: "500",
+      MIND_COMMAND_BUDGET_SPENT_USD: "500",
+    });
+    const token = await login(runtime);
+    let called = 0;
+    const response = await mcp(token, "tools/call", {
+      name: "model.generate",
+      arguments: { prompt: "hi" },
+    }, runtime, { fetchImpl: async () => { called += 1; return new Response("unexpected"); } });
+    const payload = JSON.parse((await response.json()).result.content[0].text);
+    assert.equal(called, 0);
+    assert.equal(payload.upstream_called, false);
+    assert.match(payload.error, /exhausted/);
+    assert.equal(payload.app_budget.cap_enforced, true);
+    assert.equal(payload.app_budget.owner_override, true);
+  });
+
   it("owner override cannot bypass the app budget cap", () => {
     const decision = budgetDecision({
       MIND_COMMAND_BUDGET_LIMIT_USD: "500",
