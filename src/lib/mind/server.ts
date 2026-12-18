@@ -369,11 +369,12 @@ export const notionCommand = createServerFn({ method: "POST" })
         error: "The owner-only Notion integration is read-only. Connect a Notion workspace OAuth grant before preparing a page write. Nothing was written.",
         wrote: false, verified: false, recovery: "reconnect",
       } satisfies NotionTurn;
-      return runNotionTurn({ token: internalToken, disabled: false, text: data.text,
+      return runNotionTurn({ token: internalToken, disabled: false, text: data.text, ownerId: context.userId,
         confirmed: false, pageId: data.pageId, cursor: data.cursor, fetch: globalThis.fetch });
     }
     const generation = notionGrantGeneration(authorization.grant);
     const result = await runNotionTurn({
+      ownerId: context.userId,
       operationStore: sqlNotionOperationStore(sql, context.userId),
       operationId: data.operationId,
       grantGeneration: generation,

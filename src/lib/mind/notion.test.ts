@@ -207,3 +207,35 @@ describe("C5 Notion recovery remains bound to the selected destination", () => {
     assert.equal(result.state, "disconnected");
   });
 });
+
+describe("notion turn circuit breaker", () => {
+  it("refuses without calling Notion while open, counts 5xx only, and closes on a successful read", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { notionTurnCircuitKey } = await import("./notion.ts");
+    let clock = 15_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = notionTurnCircuitKey("owner-a");
+    assert.equal(key, "owner:owner-a:notion");
+    let calls = 0;
+    const failing = (async () => { calls += 1; return { ok: false, status: 503, json: async () => ({ message: "down" }) }; }) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const healthy = (async () => { calls += 1; return { ok: true, status: 200, json: async () => ({ results: [{ object: "page", id: "page-1", url: "https://notion.so/page-1", properties: {} }] }) }; }) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const deps = (fetch: typeof failing) => ({ token: "fixture", disabled: false, text: "search Notion for Plans", confirmed: false, pageId: null, fetch, ownerId: "owner-a", breaker: { circuits, key } });
+    // A 400 is not an upstream failure.
+    const refused = await runNotionTurn(deps((async () => { calls += 1; return { ok: false, status: 400, json: async () => ({ message: "bad" }) }; }) as typeof failing));
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.consecutiveFailures ?? 0, 0);
+    assert.equal((await runNotionTurn(deps(failing))).ok, false);
+    assert.equal((await runNotionTurn(deps(failing))).ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await runNotionTurn(deps(healthy));
+    assert.equal(paused.ok, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no Notion request while the breaker is open");
+    clock += 6_000;
+    const recovered = await runNotionTurn(deps(healthy));
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.action, "search");
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});

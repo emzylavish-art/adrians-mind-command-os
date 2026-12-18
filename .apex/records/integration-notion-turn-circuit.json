@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the built-in Notion turn (runNotionTurn -> callNotion), which contacted api.notion.com for reads, search and confirmed appends with no breaker.",
+  "constraints": "Key owner:<id>:notion (process fallback notion:api, e.g. the internal-token path without ownerId), on sharedIntegrationCircuits. 429/408/5xx and transport/timeout failures count; 400/401/403/404 and unreadable bodies do not; success closes. Admission inside callNotion before any request, so all read/search/append/verify branches are gated. Existing tests that inject fetchWithoutAnExplicitBreaker stay exempt; injected fetch + explicit breaker is used by the new test.",
+  "sourceOfTruth": "src/lib/mind/notion.ts, src/lib/mind/notion.test.ts, src/lib/mind/server.ts, docs/integrations/resilience.md.",
+  "scope": "Add a NotionBreaker (circuits + key) threaded through verifyAppend/callNotion, default breaker derived from the production fetch with ownerId from the route, paused NotionCallFailure shape, breaker test and docs.",
+  "acceptanceCriteria": [
+    "While owner:<id>:notion is open, runNotionTurn returns ok:false with 'paused after repeated upstream failures' naming the retry time and makes no Notion request.",
+    "Two 503 replies open a threshold-2 registry; a successful search after the cooldown closes it.",
+    "400/401/403/404 refusals do not count as upstream failures.",
+    "All existing notion suites pass and tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "callNotion takes an optional { circuits, key } breaker: admits before the fetch (returning a rate_limited NotionCallFailure with retryAt), records transport and 429/408/5xx failures, and closes on success. runNotionTurn accepts ownerId/breaker, threads the breaker to search/pages/blocks/append/verify calls, and server.ts passes ownerId. Added a breaker test to notion.test.ts and documented it.",
+    "files": [
+      "src/lib/mind/notion.ts",
+      "src/lib/mind/notion.test.ts",
+      "src/lib/mind/server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test notion*.test.ts (6 files) -> 59 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A paused read returns rate_limited (honest: retry after the named time). Append prep still records the operation before the write, so a paused append leaves a prepared operation that can be re-confirmed after the cooldown without duplicating a write; the confirm gate is unchanged."
+}
