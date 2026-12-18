@@ -3,7 +3,7 @@
   "objective": "Protect the dedicated Adrian Mind OS research archive from destructive privileged mutation while retaining safe status/evidence updates and explicit denial for client roles; preserve the Social panel capture regression contract.",
   "constraints": "Do not modify the production Adrian OS Supabase project (xarxhdsnprpnosimehon), its environment variables, or any production application data. The dedicated research archive project (lbihuejheootbhitjhvf) has received only additive database guardrails; preserve all existing archive rows. Do not apply these migrations to any other project without explicit authorization.",
   "sourceOfTruth": "Read-only inspection originally found RLS enabled on the four dedicated research-archive tables, no explicit policies or append-only triggers, no anon/authenticated table grants, and privileged service_role/postgres mutation capability. The dedicated research archive now has eight non-internal append-only triggers and four restrictive false RLS policies. Current catalog confirms no anon/authenticated table privileges. The shared trigger function blocks DELETE/TRUNCATE, protects immutable source/identity fields, and permits controlled metadata/evidence/status/verification updates. Production Adrian OS database is a separate project ref xarxhdsnprpnosimehon and remains unmodified; Supabase connector access to it is denied.",
-  "scope": "Three research-archive SQL migrations, isolated PostgreSQL fixture and CI workflow, three SQL regression contracts, and the Social panel save source-contract test.",
+  "scope": "Six ordered research-archive SQL migrations, isolated PostgreSQL 16 fixture and CI workflow, three SQL regression contracts, and the Social panel save source-contract test.",
   "acceptanceCriteria": [
     "research_runs and research_artifacts reject UPDATE to identity/source-content fields, and reject DELETE/TRUNCATE.",
     "research_findings identity fields remain immutable and DELETE/TRUNCATE are rejected while status/evidence/metadata updates remain allowed.",
@@ -11,14 +11,15 @@
     "Restrictive RLS policies deny anon and authenticated roles on all four archive tables.",
     "SQL tests assert immutable fields, destructive mutation denial, permitted metadata/status updates, restrictive policies, and absence of client table privileges.",
     "Social panel save regression test verifies the rendered panel title and optional link-state element without an undeclared linkState identifier.",
-    "No migration is applied to the connected Supabase project or production database as part of this PR.",
     "The implementation task ledger remains updateable for status and verification-note changes while destructive deletion and truncation are blocked.",
     "Implementation task id/finding/title/created_at identity is immutable; task status and verification notes remain updateable while DELETE/TRUNCATE are blocked.",
     "Dedicated research archive database has eight append-only triggers covering runs, artifacts, findings and implementation_tasks; four restrictive client-role deny policies are active; no existing archive rows are deleted or rewritten.",
-    "Existing run_started_at and run_completed_at values are immutable; the test fixture includes timestamp columns and verifies both mutation attempts are denied."
+    "Existing run_started_at and run_completed_at values are immutable; the test fixture includes timestamp columns and verifies both mutation attempts are denied.",
+    "No migration is applied to the production Adrian OS Supabase project xarxhdsnprpnosimehon; the dedicated research archive lbihuejheootbhitjhvf is the only database changed.",
+    "run_started_at and run_completed_at are immutable after insertion; historical NULL timestamps are not fabricated or backfilled."
   ],
   "implementation": {
-    "summary": "Preserve all five applied migration steps, including the corrective trigger-function migration, for research runs, artifacts, findings and task ledger; add restrictive client-role deny policies and SQL regression contracts; retain controlled status/evidence/metadata updates; run all migrations and tests in isolated PostgreSQL 16 CI; add Social panel save contract.",
+    "summary": "Preserve all six applied migration steps, including the corrective trigger-function migration and original-run-timestamp immutability, for research runs, artifacts, findings and task ledger; add restrictive client-role deny policies and SQL regression contracts; retain controlled status/evidence/metadata updates; run all migrations and tests in isolated PostgreSQL 16 CI; add Social panel save contract.",
     "files": [
       ".github/workflows/research-archive-sql-tests.yml",
       "research-archive/migrations/20261218010000_append_only_guardrails.sql",
@@ -35,14 +36,15 @@
     ]
   },
   "verification": [
-    "PostgreSQL 16 isolated GitHub Actions workflow applies all four ordered migrations and runs all SQL regression contracts; final exact-head run passed.",
-    "Direct read-only Supabase catalog query confirms eight non-internal triggers: row and truncate guards for research_runs, research_artifacts, research_findings and implementation_tasks.",
+    "PostgreSQL 16 isolated GitHub Actions workflow applies all six ordered migrations and runs all SQL regression contracts; final exact-head run is queued after the timestamp migration update.",
+    "Direct read-only Supabase catalog query confirms eight non-internal triggers: row and TRUNCATE guards for research_runs, research_artifacts, research_findings and implementation_tasks.",
     "Direct read-only pg_policies query confirms four RESTRICTIVE FOR ALL policies with USING(false) and WITH CHECK(false), one per archive table.",
     "has_table_privilege confirms anon and authenticated have no SELECT/INSERT/UPDATE/DELETE/TRUNCATE privileges on any archive table.",
-    "Service-role fault-injection recorded in the task register passed for immutable-field updates, DELETE, TRUNCATE and TRUNCATE CASCADE; permitted metadata/status/evidence/verification updates remain allowed.",
-    "Confirm production app Supabase project ref xarxhdsnprpnosimehon remains untouched; the Supabase connector currently denies get_project/list_tables access to it.",
-    "Apply all five migration files in the same order recorded in Supabase schema_migrations, including the corrective 20261218015000 migration, and rerun all SQL regression contracts.",
-    "Applied migration research_archive_original_run_timestamps_immutable to the dedicated research archive; service_role fault injection confirmed both original timestamp fields reject updates while metadata updates remain allowed."
+    "pg_get_functiondef confirms research_runs.run_started_at and run_completed_at are immutable alongside source identity and report content.",
+    "schema_migrations confirms six ordered migrations are applied to the dedicated research archive.",
+    "Service-role fault-injection recorded in the task register passed for immutable-field updates, original timestamp updates, DELETE, TRUNCATE and TRUNCATE CASCADE; permitted metadata/status/evidence/verification updates remain allowed.",
+    "Direct count shows 186 research runs; 24 run_started_at and 30 run_completed_at values remain NULL. Historical values are unavailable and were not fabricated.",
+    "Confirm production app Supabase project ref xarxhdsnprpnosimehon remains untouched; the Supabase connector currently denies get_project/list_tables access to it."
   ],
-  "risks": "The dedicated research archive has been hardened in place without changing existing rows. PR #142 remains open to preserve ordered source migrations, tests and reproducible CI. The production Adrian OS database is a different Supabase project and was not modified; direct audit of that project is blocked by connector permissions."
+  "risks": "The dedicated research archive has been hardened in place without deleting or rewriting existing rows. Original run timestamp fields are now immutable for future updates, but 24 historical start and 30 completion timestamps remain NULL because original values are unavailable. PR #142 remains open to preserve ordered source migrations, tests and reproducible CI. The production Adrian OS database is a different Supabase project and was not modified; direct audit is blocked by connector permissions."
 }
