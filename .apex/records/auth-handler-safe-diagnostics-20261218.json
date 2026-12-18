@@ -11,10 +11,11 @@
     "Diagnostic messages are limited to 240 characters and request IDs to 128 safe characters.",
     "Unit tests cover secret/PII redaction, message length, safe code preservation and unknown thrown values.",
     "No authentication decisions, cookie/session behavior, database writes or production configuration are changed.",
-    "Camel-case credential keys, complete cookie headers, recognizable provider tokens and private-key blocks are redacted."
+    "Camel-case credential keys, complete cookie headers, recognizable provider tokens and private-key blocks are redacted.",
+    "Database URL userinfo and auth/CSRF token fields are redacted before diagnostic logging."
   ],
   "implementation": {
-    "summary": "Add bounded safeAuthErrorDetails logging with robust redaction for bearer/JWT/email/URL-query/camel-case credentials/cookie headers/recognizable provider keys/private-key blocks, safe code/name, and validated correlation IDs. Keep client response generic and authentication behavior unchanged. Add five regression tests.",
+    "summary": "Add bounded safeAuthErrorDetails logging with redaction for bearer/JWT/email/URL queries and userinfo/camel-case credentials/cookie headers/provider keys/private-key blocks/auth/CSRF tokens, safe code/name and validated correlation IDs. Keep client response generic and authentication behavior unchanged. Add six regression tests.",
     "files": [
       "src/routes/api/auth/$.ts",
       "src/lib/auth/safe-error-log.ts",
@@ -26,7 +27,8 @@
     "Read back the route, helper and test from the isolated feature branch.",
     "Vercel production runtime error aggregation identified eight AUTH_HANDLER_FAILURE events on deployment dpl_4FS8MWrH5YDfP2VHZ1o4fc5GbLZi; raw diagnostic logs were not retained in the available one-hour window, so the underlying root cause remains unknown.",
     "Exact-head GitHub typecheck, lint and test workflows are pending.",
-    "Run five redaction/diagnostic unit tests, including camel-case secrets, cookie headers, provider tokens and private-key blocks."
+    "Run five redaction/diagnostic unit tests, including camel-case secrets, cookie headers, provider tokens and private-key blocks.",
+    "Run six redaction/diagnostic unit tests, including database URL userinfo and auth/CSRF token fields."
   ],
   "risks": "This change improves future diagnosis but does not identify or repair the historical underlying auth failure. The fix requires review, merge and deployment before new sanitized diagnostics appear in production. No production deployment was performed."
 }
