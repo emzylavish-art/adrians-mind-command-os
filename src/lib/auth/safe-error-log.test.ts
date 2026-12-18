@@ -27,3 +27,19 @@ test("uses a stable fallback for unknown thrown values", () => {
   assert.equal(details.errorName, "UnknownError");
   assert.equal(details.message, "database unavailable");
 });
+
+
+test("redacts camel-case credentials and complete cookie headers", () => {
+  const details = safeAuthErrorDetails(new Error("clientSecret=client-secret-value refreshToken=refresh-token-value apiKey=api-key-value Set-Cookie: session=abc123; refresh=def456; HttpOnly Cookie: a=b; c=d"));
+  assert.match(details.message, /clientSecret=\[redacted\]/);
+  assert.match(details.message, /refreshToken=\[redacted\]/);
+  assert.match(details.message, /apiKey=\[redacted\]/);
+  assert.doesNotMatch(details.message, /client-secret-value|refresh-token-value|api-key-value|abc123|def456|a=b|c=d/);
+});
+
+test("redacts recognizable provider keys and private-key blocks", () => {
+  const details = safeAuthErrorDetails(new Error("keys sk-proj-123456789012345678901234 ghp_123456789012345678901234 xoxb-12345678901234567890 and -----BEGIN PRIVATE KEY-----\nprivate-key-material\n-----END PRIVATE KEY-----"));
+  assert.doesNotMatch(details.message, /sk-proj-|ghp_|xoxb-|private-key-material/);
+  assert.match(details.message, /\[redacted-secret\]/);
+  assert.match(details.message, /\[redacted-private-key\]/);
+});
