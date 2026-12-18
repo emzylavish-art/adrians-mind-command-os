@@ -1086,3 +1086,69 @@
     width: 100%;
   }
 }
+
+
+/* The dashboard follows the account-wide appearance setting. Keep the 3D
+   scene itself intact, but theme its canvas host, HUD, cards and controls with
+   the same semantic light palette used by the rest of Adrian's workspace. */
+html[data-theme="light"] .dash3d-root {
+  --dash3d-bg: #f5f7fc;
+  --dash3d-panel: rgb(255 255 255 / 0.94);
+  --dash3d-line: #d5ddeb;
+  --dash3d-fg: #172033;
+  --dash3d-muted: #52617a;
+  --dash3d-accent: #5d47d8;
+  --dash3d-ok: #047857;
+  --dash3d-amber: #a16207;
+  --dash3d-danger: #b91c1c;
+  --dash3d-idle: #64748b;
+  background: var(--dash3d-bg) !important;
+  color: var(--dash3d-fg) !important;
+}
+
+html[data-theme="light"] .dash3d-root .dash3d-force-host,
+html[data-theme="light"] .dash3d-root .dash3d-fallback,
+html[data-theme="light"] .dash3d-root .dash3d-mobile-chrome,
+html[data-theme="light"] .dash3d-root .dash3d-mobile-card,
+html[data-theme="light"] .dash3d-root .dash3d-filter-sheet {
+  background: var(--dash3d-bg) !important;
+  color: var(--dash3d-fg) !important;
+  border-color: var(--dash3d-line) !important;
+}
+
+html[data-theme="light"] .dash3d-root .dash3d-glass,
+html[data-theme="light"] .dash3d-root .dash3d-hud-card,
+html[data-theme="light"] .dash3d-root .dash3d-side,
+html[data-theme="light"] .dash3d-root .dash3d-panel-stack > *,
+html[data-theme="light"] .dash3d-root .dash3d-mobile-card {
+  background-color: var(--dash3d-panel) !important;
+  color: var(--dash3d-fg) !important;
+  border-color: var(--dash3d-line) !important;
+  box-shadow: 0 10px 28px rgb(37 52 78 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.85) !important;
+}
+
+html[data-theme="light"] .dash3d-root :is(.dash3d-title, .dash3d-glass h2, .dash3d-glass h3, .dash3d-mobile-card-toggle, .dash3d-mobile-nav-link, .dash3d-zoomout, .dash3d-pill, .dash3d-input, button, a, label, p, li, span) {
+  color: var(--dash3d-fg);
+}
+
+html[data-theme="light"] .dash3d-root :is(.dash3d-muted, .dash3d-glass small, .dash3d-glass .text-muted) {
+  color: var(--dash3d-muted) !important;
+}
+
+html[data-theme="light"] .dash3d-root :is(.dash3d-mobile-nav-link, .dash3d-zoomout, .dash3d-pill, .dash3d-input, .dash3d-filter-sheet) {
+  background-color: var(--dash3d-panel) !important;
+  border-color: var(--dash3d-line) !important;
+  color: var(--dash3d-fg) !important;
+}
+
+html[data-theme="light"] .dash3d-root :is(.dash3d-mobile-nav-link.is-active, .dash3d-pill.is-active, .dash3d-time-live[aria-pressed="true"]) {
+  background: rgb(93 71 216 / 0.12) !important;
+  border-color: var(--dash3d-accent) !important;
+  color: var(--dash3d-accent) !important;
+}
+
+html[data-theme="light"] .dash3d-root .dash3d-label {
+  background: rgb(255 255 255 / 0.94);
+  border-color: var(--dash3d-line);
+  color: var(--dash3d-fg);
+}
