@@ -14,7 +14,8 @@
     "No migration is applied to the connected Supabase project or production database as part of this PR.",
     "The implementation task ledger remains updateable for status and verification-note changes while destructive deletion and truncation are blocked.",
     "Implementation task id/finding/title/created_at identity is immutable; task status and verification notes remain updateable while DELETE/TRUNCATE are blocked.",
-    "Dedicated research archive database has eight append-only triggers covering runs, artifacts, findings and implementation_tasks; four restrictive client-role deny policies are active; no existing archive rows are deleted or rewritten."
+    "Dedicated research archive database has eight append-only triggers covering runs, artifacts, findings and implementation_tasks; four restrictive client-role deny policies are active; no existing archive rows are deleted or rewritten.",
+    "Existing run_started_at and run_completed_at values are immutable; the test fixture includes timestamp columns and verifies both mutation attempts are denied."
   ],
   "implementation": {
     "summary": "Preserve all five applied migration steps, including the corrective trigger-function migration, for research runs, artifacts, findings and task ledger; add restrictive client-role deny policies and SQL regression contracts; retain controlled status/evidence/metadata updates; run all migrations and tests in isolated PostgreSQL 16 CI; add Social panel save contract.",
@@ -29,7 +30,8 @@
       "research-archive/tests/findings_append_only_guardrails.sql",
       "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
-      "scripts/social-panel-save-contract.test.mjs"
+      "scripts/social-panel-save-contract.test.mjs",
+      "research-archive/migrations/20261218050000_original_run_timestamps_immutable.sql"
     ]
   },
   "verification": [
@@ -39,7 +41,8 @@
     "has_table_privilege confirms anon and authenticated have no SELECT/INSERT/UPDATE/DELETE/TRUNCATE privileges on any archive table.",
     "Service-role fault-injection recorded in the task register passed for immutable-field updates, DELETE, TRUNCATE and TRUNCATE CASCADE; permitted metadata/status/evidence/verification updates remain allowed.",
     "Confirm production app Supabase project ref xarxhdsnprpnosimehon remains untouched; the Supabase connector currently denies get_project/list_tables access to it.",
-    "Apply all five migration files in the same order recorded in Supabase schema_migrations, including the corrective 20261218015000 migration, and rerun all SQL regression contracts."
+    "Apply all five migration files in the same order recorded in Supabase schema_migrations, including the corrective 20261218015000 migration, and rerun all SQL regression contracts.",
+    "Applied migration research_archive_original_run_timestamps_immutable to the dedicated research archive; service_role fault injection confirmed both original timestamp fields reject updates while metadata updates remain allowed."
   ],
   "risks": "The dedicated research archive has been hardened in place without changing existing rows. PR #142 remains open to preserve ordered source migrations, tests and reproducible CI. The production Adrian OS database is a different Supabase project and was not modified; direct audit of that project is blocked by connector permissions."
 }
