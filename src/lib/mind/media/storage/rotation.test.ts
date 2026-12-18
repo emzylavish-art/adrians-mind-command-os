@@ -134,6 +134,93 @@ describe("storage rotation policy", () => {
     assert.doesNotMatch(log, /tok-drive|tok-dropbox/);
   });
 
+  it("pauses a failing destination after repeated failures and keeps using the next healthy one", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-circuit-"));
+    const audit = join(dir, "audit.md");
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 10_000, order: 1, enabled: true },
+      { service: "dropbox", accountEmail: "x@example.com", capBytes: 10_000, order: 2, enabled: true },
+    ]);
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    let driveUploads = 0;
+    let dropboxUploads = 0;
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    providers.google_drive = {
+      ...drive,
+      async upload(input) {
+        driveUploads += 1;
+        throw new Error("Google Drive upload returned 503");
+      },
+    };
+    providers.dropbox = {
+      ...providers.dropbox,
+      async upload(input) {
+        dropboxUploads += 1;
+        return { remoteId: "dbx-1", remotePath: "/Media/x/shot.png", bytes: input.bytes.byteLength, service: "dropbox", accountEmail: "" };
+      },
+    };
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive", MIND_DROPBOX_TOKEN: "tok-dropbox" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-circuit", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+
+    // First upload: drive fails (recorded), rotation falls through to dropbox.
+    const first = await storeMedia(input, deps);
+    assert.equal(first.ok, true);
+    if (first.ok) assert.equal(first.service, "dropbox");
+    assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.consecutiveFailures, 1);
+
+    // Second upload: drive fails again and opens the circuit.
+    const second = await storeMedia(input, deps);
+    assert.equal(second.ok, true);
+    assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.state, "open");
+    assert.equal(driveUploads, 2);
+
+    // While open, drive is not contacted at all; dropbox still serves.
+    const third = await storeMedia(input, deps);
+    assert.equal(third.ok, true);
+    assert.equal(driveUploads, 2, "an open circuit skips the provider");
+    assert.equal(dropboxUploads, 3);
+
+    // If the only remaining destination is paused, the refusal is explicit and names the retry time.
+    const onlyPaused = {
+      ...deps,
+      providers: { ...providers, dropbox: undefined as unknown as StorageProvider },
+    };
+    const blocked = await storeMedia(input, onlyPaused);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) {
+      assert.equal(blocked.code, "upload_failed");
+      assert.match(blocked.error, /paused after repeated upstream failures/);
+    }
+
+    // After the cooldown drive is admitted again and a healthy reply closes the circuit.
+    clock += 6_000;
+    providers.google_drive = {
+      ...drive,
+      async upload(input2) {
+        driveUploads += 1;
+        return { remoteId: "gd-1", remotePath: "/Media/x/shot.png", bytes: input2.bytes.byteLength, service: "google_drive", accountEmail: "" };
+      },
+    };
+    const recovered = await storeMedia(input, deps);
+    assert.equal(recovered.ok, true);
+    if (recovered.ok) assert.equal(recovered.service, "google_drive");
+    assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.state, "closed");
+  });
+
   it("fails honestly with storage_full when every connected account is near cap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mind-full-"));
     const audit = join(dir, "audit.md");

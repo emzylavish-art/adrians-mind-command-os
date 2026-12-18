@@ -21,6 +21,7 @@ export type RotationDeps = {
   configPath?: string;
   auditPath?: string;
   ledgerPath?: string;
+  circuits?: import("../../integration-resilience.ts").CircuitRegistry;
 };
 
 function nearCap(used: number, fileSize: number, cap: number, threshold: number): boolean {
@@ -79,10 +80,15 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
   const accounts = orderedEnabledAccounts(config);
   const providers = deps.providers ?? createDefaultProviders();
   const env = deps.env ?? process.env;
+  // A destination that keeps failing is paused per owner until its cooldown;
+  // callers may pass an isolated registry.
+  const circuits = deps.circuits ?? (await import("../../integration-resilience.ts")).sharedIntegrationCircuits;
 
   let switchedFrom: StorageService | undefined;
   let lastConnectedService: StorageService | undefined;
   let anyConnected = false;
+  let pausedRetryAt: string | null = null;
+  let lastFailure: { service: StorageService; error: string } | null = null;
 
   for (const account of accounts) {
     const tokenResult = await resolveStorageToken(input.ownerId, account.service, env);
@@ -93,6 +99,14 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
     lastConnectedService = account.service;
     const provider = providers[account.service];
     if (!provider) continue;
+    const circuitKey = "owner:" + input.ownerId + ":storage:" + account.service;
+    if (circuits) {
+      const admitted = circuits.admit(circuitKey);
+      if (!admitted.allowed) {
+        pausedRetryAt = pausedRetryAt ?? admitted.retryAt;
+        continue;
+      }
+    }
 
     const { used, quota } = await resolveUsed(provider, tokenResult.token, account, deps.ledgerPath);
     const cap = account.capBytes > 0 ? account.capBytes : quota.totalBytes || account.capBytes;
@@ -139,6 +153,7 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
         deps.auditPath,
       );
 
+      circuits?.success(circuitKey);
       return {
         ok: true,
         service: account.service,
@@ -154,7 +169,10 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       const message = err instanceof Error ? err.message : "Upload failed.";
       // Do not leak tokens if an error message somehow included one.
       const safe = message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
-      return { ok: false, error: safe, code: "upload_failed" };
+      const statusMatch = /returned (\d{3})/.exec(message);
+      circuits?.failure(circuitKey, { status: statusMatch ? Number(statusMatch[1]) : null });
+      lastFailure = { service: account.service, error: safe };
+      continue;
     }
   }
 
@@ -164,6 +182,26 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       error:
         "No storage accounts are connected. Connect Google Drive, Dropbox, and/or OneDrive on ServiceBoard (or set MIND_GOOGLE_DRIVE_TOKEN / MIND_DROPBOX_TOKEN / MIND_ONEDRIVE_TOKEN).",
       code: "not_connected",
+    };
+  }
+
+  if (pausedRetryAt && !lastFailure) {
+    return {
+      ok: false,
+      error:
+        "Every connected storage destination is paused after repeated upstream failures. Nothing was uploaded. Try again explicitly after " +
+        pausedRetryAt + ".",
+      code: "upload_failed",
+    };
+  }
+  if (lastFailure) {
+    const paused = pausedRetryAt
+      ? ` Another destination is paused after repeated upstream failures until ${pausedRetryAt}.`
+      : "";
+    return {
+      ok: false,
+      error: lastFailure.error + paused,
+      code: "upload_failed",
     };
   }
 
