@@ -93,8 +93,6 @@ import { loadMcpWithHttpFallback } from "@/lib/mind/mcp-list-http";
 import { getRecentChats } from "@/lib/mind/recent-chats";
 import { ConversationSections } from "@/components/mind/conversation-sections";
 import { CloudBrowserSettings } from "@/components/mind/cloud-browser-settings";
-import { PUBLIC_INSTALLER } from "@/lib/mind/desktop-update";
-import { DesktopUpdateNote } from "@/components/mind/desktop-update-note";
 import { ActionOverlay, ActionsButton } from "@/components/mind/conversation-menu";
 import { applyArchive, applyFavorite, applyProject, applyRename, conversationSharePath, quoteIntoNewChat, scheduleConversation, type ConversationAction } from "@/lib/mind/conversation-actions";
 import { HIDDEN_SETTINGS_SECTIONS_KEY, hideSection, readHiddenSections, removeConversations, restoreSection } from "@/lib/mind/conversation-sections";
@@ -302,6 +300,7 @@ import {
 } from "@/lib/mind/logic-routes";
 import { runSkill, runRequestedSkill, skillReadiness, type SkillReceipt } from "@/lib/mind/skills";
 import LocalSkillsTools from "@/components/mind/local-skills-tools";
+import { SkillForgePanel } from "@/components/mind/skill-forge-panel";
 import { HandyDictation } from "@/components/mind/handy-dictation";
 import { detectWithHandy } from "@/lib/mind/handy-dictation";
 import { ModuleSuggestions } from "@/components/mind/module-suggestions";
@@ -8947,6 +8946,7 @@ ${message.content}`;
                 <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="skill-refresh" data-asked-permission="false" onClick={() => setSkillRefreshNonce((n) => n + 1)}>Refresh</button>
               </div>
               <p role="status" className="text-sm text-muted" data-testid="skill-refresh-status">{skillInventoryStatus}</p>
+              <SkillForgePanel ownerId={account?.id ?? null} />
               <LocalSkillsTools chats={account && view === "skills" ? ws.chats : []} skills={visibleSkillCatalog} enabledSkills={Object.fromEntries(visibleSkillCatalog.map((skill) => [skill.id, skill.kind !== "not-installed" && enabledSkills[skill.id] !== false]))} ownerKey={account?.id ?? null} accessToken={getBearerToken()} agents={ws.agents.map((agent) => ({ id: agent.id, name: agent.name }))} skillSources={ws.skillSources ?? []} onSkillSourcesChange={(next) => setWs((prev) => ({ ...prev, skillSources: next }))} />
               <input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="min-h-11 w-full rounded-panel border border-line bg-surface px-3 text-sm" />
               <nav className="flex flex-wrap gap-2" aria-label="Skill groups">

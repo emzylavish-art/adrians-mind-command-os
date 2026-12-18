@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "objective": "Implement an additive Skill Forge catalog and safe integration layer that extends existing skills, MCP, browser, and worker surfaces without fabricating execution or weakening owner permissions.",
+  "constraints": "Work only on the active Arena branch. Do not deploy or merge. Do not change production. Do not call paid APIs or scrape external directories during implementation. Existing MCP and browser server-side controls remain authoritative. Catalog descriptions never grant permissions. Report incomplete requirements honestly.",
+  "sourceOfTruth": "Existing src/lib/mind/mcp/registry.ts and tools.ts, src/lib/mind/skills.ts and skill-instructions.server.ts, authenticated /api/mind/skills route, managed-browser.server.ts, worker-pass.ts, and existing control-center/EVE components.",
+  "scope": "Typed categorized skill catalog, bounded harvester normalization and hosted schedule seam, owner-scoped catalog persistence/API, broker dispatch adapter through existing MCP/browser boundaries, additive Skills UI, tests and docs.",
+  "acceptanceCriteria": [
+    "A typed catalog defines the ten owner categories and validated records for source, endpoint/MCP reference, credential names, permission scope, risk, cost/rate metadata, health, verification time, fallback chain, and model preference.",
+    "Catalog parsing/deduplication and JSON/CSV/HTML normalization are deterministic, bounded, tested, and do not make paid calls or claim external directory health without a real check.",
+    "The authenticated owner can review and update the catalog through same-origin routes with owner-scoped persistence; catalog metadata cannot grant runtime permissions.",
+    "Invocation fails closed on missing scope, owner halt, required approval, or absent worker; MCP dispatch delegates to callRegistryTool.",
+    "Browser events reflect the existing managed-browser handler and do not synthesize clicks or screenshots.",
+    "Add docs/SKILL_FORGE.md and tests for deduplication, three formats, twenty category representatives, permission denial, unavailable worker, and lifecycle events.",
+    "No production deployment or PR merge occurs. Draft PR only after validation."
+  ],
+  "implementation": {
+    "summary": "Implemented typed ten-category catalog and seed data, seven-source metadata harvester with bounded bodies, music exclusion, stale/diff flags and hosted-worker schedule; owner-scoped persistence, grants, exact-action approvals, broker and existing MCP/managed-browser adapters; Skills panel, Connector Directory link and EVE persisted-event surface. Catalog preferred-model/fallback metadata is stored but category-based model dispatch is not wired. Manual additions and harvested entries remain link-only until an existing trusted adapter is explicitly bound.",
+    "files": [
+      "migrations/0044_skill_forge.sql",
+      "scripts/migration-plan.test.mjs",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/connector-directory.tsx",
+      "src/components/mind/eve-workbench.tsx",
+      "src/components/mind/skill-forge-panel.tsx",
+      "src/lib/mind/skill-forge.server.ts",
+      "src/lib/mind/skills/broker.ts",
+      "src/lib/mind/skills/catalog.json",
+      "src/lib/mind/skills/harvester.ts",
+      "src/lib/mind/skills/registry.ts",
+      "src/lib/mind/skills/skills-forge.test.ts",
+      "src/lib/mind/worker-pass.ts",
+      "src/routes/api/mind/skills.ts"
+    ]
+  },
+  "verification": [
+    "npm ci --ignore-scripts: passed; 0 reported vulnerabilities.",
+    "npx tsc --noEmit: passed.",
+    "Scoped ESLint for changed implementation files: 0 errors; pre-existing warnings remain in command-app.tsx.",
+    "Focused Skill Forge, worker, scheduling, architecture, and migration tests: 41 passed, 0 failed.",
+    "node scripts/run-tests.mjs: 4,429 passed, 0 failed, 6 skipped (4,435 tests).",
+    "npm run build: passed with existing bundler warnings about node built-ins, chunk sizes, and dependency directives.",
+    "git diff --check: passed."
+  ],
+  "risks": "No live harvest was run: the seven directory domains are outside this sandbox's network allowlist. The seed catalog is representative, not independently verified for current pricing or API status. Hosted worker/browser availability is environment-dependent and execution must report unavailable if not provisioned. Model preference is persisted but not yet consumed by category-based model dispatch. The requirements baseline is prompt-derived, not a verbatim Notion export.",
+  "nextAction": "Review final diff, commit to the active Arena branch with the prescribed message, push only that branch, and open the prescribed draft PR if GitHub tooling permits. No merge or deploy."
+}
