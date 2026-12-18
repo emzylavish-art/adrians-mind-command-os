@@ -1,6 +1,8 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 python-multipart>=0.0.12
+numpy>=1.26
+soundfile>=0.12.1
 # Real backends (install on Zack's PC only — never on the agent box):
 # chatterbox-tts   # or current ResembleAI/chatterbox package name
 # torch            # match your CUDA

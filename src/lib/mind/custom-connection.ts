@@ -18,6 +18,7 @@ import { loadRegistry, saveRegistry, type RegistryDb, type RegistryRecord } from
 import type { McpCallRpc, McpCallTransport } from "./mcp/call-contract.ts";
 import { safeReason, mcpRpcFromResult } from "./mcp/call-contract.ts";
 import { readCappedBody } from "./mcp/http-body.ts";
+import { circuitDecision, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
 export type ArgType = "string" | "boolean" | "integer";
 
@@ -100,11 +101,16 @@ function toPublic(server: RegistryRecord): PublicConnection | null {
     kind,
     host: hostOf(server.url),
     method: kind === "http" ? (server.httpMethod === "POST" ? "POST" : "GET") : "MCP",
-    auth: server.token || server.tokenEnc ? "bearer" : "none",
-    hasToken: Boolean(server.token || server.tokenEnc),
-    state: needsDiscovery ? "unchecked" : (server.state as ConnectionState) || "unchecked",
+    auth: server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-") ? "bearer" : "none",
+    // Hyperbrowser credentials are stored in the OAuth grant, not duplicated into the generic MCP registry.
+    hasToken: Boolean(server.token || server.tokenEnc || server.id.startsWith("oauth-hyperbrowser-")),
+    state: ["failed", "unauthorized", "missing_config"].includes(String(server.state))
+      ? server.state as ConnectionState
+      : needsDiscovery ? "unchecked" : (server.state as ConnectionState) || "unchecked",
     operations,
-    error: server.secretUnreadable ? "The saved credential cannot be decrypted. Nothing was called." : needsDiscovery ? "Refresh tools to review the current full definitions before calling this connection." : server.error ?? "",
+    error: server.secretUnreadable ? "The saved credential cannot be decrypted. Nothing was called." :
+      ["failed", "unauthorized", "missing_config"].includes(String(server.state)) ? server.error ?? "" :
+      needsDiscovery ? "Refresh tools to review the current full definitions before calling this connection." : server.error ?? "",
   };
 }
 
@@ -321,18 +327,18 @@ function initialized(text: string): boolean {
   return !envelope.error && Boolean(envelope.result) && typeof envelope.result === "object" && !Array.isArray(envelope.result);
 }
 
-function operationFromTool(tool: { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } }): PublicOperation | null {
+function operationFromTool(tool: { name?: unknown; description?: unknown; inputSchema?: unknown; annotations?: { readOnlyHint?: unknown } }, sourceTool = tool): PublicOperation | null {
   if (typeof tool.name !== "string" || !tool.name.trim() || tool.name.toLowerCase() === "model.generate") return null;
   if (tool.name.length > 80) return null;
   const schema = readOperationSchema(tool.inputSchema);
   return {
     name: tool.name,
-    definitionFingerprint: toolDefinitionFingerprint(tool),
+    definitionFingerprint: toolDefinitionFingerprint(sourceTool),
     description: typeof tool.description === "string" ? tool.description.slice(0, 180) : "",
     inputSchema: schema,
     ...(typeof tool.annotations?.readOnlyHint === "boolean" ? { annotations: { readOnlyHint: tool.annotations.readOnlyHint } } : {}),
     compatible: Boolean(schema),
-    revision: createHash("sha256").update(canonical(tool)).digest("hex"),
+    revision: createHash("sha256").update(canonical(sourceTool)).digest("hex"),
   };
 }
 
@@ -397,13 +403,126 @@ async function publishDiscovery(db: ConnectionDb | null, owner: string, previous
   return (await writeRow(db, owner, { ...latest, operations: next.operations, state: next.state, error: next.error })).ok;
 }
 
-export async function refreshMcp(db: ConnectionDb | null, userId: string, id: string, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; signal?:AbortSignal; isHalted?: (owner: string) => boolean | Promise<boolean> }): Promise<PublicConnection> {
+type McpRefreshDeps = {
+  fetch?: FetchLike;
+  lookup?: DnsLookupFn;
+  timeoutMs?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
+  isHalted?: (owner: string) => boolean | Promise<boolean>;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
+  now?: () => number;
+};
+
+type McpRefreshBackoff = { failures: number; retryAt: number };
+const MCP_REFRESH_BACKOFF_BASE_MS = 2_000;
+const MCP_REFRESH_BACKOFF_MAX_MS = 60_000;
+const mcpRefreshFlights = new Map<string, Promise<PublicConnection>>();
+const mcpRefreshBackoff = new Map<string, McpRefreshBackoff>();
+
+/** Test isolation only. Production refresh state is process-local and self-expiring. */
+export function resetMcpRefreshProtectionForTests(): void {
+  mcpRefreshFlights.clear();
+  mcpRefreshBackoff.clear();
+}
+
+export async function refreshMcp(
+  db: ConnectionDb | null,
+  userId: string,
+  id: string,
+  deps: McpRefreshDeps = {},
+): Promise<PublicConnection> {
+  const loaded = await loadRegistry(userId, db);
+  const row = loaded.servers.find((item) => item.id === id);
+  if (!row?.url) return { id, label: "", kind: "mcp", host: "", method: "MCP", auth: "none", hasToken: false, state: "failed", operations: [], error: "That connection is not saved." };
+  if (!row.enabled) return { ...toPublic(row)!, error: "This connection is disabled. No tools were refreshed." };
+
+  const revision = connectionRevision(row);
+  const key = userId + "\u0000" + id + "\u0000" + revision;
+  const now = deps.now?.() ?? Date.now();
+  // When a caller provides a CircuitRegistry, it owns retry/cooldown gating.
+  const cooldown = deps.circuits ? undefined : mcpRefreshBackoff.get(key);
+  if (cooldown && now < cooldown.retryAt) {
+    const seconds = Math.max(1, Math.ceil((cooldown.retryAt - now) / 1000));
+    return {
+      ...toPublic(row)!,
+      state: "failed",
+      error: "MCP discovery is in a recovery cooldown for " + seconds + "s. Existing capability definitions were preserved; no network request was sent.",
+    };
+  }
+
+  const shareFlight = !deps.signal && !deps.circuits;
+  const existing = shareFlight ? mcpRefreshFlights.get(key) : undefined;
+  if (existing) return existing;
+
+  const pending = refreshMcpOnce(db, userId, id, {
+    fetch: deps.fetch,
+    lookup: deps.lookup,
+    timeoutMs: deps.timeoutMs,
+    maxBytes: deps.maxBytes,
+    signal: deps.signal,
+    isHalted: deps.isHalted,
+    circuits: deps.circuits,
+    circuitKey: deps.circuitKey,
+    now: deps.now,
+  });
+  if (shareFlight) mcpRefreshFlights.set(key, pending);
+
+  try {
+    let result: PublicConnection;
+    try {
+      result = await pending;
+    } catch {
+      result = {
+        ...toPublic(row)!,
+        state: "failed",
+        error: "MCP discovery failed unexpectedly. Existing capability definitions were preserved.",
+      };
+    }
+
+    let shouldThrottle = !deps.circuits && !deps.signal?.aborted;
+    if (shouldThrottle && deps.isHalted) {
+      try {
+        if (await deps.isHalted(userId)) shouldThrottle = false;
+      } catch {
+        shouldThrottle = false;
+      }
+    }
+    if (shouldThrottle) {
+      if (result.state === "ready" || result.state === "incompatible") {
+        mcpRefreshBackoff.delete(key);
+      } else {
+        const failures = Math.min((mcpRefreshBackoff.get(key)?.failures ?? 0) + 1, 6);
+        const delay = Math.min(MCP_REFRESH_BACKOFF_MAX_MS, MCP_REFRESH_BACKOFF_BASE_MS * (2 ** (failures - 1)));
+        mcpRefreshBackoff.set(key, { failures, retryAt: (deps.now?.() ?? Date.now()) + delay });
+      }
+      if (mcpRefreshBackoff.size > 500) {
+        const oldest = mcpRefreshBackoff.keys().next().value;
+        if (oldest) mcpRefreshBackoff.delete(oldest);
+      }
+    }
+    return result;
+  } finally {
+    if (shareFlight && mcpRefreshFlights.get(key) === pending) mcpRefreshFlights.delete(key);
+  }
+}
+
+async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: string, deps: McpRefreshDeps): Promise<PublicConnection> {
   const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
   deps={...deps,signal:deps.signal?AbortSignal.any([deps.signal,deadline]):deadline};
   const loaded = await loadRegistry(userId, db);
   const row = loaded.servers.find((item) => item.id === id);
   if (!row?.url) return { id, label: "", kind: "mcp", host: "", method: "MCP", auth: "none", hasToken: false, state: "failed", operations: [], error: "That connection is not saved." };
   if (!row.enabled) return { ...toPublic(row)!, error: "This connection is disabled. No tools were refreshed." };
+  const circuitKey = deps.circuitKey ?? ("mcp:" + row.id);
+  if (deps.circuits) {
+    const decision = circuitDecision(deps.circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ...toPublic(row)!, state: "failed", error: "This server is paused after repeated upstream failures. No tools were refreshed. Try again explicitly after " + decision.retryAt + "." };
+    }
+    deps.circuits.admit(circuitKey);
+  }
   const revision = connectionRevision(row);
   const stillCurrent = async () => {
     try {
@@ -415,10 +534,17 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
   const dispatchDeps = {...deps, authorizeDispatch: stillCurrent};
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
-  const fail = (state: ConnectionState, error: string, status?: CallStatus) => publish({ ...row, state, error }, status);
-  const credential = row.id.startsWith("oauth-vercel-")
-    ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
-    : { ok: true as const, token: row.token ?? "" };
+  const fail = (state: ConnectionState, error: string, status?: CallStatus) => {
+    // Only transport/server failures count toward the circuit; a schema
+    // problem (incompatible) or auth refusal is not an upstream outage.
+    if (deps.circuits && state === "failed") deps.circuits.failure(circuitKey, { status: null });
+    return publish({ ...row, state, error }, status);
+  };
+  const credential = row.id.startsWith("oauth-hyperbrowser-")
+    ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(userId, row)
+    : row.id.startsWith("oauth-vercel-")
+      ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(userId, row)
+      : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return fail("unauthorized", credential.error, "unauthorized");
   const token = credential.token;
   const opened = await send(row.url, {
@@ -426,7 +552,10 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
-  if (!opened.ok) return fail(opened.status === "unauthorized" ? "unauthorized" : "failed", opened.error, opened.status);
+  if (!opened.ok) {
+    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus });
+    return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
+  }
   if (!initialized(opened.text) && !opened.sessionId) return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
   const meta = rpcEnvelope(opened.text).result;
   const version = meta && typeof meta === "object" && typeof (meta as { protocolVersion?: unknown }).protocolVersion === "string"
@@ -454,15 +583,26 @@ export async function refreshMcp(db: ConnectionDb | null, userId: string, id: st
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
-    if (!listed.ok) return fail(listed.status === "unauthorized" ? "unauthorized" : "failed", listed.error, listed.status);
+    if (!listed.ok) {
+      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus });
+      return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
+    }
     const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
     if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
-    for(const raw of data.tools){const item=operationFromTool(raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
+    for(const raw of data.tools){
+      const hyperbrowser = row.id.startsWith("oauth-hyperbrowser-");
+      const inputSchema = hyperbrowser
+        ? (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserAgentInputSchema(String(raw?.name ?? ""), raw?.inputSchema)
+        : raw?.inputSchema;
+      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
     cursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
     if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return fail("failed", "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced.");
     if (cursor) cursors.add(cursor);
   } while (cursor);
   const state = operations.some(item => item.compatible) ? "ready" : "incompatible";
+  // The server answered the handshake and tool listing; a schema mismatch is
+  // not an upstream outage, so reaching this point closes the circuit.
+  if (deps.circuits) deps.circuits.success(circuitKey);
   return publish({ ...row, operations, state, error: state === "incompatible" ? "No tool has a supported argument schema. Nothing was called." : "" });
 }
 
@@ -482,6 +622,8 @@ export async function callCustomConnection(input: {
   maxBytes?: number;
   signal?: AbortSignal;
   onDispatch?: () => void;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<{ ok: boolean; status: CallStatus; text: string; connection: PublicConnection | null; transport: McpCallTransport | null; rpc: McpCallRpc }> {
   const started = Date.now();
   const deadline=AbortSignal.timeout(MCP_DISCOVERY_DEADLINE_MS);
@@ -512,7 +654,7 @@ export async function callCustomConnection(input: {
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
-  if (connection.auth === "bearer" && !row.token) {
+  if (connection.auth === "bearer" && !row.token && !row.id.startsWith("oauth-hyperbrowser-")) {
     return { ok: false, status: "missing_config", text: "Bearer auth is selected and no usable token is stored. Nothing was called.", connection, transport: null, rpc: null };
   }
   const mutating = connection.kind === "mcp" || connection.method === "POST";
@@ -521,9 +663,22 @@ export async function callCustomConnection(input: {
   }
   const checked = validateArgs(operation.inputSchema, input.args ?? {});
   if (!checked.ok) return { ok: false, status: "incompatible", text: checked.error, connection, transport: null, rpc: null };
-  const credential = row.id.startsWith("oauth-vercel-")
-    ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, row)
-    : { ok: true as const, token: row.token ?? "" };
+  let dispatchArgs: Record<string, unknown> = checked.args;
+  if (row.id.startsWith("oauth-hyperbrowser-")) {
+    const { safeHyperbrowserApprovedTaskArguments } = await import("./connectors/hyperbrowser-mcp.ts");
+    const bounded = safeHyperbrowserApprovedTaskArguments(
+      input.operation,
+      checked.args,
+      Object.keys(operation.inputSchema.properties),
+    );
+    if (!bounded.ok) return { ok: false, status: "incompatible", text: bounded.error, connection, transport: null, rpc: null };
+    dispatchArgs = bounded.args;
+  }
+  const credential = row.id.startsWith("oauth-hyperbrowser-")
+    ? await (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserMcpCredential(input.userId, row)
+    : row.id.startsWith("oauth-vercel-")
+      ? await (await import("./connectors/vercel-mcp.ts")).vercelMcpCredential(input.userId, row)
+      : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return { ok: false, status: "unauthorized", text: credential.error, connection, transport: null, rpc: null };
   const token = credential.token;
   const headers: Record<string, string> = { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
@@ -539,8 +694,28 @@ export async function callCustomConnection(input: {
     }
     if (connection) { connection.state = state; connection.error = error; }
   }
+  // Production calls share the owner-scoped circuit with discovery; an injected
+  // transport is exempt. Auth refusals and schema problems are not outages.
+  const circuits = input.circuits ?? (input.fetch ? undefined : sharedIntegrationCircuits);
+  const circuitKey = input.circuitKey ?? "owner:" + input.userId + ":mcp:" + row.id;
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        status: "error",
+        text: "This server is paused after repeated upstream failures. Nothing was called. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+        connection,
+        transport: null,
+        rpc: null,
+      };
+    }
+  }
   async function reportTransportFailure(response: Extract<Awaited<ReturnType<typeof send>>, { ok: false }>) {
     if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
+    if (circuits && response.status !== "unauthorized" && response.status !== "incompatible") {
+      circuits.failure(circuitKey, { status: response.httpStatus > 0 ? response.httpStatus : null });
+    }
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http" && connection.method === "GET") {
@@ -552,6 +727,7 @@ export async function callCustomConnection(input: {
     if (!await stillReviewed()) return withheld(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheld(sent.status);
+    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
@@ -561,6 +737,7 @@ export async function callCustomConnection(input: {
     if (!await stillReviewed()) return withheld(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheld(sent.status);
+    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   const opened = await send(row.url ?? "", {
@@ -621,7 +798,7 @@ export async function callCustomConnection(input: {
   const called = await send(row.url ?? "", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: checked.args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: dispatchArgs } }),
   }, dispatchDeps, token);
   if (!called.ok) return reportTransportFailure(called);
   if (!await stillReviewed()) return withheld(called.status);
@@ -637,6 +814,7 @@ export async function callCustomConnection(input: {
       rpc: { isError: true, content: [{ type: "text", text: reason }], structuredContent: null },
     };
   }
+  if (circuits) circuits.success(circuitKey);
   await recordAccess("ready", "");
   if (!await stillReviewed()) return withheld(called.status);
   const rpc = rpcFromResult(parsed.result, token);

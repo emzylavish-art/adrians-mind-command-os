@@ -15,6 +15,7 @@ import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, encryptSecret, decryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPinMcpHostname } from "./mcp/http-dns-pin.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
+import { circuitDecision, type CircuitRegistry } from "./integration-resilience.ts";
 import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
 import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 
@@ -66,6 +67,12 @@ export type AiProviderDependencies = {
   decrypt?: (ciphertext: string) => string | null;
   options?: ProviderChatOptions;
   onDelta?: (text: string) => void;
+  /** Optional per-owner circuit registry; a breaker pauses repeated failed dispatches. */
+  circuits?: CircuitRegistry;
+  /** Namespace for the circuit key (e.g. "owner:<id>:custom:<providerId>"). Defaults to "custom:<providerId>". */
+  circuitKey?: string;
+  /** Injectable clock for circuit decisions. */
+  now?: () => number;
 };
 async function providerSql(deps: AiProviderDependencies): Promise<Sql> {
   return deps.sql || (await import("../db.ts")).getSql();
@@ -119,6 +126,9 @@ function profileRecord(profiles: CatalogModelProfile[]): Record<string, CatalogM
 }
 /** Atomic per-model receipt update: concurrent different-model calls do not overwrite one another. */
 export async function recordModelExecution(sql: Sql, ownerId: string, providerId: string, model: string, receipt: ModelExecution): Promise<void> {
+  if (!ownerId?.trim() || !providerId?.trim() || !model?.trim()) {
+    throw new Error("Model execution receipt requires non-empty owner, provider, and model ids.");
+  }
   await sql.query("update mind_ai_providers set model_profiles = jsonb_set(model_profiles, ARRAY[$3::text], coalesce(model_profiles -> $3, '{}'::jsonb) || jsonb_build_object('id', $3::text, 'lastExecution', $4::jsonb), true) where user_id=$1 and id=$2", [ownerId, providerId, model, JSON.stringify(receipt)]);
 }
 
@@ -186,6 +196,7 @@ async function rows(sql: Sql, userId: string): Promise<StoredProvider[]> {
 }
 
 export async function listAiProviders(userId: string, deps: AiProviderDependencies = {}): Promise<PublicAiProvider[]> {
+  if (!userId?.trim()) return [];
   const sql = await providerSql(deps);
   return (await rows(sql, userId)).map(publicRow);
 }
@@ -195,6 +206,7 @@ export async function saveAiProvider(
   input: { label?: unknown; baseUrl?: unknown; apiKey?: unknown; model?: unknown },
   deps: AiProviderDependencies = {},
 ): Promise<{ ok: true; provider: PublicAiProvider } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const label = typeof input.label === "string" ? input.label.trim().slice(0, 80) : "";
   const url = baseUrl(typeof input.baseUrl === "string" ? input.baseUrl : "");
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
@@ -227,7 +239,7 @@ export async function saveAiProvider(
 }
 
 export async function deleteAiProvider(userId: string, id: string, deps: AiProviderDependencies = {}): Promise<{ ok: boolean }> {
-  if (!/^[a-f0-9-]{36}$/i.test(id)) return { ok: false };
+  if (!userId?.trim() || !/^[a-f0-9-]{36}$/i.test(id)) return { ok: false };
   const sql = await providerSql(deps);
   const current = await sql.query<{ id: string }>("select id from mind_ai_providers where user_id = $1 and id = $2", [userId, id]);
   if (!current.length) return { ok: false };
@@ -236,6 +248,7 @@ export async function deleteAiProvider(userId: string, id: string, deps: AiProvi
 }
 
 export async function listAiProviderDependencies(userId: string, id: string, deps: AiProviderDependencies = {}): Promise<{ ok: true; dependencies: ProviderDependency[] } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const sql = await providerSql(deps);
   if (!(await rows(sql, userId)).some(row => row.id === id)) return { ok: false, error: "Provider not found for this account." };
   const [row] = await sql.query<{ payload: unknown }>("select payload from mind_snapshot where user_id = $1", [userId]);
@@ -244,6 +257,7 @@ export async function listAiProviderDependencies(userId: string, id: string, dep
 
 /** Credential replacement retains the connection identity used by saved chats and model choices. */
 export async function rotateAiProviderKey(userId: string, id: string, apiKey: unknown, deps: AiProviderDependencies = {}): Promise<{ ok: true; provider: PublicAiProvider } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const key = typeof apiKey === "string" ? apiKey.trim() : "";
   if (!key || key.length > 1500 || /\p{Cc}/u.test(key)) return { ok: false, error: "Enter a valid replacement API key." };
   if (!connectorTokenSecretStatus().ok) return { ok: false, error: "Credential encryption is unavailable. The previous key was preserved." };
@@ -256,10 +270,13 @@ export async function rotateAiProviderKey(userId: string, id: string, apiKey: un
 
 /** Server-only lookup for the audio adapters already implemented here. Never return this to a client. */
 export async function aiProviderSpeechCredential(userId: string, id: string, deps: AiProviderDependencies = {}): Promise<{ ok: true; provider: "xai" | "openai"; key: string } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find(item => item.id === id);
   if (!row) return { ok: false, error: "The selected speech connection is not saved for this account." };
-  const url = new URL(row.base_url);
+  let url: URL;
+  try { url = new URL(row.base_url); }
+  catch { return { ok: false, error: "The saved speech connection URL is invalid." }; }
   const host = url.hostname;
   if (url.port || url.pathname.replace(/\/+$/, "") !== "/v1") return { ok: false, error: "Speech requires the official provider v1 endpoint; this custom endpoint has no audio adapter." };
   if (host !== "api.x.ai" && host !== "api.openai.com") return { ok: false, error: "This connected provider has no speech adapter in Mind OS. Keep it as the answer model and select a separate compatible speech engine." };
@@ -272,6 +289,7 @@ export async function aiProviderSpeechCredential(userId: string, id: string, dep
 
 export async function setAiProviderModel(userId: string, id: string, model: string, deps: AiProviderDependencies = {}):
   Promise<{ ok: true; provider: PublicAiProvider } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const next = model.trim();
   if (!validModelId(next)) return { ok: false, error: "Invalid model ID." };
   const sql = await providerSql(deps);
@@ -335,6 +353,7 @@ function providerError(status: number): string {
 
 export async function discoverAiModels(userId: string, id: string, deps: AiProviderDependencies = {}):
   Promise<{ ok: true; provider: PublicAiProvider; stage: "catalogue"; usable: boolean } | { ok: false; error: string; provider?: PublicAiProvider; stage: "catalogue" }> {
+  if (!userId?.trim()) return { ok: false, stage: "catalogue", error: "Sign in is required." };
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find((item) => item.id === id);
   if (!row) return { ok: false, stage: "catalogue", error: "Provider not found for this account." };
@@ -409,21 +428,23 @@ function customPolicyError(row: StoredProvider, model: string, freeOnly?: boolea
 }
 
 /** Side-effect-free configuration preflight for a plan, before any helper/model request. */
-export async function validateCustomProviderSelection(userId: string, selection: { id: string; model: string }, deps: AiProviderDependencies = {}): Promise<{ ok: true; capabilities?: ModelCapabilities } | { ok: false; error: string }> {
+export async function validateCustomProviderSelection(userId: string, selection: { id: string; model: string }, deps: AiProviderDependencies = {}): Promise<{ ok: true; capabilities?: ModelCapabilities; host?: string } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const row = (await rows(await providerSql(deps), userId)).find(item => item.id === selection.id);
   if (!row) return { ok: false, error: "The selected provider is no longer saved for this account. Choose a connection explicitly." };
+  const host = publicRow(row).host;
   const blocked = customProviderBlockReason({ ...publicRow(row), model: selection.model });
   if (blocked) return { ok: false, error: blocked };
   if (!asModels(row.models).includes(selection.model)) return { ok: false, error: "The selected model is not in this connection's catalogue. Refresh and choose a model explicitly." };
-  if (publicRow(row).host === "openrouter.ai" && !isOpenRouterFreeModel(selection.model)) return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
+  if (host === "openrouter.ai" && !isOpenRouterFreeModel(selection.model)) return { ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
   const policyError = customPolicyError(row, selection.model, deps.freeOnly);
   if (policyError) return { ok: false, error: policyError };
   const capabilities = readModelCapabilityRegistry(row.model_capabilities)[selection.model];
   const effectiveOutputTokens = deps.options?.controls?.answerTokens ?? (providerWireProtocol(row.base_url) === "anthropic" ? 2048 : undefined);
   if (effectiveOutputTokens !== undefined && capabilities?.maxOutputTokens !== undefined && effectiveOutputTokens > capabilities.maxOutputTokens) return { ok: false, error: `The selected model declares a maximum output of ${capabilities.maxOutputTokens} tokens. Reduce the answer budget explicitly; nothing was sent.` };
-  if (deps.options?.images?.length) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) return { ok: false, error: imageReason }; }
+  if (deps.options?.images?.length) { const imageReason = imageCapabilityBlockReason(host, selection.model, row.model_capabilities); if (imageReason) return { ok: false, error: imageReason }; }
   if (!(deps.decrypt || decryptSecret)(row.key_ciphertext)) return { ok: false, error: "The selected provider credential could not be read. No helpers were called." };
-  return { ok: true, capabilities };
+  return { ok: true, capabilities, host };
 }
 
 /**
@@ -437,6 +458,7 @@ export async function validateCustomAgentProviderSelection(
   selection: { id: string; model: string },
   deps: AiProviderDependencies = {},
 ): Promise<{ ok: true; providerId: string; openRouterFree: boolean } | { ok: false; error: string }> {
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required." };
   const row = (await rows(await providerSql(deps), userId)).find(item => item.id === selection.id);
   if (!row) return { ok: false, error: "The selected API connection is not saved for this account." };
   const provider = publicRow(row);
@@ -497,6 +519,7 @@ export async function executeCustomAgentRound(
   deps: AiProviderDependencies = {},
 ): Promise<CustomAgentRoundResult> {
   let dispatched = false;
+  if (!userId?.trim()) return { ok: false, error: "Sign in is required.", dispatched };
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find(item => item.id === selection.id);
   if (!row) return { ok: false, error: "The selected API connection is no longer saved for this account.", dispatched };
@@ -581,6 +604,7 @@ export async function executeCustomChat(
 > {
   let dispatched = false;
   const execution = () => ({ dispatched, requestedModel: selection.model, executionLocation: "hosted" as const });
+  if (!userId?.trim()) return { ...execution(), ok: false, error: "Sign in is required." };
   const mark = () => { dispatched = true; deps.onDispatch?.(); };
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find((item) => item.id === selection.id);
@@ -596,6 +620,14 @@ export async function executeCustomChat(
   const key = row.key_ciphertext && (deps.decrypt || decryptSecret)(row.key_ciphertext);
   if (!key) return { ...execution(), ok: false, error: "The saved provider credential could not be decrypted." };
   if (!messages.length || !messages.some((m) => m.role === "user")) return { ...execution(), ok: false, error: "No user message was supplied." };
+  const circuitKey = deps.circuitKey ?? ("custom:" + row.id);
+  if (deps.circuits) {
+    const decision = circuitDecision(deps.circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ...execution(), ok: false, error: "The provider is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + "." };
+    }
+    deps.circuits.admit(circuitKey);
+  }
   try {
     const kind = providerWireProtocol(row.base_url);
     const freeOpenRouter = publicRow(row).host === "openrouter.ai";
@@ -622,6 +654,7 @@ export async function executeCustomChat(
       }).catch(() => undefined);
     };
     if (res.status < 200 || res.status >= 300) {
+      if (deps.circuits) deps.circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.retryAfter ?? null });
       const error = providerError(res.status);
       await record(res.status === 429 ? "rate_limited" : res.status === 403 ? "permission_denied" : "failed", error);
       const restriction = providerRestriction(res.status) || (res.status >= 500 ? "unavailable" : row.status);
@@ -631,6 +664,7 @@ export async function executeCustomChat(
     const parsed = res.answer || parseProviderText(kind, res.text);
     if (parsed.ok && !res.answer && deps.onDelta) deps.onDelta(parsed.text);
     if (!parsed.ok) { await record("failed", "Provider answer unavailable."); return { ...evidence, ...parsed }; }
+    if (deps.circuits) deps.circuits.success(circuitKey);
     await record("succeeded");
     // A completed paid answer is retained even if readiness bookkeeping is temporarily unavailable.
     try { await sql.query("update mind_ai_providers set status='catalogued',last_error='',inference_verified_at=now(),inference_model=$3,retry_after=null,rate_limit_model='',updated_at=now() where user_id=$1 and id=$2 and key_ciphertext=$4", [userId, row.id, parsed.model, row.key_ciphertext]); } catch { /* The response itself remains the inference evidence. */ }
@@ -639,6 +673,7 @@ export async function executeCustomChat(
       delivery: res.answer ? "streamed" : "buffered", requestId: res.requestId ?? receipt.requestId, usage: receipt.usage ?? parsed.usage,
     };
   } catch {
+    if (deps.circuits) deps.circuits.failure(circuitKey, { status: null });
     return { ...execution(), ok: false, error: "The provider could not be reached or returned an unreadable response." };
   }
 }

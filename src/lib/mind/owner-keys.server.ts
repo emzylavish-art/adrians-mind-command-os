@@ -150,7 +150,11 @@ export function listOwnerKeySlots(env: EnvBag = process.env): OwnerKeySlot[] {
 }
 
 function hostIsLocal(host: string): boolean {
-  return /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/i.test(host.trim());
+  const match = host.trim().match(/^(?:127\.0\.0\.1|localhost)(?::(\d{1,5}))?$/i);
+  if (!match) return false;
+  if (!match[1]) return true;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 async function incomingRequestHost(): Promise<string | null> {
@@ -180,7 +184,9 @@ async function incomingRequestHost(): Promise<string | null> {
  * If getRequest is unavailable or throws, this refuses. Never logs the value.
  */
 export async function copyOwnerKey(id: string, env: EnvBag = process.env): Promise<CopyOwnerKeyResult> {
-  if (process.env.VERCEL === "1") return { ok: false, error: "Copy is only available on this machine." };
+  if (env.VERCEL === "1" || process.env.VERCEL === "1" || Boolean(env.VERCEL_ENV) || Boolean(process.env.VERCEL_ENV)) {
+    return { ok: false, error: "Copy is only available on this machine." };
+  }
   const host = await incomingRequestHost();
   if (!host || !hostIsLocal(host)) {
     return { ok: false, error: "Copy is only available on this machine." };

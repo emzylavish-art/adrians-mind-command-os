@@ -9,7 +9,7 @@ export type { PairedAgent, PcJob, PcJobEvent } from "./store.ts";
 export { deviceReadiness, parseDeviceCapabilities } from "./store.ts";
 let testSql: Sql | undefined;
 export function setCoordinationSqlForTests(sql?: Sql) { testSql = sql; }
-function shared() { return Boolean(testSql || resolveDatabaseUrl() || process.env.VERCEL || process.env.GROK_PROJECT_ID); }
+function shared() { return Boolean(testSql || resolveDatabaseUrl() || process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID); }
 async function database(): Promise<Sql> {
   if (testSql) return testSql;
   if (!resolveDatabaseUrl()) throw new Error("Shared device coordination is unavailable. No local substitute was used.");
@@ -75,7 +75,7 @@ async function mutation(jobId: string, decide: (job: PcJob, tx: Sql) => JobTrans
 export async function registerAgent(input: Parameters<typeof local.registerAgent>[0]) {
   if (!shared()) return local.registerAgent(input);
   if (input.expectedPairingSecret && !timingSafeEqual(Buffer.from(local.hashToken(input.expectedPairingSecret)), Buffer.from(local.hashToken(input.pairingSecret ?? "")))) return { ok: false as const, error: "Pairing secret is invalid." };
-  if (!input.ownerId) return { ok: false as const, error: "Sign in is required." };
+  if (!input.ownerId?.trim()) return { ok: false as const, error: "Sign in is required." };
   const token = randomBytes(32).toString("hex");
   const now = new Date().toISOString();
   const agent: PairedAgent = { id: randomBytes(12).toString("hex"), ownerId: input.ownerId, tokenHash: local.hashToken(token), label: (input.label || "Paired computer").slice(0, 100), registeredAt: now, lastSeenAt: now };
@@ -84,6 +84,7 @@ export async function registerAgent(input: Parameters<typeof local.registerAgent
   return { ok: true as const, agentId: agent.id, agentToken: token, label: agent.label };
 }
 export async function listAgents(ownerId: string): Promise<PairedAgent[]> {
+  if (!ownerId?.trim()) return [];
   if (!shared()) return local.listAgents(ownerId);
   const sql = await database();
   const rows = await sql.query<{ record: PairedAgent; last_seen_at: Date | string }>("select record,last_seen_at from mind_pc_agents where owner_id=$1 order by agent_id limit 100", [ownerId]);
@@ -115,11 +116,13 @@ export async function recordCapabilities(id: string, value: unknown) {
   return rows.length === 1;
 }
 export async function unregisterAgent(ownerId: string, id: string): Promise<boolean> {
+  if (!ownerId?.trim()) return false;
   if (!shared()) return local.unregisterAgent(ownerId, id);
   if (!safeId(id)) return false;
   return (await (await database()).query("delete from mind_pc_agents where owner_id=$1 and agent_id=$2 returning agent_id", [ownerId, id])).length === 1;
 }
 export async function enqueueJob(input: Parameters<typeof local.enqueueJob>[0]): Promise<PcJob> {
+  if (!input.ownerId?.trim()) throw new Error("Sign in is required.");
   if (!managedJobAllowed({ ...input, kind: input.kind ?? "shell" })) throw new Error("This operation is not authorized for the isolated hosted worker.");
   if (!shared()) {
     if (input.payload?.runtimeKind === "managed-hosted") throw new Error("Hosted Build requires shared durable coordination.");

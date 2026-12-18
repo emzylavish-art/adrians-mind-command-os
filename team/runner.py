@@ -61,8 +61,11 @@ def invoke(tool_id, payload, manifest):
         action = payload.get("action")
         if action not in {"search", "retrieve-page", "retrieve-children", "append-text"}:
             return envelope("blocked", limitations=["Notion action must be search, retrieve-page, retrieve-children, or append-text."])
+        raw_timeout = payload.get("timeout_seconds", 30)
+        if not isinstance(raw_timeout, int) or isinstance(raw_timeout, bool) or not 1 <= raw_timeout <= 120:
+            return envelope("blocked", limitations=["Notion timeout_seconds must be an integer between 1 and 120."])
         command = [sys.executable, str(ROOT / "tools" / "notion" / "controller.py"), action,
-                   "--timeout", str(payload.get("timeout_seconds", 30))]
+                   "--timeout", str(raw_timeout)]
         if action == "search":
             query = payload.get("query")
             if not isinstance(query, str) or not query.strip():
@@ -74,7 +77,10 @@ def invoke(tool_id, payload, manifest):
                 return envelope("blocked", limitations=["Notion action requires an id."])
             command.extend(["--id", page_id])
             if action in {"retrieve-children"}:
-                command.extend(["--page-size", str(payload.get("page_size", 100))])
+                raw_page_size = payload.get("page_size", 100)
+                if not isinstance(raw_page_size, int) or isinstance(raw_page_size, bool) or not 1 <= raw_page_size <= 100:
+                    return envelope("blocked", limitations=["Notion page_size must be an integer between 1 and 100."])
+                command.extend(["--page-size", str(raw_page_size)])
             if action == "append-text":
                 text = payload.get("text")
                 if not isinstance(text, str) or not text.strip():
@@ -82,7 +88,7 @@ def invoke(tool_id, payload, manifest):
                 command.extend(["--text", text])
         try:
             completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                                       timeout=int(payload.get("timeout_seconds", 30)) + 5, check=False)
+                                       timeout=raw_timeout + 5, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return envelope("blocked", limitations=[f"Notion invocation failed: {type(exc).__name__}."])
         output = completed.stdout or completed.stderr

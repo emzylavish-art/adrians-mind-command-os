@@ -18,8 +18,12 @@ class HealthTests(unittest.TestCase):
 
     def test_entrypoint_command_prefix_is_parsed(self):
         path = health_module.entrypoint_path("python3 tools/rea/rea.py")
-        self.assertEqual(path, health_module.ROOT / "tools/rea/rea.py")
+        self.assertEqual(path, (health_module.ROOT / "tools/rea/rea.py").resolve())
         self.assertTrue(path.exists())
+
+    def test_entrypoint_traversal_is_rejected(self):
+        self.assertIsNone(health_module.entrypoint_path("python3 ../../etc/passwd"))
+        self.assertIsNone(health_module.entrypoint_path("/etc/passwd"))
 
 
 if __name__ == "__main__":

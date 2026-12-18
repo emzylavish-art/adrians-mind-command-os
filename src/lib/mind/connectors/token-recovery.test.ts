@@ -54,9 +54,9 @@ test("rejected refresh persists reconnect state and does not loop on subsequent 
 
 test("disconnect during token refresh cannot recreate the removed grant", async () => {
   setup();
-  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() });
-  const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch: async () => {
-    clearConnection("owner", "gmail");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() , externalAccountId: "google-A" });
+  const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-A", env, fetch: async () => {
+    clearConnection("owner", "gmail", undefined, "google-A");
     return reply({ access_token: "late-token", expires_in: 3600 });
   } });
   assert.equal(result.ok, false);
@@ -65,19 +65,20 @@ test("disconnect during token refresh cannot recreate the removed grant", async 
 
 test("reconnect to another account while renewal is delayed preserves replacement credentials", async () => {
   setup();
-  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", accountLabel: "A@example.invalid", expiresAt: new Date(0).toISOString() });
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", accountLabel: "A@example.invalid", expiresAt: new Date(0).toISOString() , externalAccountId: "google-A" });
   const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch: async () => {
-    storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "replacement", accountLabel: "B@example.invalid" });
+    storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "replacement", accountLabel: "B@example.invalid" , externalAccountId: "google-B" });
     return reply({ access_token: "late-A-token", expires_in: 3600 });
   } });
-  assert.equal(result.ok, false);
-  assert.equal(getAccessToken("owner", "gmail"), "replacement");
+  assert.equal(result.ok, true, "the selected A grant remains valid after B is connected");
+  if (result.ok) assert.equal(result.token, "late-A-token");
+  assert.equal(getAccessToken("owner", "gmail"), "replacement", "A refresh cannot replace active B");
 });
 
 test("unconfirmed revocation remains visible after reload without retaining credentials", async () => {
   setup();
-  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "to-remove", refreshToken: "also-remove" });
-  const result = await disconnectProvider(getProvider("gmail"), { ownerId: "owner", env, fetch: async () => { throw new Error("fixture network down"); } });
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "to-remove", refreshToken: "also-remove" , externalAccountId: "google-A" });
+  const result = await disconnectProvider(getProvider("gmail"), { ownerId: "owner", accountId: "google-A", env, fetch: async () => { throw new Error("fixture network down"); } });
   assert.equal(result.revokeOk, false);
   assert.equal(getAccessToken("owner", "gmail"), null);
   assert.equal(getRefreshToken("owner", "gmail"), null);
@@ -106,13 +107,14 @@ test("expiry parsing does not treat omitted, null or malformed metadata as a val
 
 test("account switch before refresh dispatch does not renew or return the replacement account", async () => {
   setup();
-  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh-a", accountLabel: "A@example.invalid", expiresAt: new Date(0).toISOString() });
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh-a", accountLabel: "A@example.invalid", expiresAt: new Date(0).toISOString() , externalAccountId: "google-A" });
   let calls = 0;
-  const pending = resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", env, fetch: async () => { calls++; return reply({ access_token: "unexpected", expires_in: 3600 }); } });
-  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "replacement", refreshToken: "refresh-b", accountLabel: "B@example.invalid", expiresAt: new Date(0).toISOString() });
+  const pending = resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-A", env, fetch: async () => { calls++; return reply({ access_token: "late-A-token", expires_in: 3600 }); } });
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "replacement", refreshToken: "refresh-b", accountLabel: "B@example.invalid", expiresAt: new Date(0).toISOString() , externalAccountId: "google-B" });
   const result = await pending;
-  assert.equal(result.ok, false);
-  assert.equal(calls, 0);
+  assert.equal(result.ok, true, "a previously selected A grant may continue independently of B");
+  assert.equal(calls, 1);
+  if (result.ok) assert.equal(result.token, "late-A-token");
   assert.equal(getAccessToken("owner", "gmail"), "replacement");
 });
 
@@ -125,4 +127,89 @@ test("a fresh connection's successful refresh cannot erase older unresolved revo
   assert.equal(readLocalOAuthRecovery("owner", "gmail", "new-grant")!.status, "refreshed");
   const status = connectionStatus(getProvider("gmail"), "owner", env);
   assert.equal(status.recovery?.status, "revocation_unknown");
+});
+
+test("a provider outage during renewal is transient: it does not mark reconnect_required and counts toward the circuit", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-a" });
+  let mode: "503" | "ok" = "503";
+  let calls = 0;
+  const fetch = async () => {
+    calls++;
+    return mode === "503" ? reply({}, 503) : reply({ access_token: "fresh", expires_in: 3600 });
+  };
+  let clock = 1_000_000;
+  const now = () => clock;
+  const circuits = new CircuitRegistry({ now });
+  const key = "owner:owner:oauth:gmail";
+  for (let i = 0; i < 3; i++) {
+    const failed = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-a", env, fetch, circuits, circuitKey: key, now: clock });
+    assert.equal(failed.ok, false);
+    if (!failed.ok) assert.equal(failed.reconnect, false);
+  }
+  assert.equal(calls, 3);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const paused = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-a", env, fetch, circuits, circuitKey: key, now: clock });
+  assert.equal(paused.ok, false);
+  if (!paused.ok) {
+    assert.equal(paused.reconnect, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+  }
+  assert.equal(calls, 3);
+  assert.equal(connectionStatus(getProvider("gmail"), "owner", env).recovery, undefined);
+  // After the cooldown the trial is admitted and a good reply denies nothing.
+  clock += 31_000;
+  mode = "ok";
+  const renewed = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-a", env, fetch, circuits, circuitKey: key, now: clock });
+  assert.equal(renewed.ok, true, renewed.ok ? "" : renewed.error);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  assert.equal(getAccessToken("owner", "gmail"), "fresh");
+});
+
+test("a rejected grant still records reconnect_required and closes the circuit", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-b" });
+  const circuits = new CircuitRegistry();
+  const key = "owner:owner:oauth:gmail";
+  circuits.failure(key, { status: 503 });
+  assert.equal(circuits.snapshot(key)?.consecutiveFailures, 1);
+  const result = await resolveOAuthAccessToken({
+    ownerId: "owner", connector: "gmail", accountId: "google-fixture-b", env, circuits, circuitKey: key,
+    fetch: async () => reply({ error: "invalid_grant" }, 400),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  const status = connectionStatus(getProvider("gmail"), "owner", env);
+  assert.equal(status.recovery?.status, "reconnect_required");
+});
+
+test("an injected fetch never uses the shared circuit unless one is passed", async () => {
+  setup();
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-c" });
+  const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-c", env, fetch: async () => reply({}, 503) });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, false);
+  assert.equal(getAccessToken("owner", "gmail"), "old");
+});
+
+test("slack_auth_revoke uses Bearer auth without Notion-Version header", async () => {
+  setup();
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-fixture-token", accountLabel: "slack-team" });
+  const seen: { url?: string; headers?: Record<string, string> } = {};
+  const result = await disconnectProvider(getProvider("slack"), {
+    ownerId: "owner",
+    env,
+    fetch: async (url, init) => {
+      seen.url = url;
+      seen.headers = Object.fromEntries(new Headers(init?.headers).entries());
+      return reply({ ok: true, revoked: true }, 200);
+    },
+  });
+  assert.equal(result.revokeOk, true);
+  assert.equal(seen.url, env.revokeUrl);
+  assert.equal(seen.headers?.authorization, "Bearer xoxb-fixture-token");
+  assert.equal(seen.headers?.["notion-version"], undefined);
 });

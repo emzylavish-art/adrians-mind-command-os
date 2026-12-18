@@ -27,7 +27,7 @@ export function toolSpecs() {
     },
     {
       name: "model.generate",
-      description: "Routes Astra, then Sol, then Luna through POST https://api.openai.com/v1/chat/completions. Requires an OAuth access token with mind.tools. Owner override MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 does not pause the app cap. Provider allowance stays unknown.",
+      description: "Routes Astra, then Sol, then Luna through POST https://api.openai.com/v1/chat/completions. Requires an OAuth access token with mind.tools. The app budget cap is always enforced; MIND_COMMAND_BUDGET_OWNER_OVERRIDE does not bypass it. Provider allowance stays unknown.",
       inputSchema: {
         type: "object",
         properties: {
@@ -300,16 +300,16 @@ export function budgetDecision(env) {
   const spent = parseBudget(env.MIND_COMMAND_BUDGET_SPENT_USD, 0);
   const ownerOverride = env.MIND_COMMAND_BUDGET_OWNER_OVERRIDE === "1";
   const invalid = limit.value == null || spent.value == null;
-  const paused = invalid || (!ownerOverride && spent.value >= limit.value);
+  const paused = invalid || spent.value >= limit.value;
   return {
     limit_usd: limit.value,
     spent_usd: spent.value,
     owner_override: ownerOverride,
     accounting: limit.source === "baseline" && spent.source === "baseline" ? "baseline" : invalid ? "invalid" : "env",
-    cap_enforced: !ownerOverride,
+    cap_enforced: true,
     paused,
     provider_billing_allowance: "unknown",
-    app_cap: ownerOverride ? "owner_override" : "bounded",
+    app_cap: "bounded",
   };
 }
 

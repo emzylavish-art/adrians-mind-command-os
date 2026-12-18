@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/nexus-check.tsbuildinfo"
+  },
+  "files": [
+    "src/components/mind/command-nexus.tsx",
+    "src/components/mind/command-nexus-wiring.test.ts",
+    "src/lib/mind/dashboard/relative-time.ts",
+    "src/lib/mind/dashboard/relative-time.test.ts",
+    "src/components/mind/os-shell-rail.tsx",
+    "src/components/mind/dashboard-3d/nexus-canvas.tsx",
+    "src/routes/dashboard.tsx",
+    "src/routeTree.gen.ts",
+    "src/components/mind/dashboard-3d/mobile-structure-wired.test.ts"
+  ],
+  "include": []
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Bring stdio (command) MCP servers under the same owner-scoped circuit breaker as HTTP/MCP transports so a broken command stops restarting a child process on every attempt.",
+  "constraints": "Injected stdio/transport deps stay exempt unless a registry is passed. Existing allowlist security behaviour and spawn counts must not change. No new routes, no dashboard/component edits.",
+  "sourceOfTruth": "src/lib/mind/mcp/registry.ts, src/lib/mind/mcp/registry.test.ts, src/lib/mind/integration-resilience.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission and failure/success recording for command-kind MCP servers in both the tool list and tool call paths, plus tests and documentation.",
+  "acceptanceCriteria": [
+    "listRegistryTools gates command servers with sharedIntegrationCircuits keyed owner:<userId>:mcp:<serverId> when no fetch/http transport is injected.",
+    "A failed or timed-out stdio list records a circuit failure; a completed list records success.",
+    "An open circuit lists a (paused) row naming the retry time and never spawns the child.",
+    "callRegistryTool gates command servers the same way, records success/failure from the stdio result, and returns code circuit_open without spawning while open.",
+    "Injected stdio or fetch/http deps bypass the shared circuit; an explicit circuits registry still applies."
+  ],
+  "implementation": {
+    "summary": "Added circuit admission and recording around the kind=command branch in listRegistryTools and in callRegistryTool, using the sharedIntegrationCircuits key owner:<userId>:mcp:<serverId>. Added a regression test proving three failing calls open the circuit and that listing/calling while open does not spawn. Documented the behaviour in the resilience guide.",
+    "files": [
+      "src/lib/mind/mcp/registry.ts",
+      "src/lib/mind/mcp/registry.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp/registry.test.ts -> 13 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/mcp/stdio.test.ts src/lib/mind/mcp/registry-http.test.ts -> 38 pass, 0 fail combined",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A server that is broken by configuration (for example missing allowlist entry) will also trip the breaker; the cooldown is bounded (30s default) and an explicit retry after it re-admits one trial. Circuit state is process-local."
+}

@@ -69,7 +69,7 @@ export function ApiContractSetup({item}:{item:ApiListing}) {
       <button type="submit" disabled={busy||!reviewed||!label.trim()||selected.auth==="bearer"&&!token.trim()} className="min-h-11 rounded-panel bg-accent px-4 font-semibold text-accent-ink disabled:opacity-50">Save connection</button>
     </form>}
     {notice&&<p role="status" className="text-xs text-muted break-words">{notice}</p>}
-    <a href={item.specification} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent">Original API contract ↗</a>
+    <a href={item.specification} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-accent">Original API contract ↗</a>
    </div>}
  </article>
 }

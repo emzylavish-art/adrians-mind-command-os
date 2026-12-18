@@ -1,7 +1,7 @@
 import { performSearch, researchRetryAllowed, runDeepResearchPlan, shouldRunDeepResearch, withResearchProvenance } from "./research";
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { guardMindEnv } from "./isolation";
+import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { allowSharedMindRequest as allowMindRequest } from "./rate-limit.server.ts";
 import { describePersistence } from "./persistence";
 import { modelTierCatalog } from "./model-tiers";
@@ -18,8 +18,7 @@ const MODEL = "grok-4.5";
 function envCheck() {
   return guardMindEnv({
     databaseUrl: resolveDatabaseUrl(process.env),
-    mindUrl: process.env.MIND_SUPABASE_URL,
-    mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
+    ...resolveMindProjectConfig(process.env),
   });
 }
 
@@ -80,7 +79,7 @@ export const mindStatus = createServerFn({ method: "GET" }).handler(async () => 
       evidenceKind: "configuration" as const,
     };
   }
-  const mindUrl = process.env.MIND_SUPABASE_URL;
+  const mindUrl = resolveMindProjectConfig(process.env).mindUrl;
   return {
     ok: true as const,
     grok: resolveXaiInferenceApiKey(process.env).ok ? ("configured" as const) : ("unconfigured" as const),
@@ -89,7 +88,7 @@ export const mindStatus = createServerFn({ method: "GET" }).handler(async () => 
     environmentCatalogs,
     database: mindUrl
       ? "A Mind project URL is set and is not a forbidden project."
-      : "No dedicated project yet. The free organization already holds two active projects.",
+      : "No Supabase project URL is configured for this deployment.",
     isolation: "clear" as const,
     executionHalted,
     executionHaltState,
@@ -491,7 +490,7 @@ export const inspectWebPage = createServerFn({ method: "POST" })
     if (!/^https?:\/\/\S+$/i.test(data.url) || data.url.includes("@")) {
       return { ok: false as const, title: "", excerpt: "", error: "Only an http(s) page without credentials can be opened. No page was opened." };
     }
-    if (process.env.VERCEL) {
+    if (process.env.VERCEL || process.env.VERCEL_ENV) {
       const { inspectHostedPage } = await import("./inspect-hosted-page");
       return inspectHostedPage(data.url);
     }
@@ -675,7 +674,15 @@ export const speakText = createServerFn({ method: "POST" })
       // xAI's speech endpoint does not expose a selected model; never invent one for budget approval.
       model: selected.provider === "openai" ? OPENAI_TTS_MODEL : "", textOnly: false,
     }, { text, voiceId: data.voiceId ?? null, provider: data.provider ?? selected.provider });
-    return runOwnerProviderRequest(context.userId, dispatch, () => speakSelected({ selected, text, voiceId: data.voiceId }));
+    const { sharedIntegrationCircuits } = await import("./integration-resilience");
+    const { admitVoiceStage } = await import("./voice/stage-circuit");
+    // The server function is a separate entry point from the voice HTTP route,
+    // so it must admit on the same owner-scoped stage circuit itself.
+    const voiceStage = admitVoiceStage(sharedIntegrationCircuits, context.userId, "tts");
+    if (!voiceStage.allowed) return { ok: false as const, provider: null, error: voiceStage.error };
+    const spoken = await runOwnerProviderRequest(context.userId, dispatch, () => speakSelected({ selected, text, voiceId: data.voiceId }));
+    voiceStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error });
+    return spoken;
   });
 
 export const createVoiceClientSecret = createServerFn({ method: "POST" })
@@ -693,7 +700,11 @@ export const createVoiceClientSecret = createServerFn({ method: "POST" })
     if (!resolveVoiceApiKey(process.env)) return { ok: false as const, error: "No speech key is configured. Nothing was started." };
     const { rpcOperationId, rpcDispatchContext, runOwnerProviderRequest } = await import("./rpc-provider-request.server");
     const dispatch = rpcDispatchContext({ operationId: rpcOperationId(data.operationId, "realtime-voice"), provider: "xai", model: "", textOnly: false }, { expiresSeconds: 300 });
-    return runOwnerProviderRequest(context.userId, dispatch, () => mintRealtimeClientSecret({}));
+    const { sharedIntegrationCircuits } = await import("./integration-resilience");
+    return runOwnerProviderRequest(context.userId, dispatch, () => mintRealtimeClientSecret({
+      circuits: sharedIntegrationCircuits,
+      circuitKey: "owner:" + context.userId + ":voice:session",
+    }));
   });
 
 /** Whisper Flow STT. The key stays on the server. Browser speech is not this path. */
@@ -713,8 +724,13 @@ export const transcribeDictation = createServerFn({ method: "POST" })
     if (!await allowMindRequest("stt", context.userId, 20)) {
       return { ok: false as const, error: "Too many speech-to-text requests. Wait a minute." };
     }
+    const { sharedIntegrationCircuits } = await import("./integration-resilience");
+    const { admitVoiceStage } = await import("./voice/stage-circuit");
+    const voiceStage = admitVoiceStage(sharedIntegrationCircuits, context.userId, "stt");
+    if (!voiceStage.allowed) return { ok: false as const, dispatched: false as const, error: voiceStage.error };
     const { dispatchTranscription } = await import("./voice/transcription-dispatch.server");
     const { result } = await dispatchTranscription(context.userId, data, { ...parsed, bytes: decoded.bytes }, { allowHandy: true });
+    voiceStage.finish(result.ok ? { ok: true } : { ok: false, error: result.error, code: "code" in result ? result.code : undefined });
     return result.ok ? { ...result, provider: result.provider.toLowerCase() } : result;
   });
 

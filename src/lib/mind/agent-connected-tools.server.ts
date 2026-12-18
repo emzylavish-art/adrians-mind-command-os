@@ -11,11 +11,16 @@ import { runLocalPlan, type LocalTool } from "./local-tools.ts";
 import type { Workspace } from "./types.ts";
 import { createModuleCapabilityRegistry } from "./module-capabilities.ts";
 import { getOwnerConnectorTrust, getOwnerLiveShield } from "./frontier/live-runtime.ts";
+import { isHyperbrowserSafeAgentTool, safeHyperbrowserAgentArguments } from "./connectors/hyperbrowser-mcp.ts";
+import { refreshMcp } from "./custom-connection.ts";
+import { readHaltState } from "./halt.server.ts";
 
 type ReadOnlyToolDeps = {
   list?: typeof listCustomConnections;
   call?: typeof callCustomConnection;
   isHalted?: (ownerId: string) => boolean | Promise<boolean>;
+  refresh?: typeof refreshMcp;
+  signal?: AbortSignal;
 };
 
 const READ_INTENT = /\b(research|search|find|lookup|look up|browse|open|read|list|check|fetch|retrieve|query|show|view|get|pull|tasks?|agents?|schedules?|projects?)\b/i;
@@ -63,6 +68,7 @@ function toolName(connectionId: string, operationName: string): string {
 }
 
 function isReadOnly(connection: PublicConnection, operation: PublicConnection["operations"][number]): boolean {
+  if (connection.id.startsWith("oauth-hyperbrowser-")) return isHyperbrowserSafeAgentTool(operation.name);
   if (connection.kind === "http") return connection.method === "GET";
   return operation.annotations?.readOnlyHint === true;
 }
@@ -80,7 +86,25 @@ export async function createAgentReadOnlyTools(
   if (!db) return [];
   const list = deps.list ?? listCustomConnections;
   const call = deps.call ?? callCustomConnection;
-  const connections = await list(db, ownerId);
+  let connections = await list(db, ownerId);
+  // A freshly authorized Hyperbrowser grant starts with an unchecked service
+  // record. Discover its current tool schemas on the first eligible agent
+  // request, rather than requiring the owner to visit Tools manually first.
+  // The discovery function enforces same-owner credentials, deadlines and halt.
+  const pendingHyperbrowser = connections.filter((connection) =>
+    connection.id.startsWith("oauth-hyperbrowser-") &&
+    connection.enabled === true &&
+    connection.state === "unchecked"
+  );
+  if (deps.signal?.aborted) return [];
+  const isHalted = deps.isHalted ?? (async (owner: string) => (await readHaltState(owner)) !== "off");
+  const refresh = deps.refresh ?? refreshMcp;
+  for (const connection of pendingHyperbrowser) {
+    if (deps.signal?.aborted || await isHalted(ownerId)) break;
+    await refresh(db, ownerId, connection.id, { isHalted, signal: deps.signal });
+    if (deps.signal?.aborted) return [];
+  }
+  if (pendingHyperbrowser.length && !deps.signal?.aborted) connections = await list(db, ownerId);
   const registry = createModuleCapabilityRegistry();
   const names = new Set<string>();
 
@@ -122,6 +146,7 @@ export async function createAgentReadOnlyTools(
         execute: async (args, signal) => {
           if (signal.aborted) return { ok: false, text: "The request was stopped before the connected tool ran." };
           const latest = (await list(db, ownerId)).find((item) => item.id === connection.id);
+          if (signal.aborted) return { ok: false, text: "The request was stopped before the connected tool ran." };
           const currentOperation = latest?.operations.find((item) => item.name === operation.name);
           if (!latest || latest.enabled !== true || latest.state !== "ready" ||
               (latest.auth === "bearer" && latest.hasToken !== true) ||
@@ -132,6 +157,14 @@ export async function createAgentReadOnlyTools(
           }
           const checked = validateArgs(currentOperation.inputSchema, args);
           if (!checked.ok) return { ok: false, text: checked.error };
+          let dispatchArgs = checked.args;
+          if (latest.id.startsWith("oauth-hyperbrowser-")) {
+            const bounded = safeHyperbrowserAgentArguments(currentOperation.name, checked.args);
+            if (!bounded.ok) return { ok: false, text: bounded.error };
+            // Pass the bounded values to the provider, not just validate them.
+            // Otherwise omitted crawl limits could fall through to provider defaults.
+            dispatchArgs = bounded.args;
+          }
           const isHalted = deps.isHalted ?? (async (id: string) => {
             const { readHaltState } = await import("./halt.server.ts");
             return (await readHaltState(id)) !== "off";
@@ -155,7 +188,7 @@ export async function createAgentReadOnlyTools(
             db,
             id: latest.id,
             operation: currentOperation.name,
-            args: checked.args,
+            args: dispatchArgs,
             confirmed: true,
             expectedRevision: revision,
             reviewedRevision: operationRevision,
@@ -190,7 +223,13 @@ export async function createAgentReadOnlyTools(
  * that snapshot before every model/tool step; this factory never reads an account
  * store or accepts an owner/project identifier from model arguments.
  */
-export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraTool[] {
+type WorkspaceReadToolDeps = {
+  refresh?: () => Promise<Workspace>;
+  isHalted?: () => boolean | Promise<boolean>;
+};
+
+/** Revalidate owner-authorized workspace state and tool permissions immediately before each local read. */
+export function createAgentWorkspaceReadTools(workspace: Workspace, deps: WorkspaceReadToolDeps = {}): AgentExtraTool[] {
   const registry = createModuleCapabilityRegistry();
   const outputSchema = {
     type: "object",
@@ -273,14 +312,25 @@ export function createAgentWorkspaceReadTools(workspace: Workspace): AgentExtraT
         if (signal.aborted) return { ok: false, text: "The local workspace read was stopped before it ran." };
         const checked = validateArgs(definition.inputSchema, args);
         if (!checked.ok) return { ok: false, text: checked.error };
+        let currentWorkspace = workspace;
+        try {
+          if (deps.isHalted && await deps.isHalted()) return { ok: false, text: "Emergency stop is on. No workspace records were read." };
+          if (deps.refresh) currentWorkspace = await deps.refresh();
+          if (signal.aborted) return { ok: false, text: "The local workspace read was interrupted. No result was returned." };
+          if (deps.isHalted && await deps.isHalted()) return { ok: false, text: "Emergency stop is on. No workspace records were read." };
+        } catch {
+          return { ok: false, text: "The current owner workspace could not be verified. No records were read." };
+        }
+        if (currentWorkspace.halted === true) return { ok: false, text: "Emergency stop is on. No workspace records were read." };
+        if (currentWorkspace.toolPermissions?.[definition.name] === false) return { ok: false, text: "This tool is turned off for the workspace. Nothing was read." };
         const query = typeof checked.args.query === "string" ? checked.args.query : undefined;
-        const result = runLocalPlan(workspace, [{
+        const result = runLocalPlan(currentWorkspace, [{
           id: definition.name,
           tool: definition.localTool,
           ...(query ? { query } : {}),
         }], {
           autonomy: "automatic",
-          halted: workspace.halted === true,
+          halted: false,
           tokens: { [definition.name]: `approve:${definition.name}` },
         });
         return { ok: result.ok, text: result.lines.join("\\n").slice(0, 4000) };

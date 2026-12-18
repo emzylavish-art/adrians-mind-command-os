@@ -157,7 +157,6 @@ function SharedConversation() {
     if (token) stashPendingShareToken(window.sessionStorage, token);
     window.location.assign("/login?next=" + encodeURIComponent("/shared-chat"));
   }
-
   const messageCount = text?.messages.length ?? 0;
 
   return (

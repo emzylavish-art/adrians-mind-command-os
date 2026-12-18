@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close the confirmed DNS rebinding/SSRF gap in the Python remote MCP bridge while preserving explicit endpoint allowlisting, tool descriptor approval, bearer-token confidentiality, and existing protocol behavior.",
+  "constraints": "Do not enable any remote MCP endpoint, add credentials, modify production, merge, deploy, or weaken the existing address restrictions. Preserve the TypeScript MCP transport and existing tool fingerprint approval flow. Private-network endpoints remain unsupported by this transport.",
+  "sourceOfTruth": "Current main revision a1eeb659e9aae2cf9b6eac52dd07af91ee32a658; external MCP DNS-rebinding and SSRF security advisories; existing src/lib/mind/mcp/http-dns-pin.ts as the in-repository security design reference.",
+  "scope": "team/remote_mcp.py Python outbound HTTP transport, a new pinned HTTPS transport helper, focused regression tests, and operator documentation. Related shared-ai-control controller was inspected; its existing approval, uncertain-write, and single-host boundaries were retained without unrelated changes.",
+  "acceptanceCriteria": [
+    "Every remote MCP request resolves its endpoint hostname and rejects the request if any answer is not globally routable.",
+    "The TCP connection uses the validated address while TLS SNI and certificate verification use the configured hostname.",
+    "HTTP redirects are not followed and bearer credentials are never forwarded to another authority.",
+    "Tests cover private DNS answers, mixed public/private answers, redirect responses, malformed JSON-RPC IDs/errors, and malformed response bytes.",
+    "Existing remote MCP tool allowlist and descriptor fingerprint approval remain unchanged.",
+    "The focused Python test suite and repository Agent team workflow pass before merge.",
+    "No endpoint is enabled, no credentials are changed, and no merge or deployment occurs."
+  ],
+  "implementation": {
+    "summary": "Added team/pinned_https.py for public-address DNS validation and pinned TLS connections; routed team/remote_mcp.py POSTs through it; added regression tests and documented the trust boundary and focused test command. AgentCrew and mcp-server-git are not dependencies in the inspected root manifest/lockfile; their advisories were classified as not directly applicable. The shared-ai-control controller already documents single-host locking and uncertain-write handling, so no unrelated controller change was made.",
+    "files": [
+      "team/pinned_https.py",
+      "team/remote_mcp.py",
+      "team/test_remote_mcp.py"
+    ]
+  },
+  "verification": [
+    "GitHub Actions Agent team and REA workflow on commit 20a90610f79073395462976595031c0add251d9f: python -m unittest discover -s team -p 'test_*.py' -> 175 tests, OK.",
+    "The same workflow passed manifest/config JSON validation, Windows bootstrap metadata validation, policy tests (6), Notion controller tests (6), REA tests (3), security review tests (3), and offline knowledge tests (3).",
+    "The same workflow passed registry/team manifest validation, REA CLI smoke test, router CLI smoke test, shared JSON runner REA and security-review smoke tests, MCP initialize/tools-list smoke test, health-tool smoke test, and hosted MCP Docker image build.",
+    "GitHub Actions APEX engineering gate on commit 20a90610f79073395462976595031c0add251d9f -> task record exact-scope validation passed; APEX skill check passed; APEX gate tests passed.",
+    "An earlier test run identified a faulty mock in the private-DNS regression; the fixture was corrected and the subsequent 175-test team suite passed.",
+    "No local live endpoint test was performed; no remote MCP endpoint is enabled in the committed starter configuration. No merge, deployment, or production change was performed."
+  ],
+  "risks": "PR #141 remains draft and unmerged. Private/internal MCP endpoints are deliberately blocked; supporting them requires a separately reviewed gateway trust boundary. The GitHub OAuth supply-chain incident is operational threat intelligence, not evidence of compromise of this repository. Live remote endpoint behavior remains untested because no endpoint is configured."
+}

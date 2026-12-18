@@ -2,10 +2,37 @@
  * Server-side store for Voice Cloning Studio profiles + consent.
  * File-backed JSON under .data/voice-cloning (no secrets, no raw API keys).
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ConsentChallenge, ConsentRecord, VoiceProfile } from "./types.ts";
 import { localDataPath } from "../../local-data.ts";
+
+const SAFE_PROFILE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function atomicWritePrivateText(target: string, content: string): void {
+  const dir = dirname(target);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (isSymlink(dir) || isSymlink(target)) {
+    throw new Error("Refusing to write voice store file through a symbolic link.");
+  }
+  const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, target);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort cleanup */ }
+    throw err;
+  }
+}
 
 export type VoiceCloningStoreData = {
   profiles: VoiceProfile[];
@@ -28,12 +55,12 @@ export class VoiceCloningStore {
   constructor(dir: string = process.env.VCS_DATA_DIR?.trim() || DEFAULT_DIR) {
     this.dir = dir;
     this.dbPath = join(dir, "store.json");
-    mkdirSync(join(dir, "samples"), { recursive: true });
+    mkdirSync(join(dir, "samples"), { recursive: true, mode: 0o700 });
     this.data = this.readDisk();
   }
 
   private readDisk(): VoiceCloningStoreData {
-    if (!existsSync(this.dbPath)) return emptyData();
+    if (!existsSync(this.dbPath) || isSymlink(this.dbPath)) return emptyData();
     try {
       const raw = JSON.parse(readFileSync(this.dbPath, "utf8")) as VoiceCloningStoreData;
       return {
@@ -47,10 +74,7 @@ export class VoiceCloningStore {
   }
 
   private persistSync(): void {
-    mkdirSync(dirname(this.dbPath), { recursive: true });
-    const tmp = `${this.dbPath}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2), "utf8");
-    renameSync(tmp, this.dbPath);
+    atomicWritePrivateText(this.dbPath, JSON.stringify(this.data, null, 2));
   }
 
   private async withLock<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -133,6 +157,9 @@ export class VoiceCloningStore {
   }
 
   samplePath(profileId: string): string {
+    if (!SAFE_PROFILE_ID.test(profileId)) {
+      throw new Error("Invalid voice profile id.");
+    }
     return join(this.dir, "samples", `${profileId}.b64`);
   }
 
@@ -142,17 +169,26 @@ export class VoiceCloningStore {
     sampleBase64: string;
   }): Promise<VoiceProfile> {
     return this.withLock(() => {
+      const sampleFile = this.samplePath(input.profile.id);
+      atomicWritePrivateText(sampleFile, input.sampleBase64);
       this.data.profiles.push(input.profile);
       this.data.consents.push(input.consent);
-      writeFileSync(this.samplePath(input.profile.id), input.sampleBase64, "utf8");
-      this.persistSync();
+      try {
+        this.persistSync();
+      } catch (err) {
+        this.data.profiles.pop();
+        this.data.consents.pop();
+        try { unlinkSync(sampleFile); } catch { /* best-effort rollback */ }
+        throw err;
+      }
       return { ...input.profile };
     });
   }
 
   readSampleBase64(profileId: string): string | null {
+    if (!SAFE_PROFILE_ID.test(profileId)) return null;
     const path = this.samplePath(profileId);
-    if (!existsSync(path)) return null;
+    if (!existsSync(path) || isSymlink(path)) return null;
     return readFileSync(path, "utf8");
   }
 

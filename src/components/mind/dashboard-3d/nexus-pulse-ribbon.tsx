@@ -9,7 +9,7 @@ type Props = {
   ownerId: string | null;
   evidence: EvidenceCounts;
   attentionCount: number;
-  watchMode: "connected" | "connecting" | "polling";
+  watchMode: "connected" | "connecting" | "polling" | "standby";
   highContrast: boolean;
   denseHud: boolean;
   onToggleContrast: () => void;
@@ -79,7 +79,7 @@ export function NexusPulseRibbon({
       <div className="nexus-pulse-left">
         <span className="nexus-pulse-chip" data-live={watchMode === "connected" ? "true" : "false"}>
           <i className="nexus-pulse-dot" />
-          {watchMode === "connected" ? "STREAM LIVE" : watchMode === "connecting" ? "SYNCING" : "POLL 20S"}
+          {watchMode === "connected" ? "STREAM LIVE" : watchMode === "connecting" ? "SYNCING" : watchMode === "standby" ? "STANDBY" : "POLL 20S"}
         </span>
         <div
           className="nexus-pulse-meter"

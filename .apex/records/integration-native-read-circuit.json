@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop native connector reads (Notion, Drive, Calendar, YouTube, Gmail) repeatedly calling a failing provider: share the owner-scoped OAuth breaker with renewal and fail honestly while it is open.",
+  "constraints": "Injected deps without a registry behave exactly as before. Auth refusals, account mismatches and cancellation/auth guards never count. The pause must surface as a failed read, not a thrown exception. No new routes, no dashboard/component edits.",
+  "sourceOfTruth": "src/lib/mind/native-connector-read.server.ts, src/lib/mind/native-connector-read.test.ts, src/lib/mind/integration-resilience.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for native connector reads and its production wiring, tests and docs.",
+  "acceptanceCriteria": [
+    "ReadDeps accepts an optional circuits registry; readAuthorizedNativeConnector passes sharedIntegrationCircuits.",
+    "executeNativeRead admits on owner:<owner>:oauth:<connector> before any provider request; while open it returns ok:false with a paused message naming the retry time and makes no request.",
+    "A 429, 5xx or transport failure records a circuit failure; 4xx other than 429, account mismatches, missing scopes and cancellation guards record nothing.",
+    "A completed read records success and closes the circuit.",
+    "A test covers repeated failures opening the circuit, no request while open, recovery after the cooldown, and an account mismatch not counting."
+  ],
+  "implementation": {
+    "summary": "Added optional circuits to ReadDeps, keyed admission before the read and inside the guarded try so a pause returns a failed result, recorded retryable HTTP and transport failures, recorded success on a completed read, wired the shared registry in readAuthorizedNativeConnector, and added a test.",
+    "files": [
+      "src/lib/mind/native-connector-read.server.ts",
+      "src/lib/mind/native-connector-read.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/native-connector-read.test.ts -> 7 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Native reads share the oauth:<connector> key with token renewal, so an outage in either pauses both until the cooldown, which is the intended behaviour for a failing provider. Circuit state is process-local."
+}

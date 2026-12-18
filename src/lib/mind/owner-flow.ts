@@ -8,8 +8,12 @@ export const HOSTED_ACTIONS = [
 export type HostedActionId = (typeof HOSTED_ACTIONS)[number]["id"];
 
 export const CANNOT_RUN = [
+  "Mouse movement on your PC",
+  "Keyboard input on your PC",
   "Browser pointer on your PC",
+  "Files on your Windows PC",
   "Microphone after the browser closes",
+  "Windows desktop software",
 ] as const;
 
 export { PUBLIC_INSTALLER as INSTALLER_HREF } from "./desktop-update.ts";

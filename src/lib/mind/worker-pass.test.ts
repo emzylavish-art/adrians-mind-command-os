@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
 import { addAgentFromTemplate, addSchedule, enqueueRun, enqueuePersistentRun, type ScheduleJob } from "./fleet.ts";
 import type { Workspace } from "./types.ts";
-import { claimSchedules, runLocalSchedulePass, runWorkerPass, runPersistentAgentPass } from "./worker-pass.ts";
+import { claimSchedules, mapWithConcurrency, runLocalSchedulePass, runWorkerPass, runPersistentAgentPass, scheduleModelReviewDue, WORKER_OWNER_IO_CONCURRENCY } from "./worker-pass.ts";
+import { emptyScheduleDiscovery } from "./schedule-intelligence.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 function job(partial: Partial<ScheduleJob> & Pick<ScheduleJob, "id" | "name" | "nextRunAt">): ScheduleJob {
@@ -33,12 +34,41 @@ function db(initial: { userId: string; ws: Workspace }[]) {
     if (text.includes("on conflict (user_id) do nothing") && !snaps.has(String(values[0]))) snaps.set(String(values[0]), "{}");
     return [];
   }) as Sql;
-  sql.query = async <T = Record<string, unknown>>(text: string) => (text.includes("select halted from mind_control") ? [{ halted: false }] : []) as T[];
+  sql.query = async <T = Record<string, unknown>>(query: string): Promise<T[]> =>
+    (query.includes("select halted from mind_control") ? [{ halted: false }] : []) as T[];
   sql.transaction = async (fn) => fn(sql);
   return { sql, snaps };
 }
 
 describe("worker pass", () => {
+  it("honors the selected semantic review interval and separate failure cooldown", () => {
+    const state = emptyScheduleDiscovery();
+    state.settings.reviewIntervalMinutes = 180;
+    state.modelStatus = "ready";
+    state.modelReviewedAt = "2026-12-13T09:00:00.000Z";
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T11:59:59.999Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T12:00:00.000Z"), true);
+
+    state.modelStatus = "error";
+    state.modelReviewedAt = "2026-12-13T09:00:00.000Z";
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:14:59.999Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:15:00.000Z"), true);
+    state.modelReviewedAt = null;
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:00:00.000Z"), true);
+  });
+
+  it("stops model-assisted review when the owner-configured persistence window expires", () => {
+    const state = emptyScheduleDiscovery();
+    state.settings.scope = "all_non_archived";
+    state.settings.modelAssisted = true;
+    state.settings.expiresAt = "2026-12-13T10:00:00.000Z";
+    state.modelStatus = "ready";
+    state.modelReviewedAt = null;
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:59:59.999Z"), true);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:00:00.000Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:15:00.000Z"), false);
+  });
+
   it("refuses local execution without shared transactions before reading or changing owner state", async () => {
     let reads = 0;
     let stopReads = 0;
@@ -85,6 +115,63 @@ describe("worker pass", () => {
     const saved = JSON.parse(snaps.get("fixture")!) as Workspace;
     assert.equal(saved.runs.find(run => run.id === manual.run.id)?.state, "queued");
     assert.equal(saved.schedules[0]?.lastStatus, "ran");
+  });
+
+  it("hosted worker checks a bounded opted-in source and persists only metadata", async () => {
+    const ws = emptyWorkspace();
+    ws.skillSources = [{
+      id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
+      importedCommit: "", autoCheck: true, draftId: null, latestCommit: null, latestLicense: null,
+      latestSourceUrl: null, latestContentHash: null, pendingMarkdown: null, latestTitle: null, latestSummary: null,
+      lastCheckedAt: null, status: "unchecked", lastError: "",
+    }];
+    const { sql, snaps } = db([{ userId: "skill-owner", ws }]);
+    let calls = 0;
+    const refresh = async (watches: readonly import("./types.ts").SkillSourceWatch[], now: string) => {
+      calls++;
+      return {
+        checked: 1,
+        watches: watches.map(watch => ({
+          ...watch, latestCommit: "a".repeat(40), latestLicense: "MIT",
+          latestSourceUrl: "https://github.com/example/skills/blob/" + "a".repeat(40) + "/agent/SKILL.md",
+          latestContentHash: "b".repeat(64), latestTitle: "safe-skill",
+          latestSummary: "Reviewed update available.", lastCheckedAt: now,
+          status: "update_available" as const, lastError: "",
+        })),
+      };
+    };
+    const result = await runLocalSchedulePass(sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "off", "hosted-worker", refresh);
+    const saved = JSON.parse(snaps.get("skill-owner") ?? "{}") as Workspace;
+    assert.equal(calls, 1);
+    assert.equal(result.skillSourcesChecked, 1);
+    assert.equal(saved.skillSources?.[0]?.status, "update_available");
+    assert.equal(saved.skillSources?.[0]?.importedCommit, "");
+    assert.equal(saved.skillSources?.[0]?.latestCommit, "a".repeat(40));
+    assert.equal("markdown" in (saved.skillSources?.[0] ?? {}), false);
+  });
+
+  it("hosted worker respects automatic source opt-out and the emergency stop", async () => {
+    const optedOut = emptyWorkspace();
+    const optedOutSource: import("./types.ts").SkillSourceWatch = {
+      id: "example/skills:agent/SKILL.md", repository: "example/skills", path: "agent/SKILL.md",
+      importedCommit: "", autoCheck: false, draftId: null, latestCommit: null, latestLicense: null,
+      latestSourceUrl: null, latestContentHash: null, pendingMarkdown: null, latestTitle: null, latestSummary: null,
+      lastCheckedAt: null, status: "unchecked", lastError: "",
+    };
+    optedOut.skillSources = [optedOutSource];
+    const first = db([{ userId: "opted-out", ws: optedOut }]);
+    let calls = 0;
+    const refresh = async (watches: readonly import("./types.ts").SkillSourceWatch[]) => { calls++; return { watches: [...watches], checked: watches.length }; };
+    const noCheck = await runLocalSchedulePass(first.sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "off", "hosted-worker", refresh);
+    assert.equal(noCheck.skillSourcesChecked, 0);
+    assert.equal(calls, 0);
+
+    const optedIn = emptyWorkspace();
+    optedIn.skillSources = [{ ...optedOutSource, autoCheck: true }];
+    const second = db([{ userId: "stopped", ws: optedIn }]);
+    const stopped = await runLocalSchedulePass(second.sql, "2026-12-12T12:00:00.000Z", "hosted", async () => "on", "hosted-worker", refresh);
+    assert.equal(stopped.skillSourcesChecked, 0);
+    assert.equal(calls, 0);
   });
 
   it("claims before running so a second worker skips, and an expired lease can be recovered", () => {
@@ -236,3 +323,41 @@ describe("hosted persistent agent pass", () => {
   });
 });
 
+
+describe("bounded worker database fan-out", () => {
+  it("limits concurrent owner I/O while preserving result order", async () => {
+    let active = 0;
+    let peak = 0;
+    const items = Array.from({ length: 17 }, (_, index) => index);
+    const results = await mapWithConcurrency(items, WORKER_OWNER_IO_CONCURRENCY, async (item) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise(resolve => setImmediate(resolve));
+      active -= 1;
+      return item * 2;
+    });
+    assert.equal(peak, WORKER_OWNER_IO_CONCURRENCY);
+    assert.deepEqual(results, items.map(item => item * 2));
+    assert.equal(active, 0);
+  });
+
+  it("rejects invalid concurrency limits before starting any work", async () => {
+    let calls = 0;
+    await assert.rejects(mapWithConcurrency([1, 2], 0, async item => {
+      calls += 1;
+      return item;
+    }), /positive integer/);
+    assert.equal(calls, 0);
+  });
+
+  it("stops scheduling new owner work after a mapper failure", async () => {
+    let calls = 0;
+    await assert.rejects(mapWithConcurrency([0, 1, 2, 3, 4], 2, async item => {
+      calls += 1;
+      if (item === 0) throw new Error("database unavailable");
+      await new Promise(resolve => setImmediate(resolve));
+      return item;
+    }), /database unavailable/);
+    assert.ok(calls <= 3, `expected bounded in-flight work, saw ${calls} mapper calls`);
+  });
+});

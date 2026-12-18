@@ -4,19 +4,20 @@
  * Swappable weights: place a GGUF or note file under models/; runner still works in heuristic mode.
  */
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
   appendFileSync,
-  watch,
 } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { homedir, freemem, totalmem } from "node:os";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -57,15 +58,36 @@ function stamp() {
   return new Date().toISOString().replace(/[:.]/g, "-");
 }
 
+function atomicWriteText(file, content) {
+  try {
+    if (lstatSync(file).isSymbolicLink()) throw new Error("Refusing to write through a symbolic link.");
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code !== "ENOENT") throw error;
+    if (error instanceof Error && error.message.includes("symbolic link")) throw error;
+  }
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, file);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* ignore cleanup */ }
+    throw error;
+  }
+}
+
 function writeJson(dir, name, body) {
-  mkdirSync(dir, { recursive: true });
+  if (typeof name !== "string" || !name || name.includes("/") || name.includes("\\") || name.includes("..")) {
+    throw new Error("Invalid output filename.");
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, name);
-  writeFileSync(file, JSON.stringify(body, null, 2) + "\n");
+  atomicWriteText(file, JSON.stringify(body, null, 2) + "\n");
   return file;
 }
 
 function propose(kind, pattern, change, extra = {}) {
-  const file = writeJson(PATHS.review, `${stamp()}-${kind}.md.json`, {
+  const safeKind = String(kind).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 64) || "proposal";
+  const file = writeJson(PATHS.review, `${stamp()}-${safeKind}.md.json`, {
     timestamp: new Date().toISOString(),
     kind,
     pattern,
@@ -75,8 +97,8 @@ function propose(kind, pattern, change, extra = {}) {
     ...extra,
   });
   // Also a human-readable markdown twin
-  const md = join(PATHS.review, `${stamp()}-${kind}.md`);
-  writeFileSync(
+  const md = join(PATHS.review, `${stamp()}-${safeKind}.md`);
+  atomicWriteText(
     md,
     `# Proposal: ${kind}\n\n- time: ${new Date().toISOString()}\n- pattern: ${pattern}\n- suggested: ${change}\n- status: awaiting owner or cloud approval\n\n\`\`\`json\n${JSON.stringify(extra, null, 2)}\n\`\`\`\n`,
   );
@@ -96,30 +118,57 @@ function allowedOrigin(origin) {
 
 function send(res, status, body, originHeader = "") {
   const origin = allowedOrigin(originHeader);
-  res.writeHead(status, {
+  const headers = {
     "content-type": "application/json",
-    "access-control-allow-origin": origin || "null",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type",
     vary: "Origin",
-  });
+  };
+  if (origin) headers["access-control-allow-origin"] = origin;
+  res.writeHead(status, headers);
   res.end(JSON.stringify(body));
 }
+
+const MAX_REQUEST_BYTES = 1_000_000;
 
 function readBody(req) {
   return new Promise((resolveBody, reject) => {
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
+    let total = 0;
+    let settled = false;
+    req.on("data", (c) => {
+      if (settled) return;
+      total += c.length;
+      if (total > MAX_REQUEST_BYTES) {
+        settled = true;
+        req.destroy();
+        reject(new Error("Request body exceeds the 1 MB limit."));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString("utf8");
       if (!raw) return resolveBody({});
       try {
-        resolveBody(JSON.parse(raw));
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return reject(new Error("Request body must be a JSON object."));
+        }
+        resolveBody(parsed);
       } catch (e) {
         reject(e);
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -252,7 +301,7 @@ function jobBrokenExt(paths) {
 /** Job 4 — disk free under 10% */
 function jobDiskAlert(path = "/") {
   try {
-    const stdout = execFileSync("df", ["-P", path], { encoding: "utf8" });
+    const stdout = execFileSync("df", ["-P", "--", path], { encoding: "utf8" });
     const line = stdout.trim().split("\n").pop();
     const parts = line.split(/\s+/);
     const use = Number(String(parts[4] || "").replace("%", ""));
@@ -361,7 +410,7 @@ async function jobServiceHealth(targets) {
   const results = [];
   for (const t of targets) {
     try {
-      const res = await fetch(t.url, { signal: AbortSignal.timeout(3000) });
+      const res = await fetch(t.url, { redirect: "error", signal: AbortSignal.timeout(3000) });
       results.push({ name: t.name, url: t.url, status: res.status, ok: res.ok });
     } catch (e) {
       results.push({ name: t.name, url: t.url, ok: false, error: String(e.message || e) });
@@ -436,19 +485,21 @@ function jobTodoBacklog(rootDirs) {
   return { ok: true, count: items.length, items: items.slice(0, 200) };
 }
 
+const WORKSPACE_ROOT = resolve(process.env.ADRIAN_WORKSPACE_ROOT || process.cwd());
+const TERMINAL_LOG_PATH = process.env.ADRIAN_TERMINAL_LOG?.trim() || "";
+
 const JOBS = {
   "file-classify": () =>
     jobClassifyWatch([
       join(homedir(), "Downloads"),
       join(homedir(), "Desktop"),
-      "/home/ubuntu/Downloads",
     ]),
-  "file-dedupe": () => jobDedupe(["/home/ubuntu/Downloads", join(homedir(), "Downloads")]),
-  "broken-extension": () => jobBrokenExt(["/home/ubuntu/Downloads"]),
+  "file-dedupe": () => jobDedupe([join(homedir(), "Downloads")]),
+  "broken-extension": () => jobBrokenExt([join(homedir(), "Downloads")]),
   "disk-alert": () => jobDiskAlert("/"),
-  "stale-files": () => jobStale(["/tmp/adrian-visual-handoff", "/home/ubuntu/adrians-mind-command-os"]),
-  "log-digest": () => jobLogDigest(["/home/ubuntu/terminal_full_output", PATHS.data]),
-  "deploy-flags": () => jobDeployFlags(["/home/ubuntu/terminal_full_output", PATHS.data]),
+  "stale-files": () => jobStale([WORKSPACE_ROOT]),
+  "log-digest": () => jobLogDigest([...(TERMINAL_LOG_PATH ? [TERMINAL_LOG_PATH] : []), PATHS.data]),
+  "deploy-flags": () => jobDeployFlags([...(TERMINAL_LOG_PATH ? [TERMINAL_LOG_PATH] : []), PATHS.data]),
   "cpu-hogs": () => jobCpuHogs(),
   "service-health": () =>
     jobServiceHealth([
@@ -457,9 +508,9 @@ const JOBS = {
       { name: "social", url: "http://127.0.0.1:8765/healthz" },
       { name: "research", url: "http://127.0.0.1:8766/mcp" },
     ]),
-  "night-check": () => jobNightCheck(["/home/ubuntu/adrians-mind-command-os/proof", PATHS.output]),
+  "night-check": () => jobNightCheck([join(WORKSPACE_ROOT, "proof"), PATHS.output]),
   "text-summary": (payload) => jobThreeBulletSummary(payload?.text || ""),
-  "todo-backlog": () => jobTodoBacklog(["/tmp/adrian-visual-handoff/src", "/home/ubuntu/adrians-mind-command-os/src"]),
+  "todo-backlog": () => jobTodoBacklog([join(WORKSPACE_ROOT, "src")]),
   "rate-limit-preempt": (payload) => {
     const headers = payload?.headers || {};
     const remaining = Number(headers["x-ratelimit-remaining"] ?? headers["ratelimit-remaining"] ?? NaN);
@@ -486,14 +537,14 @@ const JOBS = {
   },
   "manual": (payload) => {
     const name = payload?.job;
-    if (!name || name === "manual" || !JOBS[name]) return { ok: false, error: "unknown job" };
+    if (typeof name !== "string" || !name || name === "manual" || !Object.hasOwn(JOBS, name)) return { ok: false, error: "unknown job" };
     return runJob(name, payload?.payload || {});
   },
 };
 
 async function runJob(name, payload = {}) {
-  const fn = JOBS[name];
-  if (!fn) return { ok: false, error: `unknown job ${name}` };
+  const fn = typeof name === "string" && Object.hasOwn(JOBS, name) ? JOBS[name] : null;
+  if (!fn) return { ok: false, error: `unknown job ${String(name)}` };
   log(`run ${name}`);
   try {
     const result = await fn(payload);
@@ -604,7 +655,7 @@ function stubObligation(name, note = "scheduled proposal stub") {
 const CATALOG_NAMES = ["file-classify", "file-folder-propose", "file-normalize-names", "file-dedupe", "broken-extension", "disk-alert", "stale-files", "log-digest", "deploy-flags", "cpu-hogs", "service-health", "night-check", "heartbeat-ping", "text-summary", "todo-backlog", "timestamp-normalize", "strip-nav-noise", "language-detect", "sentiment-score", "log-line-dedupe", "url-validate", "format-roundtrip", "text-diff", "sort-imports", "unused-imports", "syntax-prebuild", "conventional-commit-draft", "changelog-draft", "test-case-suggest", "secret-scan", "package-venv-crosscheck", "endpoint-docs", "jsdoc-stub", "json-yaml-validate", "env-var-confirm", "csv-json-roundtrip", "contact-normalize", "schema-drift", "missing-required-fields", "merge-duplicate-contacts", "watchlist-dedupe", "port-in-use", "hash-manifest-backup", "draft-reply-tone", "voice-note-bullets", "short-translate", "grammar-proof", "extract-action-items", "email-subject-lines", "collapse-thread", "message-triage", "classify-difficulty", "model-route", "morning-queue", "cost-latency-log", "automation-propose", "auto-file-errors", "daily-briefing", "failure-pattern-memory", "manus-repeat-flag", "skill-usage-audit", "convention-diff", "notion-automation-mine", "cost-rebalance", "rate-limit-preempt", "doc-freshness", "backup-verify", "time-awareness", "energy-sensing", "network-sensing", "local-checkpoints", "credential-age", "paste-pattern", "session-continuity", "cross-project-correlate", "quiet-hours", "hardware-sensing", "swappable-model-status"];
 const CATALOG_JOBS = Object.fromEntries(CATALOG_NAMES.map((n) => [n, stubObligation(n)]));
 for (const [k, v] of Object.entries(CATALOG_JOBS)) {
-  if (!JOBS[k]) JOBS[k] = v;
+  if (!Object.hasOwn(JOBS, k)) JOBS[k] = v;
 }
 function listAllJobs() {
   return Object.keys(JOBS).sort();
@@ -661,7 +712,7 @@ JOBS["quiet-hours"] = () => {
 JOBS["network-sensing"] = async () => {
   let online = false;
   try {
-    await fetch("https://1.1.1.1", { method: "HEAD", signal: AbortSignal.timeout(2500) });
+    await fetch("https://1.1.1.1", { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(2500) });
     online = true;
   } catch {
     online = false;
@@ -725,7 +776,9 @@ JOBS["daily-briefing"] = () => {
 
 const server = createServer(async (req, res) => {
   const originHeader = req.headers.origin || "";
-  if (req.method === "OPTIONS") return send(res, 204, {}, originHeader);
+  const originAllowed = !originHeader || Boolean(allowedOrigin(originHeader));
+  if (req.method === "OPTIONS") return send(res, originAllowed ? 204 : 403, originAllowed ? {} : { ok: false, error: "Forbidden cross-origin request." }, originHeader);
+  if (!originAllowed) return send(res, 403, { ok: false, error: "Forbidden cross-origin request." }, originHeader);
   const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
 
   if (req.method === "GET" && url.pathname === "/health") {

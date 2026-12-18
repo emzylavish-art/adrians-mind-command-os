@@ -9,6 +9,7 @@ const issue = (status: number, error: string) => ({ status, body: { error } });
 const success = (body: object) => ({ status: 200, body });
 
 export async function runQueueTransfer(sql: Sql, owner: string, input: Record<string, unknown>) {
+  if (!owner.trim()) return issue(401, "Sign in is required.");
   const scope = readTransferScope(input.scope);
   if (!scope) return issue(400, "Choose the original queue.");
   if (!sql.transaction) return issue(503, "Queue storage is unavailable.");

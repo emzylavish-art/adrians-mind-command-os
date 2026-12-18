@@ -5,6 +5,7 @@ import { applyWorkspaceDelta, workspaceJsonBytes } from "./workspace-delta.ts";
 
 import { canonical, mergeChatDeletionState, mergeMemoryState, normalizeWorkspace } from "./workspace.ts";
 import { applyWorkspaceChanges, validateWorkspaceChanges } from "./workspace-changes.ts";
+import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
 
 const MAX_JSON = 1_500_000;
 
@@ -95,7 +96,8 @@ export function writeSnapshot(sql: Sql, userId: string, ws: Workspace, expectedR
     if (expectedRevision === undefined && raw && Object.keys(raw as object).length > 0) return { result: null };
     if (expectedRevision !== undefined && snapshotRevision(raw) !== expectedRevision) return { result: null };
     const incoming = normalizeWorkspace(ws);
-    const workspace = { ...incoming, ...mergeMemoryState(current, incoming), ...mergeChatDeletionState(incoming, current), runs: preserveServerRunAuthority(current.runs, incoming.runs) };
+    const merged = { ...incoming, ...mergeMemoryState(current, incoming), ...mergeChatDeletionState(incoming, current), runs: preserveServerRunAuthority(current.runs, incoming.runs) };
+    const workspace = refreshScheduleDiscovery(merged, new Date().toISOString());
     return { workspace, result: snapshotRevision(workspace) };
   });
 }
@@ -105,7 +107,8 @@ export function writeSnapshotDelta(sql: Sql, userId: string, delta: unknown, exp
   return updateOwnerWorkspace<{ revision: string; workspace: Workspace } | null>(sql, userId, (current, raw) => {
     if (snapshotRevision(raw) !== expectedRevision) return { result: null };
     const applied = applyWorkspaceDelta(current, delta);
-    const workspace = { ...applied, ...mergeMemoryState(current, applied) };
+    const merged = { ...applied, ...mergeMemoryState(current, applied) };
+    const workspace = refreshScheduleDiscovery(merged, new Date().toISOString());
     return { workspace, result: { revision: snapshotRevision(workspace), workspace } };
   });
 }
@@ -118,7 +121,8 @@ export function writeWorkspaceChanges(sql: Sql, userId: string, input: unknown, 
   return updateOwnerWorkspace<string | null>(sql, userId, (current, raw) => {
     if (snapshotRevision(raw) !== expectedRevision) return { result: null };
     const incoming = normalizeWorkspace(applyWorkspaceChanges(current, parsed.changes));
-    const workspace = { ...incoming, ...mergeMemoryState(current, incoming), ...mergeChatDeletionState(incoming, current), runs: preserveServerRunAuthority(current.runs, incoming.runs) };
+    const merged = { ...incoming, ...mergeMemoryState(current, incoming), ...mergeChatDeletionState(incoming, current), runs: preserveServerRunAuthority(current.runs, incoming.runs) };
+    const workspace = refreshScheduleDiscovery(merged, new Date().toISOString());
     return { workspace, result: snapshotRevision(workspace) };
   });
 }

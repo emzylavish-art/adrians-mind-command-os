@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Pause repeated failing Nuance live-video calls per owner instead of retrying every session mint and status refresh.",
+  "constraints": "Key, persona and response-shape refusals never count as upstream failures. Ending an existing call is exempt. Injected fetch without a registry behaves as before.",
+  "sourceOfTruth": "src/lib/mind/nuance-live.ts, src/lib/mind/nuance-live.server.ts, src/lib/mind/nuance-live.test.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admission/recording for Nuance session mint, active conversation list and usage, production wiring, test and docs.",
+  "acceptanceCriteria": [
+    "mintNuanceSession accepts optional circuits and circuitKey; with no registry it behaves as before.",
+    "While owner:<id>:nuance:session is open, session mint and nuanceGet reads return ok:false with a paused message naming the retry time, status 503, and make no request.",
+    "429/5xx and transport failures record failures; key/persona/response-shape refusals do not; a successful call records success.",
+    "mintSavedNuanceSession, listSavedActiveConversations and readSavedNuanceUsage pass sharedIntegrationCircuits.",
+    "endSavedConversation stays ungated so an ongoing call can always be ended."
+  ],
+  "implementation": {
+    "summary": "Added optional circuit gate to mintNuanceSession and shared owner-keyed admission/recording to nuanceGet with mintSavedNuanceSession wiring, plus a regression test and doc bullet.",
+    "files": [
+      "src/lib/mind/nuance-live.ts",
+      "src/lib/mind/nuance-live.server.ts",
+      "src/lib/mind/nuance-live.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/nuance-live.test.ts -> 12 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Session mint and status reads share one key per owner, so a Nuance outage pauses both until the cooldown. Circuit state is process-local."
+}

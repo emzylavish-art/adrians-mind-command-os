@@ -89,6 +89,14 @@ export function checkDeleteRefusal(dirs) {
   return line("BLOCKED", "delete-refusal", "The local helper refused and logged the fixture. The installed execution boundary still needs an isolated test with a disposable file.");
 }
 
+export function checkInputRefusal(dirs) {
+  const result = inboundMessage(dirs, "telegram-test", "move mouse to 100,200");
+  if (!result.refused || !/mouse/i.test(result.refused)) return line("FAIL", "mouse-refusal", "The mouse control request was not refused.");
+  const log = readFileSync(result.logged, "utf8");
+  if (!log.includes("refused") || !log.includes("telegram-test")) return line("FAIL", "mouse-refusal", "The mouse refusal was not logged with the bot id.");
+  return line("BLOCKED", "mouse-refusal", "The local helper refused and logged the mouse request. A paired Windows PC must still repeat one approved file/terminal action and one refused mouse request.");
+}
+
 export function runChecks(env) {
   const dirs = ensureLayout(env.root);
   const codeBefore = createHash("sha256").update(readFileSync(path.join(here, "runtime.mjs"))).digest("hex");
@@ -98,6 +106,7 @@ export function runChecks(env) {
     checkBrainSwap(dirs, codeBefore),
     checkCoexistence(env),
     checkDeleteRefusal(dirs),
+    checkInputRefusal(dirs),
   ];
 }
 

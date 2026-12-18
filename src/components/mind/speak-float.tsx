@@ -65,7 +65,7 @@ export function SpeakFloat(props: { status: string; reply: string; onRestore: ()
     <div className="speak-float__buttons">{props.controls}<button type="button" onClick={props.onRestore}>Expand Speak</button></div>
   </>;
   if (popout) return createPortal(<section aria-label="Floating Speak"><header>Adrian Mind OS</header>{body}</section>, popout.document.body);
-  return <section ref={root} className="speak-float" aria-label="Floating Speak" style={position ? { ...position, right: "auto", bottom: "auto" } : undefined}>
+  return <section ref={root} className="speak-float" aria-label="Floating Speak" style={position ? { ...position, right: "auto", bottom: "auto", transform: "none" } : undefined}>
     <button type="button" className="speak-float__handle" aria-label="Move Speak" onPointerDown={event => {
       const rect = root.current?.getBoundingClientRect();
       if (!rect) return;
@@ -80,8 +80,15 @@ export function SpeakFloat(props: { status: string; reply: string; onRestore: ()
       event.preventDefault();
       move(rect.left + step[0], rect.top + step[1]);
     }}>Speak <span aria-hidden="true">⠿</span></button>
-    {body}
-    {host.documentPictureInPicture && <button type="button" onClick={() => void openPopout()}>Pop out</button>}
+    <span className="speak-float__status" role="status" title={props.status}>{props.status}</span>
+    {props.reply && <span className="sr-only">{props.reply}</span>}
+    <button type="button" className="speak-float__expand" onClick={props.onRestore}>Expand</button>
+    <details className="speak-float__more">
+      <summary aria-label="Speak controls" title="Speak controls">•••</summary>
+      <div className="speak-float__menu">{props.controls}
+        {host.documentPictureInPicture && <button type="button" onClick={() => void openPopout()}>Pop out</button>}
+      </div>
+    </details>
     {error && <p role="alert">{error}</p>}
   </section>;
 }

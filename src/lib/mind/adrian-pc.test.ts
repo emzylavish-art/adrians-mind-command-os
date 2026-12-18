@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { runAdrianPc } from "./adrian-pc.server.ts";
+import { psSingleQuote, runAdrianPc } from "./adrian-pc.server.ts";
 
 describe("Adrian PC", () => {
   it("lists the owner folder and does not move a pointer off Windows", async () => {
@@ -46,8 +46,16 @@ describe("Adrian PC", () => {
     assert.match(wrote.output, /wrote/i);
     const read = await runAdrianPc({ text: "read file notes.txt", halted: false, root, platform: "linux" });
     assert.match(read.output, /hello adrian/);
-    const ran = await runAdrianPc({ text: "run command printf ok", halted: false, root, platform: "linux" });
-    assert.match(ran.output, /ok/);
+    const ran = await runAdrianPc({ text: "run command pwd", halted: false, root, platform: "linux" });
+    assert.match(ran.output, /read-only diagnostic pwd/);
+    assert.ok(ran.output.includes(root));
+  });
+
+  it("blocks shell metacharacters and arbitrary evaluation commands", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "adrian-pc-shell-"));
+    const result = await runAdrianPc({ text: "run command pwd; touch injected.txt", halted: false, root, platform: "linux" });
+    assert.match(result.output, /Blocked: arbitrary shell commands are disabled/);
+    assert.doesNotMatch(result.output, /ran the read-only diagnostic/);
   });
 
   it("does not click on Linux", async () => {
@@ -110,4 +118,44 @@ describe("Adrian PC", () => {
     });
     assert.match(read.output, /Vision reading: A browser dialog/);
   });
+
+  it("single-quotes PowerShell arguments so subexpressions, quotes, and newlines cannot expand", () => {
+    const escaped = psSingleQuote("$(calc)'`n\r\n‘test’");
+    assert.equal(escaped, "'$(calc)''`n  ''test'''");
+  });
+});
+
+it("vision screenshot reading pauses after repeated upstream failures", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-p:vision:screenshot";
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let fail = true;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    if (fail) return new Response("", { status: 503 });
+    return new Response(JSON.stringify({ output: [{ content: [{ text: "A desktop." }] }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  try {
+    const png = Buffer.alloc(64);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+      assert.match(failed, /returned 503/);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.match(paused, /Vision is paused after repeated upstream failures/);
+    assert.equal(calls, before, "an open circuit makes no request");
+    clock += 6_000;
+    fail = false;
+    const recovered = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.match(recovered, /A desktop\./);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

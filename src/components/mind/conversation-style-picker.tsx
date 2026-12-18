@@ -60,9 +60,15 @@ function draftFromStyle(style: SavedCustomStyle): CustomStyleDraft {
 }
 
 function newStyleId() {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : "style-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+    return "style-" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return "style-" + Date.now().toString(36) + "-fallback";
 }
 
 export function ConversationStylePicker({

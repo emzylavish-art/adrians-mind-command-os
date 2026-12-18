@@ -1,3 +1,5 @@
+import type { CircuitRegistry } from "../integration-resilience.ts";
+
 /**
  * Built-in MCP tool handlers for Adrian's Mind.
  * Honest failures only — never invent success for Notion, PC, or SQL.
@@ -65,11 +67,14 @@ async function notionApi(
   token: string,
   path: string,
   init: RequestInit,
+  circuit?: { registry: CircuitRegistry; key: string },
 ): Promise<{ ok: true; body: unknown } | { ok: false; text: string }> {
   let response: Awaited<ReturnType<NotionFetch>>;
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${token}`,
         "Notion-Version": NOTION_VERSION,
@@ -78,14 +83,17 @@ async function notionApi(
       },
     });
   } catch {
+    if (circuit) circuit.registry.failure(circuit.key, { status: null });
     return { ok: false, text: "Notion could not be reached. Nothing was changed." };
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
+    if (circuit && (response.status === 429 || response.status >= 500)) circuit.registry.failure(circuit.key, { status: response.status });
     // Provider error bodies may contain private page text or credentials. Never relay them.
     const message = response.status === 401 ? "Notion authorization is invalid or expired." : response.status === 403 ? "Notion denied access to this page." : response.status === 429 ? "Notion rate limited this read. Wait before checking again." : `Notion returned HTTP ${response.status}.`;
     return { ok: false, text: `${message} No page content was retrieved.` };
   }
+  if (circuit) circuit.registry.success(circuit.key);
   return { ok: true, body };
 }
 
@@ -94,6 +102,8 @@ export async function notionReadPage(input: {
   token?: string;
   ownerId?: string;
   fetch?: NotionFetch;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<ToolResult> {
   const token = input.token ?? await resolveNotionTokenPersistent(input.ownerId);
   if (!token) {
@@ -105,8 +115,22 @@ export async function notionReadPage(input: {
   }
   const pageId = parseNotionPageId(input.pageIdOrUrl);
   if (!pageId) return { ok: false, status: "error", text: "That is not a Notion page id or URL. Nothing was read." };
+  const circuits = input.circuits && input.circuitKey ? input.circuits : null;
+  const circuitKey = input.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        status: "error",
+        text: "Notion is paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+        data: { dispatched: false, circuitOpen: true },
+      };
+    }
+  }
+  const circuit = circuits ? { registry: circuits, key: circuitKey } : undefined;
   const fetchImpl = input.fetch ?? (globalThis.fetch as NotionFetch);
-  const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET" });
+  const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET" }, circuit);
   if (!blocks.ok) return { ok: false, status: "error", text: blocks.text };
   const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
   if (!body || !Array.isArray(body.results)) return { ok: false, status: "error", text: "Notion returned an unreadable page response. No page contents were verified." };
@@ -298,6 +322,7 @@ export async function pcRunShell(input: {
   try {
     response = await fetchImpl(endpoint.replace(/\/$/, "") + "/run", {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json", ...(env.MIND_PC_AGENT_TOKEN ? { authorization: `Bearer ${env.MIND_PC_AGENT_TOKEN}` } : {}) },
       body: JSON.stringify({ command, confirm: true }),
       signal: AbortSignal.timeout(15_000),

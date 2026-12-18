@@ -12,7 +12,8 @@ import { dispatchContext, reserveDispatchAttempt, runSettledDispatch, type Reser
 import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { STT_MODEL } from "./stt.ts";
 import { OPENAI_STT_MODEL, OPENAI_TTS_MODEL } from "./provider-fallback.ts";
-import { decideFetchSite } from "../request-guard.ts";
+import { decideRequestIsolation } from "../request-guard.ts";
+import { sessionErrorStatus } from "../../auth/session-resolution.ts";
 import { readJsonObjectBody } from "../request-body.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
@@ -22,6 +23,8 @@ import type { SelectedSpeechCredential } from "./provider-selection.ts";
 import { decodeAudioBase64, validateSpeakTextInput, validateTranscribeAudioInput } from "./voice-input.ts";
 import { isSpeakCode, speakFailure, voiceSecretExpired, type SpeakCode } from "./speak-failures.ts";
 import { createVoiceUsageTracker, type VoiceUsageWriter } from "./usage.server.ts";
+
+import type { CircuitRegistry } from "../integration-resilience.ts";
 
 export type VoiceHttpDeps = {
   requireUser?: (request: Request) => Promise<string>;
@@ -35,6 +38,7 @@ export type VoiceHttpDeps = {
   customCredential?: (userId: string, id: string) => Promise<SelectedSpeechCredential>;
   authorize?: (owner: string, provider: "xAI" | "OpenAI") => Promise<(ok: boolean) => Promise<void>>;
   recordUsage?: VoiceUsageWriter;
+  circuits?: CircuitRegistry;
 };
 
 function json(body: unknown, status = 200) {
@@ -57,14 +61,7 @@ async function defaultRequireUser(request: Request): Promise<string> {
 
 async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
   if (request.method !== "POST") return { ok: false, response: json({ ok: false, error: "Method not allowed.", dispatched: false }, 405) };
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return { ok: false, response: json({ ok: false, error: "Forbidden: cross-site request blocked", dispatched: false }, 403) };
   }
   try {
@@ -73,7 +70,8 @@ async function gate(request: Request, deps: VoiceHttpDeps): Promise<{ ok: true; 
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
     if (message === "Unauthorized") return { ok: false, response: coded("unauthenticated", 401, false) };
-    return { ok: false, response: json({ ok: false, code: "unauthenticated", error: message, dispatched: false }, 403) };
+    const status = sessionErrorStatus(error);
+    return { ok: false, response: json({ ok: false, code: status === 401 ? "unauthenticated" : "auth_unavailable", error: message, dispatched: false }, status) };
   }
 }
 
@@ -92,12 +90,32 @@ async function reserveAudio(ownerId: string, context: MonetaryDispatchContext, d
   return reserved.ok ? reserved : { ok: false as const, response: json({ ok: false, error: reserved.error, approvalId: reserved.approvalId, dispatched: false }, reserved.status) };
 }
 
-function speechContext(request: Request, body: Record<string, unknown>, selected: { provider: "xai" | "openai" }, stage: "stt" | "tts", args: unknown) {
+function speechContext(request: Request, body: Record<string, unknown>, selected: { provider: "xai" | "openai" | "local-vps" }, stage: "stt" | "tts", args: unknown) {
   const provider = typeof body.provider === "string" && body.provider.startsWith("custom:") ? body.provider : selected.provider;
   // The xAI TTS contract has no model parameter. A monetary policy requires a separately priced model/session contract.
-  const model = stage === "stt" ? selected.provider === "xai" ? STT_MODEL : OPENAI_STT_MODEL : selected.provider === "openai" ? OPENAI_TTS_MODEL : "";
+  const model = stage === "stt" ? selected.provider === "xai" ? STT_MODEL : OPENAI_STT_MODEL : selected.provider === "openai" ? OPENAI_TTS_MODEL : selected.provider === "local-vps" ? "VoxCPM2" : "";
   return dispatchContext({ operationId: request.headers.get("x-mind-operation-id") || body.operationId, taskId: body.taskId ?? body.operationId, projectId: body.projectId,
     provider, model, stage, args, textOnly: false });
+}
+
+/** Injected fetch (tests) stays exempt; production routes use the shared breaker. */
+async function voiceCircuits(deps: VoiceHttpDeps): Promise<CircuitRegistry | null> {
+  if (deps.circuits) return deps.circuits;
+  if (deps.fetchImpl) return null;
+  return (await import("../integration-resilience.ts")).sharedIntegrationCircuits;
+}
+
+function voiceCircuitKey(userId: string, stage: "session" | "tts" | "stt"): string {
+  return "owner:" + userId + ":voice:" + stage;
+}
+
+function pausedVoiceResponse(stage: string, retryAt: string | null): Response {
+  return json({
+    ok: false,
+    code: "network_failure",
+    error: "Voice " + stage + " is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (retryAt ?? "the cooldown") + ".",
+    dispatched: false,
+  }, 200);
 }
 
 function providerOrNetwork(error: string): Response {
@@ -117,13 +135,23 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
   const context = dispatchContext({ operationId: request.headers.get("x-mind-operation-id"), provider: "xai", model: "", stage: "realtime-session", args: { expiresAfter: 300 }, textOnly: false });
   const reserved = await reserveAudio(opened.userId, context, deps);
   if (!reserved.ok) return reserved.response;
+  const circuits = await voiceCircuits(deps);
+  const circuitKey = voiceCircuitKey(opened.userId, "session");
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) return pausedVoiceResponse("realtime session", admitted.retryAt);
+  }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
   const minted = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
     const reply = await mintRealtimeClientSecret({ env: deps.env, fetchImpl: tracker.fetch("realtime-session"), secretsPath: deps.secretsPath });
     return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
   }, deps.settle);
-  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
-  if (!minted.ok) return providerOrNetwork(minted.error);
+  if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
+  if (!minted.ok) {
+    if (/returned 429|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(minted.error)) circuits?.failure(circuitKey, { status: null });
+    return providerOrNetwork(minted.error);
+  }
+  circuits?.success(circuitKey);
   if (voiceSecretExpired(minted.expiresAt, deps.now?.() ?? Date.now())) return coded("session_expired");
   return json({ ok: true, expiresAt: minted.expiresAt });
 }
@@ -140,8 +168,18 @@ export async function handleVoiceStt(request: Request, deps: VoiceHttpDeps = {})
   if (!parsed.ok) return json({ ok: false, code: "empty_transcript", error: parsed.error, dispatched: false });
   const decoded = decodeAudioBase64(parsed.audioBase64);
   if (!decoded.ok) return json({ ok: false, code: "empty_transcript", error: decoded.error, dispatched: false });
+  const circuits = await voiceCircuits(deps);
+  const circuitKey = voiceCircuitKey(opened.userId, "stt");
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) return pausedVoiceResponse("transcription", admitted.retryAt);
+  }
   const { result, status } = await dispatchTranscription(opened.userId, { ...read.body, operationId: request.headers.get("x-mind-operation-id") ?? read.body.operationId },
     { ...parsed, bytes: decoded.bytes }, { allowHandy: false, deps });
+  if (circuits) {
+    if (result.ok) circuits.success(circuitKey);
+    else if (result.code === "rate_limited" || result.code === "network_failure") circuits.failure(circuitKey, { status: null });
+  }
   return json(result, status);
 }
 
@@ -162,13 +200,23 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
   const context = speechContext(request, read.body, selected, "tts", { text: parsed.text, voiceId });
   const reserved = await reserveAudio(opened.userId, context, deps);
   if (!reserved.ok) return reserved.response;
+  const circuits = await voiceCircuits(deps);
+  const circuitKey = voiceCircuitKey(opened.userId, "tts");
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) return pausedVoiceResponse("speech", admitted.retryAt);
+  }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
   const spoken = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
     const reply = await speakSelected({ selected, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
     return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
   }, deps.settle);
-  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
-  if (!spoken.ok) return providerOrNetwork(spoken.error);
+  if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
+  if (!spoken.ok) {
+    if (/returned 429|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(spoken.error)) circuits?.failure(circuitKey, { status: null });
+    return providerOrNetwork(spoken.error);
+  }
+  circuits?.success(circuitKey);
   return json({ ok: true, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider });
 }
 

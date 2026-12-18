@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from control import append_cost, append_timeline, gate, load_project, log_line, save_project
+from control import _atomic_write_text, append_cost, append_timeline, gate, load_project, log_line, save_project
 
 DEFAULT_STEPS = ("objective.md", "evidence.md", "report.md")
 
@@ -19,16 +19,20 @@ def _computer(folder, project_id):
     path = Path(folder) / "computers" / "".join(
         ch if ch.isalnum() or ch in "-_" else "-" for ch in project_id
     )
+    if path.is_symlink():
+        raise ValueError("computer directory must not be a symbolic link")
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def _memory(computer):
     path = computer / "memory.json"
+    if path.is_symlink():
+        raise ValueError("computer memory must not be a symbolic link")
     if not path.is_file():
         return {"cursor": 0, "done": []}
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not isinstance(data.get("cursor"), int):
+    if not isinstance(data, dict) or isinstance(data.get("cursor"), bool) or not isinstance(data.get("cursor"), int):
         raise ValueError("computer memory is corrupt")
     return data
 
@@ -41,7 +45,7 @@ def _write_step(computer, name, goal, context):
         body = f"# Evidence\n\nInherited context:\n\n{inherited}\n\nSource: local project context only.\n"
     else:
         body = f"# Report\n\n{goal}\n\nFinished from local files. No cloud computer was used.\n"
-    (computer / name).write_text(body, encoding="utf-8")
+    _atomic_write_text(computer / name, body)
 
 
 def run_local(payload):
@@ -52,7 +56,10 @@ def run_local(payload):
         return _blocked("state_dir is required.")
     if not isinstance(goal, str) or not goal.strip():
         return _blocked("goal is required.")
-    tier = int(payload.get("tier", 0))
+    raw_tier = payload.get("tier", 0)
+    if isinstance(raw_tier, bool) or not isinstance(raw_tier, int):
+        return _blocked("tier must be an integer.")
+    tier = raw_tier
     decision = gate(folder, tier=tier, approval=payload.get("approval"),
                     spent=payload.get("spent"), limit=payload.get("limit"))
     if decision["status"] != "ready":
@@ -79,7 +86,7 @@ def run_local(payload):
     _write_step(computer, name, goal.strip(), context)
     memory["cursor"] = cursor + 1
     memory["done"] = memory.get("done", []) + [name]
-    (computer / "memory.json").write_text(json.dumps(memory, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(computer / "memory.json", json.dumps(memory, indent=2) + "\n")
     context["files"] = memory["done"]
     save_project(folder, project_id, context)
     remaining = len(steps) - memory["cursor"]

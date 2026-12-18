@@ -98,7 +98,7 @@ async function downloadUrlToDataUrl(
   if (fetchImpl !== fetch) {
     let response: Response;
     try {
-      response = await fetchImpl(url, { method: "GET", redirect: "error" });
+      response = await fetchImpl(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(20_000) });
     } catch {
       return { ok: false, error: "Could not download the generated image URL." };
     }
@@ -199,6 +199,8 @@ export async function generateImagineImages(
     attempt.dispatch();
     response = await fetchImpl(endpoint, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(60_000),
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -388,6 +390,8 @@ export async function editImagineImage(
     attempt.dispatch();
     response = await fetchImpl(endpoint, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(60_000),
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",

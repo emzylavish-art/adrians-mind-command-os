@@ -18,7 +18,8 @@ export function assertResearchRetry(currentRevision: string, originalRevision: s
 export async function executeResearch(owner: string, input: ResearchRequest): Promise<ResearchResult> {
   const { haltIsOn } = await import("./halt.server.ts");
   const fail = (error: string): ResearchResult => ({ ok: false, configured: false, citations: [], error });
-  if (!input.query || input.query.length > 300) return fail("Provide a research question of 1 to 300 characters.");
+  if (!owner.trim()) return fail("Sign in is required.");
+  if (!input.query?.trim() || input.query.length > 300) return fail("Provide a research question of 1 to 300 characters.");
   if (input.freeOnly) return fail("Free-only mode is active. No verified free web search route is available.");
   const endpoint = process.env.MIND_SEARCH_ENDPOINT?.trim();
   const key = process.env.MIND_SEARCH_KEY?.trim();
@@ -28,7 +29,13 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
   const provider = configured ? "configured-search" : "xai-web-search";
   const revision = researchConfigFingerprint({ provider, endpoint: configured ? endpoint! : "https://api.x.ai/v1/responses", key: configured ? key! : xaiKey!, model: configured ? "" : "grok-4.7" });
   let origin: string | null = null;
-  try { origin = new URL(configured ? endpoint! : "https://api.x.ai/v1/responses").origin; } catch { return fail("The configured search URL is invalid."); }
+  try {
+    const parsed = new URL(configured ? endpoint! : "https://api.x.ai/v1/responses");
+    const isLocalLoopback = parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]");
+    if (parsed.protocol !== "https:" && !isLocalLoopback) return fail("The configured search URL must use HTTPS (or loopback HTTP for local testing).");
+    if (parsed.username || parsed.password) return fail("The configured search URL must not embed credentials.");
+    origin = parsed.origin;
+  } catch { return fail("The configured search URL is invalid."); }
   let previous: Awaited<ReturnType<typeof readResearchReport>> = null;
   try {
     assertResearchRetry(revision, input.researchConfigRevision, input.retryQueries);
@@ -54,7 +61,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
       dispatched = true;
       const timeoutSignal = AbortSignal.timeout(30_000);
       const boundedSignal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
-      const response = await fetch(url, { ...init, signal: boundedSignal });
+      const response = await fetch(url, { ...init, redirect: "error", signal: boundedSignal });
       await settleResourceOperation(reservation, { outcome: response.ok ? "succeeded" : "unknown", requestId: response.headers.get("x-request-id") }).catch(() => {});
       return response;
     } catch (error) {
@@ -63,8 +70,12 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
       throw error;
     }
   };
+  // A search provider that keeps failing is paused per owner until its cooldown;
+  // configured search and xAI web search keep separate keys.
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const circuitKey = "owner:" + owner + (configured ? ":research:configured" : ":research:xai");
   let result: ResearchResult;
-  if (configured) result = await performSearch({ query: input.query, endpoint, key, deep: depth === "deep", retryQueries: input.retryQueries, fetchImpl: governedFetch });
+  if (configured) result = await performSearch({ query: input.query, endpoint, key, deep: depth === "deep", retryQueries: input.retryQueries, fetchImpl: governedFetch, circuits: sharedIntegrationCircuits, circuitKey });
   else if (input.depth === "deep" || (previous?.result.providerIdentity?.strategy === "multi_query" && input.retryQueries)) {
     const queries = planDeepQueries(input.query).filter((query) => !input.retryQueries || input.retryQueries.includes(query));
     const overall = AbortSignal.timeout(45_000);
@@ -72,7 +83,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
     const steps: NonNullable<ResearchResult["steps"]> = [];
     for (const query of queries) {
       if (overall.aborted || await haltIsOn(owner)) { steps.push({ query, ok: false, count: 0, status: "unattempted" }); continue; }
-      const one = await searchWithGrok(query, { apiKey: xaiKey!, fetchImpl: governedFetch, signal: overall });
+      const one = await searchWithGrok(query, { apiKey: xaiKey!, fetchImpl: governedFetch, signal: overall, circuits: sharedIntegrationCircuits, circuitKey });
       attempts.push(one); steps.push({ query, ok: one.ok, count: one.citations.length, status: one.ok ? "succeeded" : "failed", ...(one.error ? { error: one.error } : {}) });
     }
     const citations = fairResearchCitations(attempts.map((one) => one.citations));
@@ -82,7 +93,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
       providerAnswer: attempts.map((one, index) => one.providerAnswer ? `Search ${index + 1}:\n${one.providerAnswer}` : "").filter(Boolean).join("\n\n").slice(0, 16_000),
       reportedModel: attempts.find((one) => one.reportedModel)?.reportedModel ?? null, requestId: attempts.at(-1)?.requestId ?? null,
     };
-  } else result = await searchWithGrok(input.query, { apiKey: xaiKey!, fetchImpl: governedFetch });
+  } else result = await searchWithGrok(input.query, { apiKey: xaiKey!, fetchImpl: governedFetch, circuits: sharedIntegrationCircuits, circuitKey });
   const route: ResearchRoute = { provider, configurationRevision: revision, endpointOrigin: origin, reportedModel: result.reportedModel ?? null, requestId: result.requestId ?? null };
   result = withResearchProvenance({ ...result, route }, {
     id: provider, label: configured ? "Configured search" : "xAI web search", routeFingerprint: revision,

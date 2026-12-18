@@ -6,6 +6,7 @@ import { PGlite, type Transaction } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
 import { managedBrowserRequest, stopOwnerManagedBrowser } from "./managed-browser.server.ts";
 import { managedBrowserUrl, type BrowserInput, type ManagedBrowserSession } from "./managed-browser.ts";
+import { removeOwnerHyperbrowserApiKey, saveOwnerHyperbrowserApiKey } from "./hyperbrowser-cloud.server.ts";
 
 function sqlAdapter(db: PGlite | Transaction): Sql {
   const sql = (() => { throw new Error("Use the query interface"); }) as unknown as Sql;
@@ -103,6 +104,75 @@ test("account halt revokes a reserved start and prevents its late acknowledgemen
   assert.deepEqual(seen, ["start", "stop"]);
 });
 
+
+test("a stale preloaded key cannot start a browser after a concurrent disconnect", async t => {
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql", "0040_hyperbrowser_cloud_browser.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  await sql.query("insert into mind_snapshot(user_id,payload) values($1,'{}'::jsonb)", ["owner-race"]);
+  await sql.query(
+    "insert into mind_hyperbrowser_credentials(user_id,api_key_enc) values($1,$2)",
+    ["owner-race", "encrypted-api-key-placeholder"],
+  );
+
+  // Simulate the route having already loaded the key, followed by a successful
+  // disconnect before the browser-start transaction claims the account.
+  assert.deepEqual(await removeOwnerHyperbrowserApiKey("owner-race", { sql }), { ok: true });
+  let workerCalls = 0;
+  const reply = await managedBrowserRequest(sql, "owner-race", {
+    id: randomUUID(), action: "start", target: "https://fixture.example", approved: true,
+  }, {
+    origins: new Set(),
+    allowOwnerApprovedOrigins: true,
+    localHalt: async () => "off",
+    worker: async () => {
+      workerCalls++;
+      return { phase: "managed", frame: { image: "/9j/AAAA", path: "/" } };
+    },
+  });
+  assert.equal(reply.status, 409);
+  assert.equal(workerCalls, 0);
+  const active = await sql.query<{ session_id: string }>(
+    "select session_id from mind_managed_browser_control where user_id=$1 and phase<>'closed'",
+    ["owner-race"],
+  );
+  assert.equal(active.length, 0);
+});
+
+test("a stale preloaded Hyperbrowser key cannot start a session after key rotation", async t => {
+  const previous = process.env.CONNECTOR_TOKEN_SECRET;
+  process.env.CONNECTOR_TOKEN_SECRET = "mind-os-test-secret-with-sufficient-length";
+  t.after(() => { if (previous === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = previous; });
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql", "0040_hyperbrowser_cloud_browser.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  const oldKey = "hb_original_key_0123456789abcdef";
+  const newKey = "hb_rotated_key_0123456789abcdef";
+  assert.deepEqual(await saveOwnerHyperbrowserApiKey("owner-rotate", oldKey, { sql }), { ok: true });
+  assert.deepEqual(await saveOwnerHyperbrowserApiKey("owner-rotate", newKey, { sql }), { ok: true });
+  let workerCalls = 0;
+  const reply = await managedBrowserRequest(sql, "owner-rotate", {
+    id: randomUUID(), action: "start", target: "https://fixture.example", approved: true,
+  }, {
+    origins: new Set(),
+    allowOwnerApprovedOrigins: true,
+    apiKey: oldKey,
+    localHalt: async () => "off",
+    worker: async () => {
+      workerCalls++;
+      return { phase: "managed", frame: { image: "/9j/AAAA", path: "/" } };
+    },
+  });
+  assert.equal(reply.status, 409);
+  assert.equal(workerCalls, 0);
+});
+
 test("preserves the previous worker's receipts while leaving unfinished sessions uncertified", async t => {
   const db = await PGlite.create();
   t.after(() => db.close());
@@ -120,4 +190,61 @@ test("preserves the previous worker's receipts while leaving unfinished sessions
   )).rows;
   assert.equal(copied.phase, "uncertain");
   assert.equal(copied.receipts[0].action, "takeover");
+});
+
+test("pauses a failing browser worker after repeated failures while still allowing recover and stop", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const calls: string[] = [];
+  let failTakeover = true;
+  const worker = async (_id: string, input: BrowserInput) => {
+    calls.push(input.action);
+    if (input.action === "takeover" && failTakeover) throw new Error("worker timeout");
+    const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
+    return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "circuit-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  assert.equal(started.phase, "managed");
+
+  const takeoverFailed = state(await request("takeover", { revision: started.revision }));
+  assert.equal(takeoverFailed.phase, "uncertain");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.consecutiveFailures, 1);
+
+  // recover is exempt from the breaker and does not reset its failure count.
+  const recovered = state(await request("recover", { revision: takeoverFailed.revision }));
+  assert.equal(recovered.phase, "managed");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.consecutiveFailures, 1);
+
+  const takeoverFailedAgain = state(await request("takeover", { revision: recovered.revision }));
+  assert.equal(takeoverFailedAgain.phase, "uncertain");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.state, "open");
+
+  const callsBeforePause = calls.length;
+  const paused = await request("takeover", { revision: takeoverFailedAgain.revision });
+  assert.equal(paused.status, 503);
+  assert.match(String((paused.body as { error?: string }).error), /paused after repeated upstream failures/);
+  assert.equal(calls.length, callsBeforePause, "an open circuit does not contact the worker");
+
+  // recover stays available so the owner can always reconcile the stuck session.
+  const afterPause = state(await request("recover", { revision: takeoverFailedAgain.revision }));
+  assert.equal(afterPause.phase, "managed");
+
+  // After the cooldown the circuit admits a trial and a healthy reply closes it.
+  clock += 6_000;
+  failTakeover = false;
+  const recoveredWorker = state(await request("takeover", { revision: afterPause.revision }));
+  assert.equal(recoveredWorker.phase, "manual");
+  assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.state, "closed");
 });

@@ -47,6 +47,15 @@ export function readCodingFileSnapshot(cwd: string, path: string): { ok: true; p
   } catch { return { ok: false, error: "The observed file could not be read. Its change was not assumed." }; }
 }
 
+function safeRelativePath(cwd: string, target: string | null): string | undefined {
+  if (!target) return undefined;
+  try {
+    return relative(realpathSync(resolve(cwd)), target);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function codingFileRequest(input: {
   method: "fs/read_text_file" | "fs/write_text_file";
   cwd: string;
@@ -57,9 +66,10 @@ export async function codingFileRequest(input: {
 }): Promise<CodingFileResult> {
   const { method, params } = input;
   const target = safeTarget(input.cwd, params.path);
-  const receipt: CodingToolReceipt = { method, path: target ? relative(realpathSync(input.cwd), target) : undefined, status: "failed" };
+  const receiptPath = safeRelativePath(input.cwd, target);
+  const receipt: CodingToolReceipt = { method, path: receiptPath, status: "failed" };
   const fail = (error: string, status: CodingToolReceipt["status"] = "failed"): CodingFileResult => ({ ok: false, error, receipt: { ...receipt, status, detail: error } });
-  if (!target) return fail("That path is outside the coding workspace or is secret. No file operation was performed.", "denied");
+  if (!target || !receiptPath) return fail("That path is outside the coding workspace or is secret. No file operation was performed.", "denied");
   try {
     if (method === "fs/read_text_file") {
       const info = statSync(target, { throwIfNoEntry: false });

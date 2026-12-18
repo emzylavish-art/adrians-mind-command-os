@@ -14,6 +14,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as catalogue from "./provider-catalog.ts";
+import * as resilience from "./integration-resilience.ts";
 import * as native from "./ai-provider-native.ts";
 import { consumeMindTurn } from "./live-turn.ts";
 import { createChatTurnPreflight } from "./limits.ts";
@@ -44,6 +45,7 @@ function registryFixture(profile: catalogue.CatalogModelProfile | undefined, res
 
     "node:crypto": { randomUUID: () => row.id },
     "./provider-catalog.ts": catalogue,
+    "./integration-resilience.ts": resilience,
     "./ai-provider-native.ts": native,
     "../db.ts": { getSql: async () => sql },
     "./connectors/crypto.ts": { decryptSecret: () => "synthetic-test-only", connectorTokenSecretStatus: () => ({ ok: true }), encryptSecret: () => ({ ciphertext: "fixture" }) },

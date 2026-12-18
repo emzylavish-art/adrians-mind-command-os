@@ -15,6 +15,7 @@ export async function probeOllama(options?: {
   try {
     const response = await fetchImpl(`${baseUrl}/api/tags`, {
       method: "GET",
+      redirect: "error",
       signal: AbortSignal.timeout(options?.timeoutMs ?? 1500),
     });
     if (!response.ok) {

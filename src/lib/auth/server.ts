@@ -1,8 +1,9 @@
 /**
  * Self-hosted Better Auth for THIS app (server-only).
  *
- * Pre-wired for live preview + deploy — do not rewrite this file. To enable
- * local email/password, flip the flag in `./email-password` only (see auth skill).
+ * Runtime capabilities are derived from the actual deployment mode and verified
+ * schema. Email/password is controlled by `./email-password`; storage and signing
+ * readiness are enforced here.
  *
  * The app runs its own Better Auth at `/api/auth/*`, so the session cookie stays
  * on this app's own origin. Sign-in federates to the shared **Grok auth broker**
@@ -12,19 +13,17 @@
  * each provider's `idp` hint.
  *
  * Tri-mode:
- *   - Deployed: the deployer injects a per-app `GROK_AUTH_*` + `BETTER_AUTH_URL`
- *     + `DATABASE_URL`, so real federated auth is persisted in Postgres.
- *   - Sandbox live preview: no injection -> falls back to the shared **preview
- *     client** (`./preview`) and derives the preview's `https://*.grok-sandbox.com`
- *     origin from the request, so real sign-in works (no demo users). Sessions
- *     and identities persist in the embedded PGLite DB (same DB as app data);
- *     the process restart wipes both. Live-preview iframe clients use a bearer
- *     token (partitioned cookies) — see `client.ts`.
- *   - Off (`VITE_AUTH_ENABLED=false`, the shipped default): no providers;
- *     `requireUserId` resolves a dev user with no database configured, and
- *     throws fail-closed once `DATABASE_URL` is set (see `verify.server.ts`).
+ *   - Deployed: the deployer injects a per-app `GROK_AUTH_*`, canonical
+ *     `BETTER_AUTH_URL`, durable `DATABASE_URL`, and a 32+ character
+ *     `BETTER_AUTH_SECRET`; without the required storage/signing configuration,
+ *     Better Auth stays disabled. Federation also requires the per-app client pair.
+ *   - Sandbox live preview: the public preview client id may be used, but its
+ *     secret must be injected at runtime. No client secret is committed to source.
+ *     Sessions persist in embedded PGLite and are cleared on process restart.
+ *   - Off (`VITE_AUTH_ENABLED=false`): no federated provider; only the explicit
+ *     local loopback preview identity is available, and hosted requests fail closed.
  *
- * NEVER import this from client code — it pulls in `pg` + the preview secret +
+ * NEVER import this from client code — it pulls in `pg` + runtime signing secrets +
  * server-only Better Auth internals. The client uses `@/lib/auth/client`;
  * components read the user via `@/lib/auth/use-current-user`; server functions get
  * a verified id via `@/lib/auth/middleware`.
@@ -35,12 +34,12 @@ import { bearer, genericOAuth, twoFactor } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
-import { ensureDbReady, getPglite } from "../db";
-import { resolveDatabaseUrl } from "../env.server.ts";
+import { ensureDbReady, getPglite, getSql } from "../db";
+import { resolveAuthDeployment } from "./auth-config.ts";
 import { emailAndPasswordEnabled } from "./email-password";
 import { allowUserCreate, requestHostname } from "./owner-signup";
 import { passkeyConfiguration } from "./passkey-policy";
-import { readAuthSchemaSupport, type AuthSchemaSupport } from "./auth-schema-gate";
+import { readAuthSchemaSupport, type AuthSchemaRow, type AuthSchemaSupport } from "./auth-schema-gate";
 import { accountMailConfiguration } from "./account-mail";
 import { sendAccountMail } from "./account-mail.server";
 import { postgresPool } from "./pg-pool";
@@ -51,8 +50,6 @@ import { pgliteDialect } from "./pglite-dialect";
 import {
   GROK_ISSUER_DEFAULT,
   PREVIEW_ALLOWED_HOSTS,
-  PREVIEW_CLIENT_ID,
-  PREVIEW_CLIENT_SECRET,
 } from "./preview";
 
 /**
@@ -73,6 +70,7 @@ function previewAuthSecret(): string {
 }
 
 let authInstance: ReturnType<typeof createAuth> | null = null;
+let activeAuthSchema: AuthSchemaSupport | null = null;
 
 /** Read an env var, treating empty/whitespace as unset. */
 const env = (key: string): string | undefined => {
@@ -80,20 +78,19 @@ const env = (key: string): string | undefined => {
   return value ? value : undefined;
 };
 
-// Explicit off-switch. The deployer sets `VITE_AUTH_ENABLED=true` when it
-// provisions auth; set it to "false" to force auth off everywhere (dev user).
-const authDisabled = env("VITE_AUTH_ENABLED") === "false";
-
-// Broker federation creds: the deployer injects a per-app client when deployed;
-// otherwise fall back to the shared live-preview client, which the broker accepts
-// for any `*.grok-sandbox.com` callback (see `./preview`).
+// Preview credentials are deliberately scoped to the sandbox. Hosted deployments
+// require their own client pair and durable Postgres before Better Auth is ready.
+const authDeployment = resolveAuthDeployment(process.env);
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
-const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID;
-const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET;
+const grokClientId = authDeployment.clientId;
+const grokClientSecret = authDeployment.clientSecret;
+const passkeys = passkeyConfiguration(process.env);
 
-/** True when federated sign-in is active (real auth is enforced). */
-export const authConfigured =
-  !authDisabled && Boolean(grokClientId && grokClientSecret);
+/** True when at least one Better Auth method has valid storage for this mode. */
+export const authConfigured = authDeployment.enabled && authDeployment.storageReady
+  && (emailAndPasswordEnabled || Boolean(passkeys) || authDeployment.federatedConfigured);
+/** Whether a Better Auth cookie can be verified against durable, correctly signed storage. */
+export const authStorageReady = authDeployment.enabled && authDeployment.storageReady;
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
@@ -101,12 +98,11 @@ export const authConfigured =
 // it derives the origin per-request from the (proxied) host, validated against the
 // preview allowlist, which makes the OAuth `redirect_uri` the concrete preview URL
 // the broker's preview client accepts.
-const explicitBaseURL = env("BETTER_AUTH_URL");
-const passkeys = passkeyConfiguration(process.env);
+const explicitBaseURL = authDeployment.baseURL;
 const accountMail = accountMailConfiguration(process.env);
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
-const previewAllowedHosts: string[] = [...PREVIEW_ALLOWED_HOSTS];
+const previewAllowedHosts: string[] = authDeployment.workspacePreview ? [...PREVIEW_ALLOWED_HOSTS] : [];
 // Local `npm run dev` (port 8080 contract). Browsers may send Origin as any of
 // these for the same server — trusting only `localhost` rejects `127.0.0.1` and
 // breaks email/password with "Invalid origin".
@@ -115,13 +111,15 @@ const LOCAL_DEV_ORIGINS: string[] = [
   "http://127.0.0.1:8080",
   "http://[::1]:8080",
 ];
+const localDevHosts = authDeployment.workspacePreview ? ["localhost", "127.0.0.1", "[::1]"] : [];
+const localDevOrigins = authDeployment.workspacePreview ? LOCAL_DEV_ORIGINS : [];
 const APP_PUBLIC_HOSTS = ["adrians-mind.vercel.app"];
 const runtimeVercelHosts = vercelRuntimeHosts({ VERCEL_URL: process.env.VERCEL_URL, VERCEL_BRANCH_URL: process.env.VERCEL_BRANCH_URL });
 const APP_PUBLIC_ORIGINS = APP_PUBLIC_HOSTS.map((host) => `https://${host}`);
 const baseURL = explicitBaseURL ?? {
   // Include loopback hosts so dynamic baseURL resolves for local email/password
   // (not only the preview wildcard).
-  allowedHosts: [...previewAllowedHosts, ...APP_PUBLIC_HOSTS, ...runtimeVercelHosts, "localhost", "127.0.0.1", "[::1]"],
+  allowedHosts: [...previewAllowedHosts, ...APP_PUBLIC_HOSTS, ...runtimeVercelHosts, ...localDevHosts],
   // `auto` → trust both http:// and https:// expansions of allowedHosts
   // (preview is https; local dev is http).
   protocol: "auto" as const,
@@ -134,12 +132,12 @@ const trustedOrigins: string[] = [...new Set([
   ...(explicitBaseURL ? [explicitBaseURL] : []),
   ...previewAllowedHosts,
   ...previewAllowedHosts.flatMap((host) => [`https://${host}`, `http://${host}`]),
-  ...LOCAL_DEV_ORIGINS,
+  ...localDevOrigins,
   ...APP_PUBLIC_ORIGINS,
   ...runtimeVercelHosts.map((host) => `https://${host}`),
 ])];
 
-const databaseUrl = resolveDatabaseUrl(process.env);
+const databaseUrl = authDeployment.databaseUrl;
 
 // Static broker OAuth endpoints (skip OIDC discovery on every sign-in / callback).
 // Discovery would cost an extra network hop to the broker before the popup can
@@ -164,7 +162,7 @@ export const SESSION_TOKEN_COOKIE = "__Host-grok-auth.session_token";
 
 // Built separately so the `betterAuth({...})` call stays easy to edit without
 // breaking brackets (models often trip on the conditional plugin spread).
-const grokOAuthPlugin = authConfigured
+const grokOAuthPlugin = authDeployment.federatedConfigured
   ? genericOAuth({
       config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
         providerId,
@@ -187,21 +185,28 @@ const grokOAuthPlugin = authConfigured
   : null;
 
 function createAuth() {
-  // Request-time only: mint secrets/bootstrap after import.
-  if (!resolveDatabaseUrl(process.env)) {
-    void ensureDbReady();
-  }
-  const schemaPromise = databaseUrl && "query" in database
-    ? readAuthSchemaSupport((sql) => database.query(sql))
-    : Promise.resolve<AuthSchemaSupport>({ twoFactor: true, passkey: true });
+  // Request-time only: bootstrap after import, and await the preview schema before
+  // Better Auth is constructed so a cold start cannot race its own migrations.
+  const schemaPromise = !authDeployment.workspacePreview && !authDeployment.storageReady
+    ? Promise.reject(new Error("Hosted Better Auth requires a canonical URL and durable Postgres; sign-in is disabled until deployment configuration is complete."))
+    : databaseUrl && "query" in database
+      ? readAuthSchemaSupport((sql) => database.query(sql))
+      : ensureDbReady().then(async () => {
+      const sql = await getSql();
+      return readAuthSchemaSupport(async (query) => ({ rows: await sql.query<Partial<AuthSchemaRow>>(query) }));
+    });
   return schemaPromise.then((schema) => {
+    activeAuthSchema = schema;
+    if (databaseUrl && (!schema.available || !schema.core || schema.twoFactorPartial)) {
+      throw new Error("Authentication schema is unavailable or inconsistent. Sign-in is temporarily unavailable; retry after database recovery or migration.");
+    }
     if (databaseUrl && !schema.twoFactor) console.warn("Two-factor sign-in is not loaded because its database columns are not present.");
     if (databaseUrl && passkeys && !schema.passkey) console.warn("Passkey sign-in is not loaded because its database table is not present.");
   return betterAuth({
   baseURL,
   // Deployed apps inject BETTER_AUTH_SECRET. Preview: process-stable secret on
   // globalThis so HMR doesn't invalidate PGLite-backed sessions (see above).
-  secret: env("BETTER_AUTH_SECRET") ?? previewAuthSecret(),
+  secret: authDeployment.betterAuthSecret ?? previewAuthSecret(),
   database,
 
   // CSRF / origin check for credentialed auth POSTs (email sign-up/sign-in, …).
@@ -249,7 +254,7 @@ function createAuth() {
   session: { cookieCache: { enabled: false } },
 
   // Local email/password — toggled only via `./email-password` (not a plugin).
-  ...(emailAndPasswordEnabled ? { emailAndPassword: {
+  ...(authConfigured && emailAndPasswordEnabled ? { emailAndPassword: {
     enabled: true,
     ...(accountMail ? {
       revokeSessionsOnPasswordReset: true,
@@ -272,7 +277,7 @@ function createAuth() {
       },
     } : {}),
   } } : {}),
-  ...(accountMail ? { emailVerification: {
+  ...(authConfigured && accountMail ? { emailVerification: {
     expiresIn: 1800,
     sendVerificationEmail: async ({ user, token }: { user: { email: string }; token: string }) => {
       if (!await sendAccountMail(accountMail, "verify", user.email, token)) throw Error("Verification email was not acknowledged.");
@@ -301,13 +306,13 @@ function createAuth() {
 
   plugins: [
     gateIdentitySessions(),
-    ...(schema.twoFactor ? [twoFactor({
+    ...(authConfigured && schema.twoFactor ? [twoFactor({
       issuer: "Adrian's Mind",
       allowPasswordless: false,
       skipVerificationOnEnable: false,
       backupCodeOptions: { storeBackupCodes: "encrypted" },
     })] : []),
-    ...(passkeys && schema.passkey ? [passkey({
+    ...(authConfigured && passkeys && schema.passkey ? [passkey({
       rpID: passkeys.rpID, rpName: "Adrian's Mind", origin: passkeys.origin,
       advanced: { webAuthnChallengeCookie: "passkey_challenge" },
       registration: { requireSession: true },
@@ -335,8 +340,46 @@ function createAuth() {
 }
 
 function loadAuth() {
-  authInstance ??= createAuth();
+  if (!authInstance) {
+    const pending = createAuth();
+    authInstance = pending;
+    // A transient database/schema outage must not poison this process forever.
+    // The current request still receives the failure; a later request retries.
+    void pending.catch(() => {
+      if (authInstance === pending) authInstance = null;
+    });
+  }
   return authInstance;
+}
+
+export type AuthReadiness = {
+  betterAuth: boolean;
+  federated: boolean;
+  emailPassword: boolean;
+  passkeys: boolean;
+  twoFactor: boolean;
+  accountRecovery: boolean;
+};
+
+/** Resolve the actual runtime auth capabilities after schema verification. */
+export async function getAuthReadiness(): Promise<AuthReadiness> {
+  try {
+    await loadAuth();
+    const federated = authConfigured && authDeployment.federatedConfigured;
+    const emailPassword = authConfigured && emailAndPasswordEnabled;
+    const passkeyReady = authConfigured && Boolean(passkeys && activeAuthSchema?.passkey);
+    const betterAuth = federated || emailPassword || passkeyReady;
+    return {
+      betterAuth,
+      federated,
+      emailPassword,
+      passkeys: passkeyReady,
+      twoFactor: betterAuth && Boolean(activeAuthSchema?.twoFactor),
+      accountRecovery: betterAuth && Boolean(accountMail),
+    };
+  } catch {
+    return { betterAuth: false, federated: false, emailPassword: false, passkeys: false, twoFactor: false, accountRecovery: false };
+  }
 }
 
 /** Request-lazy Better Auth instance (Workers-safe import). */

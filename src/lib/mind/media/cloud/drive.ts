@@ -1,4 +1,5 @@
 import type { CloudFetchResult, CloudFileItem, CloudListResult } from "./types.ts";
+import type { CircuitRegistry } from "../../integration-resilience.ts";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<{
   ok: boolean;
@@ -7,9 +8,59 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<{
   arrayBuffer: () => Promise<ArrayBuffer>;
   text: () => Promise<string>;
   headers: { get(name: string): string | null };
+  body?: ReadableStream<Uint8Array> | null;
 }>;
 
+async function readDriveBytesCapped(res: Awaited<ReturnType<FetchLike>>, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get("content-length") || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
+
+/** Export targets for native Google editors: Docs → Markdown, Sheets → CSV, Slides → PDF. */
+const DRIVE_EXPORT_MIME: Record<string, string> = {
+  "application/vnd.google-apps.document": "text/markdown",
+  "application/vnd.google-apps.spreadsheet": "text/csv",
+  "application/vnd.google-apps.presentation": "application/pdf",
+};
+
+const DRIVE_EXPORT_SUFFIX: Record<string, string> = {
+  "text/markdown": ".md",
+  "text/csv": ".csv",
+  "application/pdf": ".pdf",
+};
 
 export function isDriveImageMime(mime: string): boolean {
   return /^(image\/(png|jpeg|jpg|gif|webp))$/i.test(mime);
@@ -26,8 +77,20 @@ export async function listGoogleDriveFiles(input: {
   pageSize?: number;
   query?: string;
   fetchImpl?: FetchLike;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<CloudListResult> {
   const fetchImpl = input.fetchImpl ?? (globalThis.fetch as FetchLike);
+  const circuit = input.circuits && input.circuitKey ? input.circuits : null;
+  if (circuit && input.circuitKey) {
+    const admitted = circuit.admit(input.circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        error: "Google Drive is paused after repeated upstream failures. Nothing was listed. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
+  }
   const url = new URL(DRIVE_FILES);
   url.searchParams.set("pageSize", String(Math.min(50, Math.max(1, input.pageSize ?? 25))));
   url.searchParams.set("fields", "nextPageToken,files(id,name,mimeType,modifiedTime,size)");
@@ -36,17 +99,22 @@ export async function listGoogleDriveFiles(input: {
   let res: Awaited<ReturnType<FetchLike>>;
   try {
     res = await fetchImpl(url.toString(), {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: { authorization: `Bearer ${input.token}`, accept: "application/json" },
     });
   } catch {
+    circuit?.failure(input.circuitKey ?? "", { status: null });
     return { ok: false, error: "Google Drive could not be reached. Nothing was listed." };
   }
   if (res.status === 401 || res.status === 403) {
     return { ok: false, error: "Google Drive refused the stored token. Nothing was listed.", state: "not_connected" };
   }
   if (!res.ok) {
+    circuit?.failure(input.circuitKey ?? "", { status: res.status });
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
+  circuit?.success(input.circuitKey ?? "");
   const body = (await res.json()) as {
     nextPageToken?: string;
     files?: { id?: string; name?: string; mimeType?: string; modifiedTime?: string; size?: string }[];
@@ -82,57 +150,78 @@ export async function fetchGoogleDriveFile(input: {
   mimeType: string;
   fetchImpl?: FetchLike;
   maxBytes?: number;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<CloudFetchResult> {
   const fetchImpl = input.fetchImpl ?? (globalThis.fetch as FetchLike);
+  const circuit = input.circuits && input.circuitKey ? input.circuits : null;
+  if (circuit && input.circuitKey) {
+    const admitted = circuit.admit(input.circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        error: "Google Drive is paused after repeated upstream failures. Nothing was downloaded. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
+  }
   const maxBytes = input.maxBytes ?? 1_800_000;
   const mime = input.mimeType || "application/octet-stream";
 
-  // Native Google Docs editors need export; treat as unsupported for attach chips.
-  if (mime.startsWith("application/vnd.google-apps.")) {
+  // Native Google editors have no binary body; export to an attachable format.
+  const exportMime = DRIVE_EXPORT_MIME[mime];
+  if (mime.startsWith("application/vnd.google-apps.") && !exportMime) {
     return {
       ok: false,
-      error: "Google Docs/Sheets/Slides export is not wired in this lane. Download as PDF/image/text first, or attach a binary file.",
+      error: "That Google Drive item is a folder or an unsupported Google type. Attach a document, sheet, slide deck or binary file.",
     };
   }
-
-  const url = `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}?alt=media`;
+  const url = exportMime
+    ? `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}/export?mimeType=${encodeURIComponent(exportMime)}`
+    : `${DRIVE_FILES}/${encodeURIComponent(input.fileId)}?alt=media`;
+  const effectiveMime = exportMime ?? mime;
+  const effectiveName = exportMime ? input.name + DRIVE_EXPORT_SUFFIX[exportMime] : input.name;
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchImpl(url, { headers: { authorization: `Bearer ${input.token}` } });
+    res = await fetchImpl(url, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { authorization: `Bearer ${input.token}` } });
   } catch {
+    circuit?.failure(input.circuitKey ?? "", { status: null });
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
   }
   if (res.status === 401 || res.status === 403) {
     return { ok: false, error: "Google Drive refused the stored token. Nothing was downloaded." };
   }
-  if (!res.ok) return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
-
-  const buffer = new Uint8Array(await res.arrayBuffer());
-  if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
-  if (buffer.byteLength > maxBytes) {
-    return { ok: false, error: `That Drive file is too large to attach (${buffer.byteLength} bytes).` };
+  if (!res.ok) {
+    circuit?.failure(input.circuitKey ?? "", { status: res.status });
+    return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
   }
+  circuit?.success(input.circuitKey ?? "");
 
-  if (isDriveImageMime(mime) || /\.(png|jpe?g|gif|webp)$/i.test(input.name)) {
+  const buffer = await readDriveBytesCapped(res, maxBytes);
+  if (!buffer) {
+    return { ok: false, error: `That Drive file is too large to attach (limit ${maxBytes} bytes).` };
+  }
+  if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
+
+  if (isDriveImageMime(effectiveMime) || /\.(png|jpe?g|gif|webp)$/i.test(effectiveName)) {
     return {
       ok: true,
-      name: input.name,
-      mimeType: isDriveImageMime(mime) ? mime : "image/jpeg",
+      name: effectiveName,
+      mimeType: isDriveImageMime(effectiveMime) ? effectiveMime : "image/jpeg",
       base64: bytesToBase64(buffer),
       bytes: buffer.byteLength,
       kind: "image",
     };
   }
 
-  if (isDriveTextMime(mime, input.name)) {
+  if (isDriveTextMime(effectiveMime, effectiveName)) {
     const text = new TextDecoder("utf-8", { fatal: false }).decode(buffer);
     if (text.includes("\u0000")) {
       return { ok: false, error: "That Drive file looks binary and is not a supported text or image attach." };
     }
     return {
       ok: true,
-      name: input.name,
-      mimeType: mime,
+      name: effectiveName,
+      mimeType: effectiveMime,
       base64: bytesToBase64(buffer),
       bytes: buffer.byteLength,
       kind: "text",
@@ -142,8 +231,8 @@ export async function fetchGoogleDriveFile(input: {
 
   return {
     ok: true,
-    name: input.name,
-    mimeType: mime,
+    name: effectiveName,
+    mimeType: effectiveMime,
     base64: bytesToBase64(buffer),
     bytes: buffer.byteLength,
     kind: "unsupported",

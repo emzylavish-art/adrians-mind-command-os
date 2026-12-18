@@ -166,7 +166,13 @@ async function auditState(page, viewportName, theme, label, report, fixtureName,
     return rows;
   };
   const beforeAccessibility = await page.evaluate(buildStyleSnapshot);
-  const accessibility = await new AxeBuilder({ page }).analyze();
+  let axeTimer;
+  const accessibility = await Promise.race([
+    new AxeBuilder({ page }).analyze(),
+    new Promise((_, reject) => {
+      axeTimer = setTimeout(() => reject(new Error(`TimeoutError: axe analyze exceeded 45s on ${viewportName}/${theme}/${label}`)), 45_000);
+    }),
+  ]).finally(() => clearTimeout(axeTimer));
   const afterAccessibility = await page.evaluate(buildStyleSnapshot);
   const evidence = page.__auditEvidence;
   const browserEvidence = evidence ? {

@@ -1,5 +1,7 @@
 /** Nuance Live session helpers. The API key never belongs in a browser response. */
 
+import type { CircuitRegistry } from "./integration-resilience.ts";
+
 export const NUANCE_API_URL = "https://api.nuancelabs.ai";
 export const NUANCE_PERSONA_ID = "sonia";
 export const NUANCE_PERSONA_NAME = "Sonia";
@@ -139,6 +141,8 @@ export async function mintNuanceSession(input: {
   personaId?: NuancePersonaId;
   fetchImpl?: typeof fetch;
   apiUrl?: string;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<MintResult> {
   if (!isNuanceKey(input.key)) {
     return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
@@ -148,10 +152,21 @@ export async function mintNuanceSession(input: {
     return { ok: false, error: publicPersonaRefusal(personaId), status: 400 };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
+  // An upstream Nuance outage is paused per owner until the cooldown.
+  const circuits = input.circuits && input.circuitKey ? input.circuits : null;
+  const circuitKey = input.circuitKey ?? "";
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return { ok: false, error: "Nuance is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+    }
+  }
   let response: Response;
   try {
     response = await fetchImpl(`${input.apiUrl ?? NUANCE_API_URL}/session-tokens`, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${input.key}`,
         "content-type": "application/json",
@@ -159,10 +174,14 @@ export async function mintNuanceSession(input: {
       body: JSON.stringify(sessionRequest(input.endUserId, input.camera, personaId)),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
   }
   const raw = await response.text();
-  if (!response.ok) return { ok: false, error: publicNuanceError(response.status, raw), status: response.status };
+  if (!response.ok) {
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+    return { ok: false, error: publicNuanceError(response.status, raw), status: response.status };
+  }
   let token = "";
   try {
     const parsed = JSON.parse(raw) as { token?: unknown };
@@ -173,6 +192,7 @@ export async function mintNuanceSession(input: {
   if (!isSessionToken(token)) {
     return { ok: false, error: "Nuance did not return a session. Nothing was started.", status: 502 };
   }
+  circuits?.success(circuitKey);
   return { ok: true, token };
 }
 

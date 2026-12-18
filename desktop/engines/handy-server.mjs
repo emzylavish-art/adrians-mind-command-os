@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readBoundedAudioBody } from "./handy-http.mjs";
 
 const root = process.env.ADRIAN_ENGINE_ROOT;
 const cli = process.env.ADRIAN_TRANSCRIBE;
@@ -21,21 +22,47 @@ function allowedOrigin(origin) {
   return "";
 }
 
+const HANDY_PROCESS_TIMEOUT_MS = 30_000;
+const HANDY_MAX_STDERR_CHARS = 16_384;
+
 function run(command, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let stderr = "";
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", reject);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, HANDY_PROCESS_TIMEOUT_MS);
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < HANDY_MAX_STDERR_CHARS) {
+        stderr += String(chunk).slice(0, HANDY_MAX_STDERR_CHARS - stderr.length);
+      }
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
     child.on("close", (code) => {
-      if (code === 0) resolve(stderr);
+      clearTimeout(timer);
+      if (timedOut) reject(new Error(`${command} timed out.`));
+      else if (code === 0) resolve(stderr);
       else reject(new Error(stderr.trim() || `${command} exited ${code}`));
     });
   });
 }
 
+function jsonHeaders() {
+  return {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  };
+}
+
 const server = createServer(async (request, response) => {
-  const origin = allowedOrigin(request.headers.origin);
+  const rawOrigin = request.headers.origin;
+  const origin = allowedOrigin(rawOrigin);
   if (origin) response.setHeader("access-control-allow-origin", origin);
   response.setHeader("access-control-allow-methods", "POST, OPTIONS");
   response.setHeader("access-control-allow-headers", "content-type");
@@ -45,14 +72,31 @@ const server = createServer(async (request, response) => {
     response.end();
     return;
   }
+  if (rawOrigin && !origin) {
+    response.writeHead(403, jsonHeaders());
+    response.end(JSON.stringify({ ok: false, google: false, error: "Forbidden cross-origin request." }));
+    return;
+  }
   if (request.method !== "POST" || request.url !== "/handy-stt") {
-    response.writeHead(404, { "content-type": "application/json" });
+    response.writeHead(404, jsonHeaders());
     response.end(JSON.stringify({ ok: false, google: false, error: "Not the Handy Whisper route." }));
     return;
   }
-  const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
-  const audio = Buffer.concat(chunks);
+  let audio;
+  try {
+    audio = await readBoundedAudioBody(request);
+  } catch (error) {
+    const tooLarge = error && typeof error === "object" && "statusCode" in error && error.statusCode === 413;
+    response.writeHead(tooLarge ? 413 : 400, jsonHeaders());
+    response.end(JSON.stringify({
+      ok: false,
+      text: "",
+      google: false,
+      speak: false,
+      error: tooLarge ? "The recording is too large. Use an audio clip no larger than 4 MB." : "The recording request could not be read.",
+    }));
+    return;
+  }
   const dir = await mkdtemp(join(tmpdir(), "handy-"));
   const raw = join(dir, "capture.bin");
   const wav = join(dir, "capture.wav");
@@ -60,11 +104,11 @@ const server = createServer(async (request, response) => {
   try {
     if (!root || !cli || !ffmpeg || !model) throw new Error("Handy is not packed with this application.");
     if (audio.length < 32) throw new Error("The capture was empty.");
-    await writeFile(raw, audio);
-    await run(ffmpeg, ["-y", "-i", raw, "-ar", "16000", "-ac", "1", wav]);
+    await writeFile(raw, audio, { mode: 0o600, flag: "wx" });
+    await run(ffmpeg, ["-nostdin", "-y", "-protocol_whitelist", "file", "-i", raw, "-ar", "16000", "-ac", "1", wav]);
     await run(cli, ["-m", model, "-l", "en", "-q", "--timestamps", "none", wav, "-o", out]);
     const text = (await readFile(out, "utf8")).replace(/\s+/g, " ").trim();
-    response.writeHead(200, { "content-type": "application/json" });
+    response.writeHead(200, jsonHeaders());
     response.end(JSON.stringify({
       ok: Boolean(text),
       text,
@@ -76,7 +120,7 @@ const server = createServer(async (request, response) => {
       error: text ? undefined : "Handy heard no words.",
     }));
   } catch (error) {
-    response.writeHead(422, { "content-type": "application/json" });
+    response.writeHead(422, jsonHeaders());
     response.end(JSON.stringify({
       ok: false,
       text: "",

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { readBearerToken } from "@/lib/auth/bearer";
 import { requireUserId } from "@/lib/auth/verify.server";
+import { SessionResolutionError } from "@/lib/auth/session-resolution";
 import { assertSameOrigin } from "@/lib/mind/connectors/oauth-csrf";
 import { buildNotionAuthorizeUrlPersistent } from "@/lib/mind/connectors/notion-oauth";
 
@@ -23,7 +24,8 @@ export const Route = createFileRoute("/api/mind/oauth/notion/start")({
           return Response.redirect(started.url, 302);
         } catch (error) {
           const message = error instanceof Error ? error.message : "Unauthorized";
-          return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+          const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+          return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
         }
       },
     },

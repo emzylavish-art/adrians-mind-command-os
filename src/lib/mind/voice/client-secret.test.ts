@@ -57,4 +57,34 @@ describe("mintRealtimeClientSecret", () => {
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.error, /refused \(401\)/);
   });
+
+  it("pauses realtime session minting after repeated upstream failures", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-c:voice:session";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (fail) return new Response("", { status: 503 });
+      return new Response(JSON.stringify({ value: "ephemeral-token", expires_at: 9_999_999 }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const input = { env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" }, fetchImpl, circuits, circuitKey: key };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await mintRealtimeClientSecret(input);
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await mintRealtimeClientSecret(input);
+    assert.equal(paused.ok, false);
+    if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "an open circuit makes no request");
+    clock += 6_000;
+    fail = false;
+    const recovered = await mintRealtimeClientSecret(input);
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
 });

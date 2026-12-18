@@ -7,7 +7,7 @@ import { reportedModel } from "../stream.ts";
 
 import { transcribeWavBytes, type SttResult } from "./stt.ts";
 import type { TranscriptionPolicy } from "./transcription-policy.ts";
-import { callXaiTts } from "./tts-call.ts";
+import { callXaiTts, readCappedBytes } from "./tts-call.ts";
 
 export const OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech";
 export const OPENAI_STT_URL = "https://api.openai.com/v1/audio/transcriptions";
@@ -52,6 +52,7 @@ export async function openAiSpeech(input: {
   try {
     res = await input.fetchImpl(OPENAI_TTS_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(20_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
       body: JSON.stringify({ model: OPENAI_TTS_MODEL, voice: OPENAI_TTS_VOICE, input: input.text }),
@@ -60,8 +61,8 @@ export async function openAiSpeech(input: {
     return { ok: false, error: "OpenAI speech did not answer." };
   }
   if (!res.ok) return { ok: false, status: res.status, error: `OpenAI speech returned ${res.status}.` };
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length < 32 || bytes.length > 2_000_000) return { ok: false, error: "OpenAI speech returned audio that could not be played." };
+  const bytes = await readCappedBytes(res, 2_000_000);
+  if (!bytes || bytes.length < 32) return { ok: false, error: "OpenAI speech returned audio that could not be played." };
   return { ok: true, audio: bytes.toString("base64") };
 }
 
@@ -82,6 +83,7 @@ export async function openAiTranscribe(input: {
   try {
     res = await input.fetchImpl(OPENAI_STT_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
       headers: { authorization: `Bearer ${input.apiKey}` },
       body: form,
@@ -112,6 +114,7 @@ export async function openAiDirectChat(input: {
   try {
     res = await fetchImpl(OPENAI_CHAT_URL, {
       method: "POST",
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
       headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
       body: JSON.stringify({ model: OPENAI_CHAT_MODEL, messages: input.messages }),
@@ -228,6 +231,7 @@ export async function directChatWithFallback(input: {
     try {
       res = await fetchImpl("https://api.x.ai/v1/chat/completions", {
         method: "POST",
+        redirect: "error",
         signal: AbortSignal.timeout(30_000),
         headers: { "content-type": "application/json", authorization: `Bearer ${input.xaiKey}` },
         body: JSON.stringify({ model, messages: input.messages }),

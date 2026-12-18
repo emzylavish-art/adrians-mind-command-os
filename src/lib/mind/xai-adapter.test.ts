@@ -118,3 +118,22 @@ describe("xai secrets file", () => {
     assert.equal(readXaiApiKey(env).ok, false);
   });
 });
+
+describe("xai 429 backoff helper", () => {
+  it("honours a usable Retry-After and otherwise jitters with non-overlapping attempt ranges", async () => {
+    const { xaiRateLimitBackoffMs, XAI_RATE_LIMIT_DEFAULT_BACKOFF_MS, XAI_RATE_LIMIT_MAX_BACKOFF_MS } = await import("./xai-adapter.ts");
+    assert.equal(xaiRateLimitBackoffMs("1", 1), 1_000);
+    assert.equal(xaiRateLimitBackoffMs("999999", 1), XAI_RATE_LIMIT_MAX_BACKOFF_MS);
+    // unusable header falls back to jittered exponential from the existing default
+    const low = xaiRateLimitBackoffMs("garbage", 1, { rng: () => 0 });
+    const high = xaiRateLimitBackoffMs("garbage", 1, { rng: () => 0.999999 });
+    assert.ok(low >= Math.round(XAI_RATE_LIMIT_DEFAULT_BACKOFF_MS * 0.8) - 1);
+    assert.ok(high <= XAI_RATE_LIMIT_MAX_BACKOFF_MS);
+    assert.equal(xaiRateLimitBackoffMs(null, 1, { rng: () => 0.5 }), XAI_RATE_LIMIT_DEFAULT_BACKOFF_MS);
+    // later attempts never schedule sooner than an earlier attempt's slowest case
+    const attempt1Max = xaiRateLimitBackoffMs(null, 1, { rng: () => 0.999999 });
+    const attempt2Min = xaiRateLimitBackoffMs(null, 2, { rng: () => 0 });
+    assert.ok(attempt2Min >= attempt1Max);
+    assert.ok(xaiRateLimitBackoffMs(null, 9, { rng: () => 0.999999 }) <= XAI_RATE_LIMIT_MAX_BACKOFF_MS);
+  });
+});

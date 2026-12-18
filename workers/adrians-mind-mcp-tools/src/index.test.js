@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { budgetDecision, handleRequest, pkceChallenge, publicStatus } from "./index.js";
+import { budgetDecision as productionBudgetDecision } from "../../adrians-mind-mcp/bundle/index.js";
 
 const ORIGIN = "https://adrians-mind-mcp-test.operation-beat-magnus.workers.dev";
 const TEAM = "adriansmind.cloudflareaccess.com";
@@ -382,7 +383,7 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     const names = listedBody.result.tools.map((tool) => tool.name);
     assert.deepEqual(names, ["provider.status", "model.generate", "visual.analyze"]);
     const generateTool = listedBody.result.tools.find((tool) => tool.name === "model.generate");
-    assert.match(generateTool.description, /Owner override MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 bypasses the app cap/);
+    assert.match(generateTool.description, /the app budget cap is always enforced; MIND_COMMAND_BUDGET_OWNER_OVERRIDE does not bypass it/i);
     const status = await mcp(token, "tools/call", { name: "provider.status", arguments: {} }, runtime, {
       fetchImpl: async () => { called += 1; return new Response("no"); },
     });
@@ -391,6 +392,8 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     assert.equal(payload.upstream_called, false);
     assert.equal(payload.live_verified, false);
     assert.equal(payload.app_budget.owner_override, true);
+    assert.equal(payload.app_budget.cap_enforced, true);
+    assert.equal(payload.app_budget.paused, false);
     assert.equal(payload.app_budget.limit_usd, 500);
     assert.equal(payload.app_budget.spent_usd, 0);
     assert.equal(payload.app_budget.accounting, "baseline");
@@ -480,15 +483,49 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     assert.match(payload.error, /exhausted/);
   });
 
-  it("owner override still allows the call at the 500 baseline cap", () => {
+  it("does not call upstream when the app cap is exhausted with owner override", async () => {
+    const runtime = env({
+      MIND_COMMAND_BUDGET_OWNER_OVERRIDE: "1",
+      MIND_COMMAND_BUDGET_LIMIT_USD: "500",
+      MIND_COMMAND_BUDGET_SPENT_USD: "500",
+    });
+    const token = await login(runtime);
+    let called = 0;
+    const response = await mcp(token, "tools/call", {
+      name: "model.generate",
+      arguments: { prompt: "hi" },
+    }, runtime, { fetchImpl: async () => { called += 1; return new Response("unexpected"); } });
+    const payload = JSON.parse((await response.json()).result.content[0].text);
+    assert.equal(called, 0);
+    assert.equal(payload.upstream_called, false);
+    assert.match(payload.error, /exhausted/);
+    assert.equal(payload.app_budget.cap_enforced, true);
+    assert.equal(payload.app_budget.owner_override, true);
+  });
+
+  it("owner override cannot bypass the app budget cap", () => {
     const decision = budgetDecision({
       MIND_COMMAND_BUDGET_LIMIT_USD: "500",
       MIND_COMMAND_BUDGET_SPENT_USD: "500",
       MIND_COMMAND_BUDGET_OWNER_OVERRIDE: "1",
     });
-    assert.equal(decision.paused, false);
-    assert.equal(decision.app_cap, "owner_override");
+    assert.equal(decision.paused, true);
+    assert.equal(decision.cap_enforced, true);
+    assert.equal(decision.app_cap, "bounded");
+    assert.equal(decision.owner_override, true);
     assert.equal(decision.limit_usd, 500);
+  });
+
+
+  it("production Worker bundle cannot bypass the app cap with owner override", () => {
+    const decision = productionBudgetDecision({
+      MIND_COMMAND_BUDGET_LIMIT_USD: "500",
+      MIND_COMMAND_BUDGET_SPENT_USD: "500",
+      MIND_COMMAND_BUDGET_OWNER_OVERRIDE: "1",
+    });
+    assert.equal(decision.paused, true);
+    assert.equal(decision.cap_enforced, true);
+    assert.equal(decision.app_cap, "bounded");
   });
 
   it("refuses a non-OpenAI base URL and leaves missing usage unknown", async () => {

@@ -191,6 +191,38 @@ describe("mcp registry", () => {
     assert.equal(activeStdioChildren(), 0);
   });
 
+  it("pauses a repeatedly failing command server after the circuit opens and never spawns while paused", async () => {
+    const { sharedIntegrationCircuits } = await import("../integration-resilience.ts");
+    setMcpRegistryDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-reg-")));
+    const server = await registerFixture("circuit-owner");
+    const key = "owner:circuit-owner:mcp:" + server.id;
+    await setServerEnabled("circuit-owner", server.id, true);
+    const saved = process.env.MIND_MCP_STDIO_ALLOW;
+    delete process.env.MIND_MCP_STDIO_ALLOW;
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const failed = await callRegistryTool({ userId: "circuit-owner", serverId: server.id, tool: "echo", args: { text: "x" }, getSql: noSql, isHalted: () => false });
+        assert.equal(failed.ok, false);
+        assert.match(failed.text, /allowlist/);
+      }
+      assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open");
+      const before = stdioSpawnCount();
+      const paused = await callRegistryTool({ userId: "circuit-owner", serverId: server.id, tool: "echo", args: { text: "x" }, getSql: noSql, isHalted: () => false });
+      assert.equal(paused.ok, false);
+      assert.equal(paused.code, "circuit_open");
+      assert.match(paused.text, /paused after repeated upstream failures/);
+      const listed = await listRegistryTools("circuit-owner", undefined, { isHalted: () => false });
+      const row = listed.find((t) => t.serverId === server.id);
+      assert.equal(row?.name, "(paused)");
+      assert.match(row?.description ?? "", /paused after repeated upstream failures/);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(stdioSpawnCount(), before);
+    } finally {
+      sharedIntegrationCircuits.success(key);
+      process.env.MIND_MCP_STDIO_ALLOW = saved;
+    }
+  });
+
   it("REGRESSION: an enabled command server outside the operator allowlist never spawns", async () => {
     setMcpRegistryDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-reg-")));
     const marker = join(mkdtempSync(join(tmpdir(), "mind-mcp-marker-")), "spawned");

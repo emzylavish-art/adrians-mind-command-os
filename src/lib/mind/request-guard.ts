@@ -23,6 +23,18 @@ export function decideRequestIsolation(request: {
   headers: { get(name: string): string | null };
 }): "allow" | "block" {
   const site = request.headers.get("sec-fetch-site")?.trim().toLowerCase() || null;
+  const origin = request.headers.get("origin")?.trim() || null;
+  const isOriginSame = (() => {
+    if (!origin) return null;
+    if (origin === "null") return false;
+    try {
+      return new URL(origin).origin === new URL(request.url).origin;
+    } catch {
+      return false;
+    }
+  })();
+  // Always reject an explicit cross-origin or opaque Origin header (even when Sec-Fetch-Site is absent).
+  if (isOriginSame === false) return "block";
   const bySite = decideFetchSite({
     site,
     mode: request.headers.get("sec-fetch-mode"),
@@ -30,12 +42,5 @@ export function decideRequestIsolation(request: {
     method: request.method,
   });
   if (bySite === "allow") return "allow";
-  const origin = request.headers.get("origin");
-  if (!origin) return "block";
-  try {
-    if (new URL(origin).origin === new URL(request.url).origin) return "allow";
-  } catch {
-    return "block";
-  }
-  return "block";
+  return isOriginSame === true ? "allow" : "block";
 }

@@ -26,6 +26,7 @@ test("portable helper evidence leaves each installed acceptance check blocked", 
     "brain-swap": "BLOCKED",
     coexistence: "BLOCKED",
     "delete-refusal": "BLOCKED",
+    "mouse-refusal": "BLOCKED",
   });
 });
 

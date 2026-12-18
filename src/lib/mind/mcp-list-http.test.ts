@@ -39,6 +39,16 @@ describe("MCP transport fallback", () => {
     }), (err: unknown) => err === denial);
     assert.equal(called, false);
   });
+  it("does not issue a REST fallback when a framework 401 omits its status field", async () => {
+    for (const message of ["Unauthorized", "UnauthorizedError: Unauthorized", "Sign in is required."]) {
+      let called = false;
+      const denial = new Error(message);
+      await assert.rejects(() => loadMcpWithHttpFallback(async () => { throw denial; }, "saved", {
+        fetchImpl: async () => { called = true; return response(200, { servers: [] }); },
+      }), (err: unknown) => err === denial);
+      assert.equal(called, false);
+    }
+  });
   it("preserves REST authorization errors rather than hiding them as empty", async () => {
     await assert.rejects(() => loadMcpWithHttpFallback(async () => { throw new Error("transport"); }, "registry", {
       fetchImpl: async () => response(401, { ok: false, error: "Sign in is required." }),

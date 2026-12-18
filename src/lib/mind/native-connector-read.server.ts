@@ -4,7 +4,7 @@ import type { StoredConnection } from "./connectors/store.ts";
 import { identityFromGoogleUserinfo } from "./connectors/google-account.server.ts";
 
 export type NativeReadResult = { ok: boolean; text: string };
-type ReadDeps = { fetch: typeof fetch; stillAuthorized: () => Promise<boolean>; now?: () => Date; signal?: AbortSignal; onDispatch?: () => void };
+type ReadDeps = { fetch: typeof fetch; stillAuthorized: () => Promise<boolean>; now?: () => Date; signal?: AbortSignal; onDispatch?: () => void; circuits?: import("./integration-resilience.ts").CircuitRegistry };
 const allowedScopes: Record<Exclude<NativeRead["connector"], "notion">, string[]> = {
   gmail: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"],
   google_drive: ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/drive.metadata.readonly", "https://www.googleapis.com/auth/drive.metadata"],
@@ -53,13 +53,22 @@ function providerLink(raw: unknown, host: string) {
  */
 export async function executeNativeRead(owner: string, request: NativeRead, grant: StoredConnection, token: string, deps: ReadDeps): Promise<NativeReadResult> {
   const label = nativeConnectorLabels[request.connector];
-  if (!label || grant.ownerId !== owner || grant.connector !== request.connector || !token || request.query.length > 200) return fail("The requested service or account is not authorized. Nothing was called.");
+  if (!owner?.trim() || !label || grant.ownerId !== owner || grant.connector !== request.connector || !token || request.query.length > 200) return fail("The requested service or account is not authorized. Nothing was called.");
   const account = safeText(grant.accountLabel || grant.workspaceName || label);
   if (request.connector !== "notion") {
     const scopes = new Set((grant.scopes ?? "").split(/\s+/));
     if (!grant.externalAccountId || !allowedScopes[request.connector].some(scope => scopes.has(scope))) return fail(label + " requires a verified account and read permission. Reconnect in Plugins.");
   } else if (!grant.workspaceId) return fail("Choose an authorized Notion workspace in Plugins first.");
 
+  // A connector whose reads keep failing is paused per owner until its cooldown;
+  // an open breaker prevents every request for this read.
+  const circuits = deps.circuits;
+  const circuitKey = "owner:" + owner + ":oauth:" + request.connector;
+  const admit = () => {
+    if (!circuits) return;
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) throw new ReadError(label + " is paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
+  };
   const get = async (url: URL, body?: Record<string, unknown>) => {
     if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
     const timeout = AbortSignal.timeout(10_000);
@@ -67,10 +76,15 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     deps.onDispatch?.();
     const response = await deps.fetch(url.href, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store", signal,
       headers: { authorization: "Bearer " + token, accept: "application/json", ...(body ? { "content-type": "application/json", "Notion-Version": "2022-06-28" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    if (!response.ok) throw new ReadError(label + " refused the read (HTTP " + response.status + "). Check its authorization and quota.");
+    if (!response.ok) {
+      // An auth refusal or a client error is not an upstream outage.
+      if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+      throw new ReadError(label + " refused the read (HTTP " + response.status + "). Check its authorization and quota.");
+    }
     return limitedJson(response);
   };
   try {
+    admit();
     let lines: string[] = [], more = false;
     if (request.connector === "notion") {
       // Notion search is a POST for a read-only operation; the route and body are fixed.
@@ -122,13 +136,18 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
       }
     }
     if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) return fail("The authorization or cancellation state changed before the result could be returned.");
+    circuits?.success(circuitKey);
     return { ok: true, text: label + " · " + account + "\n" + (lines.length ? lines.length + " matching " + (request.connector === "gmail" ? "message previews" : "records") + ":\n" + lines.map(line => "- " + line).join("\n") : "No matching records on this read.") + (more ? "\nMore records are available; this is a bounded first page." : "") + "\nRead-only connector result; no external data was changed." };
-  } catch (error) { return fail(error instanceof ReadError ? error.message : label + " could not complete the read. No complete result was recorded."); }
+  } catch (error) {
+    // Only transport failures (not our own ReadError guards) count as an outage.
+    if (!(error instanceof ReadError)) circuits?.failure(circuitKey, { status: null });
+    return fail(error instanceof ReadError ? error.message : label + " could not complete the read. No complete result was recorded.");
+  }
 }
 
 /** Shared authenticated execution boundary; callers independently verify the current session owner. */
 export async function readAuthorizedNativeConnector(ownerId: string, request: NativeRead, notionWorkspaceId?: unknown, signal?: AbortSignal, onDispatch?: () => void): Promise<NativeReadResult> {
-  if (!ownerId || !request || !Object.hasOwn(nativeConnectorLabels, request.connector) || typeof request.query !== "string" || request.query.length > 200) return fail("Invalid account or connector request. Nothing was called.");
+  if (!ownerId?.trim() || !request || !Object.hasOwn(nativeConnectorLabels, request.connector) || typeof request.query !== "string" || request.query.length > 200) return fail("Invalid account or connector request. Nothing was called.");
   const { readHaltState } = await import("./halt.server.ts");
   if (signal?.aborted || await readHaltState(ownerId) !== "off") return fail("Execution is stopped or unavailable. Nothing was called.");
   const { allowSharedMindRequest } = await import("./rate-limit.server.ts");
@@ -148,8 +167,9 @@ export async function readAuthorizedNativeConnector(ownerId: string, request: Na
   if (signal?.aborted) return fail("Stopped. Nothing was called.");
   const grant = await resolveOAuthAccessToken({ ownerId, connector: request.connector, workspaceId });
   if (!grant.ok) return fail(grant.error + " Open Plugins to review this connection.");
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
   const result = await executeNativeRead(ownerId, request, grant.grant, grant.token, {
-    fetch: globalThis.fetch, signal, onDispatch,
+    fetch: globalThis.fetch, signal, onDispatch, circuits: sharedIntegrationCircuits,
     stillAuthorized: async () => {
       if (signal?.aborted || await readHaltState(ownerId) !== "off") return false;
       const latest = await resolveOAuthAccessToken({ ownerId, connector: request.connector, workspaceId });
@@ -169,6 +189,7 @@ export async function readAuthorizedNativeConnector(ownerId: string, request: Na
 
 /** Read a saved chat's exact workspace selection. New or temporary chats may use only an unambiguous single grant. */
 export async function nativeNotionScope(ownerId:string,chatId:unknown,expected?:unknown):Promise<{ok:true;workspaceId?:string}|{ok:false;error:string}> {
+ if(!ownerId?.trim())return {ok:false,error:"Sign in is required. Nothing was called."};
  if(chatId===undefined||chatId===null||chatId==="")return {ok:true,workspaceId:typeof expected==="string"?expected:undefined};
  if(typeof chatId!=="string"||chatId.length>160)return {ok:false,error:"Invalid conversation identity. Nothing was called."};
  try {

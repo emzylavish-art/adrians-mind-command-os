@@ -56,7 +56,7 @@ test("C1 AA002: disconnect/reconnect, unknown identity, and valid same-sub renew
   const a = await save("gmail", "A", "refresh-A");
   await clearDurableConnection(owner, "gmail");
   assert.equal(await updateDurableAccountIdentity(a, { email: "A@example.test", subject: "A" }), false);
-  assert.equal(await readDurableConnection(owner, "gmail"), null);
+  assert.equal((await readDurableConnection(owner, "gmail"))?.externalAccountId, "B", "disconnecting A preserves the separately authorized B account");
   const b = await save("gmail", "B", "refresh-B", "same@example.test");
   assert.equal(await updateDurableAccountIdentity(a, { email: "same@example.test", subject: "A" }), false);
   const other = await save("gmail", "A", undefined, "same@example.test");

@@ -21,6 +21,7 @@ export type OauthBoardActionParams = {
   /** API path segment under /api/mind/oauth/{path}/… */
   path: string;
   expectedConnectedAt?: string;
+  accountId?: string;
 };
 
 export type OauthBoardActionState =
@@ -126,7 +127,10 @@ export async function runOauthBoardAction(
 
     const res = await fetchImpl(oauthBoardActionUrl(snap), {
       method: "POST",
-      ...(snap.expectedConnectedAt ? { headers: { "x-connected-at": snap.expectedConnectedAt } } : {}),
+      ...((snap.expectedConnectedAt || snap.accountId) ? { headers: {
+        ...(snap.expectedConnectedAt ? { "x-connected-at": snap.expectedConnectedAt } : {}),
+        ...(snap.accountId ? { "x-account-id": snap.accountId } : {}),
+      } } : {}),
       credentials: "include",
     });
     const body = (await res.json().catch(() => null)) as {
@@ -171,6 +175,7 @@ export function snapshotOauthBoardActionParams(params: OauthBoardActionParams): 
     name: params.name,
     path: params.path,
     ...(params.expectedConnectedAt ? { expectedConnectedAt: params.expectedConnectedAt } : {}),
+    ...(params.accountId ? { accountId: params.accountId } : {}),
   };
 }
 

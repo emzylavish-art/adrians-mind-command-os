@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -48,8 +51,16 @@ function emptyLedger(): LedgerFile {
   return { version: 1, accounts: {} };
 }
 
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function readLedgerUnlocked(path: string): LedgerFile {
-  if (!existsSync(path)) return emptyLedger();
+  if (!existsSync(path) || isSymlink(path)) return emptyLedger();
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as LedgerFile;
     if (!parsed || typeof parsed !== "object" || !parsed.accounts) return emptyLedger();
@@ -60,10 +71,19 @@ function readLedgerUnlocked(path: string): LedgerFile {
 }
 
 function writeLedgerUnlocked(path: string, data: LedgerFile) {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-  renameSync(tmp, path);
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (isSymlink(dir) || isSymlink(path)) {
+    throw new Error("Refusing to write storage ledger through a symbolic link.");
+  }
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, path);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* best-effort cleanup */ }
+    throw err;
+  }
 }
 
 async function sleep(ms: number) {

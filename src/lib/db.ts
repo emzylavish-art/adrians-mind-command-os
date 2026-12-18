@@ -1,6 +1,6 @@
 import { applyMigrationSet } from "../../scripts/migration-runner.mjs";
 import { mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { postgresPool } from "./auth/pg-pool.ts";
 import { resolveDatabaseUrl } from "./env.server.ts";
@@ -164,6 +164,11 @@ async function createPgliteSql(): Promise<Sql> {
     const dataDir = process.env.NODE_TEST_CONTEXT
       ? mkdtempSync(join(tmpdir(), "adrians-mind-pglite-test-"))
       : localDataPath("pglite");
+    // Create the parent before PGlite bootstrap so fresh preview/serverless
+    // runtimes do not fail with ENOENT when .data does not exist yet.
+    if (!process.env.NODE_TEST_CONTEXT) {
+      mkdirSync(dirname(dataDir), { recursive: true });
+    }
     if (process.env.NODE_TEST_CONTEXT) {
       // Random directory avoids PID reuse/collisions across parallel executor namespaces.
       // Disposable tests never leave a 40 MB database behind after a normal worker exit.

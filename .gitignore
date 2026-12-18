@@ -23,3 +23,7 @@ team/state/
 
 # Third-party source checkouts and package state created inside GitHub Codespaces
 .tools/
+
+# Python bytecode caches
+__pycache__/
+*.pyc

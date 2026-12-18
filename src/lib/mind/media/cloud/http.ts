@@ -1,7 +1,7 @@
 import { readBearerToken } from "@/lib/auth/bearer";
-import { sessionErrorStatus } from "@/lib/auth/session-resolution";
+import { sessionErrorStatus, SessionResolutionError } from "@/lib/auth/session-resolution";
 import { requireUserId } from "@/lib/auth/verify.server";
-import { decideFetchSite } from "@/lib/mind/request-guard";
+import { decideRequestIsolation } from "@/lib/mind/request-guard";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 import {
   allCloudConnectionStatusesPersistent,
@@ -14,6 +14,7 @@ import { fetchOneDriveFile, listOneDriveFiles } from "./onedrive.ts";
 import { packageCloudFetchForComposer } from "./attach.ts";
 import type { CloudSource } from "./types.ts";
 import { isSafeCloudFileId, sanitizeMediaLabel } from "../harden.ts";
+import { sharedIntegrationCircuits } from "../../integration-resilience.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -27,14 +28,7 @@ async function userIdFrom(request: Request): Promise<string> {
 }
 
 function guardSite(request: Request): Response | null {
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked" }, 403);
   }
   return null;
@@ -61,12 +55,18 @@ export async function handleCloudStatus(request: Request): Promise<Response> {
         verified.push({ ...source, state: "not_connected" as const, detail: token.error });
         continue;
       }
-      verified.push(verifiedDriveStatus(source, await listGoogleDriveFiles({ token: token.token, pageSize: 1 })));
+      verified.push(verifiedDriveStatus(source, await listGoogleDriveFiles({
+        token: token.token,
+        pageSize: 1,
+        circuits: sharedIntegrationCircuits,
+        circuitKey: "owner:" + userId + ":cloud:google_drive",
+      })));
     }
     return json({ ok: true, sources: verified });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
   }
 }
 
@@ -78,7 +78,8 @@ export async function handleCloudList(request: Request): Promise<Response> {
     userId = await userIdFrom(request);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unauthorized";
-    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, message === "Unauthorized" ? 401 : 403);
+    const status = message === "Unauthorized" ? 401 : error instanceof SessionResolutionError ? error.status : 403;
+    return json({ ok: false, error: message === "Unauthorized" ? "Sign in is required." : message }, status);
   }
   const url = new URL(request.url);
   const source = parseSource(url.searchParams.get("source") ?? "google_drive");
@@ -97,6 +98,8 @@ export async function handleCloudList(request: Request): Promise<Response> {
     token: token.token,
     pageToken: url.searchParams.get("pageToken") || undefined,
     query: url.searchParams.get("q") || undefined,
+    circuits: sharedIntegrationCircuits,
+    circuitKey: "owner:" + userId + ":cloud:" + source,
   });
   const verified = verifiedDriveStatus(status, listed);
   return json({ ...listed, source, state: verified.state, detail: verified.detail });
@@ -138,6 +141,8 @@ export async function handleCloudFetch(request: Request): Promise<Response> {
     fileId,
     name,
     mimeType,
+    circuits: sharedIntegrationCircuits,
+    circuitKey: "owner:" + userId + ":cloud:" + source,
   });
   if (!fetched.ok) return json(fetched);
   const packaged = packageCloudFetchForComposer(fetched);

@@ -49,3 +49,6 @@ export function ConversationComparison({ chats, activeId, onOpen }: { chats: Cha
     {error && <p className="mt-2 text-xs text-danger" role="alert">{error}</p>}{notice && <p className="mt-2 text-xs text-muted" role="status">{notice}</p>}
   </details>;
 }
+
+export { ConversationStyleSettings } from "./conversation-style-settings.tsx";
+export { StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./chat-rail-panels.tsx";

@@ -35,6 +35,25 @@ stateless and does not implement the optional GET/SSE stream or server-initiated
 notifications. Connect only MCP clients that support the JSON POST transport. Use
 TLS at the hosting platform/reverse proxy. Set a strong secret and rotate it if exposed.
 
+## Remote endpoint network safety
+
+The Python remote bridge resolves every endpoint hostname before each request,
+rejects the request if any DNS answer is non-public, and pins the TCP connection
+to a validated public address while retaining hostname-based TLS certificate
+verification. It does not follow HTTP redirects. Private, loopback, link-local,
+reserved, documentation, multicast, and unspecified addresses are refused,
+including mixed public/private DNS answers.
+
+Run the focused regression suite from the repository root:
+
+```bash
+cd team && python3 -m unittest -v test_remote_mcp
+```
+
+Do not weaken the address policy to support private-network MCP servers. If an
+internal MCP endpoint is required, expose it through an explicitly managed,
+authenticated gateway with a separate reviewed trust boundary.
+
 ## Remote tool descriptor approval
 
 A server's explicit allowed_tools name list is not sufficient approval: a server can

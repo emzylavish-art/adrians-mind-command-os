@@ -2,6 +2,7 @@ import * as T from "three";
 import collarMesh from "./nexus-station-collar.json";
 import type { NexusNode } from "@/lib/mind/dashboard/nexus-data";
 import { NEXUS_STATE_COLORS,nexusNodeRadius } from "@/lib/mind/dashboard/nexus-visual-model";
+import { cosmosNearPointAngle,cosmosNearPointColor,cosmosNearPointRadius,QUIET_COSMOS_STYLE } from "./spatial-graph/cosmos-reference-style";
 
 const icons:Record<string,string[]> = {
  nexus:["M12 3v18 M12 6c-3-5-8-2-8 1-3 2-2 6 0 7-1 4 4 7 8 4 M12 6c3-5 8-2 8 1 3 2 2 6 0 7 1 4-4 7-8 4 M6 8l3 2v4 M18 8l-3 2v4 M6 16l3-2 M18 16l-3-2"],
@@ -210,8 +211,19 @@ function overviewStation(n:NexusNode,g:T.Group,r:number,tint:T.Color,glow:T.Text
 export function createNexusArt(){
  const bg=background(),glow=glowTexture(),iconCache=new Map<string,T.Texture>();
  const glyph=(k:string)=>{const cached=iconCache.get(k);if(cached)return cached;const t=iconTexture(k);iconCache.set(k,t);return t;};
- function node(n:NexusNode,overview:boolean){
+ function node(n:NexusNode,overview:boolean,quietSpatial=false){
   const isCore=n.kind==="core",r=nexusNodeRadius(n),color=new T.Color(n.color),g=new T.Group();
+  if(overview&&quietSpatial){
+   // Keep the real raycast volume while replacing the large rendered station
+   // with a small luminous anchor, matching the reference's quiet root field.
+   const hit=new T.Mesh(new T.SphereGeometry(r,12,10),new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));g.add(hit);
+   const dotRadius=n.preview?QUIET_COSMOS_STYLE.previewRadius:isCore?QUIET_COSMOS_STYLE.coreRadius:QUIET_COSMOS_STYLE.nodeRadius;
+   const dotColor=isCore?new T.Color("#dbe6ff"):color.clone().lerp(new T.Color("#edf2ff"),.20);
+   const dot=new T.Mesh(new T.SphereGeometry(dotRadius,12,8),new T.MeshBasicMaterial({color:dotColor,transparent:true,opacity:isCore?QUIET_COSMOS_STYLE.coreOpacity:QUIET_COSMOS_STYLE.nodeOpacity,depthWrite:false}));g.add(dot);
+   const halo=new T.Sprite(new T.SpriteMaterial({map:glow,color:dotColor,transparent:true,opacity:isCore?QUIET_COSMOS_STYLE.coreHaloOpacity:QUIET_COSMOS_STYLE.nodeHaloOpacity,blending:T.AdditiveBlending,depthWrite:false}));
+   const haloSize=isCore?QUIET_COSMOS_STYLE.coreHaloScale:r*QUIET_COSMOS_STYLE.nodeHaloScale;halo.scale.set(haloSize,haloSize,1);halo.position.z=-Math.max(1,dotRadius*.25);g.add(halo);
+   return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};
+  }
   if(n.preview){const shell=new T.Mesh(new T.SphereGeometry(r,20,14),new T.MeshBasicMaterial({color:NEXUS_STATE_COLORS[n.state]}));g.add(shell);const bloom=new T.Sprite(new T.SpriteMaterial({map:glow,color,transparent:true,opacity:.36,blending:T.AdditiveBlending,depthWrite:false}));bloom.scale.set(r*4,r*4,1);g.add(bloom);return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};}
   if(!overview){
    // The first mesh is the actual raycast hit volume, not a visible placeholder.
@@ -233,20 +245,56 @@ export function createNexusArt(){
   if(!overview)addStation(g,n.world,r,color);
   return {mesh:g,radius:r,dispose:()=>disposeGroup(g)};
  }
- function environment(world:string,root:NexusNode,radius:number){
+ function environment(world:string,root:NexusNode,radius:number,quietSpatial=false){
   const group=new T.Group(),tint=new T.Color(root.color);const overview=world==="nexus";
   if(overview){
-   for(const [factor,opacity,col] of [[.74,.38,0x67e8f9],[1.06,.34,0x818cf8],[1.42,.26,0x6366f1],[1.72,.14,0x38bdf8]] as const){const orbit=ring(radius*factor,.22,col,opacity);orbit.scale.y=.82;orbit.position.z=-16;group.add(orbit);}
+   const orbitScale=quietSpatial?QUIET_COSMOS_STYLE.orbitOpacityScale:1;
+   const orbitWidth=quietSpatial?QUIET_COSMOS_STYLE.orbitTubeRadius:.22;
+   for(const [factor,opacity,col] of [[.74,.38,0x67e8f9],[1.06,.34,0x818cf8],[1.42,.26,0x6366f1],[1.72,.14,0x38bdf8]] as const){const orbit=ring(radius*factor,orbitWidth,col,opacity*orbitScale);orbit.scale.y=.82;orbit.position.z=-16;group.add(orbit);}
    // Fine radial calibration ticks around the outer orbital plane + cardinal azimuth beams.
-   for(let i=0;i<24;i++){const a=i*Math.PI/12,rIn=radius*1.40,rOut=radius*(i%6===0?1.56:i%3===0?1.49:1.45);const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,Math.sin(a)*rIn*.82,-16),new T.Vector3(Math.cos(a)*rOut,Math.sin(a)*rOut*.82,-16)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%6===0?0xe0f2fe:i%3===0?0x7dd3fc:0x6366f1,transparent:true,opacity:i%6===0?.55:i%3===0?.38:.18})));}
-   // Volumetric translucent backdrop ring disc echoing the holographic orbital plane.
-   const haloDisc=new T.Mesh(new T.RingGeometry(radius*.66,radius*1.44,72),new T.MeshBasicMaterial({color:0x4f46e5,transparent:true,opacity:.045,side:T.DoubleSide,depthWrite:false}));haloDisc.scale.y=.82;haloDisc.position.z=-19;group.add(haloDisc);
-   const horizonRim=new T.Mesh(new T.RingGeometry(radius*1.44,radius*1.58,96),new T.MeshBasicMaterial({color:0x67e8f9,transparent:true,opacity:.055,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false}));horizonRim.scale.y=.82;horizonRim.position.z=-18;group.add(horizonRim);
-   const nearPoints:number[]=[];const farPoints:number[]=[];const random=rand(913);
-   for(let i=0;i<300;i++){const a=random()*Math.PI*2,r=95+random()*175;nearPoints.push(Math.cos(a)*r,Math.sin(a)*r*.84,-18-random()*65);}
-   for(let i=0;i<180;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}
-   const nearGeo=new T.BufferGeometry();nearGeo.setAttribute("position",new T.Float32BufferAttribute(nearPoints,3));group.add(new T.Points(nearGeo,new T.PointsMaterial({color:0x93c5fd,size:.72,transparent:true,opacity:.68,depthWrite:false})));
-   const farGeo=new T.BufferGeometry();farGeo.setAttribute("position",new T.Float32BufferAttribute(farPoints,3));group.add(new T.Points(farGeo,new T.PointsMaterial({color:0xd8b4fe,size:1.1,transparent:true,opacity:.32,depthWrite:false})));
+   const calibrationScale=quietSpatial?QUIET_COSMOS_STYLE.calibrationOpacityScale:1;
+   for(let i=0;i<24;i++){const a=i*Math.PI/12,rIn=radius*1.40,rOut=radius*(i%6===0?1.56:i%3===0?1.49:1.45);const tickGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(Math.cos(a)*rIn,Math.sin(a)*rIn*.82,-16),new T.Vector3(Math.cos(a)*rOut,Math.sin(a)*rOut*.82,-16)]);group.add(new T.Line(tickGeo,new T.LineBasicMaterial({color:i%6===0?0xe0f2fe:i%3===0?0x7dd3fc:0x6366f1,transparent:true,opacity:(i%6===0?.55:i%3===0?.38:.18)*calibrationScale})));}
+   // A faint backdrop plane leaves the node cloud, rather than orbital chrome, as the focal point.
+   const ringOpacityScale=quietSpatial?QUIET_COSMOS_STYLE.backgroundRingOpacityScale:1;
+   const haloDisc=new T.Mesh(new T.RingGeometry(radius*.66,radius*1.44,72),new T.MeshBasicMaterial({color:0x4f46e5,transparent:true,opacity:.045*ringOpacityScale,side:T.DoubleSide,depthWrite:false}));haloDisc.scale.y=.82;haloDisc.position.z=-19;group.add(haloDisc);
+   const horizonRim=new T.Mesh(new T.RingGeometry(radius*1.44,radius*1.58,96),new T.MeshBasicMaterial({color:0x67e8f9,transparent:true,opacity:.055*ringOpacityScale,blending:T.AdditiveBlending,side:T.DoubleSide,depthWrite:false}));horizonRim.scale.y=.82;horizonRim.position.z=-18;group.add(horizonRim);
+   if(quietSpatial){
+    // A restrained green-teal center haze evokes the reference's lit star cluster
+    // without restoring its broad nebula wash or affecting other formations.
+    const centerGlow=new T.Sprite(new T.SpriteMaterial({map:glow,color:QUIET_COSMOS_STYLE.centerGlowColor,transparent:true,opacity:QUIET_COSMOS_STYLE.centerGlowOpacity,blending:T.AdditiveBlending,depthWrite:false}));
+    centerGlow.scale.set(QUIET_COSMOS_STYLE.centerGlowScale,QUIET_COSMOS_STYLE.centerGlowScale*QUIET_COSMOS_STYLE.centerGlowAspect,1);centerGlow.position.set(0,QUIET_COSMOS_STYLE.centerGlowOffsetY,QUIET_COSMOS_STYLE.centerGlowDepth);centerGlow.renderOrder=-1;group.add(centerGlow);
+   }
+   const nearPoints:number[]=[],nearColors:number[]=[],nearHaloPoints:number[]=[],nearHaloColors:number[]=[],farPoints:number[]=[];const random=rand(913),colorRandom=rand(914);
+   const nearCount=quietSpatial?QUIET_COSMOS_STYLE.nearPointCount:300,farCount=quietSpatial?QUIET_COSMOS_STYLE.farPointCount:180;
+   for(let i=0;i<nearCount;i++){
+    let a:number;
+    if(quietSpatial){
+     const regionRoll=random();
+     a=cosmosNearPointAngle(regionRoll,random(),true);
+    }else a=cosmosNearPointAngle(0,random(),false);
+    const sample=random(),r=cosmosNearPointRadius(sample,quietSpatial);
+    const x=Math.cos(a)*r,y=Math.sin(a)*r*.84+(quietSpatial?r*QUIET_COSMOS_STYLE.nearPointVerticalBias:0),z=-18-random()*65;
+    nearPoints.push(x,y,z);
+    if(quietSpatial){
+     const colorSample=(a/(Math.PI*2)+(colorRandom()-.5)*.08+1)%1;
+     const tint=new T.Color(cosmosNearPointColor(colorSample,true));nearColors.push(tint.r,tint.g,tint.b);
+     if(i%7===0||(Math.sin(a)>.35&&i%3===0)||(Math.sin(a)<-.65&&i%2===0)){nearHaloPoints.push(x,y,z);nearHaloColors.push(tint.r,tint.g,tint.b);}
+    }
+   }
+   for(let i=0;i<farCount;i++){const a=random()*Math.PI*2,r=140+random()*240;farPoints.push(Math.cos(a)*r,Math.sin(a)*r*.88,-105-random()*90);}
+   const pointOpacityScale=quietSpatial?QUIET_COSMOS_STYLE.pointOpacityScale:1;
+   const pointSizeScale=quietSpatial?QUIET_COSMOS_STYLE.pointSizeScale:1;
+   const farPointSizeScale=quietSpatial?QUIET_COSMOS_STYLE.farPointSizeScale:1;
+   const nearGeo=new T.BufferGeometry();nearGeo.setAttribute("position",new T.Float32BufferAttribute(nearPoints,3));
+   if(quietSpatial)nearGeo.setAttribute("color",new T.Float32BufferAttribute(nearColors,3));
+   const nearMaterial=new T.PointsMaterial({color:quietSpatial?0xffffff:0x93c5fd,size:.72*pointSizeScale,transparent:true,opacity:.68*pointOpacityScale,depthWrite:false,vertexColors:quietSpatial});
+   group.add(new T.Points(nearGeo,nearMaterial));
+   if(quietSpatial&&nearHaloPoints.length){
+    const haloGeo=new T.BufferGeometry();haloGeo.setAttribute("position",new T.Float32BufferAttribute(nearHaloPoints,3));haloGeo.setAttribute("color",new T.Float32BufferAttribute(nearHaloColors,3));
+    const haloMaterial=new T.PointsMaterial({color:0xffffff,map:glow,size:.72*pointSizeScale*QUIET_COSMOS_STYLE.nearHaloSizeScale,transparent:true,opacity:QUIET_COSMOS_STYLE.nearHaloOpacityScale*pointOpacityScale,blending:T.AdditiveBlending,depthWrite:false,vertexColors:true});
+    group.add(new T.Points(haloGeo,haloMaterial));
+   }
+   const farGeo=new T.BufferGeometry();farGeo.setAttribute("position",new T.Float32BufferAttribute(farPoints,3));group.add(new T.Points(farGeo,new T.PointsMaterial({color:0xd8b4fe,size:1.1*farPointSizeScale,transparent:true,opacity:.32*pointOpacityScale,depthWrite:false})));
   }else{
    const floorY=-42,floorRadius=radius*1.19;
    const roof=ring(floorRadius*.90,.95,tint,.34);roof.rotation.x=Math.PI/2;roof.position.y=radius*.38;group.add(roof);

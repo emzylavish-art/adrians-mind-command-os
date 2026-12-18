@@ -1,5 +1,5 @@
 import { orderedEnabledAccounts, loadStorageAccountsConfig } from "./config.ts";
-import { resolveStorageAccessToken, isStorageAccountConnected } from "./credentials.ts";
+import { resolveStorageAccessToken, resolveStorageToken, isStorageAccountConnected } from "./credentials.ts";
 import { appendStorageAudit } from "./audit.ts";
 import { bumpLedgerUsed, readLedgerUsed, setLedgerUsed } from "./ledger.ts";
 import { createDefaultProviders } from "./providers/index.ts";
@@ -21,6 +21,7 @@ export type RotationDeps = {
   configPath?: string;
   auditPath?: string;
   ledgerPath?: string;
+  circuits?: import("../../integration-resilience.ts").CircuitRegistry;
 };
 
 function nearCap(used: number, fileSize: number, cap: number, threshold: number): boolean {
@@ -79,13 +80,18 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
   const accounts = orderedEnabledAccounts(config);
   const providers = deps.providers ?? createDefaultProviders();
   const env = deps.env ?? process.env;
+  // A destination that keeps failing is paused per owner until its cooldown;
+  // callers may pass an isolated registry.
+  const circuits = deps.circuits ?? (await import("../../integration-resilience.ts")).sharedIntegrationCircuits;
 
   let switchedFrom: StorageService | undefined;
   let lastConnectedService: StorageService | undefined;
   let anyConnected = false;
+  let pausedRetryAt: string | null = null;
+  let lastFailure: { service: StorageService; error: string } | null = null;
 
   for (const account of accounts) {
-    const tokenResult = resolveStorageAccessToken(input.ownerId, account.service, env);
+    const tokenResult = await resolveStorageToken(input.ownerId, account.service, env);
     if (!tokenResult.ok) {
       continue;
     }
@@ -93,6 +99,14 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
     lastConnectedService = account.service;
     const provider = providers[account.service];
     if (!provider) continue;
+    const circuitKey = "owner:" + input.ownerId + ":storage:" + account.service;
+    if (circuits) {
+      const admitted = circuits.admit(circuitKey);
+      if (!admitted.allowed) {
+        pausedRetryAt = pausedRetryAt ?? admitted.retryAt;
+        continue;
+      }
+    }
 
     const { used, quota } = await resolveUsed(provider, tokenResult.token, account, deps.ledgerPath);
     const cap = account.capBytes > 0 ? account.capBytes : quota.totalBytes || account.capBytes;
@@ -139,6 +153,7 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
         deps.auditPath,
       );
 
+      circuits?.success(circuitKey);
       return {
         ok: true,
         service: account.service,
@@ -154,7 +169,10 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       const message = err instanceof Error ? err.message : "Upload failed.";
       // Do not leak tokens if an error message somehow included one.
       const safe = message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
-      return { ok: false, error: safe, code: "upload_failed" };
+      const statusMatch = /returned (\d{3})/.exec(message);
+      circuits?.failure(circuitKey, { status: statusMatch ? Number(statusMatch[1]) : null });
+      lastFailure = { service: account.service, error: safe };
+      continue;
     }
   }
 
@@ -164,6 +182,26 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       error:
         "No storage accounts are connected. Connect Google Drive, Dropbox, and/or OneDrive on ServiceBoard (or set MIND_GOOGLE_DRIVE_TOKEN / MIND_DROPBOX_TOKEN / MIND_ONEDRIVE_TOKEN).",
       code: "not_connected",
+    };
+  }
+
+  if (pausedRetryAt && !lastFailure) {
+    return {
+      ok: false,
+      error:
+        "Every connected storage destination is paused after repeated upstream failures. Nothing was uploaded. Try again explicitly after " +
+        pausedRetryAt + ".",
+      code: "upload_failed",
+    };
+  }
+  if (lastFailure) {
+    const paused = pausedRetryAt
+      ? ` Another destination is paused after repeated upstream failures until ${pausedRetryAt}.`
+      : "";
+    return {
+      ok: false,
+      error: lastFailure.error + paused,
+      code: "upload_failed",
     };
   }
 
@@ -201,7 +239,7 @@ export async function storageStatusForOwner(
   const out: AccountPublicStatus[] = [];
 
   for (const account of accounts) {
-    const tokenResult = resolveStorageAccessToken(ownerId, account.service, env);
+    const tokenResult = await resolveStorageToken(ownerId, account.service, env);
     const connected = tokenResult.ok;
     const placeholder = account.accountEmail.endsWith("placeholder@example.com");
     if (placeholder && !connected) {
@@ -220,7 +258,12 @@ export async function storageStatusForOwner(
       });
       continue;
     }
-    let used = readLedgerUsed(account.service, account.accountEmail, deps.ledgerPath);
+    // A configured token must never be shown under a fabricated placeholder
+    // address: use the connected account's owner or env label instead.
+    const accountEmail = placeholder
+      ? (tokenResult.ok ? tokenResult.accountLabel : "") || `env-token:${account.service}`
+      : account.accountEmail;
+    let used = readLedgerUsed(account.service, accountEmail, deps.ledgerPath);
     let quotaSource: StorageQuota["source"] = "ledger";
     let detail = connected
       ? `${account.service} connected.`
@@ -237,7 +280,7 @@ export async function storageStatusForOwner(
         const { used: liveUsed, quota } = await resolveUsed(
           providers[account.service],
           tokenResult.token,
-          account,
+          { ...account, accountEmail },
           deps.ledgerPath,
         );
         used = liveUsed;
@@ -250,7 +293,7 @@ export async function storageStatusForOwner(
     const remaining = Math.max(0, account.capBytes - used);
     out.push({
       service: account.service,
-      accountEmail: account.accountEmail,
+      accountEmail,
       enabled: account.enabled,
       order: account.order,
       connected: isStorageAccountConnected(ownerId, account.service, env) && connected,

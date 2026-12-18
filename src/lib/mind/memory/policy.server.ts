@@ -7,14 +7,14 @@ export const MEMORY_SUSPENDED_DURING_TURN = "Memory was suspended for this accou
 
 async function policySql(injected?: Sql): Promise<Sql> {
   if (injected) return injected;
-  if ((process.env.VERCEL || process.env.GROK_PROJECT_ID) && !resolveDatabaseUrl()) throw new Error("Shared privacy storage is unavailable.");
+  if ((process.env.VERCEL || process.env.VERCEL_ENV || process.env.GROK_PROJECT_ID) && !resolveDatabaseUrl()) throw new Error("Shared privacy storage is unavailable.");
   const { getSql } = await import("../../db.ts");
   return getSql();
 }
 
 /** Read on every dispatch. There is deliberately no process/browser policy cache. */
 export async function readOwnerMemoryPolicy(ownerId: string, injected?: Sql): Promise<OwnerMemoryPolicy> {
-  if (!ownerId) throw new Error("Sign in is required.");
+  if (!ownerId?.trim()) throw new Error("Sign in is required.");
   const sql = await policySql(injected);
   const rows = await sql<{ suspended: boolean; revision: number | string; updated_at: string | Date }>`select suspended, revision, updated_at from mind_memory_policy where user_id=${ownerId}`;
   const row = rows[0];
@@ -26,7 +26,7 @@ export async function readOwnerMemoryPolicy(ownerId: string, injected?: Sql): Pr
 export async function writeOwnerMemoryPolicy(ownerId: string, suspended: boolean, expectedRevision: number, injected?: Sql): Promise<
   { ok: true; policy: OwnerMemoryPolicy } | { ok: false; error: string; conflict?: true }
 > {
-  if (!ownerId) return { ok: false, error: "Sign in is required." };
+  if (!ownerId?.trim()) return { ok: false, error: "Sign in is required." };
   if (typeof suspended !== "boolean" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return { ok: false, error: "Load the current memory setting before changing it." };
   try {
     const sql = await policySql(injected);

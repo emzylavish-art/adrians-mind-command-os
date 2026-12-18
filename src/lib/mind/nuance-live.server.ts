@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { Sql } from "../db.ts";
 import { resolveDatabaseUrl } from "../env.server.ts";
 import { connectorTokenSecretStatus, decryptSecret, encryptSecret } from "./connectors/crypto.ts";
@@ -17,7 +18,7 @@ import {
   type MintResult,
 } from "./nuance-live.ts";
 
-export const NUANCE_SECRETS_PATH = process.env.NUANCE_SECRETS_PATH || "/home/ubuntu/.secrets/nuance_live.env";
+export const NUANCE_SECRETS_PATH = process.env.NUANCE_SECRETS_PATH || join(homedir(), ".secrets", "nuance_live.env");
 const NUANCE_CONNECTOR = "nuance";
 
 const WORKTREE = "/tmp/adrian-visual-handoff";
@@ -33,6 +34,9 @@ export function readNuanceKey(path = NUANCE_SECRETS_PATH): string | null {
   if (!isSafeSecretsPath(path)) return null;
   let text = "";
   try {
+    if (!existsSync(path)) return null;
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
     text = readFileSync(path, "utf8");
   } catch {
     return null;
@@ -49,11 +53,19 @@ export function readNuanceKey(path = NUANCE_SECRETS_PATH): string | null {
 export function saveNuanceKey(key: string, path = NUANCE_SECRETS_PATH): { ok: true } | { ok: false; error: string } {
   if (!isNuanceKey(key)) return { ok: false, error: "That is not a Nuance key. Nothing was saved." };
   if (!isSafeSecretsPath(path)) return { ok: false, error: "This host cannot store the key." };
+  let tmp = "";
   try {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, `NUANCE_API_KEY=${key}\n`, { mode: 0o600 });
-    chmodSync(path, 0o600);
+    const dir = dirname(path);
+    if ((existsSync(dir) && lstatSync(dir).isSymbolicLink()) || (existsSync(path) && lstatSync(path).isSymbolicLink())) {
+      return { ok: false, error: "This host cannot store the key." };
+    }
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(tmp, `NUANCE_API_KEY=${key}\n`, { mode: 0o600, flag: "wx" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, path);
   } catch {
+    if (tmp) { try { unlinkSync(tmp); } catch { /* ignore */ } }
     return { ok: false, error: "This host cannot store the key." };
   }
   return { ok: true };
@@ -76,7 +88,7 @@ function hasDurableNuanceStore(deps: NuanceKeyStoreDependencies): boolean {
 
 /** Hosted callers may use only the key saved by their own account. */
 export async function readOwnerNuanceKey(userId: string, deps: NuanceKeyStoreDependencies = {}): Promise<string | null> {
-  if (!userId) return null;
+  if (!userId || !userId.trim()) return null;
   if (hasDurableNuanceStore(deps)) {
     try {
       const rows = await (await nuanceSql(deps)).query<{ access_token_enc: string }>(
@@ -88,7 +100,7 @@ export async function readOwnerNuanceKey(userId: string, deps: NuanceKeyStoreDep
     } catch {
       return null;
     }
-  } else if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL) {
+  } else if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL && !(deps.env ?? process.env).VERCEL_ENV) {
     const local = readNuanceKey(deps.filePath ?? NUANCE_SECRETS_PATH);
     if (local) return local;
   }
@@ -101,10 +113,10 @@ export async function saveOwnerNuanceKey(
   key: string,
   deps: NuanceKeyStoreDependencies = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!userId) return { ok: false, error: "Sign in is required. Nothing was saved." };
+  if (!userId || !userId.trim()) return { ok: false, error: "Sign in is required. Nothing was saved." };
   if (!isNuanceKey(key)) return { ok: false, error: "That is not a Nuance key. Nothing was saved." };
   if (!hasDurableNuanceStore(deps)) {
-    if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL) return saveNuanceKey(key, deps.filePath ?? NUANCE_SECRETS_PATH);
+    if (userId === "dev-user" && !(deps.env ?? process.env).VERCEL && !(deps.env ?? process.env).VERCEL_ENV) return saveNuanceKey(key, deps.filePath ?? NUANCE_SECRETS_PATH);
     return { ok: false, error: "Account credential storage is unavailable. Nothing was saved." };
   }
   const secret = connectorTokenSecretStatus(deps.secret);
@@ -137,21 +149,38 @@ export function ownerEndUserId(userId: string): string {
 export async function mintSavedNuanceSession(userId: string, camera: boolean): Promise<MintResult> {
   const key = await readOwnerNuanceKey(userId);
   if (!key) return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
-  return mintNuanceSession({ key, endUserId: ownerEndUserId(userId), camera });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  return mintNuanceSession({
+    key,
+    endUserId: ownerEndUserId(userId),
+    camera,
+    circuits: sharedIntegrationCircuits,
+    circuitKey: "owner:" + userId + ":nuance:session",
+  });
 }
 
-async function nuanceGet(path: string, key: string): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
+async function nuanceGet(userId: string, path: string, key: string): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const circuitKey = "owner:" + userId + ":nuance:session";
+  const admitted = sharedIntegrationCircuits.admit(circuitKey);
+  if (!admitted.allowed) {
+    return { ok: false, error: "Nuance is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
   try {
     const response = await fetch(`${NUANCE_API_URL}${path}`, {
+      redirect: "error",
       headers: { authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(10_000),
     });
     const text = await response.text();
     if (!response.ok) {
+      if (response.status === 429 || response.status >= 500) sharedIntegrationCircuits.failure(circuitKey, { status: response.status });
       return { ok: false, error: publicNuanceError(response.status, text), status: response.status };
     }
+    sharedIntegrationCircuits.success(circuitKey);
     return { ok: true, text };
   } catch {
+    sharedIntegrationCircuits.failure(circuitKey, { status: null });
     return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
   }
 }
@@ -159,7 +188,7 @@ async function nuanceGet(path: string, key: string): Promise<{ ok: true; text: s
 export async function listSavedActiveConversations(userId: string): Promise<{ ok: true; ids: string[] } | { ok: false; error: string; status: number }> {
   const key = await readOwnerNuanceKey(userId);
   if (!key) return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
-  const listed = await nuanceGet("/conversations/active", key);
+  const listed = await nuanceGet(userId, "/conversations/active", key);
   if (!listed.ok) return listed;
   const ids = activeConversationIds(listed.text);
   if (!ids) return { ok: false, error: "Nuance returned an unreadable call list. Nothing was started.", status: 502 };
@@ -169,7 +198,7 @@ export async function listSavedActiveConversations(userId: string): Promise<{ ok
 export async function readSavedNuanceUsage(userId: string): Promise<{ ok: true; available: number; active: number } | { ok: false; error: string; status: number }> {
   const key = await readOwnerNuanceKey(userId);
   if (!key) return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
-  const usage = await nuanceGet("/usage", key);
+  const usage = await nuanceGet(userId, "/usage", key);
   if (!usage.ok) return usage;
   try {
     const parsed = JSON.parse(usage.text) as { available_credits?: unknown; active_sessions?: unknown };
@@ -188,6 +217,7 @@ export async function endSavedConversation(userId: string, id: string): Promise<
   try {
     const response = await fetch(`${NUANCE_API_URL}/conversation/${id}/end`, {
       method: "POST",
+      redirect: "error",
       headers: { authorization: `Bearer ${key}`, "content-length": "0" },
       signal: AbortSignal.timeout(10_000),
     });

@@ -1,0 +1,183 @@
+name: Provider Brain Runtime Verification
+
+on:
+  push:
+    branches: ["feat/provider-brain-blueprint"]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src/lib/mind/provider-brain.ts"
+      - "src/lib/mind/provider-brain.test.ts"
+      - "src/lib/mind/provider-brain-argon2id.ts"
+      - "src/lib/mind/provider-brain-argon2id.test.ts"
+      - "src/lib/mind/provider-brain-persistence.ts"
+      - "src/lib/mind/provider-brain-persistence.test.ts"
+      - "src/lib/mind/provider-brain-adapters.ts"
+      - "src/lib/mind/provider-brain-adapters.test.ts"
+      - "src/lib/mind/provider-brain-transport.ts"
+      - "src/lib/mind/provider-brain-transport.test.ts"
+      - "src/lib/mind/provider-brain-native-vault.ts"
+      - "src/lib/mind/provider-brain-native-vault.test.ts"
+      - "src/lib/mind/provider-brain-desktop-vault.server.ts"
+      - "src/components/mind/provider-brain-native-vault-settings.tsx"
+      - "src/components/mind/ai-provider-connections.tsx"
+      - "src/routes/api/mind/provider-brain-vault.ts"
+      - "src/routeTree.gen.ts"
+      - "native/ios/ProviderBrainVault/**"
+      - "native/ios/AdriansMindOSApp/**"
+      - "native/android/ProviderBrainVault/**"
+      - "native/desktop/ProviderBrainVault/**"
+      - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
+      - "docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md"
+      - ".github/workflows/provider-brain-tests.yml"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src/lib/mind/provider-brain.ts"
+      - "src/lib/mind/provider-brain.test.ts"
+      - "src/lib/mind/provider-brain-argon2id.ts"
+      - "src/lib/mind/provider-brain-argon2id.test.ts"
+      - "src/lib/mind/provider-brain-persistence.ts"
+      - "src/lib/mind/provider-brain-persistence.test.ts"
+      - "src/lib/mind/provider-brain-adapters.ts"
+      - "src/lib/mind/provider-brain-adapters.test.ts"
+      - "src/lib/mind/provider-brain-transport.ts"
+      - "src/lib/mind/provider-brain-transport.test.ts"
+      - "src/lib/mind/provider-brain-native-vault.ts"
+      - "src/lib/mind/provider-brain-native-vault.test.ts"
+      - "src/lib/mind/provider-brain-desktop-vault.server.ts"
+      - "src/components/mind/provider-brain-native-vault-settings.tsx"
+      - "src/components/mind/ai-provider-connections.tsx"
+      - "src/routes/api/mind/provider-brain-vault.ts"
+      - "src/routeTree.gen.ts"
+      - "native/ios/ProviderBrainVault/**"
+      - "native/ios/AdriansMindOSApp/**"
+      - "native/android/ProviderBrainVault/**"
+      - "native/desktop/ProviderBrainVault/**"
+      - "docs/PROVIDER_BRAIN_IMPLEMENTATION.md"
+      - "docs/PROVIDER_BRAIN_REQUIREMENT_LEDGER.md"
+      - ".github/workflows/provider-brain-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-brain-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.24.0"
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Typecheck the complete application
+        run: npm run typecheck
+      - name: Lint Provider Brain runtime, bridge and settings
+        run: npx eslint src/lib/mind/provider-brain.ts src/lib/mind/provider-brain-argon2id.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-adapters.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.ts src/lib/mind/provider-brain-native-vault.test.ts src/lib/mind/provider-brain-desktop-vault.server.ts src/components/mind/provider-brain-native-vault-settings.tsx src/components/mind/ai-provider-connections.tsx src/routes/api/mind/provider-brain-vault.ts
+      - name: Run Provider Brain regression suites
+        run: node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts src/lib/mind/provider-brain-argon2id.test.ts src/lib/mind/provider-brain-adapters.test.ts src/lib/mind/provider-brain-persistence.test.ts src/lib/mind/provider-brain-transport.test.ts src/lib/mind/provider-brain-native-vault.test.ts
+      - name: Run the complete repository test suite
+        run: npm test
+      - name: Build the application without deployment
+        run: npm run build
+
+  ios-native-vault:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Run native vault package tests
+        run: swift test --package-path native/ios/ProviderBrainVault
+      - name: Build native vault package
+        run: swift build --package-path native/ios/ProviderBrainVault
+
+  ios-app-build:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate iOS app project
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodegen generate
+      - name: Build iOS app for simulator
+        working-directory: native/ios/AdriansMindOSApp
+        run: xcodebuild -project AdrianMindOS.xcodeproj -scheme AdrianMindOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: adrians-mindos-ios-simulator-app
+          path: native/ios/AdriansMindOSApp/build/DerivedData/Build/Products/Debug-iphonesimulator/AdrianMindOS.app
+
+  android-native-vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          gradle-version: "8.9"
+      - name: Compile Android app and native vault library
+        run: gradle -p native/android/ProviderBrainVault :app:assembleDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: adrians-mindos-android-debug-apk
+          path: native/android/ProviderBrainVault/app/build/outputs/apk/debug/app-debug.apk
+
+  desktop-native-vault:
+    env:
+      CARGO_TARGET_DIR: native/desktop/ProviderBrainVault/target
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable toolchain action
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - name: Install Linux Secret Service build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Test native desktop vault and OS-keyring adapter
+        run: cargo test --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --all-targets
+      - name: Build native desktop vault host
+        run: cargo build --manifest-path native/desktop/ProviderBrainVault/Cargo.toml --release --bin provider-brain-vault-host
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: provider-brain-vault-host-${{ runner.os }}
+          path: native/desktop/ProviderBrainVault/target/release/provider-brain-vault-host*

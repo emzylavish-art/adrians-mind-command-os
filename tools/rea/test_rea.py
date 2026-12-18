@@ -28,4 +28,15 @@ class ReaTests(unittest.TestCase):
             (root/"visible.py").write_text("x")
             self.assertEqual(rea.scan(root)["file_count"],1)
 
+    def test_skips_symlinks(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as outside:
+            root=Path(d)
+            secret=Path(outside)/"secret.py"
+            secret.write_text("api_key = 'demo'\n")
+            (root/"link.py").symlink_to(secret)
+            (root/"ok.py").write_text("x = 1\n")
+            report=rea.scan(root)
+            self.assertEqual(report["file_count"],1)
+            self.assertEqual([f["path"] for f in report["files"]],["ok.py"])
+
 if __name__=="__main__": unittest.main()

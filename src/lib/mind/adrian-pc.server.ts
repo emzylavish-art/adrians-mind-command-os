@@ -37,6 +37,11 @@ export function adrianPcEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.ADRIAN_PC === "1";
 }
 
+/** Escape a value as a PowerShell single-quoted literal so $(), backticks, and variables never expand. */
+export function psSingleQuote(value: string): string {
+  return `'${value.replace(/[\r\n\0]/g, " ").replace(/['\u2018\u2019\u201a\u201b]/g, "''")}'`;
+}
+
 export function buttonMatchDecision(names: string[]): { click: boolean; output: string } {
   const matches = names.map((name) => name.trim()).filter(Boolean);
   if (matches.length === 0) return { click: false, output: "No button matched. Nothing was clicked." };
@@ -147,10 +152,23 @@ async function understandScreenshot(
   }
   const key = resolveXaiInferenceApiKey();
   if (!key) return "The screen was captured. No connected vision key was found. Nothing was invented.";
-  return readScreenshotWithGrok(png, key);
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  return readScreenshotWithGrok(png, key, undefined, sharedIntegrationCircuits, "vision:screenshot");
 }
 
-export async function readScreenshotWithGrok(png: Buffer, apiKey: string, model = "grok-4.3"): Promise<string> {
+export async function readScreenshotWithGrok(
+  png: Buffer,
+  apiKey: string,
+  model = "grok-4.3",
+  circuits?: import("./integration-resilience.ts").CircuitRegistry,
+  circuitKey = "",
+): Promise<string> {
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return "Vision is paused after repeated upstream failures. The screenshot was not sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".";
+    }
+  }
   const body = {
     model,
     input: [{
@@ -165,18 +183,22 @@ export async function readScreenshotWithGrok(png: Buffer, apiKey: string, model 
   try {
     response = await fetch("https://api.x.ai/v1/responses", {
       method: "POST",
+      redirect: "error",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(45_000),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return "The screen was captured. The connected vision model could not be reached. Nothing was invented.";
   }
   const raw = await response.text();
   if (!response.ok) {
-    if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) return readScreenshotWithGrok(png, apiKey, "grok-4.7");
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+    if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
     return `The screen was captured. ${model} returned ${response.status}. Nothing was invented.`;
   }
+  circuits?.success(circuitKey);
   const text = extractModelText(raw);
   return text ? `Vision reading from ${model}: ${text}` : `The screen was captured. ${model} returned no reading. Nothing was invented.`;
 }
@@ -252,8 +274,8 @@ async function windowsDrag(x1: number, y1: number, x2: number, y2: number): Prom
 async function windowsFrame(action: string, title: string): Promise<string> {
   const show = action === "minimize" ? 6 : action === "maximize" ? 3 : 0;
   const script = action === "close"
-    ? `Get-Process | Where-Object { $_.MainWindowTitle -eq ${JSON.stringify(title)} } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; 'asked'`
-    : `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AdrianFrame { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w); }'; $h=[AdrianFrame]::FindWindow($null, ${JSON.stringify(title)}); if ($h -eq [IntPtr]::Zero) { 'missing' } else { [AdrianFrame]::ShowWindow($h, ${show}) | Out-Null; 'asked' }`;
+    ? `Get-Process | Where-Object { $_.MainWindowTitle -eq ${psSingleQuote(title)} } | ForEach-Object { $_.CloseMainWindow() | Out-Null }; 'asked'`
+    : `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AdrianFrame { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w); }'; $h=[AdrianFrame]::FindWindow($null, ${psSingleQuote(title)}); if ($h -eq [IntPtr]::Zero) { 'missing' } else { [AdrianFrame]::ShowWindow($h, ${show}) | Out-Null; 'asked' }`;
   try {
     const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 8000, windowsHide: true });
     return String(stdout || "").includes("missing") ? `Windows did not find ${title}. Nothing was changed.` : `Adrian asked Windows to ${action} ${title}.`;
@@ -273,7 +295,7 @@ async function windowsAccessibility(): Promise<string> {
 }
 
 async function windowsFindButtons(name: string): Promise<string[]> {
-  const script = `Add-Type -AssemblyName UIAutomationClient; $root=[System.Windows.Automation.AutomationElement]::RootElement; $cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button); $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); $hits=@(); foreach ($b in $all) { if ($b.Current.Name -eq ${JSON.stringify(name)}) { $hits += $b.Current.Name } }; $hits -join "\`n"`;
+  const script = `Add-Type -AssemblyName UIAutomationClient; $root=[System.Windows.Automation.AutomationElement]::RootElement; $cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button); $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); $hits=@(); foreach ($b in $all) { if ($b.Current.Name -eq ${psSingleQuote(name)}) { $hits += $b.Current.Name } }; $hits -join "\`n"`;
   try {
     const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 15000, windowsHide: true });
     return String(stdout || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -283,7 +305,7 @@ async function windowsFindButtons(name: string): Promise<string[]> {
 }
 
 async function windowsInvokeButton(name: string): Promise<boolean> {
-  const script = `Add-Type -AssemblyName UIAutomationClient; $root=[System.Windows.Automation.AutomationElement]::RootElement; $cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button); $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); $hits=@($all | Where-Object { $_.Current.Name -eq ${JSON.stringify(name)} }); if ($hits.Count -ne 1) { 'refused' } else { $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'clicked' }`;
+  const script = `Add-Type -AssemblyName UIAutomationClient; $root=[System.Windows.Automation.AutomationElement]::RootElement; $cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button); $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); $hits=@($all | Where-Object { $_.Current.Name -eq ${psSingleQuote(name)} }); if ($hits.Count -ne 1) { 'refused' } else { $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'clicked' }`;
   try {
     const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 15000, windowsHide: true });
     return String(stdout || "").includes("clicked");
@@ -295,7 +317,7 @@ async function windowsInvokeButton(name: string): Promise<boolean> {
 async function captureScreenPng(platform: NodeJS.Platform): Promise<Buffer | null> {
   const shot = path.join(os.tmpdir(), "adrian-screen.png");
   if (platform === "win32") {
-    const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bitmap=New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height; $graphics=[System.Drawing.Graphics]::FromImage($bitmap); $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size); $bitmap.Save(${JSON.stringify(shot)}); $graphics.Dispose(); $bitmap.Dispose()`;
+    const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $bounds=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bitmap=New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height; $graphics=[System.Drawing.Graphics]::FromImage($bitmap); $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size); $bitmap.Save(${psSingleQuote(shot)}); $graphics.Dispose(); $bitmap.Dispose()`;
     try {
       await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 15000, windowsHide: true });
       return await readFile(shot);
@@ -315,7 +337,7 @@ async function captureScreenPng(platform: NodeJS.Platform): Promise<Buffer | nul
 async function launchApp(platform: NodeJS.Platform, name: string): Promise<string> {
   if (platform !== "win32") return "This computer is not Windows. The app was not launched.";
   try {
-    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Start-Process ${JSON.stringify(name)}`], { timeout: 8000, windowsHide: true });
+    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Start-Process ${psSingleQuote(name)}`], { timeout: 8000, windowsHide: true });
     return `Adrian asked Windows to launch ${name}.`;
   } catch {
     return "Windows did not launch that app.";
@@ -334,7 +356,7 @@ async function windowsCommand(platform: NodeJS.Platform, title: string | undefin
     }
   }
   try {
-    const script = `$wshell = New-Object -ComObject WScript.Shell; if ($wshell.AppActivate(${JSON.stringify(title)})) { 'focused' } else { 'not-found' }`;
+    const script = `$wshell = New-Object -ComObject WScript.Shell; if ($wshell.AppActivate(${psSingleQuote(title)})) { 'focused' } else { 'not-found' }`;
     const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 8000, windowsHide: true });
     return String(stdout || "").includes("focused") ? `Adrian asked Windows to focus ${title}.` : `Windows did not find ${title}. Nothing was focused.`;
   } catch {
@@ -387,18 +409,36 @@ async function makeOwnerFolder(root: string, name: string): Promise<string> {
   return `Adrian created ${safe}.`;
 }
 
+const SAFE_PC_DIAGNOSTICS = new Set(["pwd", "whoami", "hostname"]);
+
 async function runOwnerCommand(root: string, platform: NodeJS.Platform, command: string): Promise<string> {
-  const executable = platform === "win32" ? "powershell.exe" : "bash";
-  const args = platform === "win32" ? ["-NoProfile", "-NonInteractive", "-Command", command] : ["-lc", command];
+  const selected = command.trim().toLowerCase();
+  if (!SAFE_PC_DIAGNOSTICS.has(selected) || command.trim() !== selected) {
+    return "Blocked: arbitrary shell commands are disabled. Only the read-only pwd, whoami, and hostname diagnostics are available. Nothing ran.";
+  }
+  let executable = selected;
+  let args: string[] = [];
+  if (platform === "win32") {
+    if (selected === "pwd") {
+      executable = "powershell.exe";
+      args = ["-NoProfile", "-NonInteractive", "-Command", "(Get-Location).Path"];
+    } else {
+      executable = selected === "whoami" ? "whoami.exe" : "hostname.exe";
+    }
+  }
   try {
-    const { stdout, stderr } = await execFileAsync(executable, args, { cwd: root, timeout: 20_000, windowsHide: true, maxBuffer: 200_000 });
-    const text = `${stdout || ""}${stderr || ""}`.trim();
-    return text ? `Adrian ran the command in ${root}:\n${text.slice(0, 4000)}` : `Adrian ran the command in ${root}. It returned no output.`;
+    const { stdout, stderr } = await execFileAsync(executable, args, {
+      cwd: root, timeout: 8_000, windowsHide: true, maxBuffer: 20_000,
+    });
+    const output = String(stdout || "") + String(stderr || "");
+    const trimmed = output.trim();
+    return trimmed
+      ? "Adrian ran the read-only diagnostic " + selected + " in " + root + ":\\n" + trimmed.slice(0, 2000)
+      : "Adrian ran the read-only diagnostic " + selected + " in " + root + ". It returned no output.";
   } catch {
-    return "Adrian could not finish that command. Nothing else was changed.";
+    return "The read-only diagnostic could not finish. Nothing else was changed.";
   }
 }
-
 async function clickPointer(platform: NodeJS.Platform, x: number, y: number): Promise<string> {
   if (platform !== "win32") return "This computer is not Windows. Nothing was clicked.";
   const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class AdrianClick { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, System.UIntPtr e); }'; [AdrianClick]::SetCursorPos(${x}, ${y}); [AdrianClick]::mouse_event(2,0,0,0,[System.UIntPtr]::Zero); [AdrianClick]::mouse_event(4,0,0,0,[System.UIntPtr]::Zero)`;
@@ -430,7 +470,7 @@ $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
 $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
 $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$bitmap.Save(${JSON.stringify(shot)})
+$bitmap.Save(${psSingleQuote(shot)})
 $graphics.Dispose(); $bitmap.Dispose()
 Write-Output ("size=" + $bounds.Width + "x" + $bounds.Height)
 `;
@@ -444,9 +484,15 @@ Write-Output ("size=" + $bounds.Width + "x" + $bounds.Height)
 
 async function openBrowser(platform: NodeJS.Platform, url: string | undefined): Promise<string> {
   if (platform !== "win32") return "This computer is not Windows. The browser was not opened.";
-  const target = url && /^https:\/\//.test(url) ? url : "https://www.bing.com";
+  let target = "https://www.bing.com";
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password) target = parsed.href;
+    } catch { /* keep default */ }
+  }
   try {
-    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Start-Process ${JSON.stringify(target)}`], { timeout: 8000, windowsHide: true });
+    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Start-Process ${psSingleQuote(target)}`], { timeout: 8000, windowsHide: true });
     return `Adrian opened the browser at ${target}.`;
   } catch {
     return "Windows did not open the browser. Nothing was clicked.";
@@ -457,7 +503,7 @@ async function typeText(platform: NodeJS.Platform, text: string): Promise<string
   if (platform !== "win32") return "This computer is not Windows. Nothing was typed.";
   const safe = text.replace(/[+^%~(){}[\]]/g, "{$&}");
   try {
-    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${safe.replace(/'/g, "''")}')`], { timeout: 8000, windowsHide: true });
+    await execFileAsync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait(${psSingleQuote(safe)})`], { timeout: 8000, windowsHide: true });
     return "Adrian typed the requested text.";
   } catch {
     return "Windows did not type the text.";

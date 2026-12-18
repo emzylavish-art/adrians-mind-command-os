@@ -36,7 +36,7 @@ MAX_FILE_BYTES = 1_000_000
 
 def iter_files(root):
     for path in root.rglob("*"):
-        if not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
+        if path.is_symlink() or not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
             continue
         if path.suffix.lower() not in TEXT_SUFFIXES and path.name not in {".env", "Dockerfile"}:
             continue
@@ -97,7 +97,10 @@ def main():
         report = review(Path(args.path))
         output = json.dumps(report, indent=2)
         if args.out:
-            Path(args.out).write_text(output + "\n", encoding="utf-8")
+            out_path = Path(args.out)
+            if out_path.is_symlink():
+                raise ValueError("Refusing to write report through a symbolic link.")
+            out_path.write_text(output + "\n", encoding="utf-8")
         print(output if args.json or args.out else
               f"Scanned {report['files_scanned']} files; {report['findings_count']} heuristic findings.")
     except Exception as exc:

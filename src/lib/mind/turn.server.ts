@@ -16,6 +16,7 @@ import { createAgentReadOnlyTools, selectRelevantConnectedTools, shouldUseConnec
 import { emptyWorkspace } from "./workspace.ts";
 import { consultationResponse, providerResponse } from "./provider-response.ts";
 import { isOpenRouterFreeModel } from "./provider-catalog.ts";
+import { sharedProviderCircuits } from "./integration-resilience.ts";
 import { validatePrimaryConfiguration } from "./turn-primary-selection.ts";
 import { listEnvironmentModelCatalogs, validateEnvironmentModel } from "./environment-model-catalog.server.ts";
 import { catalogForProvider } from "./environment-model-catalog.ts";
@@ -29,7 +30,7 @@ import type { MonetaryDispatchContext } from "./financial-policy.ts";
 import type { ContextReceipt } from "./conversation-context.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { DEV_USER_ID, isLoopbackPreview, requireUserId } from "../auth/verify.server";
-import { guardMindEnv } from "./isolation";
+import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { checkTurnSize, createChatTurnPreflight } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
 import { assembleTurn } from "./prompt";
@@ -49,7 +50,7 @@ import { ensureLocalCapabilityFile, runLocalCommand } from "./local-capabilities
 import path from "node:path";
 import { relayModelStream } from "./relay";
 import { boundAbortSignal, chatTurnTimeoutMs } from "./turn-timeouts";
-import { decideFetchSite } from "./request-guard";
+import { decideRequestIsolation } from "./request-guard";
 import { parseModeInstruction } from "./mode-instructions.ts";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
 import { readModelPayload, reportedModel } from "./stream";
@@ -57,9 +58,11 @@ import { resolveDatabaseUrl } from "../env.server.ts";
 import { LOGIC_ROUTE_LABEL, resolveRequestedRoute, toAdapterMessages, type LogicRouteId } from "./logic-routes.ts";
 import { inspectLogicRoutes, runLogicRoute } from "./logic-route-adapter.server.ts";
 import { parseCustomProviderChoice, executeCustomChat, validateCustomProviderSelection, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
+import { checkAiHubFallbackPolicy, checkAiHubZeroSpendForProvider } from "./ai-hub-policy.server.ts";
 import { finishTurnReceipt, claimTurn, pruneTurnReceipts, turnOperationExpiry, readTurnReceipt } from "./turn-receipt.ts";
 import { readTurnRecovery, recoverableTurnResponse } from "./turn-recovery.ts";
 import { assertCurrentMemoryContext } from "./memory/dispatch-policy.server.ts";
+import { resolveTurnInstructions, instructionContext, recordLoadedInstructions, type LoadedInstruction } from "./skill-instructions.server.ts";
 import type { Sql } from "../db";
 
 /** Default Expert model id — kept for status/docs; live turns use resolveModelTier. */
@@ -115,11 +118,15 @@ export type TurnBody = {
   previousTier?: unknown;
   consultHelpers?: unknown;
   maxHelpers?: unknown;
+  fallbackFromProvider?: unknown;
+  confidential?: unknown;
   freeOnly?: unknown;
   temporary?: unknown;
   memoryPolicyRevision?: unknown;
   contextPolicy?: unknown;
   projectContext?: unknown;
+  /** Internal server-only field populated from the authenticated owner's reviewed skill assignments. */
+  reviewedInstructionContext?: string;
 };
 
 function loadParsedControls(value: unknown) { const parsed = parseModelControls(value); return parsed.ok ? parsed.controls : {}; }
@@ -145,7 +152,7 @@ function directTurnContext(body: TurnBody, text: string, history: HistoryInputMe
   const sized = checkTurnSize({ text, history, memoryContext, images });
   if (!sized.ok) return sized;
   const assembled = assembleTurn({ text, history, images, memory: body.memory === "on" ? "on" : "off", memoryContext,
-    personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, personaRouting: { priorLabels: derivePriorPersonaLabels(history, body.priorPersonaLabels) }, contextOptions: { model: selected.model ?? (typeof body.requestedModel === "string" ? body.requestedModel : undefined), contextWindowTokens: selected.capabilities?.contextWindowTokens, maxInputTokens: selected.capabilities?.maxInputTokens, outputTokens: loadParsedControls(body.modelControls).answerTokens, supportsImages: selected.supportsImages === true, selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
+    personalityId: body.personalityId, customPersonality: body.customPersonality, modeInstruction: body.modeInstruction, botKnowledge: body.botKnowledge, skillApplications: body.skillApplications, projectContext: body.projectContext, knowledgePassages: body.knowledgePassages, projectInstructions: body.projectInstructions, reviewedInstructionContext: body.reviewedInstructionContext, personaRouting: { priorLabels: derivePriorPersonaLabels(history, body.priorPersonaLabels) }, contextOptions: { model: selected.model ?? (typeof body.requestedModel === "string" ? body.requestedModel : undefined), contextWindowTokens: selected.capabilities?.contextWindowTokens, maxInputTokens: selected.capabilities?.maxInputTokens, outputTokens: loadParsedControls(body.modelControls).answerTokens, supportsImages: selected.supportsImages === true, selectedImageMessageIds: Array.isArray(body.selectedImageMessageIds) ? body.selectedImageMessageIds.filter((id): id is string => typeof id === "string") : [] }, checkpoints: readCheckpoints(body.checkpoints), consultHelp });
   if (!assembled.ok) return assembled;
   const selectedHistory = assembled.messages.slice(1, -1).flatMap((message) => message.role === "user" || message.role === "assistant"
     ? [{ role: message.role, content: typeof message.content === "string" ? message.content : "[Historical image omitted: this route is text only.]" }]
@@ -156,8 +163,7 @@ function directTurnContext(body: TurnBody, text: string, history: HistoryInputMe
 function envCheck() {
   return guardMindEnv({
     databaseUrl: resolveDatabaseUrl(process.env),
-    mindUrl: process.env.MIND_SUPABASE_URL,
-    mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
+    ...resolveMindProjectConfig(process.env),
   });
 }
 
@@ -359,14 +365,7 @@ async function handleLogicTurn(userId: string, data: TurnBody, route: LogicRoute
 
 export async function handleMindTurn(request: Request): Promise<Response> {
   if (request.method !== "POST" && request.method !== "GET") return json({ ok: false, error: "Method not allowed." }, 405);
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", code: "forbidden_cross_site" }, 403);
   }
   let userId: string;
@@ -470,6 +469,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   const markDispatched = (stage: "answer" | "helper" = "answer") => { anyDispatched = true; onDispatched(stage); };
   if (request.signal.aborted) return json({ ok: false, error: "This send was canceled before it started.", code: "user_stopped" }, 499);
   let body = data as TurnBody;
+  let reviewedInstructions: LoadedInstruction[] = [];
+  let reviewedInstructionsRecorded = false;
   const { readHaltState } = await import("./halt.server.ts");
   const checkStop = async () => {
     const state = body.halted === true ? "on" : await readHaltState(userId);
@@ -523,7 +524,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     const done={text:result.text,provider:result.label,model:"Saved connector",usage:null,usedIds:[],requestId:null};
     return new Response("event: delta\ndata: "+JSON.stringify({text:result.text})+"\n\nevent: done\ndata: "+JSON.stringify(done)+"\n\n",{headers:{"content-type":"text/event-stream","cache-control":"no-store","x-content-type-options":"nosniff"}});
   }
-  const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL;
+  const localOwner = userId === DEV_USER_ID && isLoopbackPreview() && !process.env.VERCEL && !process.env.VERCEL_ENV;
   const { githubAction, recordGithubTokenRefusal, runGithubAction } = await import("./github-turn.ts");
   const action = typeof body.text === "string" && !sanitizeAttachments(body.images).length ? githubAction(body.text) : null;
   if (action) {
@@ -545,6 +546,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     }
   }
   if (localOwner && adrianPcEnabled() && typeof body.text === "string" && body.text.trim()) {
+    const halted = await checkStop();
+    if (halted) return halted;
     const pc = await runAdrianPc({ text: body.text, halted: false });
     if (pc.ran) {
       markDispatched();
@@ -565,6 +568,15 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
       return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     }
   }
+  // Never trust instruction text from the browser. Resolve the exact current revision
+  // from this authenticated owner's reviewed assignments and the selected chat agent.
+  body = { ...body, reviewedInstructionContext: "" };
+  try {
+    reviewedInstructions = await resolveTurnInstructions(userId, body.chatId);
+    body = { ...body, reviewedInstructionContext: instructionContext(reviewedInstructions) };
+  } catch {
+    return json({ ok: false, error: "Owner-reviewed skill assignments could not be verified. Nothing was sent; refresh Skills and retry." }, 503);
+  }
   if (body.freeOnly !== undefined && typeof body.freeOnly !== "boolean") return json({ ok: false, error: "Invalid free-only setting. Nothing was sent." }, 400);
   if (body.freeOnly === true && body.composerMode !== "orchestrator") {
     const selected = typeof body.provider === "string" ? body.provider : "grok";
@@ -578,7 +590,14 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   let primaryDispatchContext: MonetaryDispatchContext | undefined;
   let primaryReservationId: string | undefined;
   let primaryDispatched = false;
-  const markPrimaryDispatched = () => { primaryDispatched = true; markDispatched(); };
+  const markPrimaryDispatched = () => {
+    primaryDispatched = true;
+    markDispatched();
+    if (!reviewedInstructionsRecorded && reviewedInstructions.length > 0) {
+      reviewedInstructionsRecorded = true;
+      void recordLoadedInstructions(userId, reviewedInstructions, taskId).catch(() => undefined);
+    }
+  };
   const settlePrimary = (result: DispatchOutcome) => settleDispatchResult(userId, primaryReservationId, result);
   const preflight = async (context = primaryDispatchContext, onReserved?: (id: string | undefined) => void, reserve = true) => {
     if (request.signal.aborted) return json({ ok: false, error: "This send was canceled.", code: "user_stopped" }, 499);
@@ -609,11 +628,26 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
   if (!environmentCatalogs) return json({ ok: false, error: "Current model catalogue evidence could not be read. No helper was called.", ...(!anyDispatched ? { dispatched: false } : {}) }, 503);
   let selectedCapabilities: ModelCapabilities | undefined;
   let customSelection: { model: string; imageInput: boolean } | undefined;
+  if (typeof body.fallbackFromProvider === "string" && body.fallbackFromProvider.trim() && typeof body.provider === "string" && body.provider.trim() && body.fallbackFromProvider.trim() !== body.provider.trim()) {
+    const fallbackAllowed = checkAiHubFallbackPolicy(userId, {
+      taskType: typeof body.composerMode === "string" && body.composerMode ? body.composerMode : "chat",
+      fromProvider: body.fallbackFromProvider.trim(),
+      toProvider: body.provider.trim(),
+      confidential: body.confidential === true,
+    });
+    if (!fallbackAllowed.allowed) return json({ ok: false, error: fallbackAllowed.reason, dispatched: false }, 403);
+  }
   if (typeof body.provider === "string" && body.provider.startsWith("custom:")) {
     const selected = parseCustomProviderChoice(body.provider);
     if (!selected.ok) return json({ ok: false, error: selected.error }, 400);
     const valid = await validateCustomProviderSelection(userId, selected, { freeOnly: body.freeOnly === true, options: { images: sanitizeAttachments(body.images), controls: controls.controls } });
     if (!valid.ok) return json({ ok: false, error: valid.error }, 400);
+    // Only OpenRouter hosts are exempted by the :free suffix; arbitrary custom endpoints remain paid until opted in.
+    const isFree = valid.host === "openrouter.ai" && isOpenRouterFreeModel(selected.model);
+    if (!isFree) {
+      const spend = checkAiHubZeroSpendForProvider(userId, { id: `custom:${selected.id}`, paid: true });
+      if (!spend.allowed) return json({ ok: false, error: spend.reason, dispatched: false }, 403);
+    }
     selectedCapabilities = valid.capabilities;
     customSelection = { model: selected.model, imageInput: valid.capabilities?.imageInput === "supported" };
   }
@@ -1010,6 +1044,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
         const routed = await runSettledDispatch(userId, primaryReservationId, () => routeSelectedModel({
           id: requestedProvider, systemPrompt: context.systemPrompt, history: context.history,
           controls: controls.controls, prompt: text, env: process.env, signal, onDelta, onDispatch: markPrimaryDispatched, fetch: globalThis.fetch,
+          circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + requestedProvider,
         }));
         return { ...routed, provider: requestedProvider === "nemotron" ? "openrouter" : requestedProvider };
       }, result => ({ text: result.text, model: result.model, requestedModel: result.requestedModel, provider: result.provider,
@@ -1158,6 +1193,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
           onDispatch: markPrimaryDispatched,
           id: selectedProvider, model: selected.model, key, prompt: text, systemPrompt: context.systemPrompt,
           history: context.history, controls: controls.controls, signal, onDelta, fetch: globalThis.fetch,
+          circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + selectedProvider,
         }));
         return { ...called, provider: selected.id };
       }, result => ({ text: result.text, model: reportedModel(result.model), requestedModel: selected.model, provider: result.provider,
@@ -1367,7 +1403,7 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
   if (!selected.ok) return selected;
   const readiness = await validateEnvironmentModel(userId, selected.provider, selected.model, { outputTokens: id === "grok" || id === "anthropic" ? 400 : undefined });
   if (!readiness.ok) return readiness;
-  if (id === "nemotron" || isOpenRouterFreeModel(selected.model)) {
+  if (id === "nemotron" || (id === "openrouter" && isOpenRouterFreeModel(selected.model))) {
     try {
       const { readFinancialSnapshot, refreshVerifiedFreePricing } = await import("./financial-policy.server.ts");
       let snapshot = await readFinancialSnapshot(userId).catch(() => null);
@@ -1448,7 +1484,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     }
   }
   if (id === "nemotron" || id === "ollama" || id === "openrouter") {
-    const result = await routeSelectedModel({ id, prompt: requestText, env: process.env, signal, fetch: transport });
+    const result = await routeSelectedModel({ id, prompt: requestText, env: process.env, signal, fetch: transport, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + id });
     return { ok: result.ok, text: result.text, error: result.error, model: result.model, provider: id, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency };
   }
   const selected = selectProvider(id, process.env);
@@ -1457,6 +1493,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
   const key = process.env[keyName] ?? "";
   if (!key) return { ok: false, text: "" };
   const called = await callConfiguredProvider({
+    circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":" + id,
     id: selected.id,
     model: selected.model,
     key,

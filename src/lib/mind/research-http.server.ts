@@ -1,6 +1,7 @@
 import { readBearerToken } from "../auth/bearer.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server.ts";
+import { decideFetchSite } from "./request-guard.ts";
 import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
 import { readJsonObjectBody } from "./request-body.ts";
 import { editResearchMetadata, listResearchReports, readResearchReport, researchVersions } from "./research-library.server.ts";
@@ -8,6 +9,7 @@ import { withFailureEnvelope } from "./failure-envelope.ts";
 
 export async function handleResearchLibrary(request: Request): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(withFailureEnvelope(value, { subsystem: "research", status, operationKind: request.method === "GET" ? "read" : "write" }), { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  if (decideFetchSite({ site: request.headers.get("sec-fetch-site"), mode: request.headers.get("sec-fetch-mode"), dest: request.headers.get("sec-fetch-dest"), method: request.method }) === "block") return json({ ok: false, error: "Cross-site request blocked." }, 403);
   let owner: string;
   try { owner = await requireUserId(readBearerToken(request)); }
   catch (error) {

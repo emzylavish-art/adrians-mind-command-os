@@ -48,7 +48,12 @@ export function shouldOffloadDataUrl(dataUrl: string | undefined): boolean {
 
 export function newMediaBlobId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return `img_${crypto.randomUUID()}`;
-  return `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+    return `img_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  throw new Error("Cryptographically secure random source unavailable.");
 }
 
 export function createMemoryBlobStore(seed: Record<string, string> = {}): MediaBlobStore & { dump(): Record<string, string> } {

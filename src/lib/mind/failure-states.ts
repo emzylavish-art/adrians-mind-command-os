@@ -328,6 +328,11 @@ export function classifyHonestFailure(message: string | FailureEnvelope): Honest
   if (/rate limited/i.test(text) || /\b429\b/.test(text) || /Too many Notion requests/i.test(text)) {
     return "rate_limited";
   }
+  // A circuit-broken destination is paused rather than claiming a fresh 429.
+  // It is still a "wait before an explicit retry" condition, not a silent failure.
+  if (/paused after repeated upstream failures/i.test(text)) {
+    return "rate_limited";
+  }
   if (CHAT_TIMEOUT_MARKERS.some((marker) => text.includes(marker))) {
     return "chat_timeout";
   }

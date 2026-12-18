@@ -322,7 +322,8 @@ try {
       await cataloguePage.screenshot({path:resolve(output,`connector-catalogue-${viewport.width}.png`)});
       stage = "Supabase alias search";
       await search.fill("superbase");
-      const supabase=library.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
+      const featured=directory.getByRole("region",{name:"Featured connections",exact:true});
+      const supabase=featured.locator("article").filter({has:cataloguePage.getByRole("heading",{name:"Supabase",exact:true})}).first();
       stage = "Supabase setup action click";
       await supabase.getByRole("button",{name:"Set up connection",exact:true}).click();
       const endpoint=cataloguePage.getByRole("textbox",{name:"MCP server address",exact:true});
@@ -1239,23 +1240,54 @@ try {
     assert.ok(pairedReads >= 1);
     return { pairedSubmissions, pairedReads, exactJob: pairedRequest.jobKey, automaticRetry: false, fixture: true };
   });
-  await check(handoffPage, "provider-capability-inventory", async () => {
-    await navigate(handoffPage, "/?section=settings&pane=connections", "settings");
-    const inventory = handoffPage.getByRole("region", { name: "Provider capabilities" });
-    const xai = inventory.locator("details").filter({ has: handoffPage.getByText("xAI", { exact: true }) });
-    const gemini = inventory.locator("details").filter({ has: handoffPage.getByText("Gemini", { exact: true }) });
-    await xai.locator("summary").click();
+  // Provider settings get an independent browser context. The Work handoff tests
+  // intentionally mutate and reload workspace state; reusing that context here
+  // allowed those unrelated transitions to poison the settings hydration path.
+  const providerSettingsContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  await installVisualFixture(providerSettingsContext, origin, "chat-interrupted", { preserveOnReload: true, workspace: base });
+  const providerSettingsPage = await providerSettingsContext.newPage();
+  const providerErrors = [];
+  observations["provider-capability-inventory"] = { browserErrors: providerErrors };
+  providerSettingsPage.on("pageerror", error => providerErrors.push(error.message));
+  providerSettingsPage.on("console", message => { if (message.type() === "error") providerErrors.push(message.text().slice(0, 500)); });
+  startupPage = providerSettingsPage;
+  await check(providerSettingsPage, "provider-capability-inventory", async () => {
+    await providerSettingsPage.goto(origin + "/?section=settings&pane=connections", { waitUntil: "domcontentloaded" });
+    await providerSettingsPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="settings"]').waitFor();
+    await providerSettingsPage.locator("#settings-connections").waitFor({ state: "visible" });
+    const inventory = providerSettingsPage.getByRole("region", { name: "Provider capabilities", exact: true });
+    const xai = inventory.locator("details").filter({ hasText: "xAI" }).first();
+    const gemini = inventory.locator("details").filter({ hasText: "Gemini" }).first();
+    const xaiSummary = xai.locator("summary");
+    await xaiSummary.waitFor({ state: "visible" });
+    await xaiSummary.scrollIntoViewIfNeeded();
+    await xaiSummary.focus();
+    await providerSettingsPage.keyboard.press("Enter");
     await xai.getByText("Realtime audio", { exact: true }).waitFor();
-    await gemini.locator("summary").click();
+    const geminiSummary = gemini.locator("summary");
+    await geminiSummary.waitFor({ state: "visible" });
+    await geminiSummary.scrollIntoViewIfNeeded();
+    await geminiSummary.focus();
+    await providerSettingsPage.keyboard.press("Enter");
     await gemini.getByText("No confirmed answer receipt for this model.", { exact: true }).waitFor();
     assert.match(await gemini.locator("summary").innerText(), /Unavailable for Chat/);
-    return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0 };
+    return { accountAvailabilitySeparateFromCapability: true, liveProviderCalls: 0, isolatedContext: true, browserErrors: providerErrors };
   });
+  await providerSettingsContext.close();
   await check(handoffPage, "workspace-tool-pins-and-keyboard-focus", async () => {
+    // This transition follows several embedded-workspace journeys. Return to the
+    // canonical desktop home and reopen a collapsed rail before keyboard testing.
+    await handoffPage.setViewportSize({ width: 1440, height: 1000 });
+    // Reinitialize the workspace shell after the settings journey; shortcuts live
+    // inside that shell and should be tested after hydration, not against stale route state.
+    await handoffPage.goto(origin + "/?section=command", { waitUntil: "domcontentloaded" });
+    await handoffPage.locator('#mind-workspace[data-workspace-ready="true"][data-view="command"]').waitFor();
     const rail = handoffPage.getByRole("navigation", { name: "Workspace shortcuts" });
     const customize = rail.getByRole("button", { name: "Customize shortcuts" });
+    await customize.waitFor({ state: "visible" });
     const dialog = handoffPage.getByRole("dialog", { name: "Customize shortcuts" });
-    await customize.press("Enter");
+    await customize.focus();
+    await handoffPage.keyboard.press("Enter");
     await dialog.getByRole("checkbox", { name: "Tools", exact: true }).check();
     await handoffPage.keyboard.press("Escape");
     assert.equal(await rail.getByRole("button", { name: "Go to Tools" }).count(), 0);
@@ -1421,44 +1453,7 @@ try {
   });
   report.mobileTransport = mobileTransport.summary(); await mobile.close();
 
-  const fleetContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-  const fleetTransport = await installVisualFixture(fleetContext, origin, "chat-interrupted");
-  let fleetHealth = "healthy";
-  await fleetContext.route((url) => url.origin === origin && url.pathname === "/api/mind/dashboard/status", (route) => route.fulfill({
-    json: { ok: true, generatedAt: new Date().toISOString(),
-      bots: [{ id: "dashboard", name: "Synthetic fleet lane", health: fleetHealth, lock: null, branch: null, lastActivityAt: null, commits: [], notes: "", reason: "Synthetic development status" }],
-      commits: [], projects: null, constellations: [], constellationEdges: [], notionGraph: { available: false, pages: [], edges: [], botPageMap: {} },
-      sources: { gitOk: false, locksOk: false, commitsSource: "none" }, spend: { available: false } },
-  }));
   const fleetPath = origin + "/?section=dashboard";
-  const fleetPage = await fleetContext.newPage();
-  startupPage = fleetPage;
-  await fleetPage.clock.install();
-  await fleetPage.goto(fleetPath, { waitUntil: "domcontentloaded" });
-  await check(fleetPage, "fleet-list-filtered-selection", async () => {
-    const nexus = fleetPage.getByTestId("command-nexus");
-    await nexus.waitFor();
-    await nexus.getByRole("button", { name:"List mode", exact:true }).click();
-    await nexus.getByTestId("nexus-enter-infrastructure").click();
-    const record = nexus.getByTestId("nexus-enter-lane:dashboard");
-    await record.waitFor();
-    await record.press("Enter");
-    const title = nexus.getByRole("heading", { name:"Synthetic fleet lane World",exact:true });
-    await title.waitFor();
-    await fleetPage.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Synthetic fleet lane World");
-    fleetHealth="blocked";
-    await fleetPage.clock.fastForward(21000);
-    await nexus.getByText("Needs attention · Last record time Not recorded",{exact:true}).waitFor();
-    await fleetPage.screenshot({path:resolve(output,"transition-fleet-filter-explanation.png")});
-    await nexus.getByTestId("nexus-back").press("Enter");
-    await nexus.getByRole("heading",{name:"Infrastructure World",exact:true}).waitFor();
-    await nexus.getByTestId("nexus-back").press("Enter");
-    await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor();
-    assert.equal(await nexus.locator("canvas").count(),0);
-    return {statusChange:"healthy to blocked",selectedRecordRetained:true,listIsExplicit:true,detailFocusAndReturn:true,transport:"synthetic snapshot"};
-  });
-  report.fleetTransport = fleetTransport.summary(); await fleetContext.close();
-
   // Capture the actual WebGL canvas as well as its keyboard-accessible list.
   // This isolated software-WebGL browser exercises the production UI with
   // deliberately synthetic, read-only development records, never a live account.

@@ -29,11 +29,21 @@ def inventory():
     for tool in manifest.get("tools", []):
         entry = tool.get("entrypoint")
         exists = False
-        if isinstance(entry, str) and entry.startswith("python"):
-            relative = entry.split(" ", 1)[1]
-            exists = (ROOT / relative).is_file()
-        elif isinstance(entry, str):
-            exists = (ROOT / entry).is_file()
+        if isinstance(entry, str):
+            raw = entry.strip()
+            for prefix in ("python3 ", "python ", "py "):
+                if raw.startswith(prefix):
+                    raw = raw[len(prefix):].strip()
+                    break
+            if raw.startswith("./"):
+                raw = raw[2:]
+            root_resolved = ROOT.resolve()
+            candidate = (root_resolved / raw).resolve()
+            try:
+                candidate.relative_to(root_resolved)
+                exists = candidate.is_file()
+            except ValueError:
+                exists = False
         status = tool.get("status")
         if status == "ready" and not exists:
             checked = "blocked"
@@ -96,9 +106,16 @@ def route_and_enqueue(payload):
     task = payload.get("task")
     if not isinstance(folder, str) or not folder.strip():
         return {"status": "blocked", "result": None, "evidence": [], "limitations": ["state_dir is required."]}
+    raw_tier = payload.get("tier", 0)
+    try:
+        tier = int(raw_tier)
+        if isinstance(raw_tier, bool):
+            raise ValueError("bool is not a tier")
+    except (TypeError, ValueError):
+        return {"status": "blocked", "result": None, "evidence": [], "limitations": ["tier must be an integer 0-4."]}
     decision = gate(
         folder,
-        tier=int(payload.get("tier", 0)),
+        tier=tier,
         approval=payload.get("approval"),
         spent=payload.get("spent"),
         limit=payload.get("limit"),

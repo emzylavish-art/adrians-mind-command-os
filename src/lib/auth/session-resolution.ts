@@ -1,5 +1,10 @@
 import type { SessionCandidate, SessionIdentity } from "./session-user.ts";
 export type SessionRead = { state: "verified"; user: SessionCandidate } | { state: "absent" | "rejected" | "unavailable" };
+/** An unconfigured authority is absent only when there is no credential to verify. */
+export function unconfiguredSessionRead(storageReady: boolean, credentialPresent: boolean): SessionRead | null {
+  if (storageReady) return null;
+  return { state: credentialPresent ? "unavailable" : "absent" };
+}
 export class SessionResolutionError extends Error {
   readonly code: "session_unavailable" | "identity_conflict" | "session_rejected";
   constructor(code: "session_unavailable" | "identity_conflict" | "session_rejected") {

@@ -1,3 +1,5 @@
+import { normalizeImageDataUrl } from "../media/data-url.ts";
+
 /**
  * Additive MCP call contract.
  *
@@ -20,7 +22,8 @@ export type McpResultCode =
   | "definition_changed"
   | "ssrf_denied"
   | "timeout"
-  | "disabled";
+  | "disabled"
+  | "circuit_open";
 
 export type McpCallTransport = { ok: boolean; status: number; ms: number };
 
@@ -61,6 +64,7 @@ export function mcpResultCode(text: string, status: string, ok: boolean): McpRes
   if (status === "timeout" || /did not answer within/i.test(text)) return "timeout";
   if (/disabled/i.test(text)) return "disabled";
   if (/private|link-local|metadata|refused/i.test(text)) return "ssrf_denied";
+  if (status === "circuit_open" || /paused after repeated upstream failures/i.test(text)) return "circuit_open";
   if (status === "unauthorized" || /returned 401|returned 403|sign in is required/i.test(text)) return "unauthorized";
   if (status === "missing_config" || /DATABASE_URL or POSTGRES_URL|CONNECTOR_TOKEN_SECRET|no token is stored|cannot be decrypted|not configured/i.test(text)) return "missing_config";
   if (status === "incompatible" || /argument schema|unexpected argument|missing /i.test(text)) return "incompatible";
@@ -94,6 +98,21 @@ export function toJsonValue(value: unknown, secret = "", depth = 0): JsonValue |
 const CONTENT_FIELDS = ["text", "data", "mimeType", "uri", "name", "blob"] as const;
 
 export function toContentPart(value: unknown, secret = ""): McpContentPart | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.type === "image") {
+    if (typeof raw.data !== "string" || typeof raw.mimeType !== "string" ||
+        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"].includes(raw.mimeType.toLowerCase()) ||
+        raw.data.length > 1_800_000 || (secret && raw.data.includes(secret))) return null;
+    const normalized = normalizeImageDataUrl(`data:${raw.mimeType};base64,${raw.data}`);
+    if (!normalized) return null;
+    const comma = normalized.indexOf(",");
+    return {
+      type: "image",
+      mimeType: normalized.slice(5, normalized.indexOf(";")),
+      data: normalized.slice(comma + 1),
+    };
+  }
   const json = toJsonValue(value, secret);
   if (!json || typeof json !== "object" || Array.isArray(json) || typeof json.type !== "string") return null;
   const part: McpContentPart = { type: json.type };
@@ -167,6 +186,7 @@ const DISPLAY_REASONS: Record<McpResultCode, string> = {
   ssrf_denied: "That address is not allowed.",
   timeout: "The server did not answer in time. Nothing was retried.",
   disabled: "The server is disabled.",
+  circuit_open: "The server is paused after repeated upstream failures. Nothing was called.",
 };
 
 /** One fixed line for a banner. The upstream body is ignored. */
@@ -182,7 +202,7 @@ export function mcpPublicException(error: unknown): { status: 401 | 500; message
 }
 
 export function reasonCode(status: string): McpResultCode {
-  if (status === "ok" || status === "definition_changed" || status === "unauthorized" || status === "missing_config" || status === "incompatible" || status === "timeout" || status === "disabled" || status === "ssrf_denied") {
+  if (status === "ok" || status === "definition_changed" || status === "unauthorized" || status === "missing_config" || status === "incompatible" || status === "timeout" || status === "disabled" || status === "ssrf_denied" || status === "circuit_open") {
     return status;
   }
   return "error";

@@ -48,6 +48,7 @@ export async function runOllamaConductor(
   try {
     response = await fetchImpl(`${base}/api/chat`, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
@@ -94,6 +95,7 @@ export async function probeOllamaConductor(
   try {
     const response = await fetchImpl(`${resolved.base}/api/tags`, {
       method: "GET",
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {

@@ -11,10 +11,10 @@ import { createAgentAccountReadTools } from "./agent-account-read-tools.server.t
 import { refreshVerifiedFreePricing } from "./financial-policy.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
-import { guardMindEnv } from "./isolation";
+import { guardMindEnv, resolveMindProjectConfig } from "./isolation";
 import { AGENT_RATE_LIMIT_REPLY, jsonRateLimited } from "./limits";
 import { consumeSharedMindRateLimit } from "./rate-limit.server.ts";
-import { decideFetchSite } from "./request-guard";
+import { decideRequestIsolation } from "./request-guard";
 import { sanitizeAttachments } from "./media/index.ts";
 import { resolveXaiInferenceApiKey } from "./xai-adapter";
 import { parseModelTierField, readJsonObjectBody } from "./request-body";
@@ -38,14 +38,7 @@ function json(body: unknown, status = 200) {
 
 export async function handleAgentRun(request: Request): Promise<Response> {
   if (request.method !== "POST") return json({ ok: false, error: "Method not allowed.", log: [] }, 405);
-  if (
-    decideFetchSite({
-      site: request.headers.get("sec-fetch-site"),
-      mode: request.headers.get("sec-fetch-mode"),
-      dest: request.headers.get("sec-fetch-dest"),
-      method: request.method,
-    }) === "block"
-  ) {
+  if (decideRequestIsolation(request) === "block") {
     return json({ ok: false, error: "Forbidden: cross-site request blocked", log: [] }, 403);
   }
   let userId: string;
@@ -85,8 +78,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   if (!limited.ok) return jsonRateLimited(AGENT_RATE_LIMIT_REPLY, limited.retryAfterSec, { log: [] });
   const gate = guardMindEnv({
     databaseUrl: resolveDatabaseUrl(process.env),
-    mindUrl: process.env.MIND_SUPABASE_URL,
-    mindRef: process.env.MIND_SUPABASE_PROJECT_REF,
+    ...resolveMindProjectConfig(process.env),
   });
   if (!gate.ok) return json({ ok: false, error: gate.error, log: [] });
   const currentContext = await readAuthorizedAgentContext(userId, read.body);
@@ -141,14 +133,21 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     const pricing = await refreshVerifiedFreePricing(userId);
     if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
-  const workspaceTools = createAgentWorkspaceReadTools(ws);
+  const workspaceTools = createAgentWorkspaceReadTools(ws, {
+    refresh: async () => {
+      const current = await readAuthorizedAgentContext(userId, read.body);
+      if (!current.ok) throw new Error(current.error);
+      return current.workspace;
+    },
+    isHalted: () => haltIsOn(userId),
+  });
   const researchTools = createAgentResearchTools(userId, { enabled: ws.toolPermissions?.research_web !== false, freeOnly: read.body.freeOnly === true });
   const accountTools = createAgentAccountReadTools(userId);
   let connectedTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
   try {
     const { databaseConfigured } = await import("./mcp/registry-store.ts");
     const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
-    connectedTools = await createAgentReadOnlyTools(userId, db);
+    connectedTools = await createAgentReadOnlyTools(userId, db, { isHalted: haltIsOn, signal: request.signal });
   } catch {
     // Owner-authorized local reads remain available; no unverified connector tools are advertised.
   }

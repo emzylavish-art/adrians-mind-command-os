@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  adaptiveBackoffMs,
+  CircuitRegistry,
+  circuitDecision,
+  circuitFailureStatus,
+  circuitRecordFailure,
+  circuitRecordSuccess,
+  DEFAULT_CIRCUIT_COOLDOWN_MS,
+  DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
+  httpStatusFromMessage,
+  providerRestrictionForStatus,
+  providerRetryAtForStatus,
+  retryAfterDelayMs,
+  retryDelayMs,
+} from "./integration-resilience.ts";
+import { readLiveApiDirectory, readLiveComponentCatalog, searchPublicNpmIntegrations } from "./connector-catalog.server.ts";
+
+function response(value: unknown, status = 200) {
+  return Response.json(value, { status, headers: { "content-type": "application/json" } });
+}
+
+describe("adaptive backoff", () => {
+  it("grows exponentially and stays inside jitter bounds", () => {
+    const low = () => 0;
+    const high = () => 0.999999;
+    const mid = () => 0.5;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const expected = 500 * 2 ** (attempt - 1);
+      assert.equal(adaptiveBackoffMs({ attempt, rng: mid, jitterRatio: 0.2 }), expected);
+      const min = adaptiveBackoffMs({ attempt, rng: low, jitterRatio: 0.2 });
+      const max = adaptiveBackoffMs({ attempt, rng: high, jitterRatio: 0.2 });
+      assert.ok(min >= expected * 0.8 - 1, `attempt ${attempt} min ${min}`);
+      assert.ok(max <= expected * 1.2 + 1, `attempt ${attempt} max ${max}`);
+      assert.ok(min < max);
+    }
+  });
+
+  it("caps at maxMs, tolerates invalid attempts and clamps jitter ratio", () => {
+    assert.equal(adaptiveBackoffMs({ attempt: 30, baseMs: 1000, maxMs: 5000, rng: () => 0.5 }), 5000);
+    assert.equal(adaptiveBackoffMs({ attempt: 0, baseMs: 100, maxMs: 100, rng: () => 0.5 }), 100);
+    assert.equal(adaptiveBackoffMs({ attempt: Number.NaN, baseMs: 200, maxMs: 200, rng: () => 0.5 }), 200);
+    // Negative or huge jitter ratios clamp to 0..0.5.
+    assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, jitterRatio: -5, rng: () => 0.5 }), 1000);
+    assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, jitterRatio: 5, rng: () => 0 }), 500);
+    // A later attempt is never scheduled sooner than an earlier one even with jitter.
+    for (let attempt = 1; attempt < 6; attempt++) {
+      assert.ok(
+        adaptiveBackoffMs({ attempt: attempt + 1, rng: () => 0 }) >= adaptiveBackoffMs({ attempt, rng: () => 0.999999 }),
+        `attempt ${attempt} ordering`,
+      );
+    }
+  });
+
+  it("parses Retry-After seconds and HTTP dates and rejects unusable values", () => {
+    const now = Date.parse("2026-12-17T12:00:00Z");
+    assert.equal(retryAfterDelayMs("12", { now }), 12_000);
+    assert.equal(retryAfterDelayMs("0", { now }), 0);
+    assert.equal(retryAfterDelayMs("Thu, 17 Dec 2026 12:05:00 GMT", { now }), 300_000);
+    assert.equal(retryAfterDelayMs("Thu, 17 Dec 2026 11:00:00 GMT", { now }), 0, "past dates clamp to zero");
+    assert.equal(retryAfterDelayMs("999999999", { now, maxMs: 60_000 }), 60_000);
+    for (const bad of ["", "abc", "-5", null, undefined, "1e5"]) {
+      assert.equal(retryAfterDelayMs(bad, { now }), null, String(bad));
+    }
+    assert.equal(retryAfterDelayMs("0.5", { now }), 500);
+
+  });
+
+  it("retryDelayMs takes the longer of server Retry-After and local backoff", () => {
+    const now = Date.parse("2026-12-17T12:00:00Z");
+    assert.equal(retryDelayMs({ attempt: 1, retryAfterHeader: "30", now, rng: () => 0.5 }), 30_000);
+    assert.equal(retryDelayMs({ attempt: 1, retryAfterHeader: "1", now, rng: () => 0.5 }), 1000);
+    assert.equal(retryDelayMs({ attempt: 1, retryAfterHeader: "garbage", now, rng: () => 0.5 }), 500);
+    assert.equal(retryDelayMs({ attempt: 2, retryAfterHeader: null, now, rng: () => 0.5 }), 1000);
+  });
+});
+
+describe("circuit breaker", () => {
+  it("opens after the failure threshold and blocks until the cooldown elapses", () => {
+    let now = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 3, cooldownMs: 10_000 });
+    assert.equal(registry.admit("dest").allowed, true);
+    registry.failure("dest", { status: 503 });
+    assert.equal(registry.snapshot("dest")?.state, "closed");
+    assert.equal(registry.snapshot("dest")?.consecutiveFailures, 1);
+    registry.failure("dest", { status: 503 });
+    assert.equal(registry.admit("dest").allowed, true);
+    registry.failure("dest", { status: 502 });
+    const open = registry.snapshot("dest")!;
+    assert.equal(open.state, "open");
+    assert.equal(open.openUntil, new Date(now + 10_000).toISOString());
+    const blocked = registry.admit("dest");
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.state, "open");
+    assert.equal(blocked.retryAt, open.openUntil);
+
+    now += 9_999;
+    assert.equal(registry.admit("dest").allowed, false);
+    now += 1;
+    const trial = registry.admit("dest");
+    assert.equal(trial.allowed, true);
+    assert.equal(trial.state, "half_open");
+    // A second concurrent caller cannot start another trial while one is pending.
+    assert.equal(registry.admit("dest").allowed, false);
+  });
+
+  it("re-admits a half-open trial after the lease expires when no result is recorded", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 120_000 });
+    registry.failure("dest", { status: 503 });
+    now += 5_000;
+    const first = registry.admit("dest");
+    assert.equal(first.allowed, true);
+    assert.equal(first.state, "half_open");
+    // The trial caller never records a result (crash / early return).
+    assert.equal(registry.admit("dest").allowed, false);
+    // The blocked caller is told when a fresh trial may start, never a past time.
+    const blocked = registry.admit("dest");
+    assert.equal(blocked.allowed, false);
+    assert.equal(Date.parse(blocked.retryAt ?? "") >= now, true);
+    now += 5_000;
+    const retry = registry.admit("dest");
+    assert.equal(retry.allowed, true, "a lease expiry must not wedge the circuit half-open forever");
+    assert.equal(retry.state, "half_open");
+    assert.equal(registry.success("dest").state, "closed");
+  });
+
+  it("doubles the cooldown for repeated failed trials up to the cap and resets on success", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 12_000 });
+    registry.failure("dest", { status: 500 });
+    assert.equal(registry.snapshot("dest")?.cooldownMs, 5_000);
+    now += 5_000;
+    assert.equal(registry.admit("dest").state, "half_open");
+    registry.failure("dest", { status: 500 });
+    assert.equal(registry.snapshot("dest")?.cooldownMs, 10_000);
+    now += 10_000;
+    registry.admit("dest");
+    registry.failure("dest", { status: 500 });
+    assert.equal(registry.snapshot("dest")?.cooldownMs, 12_000, "capped at maxCooldownMs");
+    now += 12_000;
+    registry.admit("dest");
+    const closed = registry.success("dest");
+    assert.equal(closed.state, "closed");
+    assert.equal(closed.consecutiveFailures, 0);
+    assert.equal(closed.cooldownMs, 5_000);
+    assert.equal(registry.admit("dest").allowed, true);
+  });
+
+  it("does not trip the circuit for non-retryable client errors like 400 or 404", () => {
+    const registry = new CircuitRegistry({ now: () => 0, failureThreshold: 2 });
+    registry.failure("dest", { status: 404 });
+    registry.failure("dest", { status: 404 });
+    registry.failure("dest", { status: 400 });
+    assert.equal(registry.snapshot("dest")?.state, "closed");
+    assert.equal(registry.snapshot("dest")?.consecutiveFailures, 0);
+    assert.equal(registry.admit("dest").allowed, true);
+    assert.equal(circuitFailureStatus(429), true);
+    assert.equal(circuitFailureStatus(500), true);
+    assert.equal(circuitFailureStatus(null), true, "transport failures count");
+    assert.equal(circuitFailureStatus(400), false);
+    assert.equal(circuitFailureStatus(403), false);
+  });
+
+  it("honours a longer Retry-After when opening the circuit", () => {
+    const registry = new CircuitRegistry({ now: () => 10_000, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    registry.failure("dest", { status: 429, retryAfterHeader: "120" });
+    assert.equal(registry.snapshot("dest")?.openUntil, new Date(10_000 + 120_000).toISOString());
+  });
+
+  it("records and describes state using pure helpers without a registry", () => {
+    const now = 0;
+    const opened = circuitRecordFailure(undefined, "k", { now: () => now, failureThreshold: 1, cooldownMs: 1_000 });
+    assert.equal(opened.state, "open");
+    assert.equal(opened.openedAt, new Date(0).toISOString());
+    const denied = circuitDecision(opened, "k", { now: () => 500 });
+    assert.equal(denied.allowed, false);
+    const allowed = circuitDecision(opened, "k", { now: () => 1_000 });
+    assert.equal(allowed.allowed, true);
+    assert.equal(allowed.snapshot.state, "half_open");
+    const closed = circuitRecordSuccess(allowed.snapshot, "k", { now: () => 2_000 });
+    assert.equal(closed.state, "closed");
+    assert.equal(DEFAULT_CIRCUIT_COOLDOWN_MS > 0, true);
+    assert.equal(DEFAULT_CIRCUIT_FAILURE_THRESHOLD >= 1, true);
+  });
+
+  it("derives HTTP status from existing error text and delegates restrictions to the provider lifecycle", () => {
+    assert.equal(httpStatusFromMessage("Catalog source returned HTTP 503."), 503);
+    assert.equal(httpStatusFromMessage("The provider returned 429 (rate limit)."), null);
+    assert.equal(httpStatusFromMessage(""), null);
+    assert.equal(providerRestrictionForStatus(401), "credentials_rejected");
+    assert.equal(providerRestrictionForStatus(402), "billing_required");
+    assert.equal(providerRestrictionForStatus(429), "rate_limited");
+    assert.equal(providerRestrictionForStatus(500), null);
+    assert.equal(providerRetryAtForStatus(429, "30", 0), new Date(30_000).toISOString());
+    assert.equal(providerRetryAtForStatus(503, null, 0), new Date(60_000).toISOString());
+    assert.equal(providerRetryAtForStatus(400, "30", 0), null);
+  });
+
+  it("describe() output is sanitized operator text and resets cleanly", () => {
+    const registry = new CircuitRegistry({ now: () => 0, failureThreshold: 1, cooldownMs: 1_000 });
+    assert.equal(registry.describe("dest"), null);
+    registry.failure("dest", { status: 500 });
+    assert.match(registry.describe("dest") ?? "", /Circuit open after 1 failure/);
+    registry.reset();
+    assert.equal(registry.describe("dest"), null);
+  });
+});
+
+describe("catalog discovery circuits", () => {
+  it("stops hammering an upstream after consecutive failures and falls back to bundled data", async () => {
+    const circuits = new CircuitRegistry({ now: () => 0, failureThreshold: 2, cooldownMs: 60_000 });
+    let calls = 0;
+    const failing = (async () => { calls++; return response({ error: "down" }, 503); }) as typeof fetch;
+    for (let i = 0; i < 2; i++) {
+      const result = await readLiveApiDirectory({ refresh: true, fetchImpl: failing, circuits });
+      assert.equal(result.ok, true, "bundled fallback stays available");
+      if (result.ok) assert.equal(result.status, "bundled");
+    }
+    assert.equal(calls, 2);
+    const paused = await readLiveApiDirectory({ refresh: true, fetchImpl: failing, circuits });
+    assert.equal(calls, 2, "open circuit must not contact the upstream again");
+    assert.equal(paused.ok, true);
+    if (paused.ok) {
+      assert.equal(paused.status, "bundled");
+      assert.match(paused.warning ?? "", /paused after repeated upstream failures/);
+    }
+  });
+
+  it("recovers the circuit after a successful call and keeps an independent key per source", async () => {
+    let now = 0;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 1_000 });
+    let calls = 0;
+    const failing: typeof fetch = async () => { calls++; return response({}, 500); };
+    const passing: typeof fetch = async () => { calls++; return response({}, 200); };
+    await readLiveComponentCatalog({ refresh: true, fetchImpl: failing, circuits });
+    assert.equal(calls, 1);
+    await readLiveComponentCatalog({ refresh: true, fetchImpl: passing, circuits });
+    assert.equal(calls, 1, "open circuit blocks the second call");
+    assert.equal((await searchPublicNpmIntegrations("browser", 0, {
+      circuits, fetchImpl: (async () => { calls++; return response({ objects: [], total: 0 }); }) as typeof fetch,
+    })).ok, true);
+    assert.equal(calls, 2, "another source has its own circuit state");
+    now += 1_000;
+    const sha = (letter: string) => letter.repeat(40);
+    const rows = Array.from({ length: 100 }, (_, index) => ({ path: "component_" + index, type: "tree", sha: index.toString(16).padStart(40, "0") }));
+    const healthy: typeof fetch = async (input) => {
+      calls++;
+      const url = String(input);
+      if (url.endsWith("/commits/master")) return response({ sha: sha("a"), commit: { tree: { sha: sha("b") } } });
+      if (url.endsWith("/git/trees/" + sha("b"))) return response({ sha: sha("b"), truncated: false, tree: [{ path: "components", type: "tree", sha: sha("c") }] });
+      return response({ sha: sha("c"), truncated: false, tree: rows });
+    };
+    const recovered = await readLiveComponentCatalog({ refresh: true, circuits, fetchImpl: healthy });
+    assert.equal(recovered.ok, true);
+    if (recovered.ok) assert.equal(recovered.status, "live");
+    assert.equal(calls, 5);
+    assert.equal(circuits.snapshot("pipedream-components")?.state, "closed");
+  });
+
+  it("respects 4xx validation-style responses without tripping the circuit on the first failure", async () => {
+    const circuits = new CircuitRegistry({ now: () => 0, failureThreshold: 2, cooldownMs: 1_000 });
+    const limited = await searchPublicNpmIntegrations("browser", 0, {
+      circuits,
+      fetchImpl: (async () => response({ error: "rate limited" }, 429)) as typeof fetch,
+    });
+    assert.equal(limited.ok, false);
+    if (!limited.ok) assert.match(limited.error, /HTTP 429/);
+    // 429 counts as a destination failure, so the next failure opens the circuit.
+    await searchPublicNpmIntegrations("browser", 0, {
+      circuits,
+      fetchImpl: (async () => response({ error: "rate limited" }, 429)) as typeof fetch,
+    });
+    assert.equal(circuits.snapshot("npm-registry-search")?.state, "open");
+  });
+});

@@ -3676,25 +3676,44 @@ button[aria-pressed="true"] {
 .speak-float {
   position: fixed;
   z-index: 500;
-  right: .75rem;
-  bottom: max(4.5rem, env(safe-area-inset-bottom));
-  width: min(20rem, calc(100vw - 1.5rem));
-  padding: .75rem;
+  left: 50%;
+  right: auto;
+  bottom: max(.75rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  width: min(260px, calc(100vw - 1.5rem));
+  height: 44px;
+  min-height: 44px;
+  padding: 4px 7px;
   border: 1px solid #5f6577;
-  border-radius: 1rem;
+  border-radius: 9999px;
   background: #141723;
   color: #f6f6fa;
   box-shadow: 0 .5rem 2.5rem #0008;
 }
+body:has(.nexus-bottom-telemetry) .speak-float {
+  bottom: max(8rem, calc(7.5rem + env(safe-area-inset-bottom)));
+}
 .speak-float button {
-  min-height: 44px;
-  padding-inline: .55rem;
-  border-radius: .5rem;
+  min-height: 32px;
+  padding-inline: .45rem;
+  border-radius: 9999px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .speak-float button:hover, .speak-float button:focus-visible { background: #30364c; }
-.speak-float__handle { display: flex; justify-content: space-between; align-items: center; width: 100%; cursor: grab; touch-action: none; font-weight: 650; }
-.speak-float__buttons { display: flex; flex-wrap: wrap; }
+.speak-float__handle { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; width: auto; cursor: grab; touch-action: none; font-weight: 650; }
+.speak-float__status { flex: 1 1 auto; min-width: 0; overflow: hidden; color: #b9c3d7; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.speak-float__expand { flex: 0 0 auto; }
+.speak-float__more { position: relative; flex: 0 0 auto; }
+.speak-float__more summary { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 9999px; cursor: pointer; list-style: none; font-size: 15px; }
+.speak-float__more summary::-webkit-details-marker { display: none; }
+.speak-float__menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 510; display: grid; min-width: 190px; gap: 5px; padding: 8px; border: 1px solid #5f6577; border-radius: 10px; background: #141723; box-shadow: 0 .5rem 2.5rem #0008; }
+.speak-float__menu button { width: 100%; justify-content: flex-start; border-radius: 10px; }
 .speak-float__reply { max-height: 5rem; margin-block: .4rem; overflow: auto; overflow-wrap: anywhere; }
+
 
 /* Branded plugin surfaces: restrained depth, readable states and consistent publisher marks. */
 .plugin-catalog {
@@ -3814,4 +3833,36 @@ body #root .shell[data-view="research"] select {
   max-width: 100%;
   min-width: 0;
   width: 100%;
+}
+
+/* Keep the 440px Controls Bento usable without hiding the durable controls.
+   The compact persistence card sits beside model selection; navigation actions
+   use the full second row instead of forcing the whole popover into a scroll area. */
+[data-testid="controls-menu"] .controls-shelf {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start !important;
+  align-content: start !important;
+  gap: 8px !important;
+}
+[data-testid="controls-menu"] .controls-shelf > [data-menu-cluster="Active model"] {
+  grid-column: auto !important;
+}
+[data-testid="controls-menu"] .controls-shelf > [data-menu-cluster] {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: none !important;
+  align-content: start;
+}
+[data-testid="controls-menu"] .controls-shelf > [data-menu-cluster="Control center"] {
+  grid-column: 1 / -1;
+}
+@media (max-width: 520px) {
+  [data-testid="controls-menu"] .controls-shelf {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-testid="controls-menu"] .controls-shelf > [data-menu-cluster="Control center"] {
+    grid-column: auto;
+  }
 }

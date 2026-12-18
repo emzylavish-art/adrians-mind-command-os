@@ -119,14 +119,13 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
           <span className="os-shell-name">Adrian&apos;s Mind</span>
           <span className="os-shell-ver">OS</span>
         </div>
-        <div className="os-shell-links" role="list">
+        <div className="os-shell-links">
           {ITEMS.map(({ key, to, label, shortcut, Icon }) => {
             const isCurrent = key === active;
             return (
               <Link
                 key={key}
                 to={to}
-                role="listitem"
                 aria-current={isCurrent ? "page" : undefined}
                 title={`${label} (${shortcut})`}
                 className="os-shell-link"
@@ -166,7 +165,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
             type="button"
             className="os-shell-cmdk"
             onClick={openOsCommandPalette}
-            aria-label="Open command palette — Jump ⌘K"
+            aria-label="Jump ⌘K — open command palette"
             data-testid="os-rail-cmdk"
           >
             <Search size={11} aria-hidden="true" />

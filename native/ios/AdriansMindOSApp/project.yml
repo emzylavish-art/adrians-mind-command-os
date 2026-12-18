@@ -1,0 +1,26 @@
+name: AdrianMindOS
+options:
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  ProviderBrainVault:
+    path: ../ProviderBrainVault
+targets:
+  AdrianMindOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: AdrianMindOSApp
+        excludes:
+          - Info.plist
+    dependencies:
+      - package: ProviderBrainVault
+        product: ProviderBrainVault
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.adriansmindos.app
+        PRODUCT_NAME: "Adrian's Mind OS"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: AdrianMindOSApp/Info.plist
+        CODE_SIGNING_ALLOWED: "NO"
