@@ -50,6 +50,7 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<{
   status: number;
   json: () => Promise<unknown>;
   text: () => Promise<string>;
+  headers?: { get(name: string): string | null };
 }>;
 
 export type TokenAuthStyle = "basic" | "body" | "basic_and_body" | "public";
@@ -261,7 +262,7 @@ export async function exchangeAuthorizationCode(
     json = provider.normalizeTokenJson(json);
   }
   if (!response.ok || !json || typeof json.access_token !== "string") {
-    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     return { ok: false, error: safeTokenExchangeError(response.status) };
   }
   const hints = provider.parseAccount(json);
@@ -447,7 +448,7 @@ export async function disconnectProvider(
       revokeOk = await revocationSucceeded(provider.revokeStyle, response);
       if (circuits) {
         if (revokeOk) circuits.success(circuitKey);
-        else if (!response || response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response?.status ?? null });
+        else if (!response || response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response?.status ?? null, retryAfterHeader: response?.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       }
       revokeDetail = revokeOk
         ? "Provider revoke succeeded; local token cleared."

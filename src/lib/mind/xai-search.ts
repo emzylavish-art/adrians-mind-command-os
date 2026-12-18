@@ -249,7 +249,7 @@ export async function searchWithGrok(
     return { ok: false, configured: true, citations: [], error };
   }
   if (!response.ok) {
-    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     const record = body && typeof body === "object" ? (body as { error?: { message?: unknown } | string }) : {};
     const raw = typeof record.error === "string" ? record.error : typeof record.error?.message === "string" ? record.error.message : "";
     return {

@@ -16,6 +16,7 @@ export type NotionFetch = (url: string, init?: RequestInit) => Promise<{
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
+  headers?: { get(name: string): string | null };
 }>;
 
 const NOTION_VERSION = "2022-06-28";
@@ -88,7 +89,7 @@ async function notionApi(
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    if (circuit && (response.status === 429 || response.status >= 500)) circuit.registry.failure(circuit.key, { status: response.status });
+    if (circuit && (response.status === 429 || response.status >= 500)) circuit.registry.failure(circuit.key, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     // Provider error bodies may contain private page text or credentials. Never relay them.
     const message = response.status === 401 ? "Notion authorization is invalid or expired." : response.status === 403 ? "Notion denied access to this page." : response.status === 429 ? "Notion rate limited this read. Wait before checking again." : `Notion returned HTTP ${response.status}.`;
     return { ok: false, text: `${message} No page content was retrieved.` };

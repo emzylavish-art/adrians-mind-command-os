@@ -337,7 +337,7 @@ async function performSingleSearch(input: {
   }
   try {
     if (!response.ok) {
-      if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+      if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
       return { ok: false, configured: true, citations: [], error: `The search provider returned ${response.status}. No citations were created.` };
     }
     let raw: string;

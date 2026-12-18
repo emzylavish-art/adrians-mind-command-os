@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "objective": "Extend the 429 Retry-After forwarding from the newly gated adapters to every older gated adapter that still recorded a bare status, so one explicit server wait is honoured on every outbound live path.",
+  "constraints": "Widen fetch stub types only with an optional headers.get; no behaviour change for 5xx/408/transport; no edits to dashboard/**, src/components/**, loopback clients or dead modules.",
+  "sourceOfTruth": "src/lib/mind (fleet-gmail, nuance-live, adrian-pc.server, native-connector-read.server, research, xai-search, pc-vision.server, voice/client-secret, media/cloud/drive, notification-transports.server, connectors/oauth-provider, connectors/google-account.server, image-analyze, mcp/tools), docs/integrations/resilience.md.",
+  "scope": "Pass retryAfterHeader on 429 failure records in the 13 remaining gated adapters that had a Response or a header-bearing stub type, widen the three FetchLike types with an optional headers.get, and add a guard test that all 23 adapters forward Retry-After.",
+  "acceptanceCriteria": [
+    "Every gated adapter listed in the guard test records retryAfterHeader on a 429 failure.",
+    "Stub-based tests that return objects without headers keep compiling and passing (optional chaining).",
+    "tsc and the 14 impacted suites plus the 2 new helper suites pass."
+  ],
+  "implementation": {
+    "summary": "Added retryAfterHeader on 429 failure records across the 13 older gated adapters; widened FetchLike in image-analyze, mcp/tools NotionFetch, oauth-provider FetchLike and google-account FetchLike with optional headers; added a source-level guard test asserting all 23 adapters forward Retry-After.",
+    "files": [
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/nuance-live.ts",
+      "src/lib/mind/adrian-pc.server.ts",
+      "src/lib/mind/native-connector-read.server.ts",
+      "src/lib/mind/research.ts",
+      "src/lib/mind/xai-search.ts",
+      "src/lib/mind/pc-vision.server.ts",
+      "src/lib/mind/voice/client-secret.ts",
+      "src/lib/mind/media/cloud/drive.ts",
+      "src/lib/mind/notification-transports.server.ts",
+      "src/lib/mind/connectors/oauth-provider.ts",
+      "src/lib/mind/connectors/google-account.server.ts",
+      "src/lib/mind/image-analyze.ts",
+      "src/lib/mind/mcp/tools.ts",
+      "src/lib/mind/integration-resilience.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (14 adapter suites) -> 114 pass, 0 fail",
+    "node --experimental-strip-types --test (image-analyze, image-analysis-dispatch, mcp, mcp-registry, integration-resilience) -> 44 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Stub responses without headers return undefined from optional chaining and the breaker falls back to the default cooldown, which is the pre-existing behaviour."
+}

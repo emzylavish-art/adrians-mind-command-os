@@ -111,7 +111,7 @@ export async function listGoogleDriveFiles(input: {
     return { ok: false, error: "Google Drive refused the stored token. Nothing was listed.", state: "not_connected" };
   }
   if (!res.ok) {
-    circuit?.failure(input.circuitKey ?? "", { status: res.status });
+    circuit?.failure(input.circuitKey ?? "", { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
   circuit?.success(input.circuitKey ?? "");
@@ -191,7 +191,7 @@ export async function fetchGoogleDriveFile(input: {
     return { ok: false, error: "Google Drive refused the stored token. Nothing was downloaded." };
   }
   if (!res.ok) {
-    circuit?.failure(input.circuitKey ?? "", { status: res.status });
+    circuit?.failure(input.circuitKey ?? "", { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
   }
   circuit?.success(input.circuitKey ?? "");

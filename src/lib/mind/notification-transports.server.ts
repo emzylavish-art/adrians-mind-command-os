@@ -90,7 +90,7 @@ export function notificationTransports(
         const outcome = providerOutcome(result.status, true);
         if (registry) {
           if (outcome === "accepted") registry.success(NOTIFICATION_PUSH_CIRCUIT_KEY);
-          else if (result.status === 429 || result.status >= 500 || result.status === 408) registry.failure(NOTIFICATION_PUSH_CIRCUIT_KEY, { status: result.status });
+          else if (result.status === 429 || result.status >= 500 || result.status === 408) registry.failure(NOTIFICATION_PUSH_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
         }
         return outcome;
       } catch {
@@ -109,7 +109,7 @@ export function notificationTransports(
         });
         if (!result.ok) {
           if (registry && (result.status === 429 || result.status >= 500 || result.status === 408)) {
-            registry.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: result.status });
+            registry.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
           }
           return providerOutcome(result.status);
         }

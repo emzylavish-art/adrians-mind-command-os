@@ -1,7 +1,7 @@
 import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
 /** Verified Google userinfo; no token or unverified JWT claims leave this module. */
 export type GoogleIdentity = { email: string | null; subject: string | null };
-type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown> }>;
+type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown>; headers?: { get(name: string): string | null } }>;
 
 export function emailFromGoogleUserinfo(json: unknown): string | null {
   if (!json || typeof json !== "object") return null;
@@ -38,7 +38,7 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
       });
       if (!response.ok || controller.signal.aborted) {
         const status = response.status ?? null;
-        if (!controller.signal.aborted && registry && (status === 429 || (status !== null && status >= 500) || status === 408)) registry.failure(googleUserinfoCircuitKey, { status });
+        if (!controller.signal.aborted && registry && (status === 429 || (status !== null && status >= 500) || status === 408)) registry.failure(googleUserinfoCircuitKey, { status, retryAfterHeader: status === 429 ? response.headers?.get("retry-after") ?? null : null });
         return null;
       }
       const identity = identityFromGoogleUserinfo(await response.json().catch(() => null));

@@ -287,3 +287,25 @@ describe("408 counts toward the circuit breaker", () => {
     assert.equal(registry.admit("dest-408").allowed, false);
   });
 });
+
+describe("429 Retry-After reaches the breaker from every gated adapter", () => {
+  const files = [
+    "xai-adapter.ts", "media/imagine.ts", "media/video.ts", "kimi/plugin-catalog.server.ts",
+    "notion.ts", "voice-cloning/provider.ts", "connectors/hyperbrowser-mcp.ts",
+    "whisper-flow/llm-refine.ts", "legacy-turn.server.ts", "fleet-gmail.ts",
+    "nuance-live.ts", "adrian-pc.server.ts", "native-connector-read.server.ts",
+    "research.ts", "xai-search.ts", "pc-vision.server.ts", "voice/client-secret.ts",
+    "media/cloud/drive.ts", "notification-transports.server.ts",
+    "connectors/oauth-provider.ts", "connectors/google-account.server.ts",
+    "image-analyze.ts", "mcp/tools.ts",
+  ];
+  it("each adapter forwards the Retry-After header on its 429 failure record", async () => {
+    const { readFileSync } = await import("node:fs");
+    const missing: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(new URL("./" + file, import.meta.url), "utf8");
+      if (!/retryAfterHeader/.test(source)) missing.push(file);
+    }
+    assert.deepEqual(missing, [], "adapters that dropped Retry-After on 429: " + missing.join(", "));
+  });
+});

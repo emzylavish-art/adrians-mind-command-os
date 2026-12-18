@@ -78,7 +78,7 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
       headers: { authorization: "Bearer " + token, accept: "application/json", ...(body ? { "content-type": "application/json", "Notion-Version": "2022-06-28" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) {
       // An auth refusal or a client error is not an upstream outage.
-      if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+      if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       throw new ReadError(label + " refused the read (HTTP " + response.status + "). Check its authorization and quota.");
     }
     return limitedJson(response);
