@@ -33,7 +33,8 @@
     "Run research-archive SQL migrations and regression contracts in the isolated PostgreSQL 16 GitHub Actions service.",
     "Verify the SQL fixture has the archive table columns, RLS state, roles and fixture rows required by the tests.",
     "Run the repository production-verification and APEX workflows on the exact PR head.",
-    "Inspect the final diff and confirm no migration is applied to the connected Supabase project or any production database."
+    "Inspect the final diff and confirm no migration is applied to the connected Supabase project or any production database.",
+    "Verify all GitHub Actions references in the new archive SQL workflow are pinned to immutable commit SHAs."
   ],
   "risks": "The SQL migrations are source-only candidates. Their behavior remains unverified until executed against a disposable Supabase/PostgreSQL branch. The connected research archive has not been changed by this PR."
 }
