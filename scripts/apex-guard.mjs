@@ -60,7 +60,7 @@ export function validateRecordSet(entries, changedFiles) {
     const recordPath = typeof entry?.path === "string" ? entry.path : "<unknown record>";
     const record = entry?.record;
     const declared = Array.isArray(record?.implementation?.files)
-      ? new Set(record.implementation.files.filter((file) => typeof file === "string").map((file) => file.replaceAll("\\\\", "/")))
+      ? new Set(record.implementation.files.filter((file) => typeof file === "string").map((file) => file.replaceAll("\\", "/")))
       : new Set();
     const scopedFiles = changedFiles.filter((file) => declared.has(file));
     const recordErrors = validateRecord(record, scopedFiles);
