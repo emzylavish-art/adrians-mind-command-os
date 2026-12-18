@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Enforce the Adrian Mind MCP application's configured spend cap even when the owner override flag is enabled, including the production Worker bundle.",
+  "constraints": "Do not deploy to Cloudflare, change production secrets or environment variables, call OpenAI/provider APIs, spend money, place trades, merge, or alter production accounting. Preserve owner override as an informational/administrative flag only; it must never bypass the application cap.",
+  "sourceOfTruth": "Current main source in workers/adrians-mind-mcp-tools/src/index.js and deployed-worker bundle workers/adrians-mind-mcp/bundle/index.js set paused=false when MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1 and spent_usd >= limit_usd, and report cap_enforced=false. This permits the app-level cap to be bypassed. PR branch changes the source and both generated bundles to keep the cap enforced.",
+  "scope": "Correct app-budget decision logic in the nonproduction test Worker source and the production Worker bundle; add exact regression coverage for both decision state and no-upstream behavior when the owner override flag is set.",
+  "acceptanceCriteria": [
+    "The app budget is paused whenever spent_usd is greater than or equal to limit_usd, regardless of owner override.",
+    "Invalid budget values fail closed.",
+    "The owner override remains visible as metadata but cannot change paused, cap_enforced, or app_cap.",
+    "When the cap is exhausted with owner override enabled, model.generate does not call the upstream provider.",
+    "The production Worker bundle and test Worker source implement the same cap decision.",
+    "No live provider request or Cloudflare deployment is performed."
+  ],
+  "implementation": {
+    "summary": "Remove owner-override bypass from budgetDecision in the source and both bundles; add tests for cap decision parity and for an exhausted budget preventing upstream calls even when owner override is set.",
+    "files": [
+      "workers/adrians-mind-mcp-tools/bundle/index.js",
+      "workers/adrians-mind-mcp-tools/src/index.js",
+      "workers/adrians-mind-mcp-tools/src/index.test.js",
+      "workers/adrians-mind-mcp/bundle/index.js"
+    ]
+  },
+  "verification": [
+    "Run the worker's Node test suite including owner-override and upstream-not-called regression cases.",
+    "Verify both source and production bundle report paused=true, cap_enforced=true, and app_cap=bounded when spent reaches the limit with owner override enabled.",
+    "Run the repository production-verification workflow and inspect exact-head results.",
+    "Inspect final diff to confirm no production environment variables, secrets, deployments, or provider calls changed."
+  ],
+  "risks": "Cloudflare production Worker version and runtime behavior remain unverified because Cloudflare deployment/log access is not connected. The code repair is a candidate only until owner-approved deployment and read-only runtime verification."
+}
