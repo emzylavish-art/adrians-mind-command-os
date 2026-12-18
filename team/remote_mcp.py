@@ -13,6 +13,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import pinned_https
 from pinned_https import PinnedRequestError, pinned_https_post
 from pathlib import Path
 
