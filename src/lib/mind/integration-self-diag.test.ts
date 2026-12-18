@@ -481,3 +481,18 @@ describe("research search circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "research:search"), false);
   });
 });
+
+describe("voice circuit evidence", () => {
+  it("only claims a paused voice surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "voice:xai"), false);
+    const paused = report({ integrationCircuits: { "voice:xai": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "voice:xai")!;
+    assert.equal(cap.kind, "voice");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "voice:xai")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "voice:xai": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "voice:xai"), false);
+  });
+});

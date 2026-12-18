@@ -80,3 +80,5 @@ Attaching a native Google editor file from Drive (`media/cloud/drive.ts` `fetchG
 ## GitHub public API rate limits
 
 The GitHub repository watch (`github-repository-watch.server.ts`) reads the `x-ratelimit-reset` or `retry-after` header from a 403/429 response and reports the exact reset time in both the error text and a structured `retryAt` field (`Retry after <ISO>`). Without a reset hint it keeps the previous wording ("Retry after the reset window") and never invents a time. The watch still creates no empty research report on a rate-limited response.
+
+- `voice:xai` is surfaced as a paused capability (`blockedReason: "circuit_open"`, kind `voice`) only while its owner-scoped voice breaker (`voice:session`, `voice:tts` or `voice:stt`) is open and unexpired; by default the register reports no voice capability row.

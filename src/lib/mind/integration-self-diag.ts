@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -374,6 +374,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "research:search",
         label: "Research web search",
         kind: "research-search",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const voiceCircuit = input.integrationCircuits?.["voice:xai"];
+    const voicePaused = Boolean(voiceCircuit && voiceCircuit.state === "open"
+      && (!voiceCircuit.openUntil || !Number.isFinite(Date.parse(voiceCircuit.openUntil)) || Date.parse(voiceCircuit.openUntil) > now));
+    if (voicePaused) {
+      evidence["voice:xai"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "xAI voice and speech are paused after repeated upstream failures; next explicit attempt after " + String(voiceCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "voice:xai",
+        label: "xAI voice and speech",
+        kind: "voice",
         usable: false,
         blockedReason: "circuit_open",
         health: null,

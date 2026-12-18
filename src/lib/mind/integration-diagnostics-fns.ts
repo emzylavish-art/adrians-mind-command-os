@@ -97,6 +97,17 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["research:search"] = { state: "open", openUntil };
     }
 
+    // xAI voice routes keep one breaker per stage; any open stage pauses voice.
+    const voiceOpen = [
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":voice:session"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":voice:tts"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":voice:stt"),
+    ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (voiceOpen.length) {
+      const openUntil = voiceOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["voice:xai"] = { state: "open", openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,
