@@ -102,7 +102,7 @@ covering the entire PR diff. `.apex/records/integration-pr140-delivery.json` cov
 - Loopback / companion / same-origin fetches intentionally ungated (`kimi/hosted/*`,
   `voice/composed-browser.ts`, `chat-share-client.ts`).
 - `resolveStorageToken` refreshes OAuth only for `google_drive` (Dropbox/OneDrive refresh not wired).
-- Dead `providerBoardCards` / `UNWIRED_PROVIDERS` in `selection-routing.ts`; OpenClaw
-  evidence `configured: null`; no cross-provider failover.
+- `providerBoardCards` was removed from `selection-routing.ts` (it had no production caller; `UNWIRED_PROVIDERS` stays because `isUnwiredProvider`/`legacyProviderOption`/`gateTurn` use it).
+- OpenClaw evidence `configured: null` is intentional; cross-provider failover is reported as a read-only diagnostic (`failover` block), never an automatic reroute.
 - Circuit state is process-local and per owner; GitHub reset window capped by `maxCooldownMs`.
 - No parallel subagent tooling exists in the sandbox — work was sequential single-operator.
