@@ -43,13 +43,13 @@ provider path, plus honest diagnostics and a health-register surface for paused 
 
 ## Diagnostics and health register
 
-- `integration-health-register.ts` — 32 catalogue rows, `IntegrationKind` extended with
-  `research-search`, `media-storage`, `github-watch`, `voice`, `paperclip-bridge`; rows added for
-  `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`, `github:skill-source`, `paperclip:snapshot`.
+- `integration-health-register.ts` — 33 catalogue rows, `IntegrationKind` extended with
+  `research-search`, `media-storage`, `github-watch`, `voice`, `paperclip-bridge`, `notification`; rows added for
+  `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`, `github:skill-source`, `paperclip:snapshot`, `notification:delivery`.
 - `integration-self-diag.ts` — emits a paused capability (`blockedReason: "circuit_open"`)
   **only while** the matching breaker is open and unexpired: `research:search`,
   `voice:xai`, `media:storage`, `github:repository-watch`, `gmail:fleet-adapter`, `github:skill-source`, `paperclip:snapshot`,
-  `custom:connection`. Never emitted by default.
+  `custom:connection`, `notification:delivery`. Never emitted by default.
 - `integration-diagnostics-fns.ts` — aggregates the per-stage owner snapshots into
   `integrationCircuits` with the latest `openUntil`.
 - Docs: `docs/integrations/resilience.md`, `docs/integrations/health-register.md`,

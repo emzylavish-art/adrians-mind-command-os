@@ -89,3 +89,4 @@ The GitHub repository watch (`github-repository-watch.server.ts`) reads the `x-r
 
 - `github:skill-source` is surfaced as a paused capability (`blockedReason: "circuit_open"`, kind `github-watch`) only while the process-wide GitHub skill-source breaker (`github:skill-source`) is open and unexpired; no row is reported by default.
 - `paperclip:snapshot` (kind `paperclip-bridge`) is catalogued as the owner-bound Paperclip read-only bridge; it is surfaced as a paused capability (`blockedReason: "circuit_open"`) only while its breaker is open and unexpired.
+- `notification:delivery` (kind `notification`) is catalogued as the workspace notification surface (Resend email + browser push, concealed text only); it is surfaced as a paused capability (`blockedReason: "circuit_open"`) only while `notification:email` or `notification:push` is open and unexpired.

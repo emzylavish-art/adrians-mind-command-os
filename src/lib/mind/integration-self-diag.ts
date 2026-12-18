@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -437,6 +437,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "paperclip:snapshot",
         label: "Paperclip bridge",
         kind: "paperclip-bridge",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const notificationCircuit = input.integrationCircuits?.["notification:delivery"];
+    const notificationPaused = Boolean(notificationCircuit && notificationCircuit.state === "open"
+      && (!notificationCircuit.openUntil || !Number.isFinite(Date.parse(notificationCircuit.openUntil)) || Date.parse(notificationCircuit.openUntil) > now));
+    if (notificationPaused) {
+      evidence["notification:delivery"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Notification delivery is paused after repeated upstream failures; next explicit attempt after " + String(notificationCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "notification:delivery",
+        label: "Workspace notifications",
+        kind: "notification",
         usable: false,
         blockedReason: "circuit_open",
         health: null,

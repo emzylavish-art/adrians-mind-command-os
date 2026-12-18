@@ -115,6 +115,15 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
     }
 
+    // Notification email and push providers are shared; either open breaker pauses delivery.
+    const notificationOpen = ["notification:email", "notification:push"]
+      .map((key) => sharedIntegrationCircuits.snapshot(key))
+      .filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (notificationOpen.length) {
+      const openUntil = notificationOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["notification:delivery"] = { state: "open", openUntil };
+    }
+
     // Paperclip status uses a single owner-bound bridge with one process-wide breaker.
     const paperclipCircuit = sharedIntegrationCircuits.snapshot("paperclip:snapshot");
     if (paperclipCircuit && paperclipCircuit.state === "open") {

@@ -584,3 +584,18 @@ describe("paperclip bridge circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "paperclip:snapshot"), false);
   });
 });
+
+describe("notification delivery circuit evidence", () => {
+  it("only claims a paused notification surface while delivery breakers are open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "notification:delivery"), false);
+    const paused = report({ integrationCircuits: { "notification:delivery": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "notification:delivery")!;
+    assert.equal(cap.kind, "notification");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "notification:delivery")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "notification:delivery": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "notification:delivery"), false);
+  });
+});
