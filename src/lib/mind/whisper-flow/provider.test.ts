@@ -78,6 +78,8 @@ describe("C5 explicit legacy Whisper Flow destinations", () => {
       "./halt.server": { haltIsOn: async () => false },
       "./voice/usage.server": { createVoiceUsageTracker: () => ({ fetch: () => fetchImpl, error: null }) },
       "./whisper-flow/provider": { parseWhisperFlowRoute, transcribeWhisperFlowAudio: (input: Parameters<typeof transcribeWhisperFlowAudio>[0]) => transcribeWhisperFlowAudio({ ...input, env, secretsPath: "/dev/null", handyFetchImpl: async () => assert.fail("selected cloud cannot try local") }) },
+      "./integration-resilience": await import("../integration-resilience.ts"),
+      "./voice/stage-circuit": await import("../voice/stage-circuit.ts"),
     };
     const exports: { transcribeDictation?: (data: unknown) => Promise<{ ok: boolean; provider?: string }>; refineDictationOptional?: (data: unknown) => Promise<{ ok: boolean }> } = {};
     type Chain = { middleware: () => Chain; validator: () => Chain; handler: (fn: (input: unknown) => unknown) => (data: unknown) => unknown };
