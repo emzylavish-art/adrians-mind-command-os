@@ -82,7 +82,7 @@ export function resolveStorageAccessToken(
     return {
       ok: false,
       reason: "not_connected",
-      detail: `${service} is not connected. Connect it on ServiceBoard (MCP Integration owns OAuth), or set ${envKey}.`,
+      detail: `${service} is not connected. Connect it in Plugins & Connections, or set ${envKey}.`,
     };
   }
   if (typeof record.accessToken === "string" && record.accessToken.trim()) {

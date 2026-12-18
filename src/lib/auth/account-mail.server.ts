@@ -1,9 +1,19 @@
 import { createHash } from "node:crypto";
-import { accountMailConfiguration } from "./account-mail";
+import { accountMailConfiguration } from "./account-mail.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../mind/integration-resilience.ts";
 
 type Sender = NonNullable<ReturnType<typeof accountMailConfiguration>>;
 
-export async function sendAccountMail(config: Sender, action: "verify" | "reset", to: string, token: string) {
+/** Process-wide key: account mail runs before any owner session exists. */
+export const ACCOUNT_MAIL_CIRCUIT_KEY = "account-mail:resend";
+
+export async function sendAccountMail(
+  config: Sender,
+  action: "verify" | "reset",
+  to: string,
+  token: string,
+  deps: { fetch?: typeof fetch; circuits?: CircuitRegistry } = {},
+) {
   const verify = action === "verify";
   const link = new URL(verify ? "/api/auth/verify-email" : "/login", config.origin);
   if (verify) {
@@ -14,8 +24,11 @@ export async function sendAccountMail(config: Sender, action: "verify" | "reset"
     link.hash = new URLSearchParams({ reset: token }).toString();
   }
   const idempotencyKey = createHash("sha256").update(action + ":" + token).digest("hex");
+  const circuits = deps.circuits ?? sharedIntegrationCircuits;
+  const admitted = circuits.admit(ACCOUNT_MAIL_CIRCUIT_KEY);
+  if (!admitted.allowed) return false;
   try {
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await (deps.fetch ?? fetch)("https://api.resend.com/emails", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
       headers: { authorization: "Bearer " + config.key, "content-type": "application/json", "idempotency-key": "adrian-account-" + idempotencyKey },
       body: JSON.stringify({
@@ -24,9 +37,15 @@ export async function sendAccountMail(config: Sender, action: "verify" | "reset"
           + "\n\n" + link.href + "\n\nIf you did not request this, you can ignore this email.",
       }),
     });
+    if (response.status === 429 || response.status >= 500) {
+      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status });
+    } else if (response.ok) {
+      circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+    }
     const receipt = response.ok ? await response.json() : null;
     return typeof receipt?.id === "string" && receipt.id.length > 0;
   } catch {
+    circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: null });
     return false;
   }
 }

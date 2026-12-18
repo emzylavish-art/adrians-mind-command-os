@@ -144,3 +144,27 @@ test("source check errors are recorded without changing the imported version", a
   assert.equal(result.watches[0]?.importedCommit, "b".repeat(40));
   assert.match(result.watches[0]?.lastError ?? "", /rate limit/i);
 });
+
+test("skill source reads are circuit-gated: an open breaker refuses without contacting GitHub", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { SKILL_SOURCE_CIRCUIT_KEY } = await import("./skill-upstream.server.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const f = fixture({ status: 429 });
+  // Two upstream failures open the breaker (the injected request still runs for these).
+  for (let i = 0; i < 2; i += 1) {
+    const failed = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: f.request, circuits });
+    assert.equal(failed.ok, false);
+  }
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "open");
+  const callsBefore = f.calls.length;
+  const paused = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: f.request, circuits });
+  assert.equal(paused.ok, false);
+  if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+  assert.equal(f.calls.length, callsBefore, "no GitHub read is made while the breaker is open");
+  // After the cooldown a healthy check closes the breaker.
+  clock += 6_000;
+  const healthy = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: fixture().request, circuits });
+  assert.equal(healthy.ok, true);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed");
+});

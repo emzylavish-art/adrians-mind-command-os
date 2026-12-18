@@ -180,7 +180,7 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
     return {
       ok: false,
       error:
-        "No storage accounts are connected. Connect Google Drive, Dropbox, and/or OneDrive on ServiceBoard (or set MIND_GOOGLE_DRIVE_TOKEN / MIND_DROPBOX_TOKEN / MIND_ONEDRIVE_TOKEN).",
+        "No storage accounts are connected. Connect Google Drive, Dropbox, and/or OneDrive in Plugins & Connections (or set MIND_GOOGLE_DRIVE_TOKEN / MIND_DROPBOX_TOKEN / MIND_ONEDRIVE_TOKEN).",
       code: "not_connected",
     };
   }

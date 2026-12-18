@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the in-app voice call route (POST /api/mind/voice/call), which drove xAI speech, transcription and chat through a private tracked fetch and bypassed every shared breaker.",
+  "constraints": "Reuse the existing voice stage keys (owner:<id>:voice:tts|stt) through voice/stage-circuit.ts so one owner outage pauses both the HTTP voice routes and the RPC voice functions; gate the answer model turn on the owner provider key chat uses (owner:<id>:grok). Never change responses on non-circuit paths; auth/validation refusals never count; no new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/voice/call.server.ts, src/lib/mind/voice/stage-circuit.ts, src/lib/mind/integration-resilience.ts, src/lib/mind/voice/call-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Admit before the caller-prompt speech, before transcription, before the answer chat, and before the reply speech; record 429/5xx/transport failures and successes; injectable circuits for tests; regression test and docs.",
+  "acceptanceCriteria": [
+    "Both speech turns admit on owner:<id>:voice:tts and transcription admits on owner:<id>:voice:stt via admitVoiceStage.",
+    "The answer chat turn admits on owner:<id>:grok via sharedProviderCircuits and records success/failure only for upstream failures.",
+    "While a stage breaker is open the handler returns a 200 ok:false paused message naming retryAt and makes no further provider call.",
+    "Production defaults to sharedIntegrationCircuits/sharedProviderCircuits; injected registries are honoured."
+  ],
+  "implementation": {
+    "summary": "Wrapped the four outbound calls in handleVoiceCall with the shared voice-stage admission and the owner provider breaker, added an injectable deps object, wrote call-circuit.test.ts (3 tests) and documented the gating.",
+    "files": [
+      "src/lib/mind/voice/call.server.ts",
+      "src/lib/mind/voice/call-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/voice/call-circuit.test.ts -> 3 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The call route records a stage refusal before any usage reservation is settled; dispatch settlement still runs through runSettledDispatch so budget accounting is unchanged. A paused answer turn returns HTTP 200 with ok:false to match the voice surfaces' existing contract."
+}

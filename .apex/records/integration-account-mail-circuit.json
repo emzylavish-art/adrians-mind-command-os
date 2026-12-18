@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the last ungated outbound integration: Resend account verification and password-reset mail, so a Resend outage is not hammered on every sign-up attempt.",
+  "constraints": "No owner session exists before sign-in, so the key is process-wide (account-mail:resend). A send is never retried automatically; while open the caller gets the same false result as an unacknowledged send. 4xx validation refusals do not count as outages. No new routes, no secrets in notes, no component edits.",
+  "sourceOfTruth": "src/lib/auth/account-mail.server.ts, src/lib/auth/account-mail.test.ts, docs/integrations/resilience.md.",
+  "scope": "Circuit admit before the Resend fetch, failure on 429/5xx/transport only, success on a 2xx send, injectable fetch/circuits for tests, regression test and docs.",
+  "acceptanceCriteria": [
+    "While the account-mail breaker is open, sendAccountMail returns false and issues no Resend request.",
+    "Three consecutive 503s open the breaker (threshold 3); a 4xx refusal leaves it closed; a successful send resets consecutiveFailures.",
+    "Tests inject fetch and a CircuitRegistry so the production shared registry is untouched."
+  ],
+  "implementation": {
+    "summary": "Wrapped the Resend send in the shared circuit breaker using a process-wide key, added sendAccountMail dependency injection for fetch/circuits, wrote account-mail.test.ts (2 tests) and documented the gating.",
+    "files": [
+      "src/lib/auth/account-mail.server.ts",
+      "src/lib/auth/account-mail.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/auth/account-mail.test.ts -> 2 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Circuit state is process-local: a cold start begins closed. Because the key is not owner-scoped, one owner's failed sends count for all — intentional, since Resend's availability is global."
+}

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
 import type { SkillSourceWatch } from "./types.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+export const SKILL_SOURCE_CIRCUIT_KEY = "github:skill-source";
 
 const API_ORIGIN = "https://api.github.com";
 const MAX_SOURCE_BYTES = 20_000;
@@ -15,7 +18,7 @@ export type PublicSkillSourceResult =
   | { ok: true; unchanged: true; repository: string; path: string; commitSha: string; license: string; sourceUrl: string }
   | { ok: true; unchanged: false; repository: string; path: string; commitSha: string; blobSha: string; license: string; sourceUrl: string; contentHash: string; title: string; summary: string; markdown: string }
   | { ok: false; error: string };
-export type PublicSkillSourceDependencies = { request?: Request; lookup?: (hostname: string) => Promise<string[]>; token?: string | null };
+export type PublicSkillSourceDependencies = { request?: Request; lookup?: (hostname: string) => Promise<string[]>; token?: string | null; circuits?: CircuitRegistry | null };
 
 function validRepository(value: string): { owner: string; repo: string } | null {
   const parts = value.trim().split("/");
@@ -69,6 +72,14 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
   const knownCommit = input.knownCommit?.trim() ?? "";
   if (knownCommit && !/^[a-f0-9]{40}$/i.test(knownCommit)) return { ok: false, error: "The saved source commit is invalid; nothing was acknowledged." };
   const signal = AbortSignal.timeout(20_000);
+  // Injected request without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = dependencies.circuits === undefined
+    ? (dependencies.request ? null : sharedIntegrationCircuits)
+    : dependencies.circuits;
+  const admitted = circuits ? circuits.admit(SKILL_SOURCE_CIRCUIT_KEY) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "GitHub skill source checks are paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + "." };
+  }
   const request: Request = dependencies.request ?? ((url, abort) => defaultRequest(url, abort, hostname =>
     resolveAndPinMcpHostname(hostname, dependencies.lookup), dependencies.token ?? process.env.GITHUB_SKILL_SOURCE_TOKEN));
   const { owner, repo } = repository;
@@ -95,6 +106,7 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
     if (!commitSha) return { ok: false, error: "The latest skill source commit could not be verified." };
     const sourceUrl = "https://github.com/" + owner + "/" + repo + "/blob/" + commitSha + "/" + input.path.split("/").map(encodeURIComponent).join("/");
     if (knownCommit && knownCommit.toLowerCase() === commitSha.toLowerCase()) {
+      circuits?.success(SKILL_SOURCE_CIRCUIT_KEY);
       return { ok: true, unchanged: true, repository: name, path: input.path, commitSha, license, sourceUrl };
     }
     const fileValue = await readJson(request, root + "/contents/" + input.path.split("/").map(encodeURIComponent).join("/") + "?ref=" + commitSha, signal);
@@ -116,6 +128,7 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
     if (/private key|BEGIN [A-Z ]*PRIVATE|sk-live|xai-|api[_-]?key\s*[:=]/i.test(markdown)) return { ok: false, error: "The source appears to contain credentials. It was not imported." };
     const details = parseSkillMarkdown(markdown);
     if (!details) return { ok: false, error: "The file is not a valid Agent Skill with name and description frontmatter." };
+    circuits?.success(SKILL_SOURCE_CIRCUIT_KEY);
     return {
       ok: true, unchanged: false, repository: name, path: input.path, commitSha,
       blobSha: typeof file.sha === "string" && /^[a-f0-9]{40}$/i.test(file.sha) ? file.sha : "",
@@ -123,7 +136,9 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
       title: details.title, summary: details.summary, markdown,
     };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "The GitHub skill source check failed." };
+    const message = error instanceof Error ? error.message : "The GitHub skill source check failed.";
+    if (circuits && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: null });
+    return { ok: false, error: message };
   }
 }
 

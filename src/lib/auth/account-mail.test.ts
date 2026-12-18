@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { CircuitRegistry } from "../mind/integration-resilience.ts";
+import type { CircuitRegistry as CircuitRegistryType } from "../mind/integration-resilience.ts";
+
+// The module is plain TS; import with a fixed deterministic registry per test.
+import { sendAccountMail, ACCOUNT_MAIL_CIRCUIT_KEY } from "./account-mail.server.ts";
+
+const config = { origin: "https://app.example.com", from: "Adrian <no-reply@example.com>", key: "re_test" };
+
+function response(status: number, body: unknown = { id: "email_1" }) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as unknown as Response;
+}
+
+describe("account mail circuit breaker", () => {
+  it("records a 429/5xx failure and pauses sends without calling Resend while open", async () => {
+    const circuits = new CircuitRegistry({ failureThreshold: 3, cooldownMs: 30_000 });
+    let calls = 0;
+    const failing = (async () => { calls += 1; return response(503); }) as unknown as typeof fetch;
+
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-" + i, { fetch: failing, circuits }), false);
+    }
+    assert.equal(calls, 3);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "open");
+
+    // An open breaker refuses without contacting the provider.
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-open", { fetch: failing, circuits }), false);
+    assert.equal(calls, 3);
+  });
+
+  it("a successful send closes the circuit; a 4xx refusal is not counted as an outage", async () => {
+    const circuits = new CircuitRegistry({ failureThreshold: 2, cooldownMs: 30_000 });
+    const ok = (async () => response(200)) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "verify", "o@example.com", "tok-ok", { fetch: ok, circuits }), true);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.consecutiveFailures, 0);
+
+    const bad = (async () => response(422, {})) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "verify", "o@example.com", "tok-bad", { fetch: bad, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed");
+  });
+});

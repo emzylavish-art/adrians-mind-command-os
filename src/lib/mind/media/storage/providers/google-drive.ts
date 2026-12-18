@@ -30,7 +30,7 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
           headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         });
         if (res.status === 401 || res.status === 403) {
-          return { ok: true, connected: false, detail: "Google Drive refused the token. Reconnect on ServiceBoard." };
+          return { ok: true, connected: false, detail: "Google Drive refused the token. Reconnect Google Drive in Plugins & Connections." };
         }
         if (!res.ok) {
           return { ok: false, connected: false, detail: `Google Drive health check returned ${res.status}.` };

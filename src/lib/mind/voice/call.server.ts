@@ -16,6 +16,8 @@ import { recordReceipt } from "../receipts.server.ts";
 import { dispatchContext, reserveDispatchAttempt, runSettledDispatch } from "../dispatch-attempt.ts";
 import { directChatWithFallback, speakWithFallback, transcribeWithFallback } from "./provider-fallback.ts";
 import { createVoiceUsageTracker } from "./usage.server.ts";
+import { admitVoiceStage } from "./stage-circuit.ts";
+import { sharedIntegrationCircuits, sharedProviderCircuits, type CircuitRegistry } from "../integration-resilience.ts";
 
 const run = promisify(execFile);
 
@@ -36,7 +38,10 @@ async function wavFromMpeg(bytes: Uint8Array): Promise<Uint8Array> {
   }
 }
 
-export async function handleVoiceCall(request: Request): Promise<Response> {
+export async function handleVoiceCall(
+  request: Request,
+  deps: { circuits?: CircuitRegistry | null; providerCircuits?: CircuitRegistry } = {},
+): Promise<Response> {
   let userId = "";
   try {
     userId = await requireUserId(readBearerToken(request));
@@ -72,6 +77,8 @@ export async function handleVoiceCall(request: Request): Promise<Response> {
     return json({ ok: false, error: reserved.error, approvalId: reserved.approvalId, dispatched: false }, reserved.status);
   }
   const outcome = await runSettledDispatch(userId, reserved.reservationId, async () => {
+    const circuits = deps.circuits === undefined ? sharedIntegrationCircuits : deps.circuits;
+    const providerCircuits = deps.providerCircuits ?? sharedProviderCircuits;
     const usage = createVoiceUsageTracker(userId);
     let dispatched = false;
     const trackedFetch = (stage: "speech" | "transcription" | "answer") => {
@@ -81,7 +88,10 @@ export async function handleVoiceCall(request: Request): Promise<Response> {
         return inner(...args);
       };
     };
+    const speechStage = admitVoiceStage(circuits, userId, "tts");
+    if (!speechStage.allowed) return { ok: false, dispatched: false, response: json({ ok: false, error: speechStage.error }, 200) };
     const caller = await speakWithFallback({ text: "Say only the word cedarline.", voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    speechStage.finish({ ok: caller.ok, error: caller.ok ? undefined : caller.error });
     if (!caller.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || caller.error }, usage.error ? 503 : 502) };
     let audio: Uint8Array = Buffer.from(caller.audio, "base64");
     let mime = "audio/mpeg";
@@ -94,10 +104,20 @@ export async function handleVoiceCall(request: Request): Promise<Response> {
       // The speech file can still be transcribed as mpeg when conversion is unavailable.
     }
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
+    const transcriptionStage = admitVoiceStage(circuits, userId, "stt");
+    if (!transcriptionStage.allowed) return { ok: false, dispatched, response: json({ ok: false, error: transcriptionStage.error }, 200) };
     const heard = await transcribeWithFallback({ bytes: audio, xaiKey: key, filename, mime, fetchImpl: trackedFetch("transcription") });
+    transcriptionStage.finish({ ok: heard.ok, error: heard.ok ? undefined : heard.error, code: heard.ok ? undefined : heard.code });
     if (!heard.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || heard.error }, usage.error ? 503 : 502) };
     const chatKey = resolveXaiInferenceApiKey() || key;
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
+    // The answer turn is a model provider dispatch, not a voice stage: gate it on
+    // the same owner xAI provider breaker used by chat turns.
+    const answerKey = "owner:" + userId + ":grok";
+    const answerAdmitted = providerCircuits.admit(answerKey);
+    if (!answerAdmitted.allowed) {
+      return { ok: false, dispatched, response: json({ ok: false, error: "The answer model is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (answerAdmitted.retryAt ?? "the cooldown") + ".", heard: heard.text }, 200) };
+    }
     const chat = await directChatWithFallback({
       xaiKey: chatKey,
       fetchImpl: trackedFetch("answer"),
@@ -107,10 +127,15 @@ export async function handleVoiceCall(request: Request): Promise<Response> {
         { role: "user", content: heard.text },
       ],
     });
+    if (chat.ok) providerCircuits.success(answerKey);
+    else if (/did not answer|returned 429|returned 5\d\d|could not be read|timed out|network/i.test(chat.error)) providerCircuits.failure(answerKey, { status: null });
     if (!chat.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || chat.error, heard: heard.text }, usage.error ? 503 : 502) };
     const reply = chat.text.replace(/[^A-Za-z0-9-]/g, "").slice(0, 40) || chat.text.slice(0, 40);
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
+    const replyStage = admitVoiceStage(circuits, userId, "tts");
+    if (!replyStage.allowed) return { ok: false, dispatched, response: json({ ok: false, error: replyStage.error, heard: heard.text, reply }, 200) };
     const spoken = await speakWithFallback({ text: reply, voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    replyStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error });
     if (!spoken.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || spoken.error, heard: heard.text, reply }, usage.error ? 503 : 502) };
     await recordReceipt(userId, { state: "EXECUTED", action: "speak-call", detail: `Heard and spoke a reply. Provider ${spoken.provider}.` });
     return { ok: true, dispatched, response: json({ ok: true, heard: heard.text, reply, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider }) };

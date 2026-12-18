@@ -113,6 +113,12 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
     }
 
+    // GitHub skill-source checks use one process-wide breaker (no owner namespace).
+    const skillCircuit = sharedIntegrationCircuits.snapshot("github:skill-source");
+    if (skillCircuit && skillCircuit.state === "open") {
+      integrationCircuits["github:skill-source"] = { state: "open", openUntil: skillCircuit.openUntil };
+    }
+
     // Media storage keeps one breaker per destination service; any open one pauses rotation.
     const storageOpen = ["google_drive", "dropbox", "onedrive"]
       .map((service) => sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":storage:" + service))
@@ -120,6 +126,21 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     if (storageOpen.length) {
       const openUntil = storageOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
       integrationCircuits["media:storage"] = { state: "open", openUntil };
+    }
+
+    // Vision keeps one breaker per surface; any open one pauses vision analysis.
+    const visionOpen = [
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":vision:image"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":vision:screenshot"),
+    ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (visionOpen.length) {
+      const openUntil = visionOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["vision:analysis"] = { state: "open", openUntil };
+    }
+
+    const nuanceCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":nuance:session");
+    if (nuanceCircuit && nuanceCircuit.state === "open") {
+      integrationCircuits["nuance:live"] = { state: "open", openUntil: nuanceCircuit.openUntil };
     }
 
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });

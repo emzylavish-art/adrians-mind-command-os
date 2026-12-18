@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Resolve the merge from origin/main so the branch typechecks: main's revert (4f053f16) left src/lib/mind/ai-provider-config.server.ts truncated at 218 lines with 60 downstream TypeScript errors, which the clean merge inherited. Restore the complete module from the branch's pre-merge tree and re-apply main's own listAiProviders recovery-persist behaviour on top.",
+  "constraints": "Do not lose any main behaviour: the listAiProviders default_model recovery/persist loop from main (393cf516) is re-applied verbatim on the restored full module. No API surface removed; no new routes; no test relaxations.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-config.server.ts (pre-merge branch version HEAD^1 plus origin/main:393cf516 listAiProviders loop).",
+  "scope": "One merged module reconcile commit after the origin/main merge.",
+  "acceptanceCriteria": [
+    "npx tsc --noEmit reports 0 errors on the merged branch.",
+    "The full ai-provider-config.server.ts module (all previously exported functions incl. executeCustomChat, executeCustomAgentRound, saveAiProvider, deleteAiProvider, rotateAiProviderKey, setAiProviderModel, discoverAiModels, listAiProviderDependencies, validateCustomProviderSelection, validateCustomAgentProviderSelection, aiProviderSpeechCredential, parseCustomProviderChoice) is present.",
+    "main's listAiProviders loop that persists a recovered default_model (selectedModelAvailable && defaultModel !== row.default_model) is present.",
+    "Existing ai-provider-config and ai-provider-lifecycle tests pass."
+  ],
+  "implementation": {
+    "summary": "Restored the complete ai-provider-config.server.ts from the pre-merge branch and re-applied main's listAiProviders recovery-persist update on top.",
+    "files": ["src/lib/mind/ai-provider-config.server.ts"]
+  },
+  "verification": [
+    "npx tsc --noEmit -p tsconfig.json -> exit 0",
+    "node --experimental-strip-types --test src/lib/mind/ai-provider-config.server.test.ts -> 4 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/ai-provider-lifecycle.test.ts -> 13 pass, 0 fail"
+  ],
+  "risks": "This file is another account's surface (provider configuration). Restoring it is required for a coherent branch because main is currently type-broken; Account One should confirm main's intended full version before the final merge."
+}

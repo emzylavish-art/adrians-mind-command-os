@@ -36,7 +36,7 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
           headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         });
         if (res.status === 401 || res.status === 403) {
-          return { ok: true, connected: false, detail: "Dropbox refused the token. Reconnect on ServiceBoard." };
+          return { ok: true, connected: false, detail: "Dropbox refused the token. Reconnect Dropbox in Plugins & Connections." };
         }
         if (!res.ok) {
           return { ok: false, connected: false, detail: `Dropbox health check returned ${res.status}.` };

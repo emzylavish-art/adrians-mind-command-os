@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -425,6 +425,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
   }
 
   {
+    const skillCircuit = input.integrationCircuits?.["github:skill-source"];
+    const skillPaused = Boolean(skillCircuit && skillCircuit.state === "open"
+      && (!skillCircuit.openUntil || !Number.isFinite(Date.parse(skillCircuit.openUntil)) || Date.parse(skillCircuit.openUntil) > now));
+    if (skillPaused) {
+      evidence["github:skill-source"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "GitHub skill source checks are paused after repeated upstream failures; next explicit attempt after " + String(skillCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "github:skill-source",
+        label: "GitHub skill sources",
+        kind: "github-watch",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
     const storageCircuit = input.integrationCircuits?.["media:storage"];
     const storagePaused = Boolean(storageCircuit && storageCircuit.state === "open"
       && (!storageCircuit.openUntil || !Number.isFinite(Date.parse(storageCircuit.openUntil)) || Date.parse(storageCircuit.openUntil) > now));
@@ -437,6 +458,48 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "media:storage",
         label: "Media storage rotation",
         kind: "media-storage",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const visionCircuit = input.integrationCircuits?.["vision:analysis"];
+    const visionPaused = Boolean(visionCircuit && visionCircuit.state === "open"
+      && (!visionCircuit.openUntil || !Number.isFinite(Date.parse(visionCircuit.openUntil)) || Date.parse(visionCircuit.openUntil) > now));
+    if (visionPaused) {
+      evidence["vision:analysis"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Vision analysis is paused after repeated upstream failures; next explicit attempt after " + String(visionCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "vision:analysis",
+        label: "Vision analysis",
+        kind: "vision",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const nuanceCircuit = input.integrationCircuits?.["nuance:live"];
+    const nuancePaused = Boolean(nuanceCircuit && nuanceCircuit.state === "open"
+      && (!nuanceCircuit.openUntil || !Number.isFinite(Date.parse(nuanceCircuit.openUntil)) || Date.parse(nuanceCircuit.openUntil) > now));
+    if (nuancePaused) {
+      evidence["nuance:live"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Nuance live video is paused after repeated upstream failures; next explicit attempt after " + String(nuanceCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "nuance:live",
+        label: "Nuance live video",
+        kind: "nuance",
         usable: false,
         blockedReason: "circuit_open",
         health: null,
