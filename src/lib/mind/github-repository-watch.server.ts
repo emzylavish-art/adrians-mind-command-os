@@ -338,7 +338,9 @@ export async function inspectGithubRepository(
     return { ok: true, owner, repo, report: result };
   } catch (error) {
     if (error instanceof RateLimitError) {
-      circuits?.failure(circuitKey, { status: 429 });
+      // Honour GitHub's exact reset window when it is known so the breaker does
+      // not re-probe while the API is still rate limited.
+      circuits?.failure(circuitKey, { status: 429, retryAfterHeader: error.retryAt ?? null });
       return { ok: false, owner, repo, error: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) };
     }
     if (!(input.signal?.aborted)) {

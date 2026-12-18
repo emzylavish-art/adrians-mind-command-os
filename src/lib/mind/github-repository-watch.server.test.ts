@@ -190,3 +190,19 @@ test("a repeatedly failing GitHub watch pauses per owner and recovers after the 
   assert.equal(recovered.ok, true, recovered.error ?? "recovery should succeed");
   assert.equal(circuits.snapshot(key)?.state, "closed");
 });
+
+test("a rate-limit reset time extends the breaker cooldown beyond the default", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const clock = Date.parse("2026-12-17T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const key = "owner:owner-rl:github:watch";
+  const deps = {
+    fetchImpl: async () => Response.json({ message: "rate limited" }, { status: 429, headers: { "retry-after": "120" } }),
+    now: () => new Date(clock), circuits, circuitKey: key,
+  };
+  const result = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-rl" }, deps);
+  assert.equal(result.ok, false);
+  const snapshot = circuits.snapshot(key)!;
+  assert.equal(snapshot.state, "open");
+  assert.equal(Date.parse(snapshot.openUntil ?? "") > clock + 5_000, true, "reset window extends the cooldown");
+});
