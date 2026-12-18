@@ -9057,7 +9057,7 @@ ${message.content}`;
                     {!ws.files.some((file) => !libraryProjectId || file.projectId === libraryProjectId) && (
                       <li className="empty-state py-6">
                         <img src="/empty/empty-folder.svg" alt="" />
-                        <p className="text-muted">No files yet.</p>
+                        <p className="text-muted">No files yet — upload a PDF, Markdown, CSV, or JSON to read it here.</p>
                       </li>
                     )}
                     {ws.files.filter((file) => !libraryProjectId || file.projectId === libraryProjectId).map((file) => (
