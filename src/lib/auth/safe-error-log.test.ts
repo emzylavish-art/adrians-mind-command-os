@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { safeAuthErrorDetails } from "./safe-error-log";
+import { safeAuthErrorDetails } from "./safe-error-log.ts";
 
 test("redacts credentials, bearer tokens, emails and URL query strings", () => {
   const details = safeAuthErrorDetails(new Error("Login failed for alice@example.com Bearer abc.def.ghi token=secret123 api_key=private https://example.test/callback?code=one-time"), "iad1::req-123");
