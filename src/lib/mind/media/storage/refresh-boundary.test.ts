@@ -53,3 +53,14 @@ describe("storage OAuth refresh boundary", () => {
     if (!direct.ok) assert.equal(direct.reason, "encrypted_only");
   });
 });
+
+describe("storage placeholder sentinel", () => {
+  it("recognises generated placeholder emails and never real addresses", async () => {
+    const { isPlaceholderStorageEmail, defaultStorageAccountsFile, STORAGE_PLACEHOLDER_SUFFIX } = await import("./config.ts");
+    const defaults = defaultStorageAccountsFile();
+    assert.equal(defaults.accounts.every((account) => isPlaceholderStorageEmail(account.accountEmail)), true);
+    assert.equal(defaults.accounts.find((account) => account.service === "google_drive")?.accountEmail, "google_drive-" + STORAGE_PLACEHOLDER_SUFFIX);
+    assert.equal(isPlaceholderStorageEmail("owner@example.org"), false);
+    assert.equal(isPlaceholderStorageEmail(""), false);
+  });
+});

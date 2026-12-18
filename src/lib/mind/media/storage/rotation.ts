@@ -1,4 +1,4 @@
-import { orderedEnabledAccounts, loadStorageAccountsConfig } from "./config.ts";
+import { isPlaceholderStorageEmail, orderedEnabledAccounts, loadStorageAccountsConfig } from "./config.ts";
 import { resolveStorageAccessToken, resolveStorageToken, isStorageAccountConnected } from "./credentials.ts";
 import { appendStorageAudit } from "./audit.ts";
 import { bumpLedgerUsed, readLedgerUsed, setLedgerUsed } from "./ledger.ts";
@@ -241,7 +241,7 @@ export async function storageStatusForOwner(
   for (const account of accounts) {
     const tokenResult = await resolveStorageToken(ownerId, account.service, env);
     const connected = tokenResult.ok;
-    const placeholder = account.accountEmail.endsWith("placeholder@example.com");
+    const placeholder = isPlaceholderStorageEmail(account.accountEmail);
     if (placeholder && !connected) {
       out.push({
         service: account.service,

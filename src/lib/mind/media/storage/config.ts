@@ -9,24 +9,35 @@ import {
 } from "./types.ts";
 import { localDataPath } from "../../../local-data.ts";
 
+/** Suffix that marks a generated placeholder address (never a real connected account). */
+export const STORAGE_PLACEHOLDER_SUFFIX = "placeholder@example.com";
+
+export function isPlaceholderStorageEmail(accountEmail: string): boolean {
+  return accountEmail.endsWith(STORAGE_PLACEHOLDER_SUFFIX);
+}
+
+function placeholderEmail(service: StorageService): string {
+  return `${service}-${STORAGE_PLACEHOLDER_SUFFIX}`;
+}
+
 const DEFAULT_ACCOUNTS: StorageAccountConfig[] = [
   {
     service: "google_drive",
-    accountEmail: "drive-placeholder@example.com",
+    accountEmail: placeholderEmail("google_drive"),
     capBytes: DEFAULT_CAPS.google_drive,
     order: 1,
     enabled: true,
   },
   {
     service: "dropbox",
-    accountEmail: "dropbox-placeholder@example.com",
+    accountEmail: placeholderEmail("dropbox"),
     capBytes: DEFAULT_CAPS.dropbox,
     order: 2,
     enabled: true,
   },
   {
     service: "onedrive",
-    accountEmail: "onedrive-placeholder@example.com",
+    accountEmail: placeholderEmail("onedrive"),
     capBytes: DEFAULT_CAPS.onedrive,
     order: 3,
     enabled: true,
@@ -59,7 +70,7 @@ function normalizeAccount(raw: unknown, index: number): StorageAccountConfig | n
   if (!raw || typeof raw !== "object") return null;
   const row = raw as Record<string, unknown>;
   if (!isService(row.service)) return null;
-  const email = typeof row.accountEmail === "string" && row.accountEmail.trim() ? row.accountEmail.trim() : `${row.service}-placeholder@example.com`;
+  const email = typeof row.accountEmail === "string" && row.accountEmail.trim() ? row.accountEmail.trim() : placeholderEmail(row.service);
   const cap =
     typeof row.capBytes === "number" && Number.isFinite(row.capBytes) && row.capBytes > 0
       ? Math.floor(row.capBytes)
