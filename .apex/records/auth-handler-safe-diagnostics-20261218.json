@@ -29,7 +29,8 @@
     "Exact-head GitHub typecheck, lint and test workflows are pending.",
     "Run five redaction/diagnostic unit tests, including camel-case secrets, cookie headers, provider tokens and private-key blocks.",
     "Run six redaction/diagnostic unit tests, including database URL userinfo and auth/CSRF token fields.",
-    "Test imports use explicit .ts extensions to match the repository's Node --experimental-strip-types test runner."
+    "Test imports use explicit .ts extensions to match the repository's Node --experimental-strip-types test runner.",
+    "Validate URL-userinfo redaction runs before email redaction so database usernames/passwords are fully removed."
   ],
   "risks": "This change improves future diagnosis but does not identify or repair the historical underlying auth failure. The fix requires review, merge and deployment before new sanitized diagnostics appear in production. No production deployment was performed."
 }
