@@ -3,7 +3,7 @@
   "objective": "Protect the dedicated Adrian Mind OS research archive from destructive privileged mutation while retaining safe status/evidence updates and explicit denial for client roles; preserve the Social panel capture regression contract.",
   "constraints": "Do not apply these migrations to the connected Supabase project or any production database in this PR. Do not delete, truncate, rewrite or migrate existing archive rows. Keep service-role metadata/status updates possible. Do not add client-role access or grant privileges. No social posting or provider actions.",
   "sourceOfTruth": "Read-only inspection of Supabase project lbihuejheootbhitjhvf found RLS enabled on research_runs, research_findings, research_artifacts and implementation_tasks, no explicit policies, no anon/authenticated table grants, and privileged service_role/postgres access. No append-only triggers existed. The current Social app save handler already uses panelTitle and optional linkStateEl; the added contract prevents regression to the historical undeclared linkState identifier.",
-  "scope": "Three research-archive SQL migrations, three SQL regression contracts, and the Social panel save source-contract test.",
+  "scope": "Three research-archive SQL migrations, isolated PostgreSQL fixture and CI workflow, three SQL regression contracts, and the Social panel save source-contract test.",
   "acceptanceCriteria": [
     "research_runs and research_artifacts reject UPDATE to identity/source-content fields, and reject DELETE/TRUNCATE.",
     "research_findings identity fields remain immutable and DELETE/TRUNCATE are rejected while status/evidence/metadata updates remain allowed.",
@@ -11,26 +11,29 @@
     "Restrictive RLS policies deny anon and authenticated roles on all four archive tables.",
     "SQL tests assert immutable fields, destructive mutation denial, permitted metadata/status updates, restrictive policies, and absence of client table privileges.",
     "Social panel save regression test verifies the rendered panel title and optional link-state element without an undeclared linkState identifier.",
-    "No migration is applied to the connected Supabase project or production database as part of this PR."
+    "No migration is applied to the connected Supabase project or production database as part of this PR.",
+    "The implementation task ledger remains updateable for status and verification-note changes while destructive deletion and truncation are blocked."
   ],
   "implementation": {
-    "summary": "Add trigger-based immutable-history and delete/truncate guards for research runs, artifacts, findings, and task ledger; add restrictive client-role deny policies and SQL regression contracts; retain mutable evidence/status metadata; add Social panel save contract test.",
+    "summary": "Add trigger-based immutable-history and delete/truncate guards for research runs, artifacts, findings, and the task ledger; add restrictive client-role deny policies and SQL regression contracts; keep status/evidence metadata updates permitted; add an isolated PostgreSQL 16 CI job that executes all archive migrations and tests; add the Social panel save contract test.",
     "files": [
+      ".github/workflows/research-archive-sql-tests.yml",
       "research-archive/migrations/20261218010000_append_only_guardrails.sql",
       "research-archive/migrations/20261218020000_explicit_client_deny_policies.sql",
       "research-archive/migrations/20261218030000_findings_append_only_guardrails.sql",
       "research-archive/tests/append_only_guardrails.sql",
       "research-archive/tests/findings_append_only_guardrails.sql",
+      "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
       "scripts/social-panel-save-contract.test.mjs"
     ]
   },
   "verification": [
     "Run Social panel save source-contract test against current public/apps/social/app.js.",
-    "Run SQL regression contracts against a disposable Supabase branch or isolated PostgreSQL database; do not run them against the live research archive.",
-    "Verify migrations are ordered and all four archive tables have matching restrictive deny policies.",
+    "Run research-archive SQL migrations and regression contracts in the isolated PostgreSQL 16 GitHub Actions service.",
+    "Verify the SQL fixture has the archive table columns, RLS state, roles and fixture rows required by the tests.",
     "Run the repository production-verification and APEX workflows on the exact PR head.",
-    "Inspect the final diff and confirm no migration was applied and no existing archive rows were mutated."
+    "Inspect the final diff and confirm no migration is applied to the connected Supabase project or any production database."
   ],
   "risks": "The SQL migrations are source-only candidates. Their behavior remains unverified until executed against a disposable Supabase/PostgreSQL branch. The connected research archive has not been changed by this PR."
 }
