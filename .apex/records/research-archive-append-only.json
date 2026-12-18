@@ -16,18 +16,18 @@
     "Implementation task id/finding/title/created_at identity is immutable; task status and verification notes remain updateable while DELETE/TRUNCATE are blocked."
   ],
   "implementation": {
-    "summary": "Add trigger-based immutable-history and delete/truncate guards for research runs, artifacts, findings, and the task ledger; add restrictive client-role deny policies and SQL regression contracts; keep status/evidence metadata updates permitted; add an isolated PostgreSQL 16 CI job that executes all archive migrations and tests; add the Social panel save contract test.",
+    "summary": "Add ordered trigger migrations for research runs, artifacts, findings and the task ledger; add restrictive client-role deny policies and SQL regression contracts; retain permitted status/evidence updates; run all migrations and tests in an isolated PostgreSQL 16 GitHub Actions service; add the Social panel save contract.",
     "files": [
       ".github/workflows/research-archive-sql-tests.yml",
       "research-archive/migrations/20261218010000_append_only_guardrails.sql",
       "research-archive/migrations/20261218020000_explicit_client_deny_policies.sql",
       "research-archive/migrations/20261218030000_findings_append_only_guardrails.sql",
+      "research-archive/migrations/20261218040000_implementation_tasks_append_only.sql",
       "research-archive/tests/append_only_guardrails.sql",
       "research-archive/tests/findings_append_only_guardrails.sql",
       "research-archive/tests/fixtures/schema.sql",
       "research-archive/tests/rls_deny_policies.sql",
-      "scripts/social-panel-save-contract.test.mjs",
-      "research-archive/migrations/20261218040000_implementation_tasks_append_only.sql"
+      "scripts/social-panel-save-contract.test.mjs"
     ]
   },
   "verification": [
@@ -38,7 +38,8 @@
     "Inspect the final diff and confirm no migration is applied to the connected Supabase project or any production database.",
     "Verify all GitHub Actions references in the new archive SQL workflow are pinned to immutable commit SHAs.",
     "Dedicated research archive migration 20261218040000 adds task identity/delete/truncate guards; direct fault-injection verified denied task title mutation, DELETE and TRUNCATE, while status/verification no-op updates remain allowed.",
-    "The dedicated research project migrations were applied directly through the Supabase database connector in this session; the GitHub PR CI uses an isolated PostgreSQL 16 fixture and does not mutate the connected project."
+    "The dedicated research project migrations were applied directly through the Supabase database connector in this session; the GitHub PR CI uses an isolated PostgreSQL 16 fixture and does not mutate the connected project.",
+    "Apply the dedicated 20261218040000_implementation_tasks_append_only.sql migration after findings guardrails and rerun all SQL regression contracts."
   ],
   "risks": "The SQL migrations are source-only candidates. Their behavior remains unverified until executed against a disposable Supabase/PostgreSQL branch. The connected research archive has not been changed by this PR."
 }
