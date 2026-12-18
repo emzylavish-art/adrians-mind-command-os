@@ -1,6 +1,7 @@
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
 /** Verified Google userinfo; no token or unverified JWT claims leave this module. */
 export type GoogleIdentity = { email: string | null; subject: string | null };
-type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
+type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown> }>;
 
 export function emailFromGoogleUserinfo(json: unknown): string | null {
   if (!json || typeof json !== "object") return null;
@@ -16,8 +17,13 @@ export function identityFromGoogleUserinfo(json: unknown): GoogleIdentity {
   };
 }
 
-export async function googleAccountIdentity(accessToken: string, fetchImpl: FetchLike = fetch, timeoutMs = 5_000): Promise<GoogleIdentity | null> {
+export const googleUserinfoCircuitKey = "google:userinfo";
+
+export async function googleAccountIdentity(accessToken: string, fetchImpl: FetchLike = fetch, timeoutMs = 5_000, circuits?: CircuitRegistry | null): Promise<GoogleIdentity | null> {
   if (!accessToken) return null;
+  const registry = circuits === undefined ? (fetchImpl === fetch ? sharedIntegrationCircuits : null) : circuits;
+  const admitted = registry ? registry.admit(googleUserinfoCircuitKey) : null;
+  if (admitted && !admitted.allowed) return null;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<null>((resolve) => {
@@ -30,15 +36,25 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
         headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
         signal: controller.signal,
       });
-      if (!response.ok || controller.signal.aborted) return null;
+      if (!response.ok || controller.signal.aborted) {
+        const status = response.status ?? null;
+        if (!controller.signal.aborted && registry && (status === 429 || (status !== null && status >= 500) || status === 408)) registry.failure(googleUserinfoCircuitKey, { status });
+        return null;
+      }
       const identity = identityFromGoogleUserinfo(await response.json().catch(() => null));
-      return controller.signal.aborted || (!identity.email && !identity.subject) ? null : identity;
-    } catch { return null; }
+      if (controller.signal.aborted) return null;
+      if (!identity.email && !identity.subject) return null;
+      registry?.success(googleUserinfoCircuitKey);
+      return identity;
+    } catch {
+      if (!controller.signal.aborted) registry?.failure(googleUserinfoCircuitKey, { status: null });
+      return null;
+    }
   };
   try { return await Promise.race([lookup(), deadline]); }
   finally { clearTimeout(timer); }
 }
 
-export async function googleAccountEmail(accessToken: string, fetchImpl: FetchLike = fetch): Promise<string | null> {
-  return (await googleAccountIdentity(accessToken, fetchImpl))?.email ?? null;
+export async function googleAccountEmail(accessToken: string, fetchImpl: FetchLike = fetch, circuits?: CircuitRegistry | null): Promise<string | null> {
+  return (await googleAccountIdentity(accessToken, fetchImpl, 5_000, circuits))?.email ?? null;
 }

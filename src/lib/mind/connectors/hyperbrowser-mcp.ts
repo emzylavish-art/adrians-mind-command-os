@@ -1,5 +1,6 @@
 import type { StoredConnection } from "./store.ts";
 import type { RegistryRecord } from "../mcp/registry-store.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
 
 export const HYPERBROWSER_MCP_URL = "https://mcp.hyperbrowser.ai/mcp/web";
 export const HYPERBROWSER_OAUTH_ISSUER = "https://app.hyperbrowser.ai/oauth";
@@ -17,9 +18,12 @@ type OAuthMetadata = {
   registration_endpoint?: string;
 };
 
+export const hyperbrowserRegistrationCircuitKey = "oauth-register:hyperbrowser";
+
 export async function registerHyperbrowserOAuthClient(
   redirectUri: string,
   fetchImpl: typeof fetch = fetch,
+  circuits?: CircuitRegistry | null,
 ): Promise<string> {
   const redirect = new URL(redirectUri);
   if (redirect.protocol !== "https:" && !(redirect.protocol === "http:" && ["localhost", "127.0.0.1"].includes(redirect.hostname))) {
@@ -28,13 +32,27 @@ export async function registerHyperbrowserOAuthClient(
   if (redirect.username || redirect.password || redirect.search || redirect.hash) {
     throw new Error("Hyperbrowser OAuth callback is invalid.");
   }
-  const metadataResponse = await fetchImpl(HYPERBROWSER_OAUTH_METADATA_URL, {
-    headers: { accept: "application/json" },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!metadataResponse.ok) throw new Error("Hyperbrowser OAuth metadata is unavailable.");
+  const registry = circuits === undefined ? (fetchImpl === fetch ? sharedIntegrationCircuits : null) : circuits;
+  const admitted = registry ? registry.admit(hyperbrowserRegistrationCircuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    throw new Error("Hyperbrowser sign-in is paused after repeated upstream failures. Nothing was registered. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
+  }
+  let metadataResponse: Response;
+  try {
+    metadataResponse = await fetchImpl(HYPERBROWSER_OAUTH_METADATA_URL, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+    throw error;
+  }
+  if (!metadataResponse.ok) {
+    if (metadataResponse.status === 429 || metadataResponse.status >= 500 || metadataResponse.status === 408) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: metadataResponse.status });
+    throw new Error("Hyperbrowser OAuth metadata is unavailable.");
+  }
   const metadata = await metadataResponse.json() as OAuthMetadata;
   if (metadata.issuer !== HYPERBROWSER_OAUTH_ISSUER ||
       metadata.authorization_endpoint !== EXPECTED_AUTHORIZATION_ENDPOINT ||
@@ -42,7 +60,9 @@ export async function registerHyperbrowserOAuthClient(
       metadata.registration_endpoint !== EXPECTED_REGISTRATION_ENDPOINT) {
     throw new Error("Hyperbrowser OAuth metadata did not match its trusted issuer.");
   }
-  const registered = await fetchImpl(EXPECTED_REGISTRATION_ENDPOINT, {
+  let registered: Response;
+  try {
+    registered = await fetchImpl(EXPECTED_REGISTRATION_ENDPOINT, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     cache: "no-store",
@@ -56,13 +76,19 @@ export async function registerHyperbrowserOAuthClient(
       response_types: ["code"],
       scope: "mcp:tools",
     }),
-  });
+    });
+  } catch (error) {
+    registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+    throw error;
+  }
   const response = await registered.json().catch(() => null) as { client_id?: unknown; token_endpoint_auth_method?: unknown } | null;
   if (!registered.ok || !response || typeof response.client_id !== "string" ||
       !response.client_id.trim() || response.client_id.length > 512 ||
       (response.token_endpoint_auth_method && response.token_endpoint_auth_method !== "none")) {
+    if (registered.status === 429 || registered.status >= 500 || registered.status === 408) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: registered.status });
     throw new Error("Hyperbrowser did not register a public OAuth client. Nothing was connected.");
   }
+  registry?.success(hyperbrowserRegistrationCircuitKey);
   return response.client_id.trim();
 }
 
