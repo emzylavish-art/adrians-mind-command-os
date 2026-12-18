@@ -47,7 +47,8 @@ export type IntegrationKind =
   | "nuance"
   | "paperclip-bridge"
   | "notification"
-  | "media-generation";
+  | "media-generation"
+  | "notion-turn";
 
 export type IntegrationCatalogueEntry = {
   id: string;
@@ -96,6 +97,7 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "github:repository-watch", label: "GitHub repository watch", kind: "github-watch", surface: "Public GitHub API · rate-limit aware", evidence: ["src/lib/mind/github-repository-watch.server.ts"] },
   { id: "github:skill-source", label: "GitHub skill sources", kind: "github-watch", surface: "Public GitHub API · pinned commit, license checked", evidence: ["src/lib/mind/skill-upstream.server.ts"] },
   { id: "paperclip:snapshot", label: "Paperclip bridge", kind: "paperclip-bridge", surface: "Owner-bound Paperclip API · read-only health, agents, runs", evidence: ["src/lib/mind/paperclip-bridge.server.ts"], docs: "docs/integrations/resilience.md" },
+  { id: "notion:turn", label: "Built-in Notion read and append", kind: "notion-turn", surface: "Owner Notion API · read/search/confirmed append", evidence: ["src/lib/mind/notion.ts"], docs: "docs/integrations/resilience.md" },
   { id: "notification:delivery", label: "Workspace notifications", kind: "notification", surface: "Resend email and browser push services · concealed text only", evidence: ["src/lib/mind/notification-transports.server.ts"], docs: "docs/integrations/resilience.md" },
   { id: "voice:xai", label: "xAI voice and speech", kind: "voice", surface: "Server-side speech · realtime client secret", evidence: ["src/lib/mind/speech.ts", "src/lib/mind/voice/realtime.ts", "src/lib/mind/voice/http.server.ts"] },
   { id: "vision:analysis", label: "Vision analysis", kind: "vision", surface: "OpenAI image analysis · xAI screenshot reader", evidence: ["src/lib/mind/image-analyze.ts", "src/lib/mind/image-analysis-dispatch.server.ts", "src/lib/mind/pc-vision.server.ts", "src/lib/mind/adrian-pc.server.ts"] },

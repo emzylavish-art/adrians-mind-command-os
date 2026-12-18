@@ -125,6 +125,12 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["media:generation"] = { state: "open", openUntil };
     }
 
+    // The built-in Notion turn (read/search/append) keeps one owner breaker.
+    const notionTurn = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":notion");
+    if (notionTurn && notionTurn.state === "open") {
+      integrationCircuits["notion:turn"] = { state: "open", openUntil: notionTurn.openUntil };
+    }
+
     // Notification email and push providers are shared; either open breaker pauses delivery.
     const notificationOpen = ["notification:email", "notification:push"]
       .map((key) => sharedIntegrationCircuits.snapshot(key))

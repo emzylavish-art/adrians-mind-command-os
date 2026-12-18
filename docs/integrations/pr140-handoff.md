@@ -41,16 +41,18 @@ provider path, plus honest diagnostics and a health-register surface for paused 
 | `owner:<id>:nuance:session` | Nuance live session mint + status reads (end call exempt) | `nuance-live.ts`, `nuance-live.server.ts` |
 | `owner:<id>:media:<imagine\|video>` | xAI Grok Imagine image generate/edit and video start/status | `media/imagine.ts`, `media/video.ts`, `media/imagine-http.ts` |
 | `owner:<id>:github:watch` | GitHub repository watch | `github-repository-watch.server.ts`, `github-repository-watch.http.server.ts` |
+| `owner:<id>:notion` | Built-in Notion read/search/append (process fallback `notion:api`) | `notion.ts`, `server.ts` |
+| `owner:<id>:grok` | xAI chat: streaming, fleet Grok route, legacy RPC reply, dictation polish | `turn.server.ts`, `fleet-connected-adapters.server.ts`, `legacy-turn.server.ts`, `whisper-flow/llm-refine.ts` |
 
 ## Diagnostics and health register
 
-- `integration-health-register.ts` — 34 catalogue rows, `IntegrationKind` extended with
-  `research-search`, `media-storage`, `github-watch`, `voice`, `paperclip-bridge`, `notification`, `media-generation`; rows added for
-  `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`, `github:skill-source`, `paperclip:snapshot`, `notification:delivery`, `media:generation`.
+- `integration-health-register.ts` — 35 catalogue rows, `IntegrationKind` extended with
+  `research-search`, `media-storage`, `github-watch`, `voice`, `paperclip-bridge`, `notification`, `media-generation`, `notion-turn`; rows added for
+  `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`, `github:skill-source`, `paperclip:snapshot`, `notification:delivery`, `media:generation`, `notion:turn`.
 - `integration-self-diag.ts` — emits a paused capability (`blockedReason: "circuit_open"`)
   **only while** the matching breaker is open and unexpired: `research:search`,
   `voice:xai`, `media:storage`, `github:repository-watch`, `gmail:fleet-adapter`, `github:skill-source`, `paperclip:snapshot`,
-  `custom:connection`, `notification:delivery`, `media:generation`. Never emitted by default.
+  `custom:connection`, `notification:delivery`, `media:generation`, `notion:turn`. Never emitted by default.
 - `integration-diagnostics-fns.ts` — aggregates the per-stage owner snapshots into
   `integrationCircuits` with the latest `openUntil`.
 - Docs: `docs/integrations/resilience.md`, `docs/integrations/health-register.md`,

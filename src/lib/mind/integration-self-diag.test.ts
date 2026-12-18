@@ -614,3 +614,30 @@ describe("media generation circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "media:generation"), false);
   });
 });
+
+describe("notion turn circuit evidence", () => {
+  it("reports the built-in Notion turn as paused only while the owner breaker is open", async () => {
+    const now = NOW;
+    const openUntil = "2026-12-17T12:05:00Z";
+    const paused = report({
+      integrationCircuits: { "notion:turn": { state: "open", openUntil } },
+    });
+    const cap = paused.capabilities.find((entry) => entry.id === "notion:turn");
+    assert.ok(cap, "paused notion turn capability present");
+    assert.equal(cap?.usable, false);
+    assert.equal(cap?.blockedReason, "circuit_open");
+    assert.equal(paused.health.rows.some((row) => row.id === "notion:turn"), true, "catalogue carries the notion turn row");
+
+    const expired = report({
+      now,
+      integrationCircuits: { "notion:turn": { state: "open", openUntil: "2026-12-17T11:59:00Z" } },
+    });
+    assert.equal(expired.capabilities.some((entry) => entry.id === "notion:turn"), false, "an expired openUntil is not reported paused");
+
+    const closed = report({
+      now,
+      integrationCircuits: { "notion:turn": { state: "closed", openUntil: null } },
+    });
+    assert.equal(closed.capabilities.some((entry) => entry.id === "notion:turn"), false);
+  });
+});
