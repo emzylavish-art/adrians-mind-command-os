@@ -132,6 +132,26 @@ describe("Canvas spatial wiring", () => {
     assert.match(sceneArt, /if\(overview&&quietSpatial\)/);
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.orbitOpacityScale/);
     assert.match(sceneArt, /QUIET_COSMOS_STYLE\.pointOpacityScale/);
+    assert.match(sceneArt, /const farPointSizeScale=quietSpatial\?QUIET_COSMOS_STYLE\.farPointSizeScale:1/);
+    assert.match(sceneArt, /size:1\.1\*farPointSizeScale/);
+    assert.match(cosmosStyle, /export function cosmosNearPointAngle\(/);
+    assert.match(sceneArt, /const regionRoll=random\(\)/);
+    assert.match(sceneArt, /cosmosNearPointAngle\(regionRoll,random\(\),true\)/);
+    assert.match(sceneArt, /else a=cosmosNearPointAngle\(0,random\(\),false\)/);
+    assert.match(sceneArt, /cosmosNearPointRadius\(sample,quietSpatial\)/);
+    assert.match(sceneArt, /Math\.sin\(a\)\*r\*\.84\+\(quietSpatial\?r\*QUIET_COSMOS_STYLE\.nearPointVerticalBias:0\)/);
+    assert.match(sceneArt, /if\(i%7===0\|\|\(Math\.sin\(a\)>\.35&&i%3===0\)\|\|\(Math\.sin\(a\)<-\.65&&i%2===0\)\)/);
+    assert.match(sceneArt, /const colorSample=\(a\/\(Math\.PI\*2\)\+\(colorRandom\(\)-\.5\)\*\.08\+1\)%1/);
+    assert.match(sceneArt, /cosmosNearPointColor\(colorSample,true\)/);
+    assert.match(sceneArt, /nearGeo\.setAttribute\("color",new T\.Float32BufferAttribute\(nearColors,3\)\)/);
+    assert.match(sceneArt, /new T\.PointsMaterial\(\{color:0xffffff,map:glow,size:\.72\*pointSizeScale\*QUIET_COSMOS_STYLE\.nearHaloSizeScale,transparent:true,opacity:QUIET_COSMOS_STYLE\.nearHaloOpacityScale\*pointOpacityScale,blending:T\.AdditiveBlending,depthWrite:false,vertexColors:true\}\)/);
+    assert.match(sceneArt, /vertexColors:quietSpatial/);
+    assert.match(sceneArt, /if\(quietSpatial\)\{[\s\S]{0,600}new T\.Sprite\(new T\.SpriteMaterial\(\{map:glow,color:QUIET_COSMOS_STYLE\.centerGlowColor,transparent:true,opacity:QUIET_COSMOS_STYLE\.centerGlowOpacity,blending:T\.AdditiveBlending,depthWrite:false\}\)\)/);
+    assert.match(sceneArt, /centerGlow\.scale\.set\(QUIET_COSMOS_STYLE\.centerGlowScale,QUIET_COSMOS_STYLE\.centerGlowScale\*QUIET_COSMOS_STYLE\.centerGlowAspect,1\)/);
+    assert.match(sceneArt, /centerGlow\.position\.set\(0,QUIET_COSMOS_STYLE\.centerGlowOffsetY,QUIET_COSMOS_STYLE\.centerGlowDepth\)/);
+    assert.match(cosmosStyle, /24 \+ Math\.pow\(normalized, QUIET_COSMOS_STYLE\.nearPointRadiusExponent\) \* 220/);
+    assert.match(cosmosStyle, /95 \+ normalized \* 175/);
+    assert.match(sceneArt, /const nearCount=quietSpatial\?QUIET_COSMOS_STYLE\.nearPointCount:300,farCount=quietSpatial\?QUIET_COSMOS_STYLE\.farPointCount:180/);
     // Keep the pre-existing Graph-only planar-ring fade for all other worlds/shapes.
     assert.match(canvas, /m\.opacity=spatialOn\?m\.userData\.origOpacity\*\.45:m\.userData\.origOpacity/);
   });

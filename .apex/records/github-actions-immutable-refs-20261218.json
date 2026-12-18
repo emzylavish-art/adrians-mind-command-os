@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Pin GitHub Actions to verified immutable SHAs and repair the Provider Brain desktop-vault CI toolchain selection.",
+  "constraints": "Do not change workflow triggers, permissions, job logic, secrets, deployment targets or application behavior. Pin only to exact upstream action commits verified from GitHub's official tag/commit API. Do not merge or deploy.",
+  "sourceOfTruth": "Current main .github/workflows/*.yml inventory and official upstream GitHub refs for actions/checkout v4.2.2, setup-node v4.4.0, upload-artifact v4.6.2, setup-python v5.6.0, setup-java v4.7.1, android-actions/setup-android v3.2.2, gradle/actions/setup-gradle v4.4.3, dtolnay/rust-toolchain stable action commit, and Swatinem/rust-cache v2.8.2.",
+  "scope": "Four GitHub Actions workflows, repository-wide action pinning regression test, and explicit stable Rust toolchain selection for the native desktop vault matrix.",
+  "acceptanceCriteria": [
+    "Every external uses: action in .github/workflows/*.yml references a full 40-character lowercase commit SHA.",
+    "Version comments identify the corresponding verified upstream release/tag where available.",
+    "Workflow triggers, permissions, steps, inputs and deployment behavior remain unchanged.",
+    "scripts/workflows-action-pinning.test.mjs passes and is discovered by scripts/run-tests.mjs --scripts.",
+    "APEX engineering gate passes on the exact pull request head.",
+    "The desktop-native-vault matrix explicitly selects the stable Rust toolchain on Windows, macOS and Linux."
+  ],
+  "implementation": {
+    "summary": "Pinned checkout/setup-node/setup-python/upload-artifact/setup-java/android setup/Gradle setup/Rust toolchain/Rust cache actions to verified immutable commits in the four remaining workflows. Added a repository-wide regression test that scans all workflow files and fails on mutable external action references.",
+    "files": [
+      ".github/workflows/apex-engineering-gate.yml",
+      ".github/workflows/dashboard-verify.yml",
+      ".github/workflows/provider-brain-tests.yml",
+      ".github/workflows/voice-clone-server.yml",
+      "scripts/workflows-action-pinning.test.mjs"
+    ]
+  },
+  "verification": [
+    "Official upstream GitHub tag/ref endpoints verified each selected commit SHA; annotated Gradle and Rust-cache tags were resolved to commit objects.",
+    "Read back the four modified workflows and confirmed all action uses references in the changed files are full immutable commit SHAs.",
+    "Repository-wide workflow scan is included as scripts/workflows-action-pinning.test.mjs; exact-head GitHub CI is pending.",
+    "Run the desktop-native-vault Cargo test/build matrix on Windows, macOS and Linux after explicitly setting toolchain: stable."
+  ],
+  "risks": "The pinned actions will not automatically receive upstream updates. Re-run the SHA inventory and review upstream release/security advisories before deliberate version bumps. The dtolnay/rust-toolchain action is pinned to the verified current upstream master commit while its input remains stable. No workflow deployment or production application changes were performed."
+}

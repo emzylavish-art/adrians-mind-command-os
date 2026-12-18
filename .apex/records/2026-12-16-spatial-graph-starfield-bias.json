@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "objective": "Refine root-Cosmos star spacing by gently concentrating quiet-mode near points toward the core while preserving every non-quiet formation's existing radial distribution.",
+  "constraints": "Remain on dashboard/evolution-5h and inside the established Spatial Graph assignment. Preserve the four-account architecture and integration authority; do not touch another account's work. Do not merge, deploy, open a PR, checkout main, rewrite history, force-push, run typecheck, or claim agent activity or five-hour execution. Make the smallest deterministic change, then run targeted tests and browser/accessibility verification before pushing.",
+  "sourceOfTruth": "The current dashboard/evolution-5h implementation and commit history, /home/user/HANDOFF-SPATIAL-GRAPH.md, /home/user/reference/frames/t001.5.jpg, the root-Cosmos radius helper and its wiring/tests, and built-preview browser evidence.",
+  "scope": "Apply a gentle named exponent only to quietCosmos near-point radii, preserving endpoints 24 and 244 and all existing non-quiet radii 95 through 270. Update helper and wiring regression assertions only; leave star counts, named-node layouts, other formations, Graph-off rendering, HUD, city and brain art unchanged.",
+  "acceptanceCriteria": [
+    "Quiet-Cosmos near points use a deterministic, monotonic inward-biased radial curve with the same inner and outer radius bounds.",
+    "Non-quiet views retain the original linear 95-to-270 near-point radii exactly.",
+    "The named curvature exponent remains mild and bounded; tests cover endpoints, midpoint bias, and non-quiet preservation.",
+    "Targeted suites, lint, production build, browser HUD/regression checks, and axe show no regression before push."
+  ],
+  "state": "COMPLETE",
+  "nextAction": "Resume the assigned Spatial Graph parity review from the latest code tip; inspect root-Cosmos node spacing against t001.5 and change it only if a material, testable mismatch remains.",
+  "implementation": {
+    "summary": "Added a named mild exponent (1.35) only to quiet-Cosmos near-point radii; the non-quiet linear formula is unchanged. Updated unit assertions for endpoints, clamping, midpoint bias, and exponent bounds plus the source wiring contract. All eight targeted Jiti suites passed 63/63; ESLint, diff check, production build, HUD browser suite (55/55), dashboard regression (21/21), axe (0), desktop/mobile built-preview checks, and staged APEX guard passed. Code commit 958d7f87baad056f1283d4e9b06c8e924820011f was pushed and confirmed as origin/dashboard/evolution-5h immediately after the push.",
+    "files": [
+      "src/components/mind/dashboard-3d/spatial-graph/cosmos-reference-style.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/cosmos-reference-style.test.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/spatial-graph-wiring.test.ts"
+    ]
+  },
+  "verification": [
+    "8 targeted Jiti suites run serially: 63/63 passed, including endpoint/clamp/midpoint-bias assertions and unchanged non-quiet radii.",
+    "ESLint on the three touched TypeScript files passed; git diff --check passed.",
+    "npm run build exited 0; emitted existing third-party module-level 'use client' notices and the Supabase SDK Node 20 deprecation warning.",
+    "Built-preview HUD browser suite: 55/55 passed; axe violations: 0; no page or console errors.",
+    "Built-preview dashboard regression: 21/21 passed; axe total violations: 0; no page or console errors.",
+    "Visual checks confirmed quiet-cosmos mode on desktop and mobile: /home/user/verify-shots/sg-ref-calming-cosmos-v8-stage.png and /home/user/verify-shots/sg-ref-calming-cosmos-v8-mobile-canvas.png.",
+    "Final diff review is clean; npm run apex:guard passed and exactly covered the three changed engineering files. Code commit 958d7f87baad056f1283d4e9b06c8e924820011f was pushed and origin/dashboard/evolution-5h matched that SHA immediately after push."
+  ],
+
+  "risks": "The 1.35 inward bias was visually reviewed against desktop/mobile browser captures and the v7 baseline; screenshot-only review does not substitute for physical-device or production validation. No specialist agents have been deployed because no genuine agent-launch tool is exposed; no five-hour execution is claimed. No merge, PR, or deployment is authorized."
+}

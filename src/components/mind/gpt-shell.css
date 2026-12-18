@@ -2119,7 +2119,9 @@ form.thread-composer {
 }
 
 .page-shell .empty-state {
-  background-image: none !important;
+  /* Faint accent glow instead of a flat slab — the illustration reads as
+     the focal point, not a dash stranded in a grey box. */
+  background-image: radial-gradient(ellipse 70% 90% at 50% 0%, rgb(124 92 255 / 0.1), transparent 70%) !important;
   background-color: #141416 !important;
   border: 1px solid rgb(255 255 255 / 0.08) !important;
   border-style: solid !important;
@@ -2128,9 +2130,13 @@ form.thread-composer {
 }
 
 .page-shell .empty-state img {
-  width: 3rem !important;
-  height: 3rem !important;
-  opacity: 0.85;
+  /* The artwork is 4:3 — forcing a square squeezes the folder into a
+     purple dash. Keep the ratio, give it presence and a soft lift. */
+  width: 4.5rem !important;
+  height: auto !important;
+  object-fit: contain !important;
+  opacity: 0.95;
+  filter: drop-shadow(0 8px 18px rgb(124 92 255 / 0.3));
 }
 
 .main-stage .page-shell .empty-state,
@@ -2145,8 +2151,8 @@ form.thread-composer {
 .min-h-0.flex-1.overflow-auto .page-shell ul.mt-3.space-y-1 > li.empty-state,
 .min-h-0.flex-1.overflow-auto .page-shell ul.mt-4.space-y-2 > li.empty-state,
 .min-h-0.flex-1.overflow-auto .page-shell .empty-state {
-  background: #141416 !important;
-  background-image: none !important;
+  background-color: #141416 !important;
+  background-image: radial-gradient(ellipse 70% 90% at 50% 0%, rgb(124 92 255 / 0.1), transparent 70%) !important;
   border: 1px solid rgb(255 255 255 / 0.08) !important;
   border-style: solid !important;
   color: #f4f4f5 !important;
@@ -3135,7 +3141,7 @@ header.page-hero nav {
 }
 
 html[data-theme="light"] .shell,
-html[data-theme="light"] .shell :where(p, span, label, li, h1, h2, h3, h4, a, button, summary, small, strong, div, td, th, option):not(:where(.cm-editor, .cm-editor *)) {
+html[data-theme="light"] .shell :where(p, span, label, li, h1, h2, h3, h4, a, button, summary, small, strong, div, td, th, option):not(:where(.cm-editor, .cm-editor *, [data-adrian-social])) {
   color: #000 !important;
   -webkit-text-fill-color: #000 !important;
   font-weight: 700;
@@ -3625,6 +3631,19 @@ button[aria-pressed="true"] {
     padding-left: 6px !important;
     padding-right: 6px !important;
     font-size: 12px !important;
+  }
+  /* The surface name must read whole: drop the redundant brand mark and
+     caret inside the 84px cap, and ellipsize the label instead of letting
+     overflow:hidden cut it mid-glyph ("Connecte"). */
+  .topbar .surface-switch__button > img.adrian-mark,
+  .topbar .surface-switch__button > span[aria-hidden="true"] {
+    display: none;
+  }
+  .topbar .surface-switch__button > span:not([aria-hidden]) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   [data-testid="open-chat-settings"] {
     flex: 0 0 auto;

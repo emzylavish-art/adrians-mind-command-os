@@ -6,7 +6,7 @@ export function MemoryMaintenance({ items, onUpdate, onOpen }: { items: MemoryIt
   const [tag, setTag] = useState("");
   const report = memoryMaintenance(items);
   const visible = items.filter((item) => !item.archived && (!tag || item.tags?.some((value) => value.toLowerCase().includes(tag.toLowerCase()))));
-  return <details className="rounded-xl border border-white/10 p-4 text-sm"><summary className="cursor-pointer">Memory review · {report.duplicates.length} duplicate groups · {report.dueReviewIds.length} reviews due</summary>
+  return <details className="rounded-xl border border-white/10 p-4 text-sm"><summary className="min-h-10 cursor-pointer">Memory review · {report.duplicates.length} duplicate groups · {report.dueReviewIds.length} reviews due</summary>
     <p className="text-xs text-muted-foreground my-2">Duplicates are matched only within the same scope. Nothing is merged, deleted or approved automatically.</p>
     <input className="rounded border border-white/10 bg-transparent px-2 py-1 mb-2" aria-label="Filter memory by tag" value={tag} onChange={(event) => setTag(event.target.value)} placeholder="Filter by tag" />
     {report.duplicates.map((ids) => <p key={ids[0]} className="text-xs">Duplicate notes: {ids.map((id) => <button key={id} type="button" className="underline mr-2" onClick={() => onOpen?.(id)}>{items.find((item) => item.id === id)?.text.slice(0, 45) ?? id}</button>)}</p>)}

@@ -35,7 +35,13 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
       mountedPanel = panel;
       const shadow = panel.attachShadow({ mode: "open" });
       const style = document.createElement("style");
-      style.textContent = ":host{position:relative;display:block;min-height:70dvh;overflow:auto;transform:translateZ(0)}\n:host .sidebar{position:absolute}\n@media(max-width:800px){:host .sidebar{position:relative}}\n"
+      // The host sits inside .shell, whose light-theme text rules (color,
+      // -webkit-text-fill-color, font-weight) cascade into the host and win
+      // over :host declarations — the shadow root then paints black text on
+      // the app's dark surfaces. Reset the three inherited paint channels on
+      // the host so the app styles itself (currentcolor keeps per-element
+      // colors working inside the shadow root).
+      style.textContent = ":host{position:relative;display:block;min-height:70dvh;overflow:auto;transform:translateZ(0);-webkit-text-fill-color:currentColor;font-weight:450}\n:host .sidebar{position:absolute}\n@media(max-width:800px){:host .sidebar{position:relative}}\n"
         + (await cssResult.text()).replaceAll(":root", ":host").replaceAll("body{", ":host{");
       shadow.append(style, ...panel.childNodes);
       const script = document.createElement("script");

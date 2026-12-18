@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "objective": "Refine the quiet root-Cosmos Spatial Graph to better match the reference's luminous central star cluster without changing other worlds, shapes, or Graph-off styling.",
+  "constraints": "Remain on dashboard/evolution-5h and inside the assigned Spatial Graph scope. Preserve the four-account architecture and existing integration authority. Do not alter another account's work, merge, deploy, open a PR, checkout main, rewrite history, force-push, run typecheck, or claim a five-hour run or agent execution that did not occur. Keep changes additive and non-destructive; run targeted tests and browser/accessibility verification before pushing.",
+  "sourceOfTruth": "The current dashboard/evolution-5h source and commit history, /home/user/HANDOFF-SPATIAL-GRAPH.md, /home/user/reference/frames/t001.5.jpg, the existing root-Cosmos style and wiring tests, and browser verification against the built preview.",
+  "scope": "Add a restrained configurable green-teal center haze only in the quiet root-Cosmos environment, with a narrow regression contract covering opacity, scale, and exact activation scope. Preserve other formations' existing starfield, environment, node art, and Graph-off rendering.",
+  "acceptanceCriteria": [
+    "The center haze is created only when quietSpatial is true in the root Nexus environment, which is gated by root world + Graph on + Cosmos shape.",
+    "Glow scale, aspect, depth, opacity, and color are named style values; opacity and dimensions remain subdued and bounded.",
+    "Graph-off, non-root worlds, non-Cosmos shapes, and their existing star radii/counts remain unchanged.",
+    "Targeted tests, lint, production build, browser HUD/regression checks, and axe show no regression before any push."
+  ],
+  "state": "COMPLETE",
+  "nextAction": "Continue the separate, in-scope quiet Cosmos star-distribution review; keep this central-glow increment closed and scoped.",
+  "implementation": {
+    "summary": "Added a quiet-root-only green-teal center glow using named scale, aspect, depth, opacity, and color values. Added bounded-style and scene-wiring regression assertions. All 8 targeted Jiti suites passed 63/63; ESLint, diff check, production build, HUD browser suite (55/55), dashboard regression (21/21), axe (0), desktop/mobile built-preview visual checks, and the staged APEX guard passed. Code commit 26c1fdb71f9db62266a91be513dcc874bc013000 was pushed and confirmed as origin/dashboard/evolution-5h before this checkpoint update.",
+    "files": [
+      "src/components/mind/dashboard-3d/nexus-scene-art.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/cosmos-reference-style.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/cosmos-reference-style.test.ts",
+      "src/components/mind/dashboard-3d/spatial-graph/spatial-graph-wiring.test.ts"
+    ]
+  },
+  "verification": [
+    "8 targeted Jiti suites run serially: 63/63 passed, including bounded glow-style and quiet-branch wiring assertions.",
+    "ESLint on the four touched TypeScript files passed; git diff --check passed.",
+    "npm run build exited 0; build emitted existing third-party module-level 'use client' notices and a Supabase SDK Node 20 deprecation warning.",
+    "Built preview HUD browser suite: 55/55 passed; axe violations: 0; no page or console errors.",
+    "Built preview dashboard regression: 21/21 passed; axe total violations: 0; no page or console errors.",
+    "Visual checks confirmed quiet-cosmos mode at desktop and mobile: /home/user/verify-shots/sg-ref-calming-cosmos-v7-stage.png and /home/user/verify-shots/sg-ref-calming-cosmos-v7-mobile-canvas.png.",
+    "npm run apex:guard passed on the staged change set: four engineering files were exactly covered by this record. Code commit 26c1fdb71f9db62266a91be513dcc874bc013000 was pushed and origin/dashboard/evolution-5h matched that SHA immediately after the push."
+  ],
+  "risks": "The additive sprite passed desktop and mobile browser review but has not been validated on physical devices or a production deployment. Existing build warnings concern third-party module directives and the Supabase SDK's Node 20 deprecation. No specialist agents have been deployed because this host exposes no genuine agent-launch tool; no five-hour execution is claimed. No merge, PR, or deployment is authorized."
+}

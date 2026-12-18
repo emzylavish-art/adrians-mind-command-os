@@ -18,7 +18,7 @@ Set these in the Cloudflare secret store. Do not commit values.
 - `OPENAI_API_KEY` and optional `ASTRA_API_KEY`, `SOL_API_KEY`, `LUNA_API_KEY`
 - Optional models `ASTRA_MODEL`, `SOL_MODEL`, `LUNA_MODEL` (defaults `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`)
 - Optional `MIND_COMMAND_BUDGET_LIMIT_USD` and `MIND_COMMAND_BUDGET_SPENT_USD` (unset uses baseline 500 and 0)
-- `MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1` keeps the app cap from pausing
+- `MIND_COMMAND_BUDGET_OWNER_OVERRIDE` is reported for audit only; it never bypasses the application budget cap
 
 Non-secret Access vars in `wrangler.jsonc`:
 

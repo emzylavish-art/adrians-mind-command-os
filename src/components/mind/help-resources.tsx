@@ -46,7 +46,7 @@ export function HelpResources({ query, privacy, keyboard }: { query: string; pri
       {doc.url ? <a className={link} href={doc.url} {...extern}>Read {doc.name}</a> : <p className="text-muted">The publisher has not supplied a {doc.name} link for this installation.</p>}
     </article>)}
     {match("Report a bug diagnostics support issue") && <details className={section}>
-      <summary className="cursor-pointer py-2 font-semibold">Report a bug</summary>
+      <summary className="min-h-10 cursor-pointer py-2 font-semibold">Report a bug</summary>
       <div className="grid gap-3 pt-2">
         <label className="grid gap-1">Affected area<select className={field} value={area} onChange={event => { setArea(event.target.value); setCopied(""); }}>{bugAreas.map(label => <option key={label}>{label}</option>)}</select></label>
         <label className="grid gap-1">What happened?<select className={field} value={symptom} onChange={event => { setSymptom(event.target.value); setCopied(""); }}>{bugSymptoms.map(label => <option key={label}>{label}</option>)}</select></label>

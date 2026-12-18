@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "objective": "Improve diagnosis of the production Authentication handler failure cluster without exposing credentials or personal data in logs.",
+  "constraints": "Do not change authentication decisions, status codes, cookies, sessions, database state or provider behavior. Never log bearer tokens, JWTs, passwords, API keys, cookies, email addresses or URL query values. Do not deploy or change production configuration.",
+  "sourceOfTruth": "Vercel production runtime error group AUTH_HANDLER_FAILURE observed on deployment dpl_4FS8MWrH5YDfP2VHZ1o4fc5GbLZi (commit a1eeb659e9aae2cf9b6eac52dd07af91ee32a658), current src/routes/api/auth/$.ts catch handler and canonical finding PROD-AUTH-HANDLER-FAILURE-001.",
+  "scope": "Replace code-only auth error logging with a bounded, sanitized diagnostic object containing safe error code/name/message and a validated Vercel request correlation ID. Preserve the generic 500 response. Add unit tests for redaction, length bounds and fallback behavior.",
+  "acceptanceCriteria": [
+    "Authentication handler response remains generic and does not expose internal error details to the client.",
+    "Server logs include a stable error code, safe error name, bounded message and validated request correlation ID when available.",
+    "Email addresses, bearer credentials, JWTs, password/token/secret/API-key/cookie values and URL query strings are redacted before logging.",
+    "Diagnostic messages are limited to 240 characters and request IDs to 128 safe characters.",
+    "Unit tests cover secret/PII redaction, message length, safe code preservation and unknown thrown values.",
+    "No authentication decisions, cookie/session behavior, database writes or production configuration are changed.",
+    "Camel-case credential keys, complete cookie headers, recognizable provider tokens and private-key blocks are redacted.",
+    "Database URL userinfo and auth/CSRF token fields are redacted before diagnostic logging."
+  ],
+  "implementation": {
+    "summary": "Add bounded safeAuthErrorDetails logging with redaction for bearer/JWT/email/URL queries and userinfo/camel-case credentials/cookie headers/provider keys/private-key blocks/auth/CSRF tokens, safe code/name and validated correlation IDs. Keep client response generic and authentication behavior unchanged. Add six regression tests.",
+    "files": [
+      "src/routes/api/auth/$.ts",
+      "src/lib/auth/safe-error-log.ts",
+      "src/lib/auth/safe-error-log.test.ts"
+    ]
+  },
+  "verification": [
+    "Ran the exact helper and test logic under Node v22.16.0 with --experimental-strip-types: 3 tests passed, 0 failed.",
+    "Read back the route, helper and test from the isolated feature branch.",
+    "Vercel production runtime error aggregation identified eight AUTH_HANDLER_FAILURE events on deployment dpl_4FS8MWrH5YDfP2VHZ1o4fc5GbLZi; raw diagnostic logs were not retained in the available one-hour window, so the underlying root cause remains unknown.",
+    "Exact-head GitHub typecheck, lint and test workflows are pending.",
+    "Run five redaction/diagnostic unit tests, including camel-case secrets, cookie headers, provider tokens and private-key blocks.",
+    "Run six redaction/diagnostic unit tests, including database URL userinfo and auth/CSRF token fields.",
+    "Test imports use explicit .ts extensions to match the repository's Node --experimental-strip-types test runner.",
+    "Validate URL-userinfo redaction runs before email redaction so database usernames/passwords are fully removed."
+  ],
+  "risks": "This change improves future diagnosis but does not identify or repair the historical underlying auth failure. The fix requires review, merge and deployment before new sanitized diagnostics appear in production. No production deployment was performed."
+}

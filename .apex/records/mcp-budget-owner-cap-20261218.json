@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "objective": "Ensure the production-labeled Adrian Mind MCP Worker cannot bypass its application spending cap when MIND_COMMAND_BUDGET_OWNER_OVERRIDE is enabled.",
+  "constraints": "Do not change Cloudflare Wrangler configuration, live Worker variables, deployed Worker, provider credentials or external billing settings. Do not call providers, generate models, or perform any financial action. Do not merge or deploy.",
+  "sourceOfTruth": "Current main workers/adrians-mind-mcp/wrangler.jsonc, workers/adrians-mind-mcp/bundle/index.js, test Worker source/bundle/tests, and canonical finding MCP-BUDGET-OWNER-OVERRIDE-001.",
+  "scope": "Patch production Worker bundle and matching test Worker source/bundle so cap enforcement is independent of owner override. Update regression tests and operator documentation.",
+  "acceptanceCriteria": [
+    "When spent is greater than or equal to limit, budgetDecision pauses even if MIND_COMMAND_BUDGET_OWNER_OVERRIDE=1.",
+    "Invalid budget values remain fail-closed.",
+    "Budget status reports cap_enforced=true and app_cap=bounded while retaining owner_override visibility for audit.",
+    "Tool description and documentation no longer claim that owner override bypasses the cap.",
+    "Regression test asserts that owner override cannot bypass the cap.",
+    "Production Worker configuration and deployment remain unchanged.",
+    "Agent team and REA workflow runs the MCP Worker source and production-bundle budget regression suite whenever Worker code changes."
+  ],
+  "implementation": {
+    "summary": "Changed budgetDecision in all three executable Worker copies to pause whenever spent >= limit regardless of owner override; cap_enforced is always true and app_cap is bounded. Updated tool description, test assertion and test/production Worker README documentation. Kept Wrangler configuration untouched.",
+    "files": [
+      "workers/adrians-mind-mcp-tools/bundle/index.js",
+      "workers/adrians-mind-mcp-tools/src/index.js",
+      "workers/adrians-mind-mcp-tools/src/index.test.js",
+      "workers/adrians-mind-mcp/bundle/index.js",
+      ".github/workflows/rea-tests.yml"
+    ]
+  },
+  "verification": [
+    "Read back all six changed files from the feature branch.",
+    "Verified all three executable Worker copies have identical fail-closed budget logic.",
+    "Verified the previous ownerOverride bypass expression and bypass tool description are absent.",
+    "GitHub exact-head CI is running/pending; no test/build success is claimed until final results return.",
+    "No Cloudflare configuration or deployed Worker changed.",
+    "Added worker path triggers and a pinned Node 22 step to the Agent team and REA workflow so the MCP budget regression runs on future Worker changes."
+  ],
+  "risks": "Cloudflare deployed version and runtime variables are not accessible in this session. This source fix does not protect the live Worker until the owner separately reviews, merges and deploys it. Provider-side billing allowance remains unknown. No provider calls or spend actions were performed."
+}
