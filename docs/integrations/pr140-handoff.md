@@ -35,6 +35,7 @@ provider path, plus honest diagnostics and a health-register surface for paused 
 | `owner:<id>:cloud:<source>` | Cloud Drive list/fetch/status | `media/cloud/http.ts`, `drive.ts` |
 | `owner:<id>:gmail:<send\|read>` | Fleet Gmail adapter (send 5xx not counted) | `fleet-gmail.ts`, `fleet-connected-adapters.server.ts` |
 | `owner:<id>:research:<configured\|xai>` | Research web search | `research.ts`, `xai-search.ts`, `research-service.server.ts`, `agent-research-tool.server.ts` |
+| `owner:<id>:research:source` | Public source-page inspection for research evidence | `research-evidence.server.ts` |
 | `owner:<id>:voice:<session\|tts\|stt>` | Voice HTTP routes, realtime secret fn, speakText/transcribeDictation fns | `voice/http.server.ts`, `voice/client-secret.ts`, `voice/stage-circuit.ts`, `server.ts` |
 | `owner:<id>:vision:<image\|screenshot>` | OpenAI image analysis, xAI screenshot vision | `image-analyze.ts`, `image-analysis-dispatch.server.ts`, `adrian-pc.server.ts`, `pc-vision.server.ts` |
 | `owner:<id>:nuance:session` | Nuance live session mint + status reads (end call exempt) | `nuance-live.ts`, `nuance-live.server.ts` |

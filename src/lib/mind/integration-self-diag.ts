@@ -368,7 +368,7 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     if (researchPaused) {
       evidence["research:search"] = {
         implemented: true, configured: null, authenticated: null, tested: null,
-        note: "Research web search is paused after repeated upstream failures; next explicit attempt after " + String(researchCircuit?.openUntil ?? "the cooldown") + ".",
+        note: "Research web search or source-page inspection is paused after repeated upstream failures; next explicit attempt after " + String(researchCircuit?.openUntil ?? "the cooldown") + ".",
       };
       capabilities.push({
         id: "research:search",

@@ -4,6 +4,13 @@ import https from "node:https";
 import { resolveAndPinMcpHostname, type DnsLookupFn } from "./mcp/http-dns-pin.ts";
 import { researchSummary, type ResearchDepth, type ResearchEvidenceReport, type ResearchResult, type ResearchSource } from "./research.ts";
 import { isInspectedSource, mergeSourceObservations } from "./research-evidence-merge.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+/** Process-wide fallback key; owner callers pass owner:<id>:research:source. */
+export const RESEARCH_SOURCE_CIRCUIT_KEY = "research:source";
+
+/** Domain refusals that say nothing about upstream health; never counted as breaker failures. */
+const NON_UPSTREAM_SOURCE_ERROR = /^(?:Source URL is not a public web page\.|Source address is not publicly accessible\.|This source format cannot be inspected\.|Source exceeds the inspection size limit\.|No readable supporting passage was found\.|Source redirected too many times\.)/;
 
 const MAX_SOURCE_BYTES = 128_000;
 type SourceResponse = { status: number; type: string; location: string | null; text: string };
@@ -49,8 +56,23 @@ export function sourcePassage(html: string, query: string): string {
 
 export async function inspectResearchSource(source: ResearchSource, options: {
   signal?: AbortSignal; fetchSource?: SourceFetcher; lookup?: DnsLookupFn; now?: () => Date;
+  circuits?: CircuitRegistry | null; circuitKey?: string;
 } = {}): Promise<ResearchSource> {
   const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(6_000)]) : AbortSignal.timeout(6_000);
+  // Injected fetchSource without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchSource ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = options.circuitKey ?? RESEARCH_SOURCE_CIRCUIT_KEY;
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    const paused: ResearchSource = {
+      ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(),
+      error: "Source inspection is paused after repeated upstream failures. Nothing was fetched. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      fetchedAt: null, contentHash: null, latestCheck: undefined,
+    };
+    return mergeSourceObservations([source], [paused])[0];
+  }
   try {
     let url = new URL(source.url);
     for (let redirects = 0; redirects <= 2; redirects++) {
@@ -66,11 +88,20 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       const excerpt = sourcePassage(response.text, source.query);
       if (excerpt.length < 35) throw new Error("No readable supporting passage was found.");
       const at = (options.now?.() ?? new Date()).toISOString();
+      circuits?.success(circuitKey);
       return { ...source, status: "inspected", excerpt, at, fetchedAt: at, contentHash: createHash("sha256").update(response.text).digest("hex"), finalUrl: url.href, error: undefined, latestCheck: undefined };
     }
     throw new Error("Source redirected too many times.");
   } catch (error) {
-    const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: error instanceof Error ? error.message : "Source inspection failed.", fetchedAt: null, contentHash: null, latestCheck: undefined };
+    const message = error instanceof Error ? error.message : "Source inspection failed.";
+    // Upstream signals count: HTTP 429/5xx, transport/timeout; caller aborts and domain refusals do not.
+    const statusMatch = /^Source returned HTTP (\d{3})\./.exec(message);
+    const upstreamStatus = statusMatch ? Number(statusMatch[1]) : null;
+    const isUpstream = upstreamStatus !== null
+      ? (upstreamStatus === 429 || upstreamStatus === 408 || upstreamStatus >= 500)
+      : (!NON_UPSTREAM_SOURCE_ERROR.test(message) && !(message === "Source inspection stopped." && options.signal?.aborted === true));
+    if (circuits && isUpstream) circuits.failure(circuitKey, { status: upstreamStatus });
+    const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: message, fetchedAt: null, contentHash: null, latestCheck: undefined };
     return mergeSourceObservations([source], [failed])[0];
   }
 }

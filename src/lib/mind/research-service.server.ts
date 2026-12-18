@@ -99,7 +99,7 @@ export async function executeResearch(owner: string, input: ResearchRequest): Pr
     id: provider, label: configured ? "Configured search" : "xAI web search", routeFingerprint: revision,
     strategy: (result.steps?.length ?? 0) > 1 || previous?.result.providerIdentity?.strategy === "multi_query" ? "multi_query" : "single_query",
   }, input.query);
-  if (result.ok && !await haltIsOn(owner)) result = await enrichResearchResult(result, input.query, depth);
+  if (result.ok && !await haltIsOn(owner)) result = await enrichResearchResult(result, input.query, depth, { circuitKey: "owner:" + owner + ":research:source" });
   else result.report = buildEvidenceReport(result, depth);
   if (previous && input.retryQueries) {
     result = mergeResearchEvidence(previous.result, result);

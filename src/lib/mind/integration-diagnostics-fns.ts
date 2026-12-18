@@ -87,10 +87,12 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const openUntil = gmailOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
       integrationCircuits["gmail:fleet-adapter"] = { state: "open", openUntil };
     }
-    // Research search keeps one breaker per route; either being open pauses search.
+    // Research search keeps one breaker per route; page-source reads use their own;
+    // any being open pauses the research surface.
     const researchOpen = [
       sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:configured"),
       sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:xai"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:source"),
     ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
     if (researchOpen.length) {
       const openUntil = researchOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
