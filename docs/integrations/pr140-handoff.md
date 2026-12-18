@@ -42,7 +42,7 @@ provider path, plus honest diagnostics and a health-register surface for paused 
 
 ## Diagnostics and health register
 
-- `integration-health-register.ts` — 27 catalogue rows, `IntegrationKind` extended with
+- `integration-health-register.ts` — 30 catalogue rows, `IntegrationKind` extended with
   `research-search`, `media-storage`, `github-watch`, `voice`; rows added for
   `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`.
 - `integration-self-diag.ts` — emits a paused capability (`blockedReason: "circuit_open"`)
