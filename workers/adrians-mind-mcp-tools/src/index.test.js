@@ -383,7 +383,7 @@ describe("adrians-mind-mcp-test oauth edge", () => {
     const names = listedBody.result.tools.map((tool) => tool.name);
     assert.deepEqual(names, ["provider.status", "model.generate", "visual.analyze"]);
     const generateTool = listedBody.result.tools.find((tool) => tool.name === "model.generate");
-    assert.match(generateTool.description, /the app budget cap is always enforced even when the owner override flag is set/);
+    assert.match(generateTool.description, /the app budget cap is always enforced; MIND_COMMAND_BUDGET_OWNER_OVERRIDE does not bypass it/);
     const status = await mcp(token, "tools/call", { name: "provider.status", arguments: {} }, runtime, {
       fetchImpl: async () => { called += 1; return new Response("no"); },
     });
