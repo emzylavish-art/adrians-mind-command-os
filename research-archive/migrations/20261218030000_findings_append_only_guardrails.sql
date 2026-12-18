@@ -23,3 +23,13 @@ drop trigger if exists research_findings_append_only_row_guard on public.researc
 create trigger research_findings_append_only_row_guard before update or delete on public.research_findings for each row execute function public.guard_research_archive_append_only();
 drop trigger if exists research_findings_append_only_truncate_guard on public.research_findings;
 create trigger research_findings_append_only_truncate_guard before truncate on public.research_findings for each statement execute function public.guard_research_archive_append_only();
+
+-- Task records remain mutable for status/evidence updates, but their history cannot be deleted or truncated.
+drop trigger if exists implementation_tasks_append_only_delete_guard on public.implementation_tasks;
+create trigger implementation_tasks_append_only_delete_guard
+  before delete on public.implementation_tasks
+  for each row execute function public.guard_research_archive_append_only();
+drop trigger if exists implementation_tasks_append_only_truncate_guard on public.implementation_tasks;
+create trigger implementation_tasks_append_only_truncate_guard
+  before truncate on public.implementation_tasks
+  for each statement execute function public.guard_research_archive_append_only();
