@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "objective": "Harden the dedicated Adrian Mind OS Research archive against destructive privileged mutations while preserving server-only access and controlled research metadata/evidence corrections; add a regression contract for the existing Social panel save fix.",
+  "constraints": "Scope only Supabase project lbihuejheootbhitjhvf and this repository branch. Do not modify Adrian OS production application database, production environment variables, Vercel deployment, Cloudflare configuration, OAuth, providers, trades or user data. Do not merge. Preserve historical run/artifact content and stable finding identities.",
+  "sourceOfTruth": "Supabase project lbihuejheootbhitjhvf catalog, role grants, pg_policies, pg_trigger, Supabase Issues; current main source public/apps/social/app.js; canonical findings ARCHIVE-APPEND-ONLY-GUARDRAILS-001 and DB-RLS-POLICY-TESTS-001.",
+  "scope": "Add append-only database guard migrations for research_runs, research_artifacts and research_findings; add restrictive deny policies for anon/authenticated on all four archive tables; add SQL regression contracts and a Social panel source-contract test. Apply the reviewed migrations only to the dedicated research archive project.",
+  "acceptanceCriteria": [
+    "DELETE and TRUNCATE, including TRUNCATE CASCADE, are rejected for research_runs, research_artifacts and research_findings.",
+    "Immutable run identity/report body, artifact identity/source content and finding identity are protected; controlled metadata, provenance, status and evidence updates remain possible.",
+    "Four restrictive RLS policies explicitly deny anon/authenticated on all four archive tables, and those roles have no SELECT/INSERT/UPDATE/DELETE/TRUNCATE grants.",
+    "SQL fault-injection tests verify blocked destructive mutations and permitted metadata/evidence/status no-op updates without changing archive row counts.",
+    "Supabase Issues no longer reports rls_enabled_no_policy for the four archive tables.",
+    "Social panel save source-contract test prevents reintroduction of undeclared linkState.",
+    "No production app database, environment, OAuth, provider, Vercel or Cloudflare deployment is changed."
+  ],
+  "implementation": {
+    "summary": "Applied three Supabase migrations: append-only guards for runs/artifacts, explicit restrictive deny policies for anon/authenticated, and append-only finding identity guards. Corrected a table-specific PL/pgSQL trigger branch after fault injection exposed a field-resolution bug. Verified six append-only triggers, four restrictive deny policies, zero client table grants, mutation denial and permitted metadata/evidence/status updates. Added three SQL regression contracts and a Social source-contract test.",
+    "files": [
+      "research-archive/migrations/20261218010000_append_only_guardrails.sql",
+      "research-archive/migrations/20261218020000_explicit_client_deny_policies.sql",
+      "research-archive/migrations/20261218030000_findings_append_only_guardrails.sql",
+      "research-archive/tests/append_only_guardrails.sql",
+      "research-archive/tests/findings_append_only_guardrails.sql",
+      "research-archive/tests/rls_deny_policies.sql",
+      "scripts/social-panel-save-contract.test.mjs"
+    ]
+  },
+  "verification": [
+    "Supabase migration API confirmed successful application of all three migrations to project lbihuejheootbhitjhvf.",
+    "pg_catalog verified six append-only triggers across runs, artifacts and findings.",
+    "pg_policies verified four RESTRICTIVE FOR ALL deny policies with false USING and WITH CHECK for anon/authenticated.",
+    "has_table_privilege verified anon and authenticated have no SELECT/INSERT/UPDATE/DELETE/TRUNCATE privileges on any archive table.",
+    "Fault-injection DO blocks verified run/artifact/finding immutable fields, DELETE and TRUNCATE/CASCADE are blocked; allowed metadata/evidence/status updates pass.",
+    "Supabase Issues no longer reports four rls_enabled_no_policy notices; only an informational unused index notice remains.",
+    "GitHub PR #142 exact-head APEX gate is pending a rerun after this record is added; other workflow checks are tracked separately."
+  ],
+  "risks": "GitHub exact-head browser, production-verification and CI results must complete. The production app database remains unmapped and was not accessed. Historical binary artifacts remain not migrated to Supabase Storage. Database superuser/table owner can still disable triggers; no ordinary service writer can do so. No live production deployment was performed."
+}
