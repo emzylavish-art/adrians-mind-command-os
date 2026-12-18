@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close the confirmed DNS rebinding/SSRF gap in the Python remote MCP bridge while preserving explicit endpoint allowlisting, tool descriptor approval, bearer-token confidentiality, and existing protocol behavior.",
+  "constraints": "Do not enable any remote MCP endpoint, add credentials, modify production, merge, deploy, or weaken the existing address restrictions. Preserve the TypeScript MCP transport and existing tool fingerprint approval flow. Private-network endpoints remain unsupported by this transport.",
+  "sourceOfTruth": "Current main revision a1eeb659e9aae2cf9b6eac52dd07af91ee32a658; external MCP DNS-rebinding and SSRF security advisories; existing src/lib/mind/mcp/http-dns-pin.ts as the in-repository security design reference.",
+  "scope": "team/remote_mcp.py Python outbound HTTP transport, a new pinned HTTPS transport helper, focused regression tests, and operator documentation. Related shared-ai-control controller was inspected; its existing approval, uncertain-write, and single-host boundaries were retained without unrelated changes.",
+  "acceptanceCriteria": [
+    "Every remote MCP request resolves its endpoint hostname and rejects the request if any answer is not globally routable.",
+    "The TCP connection uses the validated address while TLS SNI and certificate verification use the configured hostname.",
+    "HTTP redirects are not followed and bearer credentials are never forwarded to another authority.",
+    "Tests cover private DNS answers, mixed public/private answers, redirect responses, malformed JSON-RPC IDs/errors, and malformed response bytes.",
+    "Existing remote MCP tool allowlist and descriptor fingerprint approval remain unchanged.",
+    "The focused Python test suite and repository Agent team workflow pass before merge.",
+    "No endpoint is enabled, no credentials are changed, and no merge or deployment occurs."
+  ],
+  "implementation": {
+    "summary": "Added team/pinned_https.py for public-address DNS validation and pinned TLS connections; routed team/remote_mcp.py POSTs through it; added regression tests and documented the trust boundary and focused test command. AgentCrew and mcp-server-git are not dependencies in the inspected root manifest/lockfile; their advisories were classified as not directly applicable. The shared-ai-control controller already documents single-host locking and uncertain-write handling, so no unrelated controller change was made.",
+    "files": [
+      "team/pinned_https.py",
+      "team/remote_mcp.py",
+      "team/test_remote_mcp.py",
+      "team/REMOTE_MCP.md",
+      ".apex/records/remote-mcp-dns-rebinding-guard.json"
+    ]
+  },
+  "verification": [
+    "Python AST syntax parse of the new pinned HTTPS helper -> PASS (analysis-only probe; not a repository test run).",
+    "Python ipaddress policy probe for loopback, RFC1918, link-local metadata, documentation, public IPv4, public IPv6, and IPv6 loopback -> PASS (analysis-only probe).",
+    "GitHub Actions Agent team and REA tests workflow -> in progress at initial inspection; the team test step had not completed.",
+    "GitHub Actions APEX engineering gate -> initially failed because this change set lacked a valid .apex task record; task record added to this change set for rerun.",
+    "No local checkout/runtime was available through the GitHub connector; do not claim focused unittest execution until the workflow reports completion."
+  ],
+  "risks": "PR #141 is draft and unmerged. No PR-triggered CI result has yet been confirmed for the final head. Private/internal MCP endpoints are deliberately blocked; supporting them would require a separate explicit gateway trust boundary. GitHub OAuth compromise recommendations remain operational hygiene, not evidence that this repository or the user's account was compromised."
+}
