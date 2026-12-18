@@ -258,7 +258,12 @@ export async function storageStatusForOwner(
       });
       continue;
     }
-    let used = readLedgerUsed(account.service, account.accountEmail, deps.ledgerPath);
+    // A configured token must never be shown under a fabricated placeholder
+    // address: use the connected account's owner or env label instead.
+    const accountEmail = placeholder
+      ? (tokenResult.ok ? tokenResult.accountLabel : "") || `env-token:${account.service}`
+      : account.accountEmail;
+    let used = readLedgerUsed(account.service, accountEmail, deps.ledgerPath);
     let quotaSource: StorageQuota["source"] = "ledger";
     let detail = connected
       ? `${account.service} connected.`
@@ -275,7 +280,7 @@ export async function storageStatusForOwner(
         const { used: liveUsed, quota } = await resolveUsed(
           providers[account.service],
           tokenResult.token,
-          account,
+          { ...account, accountEmail },
           deps.ledgerPath,
         );
         used = liveUsed;
@@ -288,7 +293,7 @@ export async function storageStatusForOwner(
     const remaining = Math.max(0, account.capBytes - used);
     out.push({
       service: account.service,
-      accountEmail: account.accountEmail,
+      accountEmail,
       enabled: account.enabled,
       order: account.order,
       connected: isStorageAccountConnected(ownerId, account.service, env) && connected,
