@@ -554,3 +554,18 @@ describe("vision and nuance circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "nuance:live"), false);
   });
 });
+
+describe("github skill source circuit evidence", () => {
+  it("only claims a paused skill-source surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "github:skill-source"), false);
+    const paused = report({ integrationCircuits: { "github:skill-source": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "github:skill-source")!;
+    assert.equal(cap.kind, "github-watch");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "github:skill-source")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "github:skill-source": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "github:skill-source"), false);
+  });
+});

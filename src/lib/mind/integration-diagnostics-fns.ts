@@ -113,6 +113,12 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
     }
 
+    // GitHub skill-source checks use one process-wide breaker (no owner namespace).
+    const skillCircuit = sharedIntegrationCircuits.snapshot("github:skill-source");
+    if (skillCircuit && skillCircuit.state === "open") {
+      integrationCircuits["github:skill-source"] = { state: "open", openUntil: skillCircuit.openUntil };
+    }
+
     // Media storage keeps one breaker per destination service; any open one pauses rotation.
     const storageOpen = ["google_drive", "dropbox", "onedrive"]
       .map((service) => sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":storage:" + service))

@@ -425,6 +425,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
   }
 
   {
+    const skillCircuit = input.integrationCircuits?.["github:skill-source"];
+    const skillPaused = Boolean(skillCircuit && skillCircuit.state === "open"
+      && (!skillCircuit.openUntil || !Number.isFinite(Date.parse(skillCircuit.openUntil)) || Date.parse(skillCircuit.openUntil) > now));
+    if (skillPaused) {
+      evidence["github:skill-source"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "GitHub skill source checks are paused after repeated upstream failures; next explicit attempt after " + String(skillCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "github:skill-source",
+        label: "GitHub skill sources",
+        kind: "github-watch",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
     const storageCircuit = input.integrationCircuits?.["media:storage"];
     const storagePaused = Boolean(storageCircuit && storageCircuit.state === "open"
       && (!storageCircuit.openUntil || !Number.isFinite(Date.parse(storageCircuit.openUntil)) || Date.parse(storageCircuit.openUntil) > now));
