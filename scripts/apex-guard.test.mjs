@@ -33,6 +33,15 @@ test("record cannot claim unrelated or stale changed files", () => {
 });
 test("deleted engineering paths remain classified and must be recorded", () => assert.equal(isEngineeringFile("src/removed-feature.ts"), true));
 
+test("a task record remains current when it appears anywhere in the full PR change set", () => {
+  const fullPullRequestChangeSet = [
+    "scripts/apex-guard.mjs",
+    "scripts/apex-guard.test.mjs",
+    ".apex/records/apex-multi-task-coverage.json",
+  ];
+  assert.equal(isRecordCurrent(".apex/records/apex-multi-task-coverage.json", fullPullRequestChangeSet), true);
+});
+
 test("multiple current task records collectively cover one change set", () => {
   const records = [
     { path: ".apex/records/one.json", record: validRecord(["scripts/one.mjs"]) },
