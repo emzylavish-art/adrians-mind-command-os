@@ -12,6 +12,14 @@ begin
   exception when sqlstate '55000' then hit := true; end;
   if not hit then raise exception 'run report mutation was not blocked'; end if;
   hit := false;
+  begin update public.research_runs set run_started_at = run_started_at + interval '1 second' where id = rid;
+  exception when sqlstate '55000' then hit := true; end;
+  if not hit then raise exception 'run_started_at mutation was not blocked'; end if;
+  hit := false;
+  begin update public.research_runs set run_completed_at = run_completed_at + interval '1 second' where id = rid;
+  exception when sqlstate '55000' then hit := true; end;
+  if not hit then raise exception 'run_completed_at mutation was not blocked'; end if;
+  hit := false;
   begin delete from public.research_runs where id = rid;
   exception when sqlstate '55000' then hit := true; end;
   if not hit then raise exception 'run deletion was not blocked'; end if;
