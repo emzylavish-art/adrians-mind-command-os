@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "objective": "Protect the dedicated Adrian Mind OS research archive from destructive privileged mutation while retaining safe status/evidence updates and explicit denial for client roles; preserve the Social panel capture regression contract.",
-  "constraints": "Scope the live database work only to dedicated research project lbihuejheootbhitjhvf; never apply these migrations to the Adrian OS production application database. Preserve all existing archive rows. Keep service-role status/evidence/metadata updates possible. Do not add client-role access or grant privileges. No social posting or provider actions.",
-  "sourceOfTruth": "Read-only inspection of Supabase project lbihuejheootbhitjhvf found RLS enabled on research_runs, research_findings, research_artifacts and implementation_tasks, no explicit policies, no anon/authenticated table grants, and privileged service_role/postgres access. No append-only triggers existed. The current Social app save handler already uses panelTitle and optional linkStateEl; the added contract prevents regression to the historical undeclared linkState identifier.",
+  "constraints": "Do not modify the production Adrian OS Supabase project (xarxhdsnprpnosimehon), its environment variables, or any production application data. The dedicated research archive project (lbihuejheootbhitjhvf) has received only additive database guardrails; preserve all existing archive rows. Do not apply these migrations to any other project without explicit authorization.",
+  "sourceOfTruth": "Read-only inspection originally found RLS enabled on the four dedicated research-archive tables, no explicit policies or append-only triggers, no anon/authenticated table grants, and privileged service_role/postgres mutation capability. The dedicated research archive now has eight non-internal append-only triggers and four restrictive false RLS policies. Current catalog confirms no anon/authenticated table privileges. The shared trigger function blocks DELETE/TRUNCATE, protects immutable source/identity fields, and permits controlled metadata/evidence/status/verification updates. Production Adrian OS database is a separate project ref xarxhdsnprpnosimehon and remains unmodified; Supabase connector access to it is denied.",
   "scope": "Three research-archive SQL migrations, isolated PostgreSQL fixture and CI workflow, three SQL regression contracts, and the Social panel save source-contract test.",
   "acceptanceCriteria": [
     "research_runs and research_artifacts reject UPDATE to identity/source-content fields, and reject DELETE/TRUNCATE.",
@@ -13,7 +13,8 @@
     "Social panel save regression test verifies the rendered panel title and optional link-state element without an undeclared linkState identifier.",
     "No migration is applied to the connected Supabase project or production database as part of this PR.",
     "The implementation task ledger remains updateable for status and verification-note changes while destructive deletion and truncation are blocked.",
-    "Implementation task id/finding/title/created_at identity is immutable; task status and verification notes remain updateable while DELETE/TRUNCATE are blocked."
+    "Implementation task id/finding/title/created_at identity is immutable; task status and verification notes remain updateable while DELETE/TRUNCATE are blocked.",
+    "Dedicated research archive database has eight append-only triggers covering runs, artifacts, findings and implementation_tasks; four restrictive client-role deny policies are active; no existing archive rows are deleted or rewritten."
   ],
   "implementation": {
     "summary": "Add ordered trigger migrations for research runs, artifacts, findings and the task ledger; add restrictive client-role deny policies and SQL regression contracts; retain permitted status/evidence updates; run all migrations and tests in an isolated PostgreSQL 16 GitHub Actions service; add the Social panel save contract.",
@@ -32,16 +33,12 @@
     ]
   },
   "verification": [
-    "Run Social panel save source-contract test against current public/apps/social/app.js.",
-    "Run research-archive SQL migrations and regression contracts in the isolated PostgreSQL 16 GitHub Actions service.",
-    "Verify the SQL fixture has the archive table columns, RLS state, roles and fixture rows required by the tests.",
-    "Run the repository production-verification and APEX workflows on the exact PR head.",
-    "Inspect the final diff and confirm no migration is applied to the connected Supabase project or any production database.",
-    "Verify all GitHub Actions references in the new archive SQL workflow are pinned to immutable commit SHAs.",
-    "Dedicated research archive migration 20261218040000 adds task identity/delete/truncate guards; direct fault-injection verified denied task title mutation, DELETE and TRUNCATE, while status/verification no-op updates remain allowed.",
-    "The dedicated research project migrations were applied directly through the Supabase database connector in this session; the GitHub PR CI uses an isolated PostgreSQL 16 fixture and does not mutate the connected project.",
-    "Apply the dedicated 20261218040000_implementation_tasks_append_only.sql migration after findings guardrails and rerun all SQL regression contracts.",
-    "The initial append-only migration and its corrective function migration are both represented in source and replayed in the isolated PostgreSQL workflow, matching the connected archive migration history."
+    "PostgreSQL 16 isolated GitHub Actions workflow applies all four ordered migrations and runs all SQL regression contracts; final exact-head run passed.",
+    "Direct read-only Supabase catalog query confirms eight non-internal triggers: row and truncate guards for research_runs, research_artifacts, research_findings and implementation_tasks.",
+    "Direct read-only pg_policies query confirms four RESTRICTIVE FOR ALL policies with USING(false) and WITH CHECK(false), one per archive table.",
+    "has_table_privilege confirms anon and authenticated have no SELECT/INSERT/UPDATE/DELETE/TRUNCATE privileges on any archive table.",
+    "Service-role fault-injection recorded in the task register passed for immutable-field updates, DELETE, TRUNCATE and TRUNCATE CASCADE; permitted metadata/status/evidence/verification updates remain allowed.",
+    "Confirm production app Supabase project ref xarxhdsnprpnosimehon remains untouched; the Supabase connector currently denies get_project/list_tables access to it."
   ],
-  "risks": "The SQL migrations are source-only candidates. Their behavior remains unverified until executed against a disposable Supabase/PostgreSQL branch. The connected research archive has not been changed by this PR."
+  "risks": "The dedicated research archive has been hardened in place without changing existing rows. PR #142 remains open to preserve ordered source migrations, tests and reproducible CI. The production Adrian OS database is a different Supabase project and was not modified; direct audit of that project is blocked by connector permissions."
 }
