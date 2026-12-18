@@ -100,9 +100,9 @@ import { buildRunPath, embeddedWorkspaceSearch, settingsPaneFromSearch, resolveS
 import { routeForBotChat } from "@/lib/mind/bot-model";
 import { UserButton } from "@/lib/auth/gates";
 import {
-  Activity,
+  Activity, AudioLines,
   Bell,
-  Bot,
+  Bot, Brain,
   Database,
   FileText,
   Folder,
@@ -117,17 +117,17 @@ import {
   ChevronDown,
   Plus,
   Search,
-  Send,
+  Send, Share2,
   Settings,
-  Shield,
+  Shield, Sparkles,
   Square,
   Video,
   CalendarClock,
   CircleHelp,
   Menu,
   PanelLeft,
-  Pin,
-  Terminal,
+  Pin, Play,
+  Terminal, TrendingUp,
   Volume2,
   Wrench,
   Zap,
@@ -457,7 +457,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     label: "Work",
     items: [
       { id: "build", label: "Build", icon: Terminal },
-      { id: "trading", label: "Trading", icon: Activity },
+      { id: "trading", label: "Trading", icon: TrendingUp },
       { id: "code", label: "Intelligence", icon: MessageSquare },
       { id: "research", label: "Research", icon: Search },
       { id: "projects", label: "Projects", icon: Folder },
@@ -474,12 +474,12 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
 ];
 
 const MORE_NAV: { id: View; label: string; icon: typeof Home }[] = [
-  { id: "intelligence", label: "Intelligence Layer", icon: Bot },
+  { id: "intelligence", label: "Intelligence Layer", icon: Brain },
   { id: "agents", label: "Bots", icon: Bot },
   { id: "tools", label: "Tools", icon: Wrench },
-  { id: "skills", label: "Skills", icon: Zap },
-  { id: "voice", label: "Voice clone", icon: Volume2 },
-  { id: "runs", label: "Runs", icon: CalendarClock },
+  { id: "skills", label: "Skills", icon: Sparkles },
+  { id: "voice", label: "Voice clone", icon: AudioLines },
+  { id: "runs", label: "Runs", icon: Play },
   { id: "memory", label: "Memory", icon: Database },
   { id: "activity", label: "Activity", icon: Activity },
   { id: "help", label: "Help", icon: CircleHelp },
@@ -6805,7 +6805,7 @@ ${message.content}`;
         { id: "speak", label: "Speak", icon: Volume2, current: speakStageOpen, open: openSpeakStage },
         { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, current: view === "dashboard", open: () => setView("dashboard") },
         { id: "controls", label: "Control Center", icon: Settings, current: view === "controls", open: openControlCenter },
-        { id: "social", label: "Adrian Social", icon: MessageSquare, current: view === "social", open: openSocial },
+        { id: "social", label: "Adrian Social", icon: Share2, current: view === "social", open: openSocial },
         ...[...NAV, ...MORE_NAV].map(item => ({ ...item, current: view === item.id, open: () => { setView(item.id); setNavOpen(false); closeMenus(); } })),
       ]} />
       <aside id="workspace-sidebar" data-collapsed={compactRail} ref={(node) => { navDrawerRef.current = node; pinRailFrame(node); }} onMouseDown={closeNavFromBackdrop} role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined} aria-label={navOpen ? "Workspace navigation" : undefined} className={`rail gpt-rail ${navOpen ? "nav-drawer-open flex" : "hidden"} fixed inset-0 z-40 w-full flex-col overflow-hidden md:static md:flex md:h-dvh ${compactRail ? "md:w-[4.5rem]" : "md:w-72"} md:shrink-0`}>
