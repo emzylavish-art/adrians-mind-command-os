@@ -61,3 +61,4 @@ Circuits are never shared across owners: the production keys above are prefixed 
 - A circuit is transient process-local state. It is never persisted, never treated as a credential, and a cold start begins closed.
 - Every retry hint is guidance. No automatic retry is started by this module, and no paid or consequential operation is ever retried automatically.
 - A rate limit or transport failure is reported as a restriction or activation; it is never rewritten into success.
+- **Vision and Nuance diagnostics** (`integration-diagnostics-fns.ts`, `integration-self-diag.ts`): `owner:<id>:vision:image|screenshot` aggregate into `vision:analysis` and `owner:<id>:nuance:session` maps to `nuance:live`. Both emit a paused capability row (`kind: "vision"` / `"nuance"`, `blockedReason: "circuit_open"`) only while the breaker is open and unexpired; a cold start reports neither.

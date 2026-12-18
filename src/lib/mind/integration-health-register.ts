@@ -42,7 +42,9 @@ export type IntegrationKind =
   | "research-search"
   | "media-storage"
   | "github-watch"
-  | "voice";
+  | "voice"
+  | "vision"
+  | "nuance";
 
 export type IntegrationCatalogueEntry = {
   id: string;
@@ -89,6 +91,8 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "media:storage", label: "Media storage rotation", kind: "media-storage", surface: "Google Drive · Dropbox · OneDrive (never deletes)", evidence: ["src/lib/mind/media/storage/rotation.ts", "src/lib/mind/media/storage/credentials.ts", "src/lib/mind/media/storage/providers/google-drive.ts", "src/lib/mind/media/storage/providers/dropbox.ts", "src/lib/mind/media/storage/providers/onedrive.ts"] },
   { id: "github:repository-watch", label: "GitHub repository watch", kind: "github-watch", surface: "Public GitHub API · rate-limit aware", evidence: ["src/lib/mind/github-repository-watch.server.ts"] },
   { id: "voice:xai", label: "xAI voice and speech", kind: "voice", surface: "Server-side speech · realtime client secret", evidence: ["src/lib/mind/speech.ts", "src/lib/mind/voice/realtime.ts", "src/lib/mind/voice/http.server.ts"] },
+  { id: "vision:analysis", label: "Vision analysis", kind: "vision", surface: "OpenAI image analysis · xAI screenshot reader", evidence: ["src/lib/mind/image-analyze.ts", "src/lib/mind/image-analysis-dispatch.server.ts", "src/lib/mind/pc-vision.server.ts", "src/lib/mind/adrian-pc.server.ts"] },
+  { id: "nuance:live", label: "Nuance live video", kind: "nuance", surface: "Nuance session mint · active-call and usage reads", evidence: ["src/lib/mind/nuance-live.ts", "src/lib/mind/nuance-live.server.ts"] },
 ];
 
 export type IntegrationEvidenceInput = {
