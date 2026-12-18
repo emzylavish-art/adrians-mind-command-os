@@ -599,3 +599,18 @@ describe("notification delivery circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "notification:delivery"), false);
   });
 });
+
+describe("media generation circuit evidence", () => {
+  it("only claims a paused media-generation surface while an imagine or video breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "media:generation"), false);
+    const paused = report({ integrationCircuits: { "media:generation": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "media:generation")!;
+    assert.equal(cap.kind, "media-generation");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "media:generation")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "media:generation": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "media:generation"), false);
+  });
+});

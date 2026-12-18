@@ -4,6 +4,10 @@ import { dispatchContext, reserveDispatchAttempt, settleDispatchResult, type Res
 import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { IMAGINE_MAX_N, checkImagineRateLimit, imagineRateLimitKey, mapImagineHttpError } from "./harden.ts";
 import { imagineUsage, reserveImagine } from "./spend-ledger.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+
+/** Process fallback key when no owner meter is supplied; HTTP/agent paths pass owner:<id>. */
+export const IMAGINE_CIRCUIT_KEY = "media:imagine";
 import { fetchPinnedUrl, resolveAndPinUrl, type LookupFn } from "./ssrf.ts";
 import { resolveImageApiKey } from "./xai-key.ts";
 import { MAX_DATA_URL_CHARS, MAX_IMAGES_PER_TURN } from "./types.ts";
@@ -157,6 +161,8 @@ export async function generateImagineImages(
     /** Server/test dependency; cannot be supplied by an HTTP caller. */
     reserveDispatch?: ReserveDispatch;
     settleDispatch?: SettleDispatch;
+    circuits?: CircuitRegistry | null;
+    circuitKey?: string;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -178,6 +184,16 @@ export async function generateImagineImages(
   const responseFormat = input.responseFormat ?? "b64_json";
   const fetchImpl = options.fetchImpl ?? fetch;
   const endpoint = options.endpoint ?? XAI_IMAGES_GENERATIONS_URL;
+
+  // Injected fetchImpl without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchImpl ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = options.circuitKey ?? (options.meter?.ownerId ? "owner:" + options.meter.ownerId + ":media:imagine" : IMAGINE_CIRCUIT_KEY);
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "Image generation is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
 
   const attempt = imagineUsageAttempt({ ownerId: options.meter?.ownerId, chatId: options.meter?.chatId,
     model, stage: "generation", operationId: options.meter?.operationId, record: options.recordUsage });
@@ -214,6 +230,7 @@ export async function generateImagineImages(
       }),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return finish({ ok: false, error: "Could not reach the xAI image generation endpoint.", status: 502 });
   }
 
@@ -239,6 +256,7 @@ export async function generateImagineImages(
         : err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string"
           ? String((err as { message: string }).message)
           : `Image generation failed (HTTP ${response.status}).`;
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
     return finish({ ok: false, error: mapImagineHttpError(response.status, raw), status: response.status });
   }
 
@@ -271,6 +289,7 @@ export async function generateImagineImages(
   const resolvedModel = typeof record.model === "string" && record.model ? record.model : model;
   await reservation?.confirm();
   monetaryCompleted = true;
+  circuits?.success(circuitKey);
   return finish({
     ok: true,
     model: resolvedModel,
@@ -324,6 +343,8 @@ export async function editImagineImage(
     skipSpendControls?: boolean;
     reserveDispatch?: ReserveDispatch;
     settleDispatch?: SettleDispatch;
+    circuits?: CircuitRegistry | null;
+    circuitKey?: string;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -356,6 +377,16 @@ export async function editImagineImage(
   const responseFormat = input.responseFormat ?? "b64_json";
   const fetchImpl = options.fetchImpl ?? fetch;
   const endpoint = options.endpoint ?? XAI_IMAGES_EDITS_URL;
+
+  // Injected fetchImpl without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchImpl ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = options.circuitKey ?? (options.meter?.ownerId ? "owner:" + options.meter.ownerId + ":media:imagine" : IMAGINE_CIRCUIT_KEY);
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "Image editing is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
 
   const requestBody: Record<string, unknown> = {
     model,
@@ -399,6 +430,7 @@ export async function editImagineImage(
       body: JSON.stringify(requestBody),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return finish({ ok: false, error: "Could not reach the xAI image edits endpoint.", status: 502 });
   }
 
@@ -424,6 +456,7 @@ export async function editImagineImage(
         : err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string"
           ? String((err as { message: string }).message)
           : `Image editing failed (HTTP ${response.status}).`;
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
     return finish({ ok: false, error: mapImagineHttpError(response.status, raw), status: response.status });
   }
 
@@ -456,6 +489,7 @@ export async function editImagineImage(
   const resolvedModel = typeof record.model === "string" && record.model ? record.model : model;
   await reservation?.confirm();
   monetaryCompleted = true;
+  circuits?.success(circuitKey);
   return finish({
     ok: true,
     model: resolvedModel,

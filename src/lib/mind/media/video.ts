@@ -1,5 +1,10 @@
 import { dispatchContext, reserveDispatchAttempt, settleDispatchResult, type ReserveDispatch, type SettleDispatch } from "../dispatch-attempt.ts";
 import { resolveVideoApiKey } from "./xai-key.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+
+/** Owner-scoped key helper; process fallback when no owner is supplied. */
+export const VIDEO_CIRCUIT_KEY = "media:video";
+export const videoCircuitKey = (ownerId?: string) => ownerId ? "owner:" + ownerId + ":media:video" : VIDEO_CIRCUIT_KEY;
 import { VIDEO_MODEL, normalizeVideoPrompt, validateVideoSettings, type VideoSettings } from "./video-settings.ts";
 export { VIDEO_MODEL, normalizeVideoPrompt, clampVideoDuration, validateVideoSettings } from "./video-settings.ts";
 export type { VideoSettings } from "./video-settings.ts";
@@ -33,7 +38,7 @@ function errorMessage(body: unknown, status: number, fallback: string): string {
 
 export async function startOwnerVideo(
   input: { prompt: string; duration?: number; aspectRatio?: VideoSettings["aspectRatio"]; resolution?: VideoSettings["resolution"] },
-  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; operationId?: string; taskId?: string; projectId?: string; reserve?: ReserveDispatch; settle?: SettleDispatch } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; operationId?: string; taskId?: string; projectId?: string; reserve?: ReserveDispatch; settle?: SettleDispatch; circuits?: CircuitRegistry | null } = {},
 ): Promise<VideoStartResult> {
   const normalized = normalizeVideoPrompt(input.prompt);
   if (!normalized.ok) return { ok: false, error: normalized.error, status: 400, dispatched: false };
@@ -41,6 +46,15 @@ export async function startOwnerVideo(
   if (!validated.ok) return { ok: false, error: validated.error, status: 400, dispatched: false };
   const apiKey = options.apiKey ?? resolveVideoApiKey();
   if (!apiKey) return { ok: false, error: "Video generation is not configured on the server.", status: 503, dispatched: false };
+  // Injected fetchImpl without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchImpl ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = videoCircuitKey(options.ownerId);
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "Video generation is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503, dispatched: false };
+  }
   const context = dispatchContext({ operationId: options.operationId, taskId: options.taskId, projectId: options.projectId, provider: "xai", model: VIDEO_MODEL, stage: "video-start", args: { prompt: normalized.prompt, ...validated.settings }, textOnly: false });
   const reserved = options.ownerId ? await reserveDispatchAttempt(options.ownerId, context, options.reserve) : { ok: true as const, reservationId: undefined };
   if (!reserved.ok) return { ok: false, error: reserved.error, status: reserved.status, approvalId: reserved.approvalId, dispatched: false };
@@ -67,6 +81,7 @@ export async function startOwnerVideo(
       }),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: "Could not reach the video service.", status: 502 };
   }
   providerRequestId = response.headers.get("x-request-id");
@@ -77,6 +92,7 @@ export async function startOwnerVideo(
     return { ok: false, error: "Video generation returned a response that could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
     return { ok: false, error: errorMessage(body, response.status, "Video generation did not start."), status: response.status };
   }
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
@@ -86,6 +102,7 @@ export async function startOwnerVideo(
   }
   completed = true;
   providerRequestId = requestId;
+  circuits?.success(circuitKey);
   return { ok: true, requestId, model: VIDEO_MODEL, state: "pending" };
   } finally {
     await settleDispatchResult(options.ownerId || "", reserved.reservationId, { ok: completed, requestId: providerRequestId }, options.settle);
@@ -94,11 +111,20 @@ export async function startOwnerVideo(
 
 export async function readOwnerVideo(
   requestId: string,
-  options: { fetchImpl?: typeof fetch; apiKey?: string } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; circuits?: CircuitRegistry | null } = {},
 ): Promise<VideoStatusResult> {
   if (!REQUEST_ID.test(requestId)) return { ok: false, error: "That video request is not recognized.", status: 400 };
   const apiKey = options.apiKey ?? resolveVideoApiKey();
   if (!apiKey) return { ok: false, error: "Video generation is not configured on the server.", status: 503 };
+  // Injected fetchImpl without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchImpl ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = videoCircuitKey(options.ownerId);
+  const admitted = circuits ? circuits.admit(videoCircuitKey(options.ownerId)) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "Video status is paused after repeated upstream failures. Nothing was queried. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   let response: Response;
   try {
@@ -108,6 +134,7 @@ export async function readOwnerVideo(
       signal: AbortSignal.timeout(20_000),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: "Could not reach the video service.", status: 502 };
   }
   let body: unknown;
@@ -117,6 +144,7 @@ export async function readOwnerVideo(
     return { ok: false, error: "Video status could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status });
     return { ok: false, error: errorMessage(body, response.status, "Video status could not be read."), status: response.status };
   }
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};

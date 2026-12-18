@@ -219,3 +219,30 @@ describe("adversarial: imagine download SSRF", () => {
     if (!result.ok) assert.match(result.error, /unsafe|refus/i);
   });
 });
+
+describe("imagine circuit breaker", () => {
+  it("refuses without calling xAI while the owner breaker is open, and closes on a healthy generation", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    let calls = 0;
+    const failing = (async () => { calls += 1; return new Response(JSON.stringify({ error: "down" }), { status: 503, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+    for (let i = 0; i < 2; i += 1) {
+      const failed = await generateImagineImages({ prompt: "a red circle", n: 1 }, { skipSpendControls: true, apiKey: "k", fetchImpl: failing, circuits, circuitKey: "owner:img-owner:media:imagine" });
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot("owner:img-owner:media:imagine")?.state, "open");
+    const before = calls;
+    const paused = await generateImagineImages({ prompt: "a red circle", n: 1 }, { skipSpendControls: true, apiKey: "k", fetchImpl: failing, circuits, circuitKey: "owner:img-owner:media:imagine" });
+    assert.equal(paused.ok, false);
+    if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no xAI request while the breaker is open");
+    clock += 6_000;
+    const healthy = await generateImagineImages({ prompt: "a red circle", n: 1 }, {
+      skipSpendControls: true, apiKey: "k", circuits, circuitKey: "owner:img-owner:media:imagine",
+      fetchImpl: (async () => new Response(JSON.stringify({ data: [{ b64_json: "iVBORw0KGgo=", mime_type: "image/png" }] }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+    });
+    assert.equal(healthy.ok, true);
+    assert.equal(circuits.snapshot("owner:img-owner:media:imagine")?.state, "closed");
+  });
+});

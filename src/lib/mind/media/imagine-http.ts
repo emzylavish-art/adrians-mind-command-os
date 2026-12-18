@@ -203,7 +203,7 @@ async function handleOwnerVideo(userId: string, record: Record<string, unknown>)
       return new Response(new Uint8Array(result.bytes).buffer, { headers: { "content-type": result.mime, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-disposition": 'attachment; filename="adrian-video.' + (result.mime === "video/mp4" ? "mp4" : "webm") + '"' } });
     }
     if (record.action === "status") {
-      const result = await pollVideoJob(userId, { operationId: typeof record.operationId === "string" ? record.operationId : undefined, requestId: typeof record.requestId === "string" ? record.requestId : undefined }, { store, status: readOwnerVideo });
+      const result = await pollVideoJob(userId, { operationId: typeof record.operationId === "string" ? record.operationId : undefined, requestId: typeof record.requestId === "string" ? record.requestId : undefined }, { store, status: (requestId) => readOwnerVideo(requestId, { ownerId: userId }) });
       return json(result, result.ok ? 200 : result.status);
     }
     if (record.action !== "start" && record.action !== "retry_blocked" && record.action !== undefined) return json({ ok: false, error: "Unknown video operation." }, 400);

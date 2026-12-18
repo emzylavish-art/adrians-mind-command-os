@@ -46,7 +46,8 @@ export type IntegrationKind =
   | "vision"
   | "nuance"
   | "paperclip-bridge"
-  | "notification";
+  | "notification"
+  | "media-generation";
 
 export type IntegrationCatalogueEntry = {
   id: string;
@@ -91,6 +92,7 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "openclaw:local-bridge", label: "OpenClaw local bridge", kind: "openclaw-bridge", surface: "Loopback bridge · local gateway", docs: "docs/integrations/openclaw-local.md", evidence: ["scripts/openclaw-local-bridge.mjs", "src/lib/mind/github-repository-watch.server.ts"] },
   { id: "research:search", label: "Research web search", kind: "research-search", surface: "Configured search or xAI web search · owner approved", evidence: ["src/lib/mind/research-service.server.ts", "src/lib/mind/research.ts", "src/lib/mind/xai-search.ts"] },
   { id: "media:storage", label: "Media storage rotation", kind: "media-storage", surface: "Google Drive · Dropbox · OneDrive (never deletes)", evidence: ["src/lib/mind/media/storage/rotation.ts", "src/lib/mind/media/storage/credentials.ts", "src/lib/mind/media/storage/providers/google-drive.ts", "src/lib/mind/media/storage/providers/dropbox.ts", "src/lib/mind/media/storage/providers/onedrive.ts"] },
+  { id: "media:generation", label: "xAI media generation", kind: "media-generation", surface: "xAI Grok Imagine images and video · owner spend-gated", evidence: ["src/lib/mind/media/imagine.ts", "src/lib/mind/media/video.ts"], docs: "docs/integrations/resilience.md" },
   { id: "github:repository-watch", label: "GitHub repository watch", kind: "github-watch", surface: "Public GitHub API · rate-limit aware", evidence: ["src/lib/mind/github-repository-watch.server.ts"] },
   { id: "github:skill-source", label: "GitHub skill sources", kind: "github-watch", surface: "Public GitHub API · pinned commit, license checked", evidence: ["src/lib/mind/skill-upstream.server.ts"] },
   { id: "paperclip:snapshot", label: "Paperclip bridge", kind: "paperclip-bridge", surface: "Owner-bound Paperclip API · read-only health, agents, runs", evidence: ["src/lib/mind/paperclip-bridge.server.ts"], docs: "docs/integrations/resilience.md" },

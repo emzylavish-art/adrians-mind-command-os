@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification" | "media-generation";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -437,6 +437,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "paperclip:snapshot",
         label: "Paperclip bridge",
         kind: "paperclip-bridge",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const mediaGenerationCircuit = input.integrationCircuits?.["media:generation"];
+    const mediaGenerationPaused = Boolean(mediaGenerationCircuit && mediaGenerationCircuit.state === "open"
+      && (!mediaGenerationCircuit.openUntil || !Number.isFinite(Date.parse(mediaGenerationCircuit.openUntil)) || Date.parse(mediaGenerationCircuit.openUntil) > now));
+    if (mediaGenerationPaused) {
+      evidence["media:generation"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "xAI image and video generation is paused after repeated upstream failures; next explicit attempt after " + String(mediaGenerationCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "media:generation",
+        label: "xAI media generation",
+        kind: "media-generation",
         usable: false,
         blockedReason: "circuit_open",
         health: null,

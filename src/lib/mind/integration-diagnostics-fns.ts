@@ -115,6 +115,16 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
     }
 
+    // xAI media generation keeps one owner key for images and one for video.
+    const mediaGenerationOpen = [
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":media:imagine"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":media:video"),
+    ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (mediaGenerationOpen.length) {
+      const openUntil = mediaGenerationOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["media:generation"] = { state: "open", openUntil };
+    }
+
     // Notification email and push providers are shared; either open breaker pauses delivery.
     const notificationOpen = ["notification:email", "notification:push"]
       .map((key) => sharedIntegrationCircuits.snapshot(key))
