@@ -240,7 +240,7 @@ export const MCP_DISCOVERY_MAX_TOOLS=4096;
 export const MCP_DISCOVERY_MAX_PAGES=128;
 const MCP_DISCOVERY_DEADLINE_MS=25000;
 
-async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
+async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string; retryAfterHeader?: string | null }> {
   const checked = endpointProblem(url);
   if (!checked.ok) return { ok: false, status: "incompatible", httpStatus: 0, error: checked.error };
   const parsed = new URL(checked.url);
@@ -258,7 +258,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
   });
   const signal=deps.signal?AbortSignal.any([deps.signal,controller.signal]):controller.signal;
   const timed = { ...init, redirect: "manual" as const, signal };
-  const fail = (status: CallStatus, error: string, httpStatus = 0) => ({ ok: false as const, status, httpStatus, error });
+  const fail = (status: CallStatus, error: string, httpStatus = 0, retryAfterHeader: string | null = null) => ({ ok: false as const, status, httpStatus, error, retryAfterHeader });
   const operation = async () => {
     let response: Awaited<ReturnType<FetchLike>>;
     signal.throwIfAborted();
@@ -282,7 +282,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
     signal.throwIfAborted();
     if (response.status === 401 || response.status === 403) return fail("unauthorized", `The server returned ${response.status}. Nothing was accepted.`, response.status);
     if (response.status >= 300 && response.status < 400) return fail("error", "Redirects are not followed. Nothing was called.", response.status);
-    if (!response.ok) return fail("error", `The server returned ${response.status}. Nothing was called.`, response.status);
+    if (!response.ok) return fail("error", `The server returned ${response.status}. Nothing was called.`, response.status, response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null);
     const body = await readCappedBody(response, maxBytes);
     signal.throwIfAborted();
     if (!body.ok) {
@@ -553,7 +553,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) {
-    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus });
+    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus, retryAfterHeader: opened.retryAfterHeader ?? null });
     return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
   }
   if (!initialized(opened.text) && !opened.sessionId) return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
@@ -584,7 +584,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
     if (!listed.ok) {
-      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus });
+      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus, retryAfterHeader: listed.retryAfterHeader ?? null });
       return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
     }
     const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
@@ -714,7 +714,7 @@ export async function callCustomConnection(input: {
   async function reportTransportFailure(response: Extract<Awaited<ReturnType<typeof send>>, { ok: false }>) {
     if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
     if (circuits && response.status !== "unauthorized" && response.status !== "incompatible") {
-      circuits.failure(circuitKey, { status: response.httpStatus > 0 ? response.httpStatus : null });
+      circuits.failure(circuitKey, { status: response.httpStatus > 0 ? response.httpStatus : null, retryAfterHeader: response.retryAfterHeader ?? null });
     }
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
