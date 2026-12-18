@@ -35,3 +35,8 @@ One new generation, only after lengths are confirmed and this separate key is wr
 Then open `https://adrians-mind-mcp.operation-beat-magnus.workers.dev/oauth/start?generation=retest-1`
 
 No other `generation` value runs a model call. The worker writes `attempted` on `audit:model.generate:retest-1` before `model.generate` and `completed` after it. A second visit does not call it again. Prompt is `Reply with OK`, provider `auto`, stream false. Auto routing stops at the first success, so an earlier 401 attempt does not prove the later providers.
+
+
+## Application budget safety
+
+The application spending cap is always enforced by the Worker. `MIND_COMMAND_BUDGET_OWNER_OVERRIDE` is reported for audit visibility only and cannot bypass a reached or invalid budget limit. Provider-side billing allowance remains unknown; this cap is not a substitute for provider account limits.
