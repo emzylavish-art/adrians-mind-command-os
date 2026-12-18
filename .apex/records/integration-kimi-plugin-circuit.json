@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the Kimi plugin marketplace fetch (listKimiPlugins), which contacted code.kimi.ai with the owner's Kimi token and no breaker.",
+  "constraints": "Owner-scoped key owner:<id>:kimi:plugins. 429/408/5xx and post-fetch transport/parse failures count; missing token, size-limit and pagination-contract refusals and pre-fetch DB failures do not; complete catalogue closes. Injected fetch without a registry (tests) stays exempt. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/kimi/plugin-catalog.server.ts, src/lib/mind/kimi/plugin-catalog-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Admit before the marketplace request (after DB read), record upstream failures only, close on complete catalogue, export kimiPluginCircuitKey, add a registry-contract test, document the key.",
+  "acceptanceCriteria": [
+    "kimiPluginCircuitKey scopes per owner (owner:<id>:kimi:plugins) and distinct owners are isolated in a shared registry.",
+    "A threshold-2 registry opens after two 503 failures, refuses with retryAt, and closes after a cooldown success.",
+    "The listKimiPlugins pause message names retryAt and no request is sent while open.",
+    "Existing plugin-catalog tests stay green."
+  ],
+  "implementation": {
+    "summary": "listKimiPlugins accepts an optional CircuitRegistry (default shared unless a custom fetch is injected), admits on owner:<id>:kimi:plugins, records 429/408/5xx and post-fetch failures only, closes on success; added a test for key scoping and registry behaviour and a resilience doc entry.",
+    "files": [
+      "src/lib/mind/kimi/plugin-catalog.server.ts",
+      "src/lib/mind/kimi/plugin-catalog-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/kimi/plugin-catalog-circuit.test.ts src/lib/mind/plugin-catalog.test.ts -> 4 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Only one owner can hold a Kimi connection per token, so the owner-scoped key isolates failures as intended. The test exercises the key/registry contract rather than the DB-backed route; the route wiring is unchanged besides the new optional parameter."
+}
