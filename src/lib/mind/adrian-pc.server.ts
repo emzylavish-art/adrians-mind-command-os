@@ -147,10 +147,23 @@ async function understandScreenshot(
   }
   const key = resolveXaiInferenceApiKey();
   if (!key) return "The screen was captured. No connected vision key was found. Nothing was invented.";
-  return readScreenshotWithGrok(png, key);
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  return readScreenshotWithGrok(png, key, undefined, sharedIntegrationCircuits, "vision:screenshot");
 }
 
-export async function readScreenshotWithGrok(png: Buffer, apiKey: string, model = "grok-4.3"): Promise<string> {
+export async function readScreenshotWithGrok(
+  png: Buffer,
+  apiKey: string,
+  model = "grok-4.3",
+  circuits?: import("./integration-resilience.ts").CircuitRegistry,
+  circuitKey = "",
+): Promise<string> {
+  if (circuits) {
+    const admitted = circuits.admit(circuitKey);
+    if (!admitted.allowed) {
+      return "Vision is paused after repeated upstream failures. The screenshot was not sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".";
+    }
+  }
   const body = {
     model,
     input: [{
@@ -170,13 +183,16 @@ export async function readScreenshotWithGrok(png: Buffer, apiKey: string, model 
       signal: AbortSignal.timeout(45_000),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return "The screen was captured. The connected vision model could not be reached. Nothing was invented.";
   }
   const raw = await response.text();
   if (!response.ok) {
-    if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) return readScreenshotWithGrok(png, apiKey, "grok-4.7");
+    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+    if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
     return `The screen was captured. ${model} returned ${response.status}. Nothing was invented.`;
   }
+  circuits?.success(circuitKey);
   const text = extractModelText(raw);
   return text ? `Vision reading from ${model}: ${text}` : `The screen was captured. ${model} returned no reading. Nothing was invented.`;
 }
