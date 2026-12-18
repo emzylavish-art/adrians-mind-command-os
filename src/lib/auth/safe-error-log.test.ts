@@ -43,3 +43,12 @@ test("redacts recognizable provider keys and private-key blocks", () => {
   assert.match(details.message, /\[redacted-secret\]/);
   assert.match(details.message, /\[redacted-private-key\]/);
 });
+
+
+test("redacts database URL userinfo and auth/csrf token fields", () => {
+  const details = safeAuthErrorDetails(new Error("connect postgres://db-user:db-password@db.example.test:5432/app authToken=auth-token-value csrfToken=csrf-token-value"));
+  assert.match(details.message, /postgres:\/\/\[redacted\]@db\.example\.test/);
+  assert.match(details.message, /authToken=\[redacted\]/);
+  assert.match(details.message, /csrfToken=\[redacted\]/);
+  assert.doesNotMatch(details.message, /db-user|db-password|auth-token-value|csrf-token-value/);
+});
