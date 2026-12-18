@@ -126,10 +126,9 @@ export function runGuard({ mode = "staged", base } = {}) {
   const paths = output ? output.split("\0").filter(Boolean) : [];
   const engineeringFiles = [...new Set(paths.filter(isEngineeringFile))].sort();
   if (!engineeringFiles.length) return { status: "pass", mode, engineeringFiles, message: "No engineering code/config/instruction/workflow changes detected; APEX contract integrity verified." };
-  const recordPaths = mode === "base"
-    ? git(["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]).split(String.fromCharCode(0)).filter(Boolean)
-    : paths;
-  const records = loadRecords(engineeringFiles, recordPaths);
+  // In PR/base mode, task records may be committed before the final code commit.
+  // Use the complete base...HEAD change set, not only files in the final commit.
+  const records = loadRecords(engineeringFiles, paths);
   const acceptanceCriteria = records.reduce((total, entry) => total + entry.record.acceptanceCriteria.length, 0);
   const verificationEntries = records.reduce((total, entry) => total + entry.record.verification.length, 0);
   return {
