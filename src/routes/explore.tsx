@@ -33,6 +33,7 @@ function ExplorePage() {
           <OsShellRail active="explore" />
           {!isPending && !ownerId ? (
             <div className="os-glass-card p-6 space-y-3">
+              <h1 className="text-2xl font-bold">Explore</h1>
               <p className="text-sm text-muted">Sign in from Chat to open your account’s personas.</p>
               <Link to="/" className="inline-flex min-h-10 items-center rounded-xl border border-line px-4 text-sm">
                 Back to Chat

@@ -54,7 +54,7 @@ async function attach(context){
   const url=new URL(route.request().url());
   if(url.searchParams.get("section")==="financial"){
    if(route.request().method()==="GET")return route.fulfill({json:{ok:true,financial:financialSnapshot()}});
-   let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{}
+   let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{/* fixture: ignore */}
    if(input.action==="financial_save"&&input.policy?.expectedRevision===financialPolicy.revision){
     const {expectedRevision,...nextPolicy}=input.policy;
     financialPolicy={...nextPolicy,revision:financialPolicy.revision+1};
@@ -63,7 +63,7 @@ async function attach(context){
    return route.fulfill({status:409,json:{ok:false,error:"Fixture financial policy revision changed."}});
   }
   if(route.request().method()==="GET")return route.fulfill({json:{ok:true,policy:dispatchPolicy}});
-  let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{}
+  let input={};try{input=JSON.parse(route.request().postData()||"{}");}catch{/* fixture: ignore */}
   if(typeof input.paused!=="boolean"||input.expectedRevision!==dispatchPolicy.revision||input.dailyLimit!==dispatchPolicy.dailyLimit)return route.fulfill({status:409,json:{ok:false,error:"Fixture policy revision changed."}});
   dispatchPolicy={...dispatchPolicy,paused:input.paused,revision:dispatchPolicy.revision+1};
   return route.fulfill({json:{ok:true}});
@@ -111,12 +111,12 @@ async function snapTop(page,name){await page.getByTestId("command-nexus").evalua
 async function runCheck(page,name,fn){try{const detail=await fn();report.checks.push({name,status:"passed",detail});console.log("PASS",name);}catch(error){report.failures.push({name,error:String(error)});await snap(page,name+"-failed").catch(()=>{});console.log("FAIL",name,String(error));
  // Keep a failed visual check from contaminating every later transition. Close
  // Spotlight/Controls overlays and stop an unfinished synthetic Speak call.
- try{const closePalette=page.getByRole("button",{name:"Close Spotlight search",exact:true});if(await closePalette.count())await closePalette.click({force:true});}catch{}
- try{const menu=page.getByTestId("controls-menu");if(await menu.count()){const trigger=page.getByRole("button",{name:"Open controls",exact:true});if(await trigger.count())await trigger.click({force:true});}}catch{}
+ try{const closePalette=page.getByRole("button",{name:"Close Spotlight search",exact:true});if(await closePalette.count())await closePalette.click({force:true});}catch{/* fixture: ignore */}
+ try{const menu=page.getByTestId("controls-menu");if(await menu.count()){const trigger=page.getByRole("button",{name:"Open controls",exact:true});if(await trigger.count())await trigger.click({force:true});}}catch{/* fixture: ignore */}
  try{const stage=page.getByTestId("speak-stage");if(await stage.count()){const end=stage.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}
-  const floating=page.locator(".speak-float");if(await floating.count()){const summary=floating.locator("details > summary");if(await summary.count())await summary.click({force:true});const end=floating.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}}catch{}
+  const floating=page.locator(".speak-float");if(await floating.count()){const summary=floating.locator("details > summary");if(await summary.count())await summary.click({force:true});const end=floating.getByRole("button",{name:"End call",exact:true});if(await end.count())await end.click({force:true});}}catch{/* fixture: ignore */}
  await page.keyboard.press("Escape").catch(()=>{});
- try{const dashboard=page.getByTestId("nav-route-dashboard");if(await dashboard.count())await dashboard.click({force:true});const nexus=page.getByTestId("command-nexus");if(await nexus.count()){await nexus.waitFor({timeout:10000});await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});}}catch{}
+ try{const dashboard=page.getByTestId("nav-route-dashboard");if(await dashboard.count())await dashboard.click({force:true});const nexus=page.getByTestId("command-nexus");if(await nexus.count()){await nexus.waitFor({timeout:10000});await nexus.getByRole("heading",{name:"Command Nexus",exact:true}).waitFor({timeout:10000});}}catch{/* fixture: ignore */}
  }}
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:"block"});await attach(context);const page=await context.newPage();

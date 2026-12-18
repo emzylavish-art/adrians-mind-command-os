@@ -102,9 +102,9 @@ import { buildRunPath, embeddedWorkspaceSearch, settingsPaneFromSearch, resolveS
 import { routeForBotChat } from "@/lib/mind/bot-model";
 import { UserButton } from "@/lib/auth/gates";
 import {
-  Activity,
+  Activity, AudioLines,
   Bell,
-  Bot,
+  Bot, Brain,
   Database,
   FileText,
   Folder,
@@ -118,16 +118,17 @@ import {
   ChevronDown,
   Plus,
   Search,
-  Send,
+  Send, Share2,
   Settings,
+  Sparkles,
   Square,
   Video,
   CalendarClock,
   CircleHelp,
   Menu,
   PanelLeft,
-  Pin,
-  Terminal,
+  Pin, Play,
+  Terminal, TrendingUp,
   Volume2,
   Wrench,
   Zap,
@@ -458,7 +459,7 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
     label: "Work",
     items: [
       { id: "build", label: "Build", icon: Terminal },
-      { id: "trading", label: "Trading", icon: Activity },
+      { id: "trading", label: "Trading", icon: TrendingUp },
       { id: "code", label: "Intelligence", icon: MessageSquare },
       { id: "research", label: "Research", icon: Search },
       { id: "projects", label: "Projects", icon: Folder },
@@ -475,12 +476,12 @@ const NAV_GROUPS: { label: string; items: { id: View; label: string; icon: typeo
 ];
 
 const MORE_NAV: { id: View; label: string; icon: typeof Home }[] = [
-  { id: "intelligence", label: "Intelligence Layer", icon: Bot },
+  { id: "intelligence", label: "Intelligence Layer", icon: Brain },
   { id: "agents", label: "Bots", icon: Bot },
   { id: "tools", label: "Tools", icon: Wrench },
-  { id: "skills", label: "Skills", icon: Zap },
-  { id: "voice", label: "Voice clone", icon: Volume2 },
-  { id: "runs", label: "Runs", icon: CalendarClock },
+  { id: "skills", label: "Skills", icon: Sparkles },
+  { id: "voice", label: "Voice clone", icon: AudioLines },
+  { id: "runs", label: "Runs", icon: Play },
   { id: "memory", label: "Memory", icon: Database },
   { id: "activity", label: "Activity", icon: Activity },
   { id: "help", label: "Help", icon: CircleHelp },
@@ -8849,7 +8850,7 @@ ${message.content}`;
                 <label className="text-sm" htmlFor="research-question">Question</label>
                 <textarea id="research-question" value={researchText} onChange={(event) => setResearchText(event.target.value)} placeholder="What do you want to research?" rows={3} className="input-glow mt-2 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm" />
                 <label className="mt-2 flex flex-wrap items-center gap-2 text-sm">Research depth
-                  <select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={researchDepth} disabled={researchPending} onChange={(event) => setResearchDepth(event.target.value as typeof researchDepth)}>
+                  <select className="min-h-11 max-w-full rounded-panel border border-line bg-bg px-3" value={researchDepth} disabled={researchPending} onChange={(event) => setResearchDepth(event.target.value as typeof researchDepth)}>
                     <option value="auto">Automatic</option><option value="quick">Quick · one search</option><option value="deep">Deep · up to three searches and eight source checks</option>
                   </select>
                 </label>

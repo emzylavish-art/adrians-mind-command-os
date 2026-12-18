@@ -3141,7 +3141,7 @@ header.page-hero nav {
 }
 
 html[data-theme="light"] .shell,
-html[data-theme="light"] .shell :where(p, span, label, li, h1, h2, h3, h4, a, button, summary, small, strong, div, td, th, option):not(:where(.cm-editor, .cm-editor *)) {
+html[data-theme="light"] .shell :where(p, span, label, li, h1, h2, h3, h4, a, button, summary, small, strong, div, td, th, option):not(:where(.cm-editor, .cm-editor *, [data-adrian-social])) {
   color: #000 !important;
   -webkit-text-fill-color: #000 !important;
   font-weight: 700;

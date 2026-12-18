@@ -155,7 +155,7 @@ export function OsShellRail({ active }: { active: OsRouteKey }) {
             className="os-shell-cmdk"
             onClick={() => setShowShortcuts(true)}
             title="Keyboard shortcuts (?)"
-            aria-label="Open keyboard shortcuts"
+            aria-label="Open keyboard shortcuts (?)"
             data-testid="os-rail-shortcuts"
           >
             <Keyboard size={11} aria-hidden="true" />
