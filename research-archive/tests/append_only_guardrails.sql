@@ -41,6 +41,7 @@ begin
   if not hit then raise exception 'implementation task truncation was not blocked'; end if;
   update public.research_runs set metadata = metadata where id = rid;
   update public.research_artifacts set metadata = metadata where id = aid;
+  update public.implementation_tasks set status = status, verification_notes = verification_notes where id = tid;
   raise exception using errcode = 'P0001', message = 'rollback append-only verification fixture';
 exception when sqlstate 'P0001' then
   if sqlerrm <> 'rollback append-only verification fixture' then raise; end if;
