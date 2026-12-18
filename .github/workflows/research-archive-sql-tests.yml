@@ -52,6 +52,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218020000_explicit_client_deny_policies.sql
           psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218030000_findings_append_only_guardrails.sql
           psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218040000_implementation_tasks_append_only.sql
+          psql -v ON_ERROR_STOP=1 -f research-archive/migrations/20261218040000_implementation_tasks_append_only.sql
       - name: Run append-only and RLS regression contracts
         env:
           PGHOST: 127.0.0.1
