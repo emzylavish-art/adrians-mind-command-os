@@ -137,3 +137,36 @@ test("hosted Nuance keys are encrypted, owner-scoped, and confirmed after save",
   });
   assert.equal(JSON.stringify([...rows.entries()]).includes(FAKE_KEY), false);
 });
+
+test("a repeatedly failing Nuance session mint pauses before any new request", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 2_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-n:nuance:session";
+  let calls = 0;
+  let fail = true;
+  const fetchImpl = (async () => {
+    calls += 1;
+    if (fail) return new Response("", { status: 503 });
+    return new Response(JSON.stringify({ token: "st_" + "a".repeat(32) }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const input = { key: FAKE_KEY, endUserId: "owner-" + "a".repeat(32), camera: false, fetchImpl, circuits, circuitKey: key };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const failed = await mintNuanceSession(input);
+    assert.equal(failed.ok, false);
+  }
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const before = calls;
+  const paused = await mintNuanceSession(input);
+  assert.equal(paused.ok, false);
+  if (!paused.ok) {
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(paused.status, 503);
+  }
+  assert.equal(calls, before, "an open circuit makes no request");
+  clock += 6_000;
+  fail = false;
+  const recovered = await mintNuanceSession(input);
+  assert.equal(recovered.ok, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});

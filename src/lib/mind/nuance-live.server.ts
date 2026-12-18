@@ -137,10 +137,23 @@ export function ownerEndUserId(userId: string): string {
 export async function mintSavedNuanceSession(userId: string, camera: boolean): Promise<MintResult> {
   const key = await readOwnerNuanceKey(userId);
   if (!key) return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
-  return mintNuanceSession({ key, endUserId: ownerEndUserId(userId), camera });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  return mintNuanceSession({
+    key,
+    endUserId: ownerEndUserId(userId),
+    camera,
+    circuits: sharedIntegrationCircuits,
+    circuitKey: "owner:" + userId + ":nuance:session",
+  });
 }
 
-async function nuanceGet(path: string, key: string): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
+async function nuanceGet(userId: string, path: string, key: string): Promise<{ ok: true; text: string } | { ok: false; error: string; status: number }> {
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const circuitKey = "owner:" + userId + ":nuance:session";
+  const admitted = sharedIntegrationCircuits.admit(circuitKey);
+  if (!admitted.allowed) {
+    return { ok: false, error: "Nuance is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
   try {
     const response = await fetch(`${NUANCE_API_URL}${path}`, {
       headers: { authorization: `Bearer ${key}` },
@@ -148,10 +161,13 @@ async function nuanceGet(path: string, key: string): Promise<{ ok: true; text: s
     });
     const text = await response.text();
     if (!response.ok) {
+      if (response.status === 429 || response.status >= 500) sharedIntegrationCircuits.failure(circuitKey, { status: response.status });
       return { ok: false, error: publicNuanceError(response.status, text), status: response.status };
     }
+    sharedIntegrationCircuits.success(circuitKey);
     return { ok: true, text };
   } catch {
+    sharedIntegrationCircuits.failure(circuitKey, { status: null });
     return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
   }
 }
@@ -159,7 +175,7 @@ async function nuanceGet(path: string, key: string): Promise<{ ok: true; text: s
 export async function listSavedActiveConversations(userId: string): Promise<{ ok: true; ids: string[] } | { ok: false; error: string; status: number }> {
   const key = await readOwnerNuanceKey(userId);
   if (!key) return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
-  const listed = await nuanceGet("/conversations/active", key);
+  const listed = await nuanceGet(userId, "/conversations/active", key);
   if (!listed.ok) return listed;
   const ids = activeConversationIds(listed.text);
   if (!ids) return { ok: false, error: "Nuance returned an unreadable call list. Nothing was started.", status: 502 };
@@ -169,7 +185,7 @@ export async function listSavedActiveConversations(userId: string): Promise<{ ok
 export async function readSavedNuanceUsage(userId: string): Promise<{ ok: true; available: number; active: number } | { ok: false; error: string; status: number }> {
   const key = await readOwnerNuanceKey(userId);
   if (!key) return { ok: false, error: "A Nuance key is not saved for this account.", status: 409 };
-  const usage = await nuanceGet("/usage", key);
+  const usage = await nuanceGet(userId, "/usage", key);
   if (!usage.ok) return usage;
   try {
     const parsed = JSON.parse(usage.text) as { available_credits?: unknown; active_sessions?: unknown };
