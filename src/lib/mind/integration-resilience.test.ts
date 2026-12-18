@@ -161,6 +161,7 @@ describe("circuit breaker", () => {
     assert.equal(circuitFailureStatus(null), true, "transport failures count");
     assert.equal(circuitFailureStatus(400), false);
     assert.equal(circuitFailureStatus(403), false);
+    assert.equal(circuitFailureStatus(408), true, "408 timeout counts like a transport failure");
   });
 
   it("honours a longer Retry-After when opening the circuit", () => {
@@ -273,5 +274,16 @@ describe("catalog discovery circuits", () => {
       fetchImpl: (async () => response({ error: "rate limited" }, 429)) as typeof fetch,
     });
     assert.equal(circuits.snapshot("npm-registry-search")?.state, "open");
+  });
+});
+
+describe("408 counts toward the circuit breaker", () => {
+  it("opens a threshold-2 registry on two 408s and keeps the count across a 400", () => {
+    const registry = new CircuitRegistry({ now: () => 0, failureThreshold: 2, cooldownMs: 5_000 });
+    registry.failure("dest-408", { status: 408 });
+    assert.equal(registry.snapshot("dest-408")?.consecutiveFailures, 1);
+    registry.failure("dest-408", { status: 408 });
+    assert.equal(registry.snapshot("dest-408")?.state, "open");
+    assert.equal(registry.admit("dest-408").allowed, false);
   });
 });
