@@ -14,6 +14,7 @@ import { fetchOneDriveFile, listOneDriveFiles } from "./onedrive.ts";
 import { packageCloudFetchForComposer } from "./attach.ts";
 import type { CloudSource } from "./types.ts";
 import { isSafeCloudFileId, sanitizeMediaLabel } from "../harden.ts";
+import { sharedIntegrationCircuits } from "../../integration-resilience.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -61,7 +62,12 @@ export async function handleCloudStatus(request: Request): Promise<Response> {
         verified.push({ ...source, state: "not_connected" as const, detail: token.error });
         continue;
       }
-      verified.push(verifiedDriveStatus(source, await listGoogleDriveFiles({ token: token.token, pageSize: 1 })));
+      verified.push(verifiedDriveStatus(source, await listGoogleDriveFiles({
+        token: token.token,
+        pageSize: 1,
+        circuits: sharedIntegrationCircuits,
+        circuitKey: "owner:" + userId + ":cloud:google_drive",
+      })));
     }
     return json({ ok: true, sources: verified });
   } catch (error) {
@@ -97,6 +103,8 @@ export async function handleCloudList(request: Request): Promise<Response> {
     token: token.token,
     pageToken: url.searchParams.get("pageToken") || undefined,
     query: url.searchParams.get("q") || undefined,
+    circuits: sharedIntegrationCircuits,
+    circuitKey: "owner:" + userId + ":cloud:" + source,
   });
   const verified = verifiedDriveStatus(status, listed);
   return json({ ...listed, source, state: verified.state, detail: verified.detail });
@@ -138,6 +146,8 @@ export async function handleCloudFetch(request: Request): Promise<Response> {
     fileId,
     name,
     mimeType,
+    circuits: sharedIntegrationCircuits,
+    circuitKey: "owner:" + userId + ":cloud:" + source,
   });
   if (!fetched.ok) return json(fetched);
   const packaged = packageCloudFetchForComposer(fetched);

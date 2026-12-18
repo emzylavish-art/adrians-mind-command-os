@@ -180,6 +180,59 @@ describe("drive list/fetch helpers", () => {
     assert.equal(bad.ok, false);
   });
 
+  it("pauses Google Drive list and fetch after repeated upstream failures without contacting Google", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:u1:cloud:google_drive";
+    let calls = 0;
+    let fail = true;
+    const fetchImpl = async () => {
+      calls += 1;
+      if (fail) return { ok: false, status: 503, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" };
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ files: [] }), arrayBuffer: async () => new ArrayBuffer(1), text: async () => "hello" };
+    };
+
+    const first = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(first.ok, false);
+    const second = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(second.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+
+    const paused = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(paused.ok, false);
+    if (!paused.ok) {
+      assert.match(paused.error, /paused after repeated upstream failures/);
+      assert.match(paused.error, /Nothing was listed/);
+    }
+    const pausedFetch = await fetchGoogleDriveFile({ token: "t", fileId: "abc", name: "x.txt", mimeType: "text/plain", fetchImpl, circuits, circuitKey: key });
+    assert.equal(pausedFetch.ok, false);
+    if (!pausedFetch.ok) {
+      assert.match(pausedFetch.error, /paused after repeated upstream failures/);
+      assert.match(pausedFetch.error, /Nothing was downloaded/);
+    }
+    assert.equal(calls, 2, "an open circuit never contacts Google");
+
+    clock += 6_000;
+    fail = false;
+    const recovered = await listGoogleDriveFiles({ token: "t", fetchImpl, circuits, circuitKey: key });
+    assert.equal(recovered.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+    assert.equal(calls, 3);
+
+    // An auth refusal is not counted as an upstream failure.
+    const fresh = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const refused = await listGoogleDriveFiles({
+      token: "t",
+      fetchImpl: async () => ({ ok: false, status: 401, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" }),
+      circuits: fresh,
+      circuitKey: key,
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(fresh.snapshot(key)?.consecutiveFailures, 0);
+    assert.equal(fresh.snapshot(key)?.state, "closed");
+  });
+
   it("lists and fetches via injected fetch", async () => {
     const listed = await listGoogleDriveFiles({
       token: "t",

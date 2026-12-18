@@ -1,4 +1,5 @@
 import type { CloudFetchResult, CloudFileItem, CloudListResult } from "./types.ts";
+import type { CircuitRegistry } from "../../integration-resilience.ts";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<{
   ok: boolean;
@@ -39,8 +40,20 @@ export async function listGoogleDriveFiles(input: {
   pageSize?: number;
   query?: string;
   fetchImpl?: FetchLike;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<CloudListResult> {
   const fetchImpl = input.fetchImpl ?? (globalThis.fetch as FetchLike);
+  const circuit = input.circuits && input.circuitKey ? input.circuits : null;
+  if (circuit && input.circuitKey) {
+    const admitted = circuit.admit(input.circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        error: "Google Drive is paused after repeated upstream failures. Nothing was listed. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
+  }
   const url = new URL(DRIVE_FILES);
   url.searchParams.set("pageSize", String(Math.min(50, Math.max(1, input.pageSize ?? 25))));
   url.searchParams.set("fields", "nextPageToken,files(id,name,mimeType,modifiedTime,size)");
@@ -52,14 +65,17 @@ export async function listGoogleDriveFiles(input: {
       headers: { authorization: `Bearer ${input.token}`, accept: "application/json" },
     });
   } catch {
+    circuit?.failure(input.circuitKey ?? "", { status: null });
     return { ok: false, error: "Google Drive could not be reached. Nothing was listed." };
   }
   if (res.status === 401 || res.status === 403) {
     return { ok: false, error: "Google Drive refused the stored token. Nothing was listed.", state: "not_connected" };
   }
   if (!res.ok) {
+    circuit?.failure(input.circuitKey ?? "", { status: res.status });
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
+  circuit?.success(input.circuitKey ?? "");
   const body = (await res.json()) as {
     nextPageToken?: string;
     files?: { id?: string; name?: string; mimeType?: string; modifiedTime?: string; size?: string }[];
@@ -95,8 +111,20 @@ export async function fetchGoogleDriveFile(input: {
   mimeType: string;
   fetchImpl?: FetchLike;
   maxBytes?: number;
+  circuits?: CircuitRegistry;
+  circuitKey?: string;
 }): Promise<CloudFetchResult> {
   const fetchImpl = input.fetchImpl ?? (globalThis.fetch as FetchLike);
+  const circuit = input.circuits && input.circuitKey ? input.circuits : null;
+  if (circuit && input.circuitKey) {
+    const admitted = circuit.admit(input.circuitKey);
+    if (!admitted.allowed) {
+      return {
+        ok: false,
+        error: "Google Drive is paused after repeated upstream failures. Nothing was downloaded. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      };
+    }
+  }
   const maxBytes = input.maxBytes ?? 1_800_000;
   const mime = input.mimeType || "application/octet-stream";
 
@@ -117,12 +145,17 @@ export async function fetchGoogleDriveFile(input: {
   try {
     res = await fetchImpl(url, { headers: { authorization: `Bearer ${input.token}` } });
   } catch {
+    circuit?.failure(input.circuitKey ?? "", { status: null });
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
   }
   if (res.status === 401 || res.status === 403) {
     return { ok: false, error: "Google Drive refused the stored token. Nothing was downloaded." };
   }
-  if (!res.ok) return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
+  if (!res.ok) {
+    circuit?.failure(input.circuitKey ?? "", { status: res.status });
+    return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
+  }
+  circuit?.success(input.circuitKey ?? "");
 
   const buffer = new Uint8Array(await res.arrayBuffer());
   if (buffer.byteLength === 0) return { ok: false, error: "That Drive file was empty." };
