@@ -674,3 +674,13 @@ describe("cross-provider failover readiness", () => {
     assert.match(selfDiagnosticSummary(survived), /Paused: grok/);
   });
 });
+
+describe("diagnostics oauth loop covers every connector", () => {
+  it("iterates CONNECTOR_IDS instead of a fixed connector list so hyperbrowser is included", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /const \{ CONNECTOR_IDS \} = await import\("\.\/connectors\/store"\)/);
+    assert.match(source, /for \(const connector of CONNECTOR_IDS\) \{/);
+    assert.doesNotMatch(source, /for \(const connector of \["notion", "youtube"/);
+  });
+});

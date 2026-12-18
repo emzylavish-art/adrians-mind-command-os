@@ -68,7 +68,8 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     // OAuth renewal and MCP discovery/tool-call breakers use the shared
     // integration registry, keyed by the same owner namespace.
     const integrationCircuits: Record<string, { state: string; openUntil: string | null }> = {};
-    for (const connector of ["notion", "youtube", "gmail", "google_calendar", "google_drive", "slack", "github", "vercel"]) {
+    const { CONNECTOR_IDS } = await import("./connectors/store");
+    for (const connector of CONNECTOR_IDS) {
       const snapshot = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":oauth:" + connector);
       if (snapshot) integrationCircuits["oauth:" + connector] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
