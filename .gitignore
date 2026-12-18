@@ -27,3 +27,8 @@ team/state/
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# Account 1 session scratch (never committed)
+tmp-inspect.mjs
+tmp-verify-shared.mjs
+tmp-shots/
