@@ -116,3 +116,22 @@ it("xai search trials close on an unreadable 2xx body and an oversize body", asy
   assert.equal(oversize.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "an oversize 2xx body is a shape defect, not an outage");
 });
+
+it("closes a half-open xAI search trial when the caller's own stop interrupts the fetch", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 52_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-s3:research:search";
+  const opts = { apiKey: "fixture-not-real", circuits, circuitKey: key };
+  await searchWithGrok("fixture query", { ...opts, fetchImpl: (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const stop = new AbortController();
+  const stopped = await searchWithGrok("fixture query", {
+    ...opts, signal: stop.signal,
+    fetchImpl: (async () => { stop.abort(); throw new DOMException("The operation was aborted.", "AbortError"); }) as unknown as typeof fetch,
+  });
+  assert.equal(stopped.ok, false);
+  assert.match(stopped.error, /stopped/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an owner stop is not an upstream outage");
+});

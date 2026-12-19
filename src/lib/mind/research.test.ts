@@ -298,3 +298,27 @@ describe("research search trial resolution after the status line arrived", () =>
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is a shape defect, not an outage");
   });
 });
+
+describe("owner-stopped research search trials", () => {
+  it("closes a half-open configured search trial when the caller's own stop interrupts the fetch", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 2_600_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-r3:research:configured";
+    const base = { query: "weather", endpoint: "https://search.example.test/query", key: "fixture-key", circuits, circuitKey: key };
+    await performSearch({ ...base, fetchImpl: (async () => new Response("", { status: 503 })) as unknown as typeof fetch });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const stop = new AbortController();
+    const stopped = await performSearch({
+      ...base, signal: stop.signal,
+      fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        stop.abort();
+        throw new DOMException("The operation was aborted.", "AbortError");
+        void init;
+      }) as unknown as typeof fetch,
+    });
+    assert.equal(stopped.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an owner stop is not an upstream outage");
+  });
+});
