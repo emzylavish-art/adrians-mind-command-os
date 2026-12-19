@@ -836,3 +836,40 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     }
   });
 });
+
+  it("resolves half-open MCP discovery and call trials on a non-retryable HTTP refusal", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp, callCustomConnection } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    db.rows.push({ user_id: "owner", id: "mcp-refused", record: JSON.stringify({ id: "mcp-refused", label: "Refused", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    let now = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const unreachable = { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never };
+    await refreshMcp(db, "owner", "mcp-refused", unreachable);
+    assert.equal(circuits.snapshot("mcp:mcp-refused")?.state, "open");
+    now += 5_000;
+    // The server answers 404: live, non-retryable refusal, not an outage.
+    const refused = await refreshMcp(db, "owner", "mcp-refused", {
+      circuits, now: () => now,
+      fetch: (async () => new Response("no such endpoint", { status: 404 })) as never,
+    });
+    assert.equal(refused.state, "failed");
+    assert.equal(circuits.snapshot("mcp:mcp-refused")?.state, "closed", "a 404 refusal is an answer, not an outage");
+
+    // Call path: open the owner call breaker with a transport failure, then answer 403.
+    const callKey = "owner:owner:mcp:mcp-refused";
+    db.rows.push({ user_id: "owner", id: "mcp-call", record: JSON.stringify({ id: "mcp-call", label: "Call", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, definitionFingerprint: "f".repeat(64) }] }) });
+    for (let attempt = 0; attempt < 1; attempt++) {
+      await callCustomConnection({ db, userId: "owner", id: "mcp-call", operation: "status", args: {}, confirmed: true, circuits, circuitKey: callKey, fetch: (async () => { throw new Error("fixture down"); }) as never });
+    }
+    assert.equal(circuits.snapshot(callKey)?.state, "open");
+    now += 5_000;
+    const refusedCall = await callCustomConnection({
+      db, userId: "owner", id: "mcp-call", operation: "status", args: {}, confirmed: true, circuits, circuitKey: callKey,
+      fetch: (async () => new Response("denied", { status: 403 })) as never,
+    });
+    assert.equal(refusedCall.ok, false);
+    assert.equal(circuits.snapshot(callKey)?.state, "closed", "a 403 refusal on a call is an answer, not an outage");
+  });

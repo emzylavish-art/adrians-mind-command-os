@@ -543,10 +543,15 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       // 0 means no HTTP response at all (transport failure), which must record
       // status:null rather than status:0 so the breaker counts it as an outage.
       const httpStatus = typeof upstream?.httpStatus === "number" && upstream.httpStatus > 0 ? upstream.httpStatus : null;
-      deps.circuits.failure(circuitKey, {
-        status: httpStatus,
-        retryAfterHeader: httpStatus === 429 ? upstream?.retryAfterHeader ?? null : null,
-      });
+      if (httpStatus === null || httpStatus === 429 || httpStatus === 408 || httpStatus >= 500) {
+        deps.circuits.failure(circuitKey, {
+          status: httpStatus,
+          retryAfterHeader: httpStatus === 429 ? upstream?.retryAfterHeader ?? null : null,
+        });
+      } else {
+        // A non-retryable refusal (401/403/404/422) means the server answered.
+        deps.circuits.success(circuitKey);
+      }
     }
     return publish({ ...row, state, error }, status);
   };
@@ -563,7 +568,16 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) {
-    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus > 0 ? opened.httpStatus : null, retryAfterHeader: opened.retryAfterHeader ?? null });
+    if (deps.circuits && opened.status !== "unauthorized") {
+      // httpStatus 0 means no HTTP answer (unreachable host, timeout or a local
+      // pin/authorization refusal); only a 3xx/5xx/429/408 reply is an outage.
+      const openedStatus = opened.httpStatus > 0 ? opened.httpStatus : null;
+      if (openedStatus === null || openedStatus === 429 || openedStatus === 408 || openedStatus >= 500) {
+        deps.circuits.failure(circuitKey, { status: openedStatus, retryAfterHeader: openedStatus === 429 ? opened.retryAfterHeader ?? null : null });
+      } else {
+        deps.circuits.success(circuitKey);
+      }
+    }
     return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
   }
   if (!initialized(opened.text) && !opened.sessionId) {
@@ -573,7 +587,10 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       if (deps.circuits) deps.circuits.success(circuitKey);
       return publish({ ...row, state: "failed", error: "The MCP initialize handshake failed. The connection is not connected." });
     }
-    return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
+    // The server answered HTTP 2xx without a usable initialize result: a shape
+    // defect, not an outage, so release the half-open lease before failing.
+    if (deps.circuits) deps.circuits.success(circuitKey);
+    return publish({ ...row, state: "failed", error: "The MCP initialize handshake failed. The connection is not connected." });
   }
   const meta = rpcEnvelope(opened.text).result;
   const version = meta && typeof meta === "object" && typeof (meta as { protocolVersion?: unknown }).protocolVersion === "string"
@@ -602,7 +619,14 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
     if (!listed.ok) {
-      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus > 0 ? listed.httpStatus : null, retryAfterHeader: listed.retryAfterHeader ?? null });
+      if (deps.circuits && listed.status !== "unauthorized") {
+        const listedStatus = listed.httpStatus > 0 ? listed.httpStatus : null;
+        if (listedStatus === null || listedStatus === 429 || listedStatus === 408 || listedStatus >= 500) {
+          deps.circuits.failure(circuitKey, { status: listedStatus, retryAfterHeader: listedStatus === 429 ? listed.retryAfterHeader ?? null : null });
+        } else {
+          deps.circuits.success(circuitKey);
+        }
+      }
       return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
     }
     const envelope = rpcEnvelope(listed.text);
@@ -614,16 +638,17 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
         if (deps.circuits) deps.circuits.success(circuitKey);
         return publish({ ...row, state: "failed", error: "Tool discovery returned an unreadable page." });
       }
-      return fail("failed", "Tool discovery returned an unreadable page.");
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return publish({ ...row, state: "failed", error: "Tool discovery returned an unreadable page." });
     }
     for(const raw of data.tools){
       const hyperbrowser = row.id.startsWith("oauth-hyperbrowser-");
       const inputSchema = hyperbrowser
         ? (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserAgentInputSchema(String(raw?.name ?? ""), raw?.inputSchema)
         : raw?.inputSchema;
-      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
+      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name)){if(deps.circuits)deps.circuits.success(circuitKey);return publish({ ...row, state: "failed", error: "Tool discovery returned duplicate tool names. Review the server before calling it." });}names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS){if(deps.circuits)deps.circuits.success(circuitKey);return publish({ ...row, state: "failed", error: "Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced." });}}
     cursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
-    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return fail("failed", "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced.");
+    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) { if (deps.circuits) deps.circuits.success(circuitKey); return publish({ ...row, state: "failed", error: "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced." }); }
     if (cursor) cursors.add(cursor);
   } while (cursor);
   const state = operations.some(item => item.compatible) ? "ready" : "incompatible";
@@ -740,8 +765,18 @@ export async function callCustomConnection(input: {
   }
   async function reportTransportFailure(response: Extract<Awaited<ReturnType<typeof send>>, { ok: false }>) {
     if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
-    if (circuits && response.status !== "unauthorized" && response.status !== "incompatible") {
-      circuits.failure(circuitKey, { status: response.httpStatus > 0 ? response.httpStatus : null, retryAfterHeader: response.retryAfterHeader ?? null });
+    if (circuits) {
+      const httpStatus = response.httpStatus > 0 ? response.httpStatus : null;
+      // An HTTP answer below 500 (a redirect, 401/403, 400/404/422) or a local
+      // policy/authorization refusal means the destination is not down; release
+      // any half-open trial lease. Transport failures, timeouts and 408/429/5xx
+      // remain outages.
+      const answered = httpStatus !== null && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429;
+      if (answered || response.status === "incompatible") {
+        circuits.success(circuitKey);
+      } else {
+        circuits.failure(circuitKey, { status: httpStatus, retryAfterHeader: httpStatus === 429 ? response.retryAfterHeader ?? null : null });
+      }
     }
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
