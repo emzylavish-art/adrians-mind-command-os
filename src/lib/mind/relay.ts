@@ -88,6 +88,9 @@ export function relayModelStream(input: {
   let dispatched = false;
   let requestId: string | null = null;
   let settled = false;
+  // True once this relay attempt recorded a real outage (5xx/429/408/timeout or a
+  // dropped transport). A caller abort or breaker stop must not overwrite it.
+  let outageRecorded = false;
   const settle = async (ok: boolean) => {
     if (settled) return;
     settled = true;
@@ -122,6 +125,9 @@ export function relayModelStream(input: {
         } catch {
           /* the provider reader is already closed */
         }
+        // A caller stop is not an outage; release a half-open trial lease unless
+        // this attempt already recorded a real upstream failure.
+        if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
         send("canceled", { error: STOPPED_REPLY, code: "user_stopped" });
         await finish();
       };
@@ -133,7 +139,7 @@ export function relayModelStream(input: {
             /* the provider reader is already closed */
           }
           // An upstream timeout counts toward the provider breaker; a caller abort does not.
-          if (input.circuits && input.circuitKey) input.circuits.failure(input.circuitKey, { status: null });
+          if (input.circuits && input.circuitKey) { outageRecorded = true; input.circuits.failure(input.circuitKey, { status: null }); }
           send("error", { error: CHAT_TIMEOUT_REPLY, code: "chat_timeout" });
           await finish();
           return;
@@ -147,6 +153,7 @@ export function relayModelStream(input: {
       try {
         if (linked.signal.aborted) {
           await stopped();
+          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         const fetchImpl = input.fetchImpl ?? fetch;
@@ -176,10 +183,20 @@ export function relayModelStream(input: {
         if (linked.signal.aborted) {
           await res.body?.cancel().catch(() => undefined);
           await stopped();
+          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         if (!res.ok || !res.body) {
-          if (circuits && circuitKey) circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
+          if (circuits && circuitKey) {
+            // Only an outage status is a breaker failure; a non-retryable refusal
+            // (400/401/403/404/422) means Grok answered, so release a half-open lease.
+            if (res.status === 408 || res.status === 429 || res.status >= 500) {
+              outageRecorded = true;
+              circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers.get("retry-after") : null });
+            } else {
+              circuits.success(circuitKey);
+            }
+          }
           const bodyText = await res.text().catch(() => "");
           const authFailed = res.status === 401 || (res.status === 400 && /incorrect api key|invalid api key|invalid_api_key|authentication/i.test(bodyText));
           if (authFailed && input.authFallback) {
@@ -211,6 +228,7 @@ export function relayModelStream(input: {
         reader = res.body.getReader();
         if (linked.signal.aborted) {
           await stopped();
+          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         const decoder = new TextDecoder();
@@ -222,6 +240,9 @@ export function relayModelStream(input: {
           const pushed = pushSse(feed, decoder.decode(step.value, { stream: true }));
           if (pushed.bad) {
             await reader.cancel().catch(() => undefined);
+            // A malformed 2xx stream is a broken answer, not an outage: release any
+            // half-open trial lease so the next caller is not blocked by it.
+            if (input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
             send("error", { error: "Grok returned a broken stream. Nothing was saved as a success.", code: "invalid_response" });
             await finish();
             return;
@@ -234,10 +255,12 @@ export function relayModelStream(input: {
         }
         if (linked.signal.aborted) {
           await stopped();
+          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         const tail = pushSse(feed, "\n");
         if (tail.bad || !feed.text.trim()) {
+          if (input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           send("error", {
             error: tail.bad ? "Grok returned a broken stream. Nothing was saved as a success." : "Grok returned an empty reply.",
             code: "invalid_response",
@@ -260,7 +283,7 @@ export function relayModelStream(input: {
       } catch (caught) {
         if (linked.signal.aborted) await stopped();
         else {
-          if (input.circuits && input.circuitKey) input.circuits.failure(input.circuitKey, { status: null });
+          if (input.circuits && input.circuitKey) { outageRecorded = true; input.circuits.failure(input.circuitKey, { status: null }); }
           // Network / mid-stream drop — never mislabel as a turn timeout.
           const msg = caught instanceof Error ? caught.message : "";
           void msg;
