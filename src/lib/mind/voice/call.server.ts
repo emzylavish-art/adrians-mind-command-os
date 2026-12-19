@@ -128,9 +128,14 @@ export async function handleVoiceCall(
       ],
     });
     if (chat.ok) providerCircuits.success(answerKey);
-    else if (/did not answer|returned 429|returned 408|returned 5\d\d|could not be read|timed out|network/i.test(chat.error)) {
+    else if (/did not answer|returned 429|returned 408|returned 5\d\d|timed out|network/i.test(chat.error)) {
       const chatStatus = chat.status ?? (/returned 429/.test(chat.error) ? 429 : null);
       providerCircuits.failure(answerKey, { status: chatStatus, retryAfterHeader: chatStatus === 429 ? chat.retryAfterHeader ?? null : null });
+    } else {
+      // A non-retryable model refusal (401/403/404/422), an empty 2xx reply or an
+      // unreadable 2xx body means the model answered or the request was wrong, so
+      // release any half-open trial lease instead of blocking the next caller.
+      providerCircuits.success(answerKey);
     }
     if (!chat.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || chat.error, heard: heard.text }, usage.error ? 503 : 502) };
     const reply = chat.text.replace(/[^A-Za-z0-9-]/g, "").slice(0, 40) || chat.text.slice(0, 40);

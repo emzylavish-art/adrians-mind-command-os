@@ -19,6 +19,9 @@ describe("voice call route circuit gating", () => {
     assert.match(source, /providerCircuits\.admit\(answerKey\)/);
     assert.match(source, /providerCircuits\.success\(answerKey\)/);
     assert.match(source, /providerCircuits\.failure\(answerKey, \{ status: chatStatus, retryAfterHeader: chatStatus === 429 \? chat\.retryAfterHeader \?\? null : null \}\)/);
+    // A non-retryable refusal or unreadable 2xx answer must release a half-open trial.
+    assert.match(source, /\} else \{\s*\/\/[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*providerCircuits\.success\(answerKey\);/);
+    assert.doesNotMatch(source, /could not be read\|timed out/, "an unreadable 2xx body is not an upstream outage");
   });
 
   it("production defaults to the shared registries and allows injected ones for tests", () => {

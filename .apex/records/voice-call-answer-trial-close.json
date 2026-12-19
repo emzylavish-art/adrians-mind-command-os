@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open grok provider leases when the voice call answer model answered with a non-outage response.",
+  "constraints": "\"did not answer\", 408/429/5xx, timeouts and network failures still record breaker failures with Retry-After on 429; the empty-reply and unreadable-body defects are reclassified as answers; the open-circuit refusal never records success.",
+  "sourceOfTruth": "src/lib/mind/voice/call.server.ts, src/lib/mind/voice/call-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Record provider breaker success for non-retryable chat refusals and unreadable or empty 2xx chat replies; extend the source-shape regression test.",
+  "acceptanceCriteria": [
+    "The answer-model breaker records success on a non-retryable refusal or unreadable 2xx body and still records failure on 5xx.",
+    "Existing voice call circuit tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added an else branch recording provider success for non-outage chat outcomes, dropped unreadable 2xx bodies from the outage regex, and extended the source-shape test.",
+    "files": [
+      "src/lib/mind/voice/call.server.ts",
+      "src/lib/mind/voice/call-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test voice/call-circuit.test.ts -> 3 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A permanently refusing or misconfigured answer model keeps its provider breaker closed; real outages still pause it."
+}
