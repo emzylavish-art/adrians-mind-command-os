@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Forward the fallback provider's HTTP status and Retry-After through speakWithFallback's honest-both failure so the voice speech stage breaker records a real status.",
+  "constraints": "The honest-both error message is unchanged; status/Retry-After are only attached when the fallback attempt returned them; Retry-After is only valid for a 429.",
+  "sourceOfTruth": "src/lib/mind/voice/provider-fallback.ts, src/lib/mind/voice/provider-fallback.test.ts, docs/integrations/resilience.md.",
+  "scope": "Spread the fallback failure's status/retryAfterHeader onto speakWithFallback's final return and add a test where the xAI primary and OpenAI fallback both return 429 with different Retry-After values.",
+  "acceptanceCriteria": [
+    "With xAI 429 Retry-After:5 and OpenAI fallback 429 Retry-After:60, speakWithFallback returns status 429 and retryAfterHeader '60'.",
+    "tsc and voice suites pass."
+  ],
+  "implementation": {
+    "summary": "Forwarded fallback status/retryAfterHeader from speakWithFallback and added a behavioural test.",
+    "files": [
+      "src/lib/mind/voice/provider-fallback.ts",
+      "src/lib/mind/voice/provider-fallback.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test provider-fallback.test.ts -> 7 pass, 0 fail",
+    "node --experimental-strip-types --test (call-circuit, stage-circuit) -> 11 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "When the fallback provider is not configured at all (no key), the final failure still has no status and the breaker stays on status:null."
+}

@@ -168,3 +168,21 @@ describe("fallback chat surfaces the OpenAI fallback status", () => {
     }
   });
 });
+
+describe("speech fallback surfaces the fallback provider status", () => {
+  it("carries status and Retry-After when the fallback TTS provider is throttled", async () => {
+    const { speakWithFallback } = await import("./provider-fallback.ts");
+    const fetchImpl = (async (url: RequestInfo | URL) => String(url).includes("api.x.ai")
+      ? new Response("throttled", { status: 429, headers: { "retry-after": "5" } })
+      : new Response("throttled", { status: 429, headers: { "retry-after": "60" } })) as unknown as typeof fetch;
+    const result = await speakWithFallback({
+      text: "hello", provider: "xai", fallbackProvider: "openai",
+      xaiKey: "fixture-xai", openaiKey: "fixture-openai", fetchImpl,
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 429);
+      assert.equal(result.retryAfterHeader, "60");
+    }
+  });
+});

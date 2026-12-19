@@ -215,7 +215,9 @@ export async function speakWithFallback(input: {
   const primaryConfigured = primary === "xai" ? Boolean(input.xaiKey) : Boolean(input.openaiKey);
   if (primaryConfigured && !definitiveRejection(first.status)) return first;
   const fallback = await attempt(input.fallbackProvider);
-  return fallback.ok ? fallback : { ok: false, error: honestBoth("played"), provider: null };
+  return fallback.ok ? fallback : { ok: false, error: honestBoth("played"), provider: null,
+    ...(fallback.status !== undefined ? { status: fallback.status } : {}),
+    ...(fallback.retryAfterHeader !== undefined ? { retryAfterHeader: fallback.retryAfterHeader } : {}) };
 }
 
 export async function directChatWithFallback(input: {
