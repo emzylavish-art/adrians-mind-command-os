@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the existing Speak microphone's availability and active-turn state clear, and release the minimal fix to production as requested.",
+  "constraints": "Limit changes to microphone input affordance/state. Do not change speech providers, answer models, output providers, user voice settings, authentication, browser permission policy, credentials, databases, unrelated UI, or the separate normal-chat dictation behavior. Do not claim real-device mic testing without access to a signed-in browser and physical microphone. Production deployment is explicitly authorized by the owner.",
+  "sourceOfTruth": "Current main branch of emzylavish-art/adrians-mind-command-os (base HEAD 1d91c5a039d7aa94f027ae5775d90c1c30a8bb31), SpeakStage and voice capture call path, screenshot IMG_7309.PNG, and Vercel project adrians-mind production deployments.",
+  "scope": "Update the Speak mic control so an available selected-input action uses a non-muted microphone icon, accessible start label, and accurate in-progress state; retain the current browser capture/transcription/model/output behavior. Verify focused input tests, code checks, GitHub main and Vercel production. Do not edit regular chat dictation or provider selection.",
+  "acceptanceCriteria": [
+    "When the selected voice-input action is available, the Speak mic is enabled and shown with an unmuted microphone affordance rather than the crossed-out mic-off icon.",
+    "The Speak mic has a start-oriented accessible label while idle and a stop label while a selected voice turn is active; aria-pressed reflects active state, not mere availability.",
+    "The Speak status does not say Ready to start during an active selected voice turn.",
+    "Browser microphone capture, selected input provider, chat answer, and speech output flow remain unchanged; regular-chat dictation and provider settings remain untouched.",
+    "Relevant mic capture, mic probe, dictation state, and mocked Speak tests pass; available static/build checks are recorded honestly.",
+    "The exact fix commit reaches main, its Vercel production deployment reaches READY, and the production URL responds successfully.",
+    "Any inability to exercise physical desktop/mobile microphones is clearly disclosed; no real-device test is claimed without evidence."
+  ],
+  "implementation": {
+    "summary": "For SpeakStage only, display Mic instead of MicOff when the selected voice-input action is available, use an idle start-voice-input label, mark only an actually active selected turn as pressed/pulsing, and show Voice turn in progress instead of Ready to start. Preserve all capture, routing, permission, auth, chat and output logic.",
+    "files": [
+      "src/components/mind/speak-stage.tsx"
+    ]
+  },
+  "verification": [
+    "Focused verification command: node --experimental-strip-types --test src/lib/mind/voice/capture-utterance.test.ts src/lib/mind/voice/mic-probe.test.ts src/lib/mind/voice/speak-e2e.test.ts src/lib/mind/voice/speak-control.test.ts src/lib/mind/voice/dictation-machine.test.ts src/lib/mind/whisper-flow/capture-lifecycle.test.ts src/lib/mind/whisper-flow/provider.test.ts src/lib/mind/handy-dictation.test.ts. Result: 38 passed, 0 failed, 1 intentionally skipped live Handy integration test.",
+    "npm run typecheck passed.",
+    "npx eslint src/components/mind/speak-stage.tsx returned 0 errors and 6 warnings at existing lines 237, 248, 274, 275, 285 and 289; no warning points to changed lines.",
+    "npm run build passed; Vite/Nitro build completed in 6.41 seconds and copied PGlite runtime assets.",
+    "git diff --check passed; main was clean before edit and origin/main still matched base HEAD 1d91c5a039d7aa94f027ae5775d90c1c30a8bb31 before the commit.",
+    "The prior production deployment for base commit 1d91c5a039d7aa94f027ae5775d90c1c30a8bb31 reached READY; both https://adrians-mind.vercel.app/ and https://adrians-mind-adrian-8a30.vercel.app/ returned HTTP 200 before this fix was pushed. Exact new commit/deployment verification is pending.",
+    "The sandbox app session displayed an expired/rejected session; physical desktop and mobile microphone permissions/hardware could not be exercised. The regular chat mic path is shared browser dictation and remains unchanged."
+  ],
+  "risks": "This change fixes a misleading disabled-looking icon/state, not browser OS/site mic permissions. The user must allow microphone access in browser/device settings. This source patch only affects the Speak mic affordance; normal chat dictation code is intentionally not changed. No real-device speech-in/voice-out test has been performed."
+}

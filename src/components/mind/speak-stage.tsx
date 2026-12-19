@@ -78,11 +78,12 @@ function SpeakMicrophone(props: {
   }, [props.push, props.live]);
   const active = props.live && !props.muted && !props.paused;
   const selectedReady = Boolean(props.selected && props.onSelectedSpeak);
+  const selectedActive = selectedReady && Boolean(props.selectedBusy);
   const label = props.live
     ? props.push ? "Hold to talk" : props.muted ? "Unmute microphone" : "Mute microphone"
-    : props.selectedBusy ? "Stop selected voice turn" : "Speak with selected voice";
-  return <button ref={button} type="button" disabled={!props.live && !selectedReady} aria-label={label} aria-pressed={active || selectedReady}
-    className={active || selectedReady ? "speak-mic-active" : undefined} style={props.push && props.live ? { touchAction: "none" } : undefined}
+    : props.selectedBusy ? "Stop selected voice turn" : selectedReady ? "Start voice input" : "Microphone unavailable";
+  return <button ref={button} type="button" disabled={!props.live && !selectedReady} aria-label={label} aria-pressed={active || selectedActive}
+    className={active || selectedActive ? "speak-mic-active" : undefined} style={props.push && props.live ? { touchAction: "none" } : undefined}
     onClick={() => {
       if (props.live) { if (!props.push) onMute.current(!props.muted); return; }
       if (props.selectedBusy) props.onStopSelected?.();
@@ -106,7 +107,7 @@ function SpeakMicrophone(props: {
     }}
     onKeyUp={event => { if (held.current === event.key) { event.preventDefault(); release(); } }}
     onBlur={release}
-  >{props.compact ? label : active ? <Mic /> : <MicOff />}</button>;
+  >{props.compact ? label : active || selectedReady ? <Mic /> : <MicOff />}</button>;
 }
 
 export function SpeakStage(props: {
@@ -471,7 +472,7 @@ export function SpeakStage(props: {
   }
 
   if (!props.open) return null;
-  const status = props.halted ? "Emergency stop is on" : props.callError ? "Voice unavailable" : props.live ? (props.playbackPaused ? "Read-aloud playing · microphone paused" : props.micMuted ? "Microphone muted" : "Microphone in use") : connecting ? "Connecting…" : "Ready to start";
+  const status = props.halted ? "Emergency stop is on" : props.callError ? "Voice unavailable" : props.live ? (props.playbackPaused ? "Read-aloud playing · microphone paused" : props.micMuted ? "Microphone muted" : "Microphone in use") : connecting ? "Connecting…" : props.selectedBusy ? "Voice turn in progress" : "Ready to start";
   const attachedNames = props.attachments?.map((item) => item.name) ?? [];
   const transcript = [props.heard && `You: ${props.heard}`, (reply || props.spoken) && `Adrian: ${reply || props.spoken}`].filter(Boolean).join("\n");
 
