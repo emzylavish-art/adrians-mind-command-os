@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `9fb909af25eddfe24935dbafd4fcd3f155f6dcad` (settings registry; hosted workflows completed successfully). Current catalog-row schema foundation is in progress locally.
+**Latest pushed head:** `1c0a844fd64557a45a9b4d14deb0c76d9f6c2943` (additive catalog-row schema plus synthetic parity fixtures).
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs on remote head `9fb909a` passed. The local catalog-row schema slice has focused migration/full-suite/typecheck/lint/build validation; its staged/base APEX validation and hosted checks are pending final verification.
+**Hosted verification:** all 29 check runs on remote head `1c0a844` passed, including APEX, full suite/shards, typecheck, build, migration checks, browser/accessibility/WebKit, runtime and native builds. No merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -32,14 +32,14 @@ See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository
 
 ## Current design work
 
-`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md` records the actual DB/migration contract and consumers. The audit confirms Postgres via `pg`/Neon when a URL is configured and local PGLite otherwise; legacy owner docs are full snapshots, not clean overlays. New local Stage 1 work adds `migrations/0045_skill_forge_catalog_records.sql` with shared and owner row tables/indexes and RLS, but no data copy or runtime use. Its exact SQL is covered by a synthetic PGLite apply/replay test, including cross-owner same-ID separation; the current merge helper has a synthetic owner-first parity test for rejected/disabled MCP metadata and a disabled proposal. These validate current semantics only and do not implement runtime row reads/backfill. No live DB/data change, cutover, Postgres scale benchmark, or deployment has occurred.
+`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md` records the actual DB/migration contract and consumers. The audit confirms Postgres via `pg`/Neon when a URL is configured and local PGLite otherwise; legacy owner docs are full snapshots, not clean overlays. Committed in `f26cc9f`, Stage 1 adds `migrations/0045_skill_forge_catalog_records.sql` with shared and owner row tables/indexes and RLS, but no data copy or runtime use. Its exact SQL has synthetic PGLite apply/replay coverage, including cross-owner same-ID separation; `1c0a844` adds a synthetic owner-first parity test for rejected/disabled MCP metadata and a disabled proposal. All 29 hosted checks passed on `1c0a844`. These checks validate only the schema foundation and existing merge semantics; they do not implement runtime row reads/backfill. No live DB/data change, cutover, Postgres scale benchmark, or deployment has occurred.
 
-Committed and pushed at `9fb909a`, `src/lib/mind/settings-definitions.ts` is the first descriptive registry slice for nine verified existing definitions. It separates owner-namespaced browser preferences from raw device localStorage, records cross-device sync as false, and links overlapping contrast/motion controls. It does not change settings UI, writers, precedence, or synchronization. Focused tests, typecheck, scoped ESLint, build, full suite (4,457 passed, 0 failed, 6 skipped), staged/base APEX gates, and all 29 hosted runs passed on that commit. A new catalog-schema-only slice follows; its validation is pending.
+Committed and pushed at `9fb909a`, `src/lib/mind/settings-definitions.ts` is the first descriptive registry slice for nine verified existing definitions. It separates owner-namespaced browser preferences from raw device localStorage, records cross-device sync as false, and links overlapping contrast/motion controls. It does not change settings UI, writers, precedence, or synchronization. Focused tests, typecheck, scoped ESLint, build, full suite (4,457 passed, 0 failed, 6 skipped), staged/base APEX gates, and all 29 hosted runs passed on `9fb909a`. The next catalog schema slice and parity test are committed later at `f26cc9f` and `1c0a844`; the complete suite on the latest code passed 4,459 tests, 0 failed, 6 skipped (4,465 total).
 
 ## In progress / next steps
 
-1. Finish local validation of migration 0045 and its new synthetic PGlite test, then update its APEX record with actual command outcomes.
-2. Push the schema-only foundation on this branch, keep PR #153 open/draft, and verify hosted checks for the exact resulting head; do not deploy or merge.
-3. Next, build synthetic catalog parity fixtures and specify deterministic/resumable backfill semantics before adding any runtime reads/writes. Keep JSONB and current revision/history logic authoritative until parity is proven.
+1. Extend synthetic parity fixtures to cover seed/global/owner duplicates, owner edit and review variants, history/revision behavior, partial harvest, and source failure without querying live data.
+2. Specify deterministic resumable backfill/checkpoint behavior and rehearse interruption/restart against synthetic PGLite records before implementing any runtime row reads/writes.
+3. Keep JSONB and current revision/history logic authoritative until full parity is proven; PR #153 remains open/draft and no production deployment or merge is authorized.
 4. Define settings ownership and precedence before changing persistence: enumerate preference data, account-local vs browser-local scope, sync capability, theme/motion writers, consumers, and reset/migration behavior. Keep dashboard and visual-surface implementations within their owning accounts.
 5. Add synthetic scale/compatibility tests with explicit dataset sizes; do not claim unrun benchmark sizes. Maintain this checkpoint after verified work packages.

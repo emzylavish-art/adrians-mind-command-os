@@ -1,6 +1,6 @@
 # Account 1 architecture inventory
 
-**Evidence snapshot:** current checkout on `arena/a104e426-adrians-mind-command-os`, including parser change `3376c08`, scale design `b86514f`, settings-registry commit `9fb909a`, and the additive catalog-row schema foundation now in progress. This is repository inspection and synthetic PGLite validation, not a live production audit. No production database was queried and no live harvest or external capability execution was performed.
+**Evidence snapshot:** current checkout on `arena/a104e426-adrians-mind-command-os`, including parser change `3376c08`, scale design `b86514f`, settings-registry commit `9fb909a`, additive catalog-row schema commit `f26cc9f`, and parity-fixture commit `1c0a844`. This is repository inspection and synthetic PGLite validation, not a live production audit. No production database was queried and no live harvest or external capability execution was performed.
 
 Status labels: **verified existing** means code/schema/docs exist; **verified functional** means a relevant automated test or hosted check exercised the behavior; **incomplete** means some of the lifecycle exists but the full requested behavior is not present; **unknown** means the repository does not establish the claim.
 
@@ -12,7 +12,7 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 - Skill Forge is a validated, owner-scoped catalog with a separate global harvest catalog, history, provenance-by-source-URL, status, permissions, brokered execution, approval records, and event evidence. Its current scale design is not suitable for an arbitrarily growing catalog: each owner/global catalog is a JSONB document, reads and writes load/replace whole arrays, `/api/mind/skills?view=forge` returns the whole merged catalog, and the client searches in memory. The parser's arbitrary 10,000-row ceiling has been removed and a 10,001-row synthetic validation test passes; this is not a large-catalog storage/search implementation. **Scale architecture remains incomplete**.
 - The Skill Forge catalog seed currently contains **20 records across all 10 taxonomy categories**. The harvester knows **7 configured public directory URLs** and GitHub has a separate public-skill-source inspector; this is not evidence that any source has been live-harvested or that external tools are executable. No database connection was used to establish the live catalog count.
 - The existing MCP registry is separate from Skill Forge and must remain the execution/configuration authority for MCP connections. It has owner-scoped records, encrypted secrets when configured, enabled/disabled state, and existing transport/policy enforcement. Skill Forge binds only to an exact currently-listed owner MCP tool and still goes through the existing registry caller.
-- The previously unfinished scheduled-harvest reliability work is committed and pushed. PR #153 remains open/draft. The settings registry is committed at `9fb909a`; all 29 hosted check runs for that exact head completed successfully, including APEX, full test shards, typecheck, build, runtime verification, browser/accessibility/WebKit, migration rehearsal, and native builds. The current catalog-row migration slice has not yet been committed or hosted-verified.
+- The previously unfinished scheduled-harvest reliability work is committed and pushed. PR #153 remains open/draft. The settings registry is committed at `9fb909a`; all 29 hosted check runs for catalog schema/parity head `1c0a844` completed successfully, including APEX, full test shards, typecheck, build, runtime verification, browser/accessibility/WebKit, migration rehearsal, and native builds.
 - No specialist multi-agent orchestration tool is exposed in this session. No agents are claimed as launched; work is being sequenced with explicit ownership boundaries.
 
 ## Settings inventory (initial pass)
@@ -68,7 +68,7 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 - Actual MCP execution remains in `src/lib/mind/mcp/registry.ts`; actual Skill Forge authorization/dispatch is in `src/lib/mind/skills/broker.ts` and its server/API wiring. Catalog rows cannot grant themselves permission.
 - Settings and visual consumers already use more than one appearance contract. Account 1 owns any future shared state/token interface; dashboard and other visual-surface implementation ownership remains with the relevant accounts. No other account branch was inspected in this pass.
 - Existing project docs include `docs/INTEGRATIONS.md`, `docs/INTEGRATION-CHECK-2026-12-18.md`, and historical C1/C2/C3/C4 audits; historical branch statements are not treated as current state without checking the current branch.
-- Current branch: `arena/a104e426-adrians-mind-command-os`; settings-registry head `9fb909af25eddfe24935dbafd4fcd3f155f6dcad` passed all 29 hosted check runs. The subsequent in-progress catalog-row schema files are local/uncommitted and not hosted-verified. PR #153 remains open and draft. No merge or production deployment was performed.
+- Current branch: `arena/a104e426-adrians-mind-command-os`; latest tested head `1c0a844fd64557a45a9b4d14deb0c76d9f6c2943` passed all 29 hosted check runs. PR #153 remains open and draft. No merge or production deployment was performed.
 - A Vercel PR check is green, but that check is not authorization for an owner-directed production release. No production behavior was inspected.
 
 ## Blueprint/source availability
@@ -80,8 +80,8 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 ## Integration/release status
 
 - Account submissions inspected in this pass: none; no other account branches were read.
-- PR #153: open/draft, latest pushed head `9fb909af25eddfe24935dbafd4fcd3f155f6dcad`; do not merge.
-- The complete hosted check set on `9fb909a` concluded with all 29 check runs successful. The current local, schema-only 0045 migration slice awaits final APEX and hosted verification.
+- PR #153: open/draft, latest pushed and tested head `1c0a844fd64557a45a9b4d14deb0c76d9f6c2943`; do not merge.
+- The complete hosted check set on `1c0a844` concluded with all 29 check runs successful, including the updated catalog parity fixtures and APEX gate.
 - Local verification after removing the arbitrary record-count ceiling: 37 focused Skill Forge/migration tests pass, including 10,001 synthetic catalog records; full `npm test` passed 4,454, failed 0, skipped 6 (4,460 total); `npx tsc --noEmit`, scoped ESLint, production build and APEX base gate passed.
 
 ## Risks / unknowns
