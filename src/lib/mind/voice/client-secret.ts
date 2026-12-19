@@ -69,15 +69,22 @@ export async function mintRealtimeClientSecret(input: {
   }
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+    // A non-retryable refusal still means the voice service answered: release any trial lease.
+    else circuits?.success(circuitKey);
     return { ok: false, error: formatClientSecretHttpError(response.status), status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null };
   }
   let payload: { value?: string; expires_at?: number };
   try {
     payload = (await response.json()) as { value?: string; expires_at?: number };
   } catch {
+    // The service answered 2xx; an unreadable body is not a transport outage.
+    circuits?.success(circuitKey);
     return { ok: false, error: "Voice secret service returned a response that could not be read." };
   }
-  if (!payload.value) return { ok: false, error: "Voice secret service returned no token." };
+  if (!payload.value) {
+    circuits?.success(circuitKey);
+    return { ok: false, error: "Voice secret service returned no token." };
+  }
   circuits?.success(circuitKey);
   return { ok: true, value: payload.value, expiresAt: payload.expires_at ?? 0 };
 }

@@ -37,3 +37,40 @@ test("ownerScreenshotReader fails closed when XAI_API_KEY is missing", async (t)
   assert.match(text, /No configured vision provider is available/i);
   assert.equal(calls, 0);
 });
+
+test("pc vision resolves a half-open trial on an empty 2xx reading and on a client refusal", async (t) => {
+  const prior = process.env.XAI_API_KEY;
+  process.env.XAI_API_KEY = "xai-testinvalidkey00000000000001";
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (prior === undefined) delete process.env.XAI_API_KEY; else process.env.XAI_API_KEY = prior;
+  });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const owner = "pc-vision-trial-owner";
+  const key = `owner:${owner}:vision:screenshot`;
+  let now = Date.now() + 5 * 60_000;
+  const priorOptions = (sharedIntegrationCircuits as unknown as { options: unknown }).options;
+  (sharedIntegrationCircuits as unknown as { options: unknown }).options = { now: () => now, failureThreshold: 1, cooldownMs: 5_000 };
+  try {
+    sharedIntegrationCircuits.reset();
+    globalThis.fetch = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+    await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open");
+    now += 5_000;
+    // A 2xx with no reading still means the endpoint answered.
+    globalThis.fetch = (async () => new Response(JSON.stringify({ output: [] }), { status: 200 })) as unknown as typeof fetch;
+    assert.match(await ownerScreenshotReader(owner)(Buffer.from("png")), /no reading/i);
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "closed");
+    // A client refusal also resolves the trial.
+    globalThis.fetch = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+    await ownerScreenshotReader(owner)(Buffer.from("png"));
+    now += 5_000;
+    globalThis.fetch = (async () => new Response("{}", { status: 400 })) as unknown as typeof fetch;
+    assert.match(await ownerScreenshotReader(owner)(Buffer.from("png")), /HTTP 400/);
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "closed");
+  } finally {
+    (sharedIntegrationCircuits as unknown as { options: unknown }).options = priorOptions;
+    sharedIntegrationCircuits.success(key);
+  }
+});
