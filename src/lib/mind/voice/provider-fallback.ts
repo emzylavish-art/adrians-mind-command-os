@@ -107,7 +107,7 @@ export async function openAiDirectChat(input: {
   messages: { role: string; content: string }[];
   apiKey: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ ok: true; text: string; model: string } | { ok: false; error: string }> {
+}): Promise<{ ok: true; text: string; model: string } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
   if (!input.apiKey) return { ok: false, error: "OpenAI is not configured." };
   const fetchImpl = input.fetchImpl ?? fetch;
   let res: Response;
@@ -122,7 +122,7 @@ export async function openAiDirectChat(input: {
   } catch {
     return { ok: false, error: "OpenAI chat did not answer." };
   }
-  if (!res.ok) return { ok: false, error: `OpenAI chat returned ${res.status}.` };
+  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `OpenAI chat returned ${res.status}.` };
   let payload: { model?: unknown; choices?: { message?: { content?: string } }[] };
   try {
     payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
@@ -259,6 +259,8 @@ export async function directChatWithFallback(input: {
   }
   if (input.fallbackProvider !== "openai" || !input.openaiKey) return { ok: false, error: "The selected xAI chat route is unavailable. No alternative was called.", provider: null };
   const second = await openAiDirectChat({ messages: input.messages, apiKey: input.openaiKey ?? "", fetchImpl });
-  if (!second.ok) return { ok: false, error: honestBoth("sent"), provider: null };
+  if (!second.ok) return { ok: false, error: honestBoth("sent"), provider: null,
+    ...(second.status !== undefined ? { status: second.status } : {}),
+    ...(second.retryAfterHeader !== undefined ? { retryAfterHeader: second.retryAfterHeader } : {}) };
   return { ok: true, text: second.text, model: second.model, provider: "OpenAI" };
 }

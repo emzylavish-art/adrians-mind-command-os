@@ -150,3 +150,21 @@ it("losing a dispatched response never repeats audio or voice chat on another pr
   assert.equal(reply.ok, false);
   assert.equal(rejected.seen.length, 1);
 });
+
+describe("fallback chat surfaces the OpenAI fallback status", () => {
+  it("carries status and Retry-After when the fallback OpenAI chat is throttled", async () => {
+    const { directChatWithFallback } = await import("./provider-fallback.ts");
+    const failing = (async () => new Response("slow", { status: 429, headers: { "retry-after": "45" } })) as unknown as typeof fetch;
+    const result = await directChatWithFallback({
+      messages: [{ role: "user", content: "hello" }],
+      openaiKey: "fixture-key",
+      fallbackProvider: "openai",
+      fetchImpl: failing,
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 429);
+      assert.equal(result.retryAfterHeader, "45");
+    }
+  });
+});
