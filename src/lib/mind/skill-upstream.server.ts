@@ -45,10 +45,20 @@ async function defaultRequest(url: URL, signal: AbortSignal, lookup = resolveAnd
     signal,
   });
 }
+/** Marks a failure the endpoint itself answered: not an outage, so a half-open trial is released. */
+function answeredError(message: string): Error {
+  return Object.assign(new Error(message), { answered: true });
+}
 async function readJson(request: Request, path: string, signal: AbortSignal): Promise<unknown> {
   const response = await request(apiUrl(path), signal);
-  const raw = await response.text();
-  if (Buffer.byteLength(raw, "utf8") > MAX_RESPONSE_BYTES) throw new Error("GitHub returned a response that exceeded the size limit.");
+  let raw = "";
+  try {
+    raw = await response.text();
+  } catch {
+    // The status line arrived: a broken body read is an answered malformed reply, not an outage.
+    throw answeredError("GitHub could not verify this skill source (HTTP " + response.status + ").");
+  }
+  if (Buffer.byteLength(raw, "utf8") > MAX_RESPONSE_BYTES) throw answeredError("GitHub returned a response that exceeded the size limit.");
   if (response.status === 403 || response.status === 429) {
     const failure = new Error("GitHub rate limit or access policy blocked this source check. Try again later.") as Error & { status?: number; retryAfterHeader?: string | null };
     failure.status = response.status;
@@ -60,7 +70,7 @@ async function readJson(request: Request, path: string, signal: AbortSignal): Pr
   if (response.status === 404) throw new Error("The public GitHub repository, file or commit was not found.");
   if (!response.ok) throw new Error("GitHub could not verify this skill source (HTTP " + response.status + ").");
   try { return JSON.parse(raw) as unknown; }
-  catch { throw new Error("GitHub returned invalid source metadata."); }
+  catch { throw answeredError("GitHub returned invalid source metadata."); }
 }
 function parseSkillMarkdown(raw: string): { title: string; summary: string } | null {
   const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -147,7 +157,8 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
     const message = error instanceof Error ? error.message : "The GitHub skill source check failed.";
     const failureStatus = error instanceof Error && "status" in error ? (error as Error & { status?: number }).status ?? null : null;
     const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
-    if (circuits && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) {
+    const answered = error instanceof Error && (error as Error & { answered?: boolean }).answered === true;
+    if (circuits && !answered && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) {
       recordedFailure = true;
       circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: failureStatus, retryAfterHeader });
     }
