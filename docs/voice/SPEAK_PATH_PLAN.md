@@ -1109,3 +1109,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_16k_back_to_back_reverb`: `ok=False` (onset threshold only) — `b1=490.85 ms`, `t1_bleed=0 B`, `t2_v2v=349.89 ms`, `b2=1445.49 ms` (> `800 ms` gate under loud overlapping Turn-2 Piper syllable), `t2_bleed=0 B`, `t3_v2v=267.78 ms` (`"And all my fellow Americans."`), `post_t3_false=0`, `inter=2`.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with simulated synthetic RIR echo coupling and deterministically simulated 3G jitter/packet-drop; not a real room, speaker, microphone, or cellular radio link.
 - **Next step**: Investigate why 16 kHz Turn-2->Turn-3 soft-onset barge-in (`b2=1445.49 ms`) lags 8 kHz (`b2=766.04 ms`) under loud overlapping Piper syllables (inspect `EchoCancelIn` `level_gated` / `corr_gated` / soft-knee gain during Turn-3 onset) and close the remaining 4/4 `ALL_OK=True` gate.
+
+### Cycle 150 — Root-Cause Diagnosis of 16 kHz Turn-2->Turn-3 Barge-In Lag + Opt-In `VS_VAD_MIN_VOLUME` Wiring
+- **Root-cause diagnosis** (frame-by-frame instrumentation of `EchoCancelIn`, `AcousticBargeIn`, and Pipecat's `SileroVADAnalyzer._run_analyzer` during 16 kHz Turn-2->Turn-3 onset):
+  - `EchoCancelIn` was NOT blocking Turn-3 user speech: it passed loud speech (`out_rms = 7,000–12,800`) during `"And"` (`0.320s–0.480s` in `probe_clip_24k.pcm`), and Silero returned `conf = 0.774–0.985`.
+  - The lag came from Pipecat's `VADAnalyzer` exponential volume smoother (`exp_smoothing(volume, _prev_volume, factor=0.2)`) against default `VADParams(confidence=0.7, start_secs=0.2, stop_secs=0.2, min_volume=0.6)`:
+    - During echo-only, `EchoCancelIn` (`res_gain=0.0`) mutes mic audio to `0.0`, decaying `_prev_volume` to `0.0`.
+    - When the user speaks at full scale (`volume=1.0`), `0.0 -> 0.20 -> 0.36 -> 0.488 -> 0.5904 -> 0.672` burns **5 consecutive 32 ms frames (160 ms)** just to cross `min_volume=0.6` before `start_secs=0.2` (200 ms) even begins counting.
+    - Because `"And"` is only ~160 ms followed by a ~200 ms pause before `"so"`, the first word always misses and any single gated frame resets `STARTING -> QUIET`, pushing onset to `1286–1445 ms`.
+- **Pilots & why global `HANDS_FREE_ECHO_DEFAULTS` was NOT weakened**:
+  - Tested `VS_VAD_CONFIDENCE` (`0.55` / `0.5`), `VS_ECHO_POSTFILTER_DT_SCALE=0.0`, `VS_VAD_START_SECS=0.15` alone, `min_volume=0.2 + start_secs=0.15`, and `min_volume=0.4 + start_secs=0.15` with real local CPU models (`Silero VAD`, `faster-whisper tiny.en`, `llama.cpp Qwen2.5-0.5B`, `Piper en_US-lessac-low`).
+  - Lowering `VS_VAD_CONFIDENCE` or `min_volume=0.2` caused 3G `echo_only` false interrupts (`inter=1`) or premature barge-in during leading silence (`onset=-95.06 ms`).
+  - `VS_VAD_MIN_VOLUME=0.4 + VS_VAD_START_SECS=0.15` initially passed a 5/5 pilot (`16k b2=386.68–428.48 ms`, `8k b2=509.28 ms`, `3g_echo inter=0`, `3g_bi onset=588.32 ms`), and also passed 5/6 on the 4G + `-6 dB` loud-reverb probe (3/3 `echo_only ok=True`, 4G `onset=525.06 ms`, only failing on `"legas"` substring). However, multi-run full-probe verification of `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` exposed phase-boundary variance and 3G regressions: Run 1 got `16k b2=1286.12 ms`, `8k b2=1406.43 ms`, `3g_echo inter=1`, `3g_bi onset=1187.83 ms`; Run 2 got `16k ok=True (b2=411.67 ms)`, `8k ok=True (b2=411.11 ms)`, but `3g_echo turn1_stt=None` and `3g_bi turn2_stt=None` under 5% 3G packet loss.
+  - Kept `HANDS_FREE_ECHO_DEFAULTS` unchanged (17 keys) so 3G stability from Cycle 149 is preserved.
+- **Implementation**:
+  - Added opt-in `VS_VAD_MIN_VOLUME` env var wiring to `make_vad()` in `server/whisper_loop/loop.py` (right next to `VS_VAD_START_SECS` and `VS_VAD_CONFIDENCE`; default unset preserves Pipecat's `0.6`).
+  - Added `test_vad_min_volume_opt_in_wiring` in `server/whisper_loop/test_vad.py`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server`: **126 passed** (up from 125).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: exit 0 (**5/5 modes ok**).
+  - Secret scan on `server/`, `scripts/`, `docs/`: `SECRET_SCAN_CLEAN`.
+  - **Honest scope note**: all probe runs were on loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G impairment (not a real room, speaker, microphone, or cellular link).
+- **Next step**: Instead of weakening global `VADParams`, address the `_prev_volume=0.0` mute-decay directly in the echo/barge-in path — e.g., either inject a tiny comfort-noise floor / double-talk unmute ramp in `EchoCancelIn` or add a double-talk-gated fast barge-in path in `AcousticBargeIn` when `EchoCancelIn` reports high-SNR double-talk + Silero `conf >= 0.7` — then re-verify multi-run 4/4 `ALL_OK=True` on `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` and 6/6 on the 4G / `-6 dB` loud-reverb probe.

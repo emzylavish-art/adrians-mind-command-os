@@ -234,6 +234,8 @@ def make_vad() -> FrameProcessor | None:
         kw["start_secs"] = float(setting("VS_VAD_START_SECS"))
     if setting("VS_VAD_CONFIDENCE"):  # opt-in: Silero speech confidence threshold (pipecat default 0.7)
         kw["confidence"] = float(setting("VS_VAD_CONFIDENCE"))
+    if setting("VS_VAD_MIN_VOLUME"):  # opt-in: smoothed volume floor (pipecat default 0.6; 0.4 avoids 160ms ramp lag after AEC mute)
+        kw["min_volume"] = float(setting("VS_VAD_MIN_VOLUME"))
     return VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
 
 

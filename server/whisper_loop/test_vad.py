@@ -37,3 +37,13 @@ def test_vad_confidence_opt_in_wiring(monkeypatch):
     monkeypatch.setenv("VS_VAD_CONFIDENCE", "0.5")
     procs_custom = loop.build_processors()
     assert procs_custom[1]._vad_controller._vad_analyzer.params.confidence == 0.5
+
+def test_vad_min_volume_opt_in_wiring(monkeypatch):
+    pytest.importorskip("pipecat.audio.vad.silero")
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.delenv("VS_VAD_MIN_VOLUME", raising=False)
+    procs_default = loop.build_processors()
+    assert procs_default[1]._vad_controller._vad_analyzer.params.min_volume == 0.6
+    monkeypatch.setenv("VS_VAD_MIN_VOLUME", "0.4")
+    procs_custom = loop.build_processors()
+    assert procs_custom[1]._vad_controller._vad_analyzer.params.min_volume == 0.4
