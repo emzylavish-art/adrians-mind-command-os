@@ -132,18 +132,38 @@ async function scopedFileOperation(sql: Sql, owner: string, body: AccountFileReq
     if (typeof content !== "string" || content.length > 1_000_000) return response({ ok: false, error: "Enter up to 1,000,000 characters." }, 400);
     if (body.expectedMissing !== true && typeof body.expectedContent !== "string" && typeof body.expectedRevision !== "string") return conflict();
     return mutate(async (tx) => {
+      const states = projectId === null ? await lockGlobalFileStates(tx, owner, [path]) : null;
+      const stateGeneration = states?.get(path) ?? 0;
       if (body.expectedMissing === true) {
-        const columns = projectId === null ? "user_id,path,text_copy,bytes" : "user_id,project_id,path,text_copy,bytes";
-        const values = [...scope, path, content, Buffer.byteLength(content)];
-        const inserted = await tx.query(`insert into ${table} (${columns}) values (${values.map((_, i) => "$" + (i + 1)).join(",")}) on conflict do nothing returning path`, values);
+        const generation = stateGeneration + 1;
+        const columns = projectId === null ? "user_id,path,text_copy,bytes,generation" : "user_id,project_id,path,text_copy,bytes";
+        const values = projectId === null
+          ? [...scope, path, content, Buffer.byteLength(content), generation]
+          : [...scope, path, content, Buffer.byteLength(content)];
+        const inserted = await tx.query(
+          `insert into ${table} (${columns}) values (${values.map((_, i) => "$" + (i + 1)).join(",")}) on conflict do nothing returning path`,
+          values,
+        );
         if (!inserted.length) return conflict();
-        const result = { path, before: "", after: content, revision: fileRevision(content) };
+        if (projectId === null) await updateGlobalFileState(tx, owner, path, generation, fileRevision(content));
+        const result = { path, before: "", after: content, revision: fileRevision(content), ...(projectId === null ? { generation } : {}) };
         return response({ ok: true, ...result, result });
       }
-      const [current] = await tx.query<{ text_copy: string }>(`select text_copy from ${table} where ${pathWhere} for update`, [...scope, path]);
+      const [current] = await tx.query<{ text_copy: string; generation?: number | string }>(
+        `select text_copy${projectId === null ? ",generation" : ""} from ${table} where ${pathWhere} for update`, [...scope, path],
+      );
       if (!current || !reviewedFileMatches(current.text_copy, body)) return conflict();
-      await tx.query(`update ${table} set text_copy=${param(2)}, bytes=${param(3)}, updated_at=now() where ${pathWhere}`, [...scope, path, content, Buffer.byteLength(content)]);
-      const result = { path, before: current.text_copy, after: content, revision: fileRevision(content) };
+      const generation = projectId === null ? Math.max(stateGeneration, Number(current.generation ?? 0)) + 1 : undefined;
+      if (projectId === null) {
+        await tx.query(
+          `update ${table} set text_copy=${param(2)},bytes=${param(3)},generation=${param(4)},updated_at=now() where ${pathWhere}`,
+          [...scope, path, content, Buffer.byteLength(content), generation],
+        );
+        await updateGlobalFileState(tx, owner, path, generation!, fileRevision(content));
+      } else {
+        await tx.query(`update ${table} set text_copy=${param(2)},bytes=${param(3)},updated_at=now() where ${pathWhere}`, [...scope, path, content, Buffer.byteLength(content)]);
+      }
+      const result = { path, before: current.text_copy, after: content, revision: fileRevision(content), ...(generation !== undefined ? { generation } : {}) };
       return response({ ok: true, ...result, result });
     });
   }
