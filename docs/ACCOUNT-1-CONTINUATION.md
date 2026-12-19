@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `ef4c3d25f69375590968534fc06bb06bc2529ef4` (partial-harvest parity).
+**Latest pushed head:** `1805b4f3ef0e8350a344444d6e9e1a54383c4e86` (owner revision/history parity).
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs passed on exact head `ef4c3d25f69375590968534fc06bb06bc2529ef4` after retrying a transient Android native-vault job failure (initial retry passed). The run included hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds. No merge or production deployment occurred.
+**Hosted verification:** all 29 check runs passed on exact head `1805b4f3ef0e8350a344444d6e9e1a54383c4e86`; hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds succeeded. No merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -42,7 +42,7 @@ Synthetic-only checkpoint/restart and history compatibility rehearsals shipped i
 
 ## Current follow-up (local, not yet committed)
 
-Built and pushed the PGlite-only changed-source replacement and partial-harvest parity in `ef4c3d2`. Exact-head hosted checks finished 29/29 successful after one failed Android native-vault job passed on retry. A further local test extension now models an optimistic revision-fenced owner edit plus append-only history snapshot while an older row generation exists; the old generation is hidden, restart imports the updated revision, and history remains unchanged by backfill. Focused backfill/migration/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. This next history-parity slice is not yet committed; final APEX and diff gates remain to rerun. The fixture is synthetic only; no runtime row access, production query, or operational job was added.
+Built and pushed the PGlite-only changed-source replacement, partial-harvest parity, and owner revision/history rehearsal in `ef4c3d2` and `1805b4f`. Exact-head hosted checks finished 29/29 successful on `1805b4f`. A further local extension now also asserts that the new owner revision preserves accepted/enabled/last-verified metadata through backfill while retaining both append-only history snapshots. Focused backfill/migration/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. This review-state assertion is not yet committed; final APEX and diff gates remain to rerun. The fixtures are synthetic only; no runtime row access, production query, or operational job was added.
 
 ## In progress / next steps
 

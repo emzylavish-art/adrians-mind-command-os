@@ -250,7 +250,10 @@ test("catalog backfill replaces changed sources without exposing partial generat
     assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 2 }), { done: true, processed: 1 });
     assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 3);
 
-    const revised = makeCatalog([record("a", "Alpha v2"), record("c", "Gamma retained"), record("d", "New Delta")]);
+    const revised = makeCatalog([
+      record("a", "Alpha v2", { reviewStatus: "accepted", enabled: true, lastVerifiedAt: "2026-12-01T00:00:00.000Z" }),
+      record("c", "Gamma retained"), record("d", "New Delta"),
+    ]);
     await db.transaction(async (tx) => {
       const updated = await tx.query(
         "update mind_skill_forge_catalog set revision=2,catalog=$2::jsonb where owner_id=$1 and revision=1",
@@ -274,7 +277,11 @@ test("catalog backfill replaces changed sources without exposing partial generat
 
     const visible = await completedOwnerRows(db, "owner-replace");
     assert.deepEqual(visible.rows.map(({ record: persisted }) => persisted.id), ["a", "c", "d"]);
-    assert.equal(visible.rows.find(({ record: persisted }) => persisted.id === "a").record.name, "Alpha v2");
+    const acceptedOwnerRecord = visible.rows.find(({ record: persisted }) => persisted.id === "a").record;
+    assert.equal(acceptedOwnerRecord.name, "Alpha v2");
+    assert.equal(acceptedOwnerRecord.reviewStatus, "accepted");
+    assert.equal(acceptedOwnerRecord.enabled, true);
+    assert.equal(acceptedOwnerRecord.lastVerifiedAt, "2026-12-01T00:00:00.000Z");
     assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_owner_record where owner_id='owner-replace' and skill_id='b'")).rows[0].count, 0);
     const preservedHistory = await db.query("select version,catalog,change_summary from mind_skill_forge_catalog_history where owner_id='owner-replace' order by version");
     assert.deepEqual(preservedHistory.rows.map(({ version }) => version), [1, 2]);
