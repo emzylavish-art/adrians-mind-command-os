@@ -192,6 +192,17 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["kimi:catalog"] = { state: "open", openUntil: kimiCircuit.openUntil };
     }
 
+    // Cloud chat-attachment reads keep one breaker per service (owner:<id>:cloud:<source>);
+    // report each open one under cloud:<source> so a paused Drive read is named.
+    const cloudPrefix = "owner:" + context.userId + ":cloud:";
+    for (const key of sharedIntegrationCircuits.openKeys()) {
+      if (!key.startsWith(cloudPrefix)) continue;
+      const source = key.slice(cloudPrefix.length);
+      if (!/^[a-z0-9_]{1,40}$/.test(source)) continue;
+      const snapshot = sharedIntegrationCircuits.snapshot(key);
+      if (snapshot) integrationCircuits["cloud:" + source] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+
     // Environment model-discovery breakers are keyed owner:<id>:discovery:<provider>;
     // report each open one under discovery:<provider> so a paused discovery is named.
     const discoveryPrefix = "owner:" + context.userId + ":discovery:";
@@ -214,7 +225,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     // short key, so a pause can never be invisible. Process-wide keys (handled
     // above) and other owners' keys never appear here.
     const ownerPrefix = "owner:" + context.userId + ":";
-    const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins", "discovery:"];
+    const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins", "discovery:", "cloud:"];
     for (const key of sharedIntegrationCircuits.openKeys()) {
       if (!key.startsWith(ownerPrefix)) continue;
       const short = key.slice(ownerPrefix.length);
