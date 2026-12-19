@@ -327,3 +327,40 @@ test("a worker 403 refusal or a malformed frame resolves a half-open browser tri
   assert.equal(malformed.phase, "uncertain");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed worker frame is not an outage");
 });
+
+test("a post-admission session guard resolves a half-open browser trial without reaching the worker", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  let clock = 4_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:guard-owner:browser:worker";
+  let mode: "ok" | "outage" = "ok";
+  let calls = 0;
+  const worker = async (_id: string, input: BrowserInput) => {
+    calls += 1;
+    if (mode === "outage") throw Object.assign(new Error("Worker action unconfirmed"), { status: 503 });
+    const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
+    return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "guard-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  mode = "outage";
+  await request("takeover", { revision: started.revision });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  mode = "ok";
+  const before = calls;
+  // A stale revision is denied before the worker is ever contacted.
+  const denied = await request("takeover", { revision: started.revision - 1 });
+  assert.equal(denied.status, 409);
+  assert.equal(calls, before, "the guard made no worker request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local session guard released the trial lease");
+});

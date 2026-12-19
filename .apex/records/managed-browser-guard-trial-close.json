@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open managed browser breaker lease on post-admission local guards that never reach the worker.",
+  "constraints": "Worker 408/429/5xx replies, timeouts and the pause refusal still record breaker state as before; HTTP responses and session state are unchanged.",
+  "sourceOfTruth": "src/lib/mind/managed-browser.server.ts, src/lib/mind/managed-browser.test.ts, docs/integrations/resilience.md.",
+  "scope": "Record breaker success for claim failures, start approval/halt guards, stale revisions and contested saves after admission; add a regression test.",
+  "acceptanceCriteria": [
+    "A worker 503 opens the browser breaker; a stale-revision 409 guard releases the trial without contacting the worker.",
+    "Existing managed-browser tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added a recordLocalGuard helper invoked on every post-admission denial path and a PGlite regression test.",
+    "files": [
+      "src/lib/mind/managed-browser.server.ts",
+      "src/lib/mind/managed-browser.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test managed-browser.test.ts -> 10 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A worker that is never reached because of local guards keeps its breaker closed; real worker outages still pause it."
+}

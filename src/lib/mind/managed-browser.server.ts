@@ -127,10 +127,14 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     options.circuits.failure(circuitKey, { status, retryAfterHeader });
   };
   const recordWorkerSuccess = () => { if (options.circuits && circuitApplies) options.circuits.success(circuitKey); };
+  // Local guards and claim/session refusals after admission never reached the
+  // worker, so they release a half-open trial lease instead of holding it.
+  const recordLocalGuard = () => { if (options.circuits && circuitApplies) options.circuits.success(circuitKey); };
+  const deny = (response: ReturnType<typeof error>) => { recordLocalGuard(); return response; };
   const target = input.action === "start" ? managedBrowserUrl(body.target) : null;
-  if (input.action === "start" && (body.approved !== true || !target || (!options.allowOwnerApprovedOrigins && !options.origins.has(target.origin)))) return error(400, "Review and approve a supported HTTPS website.");
+  if (input.action === "start" && (body.approved !== true || !target || (!options.allowOwnerApprovedOrigins && !options.origins.has(target.origin)))) return deny(error(400, "Review and approve a supported HTTPS website."));
   const canRunWhileHalted = input.action === "stop" || input.action === "recover";
-  if (!canRunWhileHalted && (await (options.localHalt ?? readHaltState)(owner)) !== "off") return error(409, "Emergency control must be clear before browsing.");
+  if (!canRunWhileHalted && (await (options.localHalt ?? readHaltState)(owner)) !== "off") return deny(error(409, "Emergency control must be clear before browsing."));
   const claim = await sql.transaction(async tx => {
     // The account control row gates first use and serializes all browser claims.
     await tx.query("insert into mind_control(user_id,halted) values($1,false) on conflict do nothing", [owner]);
@@ -178,7 +182,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     await tx.query("update mind_managed_browser_control set pending=$3,pending_at=now(),revision=revision+1 where user_id=$1 and session_id=$2", [owner, id, claimToken]);
     return { row, claimToken, halted: control?.halted !== false } as const;
   });
-  if (claim.failure) return claim.failure;
+  if (claim.failure) { recordLocalGuard(); return claim.failure; }
   const { row, claimToken } = claim;
   let phase: BrowserPhase = "uncertain";
   let frame: ManagedFrame | undefined;
@@ -201,6 +205,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   if (!claimToken) {
     const fresh = await selectSession(sql, owner, id);
     if (!fresh || fresh.revision !== row.revision || fresh.pending || phase !== fresh.phase || !frame) {
+      recordLocalGuard();
       return error(409, "The saved browser state needs to be checked.");
     }
     return result(200, { session: apiSession(fresh), frame, ...(liveUrl ? { liveUrl } : {}) });
@@ -208,7 +213,8 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   const receipts = [...row.receipts, { action: input.action, phase, at: new Date().toISOString() }].slice(-16);
   const [saved] = await sql.query<Row>(`update mind_managed_browser_control set phase=$4,pending=null,pending_at=null,receipts=$5::jsonb
     where user_id=$1 and session_id=$2 and pending=$3 returning ${columns}`, [owner, id, claimToken, phase, JSON.stringify(receipts)]);
-  return saved ? result(200, { session: apiSession(saved), frame, refusedLink, ...(liveUrl ? { liveUrl } : {}) }) : error(409, "Another action changed the browser. Reload the saved session.");
+  if (!saved) { recordLocalGuard(); return error(409, "Another action changed the browser. Reload the saved session."); }
+  return result(200, { session: apiSession(saved), frame, refusedLink, ...(liveUrl ? { liveUrl } : {}) });
 }
 
 export async function stopOwnerManagedBrowser(sql: Sql, owner: string, options?: Options): Promise<void> {
