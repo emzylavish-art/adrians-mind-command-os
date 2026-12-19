@@ -179,7 +179,7 @@ async function scopedFileOperation(sql: Sql, owner: string, body: AccountFileReq
       if (!current) return missing();
       if (typeof body.expectedRevision !== "string" || !reviewedFileMatches(current.text_copy, body)) return conflict();
       if (operation === "rename") {
-        const sourceGeneration = states ? (states.get(path) ?? 0) + 1 : undefined;
+        const sourceGeneration = states ? Math.max(states.get(path) ?? 0, Number(current.generation ?? 0)) + 1 : undefined;
         const destinationGeneration = states
           ? Math.max(states.get(to!) ?? 0, Number(current.generation ?? 0)) + 1
           : undefined;
