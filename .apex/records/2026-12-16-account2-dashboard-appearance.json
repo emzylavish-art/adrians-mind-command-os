@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "objective": "Complete Account 2's /dashboard appearance blueprint so Command Nexus and Spatial Graph follow the app-wide theme, the OS rail theme remains independent, its light-theme hover collision is fixed, and the fresh production bundle is verified.",
+  "constraints": "Keep the 3D universe visually dark; use the existing application data-theme preference rather than adding a dashboard-local setting; preserve the OS rail's independent data-adrian-theme control; do not merge or deploy to production; do not alter credentials, infrastructure, or unrelated modules.",
+  "sourceOfTruth": "Current repository implementation on branch dashboard/evolution-5h, the app theme persistence implementation, /dashboard route wiring, production bundle and browser-visible computed styles; repository engineering contract and APEX V3 instructions.",
+  "scope": "Wire dedicated Command Nexus and Spatial Graph theme CSS to the shared app appearance; remove the former OS-daylight-only dashboard appearance; prevent the OS command button from inheriting generic light and hover styles; add source-level regression coverage; correct two type-only Three.js namespace casts exposed by the focused TypeScript check.",
+  "acceptanceCriteria": [
+    "Command Nexus chrome follows html[data-theme] and does not introduce a dashboard-specific theme preference.",
+    "Spatial Graph tree, drawer, controls and picker surfaces follow the app theme while the rendered 3D scene remains dark and legible.",
+    "The OS rail theme control remains independently persisted and its light-theme hover no longer receives the generic Nexus command-button hover color.",
+    "Light and Dark app themes persist after reload; both app/OS theme combinations render correctly in the production bundle.",
+    "The focused TypeScript check, targeted appearance/wiring tests, production build, CSS validation and final built-browser checks are recorded with their actual outcomes."
+  ],
+  "implementation": {
+    "summary": "Added global-light theme rules for Command Nexus and Spatial Graph and wired both stylesheets to their owning components. Removed the legacy OS-daylight-only Nexus block and excluded .os-shell-cmdk from generic light-button and hover rules. Added an appearance contract test. Replaced two invalid T.Mesh type-position references with the existing Three namespace types so the focused TypeScript check passes.",
+    "files": [
+      "src/components/mind/command-nexus.tsx",
+      "src/components/mind/dashboard-3d/nexus-canvas.tsx",
+      "src/components/mind/dashboard-3d/nexus-theme-wiring.test.ts",
+      "src/components/mind/dashboard-3d/nexus-theme.css",
+      "src/components/mind/dashboard-3d/nexus.css",
+      "src/components/mind/dashboard-3d/spatial-graph/spatial-graph-hud.tsx",
+      "src/components/mind/dashboard-3d/spatial-graph/spatial-graph-theme.css"
+    ]
+  },
+  "verification": [
+    "npm run build — passed after the final source edit; regenerated .vercel/output.",
+    "Node 22 --experimental-strip-types --test src/components/mind/dashboard-3d/nexus-theme-wiring.test.ts src/components/mind/dashboard-3d/spatial-graph/spatial-graph-wiring.test.ts — 18/18 passed.",
+    "Focused TypeScript check using a temporary project-root config that extends tsconfig.json and includes the dashboard owners and appearance test — exit 0 after correcting the two Three.js type references; temporary config removed.",
+    "Targeted Stylelint on nexus-theme.css, spatial-graph-theme.css, nexus.css and spatial-graph.css — exit 0, zero errors, 76 warnings (existing duplicate-selector and !important warnings in the large Nexus stylesheets).",
+    "Playwright against the fresh production preview — Light and Dark app settings persisted across reloads; OS daylight remained independent; OS theme button hover computed to rgb(241, 245, 249); 1 canvas and 13 node labels; zero page errors and zero failed assets.",
+    "git diff --check and git diff --cached --check — passed.",
+    "npm run apex:guard — passed; all 7 staged engineering files are exactly covered by this task record.",
+    "npm run apex:skill:check — passed; 11 repository/host discovery entry points, including V3, validated."
+  ],
+  "risks": "The full repository npm run typecheck remains unverified: Node 20/22 full-project attempts OOMed, and a repeated focused attempt timed out while stale TypeScript processes and a preview server exhausted the 1.9 GiB environment. Those stale processes and the preview were stopped; one isolated focused check subsequently passed. The unauthenticated browser session produced two HTTP 401 console responses, but no page exceptions or failed assets. No merge or production deployment was performed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "verified-implementation-staged-awaiting-apex-gate-and-git-checkpoint",
+    "lastSuccessfulAction": "Fresh production build, focused TypeScript check, 18 targeted tests, and Playwright verification passed; APEX guard and skill-discovery checks passed; exact staged code files were reviewed.",
+    "lastFailedAction": "Full-project TypeScript validation OOMed. An interrupted follow-up left stale duplicate tsc/npm processes; diagnosed the memory pressure, terminated those processes and the preview, then reran one focused check successfully.",
+    "nextAction": "Commit the exact staged implementation and task record, push the authorized branch without force, and verify the remote commit SHA."
+  }
+}

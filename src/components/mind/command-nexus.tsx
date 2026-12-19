@@ -29,6 +29,7 @@ import { NEXUS_JUMP_EVENT,NEXUS_VIEW_EVENT,type NexusViewAction } from "./os-she
 import { DEFAULT_ANALYSIS_FILTER,matchNexusAnalytics,type NexusAnalyticsFilter,type NexusAnalyticsInput,type DimensionId } from "@/lib/mind/dashboard/nexus-analytics";
 import { OsShellRail } from "./os-shell-rail";
 import "./dashboard-3d/nexus.css";
+import "./dashboard-3d/nexus-theme.css";
 /** The 3D scene is split out of the initial dashboard chunk; `three` itself already loads on demand inside the canvas. */
 const NexusCanvasChunk=lazy(()=>import("./dashboard-3d/nexus-canvas").then(module=>({default:module.NexusCanvas})));
 function NexusCanvas(props:ComponentProps<typeof NexusCanvasChunk>){

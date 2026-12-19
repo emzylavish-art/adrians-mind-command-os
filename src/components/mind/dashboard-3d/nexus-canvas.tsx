@@ -338,7 +338,7 @@ export function NexusCanvas({scene,records=[],onEnter,onPreview,world,viewPositi
     if(environmentKey!==envKey){if(environment){worldScene.remove(environment.group);environment.dispose();}environment=art.environment(v.world,v.scene.nodes[0],environmentRadius,quietCosmos);worldScene.add(environment.group);environmentKey=envKey;}
     /* Preserve the existing spatial-only fade for planar environment rings in
        every world. The root cosmos adds its extra calm factor inside art.ts. */
-    if(environment){environment.group.traverse(o=>{const mesh=o as T.Mesh;if(!mesh.isMesh)return;const m=mesh.material as T.MeshBasicMaterial;if(mesh.geometry.type==="RingGeometry"){if(m.userData.origOpacity===undefined)m.userData.origOpacity=m.opacity;m.opacity=spatialOn?m.userData.origOpacity*.45:m.userData.origOpacity;}});}
+    if(environment){environment.group.traverse(o=>{const mesh=o as Three.Mesh;if(!mesh.isMesh)return;const m=mesh.material as Three.MeshBasicMaterial;if(mesh.geometry.type==="RingGeometry"){if(m.userData.origOpacity===undefined)m.userData.origOpacity=m.opacity;m.opacity=spatialOn?m.userData.origOpacity*.45:m.userData.origOpacity;}});}
     rebuildEdges(v);
     if(changedWorld){const saved=viewPositions.current.get(v.key);if(saved)transition(saved.position,reduced()||!previousKey?0:380,saved.target);else fit(v,reduced()||!previousKey?0:380);previousKey=v.key;}
     dirty=true;startFrame();

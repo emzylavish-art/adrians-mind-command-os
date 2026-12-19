@@ -22,7 +22,7 @@
 .nexus-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:0 0 3px;border-bottom:1px solid #242844}
 .nexus-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .nexus-root button,.nexus-action,.nexus-select select{min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:7px 10px;border:1px solid #383d5c;border-radius:9px;color:#e7ebff;background:linear-gradient(145deg,#20243c,#13172b);font:550 12px/1.25 Inter,system-ui,sans-serif;text-decoration:none;cursor:pointer;white-space:normal;transition:background .15s,border-color .15s}
-.nexus-root button:hover,.nexus-action:hover{border-color:#8a79e3;background:#2b2850}
+.nexus-root button:hover:not(.os-shell-cmdk),.nexus-action:hover{border-color:#8a79e3;background:#2b2850}
 .nexus-root button:active:not(:disabled),.nexus-action:active{transform:translateY(1px)}
 .nexus-root button:focus-visible,.nexus-action:focus-visible,.nexus-root input:focus-visible,.nexus-root select:focus-visible,.nexus-root summary:focus-visible{outline:2px solid #c5b7ff;outline-offset:2px}
 .nexus-root button:disabled{opacity:.48;cursor:not-allowed}
@@ -1291,45 +1291,7 @@
   padding-right: 2px;
 }
 
-html[data-adrian-theme="daylight"] .nexus-root {
-  background: linear-gradient(180deg, #e8edf5 0%, #f1f5f9 100%);
-  color: #0f172a;
-  --nx-panel: #ffffff;
-  --nx-border: rgba(15, 23, 42, 0.14);
-  --nx-text: #0f172a;
-  --nx-muted: #475569;
-}
-
-html[data-adrian-theme="daylight"] .nexus-panel,
-html[data-adrian-theme="daylight"] .nexus-header,
-html[data-adrian-theme="daylight"] .nexus-pulse-ribbon,
-html[data-adrian-theme="daylight"] .nexus-toolbar,
-html[data-adrian-theme="daylight"] .nexus-scrubber,
-html[data-adrian-theme="daylight"] .nexus-stat {
-  background: rgba(255, 255, 255, 0.92);
-  border-color: rgba(15, 23, 42, 0.14);
-  color: #0f172a;
-}
-
-html[data-adrian-theme="daylight"] .nexus-stat strong {
-  background: none;
-  color: #0f172a;
-}
-
-html[data-adrian-theme="daylight"] .nexus-root .nexus-heading h1,
-html[data-adrian-theme="daylight"] .nexus-root .nexus-panel h2,
-html[data-adrian-theme="daylight"] .nexus-root .nexus-panel h3,
-html[data-adrian-theme="daylight"] .nexus-record-title {
-  color: #0f172a !important;
-}
-
-html[data-adrian-theme="daylight"] .nexus-root button,
-html[data-adrian-theme="daylight"] .nexus-select select {
-  background: #f8fafc;
-  border-color: rgba(15, 23, 42, 0.18);
-  color: #0f172a;
-}
-
+/* Appearance is applied from the shared `data-theme` contract in nexus-theme.css. */
 @container nexus (max-width: 1100px) {
   .nexus-split-deck {
     grid-template-columns: 1fr;

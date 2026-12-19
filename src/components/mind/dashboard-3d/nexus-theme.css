@@ -1,0 +1,792 @@
+/*
+ * Command Nexus consumes the application's shared appearance contract.
+ * `data-theme="light"` is written by mind-theme.js / CommandApp; this file
+ * intentionally owns no theme preference, storage key, or theme switch.
+ * The 3D stage stays a dark, high-contrast viewing surface in both modes.
+ */
+html[data-theme="light"] .nexus-root {
+  --nx-bg: var(--color-bg, #f5f7fb);
+  --nx-panel: var(--color-surface, #ffffff);
+  --nx-border: var(--color-line, #d5dbe8);
+  --nx-text: var(--color-fg, #0a0d14);
+  --nx-muted: var(--color-muted, #5b6578);
+  --nx-subtle: #526176;
+  --nx-accent: var(--color-glow, #6d4dff);
+  --nx-surface-soft: #f8fafc;
+  --nx-surface-muted: #eef2f8;
+  --nx-line-strong: #94a3b8;
+  --nx-focus: #6d28d9;
+  color: var(--nx-text);
+  color-scheme: light;
+  background:
+    radial-gradient(circle at 1px 1px, rgb(99 102 241 / 0.08) 1px, transparent 1.3px),
+    radial-gradient(ellipse 72% 42% at 50% -8%, rgb(124 92 255 / 0.11), transparent 64%),
+    radial-gradient(ellipse 52% 38% at 2% 18%, rgb(14 165 233 / 0.075), transparent 62%),
+    linear-gradient(180deg, rgb(255 255 255 / 0.56), rgb(255 255 255 / 0.16)),
+    var(--nx-bg);
+  background-size: 28px 28px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+}
+
+/* Main chrome and analytical surfaces become clean, readable light glass. */
+html[data-theme="light"] .nexus-root :is(
+  .nexus-header,
+  .nexus-toolbar,
+  .nexus-pulse-ribbon,
+  .nexus-panel,
+  .nexus-stat,
+  .nexus-science-strip,
+  .nexus-scrubber,
+  .nexus-ring-widget,
+  .nexus-sci-chip,
+  .nexus-trust-row,
+  .nxa-hero,
+  .nxa-summary > div,
+  .nxa-filters,
+  .nxa-card,
+  .nxa-pill,
+  .nxa-matrix-shell,
+  .nxa-matrix-scroll,
+  .nxa-model-table button,
+  .nxa-timeline > div:nth-child(2) > button,
+  .nxa-quick-grid button,
+  .nxa-metric,
+  .nexus-queue-counts > div
+) {
+  color: var(--nx-text);
+  border-color: var(--nx-border);
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.96), rgb(248 250 252 / 0.94));
+  box-shadow: 0 10px 26px rgb(15 23 42 / 0.065), inset 0 1px 0 rgb(255 255 255 / 0.95);
+}
+
+html[data-theme="light"] .nexus-root .nexus-panel:hover,
+html[data-theme="light"] .nexus-root .nexus-record:hover,
+html[data-theme="light"] .nexus-root .nxa-sci-chip:hover {
+  border-color: rgb(109 40 217 / 0.42);
+  box-shadow: 0 12px 28px rgb(15 23 42 / 0.09), inset 0 1px 0 rgb(255 255 255 / 0.95);
+}
+
+html[data-theme="light"] .nexus-root .nexus-header {
+  background: linear-gradient(130deg, rgb(255 255 255 / 0.97), rgb(245 248 253 / 0.96) 62%, rgb(239 246 255 / 0.96));
+  border-color: rgb(100 116 139 / 0.28);
+}
+
+html[data-theme="light"] .nexus-root .nexus-toolbar,
+html[data-theme="light"] .nexus-root .nexus-pulse-ribbon {
+  background: linear-gradient(120deg, rgb(255 255 255 / 0.96), rgb(246 249 253 / 0.94));
+}
+
+html[data-theme="light"] .nexus-root .nexus-weather {
+  background:
+    radial-gradient(ellipse at 88% 0%, rgb(124 92 255 / 0.11), transparent 64%),
+    linear-gradient(145deg, #ffffff, #f2f7ff);
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat[data-tone="violet"] {
+  border-color: #c4b5fd;
+  background: linear-gradient(145deg, #faf8ff, #f2edff);
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat[data-tone="amber"] {
+  border-color: #fdba74;
+  background: linear-gradient(145deg, #fffaf2, #fff1e2);
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat[data-tone="mint"] {
+  border-color: #86d6bd;
+  background: linear-gradient(145deg, #f2fcf8, #e9f8f2);
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat-icon {
+  background: #e8edff;
+  color: #3730a3;
+  border-color: #c7d2fe;
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat[data-tone="violet"] .nexus-stat-icon {
+  background: #ede9fe;
+  color: #5b21b6;
+  border-color: #c4b5fd;
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat[data-tone="amber"] .nexus-stat-icon {
+  background: #ffedd5;
+  color: #9a3412;
+  border-color: #fdba74;
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat[data-tone="mint"] .nexus-stat-icon {
+  background: #d1fae5;
+  color: #047857;
+  border-color: #86d6bd;
+}
+
+html[data-theme="light"] .nexus-root .nexus-stat strong {
+  background: none;
+  color: var(--nx-text);
+}
+
+/* Text hierarchy: contrast-safe body copy, metadata and headings. */
+html[data-theme="light"] .nexus-root :is(
+  .nexus-muted,
+  .nexus-small,
+  .nexus-micro,
+  .nexus-record small,
+  .nexus-weather-foot,
+  .nexus-crumbs .nexus-slash,
+  .nexus-sector-nav small,
+  .nexus-facts dt,
+  .nexus-step-list small,
+  .nexus-due-row small,
+  .nexus-freshness,
+  .nexus-coverage-row small,
+  .nexus-no-chart,
+  .nexus-legend,
+  .nxa-muted,
+  .nxa-scope-note,
+  .nxa-hero p,
+  .nxa-summary small,
+  .nxa-summary span,
+  .nxa-filter-title,
+  .nxa-filters label,
+  .nxa-dimensions small,
+  .nxa-dimensions em,
+  .nxa-metric > span,
+  .nxa-metric > small,
+  .nxa-inspector > p,
+  .nxa-inspector dt,
+  .nxa-compare-header,
+  .nxa-compare-row small,
+  .nxa-history-chart small,
+  .nxa-legend span,
+  .nxa-dependencies > div > span,
+  .nxa-dependencies p,
+  .nxa-findings p,
+  .nxa-findings small,
+  .nxa-model-table button small,
+  .nxa-timeline button small,
+  .nxa-timeline time,
+  .nxa-matrix-scopes label,
+  .nxa-matrix-add,
+  .nxa-matrix-scroll small
+) {
+  color: var(--nx-muted);
+}
+
+html[data-theme="light"] .nexus-root .nexus-kicker,
+html[data-theme="light"] .nexus-root .nxa-eyebrow {
+  color: #4338a8;
+}
+
+html[data-theme="light"] .nexus-root .nexus-heading h1,
+html[data-theme="light"] .nexus-root .nexus-panel h2,
+html[data-theme="light"] .nexus-root .nexus-panel h3,
+html[data-theme="light"] .nexus-root .nxa-hero h2,
+html[data-theme="light"] .nexus-root .nxa-card-head h3,
+html[data-theme="light"] .nexus-root .nxa-card-head h4,
+html[data-theme="light"] .nexus-root .nexus-record-title,
+html[data-theme="light"] .nexus-root .nexus-panel-number,
+html[data-theme="light"] .nexus-root .nexus-facts dd,
+html[data-theme="light"] .nexus-root .nexus-step-list > div,
+html[data-theme="light"] .nexus-root .nxa-summary strong,
+html[data-theme="light"] .nexus-root .nxa-summary strong em,
+html[data-theme="light"] .nexus-root .nxa-dimensions strong,
+html[data-theme="light"] .nexus-root .nxa-inspector dd,
+html[data-theme="light"] .nexus-root .nxa-compare-row,
+html[data-theme="light"] .nexus-root .nxa-compare-row strong,
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll td,
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll tbody th {
+  color: var(--nx-text);
+}
+
+/* A few dark-mode headings used !important; override only those declarations. */
+html[data-theme="light"] .nexus-root .nexus-science-title h2,
+html[data-theme="light"] .nexus-root .nexus-inspector-title h3 {
+  color: var(--nx-text) !important;
+}
+
+html[data-theme="light"] .nexus-root .nexus-panel h2 svg,
+html[data-theme="light"] .nexus-root .nexus-panel h3 svg {
+  color: #5b3ab8;
+}
+
+html[data-theme="light"] .nexus-root .nexus-search-wrap {
+  color: var(--nx-muted);
+  border-color: var(--nx-border);
+  background: #ffffff;
+  box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.04);
+}
+
+/* The global light form rule intentionally paints ordinary fields white; keep
+   the dashboard search transparent inside its own already-white field shell. */
+html[data-theme="light"] .nexus-root .nexus-search {
+  background-color: transparent;
+  border: 0;
+  color: var(--nx-text);
+  caret-color: var(--nx-accent);
+  box-shadow: none;
+}
+
+html[data-theme="light"] .nexus-root .nexus-search::placeholder,
+html[data-theme="light"] .nexus-root .nexus-draft-fields input::placeholder,
+html[data-theme="light"] .nexus-root textarea::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+html[data-theme="light"] .nexus-root :is(
+  .nexus-select select,
+  .nxa select,
+  .nexus-draft-fields input,
+  .nexus-confirm textarea,
+  .nexus-causal-controls select
+) {
+  color: var(--nx-text);
+  border-color: var(--nx-border);
+  background-color: #ffffff;
+}
+
+html[data-theme="light"] .nexus-root .nexus-confirm textarea {
+  border-color: #94a3b8;
+  background: #ffffff;
+}
+
+/* Ordinary Nexus controls keep a quiet light treatment; scene-node buttons and
+   the Spatial Graph HUD retain their own intentional canvas treatments. */
+html[data-theme="light"] .nexus-root button:not(.os-shell-cmdk):not(.nexus-primary):not(.nexus-back):not(.nexus-stop):not(.nexus-attention-pill):not(.nexus-node-label):not([class^="sg-"]):not([class*=" sg-"]),
+html[data-theme="light"] .nexus-root .nexus-action,
+html[data-theme="light"] .nexus-root .nexus-select select {
+  color: var(--nx-text);
+  border-color: var(--nx-border);
+  background: linear-gradient(180deg, #ffffff, #f5f7fb);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.045);
+}
+
+html[data-theme="light"] .nexus-root button:not(.os-shell-cmdk):not(.nexus-primary):not(.nexus-back):not(.nexus-stop):not(.nexus-attention-pill):not(.nexus-node-label):not([class^="sg-"]):not([class*=" sg-"]):hover:not(:disabled),
+html[data-theme="light"] .nexus-root .nexus-action:hover {
+  color: #111827;
+  border-color: #818cf8;
+  background: linear-gradient(180deg, #ffffff, #eef2ff);
+}
+
+html[data-theme="light"] .nexus-root button:focus-visible,
+html[data-theme="light"] .nexus-root .nexus-action:focus-visible,
+html[data-theme="light"] .nexus-root input:focus-visible,
+html[data-theme="light"] .nexus-root select:focus-visible,
+html[data-theme="light"] .nexus-root summary:focus-visible {
+  outline: 2px solid var(--nx-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgb(109 40 217 / 0.45);
+}
+
+html[data-theme="light"] .nexus-root button:disabled {
+  color: #64748b;
+  background: #f1f5f9;
+  opacity: 0.78;
+}
+
+html[data-theme="light"] .nexus-root button.nexus-stop {
+  color: #9f1239;
+  border-color: #fda4af;
+  background: linear-gradient(180deg, #fff7f8, #ffe4e8);
+}
+
+html[data-theme="light"] .nexus-root button.nexus-stop:hover:not(:disabled) {
+  color: #881337;
+  border-color: #fb7185;
+  background: #fecdd3;
+}
+
+html[data-theme="light"] .nexus-root .nexus-primary,
+html[data-theme="light"] .nexus-root button.nexus-back {
+  color: #ffffff;
+  border-color: #6d5bd0;
+  background: linear-gradient(145deg, #6950ca, #302567);
+  box-shadow: 0 4px 12px rgb(91 58 184 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.18);
+}
+
+html[data-theme="light"] .nexus-root .nexus-primary:hover,
+html[data-theme="light"] .nexus-root button.nexus-back:hover {
+  color: #ffffff;
+  border-color: #5541b3;
+  background: linear-gradient(145deg, #5b43bd, #28205b);
+}
+
+html[data-theme="light"] .nexus-root .nexus-icon-button,
+html[data-theme="light"] .nexus-root .nexus-crumbs button:not(.nexus-back),
+html[data-theme="light"] .nexus-root .nexus-search-wrap button,
+html[data-theme="light"] .nexus-root .nexus-preset-bar button,
+html[data-theme="light"] .nexus-root .nxa-mode button,
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll th button {
+  color: var(--nx-muted);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-theme="light"] .nexus-root .nexus-search-wrap button:hover,
+html[data-theme="light"] .nexus-root .nexus-icon-button:hover,
+html[data-theme="light"] .nexus-root .nexus-crumbs button:not(.nexus-back):hover {
+  color: #312e81;
+  background: #eef2ff;
+}
+
+html[data-theme="light"] .nexus-root .nexus-status-pill,
+html[data-theme="light"] .nexus-root .nexus-tag,
+html[data-theme="light"] .nexus-root .nexus-pulse-chip,
+html[data-theme="light"] .nexus-root .nexus-pulse-btn,
+html[data-theme="light"] .nexus-root .nexus-preset-bar {
+  color: #334155;
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+html[data-theme="light"] .nexus-root .nexus-status-pill[data-connected="true"],
+html[data-theme="light"] .nexus-root .nexus-tag[data-state="observed"],
+html[data-theme="light"] .nexus-root .nexus-tag[data-state="active"],
+html[data-theme="light"] .nexus-root .nexus-pulse-chip[data-live="true"] {
+  color: #065f46;
+  border-color: #6ee7b7;
+  background: #ecfdf5;
+}
+
+html[data-theme="light"] .nexus-root .nexus-status-pill.nexus-attention-pill,
+html[data-theme="light"] .nexus-root .nexus-tag[data-state="attention"],
+html[data-theme="light"] .nexus-root .nexus-freshness[data-freshness="stale"],
+html[data-theme="light"] .nexus-root .nexus-pulse-delta[data-warn="true"] {
+  color: #92400e;
+  border-color: #fdba74;
+  background: #fff7ed;
+}
+
+html[data-theme="light"] .nexus-root .nexus-status-pill.nexus-attention-pill:hover {
+  color: #7c2d12;
+  border-color: #f97316;
+  background: #ffedd5;
+}
+
+html[data-theme="light"] .nexus-root .nexus-tag[data-state="unavailable"] {
+  color: #9f1239;
+  border-color: #fda4af;
+  background: #fff1f2;
+}
+
+html[data-theme="light"] .nexus-root .nexus-tag[data-state="unknown"],
+html[data-theme="light"] .nexus-root .nexus-tag[data-state="saved"] {
+  color: #334155;
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+html[data-theme="light"] .nexus-root .nexus-live-dot {
+  background: #64748b;
+  box-shadow: 0 0 0 2px #e2e8f0;
+}
+
+html[data-theme="light"] .nexus-root .nexus-status-pill[data-connected="true"] .nexus-live-dot {
+  background: #059669;
+  box-shadow: 0 0 0 2px #d1fae5;
+}
+
+html[data-theme="light"] .nexus-root .nexus-pulse-delta {
+  color: #047857;
+  border-color: #86d6bd;
+  background: #ecfdf5;
+}
+
+html[data-theme="light"] .nexus-root .nexus-pulse-total strong {
+  color: var(--nx-text);
+}
+
+html[data-theme="light"] .nexus-root .nexus-pulse-btn[aria-pressed="true"],
+html[data-theme="light"] .nexus-root .nexus-preset-bar button[aria-pressed="true"],
+html[data-theme="light"] .nexus-root .nxa-mode button[aria-pressed="true"],
+html[data-theme="light"] .nexus-root .nexus-scene-footer button[aria-pressed="true"],
+html[data-theme="light"] .nexus-root .nxa-dimensions button[aria-pressed="true"],
+html[data-theme="light"] .nexus-root .nxa-metric[aria-pressed="true"] {
+  color: #3b277f;
+  border-color: #8b78e6;
+  background: linear-gradient(145deg, #f1edff, #e9e5ff);
+  box-shadow: inset 0 0 0 1px rgb(109 40 217 / 0.16);
+}
+
+html[data-theme="light"] .nexus-root .nexus-pulse-cmdk,
+html[data-theme="light"] .nexus-root .nexus-preset-bar button kbd {
+  color: #4338a8;
+}
+
+html[data-theme="light"] .nexus-root .nexus-science-link {
+  color: #075985;
+  border-color: #7dd3fc;
+  background: linear-gradient(135deg, #e0f2fe, #eef2ff);
+}
+
+html[data-theme="light"] .nexus-root .nexus-science-badge {
+  color: #0e7490;
+  border-color: #67e8f9;
+  background: linear-gradient(145deg, #cffafe, #e0e7ff);
+  box-shadow: 0 3px 12px rgb(14 116 144 / 0.12);
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip span {
+  color: var(--nx-muted);
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip strong,
+html[data-theme="light"] .nexus-root .nexus-trust-row strong {
+  color: var(--nx-text);
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="emerald"] strong,
+html[data-theme="light"] .nexus-root .nexus-trust-row small {
+  color: #047857;
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="sky"] strong,
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="cyan"] strong {
+  color: #075985;
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="indigo"] strong,
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="violet"] strong {
+  color: #5b21b6;
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="blue"] strong {
+  color: #1d4ed8;
+}
+
+html[data-theme="light"] .nexus-root .nexus-sci-chip[data-tone="amber"] strong,
+html[data-theme="light"] .nexus-root .nexus-trust-row small[data-state="watch"],
+html[data-theme="light"] .nexus-root .nexus-trust-row small[data-state="ask_only"] {
+  color: #92400e;
+}
+
+html[data-theme="light"] .nexus-root .nexus-trust-row small[data-state="quarantined"] {
+  color: #9f1239;
+}
+
+/* The 3D viewport itself remains a dark, immersive canvas; its surrounding
+   controls, empty state and inspector surfaces adapt to the light appearance. */
+html[data-theme="light"] .nexus-root .nexus-scene {
+  border-color: #a5b4fc;
+  box-shadow: inset 0 0 32px rgb(99 102 241 / 0.12), 0 14px 34px rgb(15 23 42 / 0.12);
+}
+
+html[data-theme="light"] .nexus-root .nexus-scene-top,
+html[data-theme="light"] .nexus-root .nexus-scene-footer,
+html[data-theme="light"] .nexus-root .nexus-scene-bottom,
+html[data-theme="light"] .nexus-root .nexus-sector-nav {
+  color: #334155;
+  border-color: #cbd5e1;
+  background: linear-gradient(110deg, #ffffff, #f1f5fb);
+}
+
+html[data-theme="light"] .nexus-root .nexus-scene-message {
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  background: rgb(255 255 255 / 0.96);
+  box-shadow: 0 12px 30px rgb(15 23 42 / 0.16);
+}
+
+html[data-theme="light"] .nexus-root .nexus-sector-nav span,
+html[data-theme="light"] .nexus-root .nexus-sector-nav small {
+  color: #475569;
+}
+
+html[data-theme="light"] .nexus-root .nexus-stage-hud,
+html[data-theme="light"] .nexus-root .nexus-minimap {
+  color: #bfdbfe;
+  border-color: rgb(125 211 252 / 0.42);
+  background: rgb(4 8 20 / 0.84);
+}
+
+html[data-theme="light"] .nexus-root .nexus-node-label,
+html[data-theme="light"] .nexus-root .nexus-node-label strong {
+  color: #f0efff;
+}
+
+html[data-theme="light"] .nexus-root .nexus-node-label small {
+  color: #dbeafe;
+}
+
+html[data-theme="light"] .nexus-root .nexus-node-label:not(.nexus-core-label) {
+  background: rgb(9 13 33 / 0.88);
+  border-color: rgb(148 163 255 / 0.46);
+}
+
+html[data-theme="light"] .nexus-root .nexus-node-label:hover,
+html[data-theme="light"] .nexus-root .nexus-node-label:focus-visible {
+  color: #ffffff;
+  background: rgb(30 41 89 / 0.96);
+  border-color: #67e8f9;
+}
+
+html[data-theme="light"] .nexus-root .nexus-core-label,
+html[data-theme="light"] .nexus-root[data-world="nexus"] .nexus-stage[data-spatial-active="true"] .nexus-core-label,
+html[data-theme="light"] .nexus-root[data-world="nexus"] .nexus-stage[data-spatial-active="true"] .nexus-node-label:not(.nexus-core-label) {
+  color: #f0efff;
+  text-shadow: 0 1px 3px #03040b, 0 0 8px #03040b;
+}
+
+html[data-theme="light"] .nexus-root .nexus-scene-title {
+  color: #334155;
+}
+
+html[data-theme="light"] .nexus-root .nexus-record {
+  color: var(--nx-text);
+  border-color: #d5dbe8;
+  background: linear-gradient(145deg, #ffffff, #f5f7fb);
+}
+
+html[data-theme="light"] .nexus-root .nexus-record:hover {
+  color: #111827;
+  border-color: #a78bfa;
+  background: linear-gradient(145deg, #ffffff, #f3f0ff);
+}
+
+html[data-theme="light"] .nexus-root .nexus-record-icon {
+  color: #5b21b6;
+  border-color: #c4b5fd;
+  background: #ede9fe;
+}
+
+html[data-theme="light"] .nexus-root .nexus-list button,
+html[data-theme="light"] .nexus-root .nexus-due-row,
+html[data-theme="light"] .nexus-root .nexus-coverage-row {
+  color: var(--nx-text);
+  border-color: transparent;
+  background: transparent;
+}
+
+html[data-theme="light"] .nexus-root .nexus-list button:hover,
+html[data-theme="light"] .nexus-root .nexus-due-row:hover,
+html[data-theme="light"] .nexus-root .nexus-coverage-row:hover {
+  background: #eef2ff;
+}
+
+html[data-theme="light"] .nexus-root .nexus-record-arrow {
+  color: #475569;
+}
+
+html[data-theme="light"] .nexus-root .nexus-capabilities > div > span {
+  color: #334155;
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+html[data-theme="light"] .nexus-root .nexus-confirm {
+  color: #3f1724;
+  border-color: #fda4af;
+  background: linear-gradient(145deg, #fff7f8, #fff1f2);
+  box-shadow: 0 6px 18px rgb(159 18 57 / 0.08);
+}
+
+html[data-theme="light"] .nexus-root .nexus-alert,
+html[data-theme="light"] .nexus-root .nxa-warning,
+html[data-theme="light"] .nexus-root .nxa-findings article,
+html[data-theme="light"] .nexus-root .nxa-findings article[data-severity="attention"],
+html[data-theme="light"] .nexus-root .nxa-filter-notice {
+  color: #7c2d12;
+  border-color: #fdba74;
+  background: #fff7ed;
+}
+
+html[data-theme="light"] .nexus-root .nexus-panel[role="alert"] {
+  border-color: #fdba74;
+  background: linear-gradient(145deg, #fffaf2, #fff7ed);
+}
+
+html[data-theme="light"] .nexus-root .nexus-alert,
+html[data-theme="light"] .nexus-root .nexus-no-chart,
+html[data-theme="light"] .nexus-root .nxa-empty {
+  border-style: dashed;
+}
+
+html[data-theme="light"] .nexus-root .nexus-facts > div,
+html[data-theme="light"] .nexus-root .nexus-event,
+html[data-theme="light"] .nexus-root .nexus-detail-body,
+html[data-theme="light"] .nexus-root .nxa-inspector,
+html[data-theme="light"] .nexus-root .nxa-compare-row,
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll th,
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll td {
+  border-color: #dbe2ed;
+}
+
+html[data-theme="light"] .nexus-root .nexus-state-bar,
+html[data-theme="light"] .nexus-root .nexus-progress-track,
+html[data-theme="light"] .nexus-root .nexus-coverage-meter,
+html[data-theme="light"] .nexus-root .nexus-trust-bar,
+html[data-theme="light"] .nexus-root .nexus-pulse-meter,
+html[data-theme="light"] .nexus-root .nxa-bar,
+html[data-theme="light"] .nexus-root .nxa-causal-track {
+  background: #dbe3ee;
+}
+
+html[data-theme="light"] .nexus-root .nexus-chart-bin i {
+  background: linear-gradient(180deg, #7c3aed, #4f46e5);
+  box-shadow: none;
+}
+
+html[data-theme="light"] .nexus-root .nexus-chart-bin i[data-tone="ok"] {
+  background: linear-gradient(180deg, #10b981, #047857);
+}
+
+html[data-theme="light"] .nexus-root .nexus-chart-bin i[data-tone="warn"] {
+  background: linear-gradient(180deg, #f59e0b, #b45309);
+}
+
+html[data-theme="light"] .nexus-root .nexus-chart-bin i[data-tone="bad"] {
+  background: linear-gradient(180deg, #ef4444, #b91c1c);
+}
+
+html[data-theme="light"] .nexus-root .nexus-chart-bin i[data-tone="empty"] {
+  background: #cbd5e1;
+}
+
+html[data-theme="light"] .nexus-root .nxa-history-chart > div > div {
+  background: repeating-linear-gradient(to top, rgb(15 23 42 / 0.075) 0, rgb(15 23 42 / 0.075) 1px, transparent 1px, transparent 25%);
+}
+
+html[data-theme="light"] .nexus-root .nxa-ack {
+  background: #047857;
+}
+
+html[data-theme="light"] .nexus-root .nxa-fail {
+  background: #be123c;
+}
+
+html[data-theme="light"] .nexus-root .nxa-other,
+html[data-theme="light"] .nexus-root .nxa-event-dot,
+html[data-theme="light"] .nexus-root .nxa-bar i {
+  background: #6d28d9;
+}
+
+html[data-theme="light"] .nexus-root .nxa-projection {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll th {
+  color: #334155;
+  background: #eef2f8;
+}
+
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll th button {
+  color: #334155;
+}
+
+html[data-theme="light"] .nexus-root .nxa-matrix-scroll tbody th span {
+  color: #5b21b6;
+}
+
+html[data-theme="light"] .nexus-root .nxa-dim-id {
+  color: #4c1d95;
+  border-color: #c4b5fd;
+  background: #ede9fe;
+}
+
+html[data-theme="light"] .nexus-root .nxa-metric > small[data-status="observed"] {
+  color: #047857;
+}
+
+html[data-theme="light"] .nexus-root .nxa-metric > small[data-status="partial"],
+html[data-theme="light"] .nexus-root .nxa-metric > small[data-status="stale"] {
+  color: #92400e;
+}
+
+html[data-theme="light"] .nexus-root .nxa-metric > small[data-status="unavailable"] {
+  color: #9f1239;
+}
+
+html[data-theme="light"] .nexus-root .nxa-inspector-badge {
+  background: #f8fafc;
+}
+
+html[data-theme="light"] .nexus-root .nxa-dependencies > div > span {
+  color: #5b21b6;
+}
+
+html[data-theme="light"] .nexus-root .nexus-inspector-drawer,
+html[data-theme="light"] .nexus-root .nexus-causal-drawer {
+  color: #0f172a;
+  border-color: #cbd5e1;
+  background: linear-gradient(155deg, rgb(255 255 255 / 0.97), rgb(241 245 249 / 0.97));
+  box-shadow: 0 16px 40px rgb(15 23 42 / 0.2), inset 0 1px 0 #ffffff;
+}
+
+html[data-theme="light"] .nexus-root .nexus-inspector-title h3 {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .nexus-root .nexus-inspector-kicker,
+html[data-theme="light"] .nexus-root .nexus-inspector-meta dt,
+html[data-theme="light"] .nexus-root .nexus-causal-kpis span,
+html[data-theme="light"] .nexus-root .nexus-causal-row-head span {
+  color: #475569;
+}
+
+html[data-theme="light"] .nexus-root .nexus-inspector-meta > div,
+html[data-theme="light"] .nexus-root .nexus-causal-kpis span,
+html[data-theme="light"] .nexus-root .nexus-causal-row {
+  border-color: #d5dbe8;
+  background: #f8fafc;
+}
+
+html[data-theme="light"] .nexus-root .nexus-inspector-meta dd,
+html[data-theme="light"] .nexus-root .nexus-causal-kpis strong {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .nexus-root .nexus-causal-row[data-poc="true"] {
+  border-color: #86d6bd;
+  background: #ecfdf5;
+}
+
+html[data-theme="light"] .nexus-root .nexus-causal-row[data-poc="true"] .nexus-causal-track i {
+  background: linear-gradient(90deg, #047857, #0e7490);
+}
+
+html[data-theme="light"] .nexus-root .nexus-causal-controls select,
+html[data-theme="light"] .nexus-root .nexus-inspector-links button {
+  color: #0f172a;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+html[data-theme="light"] .nexus-root .nexus-source-details summary:focus-visible {
+  outline-color: var(--nx-focus);
+}
+
+/* The high-contrast control keeps a true light surface when the app is light. */
+html[data-theme="light"] .nexus-root[data-contrast="high"] {
+  --nx-border: #64748b;
+  --nx-muted: #334155;
+  --nx-subtle: #334155;
+  background: var(--color-bg, #f5f7fb);
+}
+
+html[data-theme="light"] .nexus-root[data-contrast="high"] :is(
+  .nexus-header,
+  .nexus-toolbar,
+  .nexus-pulse-ribbon,
+  .nexus-panel,
+  .nexus-stat,
+  .nexus-science-strip,
+  .nexus-scrubber,
+  .nxa-card,
+  .nxa-filters,
+  .nxa-metric
+) {
+  color: #0f172a;
+  border-color: #475569;
+  background: #ffffff;
+  box-shadow: none;
+}
+
+html[data-theme="light"] .nexus-root[data-contrast="high"] button:focus-visible,
+html[data-theme="light"] .nexus-root[data-contrast="high"] input:focus-visible,
+html[data-theme="light"] .nexus-root[data-contrast="high"] select:focus-visible,
+html[data-theme="light"] .nexus-root[data-contrast="high"] summary:focus-visible {
+  outline-color: #312e81;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px #312e81;
+}

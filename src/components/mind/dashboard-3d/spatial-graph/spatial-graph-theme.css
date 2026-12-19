@@ -1,0 +1,229 @@
+/* Spatial Graph controls follow the shared application appearance attribute.
+   The rendered universe stays dark so its painterly lights and labels retain
+   the contrast and character of the reference scene. */
+html[data-theme="light"] .nexus-root .sg-tree,
+html[data-theme="light"] .nexus-root .sg-drawer-body,
+html[data-theme="light"] .nexus-root .sg-drawer-tab,
+html[data-theme="light"] .nexus-root .sg-bottombar,
+html[data-theme="light"] .nexus-root .sg-shape-menu,
+html[data-theme="light"] .nexus-root .sg-clean-return {
+  color: #0f172a;
+  border-color: #cbd5e1;
+  background: rgb(255 255 255 / 0.96);
+  box-shadow: 0 12px 34px rgb(15 23 42 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.96);
+}
+
+html[data-theme="light"] .nexus-root .sg-drawer {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree-head strong,
+html[data-theme="light"] .nexus-root .sg-drawer-head strong {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree-head small,
+html[data-theme="light"] .nexus-root .sg-hint,
+html[data-theme="light"] .nexus-root .sg-empty,
+html[data-theme="light"] .nexus-root .sg-tree-empty,
+html[data-theme="light"] .nexus-root .sg-bar-hint {
+  color: #475569;
+}
+
+html[data-theme="light"] .nexus-root .sg-search {
+  color: #475569;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+html[data-theme="light"] .nexus-root .sg-search input {
+  color: #0f172a;
+  border: 0;
+  background-color: transparent;
+  caret-color: #6d28d9;
+  box-shadow: none;
+}
+
+html[data-theme="light"] .nexus-root .sg-search input::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-disclosure,
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-world,
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-note {
+  color: #334155;
+  border-color: transparent;
+  background: transparent;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-disclosure:hover,
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-world:hover,
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-note:hover {
+  color: #0f172a;
+  background: #e0f2fe;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-world small,
+html[data-theme="light"] .nexus-root .sg-slider small,
+html[data-theme="light"] .nexus-root .sg-bottombar kbd,
+html[data-theme="light"] .nexus-root .sg-bar-hint kbd {
+  color: #075985;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-world[aria-current="true"] {
+  color: #0c4a6e;
+  background: #e0f2fe;
+  box-shadow: inset 3px 0 0 #0284c7;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree-children {
+  border-left-color: #cbd5e1;
+}
+
+html[data-theme="light"] .nexus-root .sg-drawer-head button {
+  color: #475569;
+  background: transparent;
+}
+
+html[data-theme="light"] .nexus-root .sg-drawer-head button:hover {
+  color: #0f172a;
+  background: #e2e8f0;
+}
+
+html[data-theme="light"] .nexus-root .sg-tabs {
+  background: #eef2f8;
+}
+
+html[data-theme="light"] .nexus-root .sg-tabs button {
+  color: #475569;
+  background: transparent;
+}
+
+html[data-theme="light"] .nexus-root .sg-tabs button[aria-selected="true"] {
+  color: #312e81;
+  background: #e0e7ff;
+  box-shadow: inset 0 0 0 1px #c7d2fe;
+}
+
+html[data-theme="light"] .nexus-root .sg-presets button {
+  color: #334155;
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+html[data-theme="light"] .nexus-root .sg-presets button[aria-pressed="true"] {
+  color: #312e81;
+  border-color: #6d4dff;
+  background: #f5f3ff;
+  box-shadow: 0 0 0 1px #6d4dff, 0 5px 14px rgb(109 77 255 / 0.14);
+}
+
+html[data-theme="light"] .nexus-root .sg-slider span,
+html[data-theme="light"] .nexus-root .sg-colour-title {
+  color: #334155;
+}
+
+html[data-theme="light"] .nexus-root .sg-slider input[type="range"] {
+  accent-color: #6d28d9;
+}
+
+html[data-theme="light"] .nexus-root .sg-slider input[type="range"]:focus-visible {
+  outline: 2px solid #6d28d9;
+  outline-offset: 3px;
+}
+
+html[data-theme="light"] .nexus-root .sg-reset {
+  color: #92400e;
+  border-color: #fdba74;
+  background: #fff7ed;
+}
+
+html[data-theme="light"] .nexus-root .sg-reset:hover {
+  color: #7c2d12;
+  background: #ffedd5;
+}
+
+html[data-theme="light"] .nexus-root .sg-swatch {
+  border-color: #64748b;
+}
+
+html[data-theme="light"] .nexus-root .sg-swatch[aria-checked="true"] {
+  outline: 2px solid #6d28d9;
+  outline-offset: 2px;
+}
+
+html[data-theme="light"] .nexus-root .sg-swatch:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 3px;
+}
+
+html[data-theme="light"] .nexus-root .sg-note-list button {
+  color: #334155;
+  background: transparent;
+}
+
+html[data-theme="light"] .nexus-root .sg-note-list button:hover {
+  color: #0f172a;
+  background: #e0f2fe;
+}
+
+html[data-theme="light"] .nexus-root .sg-toggles button {
+  color: #334155;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+html[data-theme="light"] .nexus-root .sg-toggles button[aria-pressed="true"] {
+  color: #065f46;
+  border-color: #6ee7b7;
+  background: #ecfdf5;
+}
+
+html[data-theme="light"] .nexus-root .sg-bottombar button,
+html[data-theme="light"] .nexus-root .sg-shape-menu button {
+  color: #334155;
+  border-color: transparent;
+  background: transparent;
+}
+
+html[data-theme="light"] .nexus-root .sg-bottombar button:hover,
+html[data-theme="light"] .nexus-root .sg-shape-menu button:hover {
+  color: #0f172a;
+  background: #e0f2fe;
+}
+
+html[data-theme="light"] .nexus-root .sg-shape-menu button[aria-checked="true"] {
+  color: #312e81;
+  background: #e0e7ff;
+}
+
+html[data-theme="light"] .nexus-root .sg-bottombar kbd,
+html[data-theme="light"] .nexus-root .sg-bar-hint kbd {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+html[data-theme="light"] .nexus-root .sg-bottombar .sg-rec {
+  color: #9f1239;
+}
+
+html[data-theme="light"] .nexus-root .sg-clean-return:hover {
+  color: #312e81;
+  border-color: #a5b4fc;
+  background: #eef2ff;
+}
+
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-disclosure:focus-visible,
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-world:focus-visible,
+html[data-theme="light"] .nexus-root .sg-tree .sg-tree-note:focus-visible,
+html[data-theme="light"] .nexus-root .sg-drawer-tab:focus-visible,
+html[data-theme="light"] .nexus-root .sg-drawer-head button:focus-visible,
+html[data-theme="light"] .nexus-root .sg-tabs button:focus-visible,
+html[data-theme="light"] .nexus-root .sg-presets button:focus-visible,
+html[data-theme="light"] .nexus-root .sg-bottombar button:focus-visible,
+html[data-theme="light"] .nexus-root .sg-shape-menu button:focus-visible,
+html[data-theme="light"] .nexus-root .sg-clean-return:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}

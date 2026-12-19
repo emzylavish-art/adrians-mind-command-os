@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Folder, FolderOpen, Gauge, Layers, ListTree,
 import { SHAPE_LABELS, SHAPES, VIEW_PRESETS, type SpatialParams, type SpatialShape } from "./layouts";
 import { spatialTreeModel, type SpatialTreeEntry } from "./spatial-tree";
 import "./spatial-graph.css";
+import "./spatial-graph-theme.css";
 
 export type TreeEntry = SpatialTreeEntry;
 
