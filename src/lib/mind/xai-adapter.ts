@@ -446,6 +446,8 @@ export async function callXaiChat(input: {
     try {
       payload = (await res.json()) as typeof payload;
     } catch {
+      // A 2xx with an unreadable body is a malformed answer, not an outage.
+      circuits?.success(circuitKey);
       return unavailable("empty_reply", "xAI returned an unreadable body. Nothing was persisted as a model reply.", {
         status: res.status,
         requestId,
@@ -455,6 +457,7 @@ export async function callXaiChat(input: {
     }
     const text = payload.choices?.[0]?.message?.content ?? "";
     if (typeof text !== "string" || !text.trim()) {
+      circuits?.success(circuitKey);
       return unavailable("empty_reply", "xAI returned an empty reply. Nothing was persisted as a model reply.", {
         status: res.status,
         requestId,

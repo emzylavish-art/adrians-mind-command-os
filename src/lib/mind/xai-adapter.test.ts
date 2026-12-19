@@ -172,6 +172,29 @@ describe("xai adapter circuit breaker", () => {
 });
 
 describe("xai adapter forwards Retry-After to the breaker", () => {
+  it("resolves a half-open chat trial on an empty 2xx reply and a 403 refusal", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    const key = "owner:fleet-trial:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const empty = (async () => new Response(JSON.stringify({ choices: [] }), { status: 200 })) as typeof fetch;
+    const emptyReply = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: empty, circuits, circuitKey: key });
+    assert.equal(emptyReply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an empty 2xx reply is an answer, not an outage");
+    await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const refused = (async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 })) as typeof fetch;
+    const refusedReply = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: refused, circuits, circuitKey: key });
+    assert.equal(refusedReply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 403 refusal is an answer, not an outage");
+  });
+
   it("extends the open cooldown to the server Retry-After on a 429", async () => {
     const { CircuitRegistry } = await import("./integration-resilience.ts");
     let clock = 20_000_000;
