@@ -148,3 +148,43 @@ test("a local usage-ledger failure does not open the provider breaker", async ()
   assert.equal(sends, 0, "the provider was never contacted");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local storage error must not trip the provider breaker");
 });
+
+test("a non-retryable speech refusal and an empty transcription each release a half-open voice trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  resetMindRateLimitsForTests();
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:voice-trial:voice:tts";
+  let mode: "outage" | "refused" = "outage";
+  let sends = 0;
+  const deps: VoiceHttpDeps = {
+    recordUsage: async () => {}, authorize: async () => async () => {}, requireUser: async () => "voice-trial", halted: async () => false,
+    env: { OPENAI_API_KEY: "synthetic-key" }, reserve: async () => ({ ok: true }), circuits,
+    fetchImpl: (async () => {
+      sends++;
+      if (mode === "outage") return Response.json({ error: { message: "synthetic outage" } }, { status: 503 });
+      return Response.json({ error: { message: "bad voice id", type: "invalid_request_error" } }, { status: 404 });
+    }) as typeof fetch,
+  };
+  const body = { provider: "openai", text: "Fixture reply" };
+  assert.equal((await (await handleVoiceTts(request(body), deps)).json()).ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  mode = "refused";
+  assert.equal((await (await handleVoiceTts(request(body), deps)).json()).ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is an answer, not an outage");
+  assert.equal(sends, 2);
+
+  // Transcription: a validation-style refusal (not rate_limited/network_failure) releases the lease.
+  const sttKey = "owner:voice-trial:voice:stt";
+  circuits.failure(sttKey, { status: 503 });
+  clock += 6_000;
+  const sttDeps: VoiceHttpDeps = {
+    recordUsage: async () => {}, authorize: async () => async () => {}, requireUser: async () => "voice-trial", halted: async () => false,
+    env: { OPENAI_API_KEY: "synthetic-key" }, reserve: async () => ({ ok: true }), circuits,
+    fetchImpl: (async () => Response.json({ text: "" }, { status: 200 })) as typeof fetch,
+  };
+  const sttReply = await (await handleVoiceStt(request({ provider: "openai", audioBase64: audio, mime: "audio/wav" }), sttDeps)).json();
+  assert.equal(sttReply.ok, false, JSON.stringify(sttReply));
+  assert.equal(circuits.snapshot(sttKey)?.state, "closed", "an empty transcript is not an outage");
+});

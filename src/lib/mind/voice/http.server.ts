@@ -156,6 +156,10 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
     const mintedStatus = typeof mintedFailure.status === "number" ? mintedFailure.status : null;
     if (mintedStatus === 429 || (mintedStatus !== null && (mintedStatus >= 500 || mintedStatus === 408)) || /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(minted.error)) {
       circuits?.failure(circuitKey, { status: mintedStatus, retryAfterHeader: mintedStatus === 429 ? mintedFailure.retryAfterHeader ?? null : null });
+    } else {
+      // A non-retryable refusal or malformed 2xx secret reply means the provider
+      // answered, so release any half-open trial lease.
+      circuits?.success(circuitKey);
     }
     return providerOrNetwork(minted.error);
   }
@@ -190,6 +194,10 @@ export async function handleVoiceStt(request: Request, deps: VoiceHttpDeps = {})
       const sttFailure = result as { status?: number; retryAfterHeader?: string | null };
       const sttStatus = sttFailure.status ?? (result.code === "rate_limited" ? 429 : null);
       circuits.failure(circuitKey, { status: sttStatus, retryAfterHeader: sttStatus === 429 ? sttFailure.retryAfterHeader ?? null : null });
+    } else {
+      // Any other transcription refusal (empty transcript, bad input) is not an
+      // upstream outage; release a half-open trial lease instead of leaking it.
+      circuits.success(circuitKey);
     }
   }
   return json(result, status);
@@ -232,6 +240,8 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
     const spokenStatus = typeof spokenFailure.status === "number" ? spokenFailure.status : null;
     if (spokenStatus === 429 || (spokenStatus !== null && (spokenStatus >= 500 || spokenStatus === 408)) || /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(spoken.error)) {
       circuits?.failure(circuitKey, { status: spokenStatus, retryAfterHeader: spokenStatus === 429 ? spokenFailure.retryAfterHeader ?? null : null });
+    } else {
+      circuits?.success(circuitKey);
     }
     return providerOrNetwork(spoken.error);
   }
