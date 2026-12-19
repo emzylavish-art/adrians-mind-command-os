@@ -197,7 +197,14 @@ export async function readScreenshotWithGrok(
     }
     return "The screen was captured. The connected vision model could not be reached. Nothing was invented.";
   }
-  const raw = await response.text();
+  let raw = "";
+  try {
+    raw = await response.text();
+  } catch {
+    // The status line arrived: a broken body read is a shape defect, not an outage.
+    if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) circuits?.success(circuitKey);
+    return "The screen was captured. The connected vision model returned an unreadable response. Nothing was invented.";
+  }
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
     if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) {
