@@ -237,14 +237,31 @@ test("catalog backfill replaces changed sources without exposing partial generat
   const db = await PGlite.create();
   try {
     await applyCatalogMigrations(db);
+    await db.exec(`
+      create table mind_skill_forge_catalog_history (
+        owner_id text not null, version integer not null, catalog jsonb not null,
+        change_summary jsonb not null, primary key(owner_id,version)
+      );
+    `);
     const original = makeCatalog([record("a", "Alpha v1"), record("b", "Removed later"), record("c", "Gamma")]);
     await db.query("insert into mind_skill_forge_catalog(owner_id,revision,catalog) values ('owner-replace',1,$1::jsonb)", [JSON.stringify(original)]);
+    await db.query("insert into mind_skill_forge_catalog_history(owner_id,version,catalog,change_summary) values ('owner-replace',1,$1::jsonb,$2::jsonb)", [JSON.stringify(original), JSON.stringify({ changed: ["initial"] })]);
     assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 2 }), { done: false, processed: 2 });
     assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 2 }), { done: true, processed: 1 });
     assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 3);
 
     const revised = makeCatalog([record("a", "Alpha v2"), record("c", "Gamma retained"), record("d", "New Delta")]);
-    await db.query("update mind_skill_forge_catalog set revision=2,catalog=$2::jsonb where owner_id=$1", ["owner-replace", JSON.stringify(revised)]);
+    await db.transaction(async (tx) => {
+      const updated = await tx.query(
+        "update mind_skill_forge_catalog set revision=2,catalog=$2::jsonb where owner_id=$1 and revision=1",
+        ["owner-replace", JSON.stringify(revised)],
+      );
+      assert.equal(updated.rowCount, 1, "synthetic owner edit advances the legacy revision under its optimistic fence");
+      await tx.query(
+        "insert into mind_skill_forge_catalog_history(owner_id,version,catalog,change_summary) values ('owner-replace',2,$1::jsonb,$2::jsonb)",
+        [JSON.stringify(revised), JSON.stringify({ changed: ["name", "records"] })],
+      );
+    });
     await assert.rejects(backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 1 }), /Source changed during backfill/);
     assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 0, "stale v1 is hidden as soon as legacy revision becomes v2");
 
@@ -259,6 +276,10 @@ test("catalog backfill replaces changed sources without exposing partial generat
     assert.deepEqual(visible.rows.map(({ record: persisted }) => persisted.id), ["a", "c", "d"]);
     assert.equal(visible.rows.find(({ record: persisted }) => persisted.id === "a").record.name, "Alpha v2");
     assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_owner_record where owner_id='owner-replace' and skill_id='b'")).rows[0].count, 0);
+    const preservedHistory = await db.query("select version,catalog,change_summary from mind_skill_forge_catalog_history where owner_id='owner-replace' order by version");
+    assert.deepEqual(preservedHistory.rows.map(({ version }) => version), [1, 2]);
+    assert.deepEqual(preservedHistory.rows.map(({ catalog }) => catalog), [original, revised]);
+    assert.deepEqual(preservedHistory.rows[1].change_summary, { changed: ["name", "records"] });
   } finally {
     await db.close();
   }

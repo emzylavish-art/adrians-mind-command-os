@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `a3edb2bfc160dd0521d466e93135d5cbc6c66ae6` (documentation/readiness checkpoint).
+**Latest pushed head:** `ef4c3d25f69375590968534fc06bb06bc2529ef4` (partial-harvest parity).
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs passed on code head `5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3` and all 29 passed on latest docs-only head `a3edb2bfc160dd0521d466e93135d5cbc6c66ae6`; each had 0 failures and 0 pending. Checks included hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds. No merge or production deployment occurred.
+**Hosted verification:** all 29 check runs passed on exact head `ef4c3d25f69375590968534fc06bb06bc2529ef4` after retrying a transient Android native-vault job failure (initial retry passed). The run included hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds. No merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -40,14 +40,14 @@ Committed and pushed at `9fb909a`, `src/lib/mind/settings-definitions.ts` is the
 
 Synthetic-only checkpoint/restart and history compatibility rehearsals shipped in `5a4bf19`. PGlite fixtures read legacy JSONB snapshots, commit row writes/cursor advancement atomically, resume deterministically, verify reconciliation, roll back interruption, reject changed source revision/hash, hide partial/stale generations from a synthetic completion-gated read, and prove migrations preserve existing catalog revisions/history while leaving new tables empty. Seed/global and owner/global merge-order fixtures cover the two current reader source combinations. Focused migration tests passed (12); Skill Forge tests passed (31); the full suite passed (4,463 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, build, diff check, staged/base APEX passed. All 29 hosted checks passed for exact commit `5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3`. Build warnings are existing bundler/PGlite warnings. No runtime reads/writes changed; JSONB/history remains authoritative. Migration 0046 is additive and unused by runtime; no production database was queried or changed.
 
-## Current follow-up (not yet committed)
+## Current follow-up (local, not yet committed)
 
-Extended the PGlite-only fixture for explicit owner/shared generation restarts and partial-harvest compatibility. It proves stale completed generations are hidden, changed-source restart resets checkpoint cursor/hash/revision, partial replacement stays invisible, removed rows are deleted only after full reconciliation, and successful/stale records plus truthful source outcomes survive backfill. Focused backfill/migration tests pass (15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. Staged APEX/diff verification is pending final rerun. This test-only follow-up is not yet committed/pushed; no runtime reader/writer or operational job was added.
+Built and pushed the PGlite-only changed-source replacement and partial-harvest parity in `ef4c3d2`. Exact-head hosted checks finished 29/29 successful after one failed Android native-vault job passed on retry. A further local test extension now models an optimistic revision-fenced owner edit plus append-only history snapshot while an older row generation exists; the old generation is hidden, restart imports the updated revision, and history remains unchanged by backfill. Focused backfill/migration/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. This next history-parity slice is not yet committed; final APEX and diff gates remain to rerun. The fixture is synthetic only; no runtime row access, production query, or operational job was added.
 
 ## In progress / next steps
 
-1. Complete full-suite, typecheck, lint, APEX and diff verification for the source-replacement fixture; then commit/push and verify exact-head hosted results.
-2. Add independent partial-harvest/source-failure parity and owner edit/review/history revision variants without querying live data.
+1. Finish staged/base APEX and diff checks for the owner revision/history fixture, then commit/push and verify exact-head hosted checks.
+2. Continue parity fixtures for owner review-state/conflict/retry and source-generation concurrency; do not treat the synthetic optimistic edit as validation of the production writer or PostgreSQL locking.
 3. Review PostgreSQL transaction/locking implications and explicit seed-version semantics before any production runner; a real backfill would require owner authorization and a separately reviewed operational plan.
 4. Continue Account 1 shared-settings ownership/precedence inventory while keeping registries descriptive and leaving dashboard/visual/account-3 execution implementation to their owners.
 5. Keep JSONB and current revision/history logic authoritative until full parity is proven; PR #153 remains open/draft. Add synthetic scale claims only for sizes actually run; no merge/deployment authorized.
