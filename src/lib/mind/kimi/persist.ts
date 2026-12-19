@@ -199,7 +199,7 @@ export async function persistWorkspaceFileOperation(
         current: true,
         receipt: {
           operationId: intent.operationId, path: clean, contentSha256,
-          expectedRevision: intent.expectedRevision, resultRevision, generation,
+          expectedRevision: intent.expectedRevision, expectedGeneration: intent.expectedGeneration, resultRevision, generation,
         },
       } as const;
     });
