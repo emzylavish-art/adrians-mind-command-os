@@ -428,3 +428,24 @@ def test_hands_free_maxlag_wired_to_echo_cancel(monkeypatch):
     ec = next((p for p in procs if type(p).__name__ == "EchoCancelIn"), None)
     assert ec is not None
     assert ec.L == int(16000 * 360 / 1000)
+
+
+def test_hands_free_whisper_hallucination_guard_wired():
+    """Verify HANDS_FREE_ECHO_DEFAULTS wires Whisper hallucination guard thresholds into FasterWhisperSTT."""
+    import os
+    from unittest.mock import patch
+    from ws_server import HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_MAX_NO_SPEECH"] == "0.6"
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_MIN_LOGPROB"] == "-1.0"
+    env: dict[str, str] = {}
+    apply_hands_free_echo_defaults(env)
+    with patch.dict(os.environ, env, clear=False):
+        import sys
+        from pathlib import Path
+        wl_dir = str(Path(__file__).resolve().parent.parent / "whisper_loop")
+        if wl_dir not in sys.path:
+            sys.path.insert(0, wl_dir)
+        from whisper_stt import FasterWhisperSTT
+        stt = FasterWhisperSTT()
+        assert stt.max_no_speech_prob == 0.6
+        assert stt.min_avg_logprob == -1.0

@@ -76,7 +76,10 @@ def join_parts(parts: list[str]) -> str:
 
 class FasterWhisperSTT(FrameProcessor):
     def __init__(self, model: str | None = None, user_id: str = "user", prefix: bool | None = None,
-                 pause_ms: float = 300.0, silence_rms: float = 400.0, **kwargs):
+                 pause_ms: float = 300.0, silence_rms: float = 400.0,
+                 max_no_speech_prob: float | None = None,
+                 min_avg_logprob: float | None = None,
+                 min_audio_rms: float | None = None, **kwargs):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
         self.user_id = user_id
@@ -118,12 +121,60 @@ class FasterWhisperSTT(FrameProcessor):
         self.spec_promote = os.environ.get("VS_WHISPER_SPEC_PROMOTE") == "1"  # opt-in     # launches held back because a stale spec job was still running
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
+        # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments
+        # with high no_speech_prob or low avg_logprob (e.g. "Thank you." on 3G reverb tails),
+        # and optionally short-circuit near-silent VAD blips before running Whisper.
+        self.max_no_speech_prob = self._parse_opt_float(
+            max_no_speech_prob, "VS_WHISPER_MAX_NO_SPEECH"
+        )
+        self.min_avg_logprob = self._parse_opt_float(
+            min_avg_logprob, "VS_WHISPER_MIN_LOGPROB"
+        )
+        self.min_audio_rms = self._parse_opt_float(
+            min_audio_rms, "VS_WHISPER_MIN_RMS"
+        )
+        self.filtered_segments = 0
+        self.filtered_silence_calls = 0
+
+    @staticmethod
+    def _parse_opt_float(explicit: float | None, env_key: str) -> float | None:
+        if explicit is not None:
+            return float(explicit)
+        raw = os.environ.get(env_key, "").strip()
+        if not raw:
+            return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
+
+    def _filter_segments(self, segs) -> str:
+        kept: list[str] = []
+        for s in segs:
+            txt = (getattr(s, "text", "") or "").strip()
+            if not txt:
+                continue
+            nsp = getattr(s, "no_speech_prob", None)
+            if self.max_no_speech_prob is not None and nsp is not None and nsp > self.max_no_speech_prob:
+                self.filtered_segments += 1
+                continue
+            alp = getattr(s, "avg_logprob", None)
+            if self.min_avg_logprob is not None and alp is not None and alp < self.min_avg_logprob:
+                self.filtered_segments += 1
+                continue
+            kept.append(txt)
+        return " ".join(kept).strip()
 
     def _transcribe(self, audio: np.ndarray) -> str:
+        if self.min_audio_rms is not None:
+            rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
+            if rms < self.min_audio_rms:
+                self.filtered_silence_calls += 1
+                return ""
         segs, _ = load_model(self.model_name).transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
             **({"chunk_length": w} if (w := self.window_for(audio)) else {}))
-        return " ".join(s.text.strip() for s in segs).strip()
+        return self._filter_segments(segs)
 
     def window_for(self, audio: np.ndarray) -> int | None:
         if self.chunk_auto:

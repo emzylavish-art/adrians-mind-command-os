@@ -755,7 +755,7 @@ async def main() -> int:
     os.environ["VS_WHISPER_TTS"] = "piper"
     # Clear ambient VS_ECHO_* so ws_server's built-in hands_free=True preset is tested directly
     for k in list(os.environ):
-        if k.startswith("VS_ECHO_"):
+        if k.startswith("VS_ECHO_") or k in ("VS_WHISPER_MAX_NO_SPEECH", "VS_WHISPER_MIN_LOGPROB", "VS_WHISPER_MIN_RMS"):
             os.environ.pop(k, None)
 
     t0 = time.perf_counter()
@@ -810,7 +810,7 @@ async def main() -> int:
         ),
     }
 
-    out_path = ROOT / "probe-results" / "pipecat_ws_multiturn_3g_acoustic_bargein_cycle148.json"
+    out_path = Path(os.environ.get("VS_PROBE_OUT", str(ROOT / "probe-results" / "pipecat_ws_multiturn_3g_acoustic_bargein_cycle148.json")))
     out_path.write_text(json.dumps(report, indent=2) + "\n")
     print(f"WROTE {out_path}")
     print(f"ALL_OK={all_ok} preload_ms={preload_ms}")

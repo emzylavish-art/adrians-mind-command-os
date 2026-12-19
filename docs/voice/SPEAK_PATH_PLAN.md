@@ -1077,3 +1077,35 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `phone_3g_8k_reverb_400ms__echo_only`: `ok=False` (post-playback hallucination) — **`inter=0`** (0 false acoustic barge-ins, `last_lag_ms=233.0`, `dl/ul_drops=2/38`), but a late 3G reverb tail arriving after `BotSpeechMonitor.speaking` flipped `False` produced a Whisper silence/noise hallucination `t2_stt="Thank you."`.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with simulated synthetic RIR echo coupling and deterministically simulated 3G jitter/packet-drop; not a real room, speaker, microphone, or cellular radio link.
 - **Next step**: Guard against post-playback late-reverb Whisper hallucinations (e.g., `PlaybackRef` / `EchoCancelIn` post-playback tail hangover + Whisper `no_speech_prob` / low-RMS silence guard) and improve Turn-2->Turn-3 soft-onset acoustic barge-in consistency under loud overlapping Piper syllables.
+
+
+## Cycle 149 — Whisper hallucination & silence guard (`VS_WHISPER_MAX_NO_SPEECH`, `VS_WHISPER_MIN_LOGPROB`, `VS_WHISPER_MIN_RMS`) + 3G echo-only pass (3/4 multi-turn & 3G WS probe)
+
+- **Root-cause measurement on 3G echo-only Whisper hallucinations**:
+  - Instrumented `FasterWhisperSTT._transcribe` on `phone_3g_8k_reverb_400ms__echo_only` vs real speech turns:
+    - Real speech Turn 1 (`"And so my fellow Americans!"`): `no_speech_prob=0.053`, `avg_logprob=-0.606`, `rms=0.2019`.
+    - Real speech Turn 2 (`"What is the weather like in Lagos?"`): `no_speech_prob=0.320`, `avg_logprob=-0.607`, `rms=0.1582`.
+    - 3G residual-echo hallucination (`"Thank you for your pleasure to see you guys."`): `no_speech_prob=0.523`, `avg_logprob=-1.258`, `rms=0.0308`.
+  - `FasterWhisperSTT._transcribe` previously ignored segment `no_speech_prob` and `avg_logprob`, emitting any hallucinated segment as a `TranscriptionFrame`.
+  - Also piloted `VS_ECHO_LEVEL_TAU_MS=120` and `180` on 3G and rejected both (`120` worsened echo-only to `inter=1`; `180` slowed 3G barge-in onset to `885.73 ms > 800 ms`); kept `level_tau_ms=60`.
+- **Implementation**:
+  - Added opt-in segment & silence guards to `FasterWhisperSTT` in `server/whisper_loop/whisper_stt.py`:
+    - `max_no_speech_prob` / `VS_WHISPER_MAX_NO_SPEECH` (drops segments with `no_speech_prob > threshold`),
+    - `min_avg_logprob` / `VS_WHISPER_MIN_LOGPROB` (drops segments with `avg_logprob < threshold`),
+    - `min_audio_rms` / `VS_WHISPER_MIN_RMS` (short-circuits near-silent VAD blips before calling `load_model().transcribe()`),
+    - observability counters `filtered_segments` and `filtered_silence_calls`; unset defaults preserve exact backward compatibility.
+  - Wired `"VS_WHISPER_MAX_NO_SPEECH": "0.6"` and `"VS_WHISPER_MIN_LOGPROB": "-1.0"` into `HANDS_FREE_ECHO_DEFAULTS` in `server/pipecat/ws_server.py` (17 keys total, populated by `apply_hands_free_echo_defaults()` without overwriting caller overrides).
+  - Updated `scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` to clear ambient `VS_WHISPER_MAX_NO_SPEECH` / `VS_WHISPER_MIN_LOGPROB` / `VS_WHISPER_MIN_RMS` before testing `hands_free=True` and to support optional `VS_PROBE_OUT`.
+- **Unit tests, dry-construct gate & secret scan**:
+  - Added `server/whisper_loop/test_whisper_stt_guard.py` (3 tests covering `no_speech_prob`, `avg_logprob`, default-unset compatibility, env wiring, and `min_audio_rms` short-circuit) and `test_hands_free_whisper_hallucination_guard_wired` in `server/pipecat/test_ws_server.py`.
+  - Full suite: `server/pipecat/.venv/bin/python -m pytest -q server` **125 passed** (up from 121).
+  - `scripts/voice/dry_construct_all.py` exit 0 (**5/5 modes ok**: `pipecat`, `pipecat_ws`, `whisper_loop`, `xai_realtime`, `whisper_loop_fast`).
+  - Secret scan on `server/`, `scripts/`, `docs/`: `SECRET_SCAN_CLEAN`.
+- **Real-model 4-case multi-turn & 3G acoustic barge-in WS probe** (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle149.json`):
+  - Real local CPU models (`faster-whisper tiny.en`, `llama.cpp Qwen2.5-0.5B`, `Piper en_US-lessac-low`, `Silero VAD`), `hands_free=True`, `soxr` resampling, parallel preload `813.46 ms` (`errors: {}`), zero explicit client JSON `bargein` frames — improved from 2/4 to **3/4 `ok=True`** (4/4 zero bleed, 0 phantom echo transcripts):
+    - `phone_3g_8k_reverb_400ms__echo_only`: **`ok=True`** (was `False` in Cycle 148) — `inter=0`, `t2_stt=None`, `bleed=0 B`, `drops=dl:0/ul:40`, `last_lag_ms=237.0`.
+    - `phone_3g_8k_reverb_400ms__acoustic_bargein`: **`ok=True`** — `inter=1`, `onset=384.56 ms`, `bleed=0 B`, `t2_v2v=329.62 ms`, `drops=dl:1/ul:40`, `last_lag_ms=308.0`.
+    - `multiturn_phone_8k_back_to_back_reverb`: **`ok=True`** — `b1=305.15 ms`, `t1_bleed=0 B`, `t2_v2v=308.68 ms` (`"What is the weather like in Lagos?"`), `b2=766.04 ms`, `t2_bleed=0 B`, `t3_v2v=190.64 ms` (`"And so my fellow Americans."`), `post_t3_false=0`, `inter=2`.
+    - `multiturn_16k_back_to_back_reverb`: `ok=False` (onset threshold only) — `b1=490.85 ms`, `t1_bleed=0 B`, `t2_v2v=349.89 ms`, `b2=1445.49 ms` (> `800 ms` gate under loud overlapping Turn-2 Piper syllable), `t2_bleed=0 B`, `t3_v2v=267.78 ms` (`"And all my fellow Americans."`), `post_t3_false=0`, `inter=2`.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with simulated synthetic RIR echo coupling and deterministically simulated 3G jitter/packet-drop; not a real room, speaker, microphone, or cellular radio link.
+- **Next step**: Investigate why 16 kHz Turn-2->Turn-3 soft-onset barge-in (`b2=1445.49 ms`) lags 8 kHz (`b2=766.04 ms`) under loud overlapping Piper syllables (inspect `EchoCancelIn` `level_gated` / `corr_gated` / soft-knee gain during Turn-3 onset) and close the remaining 4/4 `ALL_OK=True` gate.

@@ -364,6 +364,8 @@ HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
     "VS_ECHO_FG_RESET_DT_GUARD": "1",
     "VS_ECHO_FG_RESET_RATIO": "1.5",
     "VS_ECHO_FG_RESET_FRAMES": "3",
+    "VS_WHISPER_MAX_NO_SPEECH": "0.6",
+    "VS_WHISPER_MIN_LOGPROB": "-1.0",
 }
 
 
@@ -597,6 +599,3 @@ def main(argv: list[str] | None = None) -> int:
     )
     return 0
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
