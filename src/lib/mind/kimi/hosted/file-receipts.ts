@@ -116,6 +116,9 @@ export async function codingFileRequest(input: {
     const currentDisk = readCodingFileSnapshot(input.cwd, receipt.path!);
     const diskMatchesBefore = currentDisk.ok && currentDisk.exists === Boolean(previous) && currentDisk.content === before;
     const diskMatchesAfter = currentDisk.ok && currentDisk.exists && currentDisk.content === params.content;
+    if (persisted.status === "replayed" && !persisted.current) {
+      return fail("The original operation committed, but a newer account revision now exists. The historical receipt was preserved and no file was rewritten.", "replayed", true, generation);
+    }
     if (persisted.status === "replayed" && diskMatchesAfter) {
       return {
         ok: true,
