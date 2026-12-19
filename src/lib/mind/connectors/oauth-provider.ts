@@ -308,6 +308,9 @@ export async function exchangeAuthorizationCode(
     circuits?.success(circuitKey);
     return { ok: true, public: toPublic(provider.id, conn, true) };
   } catch (error) {
+    // The token endpoint already answered 2xx above; a local storage failure or an
+    // expired claim is a guard, not an outage, so release any half-open trial lease.
+    circuits?.success(circuitKey);
     const message = error instanceof Error ? error.message : "Token could not be stored encrypted.";
     if (message === "This connection attempt has expired or was disconnected.") {
       return { ok: false, error: OAUTH_STATE_REJECTED };
