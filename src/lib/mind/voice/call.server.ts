@@ -90,7 +90,14 @@ export async function handleVoiceCall(
     };
     const speechStage = admitVoiceStage(circuits, userId, "tts");
     if (!speechStage.allowed) return { ok: false, dispatched: false, response: json({ ok: false, error: speechStage.error }, 200) };
-    const caller = await speakWithFallback({ text: "Say only the word cedarline.", voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    let caller: Awaited<ReturnType<typeof speakWithFallback>>;
+    try {
+      caller = await speakWithFallback({ text: "Say only the word cedarline.", voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    } catch (error) {
+      // A local throw before an answer never reached the provider: release the lease.
+      speechStage.finish({ ok: false, error: "The speech stage failed locally." });
+      throw error;
+    }
     speechStage.finish({ ok: caller.ok, error: caller.ok ? undefined : caller.error, status: caller.ok ? undefined : caller.status ?? null, retryAfterHeader: caller.ok ? undefined : caller.retryAfterHeader ?? null });
     if (!caller.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || caller.error }, usage.error ? 503 : 502) };
     let audio: Uint8Array = Buffer.from(caller.audio, "base64");
@@ -106,7 +113,13 @@ export async function handleVoiceCall(
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
     const transcriptionStage = admitVoiceStage(circuits, userId, "stt");
     if (!transcriptionStage.allowed) return { ok: false, dispatched, response: json({ ok: false, error: transcriptionStage.error }, 200) };
-    const heard = await transcribeWithFallback({ bytes: audio, xaiKey: key, filename, mime, fetchImpl: trackedFetch("transcription") });
+    let heard: Awaited<ReturnType<typeof transcribeWithFallback>>;
+    try {
+      heard = await transcribeWithFallback({ bytes: audio, xaiKey: key, filename, mime, fetchImpl: trackedFetch("transcription") });
+    } catch (error) {
+      transcriptionStage.finish({ ok: false, error: "The transcription stage failed locally." });
+      throw error;
+    }
     transcriptionStage.finish({ ok: heard.ok, error: heard.ok ? undefined : heard.error, code: heard.ok ? undefined : heard.code, status: heard.ok ? undefined : heard.status ?? null, retryAfterHeader: heard.ok ? undefined : heard.retryAfterHeader ?? null });
     if (!heard.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || heard.error }, usage.error ? 503 : 502) };
     const chatKey = resolveXaiInferenceApiKey() || key;
@@ -118,15 +131,22 @@ export async function handleVoiceCall(
     if (!answerAdmitted.allowed) {
       return { ok: false, dispatched, response: json({ ok: false, error: "The answer model is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (answerAdmitted.retryAt ?? "the cooldown") + ".", heard: heard.text }, 200) };
     }
-    const chat = await directChatWithFallback({
-      xaiKey: chatKey,
-      fetchImpl: trackedFetch("answer"),
-      xaiModel: "grok-4.20-0309-non-reasoning",
-      messages: [
-        { role: "system", content: "Reply with only the single word the caller asked you to say. No punctuation." },
-        { role: "user", content: heard.text },
-      ],
-    });
+    let chat: Awaited<ReturnType<typeof directChatWithFallback>>;
+    try {
+      chat = await directChatWithFallback({
+        xaiKey: chatKey,
+        fetchImpl: trackedFetch("answer"),
+        xaiModel: "grok-4.20-0309-non-reasoning",
+        messages: [
+          { role: "system", content: "Reply with only the single word the caller asked you to say. No punctuation." },
+          { role: "user", content: heard.text },
+        ],
+      });
+    } catch (error) {
+      // A local throw after admission is not an upstream outage: release the lease.
+      providerCircuits.success(answerKey);
+      throw error;
+    }
     if (chat.ok) providerCircuits.success(answerKey);
     else if (/did not answer|returned 429|returned 408|returned 5\d\d|timed out|network/i.test(chat.error)) {
       const chatStatus = chat.status ?? (/returned 429/.test(chat.error) ? 429 : null);
@@ -142,7 +162,13 @@ export async function handleVoiceCall(
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
     const replyStage = admitVoiceStage(circuits, userId, "tts");
     if (!replyStage.allowed) return { ok: false, dispatched, response: json({ ok: false, error: replyStage.error, heard: heard.text, reply }, 200) };
-    const spoken = await speakWithFallback({ text: reply, voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    let spoken: Awaited<ReturnType<typeof speakWithFallback>>;
+    try {
+      spoken = await speakWithFallback({ text: reply, voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
+    } catch (error) {
+      replyStage.finish({ ok: false, error: "The speech stage failed locally." });
+      throw error;
+    }
     replyStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error, status: spoken.ok ? undefined : spoken.status ?? null, retryAfterHeader: spoken.ok ? undefined : spoken.retryAfterHeader ?? null });
     if (!spoken.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || spoken.error, heard: heard.text, reply }, usage.error ? 503 : 502) };
     await recordReceipt(userId, { state: "EXECUTED", action: "speak-call", detail: `Heard and spoke a reply. Provider ${spoken.provider}.` });
