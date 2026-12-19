@@ -100,4 +100,40 @@ test("voice submission prevents concurrent dispatch and reports ambiguous outcom
   const fifth = submit(); resolveRequest({ ok: true, json: async () => ({ ok: true, executed: true, limitation: "hosted execution" }) });
   await fifth;
   assert.match(notices.at(-1), /Could not confirm/);
+  pendingRequest = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
+  const sixth = submit(); scope.current = "another-project";
+  resolveRequest({ ok: true, json: async () => ({ ok: true, jobId: "job-other-project" }) });
+  await sixth;
+  assert.equal(jobs.length, 1, "a late result must not enter another project's workspace");
+  scope.current = "project";
+  pendingRequest = Promise.resolve({ ok: false, json: async () => { throw new Error("invalid response"); } });
+  await submit();
+  assert.match(notices.at(-1), /Check Build history before retrying/);
+});
+
+test("hosted and unavailable-default voice routes preserve or stage the task without dispatch", async () => {
+  const ts = await import("typescript");
+  const file = ts.createSourceFile("build-workspace.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let node;
+  function visit(current) {
+    if (ts.isFunctionDeclaration(current) && current.name?.text === "submitVoice") node = current;
+    if (!node) ts.forEachChild(current, visit);
+  }
+  visit(file); assert.ok(node);
+  const code = ts.transpileModule(`const target = ${node.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const runtimeChoice of ["hosted", "managed", ""]) {
+    for (const prompt of ["existing task", ""]) {
+      const notices = [], drafts = [];
+      const context = {
+        props: { freeOnly: false, halted: false, ownerId: "owner" }, branch: "", transcript: "  voice task  ", runtimeChoice,
+        companion: { hostedBuild: { id: "managed" }, onlineAgentIds: [] }, prompt,
+        setPrompt: (value) => drafts.push(value), setNotice: (value) => notices.push(value),
+        voiceSubmitFlight: { current: false }, fetch: () => assert.fail("hosted voice route dispatched before review"),
+      };
+      const submit = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
+      await submit();
+      assert.deepEqual(drafts, prompt ? [] : ["voice task"]);
+      assert.match(notices.at(-1), prompt ? /current Coding task was kept/ : /Review it/);
+    }
+  }
 });
