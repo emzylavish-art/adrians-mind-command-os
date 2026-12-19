@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileRevision } from "../file-revision.ts";
 import type { KimiFileRevisionSnapshot, KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 
@@ -56,7 +56,7 @@ export function readCodingFileSnapshot(cwd: string, path: string): { ok: true; p
 function safeRelativePath(cwd: string, target: string | null): string | undefined {
   if (!target) return undefined;
   try {
-    return relative(realpathSync(resolve(cwd)), target);
+    return relative(realpathSync(resolve(cwd)), target).split(sep).join("/");
   } catch {
     return undefined;
   }
