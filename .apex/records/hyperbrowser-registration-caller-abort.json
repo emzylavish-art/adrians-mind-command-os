@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a caller-initiated AbortError during Hyperbrowser OAuth metadata/registration fetches from recording a breaker failure and pausing Hyperbrowser sign-in.",
+  "constraints": "Only AbortError is ignored; TimeoutError from AbortSignal.timeout and other transport errors still record a failure; exported isCallerAbort is used at both catch sites.",
+  "sourceOfTruth": "src/lib/mind/connectors/hyperbrowser-mcp.ts, src/lib/mind/connectors/hyperbrowser-mcp.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add isCallerAbort helper, guard both catch branches of registerHyperbrowserOAuthClient, add a test covering AbortError vs TimeoutError.",
+  "acceptanceCriteria": [
+    "An AbortError leaves the hyperbrowser registration breaker closed.",
+    "A TimeoutError still opens the breaker (threshold 1).",
+    "tsc and the hyperbrowser tests pass."
+  ],
+  "implementation": {
+    "summary": "Added isCallerAbort (AbortError only) and used it to guard the two registration breaker failure calls; added a behavioural test with an isolated CircuitRegistry.",
+    "files": [
+      "src/lib/mind/connectors/hyperbrowser-mcp.ts",
+      "src/lib/mind/connectors/hyperbrowser-mcp.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test hyperbrowser-mcp.test.ts -> 12 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A non-AbortError thrown before any network contact (e.g. a local validation error inside fetchImpl) would still count as a failure."
+}

@@ -4,7 +4,12 @@ import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-
 
 export const HYPERBROWSER_MCP_URL = "https://mcp.hyperbrowser.ai/mcp/web";
 export const HYPERBROWSER_OAUTH_ISSUER = "https://app.hyperbrowser.ai/oauth";
-export const HYPERBROWSER_OAUTH_METADATA_URL = "https://app.hyperbrowser.ai/oauth/.well-known/oauth-authorization-server";
+/** A caller-initiated abort is not an upstream failure; a TimeoutError (AbortSignal.timeout) still is. */
+export function isCallerAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+const HYPERBROWSER_OAUTH_METADATA_URL = "https://app.hyperbrowser.ai/oauth/.well-known/oauth-authorization-server";
 export const HYPERBROWSER_RESOURCE_METADATA_URL = "https://mcp.hyperbrowser.ai/.well-known/oauth-protected-resource/mcp/web";
 export const HYPERBROWSER_REGISTRY_PREFIX = "oauth-hyperbrowser-";
 const EXPECTED_AUTHORIZATION_ENDPOINT = "https://app.hyperbrowser.ai/oauth/authorize";
@@ -46,7 +51,9 @@ export async function registerHyperbrowserOAuthClient(
       signal: AbortSignal.timeout(10_000),
     });
   } catch (error) {
-    registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+    // The request may have failed before any upstream contact (DNS, abort); the
+    // failure is recorded only when it is an upstream transport failure.
+    if (!isCallerAbort(error)) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
     throw error;
   }
   if (!metadataResponse.ok) {
@@ -78,7 +85,7 @@ export async function registerHyperbrowserOAuthClient(
     }),
     });
   } catch (error) {
-    registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+    if (!isCallerAbort(error)) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
     throw error;
   }
   const response = await registered.json().catch(() => null) as { client_id?: unknown; token_endpoint_auth_method?: unknown } | null;

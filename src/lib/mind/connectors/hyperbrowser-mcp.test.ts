@@ -267,3 +267,29 @@ describe("Hyperbrowser dynamic client registration circuit breaker", () => {
     assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "closed");
   });
 });
+
+describe("hyperbrowser registration breaker ignores caller aborts but counts timeouts", () => {
+  it("does not record a failure for a caller AbortError and does for a TimeoutError", async () => {
+    const { isCallerAbort, registerHyperbrowserOAuthClient } = await import("./hyperbrowser-mcp.ts");
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    assert.equal(isCallerAbort(Object.assign(new Error("caller stopped"), { name: "AbortError" })), true);
+    assert.equal(isCallerAbort(Object.assign(new Error("timed out"), { name: "TimeoutError" })), false);
+
+    let now = 1_000_000;
+    const aborted = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    await assert.rejects(() => registerHyperbrowserOAuthClient(
+      "https://example.test/callback",
+      (async () => { throw Object.assign(new Error("caller stopped"), { name: "AbortError" }); }) as typeof fetch,
+      aborted,
+    ));
+    assert.equal(aborted.openKeys(now).length, 0, "a caller abort must not open the registration breaker");
+
+    const timedOut = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    await assert.rejects(() => registerHyperbrowserOAuthClient(
+      "https://example.test/callback",
+      (async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }) as typeof fetch,
+      timedOut,
+    ));
+    assert.equal(timedOut.openKeys(now).length, 1, "a real timeout still counts toward the registration breaker");
+  });
+});
