@@ -206,6 +206,9 @@ export async function readScreenshotWithGrok(
       if (circuits && response.status !== 429 && response.status !== 408 && response.status < 500) circuits.success(circuitKey);
       return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
     }
+    // A non-retryable refusal (401/403/404/422) that is not an outage means the
+    // endpoint answered: release a half-open trial lease instead of leaking it.
+    if (circuits && response.status !== 429 && response.status !== 408 && response.status < 500) circuits.success(circuitKey);
     return `The screen was captured. ${model} returned ${response.status}. Nothing was invented.`;
   }
   circuits?.success(circuitKey);
