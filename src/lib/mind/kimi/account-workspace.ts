@@ -16,6 +16,29 @@ function response(body: object, status = 200) {
   return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
+async function lockGlobalFileStates(tx: Sql, owner: string, paths: string[]): Promise<Map<string, number>> {
+  const states = new Map<string, number>();
+  for (const path of [...new Set(paths)].sort()) {
+    await tx.query(
+      "insert into mind_kimi_file_write_state(user_id,path,generation,revision) values($1,$2,0,null) on conflict(user_id,path) do nothing",
+      [owner, path],
+    );
+    const [row] = await tx.query<{ generation: number | string }>(
+      "select generation from mind_kimi_file_write_state where user_id=$1 and path=$2 for update",
+      [owner, path],
+    );
+    states.set(path, Number(row?.generation ?? 0));
+  }
+  return states;
+}
+
+async function updateGlobalFileState(tx: Sql, owner: string, path: string, generation: number, revision: string | null) {
+  await tx.query(
+    "update mind_kimi_file_write_state set generation=$3,revision=$4,updated_at=now() where user_id=$1 and path=$2",
+    [owner, path, generation, revision],
+  );
+}
+
 export type AccountFileRequest = {
   operation?: unknown; path?: unknown; content?: unknown; query?: unknown; to?: unknown;
   confirm?: unknown; expectedMissing?: unknown; expectedContent?: unknown; expectedRevision?: unknown;
