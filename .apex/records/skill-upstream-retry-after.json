@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the GitHub skill-source breaker record the real HTTP status (403/429/404/5xx) and forward Retry-After/X-RateLimit-Reset on 429 instead of a null status, and extend the Retry-After guard to all 32 gated adapters.",
+  "constraints": "GithubReply gains an optional headers.get; error messages and fail-closed behavior are unchanged; injected request stubs without headers yield null via optional chaining; optional chaining also keeps the existing stub-fidelity tests passing.",
+  "sourceOfTruth": "src/lib/mind/skill-upstream.server.ts, src/lib/mind/integration-resilience.test.ts, docs/integrations/resilience.md.",
+  "scope": "Attach status/retryAfterHeader to the rate-limit error, pass status and retryAfterHeader into circuits.failure, widen GithubReply, expand the guard test's adapter list to 32, and update docs.",
+  "acceptanceCriteria": [
+    "A GitHub 429 or 403 records status 429/403 on the github:skill-source breaker.",
+    "A GitHub 429 forwards retry-after or x-ratelimit-reset to the breaker.",
+    "The guard test covers all 32 adapters; skill-upstream tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Extended the skill-source readJson error with status and retryAfterHeader, forwarded both in the catch, widened GithubReply headers, expanded the guard list to 32 adapters, and documented it.",
+    "files": [
+      "src/lib/mind/skill-upstream.server.ts",
+      "src/lib/mind/integration-resilience.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test skill-upstream.server.test.ts integration-resilience.test.ts -> 29 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A 403 access-policy refusal is now recorded with status 403, which circuitFailureStatus does not count as an outage, so breaker behavior for 403 is unchanged while diagnostics see the true status."
+}

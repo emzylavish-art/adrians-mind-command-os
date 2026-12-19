@@ -11,7 +11,7 @@ const MAX_RESPONSE_BYTES = 1_000_000;
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const REPO_PART = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 
-type GithubReply = { status: number; ok: boolean; text: () => Promise<string> };
+type GithubReply = { status: number; ok: boolean; text: () => Promise<string>; headers?: { get(name: string): string | null } };
 type Request = (url: URL, signal: AbortSignal) => Promise<GithubReply>;
 export type PublicSkillSourceRequest = { repository: string; path: string; knownCommit?: string | null };
 export type PublicSkillSourceResult =
@@ -49,7 +49,14 @@ async function readJson(request: Request, path: string, signal: AbortSignal): Pr
   const response = await request(apiUrl(path), signal);
   const raw = await response.text();
   if (Buffer.byteLength(raw, "utf8") > MAX_RESPONSE_BYTES) throw new Error("GitHub returned a response that exceeded the size limit.");
-  if (response.status === 403 || response.status === 429) throw new Error("GitHub rate limit or access policy blocked this source check. Try again later.");
+  if (response.status === 403 || response.status === 429) {
+    const failure = new Error("GitHub rate limit or access policy blocked this source check. Try again later.") as Error & { status?: number; retryAfterHeader?: string | null };
+    failure.status = response.status;
+    failure.retryAfterHeader = response.status === 429
+      ? (response.headers?.get?.("retry-after") ?? response.headers?.get?.("x-ratelimit-reset") ?? null)
+      : null;
+    throw failure;
+  }
   if (response.status === 404) throw new Error("The public GitHub repository, file or commit was not found.");
   if (!response.ok) throw new Error("GitHub could not verify this skill source (HTTP " + response.status + ").");
   try { return JSON.parse(raw) as unknown; }
@@ -137,7 +144,9 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The GitHub skill source check failed.";
-    if (circuits && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: null });
+    const failureStatus = error instanceof Error && "status" in error ? (error as Error & { status?: number }).status ?? null : null;
+    const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
+    if (circuits && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: failureStatus, retryAfterHeader });
     return { ok: false, error: message };
   }
 }
