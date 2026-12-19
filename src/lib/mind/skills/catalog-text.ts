@@ -11,13 +11,12 @@ export function parseSkillCatalogText(source: string): SkillCatalog {
 
   let value: unknown;
   try {
-    value = JSON.parse(source);
+    // YAML 1.2 includes JSON syntax. Using one parser means duplicate mapping
+    // keys are rejected consistently in both formats instead of JSON.parse's
+    // silent last-key-wins behavior.
+    value = parseYaml(source, { schema: "core", uniqueKeys: true, maxAliasCount: 20 });
   } catch {
-    try {
-      value = parseYaml(source, { schema: "core", uniqueKeys: true, maxAliasCount: 20 });
-    } catch {
-      throw new Error("Skill Forge catalog must be valid JSON or safe YAML.");
-    }
+    throw new Error("Skill Forge catalog must be valid JSON or safe YAML.");
   }
   return parseSkillCatalog(value);
 }

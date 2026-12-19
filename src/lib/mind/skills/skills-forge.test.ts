@@ -99,6 +99,7 @@ version: 2
 updatedAt: "2026-12-15T00:00:00.000Z"
 skills: []
 `), /valid JSON or safe YAML/i);
+    assert.throws(() => parseSkillCatalogText('{"version":1,"version":2,"updatedAt":"2026-12-15T00:00:00.000Z","skills":[]}'), /valid JSON or safe YAML/i);
     const excessiveAliases = `base: &base
   item: value
 ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
