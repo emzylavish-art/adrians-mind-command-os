@@ -15,8 +15,8 @@ export function builderInstructions(prompt: string): { text: string; receipt: Bu
     "- If a read reports that local bytes differ from the durable account revision, stop and reconcile. Do not overwrite either copy.",
     "- If a write reports an unknown account-store outcome, retry only with the same ACP request identity or reconcile the receipt. Never invent a new operation ID for the same write.",
     "- A replayed historical receipt is not permission to overwrite a newer local or account generation.",
-  ].join("\\n");
-  const text = `${ADRIAN_OS_BUILDER_OUTPUT}\\n\\n${fileSafety}\\n\\nCurrent task:\\n${prompt}`;
+  ].join("\n");
+  const text = `${ADRIAN_OS_BUILDER_OUTPUT}\n\n${fileSafety}\n\nCurrent task:\n${prompt}`;
   return {
     text,
     receipt: { id: "adrian-os-builder", version: ADRIAN_OS_BUILDER_VERSION,
