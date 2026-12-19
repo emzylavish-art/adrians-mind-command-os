@@ -7,6 +7,7 @@ import { rejectDisguisedExecutable, sanitizeFolderSegments, sanitizeStorageFileN
 import {
   MAX_UPLOAD_BYTES,
   StorageHttpError,
+  StorageMalformedReplyError,
   type AccountPublicStatus,
   type StorageAccountConfig,
   type StorageProvider,
@@ -183,7 +184,8 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
         // Only a transport failure or a 408/429/5xx reply is an outage; a
         // non-retryable refusal (401/403/404/413/422) or a malformed 2xx reply
         // means the provider answered, so release any half-open trial lease.
-        const outage = failureStatus === null || failureStatus === 408 || failureStatus === 429 || failureStatus >= 500;
+        const malformed = err instanceof StorageMalformedReplyError;
+        const outage = !malformed && (failureStatus === null || failureStatus === 408 || failureStatus === 429 || failureStatus >= 500);
         if (outage) circuits.failure(circuitKey, { status: failureStatus, retryAfterHeader });
         else circuits.success(circuitKey);
       }
