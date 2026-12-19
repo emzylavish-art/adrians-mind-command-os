@@ -24,7 +24,7 @@
     "Focused migration-plan, catalog migration, and checkpoint rehearsal tests: 11 passed, 0 failed.",
     "Full npm test: 4,463 passed, 0 failed, 6 skipped (4,469 total).",
     "npm run typecheck passed; scoped ESLint passed; npm run build passed with existing bundler/PGlite warnings.",
-    "git diff --check and staged APEX guard passed; hosted checks and push are pending safe branch checkpointing."
+    "git diff --check and staged/base APEX guards passed; all 29 hosted check runs passed on exact pushed commit 5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3 (0 failures, 0 pending)."
   ],
   "risks": "This is synthetic rehearsal only, not a production backfill job. A production implementation must lock source rows or use a commit-time revision fence, define seed-version/import semantics, and handle source removals/replacement and partial imports before exposing rows. No actual PostgreSQL, data volume, performance, or production parity is established.",
   "nextAction": "Independently review checkpoint locking and completed-generation visibility/replace semantics; add synthetic tests before any runtime row access or real-data operation."

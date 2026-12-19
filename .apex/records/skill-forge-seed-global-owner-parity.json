@@ -19,7 +19,7 @@
   "verification": [
     "Focused Skill Forge test file: 31 passed, 0 failed.",
     "Full npm test: 4,463 passed, 0 failed, 6 skipped (4,469 total); npm run typecheck and scoped ESLint passed.",
-    "Final staged APEX gate and git diff --check passed; hosted checks and push remain pending safe PR-branch checkpointing."
+    "Final staged/base APEX gates and git diff --check passed; all 29 hosted check runs passed on exact pushed commit 5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3 (0 failures, 0 pending)."
   ],
   "risks": "This pure helper test does not query the repository or assert full relational-read parity. It documents source-order semantics only; all catalog readers still use legacy JSONB.",
   "nextAction": "Extend synthetic parity to owner revision/history behavior and source/partial-harvest failure outcomes without changing runtime."

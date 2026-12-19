@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `2d5f4ac30ee2cfb31f41081c0f2d93df6872f8f5` (documentation/readiness checkpoint).
+**Latest pushed head:** `5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3` (synthetic resumable-backfill and parity rehearsal).
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs on remote head `2d5f4ac` passed, with 0 failures and 0 pending. No merge or production deployment occurred.
+**Hosted verification:** all 29 check runs on exact head `5a4bf19` passed, with 0 failures and 0 pending, including hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds. No merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -36,14 +36,14 @@ See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository
 
 Committed and pushed at `9fb909a`, `src/lib/mind/settings-definitions.ts` is the first descriptive registry slice for nine verified existing definitions. It separates owner-namespaced browser preferences from raw device localStorage, records cross-device sync as false, and links overlapping contrast/motion controls. It does not change settings UI, writers, precedence, or synchronization. Focused tests, typecheck, scoped ESLint, build, full suite (4,457 passed, 0 failed, 6 skipped), staged/base APEX gates, and all 29 hosted runs passed on `9fb909a`. The next catalog schema slice and parity test are committed later at `f26cc9f` and `1c0a844`; the complete suite on the latest code passed 4,459 tests, 0 failed, 6 skipped (4,465 total).
 
-## Current local catalog work (not yet committed/pushed)
+## Latest catalog work
 
-Synthetic-only checkpoint/restart and history compatibility rehearsals are now in the worktree alongside migration 0046. PGlite fixtures read legacy JSONB snapshots, commit row writes/cursor advancement atomically, resume deterministically, verify reconciliation, roll back interruption, reject changed source revision/hash, hide partial/stale generations from a synthetic completion-gated read, and prove migrations preserve existing catalog revisions/history while leaving new tables empty. Seed/global and owner/global merge-order fixtures now cover the two current reader source combinations. Focused migration tests pass (12); Skill Forge tests pass (31); the latest full suite passes (4,463 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, build, diff check, and staged APEX pass. Build warnings are existing bundler/PGlite warnings. No runtime reads/writes changed; JSONB/history remains authoritative. The worktree is based locally at `ae20745`; fetched PR head is `2d5f4ac`. The engineering changes are staged, but none of this new slice is committed/pushed; the documentation edits are saved in the worktree. Do not report the slice as pushed until safely checkpointed on the active PR branch.
+Synthetic-only checkpoint/restart and history compatibility rehearsals shipped in `5a4bf19`. PGlite fixtures read legacy JSONB snapshots, commit row writes/cursor advancement atomically, resume deterministically, verify reconciliation, roll back interruption, reject changed source revision/hash, hide partial/stale generations from a synthetic completion-gated read, and prove migrations preserve existing catalog revisions/history while leaving new tables empty. Seed/global and owner/global merge-order fixtures cover the two current reader source combinations. Focused migration tests passed (12); Skill Forge tests passed (31); the full suite passed (4,463 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, build, diff check, staged/base APEX passed. All 29 hosted checks passed for exact commit `5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3`. Build warnings are existing bundler/PGlite warnings. No runtime reads/writes changed; JSONB/history remains authoritative. Migration 0046 is additive and unused by runtime; no production database was queried or changed.
 
 ## In progress / next steps
 
-1. Safely reconcile the local checkout (currently at `ae20745`) with the pushed PR head (`2d5f4ac`) before committing/pushing this verified slice; then run hosted checks for the new head. Do not force-update the remote branch or overwrite the saved worktree.
-2. Extend synthetic parity fixtures for owner edit/review variants, owner history/revision behavior, partial harvest and source failure.
-3. Specify/rehearse changed-source replacement and removed-record cleanup with generations/checkpoints before runtime row reads/writes; partial and stale generations are already hidden in the synthetic completion-gate test. A real runner needs source-row locking or a commit-time revision fence and explicit seed-version semantics.
+1. Extend synthetic owner edit/review/history cases and add partial-harvest/source-failure parity fixtures without querying live data.
+2. Specify/rehearse changed-source replacement and removed-record cleanup with generations/checkpoints before runtime row reads/writes; partial and stale generations are already hidden in the synthetic completion-gate test. A real runner needs source-row locking or a commit-time revision fence and explicit seed-version semantics.
+3. Continue Account 1 shared-settings ownership/precedence inventory while keeping registries descriptive and leaving dashboard/visual/account-3 execution implementation to their owners.
 4. Keep JSONB and current revision/history logic authoritative until full parity is proven; PR #153 remains open/draft and no production deployment or merge is authorized.
-5. Define settings ownership and precedence before changing persistence; keep dashboard and visual-surface implementations within their owning accounts. Add explicit synthetic scale/compatibility sizes only when run; do not claim unrun benchmarks.
+5. Add explicit synthetic scale/compatibility sizes only when run; do not claim unrun benchmarks.
