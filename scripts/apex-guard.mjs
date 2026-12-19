@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const CODE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh", ".ps1", ".go", ".rs", ".java", ".cs", ".kt", ".swift", ".rb", ".php", ".vue", ".svelte", ".css", ".scss", ".html", ".sql", ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg", ".xml", ".properties", ".gradle", ".tf", ".hcl", ".graphql", ".proto", ".mdc"]);
+const CODE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".sh", ".ps1", ".go", ".rs", ".java", ".cs", ".kt", ".swift", ".rb", ".php", ".vue", ".svelte", ".css", ".scss", ".html", ".sql", ".yml", ".yaml", ".json", ".toml", ".ini", ".cfg", ".xml", ".properties", ".gradle", ".tf", ".hcl", ".graphql", ".proto", ".mdc", ".nsi"]);
 const CODE_FILES = new Set(["Dockerfile", "Makefile", "package.json", "package-lock.json", "pyproject.toml", "requirements.txt", "Pipfile", "Gemfile", "Cargo.toml", "go.mod", "go.sum", ".gitignore", ".dockerignore", ".windsurfrules"]);
 const ROOT_INSTRUCTIONS = new Set(["AGENTS.md", "APEX_ENGINEERING.md", "APEX_AUTONOMOUS_EXECUTION_V3.md", "CLAUDE.md", "GEMINI.md", "CODEX.md", "CONTRIBUTING.md"]);
 const RECORD_DIR = ".apex/records";

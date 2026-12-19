@@ -75,22 +75,87 @@ Section "Companion"
   ${If} $PairingCode != ""
     ClearErrors
     FileOpen $0 "$INSTDIR\pair-request.txt" w
+    IfErrors verify_request_open_failed
+    ClearErrors
     FileWrite $0 "$DashboardUrl$\r$\n"
-    FileWrite $0 "$PairingCode$\r$\n"
+    IfErrors verify_request_write_failed
     FileClose $0
-    DetailPrint "Running the companion install with the pasted pairing code."
-    nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Pair-Now.ps1"'
+    IfErrors verify_request_close_failed
+
+    DetailPrint "Verifying the signed agent bundle before storing the pairing code."
+    nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MindAgent.ps1" -VerifyOnly'
     Pop $PairResult
-    DetailPrint "Pairing script exit code: $PairResult"
-    ${If} $PairResult != 0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but pairing did not finish. Mint a new code and run Start menu, Adrian's Mind, Pair this PC."
+    ${If} $PairResult == "0"
+      Delete "$INSTDIR\pair-request.txt"
+      ClearErrors
+      FileOpen $0 "$INSTDIR\pair-request.txt" w
+      IfErrors pair_request_open_failed
+      ClearErrors
+      FileWrite $0 "$DashboardUrl$\r$\n"
+      IfErrors pair_request_write_failed
+      FileWrite $0 "$PairingCode$\r$\n"
+      IfErrors pair_request_write_failed
+      FileClose $0
+      IfErrors pair_request_close_failed
+
+      DetailPrint "Running the companion install with the pasted pairing code."
+      nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Pair-Now.ps1"'
+      Pop $PairResult
+      Delete "$INSTDIR\pair-request.txt"
+      DetailPrint "Pairing script exit code: $PairResult"
+      ${If} $PairResult != "0"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but pairing did not finish. Mint a new code and run Start menu, Adrian's Mind, Pair this PC."
+      ${EndIf}
+    ${Else}
+      Delete "$INSTDIR\pair-request.txt"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but signed agent bundle verification failed. The pairing code was not stored or sent. Check the dashboard URL and retry from Start menu, Adrian's Mind, Pair this PC."
     ${EndIf}
   ${Else}
     DetailPrint "Files installed. Pairing was left for Start menu, Adrian's Mind, Pair this PC."
   ${EndIf}
+  Goto companion_section_done
+
+verify_request_open_failed:
+  Delete "$INSTDIR\pair-request.txt"
+  MessageBox MB_OK|MB_ICONSTOP "Could not create the temporary dashboard URL request. No pairing code was stored."
+  Abort
+verify_request_write_failed:
+  ClearErrors
+  FileClose $0
+  Delete "$INSTDIR\pair-request.txt"
+  MessageBox MB_OK|MB_ICONSTOP "Could not write the temporary dashboard URL request. No pairing code was stored."
+  Abort
+verify_request_close_failed:
+  Delete "$INSTDIR\pair-request.txt"
+  MessageBox MB_OK|MB_ICONSTOP "Could not close the temporary dashboard URL request. No pairing code was stored."
+  Abort
+pair_request_open_failed:
+  Delete "$INSTDIR\pair-request.txt"
+  MessageBox MB_OK|MB_ICONSTOP "Could not create the pairing request file. The pairing code was not sent."
+  Abort
+pair_request_write_failed:
+  ClearErrors
+  FileClose $0
+  Delete "$INSTDIR\pair-request.txt"
+  MessageBox MB_OK|MB_ICONSTOP "Could not write the pairing request file. The pairing code was not sent."
+  Abort
+pair_request_close_failed:
+  Delete "$INSTDIR\pair-request.txt"
+  MessageBox MB_OK|MB_ICONSTOP "Could not close the pairing request file. The pairing code was not sent."
+  Abort
+companion_section_done:
 SectionEnd
 
 Section "Uninstall"
+  DetailPrint "Stopping the per-user agent and removing its startup entry and local data."
+  ClearErrors
+  nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Uninstall-MindAgent.ps1"'
+  Pop $PairResult
+  ${If} $PairResult != "0"
+    MessageBox MB_OK|MB_ICONSTOP "The per-user agent could not be fully stopped or removed (exit: $PairResult). The installer files were left in place so you can retry cleanup."
+    Abort
+  ${EndIf}
+
   Delete "$INSTDIR\DesktopControl.ps1"
   Delete "$INSTDIR\Permissions.ps1"
   Delete "$INSTDIR\MindAgent.ps1"

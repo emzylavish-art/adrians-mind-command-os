@@ -23,9 +23,9 @@ The second command should wait for ACP JSON-RPC input without printing a banner.
 
 1. On the signed-in site, open Build and press Mint pairing code. The code looks like `ABCD-EFGH` and expires in five minutes.
 2. For a separately built companion, run `AdriansMind-Build-Companion.exe` and paste the code. The full Windows release uses the four parts listed in the repository README. The dashboard field is already `https://adrians-mind.vercel.app`.
-3. The installer copies these scripts, then runs `Pair-Now.ps1`, which calls `Install-MindAgent.ps1`. Leave the code blank only to install the files and pair later from Start menu, Adrian's Mind, Pair this PC.
+3. The installer copies these scripts and verifies the server-signed bundle before it writes the one-time pairing code to a temporary request file. `Pair-Now.ps1` then calls `Install-MindAgent.ps1`, which verifies the bundle again before key generation or pairing. Leave the code blank only to install the files and pair later from Start menu, Adrian's Mind, Pair this PC.
 
-The companion install performs the signed handshake, stores the token and local keypair under `%LOCALAPPDATA%\MindCommandAgent`, verifies the signed Companion manifest, creates `%USERPROFILE%\MindWorkspace`, and registers a current-user Startup entry named `MindCommandLocalAgent`. Node.js generates the initial device key and runs the worker. The standalone companion uses the locally configured Node and Kimi executables.
+After verification, the install creates a per-user protected directory under `%LOCALAPPDATA%\MindCommandAgent`, generates the local keypair, copies and re-hashes the worker scripts, then performs the signed handshake. It writes the returned device token and local control configuration through a same-directory temporary file and atomically replaces `config.json`; only then does it register the current-user Startup entry `MindCommandLocalAgent` and launch the worker. Node.js generates the initial device key. The standalone companion uses the locally configured Node and Kimi executables.
 
 The dashboard’s local Companion card should become Connected after the first heartbeat. The Companion polls for typed jobs every five seconds.
 
@@ -47,13 +47,15 @@ No fake Connected state or fake completion is reported: if Kimi is missing, not 
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\MindCommandAgent\Emergency-Stop.ps1"
 ```
 
-The flag is checked before every heartbeat, job poll, ACP launch, and integrity check. Clearing the dashboard stop requires a human dashboard action; re-pairing may be required.
+The stop flag is written and matching per-user worker processes are terminated before any network request, so an offline dashboard cannot delay the local stop. Server credential revocation is best-effort; if the script warns that it was not confirmed, revoke credentials from the signed-in owner account. Clearing the dashboard stop requires a human dashboard action; re-pairing may be required.
 
 ## Uninstall
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-MindAgent.ps1
 ```
+
+The NSIS uninstaller invokes the same per-user cleanup helper before deleting its bundled scripts. If stopping the worker, removing the current-user Startup entry, or deleting per-user state fails, the helper returns a failure and NSIS leaves its files in place so cleanup can be retried. Remote-revocation warnings do not prevent local cleanup; revoke any unconfirmed server credential from the owner account.
 
 ## Hardening notes
 

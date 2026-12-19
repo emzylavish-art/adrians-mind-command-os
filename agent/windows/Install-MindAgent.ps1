@@ -21,16 +21,26 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][string]$DashboardUrl,
-  [Parameter(Mandatory = $true)][string]$PairingCode,
+  [string]$DashboardUrl = "",
+  [string]$PairingCode = "",
   [string]$DeviceName = $env:COMPUTERNAME,
   [string]$KimiPath = "kimi",
   [string]$NodePath = "node",
   [switch]$EnableBuildJobs,
-  [switch]$ForceAdmin
+  [switch]$ForceAdmin,
+  [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = "Stop"
+if ($VerifyOnly -and -not $DashboardUrl) {
+  $verifyRequestPath = Join-Path $PSScriptRoot "pair-request.txt"
+  if (-not (Test-Path -LiteralPath $verifyRequestPath -PathType Leaf)) { throw "No dashboard URL was provided for manifest verification." }
+  try {
+    $DashboardUrl = [string](Get-Content -LiteralPath $verifyRequestPath -TotalCount 1 -ErrorAction Stop)
+  } finally {
+    Remove-Item -LiteralPath $verifyRequestPath -Force -ErrorAction SilentlyContinue
+  }
+}
 
 # Transport: HTTPS only (localhost HTTP allowed for dev)
 try {
@@ -46,6 +56,7 @@ $dashboardOrigin = $dashUri.GetLeftPart([UriPartial]::Authority)
 $AgentRoot = Join-Path $env:LOCALAPPDATA "MindCommandAgent"
 $KeyDir = Join-Path $AgentRoot "keys"
 $ConfigPath = Join-Path $AgentRoot "config.json"
+$ConfigTempPath = $ConfigPath + ".new"
 $LogPath = Join-Path $AgentRoot "agent.log"
 $AgentScript = Join-Path $AgentRoot "MindAgent.ps1"
 $StopScript = Join-Path $AgentRoot "Emergency-Stop.ps1"
@@ -56,12 +67,82 @@ if ($ForceAdmin) {
   Write-Warning "Admin is not required for this install. Continuing as current user only."
 }
 
+# Verify the signed bundle before generating device keys, sending the pairing
+# code, persisting credentials, or registering startup.
+function Get-Sha256([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing agent file: $(Split-Path -Leaf $Path)" }
+  $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $Path
+  return $hash.Hash.ToLowerInvariant()
+}
+$manifestUri = $dashboardOrigin + "/api/mind/pairing/manifest"
+try {
+  $remote = Invoke-RestMethod -Method Get -Uri $manifestUri -MaximumRedirection 0 -TimeoutSec 10
+} catch {
+  throw "Could not fetch signed agent manifest from dashboard. $($_.Exception.Message)"
+}
+if (-not $remote.ok -or -not $remote.manifest) { throw "Dashboard did not return a signed agent manifest." }
+$manifestNames = @("MindAgent.ps1", "Emergency-Stop.ps1", "KimiAcpClient.mjs", "Install-MindAgent.ps1", "Uninstall-MindAgent.ps1")
+$localHashes = @{}
+foreach ($name in $manifestNames) {
+  $localHashes[$name] = Get-Sha256 (Join-Path $PSScriptRoot $name)
+  $expected = $remote.manifest.files.$name
+  if (-not $expected -or $localHashes[$name] -ne $expected.ToLowerInvariant()) {
+    throw "Agent file hash mismatch for $name — refusing to install (tamper/hijack)."
+  }
+}
+$verifyUri = $dashboardOrigin + "/api/mind/pairing/manifest?op=verify"
+$verifyBody = @{ manifest = $remote.manifest; localFiles = $localHashes } | ConvertTo-Json -Depth 6
+$verified = Invoke-RestMethod -Method Post -Uri $verifyUri -Body $verifyBody -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 10
+if (-not $verified.ok) { throw "Manifest signature verification failed: $($verified.error)" }
+if ($VerifyOnly) {
+  Write-Host "Signed agent bundle verified. No key, pairing, config, or startup state was created."
+  exit 0
+}
+if (-not $PairingCode) { throw "PairingCode is required unless using -VerifyOnly." }
+
+if (-not (Get-Command $NodePath -ErrorAction SilentlyContinue)) { throw "Node.js executable was not found at the configured NodePath." }
+
+# Ask for the optional owner-issued Build token before pairing so canceling an
+# interactive prompt cannot leave a newly paired server device without config.
+$jobToken = $null
+if ($EnableBuildJobs) {
+  $secureToken = Read-Host "Enter the separate Build agent token issued for this PC" -AsSecureString
+  $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+  try {
+    $jobToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+    if (-not $jobToken.Trim()) { throw "A separate Build agent token is required." }
+  } finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+  }
+}
+$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+function Set-UserOnlyAcl([string]$Path, [string]$Rights) {
+  & icacls $Path /reset | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not reset ACL for $(Split-Path -Leaf $Path)." }
+  & icacls $Path /inheritance:r /grant:r "$($currentUser):$Rights" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not restrict ACL for $(Split-Path -Leaf $Path) to the current user." }
+}
+
 New-Item -ItemType Directory -Force -Path $AgentRoot | Out-Null
+Set-UserOnlyAcl $AgentRoot "(OI)(CI)F"
 New-Item -ItemType Directory -Force -Path $KeyDir | Out-Null
+Set-UserOnlyAcl $KeyDir "(OI)(CI)F"
+if (Test-Path -LiteralPath $ConfigPath) {
+  if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { throw "The config path is not a file." }
+  Set-UserOnlyAcl $ConfigPath "M"
+}
+if (Test-Path -LiteralPath $ConfigTempPath) {
+  if (-not (Test-Path -LiteralPath $ConfigTempPath -PathType Leaf)) { throw "The temporary config path is not a file." }
+  Set-UserOnlyAcl $ConfigTempPath "M"
+  Remove-Item -LiteralPath $ConfigTempPath -Force -ErrorAction Stop
+}
 
 # Generate RSA keypair locally if missing (private key stays on disk, never uploaded).
 $PrivPath = Join-Path $KeyDir "device_private.pem"
 $PubPath = Join-Path $KeyDir "device_public.pem"
+foreach ($keyPath in @($PrivPath, $PubPath)) {
+  if (Test-Path -LiteralPath $keyPath -PathType Leaf) { Set-UserOnlyAcl $keyPath "M" }
+}
 if (-not (Test-Path $PrivPath) -or -not (Test-Path $PubPath)) {
   # The Windows PowerShell 5.1 runtime does not expose the PEM export methods.
   # Use the same Node executable as the Companion and never print key material.
@@ -82,10 +163,26 @@ if (!fs.existsSync(publicPath)) {
   $keyScript | & $NodePath - $PrivPath $PubPath
   if ($LASTEXITCODE -ne 0) { throw "Device key generation failed." }
 }
-icacls $PrivPath /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "The private device key could not be restricted to this user." }
+Set-UserOnlyAcl $PrivPath "M"
+Set-UserOnlyAcl $PubPath "M"
 
 $PublicKeyPem = Get-Content -Raw -Path $PubPath
+
+# Prepare and verify the local worker before creating a server-side pairing.
+New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE "MindWorkspace") | Out-Null
+Copy-Item -Force (Join-Path $PSScriptRoot "MindAgent.ps1") $AgentScript
+Copy-Item -Force (Join-Path $PSScriptRoot "Emergency-Stop.ps1") $StopScript
+Copy-Item -Force (Join-Path $PSScriptRoot "KimiAcpClient.mjs") $KimiClientScript
+foreach ($name in @("MindAgent.ps1", "Emergency-Stop.ps1", "KimiAcpClient.mjs")) {
+  $installedPath = Join-Path $AgentRoot $name
+  Set-UserOnlyAcl $installedPath "M"
+  if ((Get-Sha256 $installedPath) -ne $localHashes[$name]) {
+    throw "Installed agent file hash mismatch for $name — refusing to pair."
+  }
+}
+$AgentManifestPath = Join-Path $AgentRoot "agent.manifest.json"
+$remote.manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $AgentManifestPath -Encoding utf8
+Set-UserOnlyAcl $AgentManifestPath "M"
 
 # Handshake with dashboard
 $HandshakeUri = $dashboardOrigin + "/api/mind/pairing/handshake"
@@ -134,60 +231,25 @@ $config = @{
 # The pairing token is scoped to signed device actions. Build jobs use a
 # separate credential minted by the signed-in owner at /api/mind/pc/register.
 if ($EnableBuildJobs) {
-  $secureToken = Read-Host "Enter the separate Build agent token issued for this PC" -AsSecureString
-  $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
-  try {
-    $config.jobToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-    if (-not $config.jobToken.Trim()) { throw "A separate Build agent token is required." }
-  } finally {
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
-  }
+  $config.jobToken = $jobToken
+  $jobToken = $null
 }
-$config | ConvertTo-Json | Set-Content -Path $ConfigPath -Encoding utf8
-icacls $ConfigPath /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "The config could not be restricted to this user." }
 
-# Ensure workspace root exists (user-visible)
-New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE "MindWorkspace") | Out-Null
-
-# Copy agent + emergency-stop scripts next to config
-Copy-Item -Force (Join-Path $PSScriptRoot "MindAgent.ps1") $AgentScript
-Copy-Item -Force (Join-Path $PSScriptRoot "Emergency-Stop.ps1") $StopScript
-Copy-Item -Force (Join-Path $PSScriptRoot "KimiAcpClient.mjs") $KimiClientScript
-
-# Integrity manifest (sha256 of agent scripts) — agent refuses to run if hashes drift
-function Get-Sha256([string]$Path) {
-  $hash = Get-FileHash -Algorithm SHA256 -Path $Path
-  return $hash.Hash.ToLowerInvariant()
-}
-# Fetch server-signed manifest (signature verified server-side via management key)
-$manifestUri = $dashboardOrigin + "/api/mind/pairing/manifest"
+# Write a same-directory temporary config and replace the prior file only after
+# serialization succeeds, so a failed write cannot leave partial JSON behind.
 try {
-  $remote = Invoke-RestMethod -Method Get -Uri $manifestUri -MaximumRedirection 0 -TimeoutSec 10
-} catch {
-  throw "Could not fetch signed agent manifest from dashboard. $($_.Exception.Message)"
-}
-if (-not $remote.ok -or -not $remote.manifest) { throw "Dashboard did not return a signed agent manifest." }
-$localHashes = @{
-  "MindAgent.ps1" = (Get-Sha256 $AgentScript)
-  "Emergency-Stop.ps1" = (Get-Sha256 $StopScript)
-  "KimiAcpClient.mjs" = (Get-Sha256 $KimiClientScript)
-  "Install-MindAgent.ps1" = (Get-Sha256 (Join-Path $PSScriptRoot "Install-MindAgent.ps1"))
-  "Uninstall-MindAgent.ps1" = (Get-Sha256 (Join-Path $PSScriptRoot "Uninstall-MindAgent.ps1"))
-}
-foreach ($name in @("MindAgent.ps1", "Emergency-Stop.ps1", "KimiAcpClient.mjs", "Install-MindAgent.ps1", "Uninstall-MindAgent.ps1")) {
-  $expected = $remote.manifest.files.$name
-  if (-not $expected) { throw "Signed manifest missing $name" }
-  if ($localHashes[$name].ToLowerInvariant() -ne $expected.ToLowerInvariant()) {
-    throw "Agent file hash mismatch for $name — refusing to install (tamper/hijack)."
+  $config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ConfigTempPath -Encoding utf8 -ErrorAction Stop
+  Set-UserOnlyAcl $ConfigTempPath "M"
+  if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+    [System.IO.File]::Replace($ConfigTempPath, $ConfigPath, $null)
+  } else {
+    [System.IO.File]::Move($ConfigTempPath, $ConfigPath)
   }
+  Set-UserOnlyAcl $ConfigPath "M"
+} catch {
+  if (Test-Path -LiteralPath $ConfigTempPath) { Remove-Item -LiteralPath $ConfigTempPath -Force -ErrorAction SilentlyContinue }
+  throw
 }
-# Server-side signature verification of the bundle we are about to run
-$verifyUri = $dashboardOrigin + "/api/mind/pairing/manifest?op=verify"
-$verifyBody = @{ manifest = $remote.manifest; localFiles = $localHashes } | ConvertTo-Json -Depth 6
-$verified = Invoke-RestMethod -Method Post -Uri $verifyUri -Body $verifyBody -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 10
-if (-not $verified.ok) { throw "Manifest signature verification failed: $($verified.error)" }
-$remote.manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $AgentRoot "agent.manifest.json") -Encoding utf8
 
 # User-visible Startup entry (CurrentUser Run key) — uninstall removes it
 $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
