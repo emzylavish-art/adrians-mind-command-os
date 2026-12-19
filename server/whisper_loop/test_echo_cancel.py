@@ -857,3 +857,10 @@ def test_echo_mu_opt_in_wiring():
     assert ec_mdf_10.guard.mu == 1.0
     assert ec_mdf_20.guard.mu == 2.0
     assert ec_nlms_08.guard.mu == 0.8
+def test_echo_psd_beta_opt_in_wiring():
+    """Opt-in psd_beta passes through EchoCancelIn to MdfEchoGuard without changing default 0.65."""
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ec_def = EchoCancelIn(ref, backend="mdf")
+    ec_85 = EchoCancelIn(ref, backend="mdf", psd_beta=0.85)
+    assert ec_def.guard.psd_beta == 0.65
+    assert ec_85.guard.psd_beta == 0.85

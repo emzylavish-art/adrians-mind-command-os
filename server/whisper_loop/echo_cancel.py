@@ -71,7 +71,7 @@ class EchoCancelIn(FrameProcessor):
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  copy_dt_guard: bool = False, copy_dt_k: float | None = None,
-                 backend: str = "nlms", mu: float | None = None, postfilter: float = 0.0,
+                 backend: str = "nlms", mu: float | None = None, psd_beta: float | None = None, postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
                  postfilter_erl_ref: float | None = None,
                  postfilter_erl_max_scale: float = 1.5, **kwargs):
@@ -81,6 +81,7 @@ class EchoCancelIn(FrameProcessor):
         self.postfilter = postfilter
         if backend == "mdf":
             self.guard = MdfEchoGuard(taps_ms=taps_ms, mu=(1.5 if mu is None else mu),
+                                      psd_beta=(0.65 if psd_beta is None else psd_beta),
                                       dual=dual, postfilter=postfilter,
                                       copy_ratio=copy_ratio, copy_erle=copy_erle,
                                       fg_reset_ratio=fg_reset_ratio, fg_reset_frames=fg_reset_frames)
