@@ -92,6 +92,7 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
   const { owner, repo } = repository;
   const name = owner + "/" + repo;
   const root = "repos/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repo);
+  let recordedFailure = false;
   try {
     const metadataValue = await readJson(request, root, signal);
     if (!metadataValue || typeof metadataValue !== "object" || Array.isArray(metadataValue)) {
@@ -146,8 +147,16 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
     const message = error instanceof Error ? error.message : "The GitHub skill source check failed.";
     const failureStatus = error instanceof Error && "status" in error ? (error as Error & { status?: number }).status ?? null : null;
     const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
-    if (circuits && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: failureStatus, retryAfterHeader });
+    if (circuits && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) {
+      recordedFailure = true;
+      circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: failureStatus, retryAfterHeader });
+    }
     return { ok: false, error: message };
+  } finally {
+    // A rejected skill (licence missing, path invalid, credential scan) or a
+    // non-retryable 404/400 still means GitHub answered. Release any half-open
+    // trial lease unless this attempt actually recorded an outage failure.
+    if (circuits && !recordedFailure) circuits.success(SKILL_SOURCE_CIRCUIT_KEY);
   }
 }
 
