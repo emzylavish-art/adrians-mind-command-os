@@ -764,6 +764,35 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
       resetRegistryStoreForTests();
     }
   });
+  it("resolves a half-open MCP discovery trial when the server answers with a JSON-RPC error", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    db.rows.push({ user_id: "owner", id: "mcp-trial", record: JSON.stringify({ id: "mcp-trial", label: "Trial", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    let now = 2_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const unreachable = { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never };
+    const failed = await refreshMcp(db, "owner", "mcp-trial", unreachable);
+    assert.match(failed.error ?? "", /could not be reached/i);
+    assert.equal(circuits.snapshot("mcp:mcp-trial")?.state, "open");
+    now += 5_000;
+    const answered = await refreshMcp(db, "owner", "mcp-trial", {
+      circuits, now: () => now,
+      fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = String(init?.body ?? "");
+        const payload = body.includes("tools/list")
+          ? { jsonrpc: "2.0", id: 9, error: { code: -32000, message: "tool listing denied" } }
+          : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+      }) as never,
+    });
+    assert.notEqual(answered.state, "ready");
+    assert.equal(circuits.snapshot("mcp:mcp-trial")?.state, "closed", "a JSON-RPC error reply is a live server answer, not an outage");
+    assert.equal(circuits.admit("mcp:mcp-trial").allowed, true);
+  });
+
   it("pauses repeated failed custom-connection calls and recovers after the cooldown", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;

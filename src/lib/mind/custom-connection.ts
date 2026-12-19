@@ -540,6 +540,8 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     // Forward the real upstream HTTP status and (on 429) Retry-After when the
     // failing transport result carries them.
     if (deps.circuits && state === "failed") {
+      // 0 means no HTTP response at all (transport failure), which must record
+      // status:null rather than status:0 so the breaker counts it as an outage.
       const httpStatus = typeof upstream?.httpStatus === "number" && upstream.httpStatus > 0 ? upstream.httpStatus : null;
       deps.circuits.failure(circuitKey, {
         status: httpStatus,
@@ -561,10 +563,18 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) {
-    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus, retryAfterHeader: opened.retryAfterHeader ?? null });
+    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus > 0 ? opened.httpStatus : null, retryAfterHeader: opened.retryAfterHeader ?? null });
     return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
   }
-  if (!initialized(opened.text) && !opened.sessionId) return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
+  if (!initialized(opened.text) && !opened.sessionId) {
+    // The server answered HTTP with a JSON-RPC error reply: it is reachable, so
+    // close the breaker rather than recording a failure for a live server.
+    if (rpcEnvelope(opened.text).error) {
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return publish({ ...row, state: "failed", error: "The MCP initialize handshake failed. The connection is not connected." });
+    }
+    return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
+  }
   const meta = rpcEnvelope(opened.text).result;
   const version = meta && typeof meta === "object" && typeof (meta as { protocolVersion?: unknown }).protocolVersion === "string"
     ? (meta as { protocolVersion: string }).protocolVersion : "2024-11-05";
@@ -592,11 +602,20 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
     if (!listed.ok) {
-      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus, retryAfterHeader: listed.retryAfterHeader ?? null });
+      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus > 0 ? listed.httpStatus : null, retryAfterHeader: listed.retryAfterHeader ?? null });
       return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
     }
-    const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
-    if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
+    const envelope = rpcEnvelope(listed.text);
+    const data = envelope.result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
+    if (!Array.isArray(data?.tools)) {
+      // A JSON-RPC error reply is a live server answer, not an outage: close the
+      // breaker instead of recording a failure that would hold a half-open lease.
+      if (envelope.error) {
+        if (deps.circuits) deps.circuits.success(circuitKey);
+        return publish({ ...row, state: "failed", error: "Tool discovery returned an unreadable page." });
+      }
+      return fail("failed", "Tool discovery returned an unreadable page.");
+    }
     for(const raw of data.tools){
       const hyperbrowser = row.id.startsWith("oauth-hyperbrowser-");
       const inputSchema = hyperbrowser
@@ -754,7 +773,12 @@ export async function callCustomConnection(input: {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) return reportTransportFailure(opened);
-  if (!initialized(opened.text)) return { ok: false, status: "error", text: safeReason("error"), connection, transport: { ok: true, status: opened.status, ms: Date.now() - started }, rpc: { isError: true, content: [{ type: "text", text: safeReason("error") }], structuredContent: null } };
+  if (!initialized(opened.text)) {
+    // The server answered HTTP but not a usable MCP initialize result: it is
+    // reachable, so a half-open trial resolves rather than staying leased.
+    if (circuits) circuits.success(circuitKey);
+    return { ok: false, status: "error", text: safeReason("error"), connection, transport: { ok: true, status: opened.status, ms: Date.now() - started }, rpc: { isError: true, content: [{ type: "text", text: safeReason("error") }], structuredContent: null } };
+  }
   const reply = rpcEnvelope(opened.text).result;
   const version = reply && typeof reply === "object" && typeof (reply as { protocolVersion?: unknown }).protocolVersion === "string"
     ? (reply as { protocolVersion: string }).protocolVersion : "2024-11-05";
@@ -812,6 +836,8 @@ export async function callCustomConnection(input: {
   if (!await stillReviewed()) return withheld(called.status);
   const parsed = rpcEnvelope(called.text);
   if (parsed.error) {
+    // A JSON-RPC error reply is still a live server answer, not an outage.
+    if (circuits) circuits.success(circuitKey);
     const reason = safeReason("error");
     return {
       ok: false,

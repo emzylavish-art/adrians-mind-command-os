@@ -197,6 +197,9 @@ export function circuitRecordSuccess(snapshot: CircuitSnapshot | undefined, key:
 /** Classify whether an HTTP status counts as a destination failure for the circuit. */
 export function circuitFailureStatus(status: number | null | undefined): boolean {
   if (typeof status !== "number" || !Number.isFinite(status)) return true; // network/transport failure
+  // 0 is the "no HTTP response" sentinel used by transports that report a status
+  // field: a connection that never answered is a transport failure, not a client error.
+  if (status === 0) return true;
   // 408 Request Timeout is an upstream timeout, not a bad request: it counts like a transport failure.
   return status === 429 || status === 408 || status >= 500;
 }
