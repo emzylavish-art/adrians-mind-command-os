@@ -600,4 +600,34 @@ describe("gate JWKS circuit breaker", () => {
     assert.equal(stale, null, "expired cached keys must not authenticate after a failed refresh");
     assert.equal(calls, 2, "an expired cache entry gets one refresh attempt, not repeated requests");
   });
+
+  it("does not let a failed concurrent stale refresh delete a newer successful JWKS", async () => {
+    const oldKey = await makeKey("k-old-race");
+    const newKey = await makeKey("k-new-race");
+    const url = uniqueUrl();
+    let clock = 18_000_000;
+    let calls = 0;
+    let resolveSuccessfulRefresh!: (value: GateJwks | null) => void;
+    const getKey = gateKeyResolver(url, async () => {
+      calls += 1;
+      if (calls === 1) return { keys: [oldKey.jwk] };
+      if (calls === 2) return new Promise<GateJwks | null>((resolve) => { resolveSuccessfulRefresh = resolve; });
+      return null;
+    }, () => clock);
+    const prime = await getKey({ alg: "EdDSA", kid: oldKey.kid });
+    assert.ok(prime);
+    clock += 300_001;
+
+    const firstRefresh = getKey({ alg: "EdDSA", kid: newKey.kid });
+    const failedRefresh = getKey({ alg: "EdDSA", kid: newKey.kid });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(calls, 3);
+    resolveSuccessfulRefresh({ keys: [newKey.jwk] });
+    const [firstKey] = await Promise.all([firstRefresh, failedRefresh]);
+    assert.ok(firstKey);
+    const laterKey = await getKey({ alg: "EdDSA", kid: newKey.kid });
+    assert.ok(laterKey, "the concurrently refreshed key remains cached");
+    assert.equal(calls, 3);
+  });
 });
