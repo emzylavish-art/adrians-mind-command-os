@@ -447,3 +447,37 @@ def test_level_gate_max_ratio_caps_loud_coupling_threshold():
     # Pure -6 dB echo stays gated with cap=0.65, while double-talk frames stop getting soft-muted
     assert echo_capped >= 12
     assert dt_uncapped >= 5 and dt_capped < dt_uncapped
+
+
+def test_fg_reset_dt_guard_blocks_doubletalk_reset():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(52)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 3000, 16000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    ec = EchoCancelIn(
+        ref, taps_ms=200, backend="mdf", level_k=4.0,
+        fg_reset_dt_guard=True, fg_reset_ratio=1.1, fg_reset_frames=1,
+    )
+    ec.guard.adapt = False
+    ec.guard.W[:] = 2.0
+    ec.guard.Wf[:] = 2.0
+    ec._level_erl = 0.06
+    ec._level_env = float((x[:320] ** 2).sum())
+    ec.push_frame = lambda f, d: asyncio.sleep(0)
+
+    async def go():
+        # Loud near-end speech (double-talk): m_e >> 2 * erl * level_env -> reset blocked
+        loud_mic = rng.normal(0, 4000, 320)
+        f = InputAudioRawFrame(
+            audio=np.clip(loud_mic, -32768, 32767).astype(np.int16).tobytes(),
+            sample_rate=16000, num_channels=1,
+        )
+        f.metadata["capture_end_t"] = 0.02
+        await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+
+    asyncio.run(go())
+    assert ec.fg_reset_dt_blocked == 1
+    assert ec.guard.resets == 0

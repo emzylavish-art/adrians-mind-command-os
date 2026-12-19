@@ -157,3 +157,24 @@ def test_mdf_skips_fg_reset_on_silent_ref_tail():
         g.process(mic_tail, ref_tail)
     assert g.resets == prev_resets
     assert float(np.abs(g.Wf).max()) > 0.0
+
+
+def test_mdf_fg_reset_hysteresis_and_allow_flag():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(26)
+    ref = rng.standard_normal(SR) * 3000
+    mic = rng.standard_normal(SR) * 1000
+    g = MdfEchoGuard(taps_ms=200, dual=True, fg_reset_ratio=1.5, fg_reset_frames=3)
+    g.adapt = False
+    g.W[:] = 2.0
+    g.Wf[:] = 2.0
+    # Blocked by allow_fg_reset=False (double-talk): must not reset or accumulate streak
+    for i in range(0, 320 * 4, 320):
+        g.process(mic[i:i + 320], ref[i:i + 320], allow_fg_reset=False)
+    assert g.resets == 0 and float(np.abs(g.Wf).max()) > 0.0
+    # Allowed: requires 3 consecutive frames before resetting
+    g.process(mic[320 * 4:320 * 5], ref[320 * 4:320 * 5], allow_fg_reset=True)
+    g.process(mic[320 * 5:320 * 6], ref[320 * 5:320 * 6], allow_fg_reset=True)
+    assert g.resets == 0
+    g.process(mic[320 * 6:320 * 7], ref[320 * 6:320 * 7], allow_fg_reset=True)
+    assert g.resets == 1 and float(np.abs(g.Wf).max()) == 0.0

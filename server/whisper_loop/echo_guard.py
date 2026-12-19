@@ -127,7 +127,8 @@ class MdfEchoGuard:
     def __init__(self, taps_ms: float = 480, block_ms: float = 20.0, mu: float = 1.5,
                  window_ms: float = 200, threshold: float = 0.5, floor_rms: float = 30.0,
                  dual: bool = True, copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
-                 psd_beta: float = 0.65, postfilter: float = 0.0, postfilter_floor: float = 0.01):
+                 psd_beta: float = 0.65, postfilter: float = 0.0, postfilter_floor: float = 0.01,
+                 fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1):
         self.B = int(round(SR * block_ms / 1000.0))
         self.N = 2 * self.B
         self.K = self.B + 1
@@ -151,6 +152,9 @@ class MdfEchoGuard:
         self.e_psd = np.zeros(self.K, dtype=np.float64)
         self.y_psd = np.zeros(self.K, dtype=np.float64)
         self.e_prev = np.zeros(self.B, dtype=np.float64)
+        self.fg_reset_ratio = fg_reset_ratio
+        self.fg_reset_frames = max(1, int(fg_reset_frames))
+        self._fg_reset_streak = 0
         self.copies = 0
         self.resets = 0
         self.win = int(SR * window_ms / 1000)
@@ -204,7 +208,7 @@ class MdfEchoGuard:
 
         return out, ef, eb
 
-    def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    def process(self, mic: np.ndarray, ref: np.ndarray, allow_fg_reset: bool = True) -> np.ndarray:
         mic = mic.astype(np.float64)
         ref = ref.astype(np.float64)
         n = len(mic)
@@ -253,12 +257,20 @@ class MdfEchoGuard:
             if em > floor_e and better:
                 self.Wf[:] = self.W; self.copies += 1
                 self.res_hist[:] = self.bg_hist
+                self._fg_reset_streak = 0
             elif em > floor_e and ((ebg > 1.25 * efg and efg < 0.8 * em) or ebg > 2.0 * max(efg, em)):
                 self.W[:] = self.Wf
                 self.bg_hist[:] = self.res_hist
-            elif em > floor_e and float(ref @ ref) >= self.ref_floor_e and efg > 1.1 * em:
-                self.Wf[:] = 0.0; self.resets += 1
-                self.res_hist[:] = self.mic_hist  # output is now raw mic: stop cascading resets
+                self._fg_reset_streak = 0
+            elif (allow_fg_reset and em > floor_e and float(ref @ ref) >= self.ref_floor_e
+                  and efg > self.fg_reset_ratio * em):
+                self._fg_reset_streak += 1
+                if self._fg_reset_streak >= self.fg_reset_frames:
+                    self.Wf[:] = 0.0; self.resets += 1
+                    self.res_hist[:] = self.mic_hist  # output is now raw mic: stop cascading resets
+                    self._fg_reset_streak = 0
+            else:
+                self._fg_reset_streak = 0
         return out
 
     def residual_ratio(self) -> float:
