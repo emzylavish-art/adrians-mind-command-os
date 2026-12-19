@@ -2,10 +2,10 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**HEAD:** `1c200803aa44362870b9164dda060864357349d9` (`test(skill-forge): correct harvest recovery assertions`)
-**Last confirmed push:** `1c200803aa44362870b9164dda060864357349d9` to `origin/arena/a104e426-adrians-mind-command-os`
+**Code HEAD at this checkpoint:** `3376c086` (`fix(skills): remove arbitrary catalog record ceiling`)
+**Last confirmed push:** `0a8e614` (`docs(account-1): record architecture inventory and checkpoint`) to `origin/arena/a104e426-adrians-mind-command-os`; code commit `3376c086` is committed locally but not yet pushed.
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Working tree at checkpoint start:** clean before the two inventory docs in this change package.
+**Working tree at checkpoint update:** checkpoint text is being updated; no other changes are intended.
 
 ## Current responsibilities and ownership
 
@@ -42,11 +42,12 @@ See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository
 
 ## In progress
 
-- The initial repository architecture inventory and continuation checkpoint are drafted in the active branch; final whitespace/APEX checks and commit/push remain.
+- `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` and this continuation checkpoint are committed and pushed in `0a8e614`.
+- Removed the arbitrary parser-level 10,000-skill ceiling in `3376c086`; the synthetic 10,001-row validation regression passes. The change is committed locally and awaiting push; it does not solve whole-document persistence, API payload, or client-side search constraints.
 
 ## Next concrete steps
 
-1. Run final whitespace/APEX checks for the two docs, commit and push on the active branch.
+1. Push verified code commit `3376c086` to the active branch and confirm the hosted checks.
 2. Inspect migrations, SQL interfaces, route consumers, and existing test fakes to design an additive catalog-row migration with resumable backfill, compatibility reads, stable cursor pagination, server filters, and safe concurrent revision semantics.
 3. Add scale and compatibility tests using clearly marked synthetic data; avoid claiming unrun benchmark sizes.
 4. Audit the appearance control lifecycle and define scope/precedence before changing the two separate theme stores.

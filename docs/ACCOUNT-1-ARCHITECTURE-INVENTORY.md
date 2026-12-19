@@ -1,6 +1,6 @@
 # Account 1 architecture inventory
 
-**Evidence snapshot:** current checkout on `arena/a104e426-adrians-mind-command-os`, HEAD `1c200803aa44362870b9164dda060864357349d9`. This is a repository inspection, not a live production audit. No production database was queried and no live harvest or external capability execution was performed.
+**Evidence snapshot:** current checkout on `arena/a104e426-adrians-mind-command-os`, including code commit `3376c086` (record-count ceiling removal). This is a repository inspection, not a live production audit. No production database was queried and no live harvest or external capability execution was performed.
 
 Status labels: **verified existing** means code/schema/docs exist; **verified functional** means a relevant automated test or hosted check exercised the behavior; **incomplete** means some of the lifecycle exists but the full requested behavior is not present; **unknown** means the repository does not establish the claim.
 
