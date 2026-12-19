@@ -4,9 +4,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const DEFAULT_BASELINE_SHA = "2332fecfbd76d496d9251795b9399ee7f11002f";
+const DEFAULT_BASELINE_SHA = "2332fecfbd76d496d9251795b9399ee7f11002f3";
 const DEFAULT_V22_SHA = "dab0711d874d373afcf47470a7ac48b9b648ea7d";
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|swrast|lavapipe|software(?: rasterizer| renderer)?|basic render driver/i;
+const MIN_DECISION_PAIRS = 5;
+const FULL_GIT_SHA = /^[a-f\d]{40}$/i;
 const HIDE_STAGE_OVERLAYS = `
   .nexus-stage > :not(.nexus-canvas) { display: none !important; }
   .nexus-stage::before, .nexus-stage::after,
@@ -59,13 +61,15 @@ export function parseArgs(argv) {
       options.height = Number(match[2]);
     } else if (key === "pairs" || key === "warmupMs" || key === "sampleMs" || key === "refreshHz") {
       const number = Number(value);
-      if (!Number.isInteger(number) || number < 1) throw new Error(`${arg} must be a positive integer`);
+      if (!Number.isSafeInteger(number) || number < 1) throw new Error(`${arg} must be a positive safe integer`);
       options[key] = number;
     } else {
       options[key] = value;
     }
   }
-  if (options.width < 1 || options.height < 1) throw new Error("--viewport dimensions must be positive integers");
+  if (!Number.isSafeInteger(options.width) || !Number.isSafeInteger(options.height) || options.width < 1 || options.height < 1) {
+    throw new Error("--viewport dimensions must be positive safe integers");
+  }
   if (!options.baselineUrl || !options.v22Url || !options.out) {
     throw new Error("--baseline-url, --v22-url, and --out are required (use --help for details)");
   }
@@ -75,8 +79,24 @@ export function parseArgs(argv) {
     if (parsed.username || parsed.password) throw new Error(`${key} must not contain embedded credentials`);
     options[key] = parsed.toString();
   }
-  if (!options.smoke && options.baselineUrl === options.v22Url) {
-    throw new Error("Baseline and v22 URLs must differ outside --smoke mode");
+  if (!options.smoke) {
+    const withoutFragment = (value) => {
+      const parsed = new URL(value);
+      parsed.hash = "";
+      return parsed.toString();
+    };
+    if (withoutFragment(options.baselineUrl) === withoutFragment(options.v22Url)) {
+      throw new Error("Baseline and v22 URLs must identify distinct HTTP resources outside --smoke mode");
+    }
+    if (!FULL_GIT_SHA.test(options.baselineSha) || !FULL_GIT_SHA.test(options.v22Sha)) {
+      throw new Error("Decision-grade mode requires full 40-character hexadecimal commit IDs for both revisions");
+    }
+    if (options.baselineSha.toLowerCase() === options.v22Sha.toLowerCase()) {
+      throw new Error("Baseline and v22 commit IDs must differ outside --smoke mode");
+    }
+    if (options.pairs < MIN_DECISION_PAIRS) {
+      throw new Error(`Decision-grade mode requires at least ${MIN_DECISION_PAIRS} paired repetitions; use --smoke only to validate the harness`);
+    }
   }
   const gpuAttestation = options.gpuAttestation?.trim() ?? "";
   if (!options.smoke && (!gpuAttestation || /^(?:<.*>|todo|unknown|placeholder)$/i.test(gpuAttestation))) {
@@ -107,6 +127,9 @@ export function buildRunOrder(pairs) {
 
 export function summarizeIntervals(intervals, refreshHz = 60) {
   if (!intervals.length) throw new Error("Cannot summarize an empty frame interval sample");
+  if (!intervals.every((value) => Number.isFinite(value) && value > 0)) {
+    throw new Error("Frame intervals must be positive finite numbers");
+  }
   if (!Number.isFinite(refreshHz) || refreshHz <= 0) throw new Error("refreshHz must be a positive finite number");
   const sorted = [...intervals].sort((a, b) => a - b);
   const percentile = (fraction) => sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)];
@@ -134,7 +157,7 @@ function helpText() {
     --out /tmp/cosmos-render-budget.json
 
 Options:
-  --pairs N          Paired repetitions; default 5 (alternating AB / BA order)
+  --pairs N          Paired repetitions; default/minimum 5 outside --smoke (alternating AB / BA order)
   --warmup-ms N      Warm-up per run; default 10000
   --sample-ms N      rAF sample duration per run; default 30000
   --viewport WxH     Fixed viewport; default 576x1024; deviceScaleFactor is 1
@@ -146,8 +169,9 @@ Options:
   --smoke            1 short pair; permits software renderer and always marks output invalid for decisions
   --help             Show this message
 
-Decision-grade runs fail closed on software/unknown WebGL renderer, incorrect Cosmos state,
-canvas visibility below 98%, or browser/page errors. The script measures rAF pacing, not direct GPU time.`;
+Decision-grade runs require distinct HTTP resources and full distinct Git commit IDs. They fail closed
+on software/unknown WebGL renderer, incorrect Cosmos state, canvas visibility below 98%, invalid samples,
+or browser/page errors. JSON schema v2 includes per-pair deltas and cross-pair spread. The script measures rAF pacing, not direct GPU time.`;
 }
 
 async function inspectScene(page) {
@@ -293,6 +317,61 @@ function groupSummary(runs, revision) {
   };
 }
 
+const DELTA_METRICS = [
+  "medianMs",
+  "p95Ms",
+  "p99Ms",
+  "percentOverRefreshBudget",
+  "percentOverDoubleBudget",
+];
+
+function summarizeDeltaValues(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const sampleStdDev = values.length > 1
+    ? Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1))
+    : null;
+  return {
+    mean,
+    median: sorted[Math.floor((sorted.length - 1) / 2)] / 2 + sorted[Math.ceil((sorted.length - 1) / 2)] / 2,
+    min: sorted[0],
+    max: sorted[sorted.length - 1],
+    sampleStdDev,
+  };
+}
+
+export function summarizePairedRuns(runs) {
+  if (!Array.isArray(runs) || runs.length === 0 || runs.length % 2 !== 0) {
+    throw new Error("Paired run summaries require a nonempty, even number of runs");
+  }
+  const pairs = [];
+  for (let start = 0; start < runs.length; start += 2) {
+    const pairRuns = runs.slice(start, start + 2);
+    const baseline = pairRuns.find((run) => run.revision === "baseline");
+    const v22 = pairRuns.find((run) => run.revision === "v22");
+    if (!baseline || !v22) throw new Error(`Run pair ${start / 2 + 1} must contain one baseline and one v22 run`);
+    const deltaV22MinusBaseline = Object.fromEntries(DELTA_METRICS.map((metric) => {
+      const baselineValue = baseline.statistics?.[metric];
+      const v22Value = v22.statistics?.[metric];
+      if (!Number.isFinite(baselineValue) || !Number.isFinite(v22Value)) {
+        throw new Error(`Run pair ${start / 2 + 1} has invalid ${metric} statistics`);
+      }
+      return [metric, v22Value - baselineValue];
+    }));
+    pairs.push({
+      pairIndex: start / 2 + 1,
+      order: pairRuns.map((run) => run.revision),
+      runIndices: { baseline: baseline.runIndex, v22: v22.runIndex },
+      deltaV22MinusBaseline,
+    });
+  }
+  const spread = Object.fromEntries(DELTA_METRICS.map((metric) => [
+    metric,
+    summarizeDeltaValues(pairs.map((pair) => pair.deltaV22MinusBaseline[metric])),
+  ]));
+  return { pairs, spread };
+}
+
 async function writeReport(path, report) {
   const outputPath = resolve(path);
   await mkdir(dirname(outputPath), { recursive: true });
@@ -316,7 +395,7 @@ async function main(argv) {
 
   const startedAt = new Date().toISOString();
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     status: "running",
     validForPhysicalGpuComparison: false,
     mode: options.smoke ? "smoke-only" : "paired-renderer-gated-and-attested",
@@ -354,16 +433,20 @@ async function main(argv) {
       && Boolean(options.gpuAttestation?.trim())
       && report.runs.length === order.length
       && report.runs.every((run) => !run.softwareRenderer && run.probe.hasUnmaskedRenderer);
+    const baselineSummary = groupSummary(report.runs, "baseline");
+    const v22Summary = groupSummary(report.runs, "v22");
+    const pairedRunDeltas = summarizePairedRuns(report.runs);
     report.summary = {
-      baseline: groupSummary(report.runs, "baseline"),
-      v22: groupSummary(report.runs, "v22"),
+      baseline: baselineSummary,
+      v22: v22Summary,
       pairedDeltaV22MinusBaseline: {
-        meanRunMedianMs: groupSummary(report.runs, "v22").meanRunMedianMs - groupSummary(report.runs, "baseline").meanRunMedianMs,
-        meanRunP95Ms: groupSummary(report.runs, "v22").meanRunP95Ms - groupSummary(report.runs, "baseline").meanRunP95Ms,
-        meanRunP99Ms: groupSummary(report.runs, "v22").meanRunP99Ms - groupSummary(report.runs, "baseline").meanRunP99Ms,
-        meanPercentOverRefreshBudget: groupSummary(report.runs, "v22").meanPercentOverRefreshBudget - groupSummary(report.runs, "baseline").meanPercentOverRefreshBudget,
-        meanPercentOverDoubleBudget: groupSummary(report.runs, "v22").meanPercentOverDoubleBudget - groupSummary(report.runs, "baseline").meanPercentOverDoubleBudget,
+        meanRunMedianMs: pairedRunDeltas.spread.medianMs.mean,
+        meanRunP95Ms: pairedRunDeltas.spread.p95Ms.mean,
+        meanRunP99Ms: pairedRunDeltas.spread.p99Ms.mean,
+        meanPercentOverRefreshBudget: pairedRunDeltas.spread.percentOverRefreshBudget.mean,
+        meanPercentOverDoubleBudget: pairedRunDeltas.spread.percentOverDoubleBudget.mean,
       },
+      pairedRunDeltas,
     };
     if (options.smoke) report.blocker = "Harness smoke only; software-renderer results are not GPU evidence and must not inform rendering changes.";
   } catch (error) {
