@@ -67,6 +67,7 @@ class EchoCancelIn(FrameProcessor):
                  level_max_ratio: float | None = None,
                  level_soft_knee: bool = False, level_soft_knee_floor: float = 2.0,
                  level_soft_knee_release: float = 0.0,
+                 level_soft_knee_erl_ref: float | None = None,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
@@ -123,8 +124,10 @@ class EchoCancelIn(FrameProcessor):
         self.level_soft_knee = bool(level_soft_knee)
         self.level_soft_knee_floor = float(level_soft_knee_floor)
         self.level_soft_knee_release = min(0.99, max(0.0, float(level_soft_knee_release)))
+        self.level_soft_knee_erl_ref = float(level_soft_knee_erl_ref) if level_soft_knee_erl_ref is not None else None
         self.level_soft_frames = 0
         self.level_soft_release_frames = 0
+        self.level_soft_erl_tightened = 0
         self._soft_knee_gain = 0.0
         self._level_active = False
         self._last_eff_ratio: float | None = None
@@ -282,7 +285,11 @@ class EchoCancelIn(FrameProcessor):
                     self._soft_knee_gain = 0.0
                 elif (level_hit and self.level_soft_knee
                         and self._level_erl is not None and self._last_eff_ratio is not None):
-                    _lo = self.level_soft_knee_floor * self._level_erl * self._level_env
+                    _floor = self.level_soft_knee_floor
+                    if self.level_soft_knee_erl_ref is not None and self._level_erl > self.level_soft_knee_erl_ref:
+                        _floor = _floor * float(np.sqrt(self._level_erl / max(self.level_soft_knee_erl_ref, 1e-6)))
+                        self.level_soft_erl_tightened += 1
+                    _lo = _floor * self._level_erl * self._level_env
                     _hi = self._last_eff_ratio * self._level_env
                     _me = float(mic_f @ mic_f)
                     _raw_gain = _gain

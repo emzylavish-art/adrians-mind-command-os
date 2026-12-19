@@ -672,3 +672,55 @@ def test_level_soft_knee_release_bridges_dip_without_opening_on_echo():
     assert np.mean(rms7[23:25]) > np.mean(rms0[23:25]) * 3.0
     # After speech ends (frames 40..44): decayed back to res_gain
     assert np.mean(rms7[40:45]) <= np.mean(rms0[40:45]) * 1.05
+
+
+def test_level_soft_knee_erl_ref_tightens_floor_at_high_erl():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run(erl_ref, erl_val):
+        rng = np.random.default_rng(77)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        ec = EchoCancelIn(
+            ref, taps_ms=200, backend="mdf", level_k=4.0, res_gain=0.05,
+            level_max_ratio=0.75, level_soft_knee=True, level_soft_knee_floor=2.0,
+            level_soft_knee_erl_ref=erl_ref,
+        )
+        ec.guard.adapt = False
+        outs = []
+        async def push(f, d): outs.append(np.frombuffer(f.audio, dtype=np.int16).astype(np.float64))
+        ec.push_frame = push
+        # Warm up _level_tail on delayed ref frames (t_cap >= 0.08 s)
+        for n in range(4, 15):
+            t_cap = (n + 1) * 0.02
+            ec._level_erl = erl_val
+            ec._erl_hist.clear()
+            ec._erl_hist.extend([erl_val] * 5)
+            r_seg = ref.read(t_cap - 0.06, 320)
+            r_e = float(r_seg @ r_seg)
+            dec = float(np.exp(-20.0 / 60.0))
+            next_env = 0.5 * r_e + 0.5 * (ec._level_tail * dec + (1.0 - dec) * r_e)
+            # 2.5x erl * env: above base floor 2.0, below tightened floor 2.0 * sqrt(0.24 / 0.12) = 2.83
+            target_e = 2.5 * erl_val * next_env
+            v = rng.normal(0, 1.0, 320)
+            v = v * np.sqrt(target_e / float(v @ v))
+            f = InputAudioRawFrame(
+                audio=np.clip(v, -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = t_cap
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec, float(np.sqrt(np.mean(outs[-1] ** 2)))
+
+    ec_base, rms_base = asyncio.run(run(None, 0.24))
+    ec_tight, rms_tight = asyncio.run(run(0.12, 0.24))
+    ec_low, rms_low = asyncio.run(run(0.12, 0.05))
+    assert ec_base.level_soft_erl_tightened == 0
+    assert ec_tight.level_soft_erl_tightened > 0
+    # At high ERL (0.24 > 0.12), tightened floor keeps the 2.5x peak pinned at res_gain (0.05)
+    assert rms_tight < rms_base * 0.5
+    # At low ERL (0.05 <= 0.12), erl_ref does not tighten
+    assert ec_low.level_soft_erl_tightened == 0
