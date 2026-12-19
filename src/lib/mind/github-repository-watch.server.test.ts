@@ -262,3 +262,20 @@ test("a 404 answer during a half-open trial closes the watch breaker", async () 
   assert.equal(result.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 is a live GitHub API answer, not an outage");
 });
+
+test("a malformed 2xx GitHub payload resolves a half-open watch trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-shape:github:watch";
+  const base = { fetchImpl: async () => Response.json({ message: "boom" }, { status: 503 }), now: () => new Date(clock), save: async () => ({ reportId: "r", revision: 1 }), list: async () => ({ items: [], nextCursor: null }), circuits, circuitKey: key };
+  await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-shape" }, base);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const malformed = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-shape" }, {
+    ...base,
+    fetchImpl: async () => new Response("not json", { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  assert.equal(malformed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "malformed 2xx JSON from GitHub is an answer, not an outage");
+});

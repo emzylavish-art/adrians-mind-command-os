@@ -379,6 +379,9 @@ function httpStatusFromError(error: unknown): number | null {
   const message = error instanceof Error ? error.message : "";
   const explicit = /\bHTTP (5\d\d)\b/.exec(message);
   if (explicit) return Number(explicit[1]);
-  if (/returned invalid JSON|larger than the research limit|unexpected repository listing/i.test(message)) return 500;
+  // A malformed/oversize 2xx payload or an unexpected listing shape came from a
+  // live GitHub API: return a non-retryable status so the breaker resolves the
+  // trial as success rather than recording an outage.
+  if (/returned invalid JSON|larger than the research limit|unexpected repository listing/i.test(message)) return 422;
   return null;
 }
