@@ -168,18 +168,35 @@ async function scopedFileOperation(sql: Sql, owner: string, body: AccountFileReq
     });
   }
   if (body.confirm !== true) return response({ ok: false, error: "Confirm the file change." }, 400);
+  const to = operation === "rename" ? accountFilePath(body.to) : null;
+  if (operation === "rename" && (!to || to === path)) return response({ ok: false, error: "Choose a different destination inside your workspace." }, 400);
   try {
     return await mutate(async (tx) => {
-      const [current] = await tx.query<{ text_copy: string }>(`select text_copy from ${table} where ${pathWhere} for update`, [...scope, path]);
+      const states = projectId === null ? await lockGlobalFileStates(tx, owner, operation === "rename" ? [path, to!] : [path]) : null;
+      const [current] = await tx.query<{ text_copy: string; generation?: number | string }>(
+        `select text_copy${projectId === null ? ",generation" : ""} from ${table} where ${pathWhere} for update`, [...scope, path],
+      );
       if (!current) return missing();
       if (typeof body.expectedRevision !== "string" || !reviewedFileMatches(current.text_copy, body)) return conflict();
       if (operation === "rename") {
-        const to = accountFilePath(body.to);
-        if (!to) return response({ ok: false, error: "Choose a destination inside your workspace." }, 400);
-        await tx.query(`update ${table} set path=${param(2)}, updated_at=now() where ${pathWhere}`, [...scope, path, to]);
-        return response({ ok: true, path, to, revision: fileRevision(current.text_copy) });
+        const sourceGeneration = states ? (states.get(path) ?? 0) + 1 : undefined;
+        const destinationGeneration = states
+          ? Math.max(states.get(to!) ?? 0, Number(current.generation ?? 0)) + 1
+          : undefined;
+        if (projectId === null) {
+          await tx.query(
+            `update ${table} set path=${param(2)},generation=${param(3)},updated_at=now() where ${pathWhere}`,
+            [...scope, path, to, destinationGeneration],
+          );
+          await updateGlobalFileState(tx, owner, path, sourceGeneration!, null);
+          await updateGlobalFileState(tx, owner, to!, destinationGeneration!, fileRevision(current.text_copy));
+        } else {
+          await tx.query(`update ${table} set path=${param(2)},updated_at=now() where ${pathWhere}`, [...scope, path, to]);
+        }
+        return response({ ok: true, path, to, revision: fileRevision(current.text_copy), ...(destinationGeneration !== undefined ? { generation: destinationGeneration } : {}) });
       }
       await tx.query(`delete from ${table} where ${pathWhere}`, [...scope, path]);
+      if (states) await updateGlobalFileState(tx, owner, path, (states.get(path) ?? 0) + 1, null);
       return response({ ok: true, path });
     });
   } catch (error) {
