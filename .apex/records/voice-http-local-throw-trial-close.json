@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open voice HTTP transcription and speech breaker leases when a local throw happens after admission before any upstream answer.",
+  "constraints": "Upstream status classification is unchanged; paused-stage refusals never settle.",
+  "sourceOfTruth": "src/lib/mind/voice/http.server.ts, voice http tests, docs/integrations/resilience.md.",
+  "scope": "Wrap dispatchTranscription and the speakSelected runSettledDispatch call so a local throw settles the admitted breaker before rethrowing.",
+  "acceptanceCriteria": [
+    "A local throw after admission in STT/TTS settles the breaker as success before rethrowing.",
+    "Voice HTTP tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added try/catch settlements in the STT and TTS handlers after circuit admission.",
+    "files": [
+      "src/lib/mind/voice/http.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test voice/http-budget.test.ts voice/usage.test.ts voice/explicit-provider.test.ts -> 27 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Local failures after admission no longer hold stage leases; real upstream outages still count."
+}

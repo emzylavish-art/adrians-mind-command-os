@@ -24,6 +24,13 @@ describe("voice call route circuit gating", () => {
     assert.doesNotMatch(source, /could not be read\|timed out/, "an unreadable 2xx body is not an upstream outage");
   });
 
+  it("settles each admitted breaker when a local step throws before an answer", () => {
+    assert.match(source, /speechStage\.finish\(\{ ok: false, error: "The speech stage failed locally\." \}\)/);
+    assert.match(source, /transcriptionStage\.finish\(\{ ok: false, error: "The transcription stage failed locally\." \}\)/);
+    assert.match(source, /providerCircuits\.success\(answerKey\);/);
+    assert.match(source, /replyStage\.finish\(\{ ok: false, error: "The speech stage failed locally\." \}\)/);
+  });
+
   it("production defaults to the shared registries and allows injected ones for tests", () => {
     assert.match(source, /sharedIntegrationCircuits, sharedProviderCircuits/);
     assert.match(source, /deps\.circuits === undefined \? sharedIntegrationCircuits : deps\.circuits/);
