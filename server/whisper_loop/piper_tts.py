@@ -31,6 +31,9 @@ VOICE = Path(__file__).resolve().parents[2] / ".models" / "piper" / "en_US-lessa
 _CACHE: dict[str, PiperVoice] = {}
 TURN_SRC_KEY = "vs_turn_src_id"
 PREFIX = "[whisper-llm] "
+# Small sink pre-buffer lead when pace=True so the next 20 ms chunk arrives before
+# PlaybackRef.play_end despite asyncio.sleep wake jitter (eliminates zero micro-gaps).
+_PACE_LEAD_S = 0.004
 
 
 def voice_available(path: Path = VOICE) -> bool:
@@ -45,7 +48,7 @@ def load_voice(path: Path = VOICE) -> PiperVoice:
 
 class PiperTTS(FrameProcessor):
     def __init__(self, voice_path: Path | None = None, pace: bool = False, **kwargs):
-        """pace=True sleeps 20 ms per chunk (playback-rate sink stand-in, used by probes);
+        """pace=True schedules chunks at 1.0x real time (playback-rate sink stand-in, used by probes);
         live, the output transport does the pacing."""
         super().__init__(**kwargs)
         self.pace = pace
@@ -64,6 +67,7 @@ class PiperTTS(FrameProcessor):
         loop = asyncio.get_running_loop()
         it = iter(voice.synthesize(text))
         first = True
+        pace_end: float | None = None
         await self.push_frame(TTSStartedFrame(), direction)
         while gen == self._gen:
             chunk = await loop.run_in_executor(None, next, it, None)
@@ -74,14 +78,27 @@ class PiperTTS(FrameProcessor):
             for i in range(0, len(data), step):
                 if gen != self._gen:
                     return  # barge-in: stop mid-sentence
-                await self.push_frame(TTSAudioRawFrame(audio=data[i:i + step], sample_rate=rate, num_channels=1), direction)
+                sub = data[i:i + step]
+                if not sub:
+                    continue
+                now = time.perf_counter()
+                await self.push_frame(TTSAudioRawFrame(audio=sub, sample_rate=rate, num_channels=1), direction)
                 self.chunks_pushed += 1
                 if first:
-                    now = time.perf_counter()
                     self.first_audio_ms.append((now - t0) * 1000.0)
                     self.first_audio_t.append(now)
                     first = False
-                await asyncio.sleep(0.02 if self.pace else 0)
+                if self.pace:
+                    dur = len(sub) / (rate * 2)
+                    # Anchor to PlaybackRef's contiguous end when on schedule; re-anchor
+                    # to now if synthesis stalled past pace_end so we never burst-dump.
+                    base = now if pace_end is None or now > pace_end else pace_end
+                    pace_end = base + dur
+                    wait = pace_end - _PACE_LEAD_S - time.perf_counter()
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                else:
+                    await asyncio.sleep(0)
         if gen == self._gen:
             self.speaking = False
             await self.push_frame(TTSStoppedFrame(), direction)

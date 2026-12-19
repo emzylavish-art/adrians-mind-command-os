@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -15,11 +16,13 @@ for p in (_HERE, _HERE.parent / "speak_state"):
 
 pytest.importorskip("piper")
 
-from pipecat.frames.frames import TextFrame, TTSAudioRawFrame  # noqa: E402
+from pipecat.frames.frames import Frame, TextFrame, TTSAudioRawFrame  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 from pipecat.tests.utils import SleepFrame, run_test  # noqa: E402
 
 from bus_feeder import SpeakStateBusFeeder  # noqa: E402
+from echo_cancel import PlaybackRef  # noqa: E402
 from piper_tts import PiperTTS, voice_available  # noqa: E402
 from speak_state_bridge import SpeakStateBridge  # noqa: E402
 
@@ -50,3 +53,37 @@ def test_piper_speaks_then_bargein_stops_it():
     audio = [f for f in down if isinstance(f, TTSAudioRawFrame)]
     assert audio and tts.speaking is False
     assert len(audio) < 100  # cut well before the full sentence (~3 s = 150 chunks)
+
+
+def test_piper_paced_chunks_contiguous_in_playback_ref():
+    """Absolute chunk scheduling keeps PlaybackRef free of per-chunk zero micro-gaps at 1.0x rate."""
+    class _RefTap(FrameProcessor):
+        def __init__(self, ref: PlaybackRef):
+            super().__init__()
+            self.ref = ref
+
+        async def process_frame(self, frame: Frame, direction: FrameDirection):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, TTSAudioRawFrame):
+                self.ref.write(frame.audio, frame.sample_rate)
+            await self.push_frame(frame, direction)
+
+    async def go():
+        ref = PlaybackRef(keep_s=10.0)
+        tts = PiperTTS(pace=True)
+        t0 = time.perf_counter()
+        await run_test(
+            Pipeline([tts, _RefTap(ref)]),
+            frames_to_send=[TextFrame(text="This single sentence verifies contiguous paced playback."), SleepFrame(sleep=0.05)],
+        )
+        return ref, time.perf_counter() - t0
+
+    ref, elapsed = asyncio.run(go())
+    assert len(ref.segs) >= 30
+    gaps_ms = [
+        (s1 - (s0 + len(x0) / 16000.0)) * 1000.0
+        for (s0, x0), (s1, x1) in zip(ref.segs, ref.segs[1:])
+    ]
+    audio_s = sum(len(x) for _, x in ref.segs) / 16000.0
+    assert max(gaps_ms) <= 0.01, f"unexpected PlaybackRef micro-gap: max={max(gaps_ms):.3f} ms"
+    assert elapsed >= audio_s * 0.9, f"paced TTS burst-dumped: elapsed={elapsed:.3f}s < audio={audio_s:.3f}s"
