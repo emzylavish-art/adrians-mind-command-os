@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open MCP discovery lease when a local bookkeeping throw escapes the admitted section after admission.",
+  "constraints": "All transport/HTTP outcomes keep their existing settlement; only an unexpected local throw after admission resolves the lease.",
+  "sourceOfTruth": "src/lib/mind/custom-connection.ts, src/lib/mind/custom-connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Extract the admitted refresh body and wrap it so an escape settles success; add a regression test where the publish write throws.",
+  "acceptanceCriteria": [
+    "A publish write that throws after a successful handshake still closes a half-open trial.",
+    "custom-connection tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Split refreshMcpAdmitted out and wrapped it to settle the breaker on escaping local throws, plus a regression test.",
+    "files": [
+      "src/lib/mind/custom-connection.ts",
+      "src/lib/mind/custom-connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test custom-connection.test.ts -> 25 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A persistent local bookkeeping failure keeps the breaker closed; genuine upstream outages still pause it."
+}

@@ -523,6 +523,29 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     }
     deps.circuits.admit(circuitKey);
   }
+  try {
+    return await refreshMcpAdmitted(db, userId, id, deps, row, circuitKey);
+  } catch (error) {
+    // Every transport/HTTP outcome is handled inside; a throw that escapes the
+    // admitted section is a local bookkeeping failure, so release the lease.
+    deps.circuits?.success(circuitKey);
+    throw error;
+  }
+}
+
+async function refreshMcpAdmitted(
+  db: ConnectionDb | null,
+  userId: string,
+  id: string,
+  deps: McpRefreshDeps,
+  row: RegistryRecord,
+  circuitKey: string,
+): Promise<PublicConnection> {
+  const url = row.url;
+  if (!url) {
+    deps.circuits?.success(circuitKey);
+    return { ...toPublic(row)!, error: "That connection has no endpoint. No tools were refreshed." };
+  }
   const revision = connectionRevision(row);
   const stillCurrent = async () => {
     try {
@@ -565,7 +588,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return fail("unauthorized", credential.error, "unauthorized");
   const token = credential.token;
-  const opened = await send(row.url, {
+  const opened = await send(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
@@ -609,7 +632,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     protocolHeaders["mcp-protocol-version"] = version;
   }
   if (opened.sessionId) {
-    const notified = await send(row.url, {
+    const notified = await send(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
@@ -621,7 +644,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
   const cursors = new Set<string>();
   let cursor: string | undefined;
   do {
-    const listed = await send(row.url, {
+    const listed = await send(url, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),

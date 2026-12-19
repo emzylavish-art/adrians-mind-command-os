@@ -937,3 +937,38 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     assert.equal(shape.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx tools/list body is not an outage");
   });
+
+it("a bookkeeping throw after MCP discovery admission releases the half-open trial", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  db.rows.push({ user_id: "owner", id: "mcp-throw", record: JSON.stringify({ id: "mcp-throw", label: "Throw", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+  let now = 4_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  await refreshMcp(db, "owner", "mcp-throw", { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never });
+  assert.equal(circuits.snapshot("mcp:mcp-throw")?.state, "open");
+  now = Date.parse(circuits.snapshot("mcp:mcp-throw")?.openUntil ?? "") + 1;
+  // A publish write that throws after a successful handshake must not hold the lease.
+  const originalQuery = db.query.bind(db);
+  let publishes = 0;
+  db.query = (async (sql: string, params?: unknown[]) => {
+    if (String(sql).includes("UPDATE mind_mcp_registry")) { publishes++; throw new Error("bookkeeping outage"); }
+    return originalQuery(sql as never, params as never);
+  }) as typeof db.query;
+  const listed = await refreshMcp(db, "owner", "mcp-throw", {
+    circuits, now: () => now,
+    fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      const payload = body.includes("tools/list")
+        ? { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} } }] } }
+        : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+    }) as never,
+  });
+  assert.equal(listed.state, "failed");
+  assert.ok(publishes >= 1, "the bookkeeping path ran");
+  assert.equal(circuits.snapshot("mcp:mcp-throw")?.state, "closed", "a local bookkeeping failure is not an outage");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
