@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { fileRevision } from "./file-revision.ts";
-import { persistWorkspaceFileOperation, saveWorkspaceFile, type KimiFileWriteIntent } from "./persist.ts";
+import { forgetWorkspaceFile, persistWorkspaceFileOperation, renameWorkspaceFile, saveWorkspaceFile, type KimiFileWriteIntent } from "./persist.ts";
 import type { Sql } from "../../db.ts";
 
 function adapter(driver: Pick<PGlite, "query">): Sql {
@@ -179,4 +179,30 @@ test("legacy saveWorkspaceFile rolls back its artifact when runtime readiness fa
   assert.equal(await saveWorkspaceFile("owner-a", "legacy.txt", "must roll back", sql), false);
   const files = await sql.query<{ count: number }>("select count(*)::int as count from mind_kimi_file where user_id=$1", ["owner-a"]);
   assert.equal(files[0]?.count, 0);
+});
+
+test("legacy hosted rename and delete advance generation state and invalidate historical receipts", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await schema(db);
+  const sql = adapter(db);
+  assert.equal(await saveWorkspaceFile("owner-a", "before.txt", "A", sql), true);
+  assert.equal(await renameWorkspaceFile("owner-a", "before.txt", "after.txt", sql), true);
+  const afterRename = await sql.query<{ path: string; generation: number }>(
+    "select path,generation from mind_kimi_file where user_id=$1", ["owner-a"],
+  );
+  const sourceState = await sql.query<{ generation: number; revision: string | null }>(
+    "select generation,revision from mind_kimi_file_write_state where user_id=$1 and path=$2", ["owner-a", "before.txt"],
+  );
+  const destState = await sql.query<{ generation: number; revision: string | null }>(
+    "select generation,revision from mind_kimi_file_write_state where user_id=$1 and path=$2", ["owner-a", "after.txt"],
+  );
+  assert.deepEqual(afterRename, [{ path: "after.txt", generation: 2 }]);
+  assert.deepEqual(sourceState, [{ generation: 2, revision: null }]);
+  assert.deepEqual(destState, [{ generation: 2, revision: fileRevision("A") }]);
+  assert.equal(await forgetWorkspaceFile("owner-a", "after.txt", sql), true);
+  const deletedState = await sql.query<{ generation: number; revision: string | null }>(
+    "select generation,revision from mind_kimi_file_write_state where user_id=$1 and path=$2", ["owner-a", "after.txt"],
+  );
+  assert.deepEqual(deletedState, [{ generation: 3, revision: null }]);
 });
