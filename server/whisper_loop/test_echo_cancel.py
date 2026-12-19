@@ -864,3 +864,21 @@ def test_echo_psd_beta_opt_in_wiring():
     ec_85 = EchoCancelIn(ref, backend="mdf", psd_beta=0.85)
     assert ec_def.guard.psd_beta == 0.65
     assert ec_85.guard.psd_beta == 0.85
+
+def test_echo_floor_rms_opt_in_wiring():
+    """Opt-in floor_rms passes through EchoCancelIn to MdfEchoGuard and NlmsEchoGuard without changing defaults."""
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ec_mdf_def = EchoCancelIn(ref, backend="mdf")
+    ec_nlms_def = EchoCancelIn(ref, backend="nlms")
+    ec_mdf_10 = EchoCancelIn(ref, backend="mdf", floor_rms=10.0)
+    ec_mdf_100 = EchoCancelIn(ref, backend="mdf", floor_rms=100.0)
+    ec_nlms_50 = EchoCancelIn(ref, backend="nlms", floor_rms=50.0)
+    assert ec_mdf_def.guard.floor_rms == 30.0
+    assert ec_nlms_def.guard.floor_rms == 100.0
+    assert ec_mdf_10.guard.floor_rms == 10.0
+    assert ec_mdf_10.guard.delta == ec_mdf_10.guard.N * (10.0 ** 2)
+    assert ec_mdf_10.guard.ref_floor_e == ec_mdf_10.guard.B * (10.0 ** 2)
+    assert ec_mdf_100.guard.floor_rms == 100.0
+    assert ec_mdf_100.guard.delta == ec_mdf_100.guard.N * (100.0 ** 2)
+    assert ec_nlms_50.guard.floor_rms == 50.0
+    assert ec_nlms_50.guard.delta == ec_nlms_50.guard.L * (50.0 ** 2)

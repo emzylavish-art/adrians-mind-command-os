@@ -71,6 +71,7 @@ class NlmsEchoGuard:
         self.wf = np.zeros(self.L, dtype=np.float64)
         self.copies = 0; self.resets = 0
         # regulariser: without it, near-silent playback plus mic noise blows the update up (measured cycle 068)
+        self.floor_rms = floor_rms
         self.delta = self.L * floor_rms ** 2
         self.w = np.zeros(self.L, dtype=np.float64)
         self.mu, self.threshold = mu, threshold
@@ -142,6 +143,7 @@ class MdfEchoGuard:
         self.psd_beta = psd_beta
         self.postfilter = postfilter
         self.postfilter_floor = postfilter_floor
+        self.floor_rms = floor_rms
         self.delta = self.N * (floor_rms ** 2)
         self.ref_floor_e = self.B * (floor_rms ** 2)
         self.W = np.zeros((self.M, self.K), dtype=np.complex128)
