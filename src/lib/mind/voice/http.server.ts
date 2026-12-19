@@ -148,7 +148,11 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
   }, deps.settle);
   if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
   if (!minted.ok) {
-    if (/returned 429|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(minted.error)) circuits?.failure(circuitKey, { status: null });
+    const mintedFailure = minted as { status?: number; retryAfterHeader?: string | null };
+    const mintedStatus = typeof mintedFailure.status === "number" ? mintedFailure.status : null;
+    if (mintedStatus === 429 || (mintedStatus !== null && (mintedStatus >= 500 || mintedStatus === 408)) || /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(minted.error)) {
+      circuits?.failure(circuitKey, { status: mintedStatus, retryAfterHeader: mintedStatus === 429 ? mintedFailure.retryAfterHeader ?? null : null });
+    }
     return providerOrNetwork(minted.error);
   }
   circuits?.success(circuitKey);
@@ -178,7 +182,11 @@ export async function handleVoiceStt(request: Request, deps: VoiceHttpDeps = {})
     { ...parsed, bytes: decoded.bytes }, { allowHandy: false, deps });
   if (circuits) {
     if (result.ok) circuits.success(circuitKey);
-    else if (result.code === "rate_limited" || result.code === "network_failure") circuits.failure(circuitKey, { status: null });
+    else if (result.code === "rate_limited" || result.code === "network_failure") {
+      const sttFailure = result as { status?: number; retryAfterHeader?: string | null };
+      const sttStatus = sttFailure.status ?? (result.code === "rate_limited" ? 429 : null);
+      circuits.failure(circuitKey, { status: sttStatus, retryAfterHeader: sttStatus === 429 ? sttFailure.retryAfterHeader ?? null : null });
+    }
   }
   return json(result, status);
 }
@@ -213,7 +221,11 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
   }, deps.settle);
   if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
   if (!spoken.ok) {
-    if (/returned 429|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(spoken.error)) circuits?.failure(circuitKey, { status: null });
+    const spokenFailure = spoken as { status?: number; retryAfterHeader?: string | null };
+    const spokenStatus = typeof spokenFailure.status === "number" ? spokenFailure.status : null;
+    if (spokenStatus === 429 || (spokenStatus !== null && (spokenStatus >= 500 || spokenStatus === 408)) || /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(spoken.error)) {
+      circuits?.failure(circuitKey, { status: spokenStatus, retryAfterHeader: spokenStatus === 429 ? spokenFailure.retryAfterHeader ?? null : null });
+    }
     return providerOrNetwork(spoken.error);
   }
   circuits?.success(circuitKey);

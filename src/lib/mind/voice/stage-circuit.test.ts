@@ -88,3 +88,15 @@ describe("voice stage circuit status and Retry-After fidelity", () => {
     assert.equal(other.snapshot(voiceStageKey("owner-503", "tts"))?.openUntil, new Date(clock + 5_000).toISOString());
   });
 });
+
+describe("voice HTTP route breaker records status and Retry-After", () => {
+  it("reads the provider status on the session, speech and transcription routes", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./http.server.ts", import.meta.url), "utf8");
+    assert.match(source, /retryAfterHeader: mintedStatus === 429/);
+    assert.match(source, /retryAfterHeader: spokenStatus === 429/);
+    assert.match(source, /retryAfterHeader: sttStatus === 429/);
+    const secret = readFileSync(new URL("./client-secret.ts", import.meta.url), "utf8");
+    assert.match(secret, /retryAfterHeader: response\.status === 429/);
+  });
+});

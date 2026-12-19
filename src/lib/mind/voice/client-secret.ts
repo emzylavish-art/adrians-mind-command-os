@@ -5,7 +5,7 @@ export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
-  | { ok: false; error: string };
+  | { ok: false; error: string; status?: number; retryAfterHeader?: string | null };
 
 export function formatClientSecretHttpError(status: number): string {
   if (status === 401 || status === 403) {
@@ -69,7 +69,7 @@ export async function mintRealtimeClientSecret(input: {
   }
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
-    return { ok: false, error: formatClientSecretHttpError(response.status) };
+    return { ok: false, error: formatClientSecretHttpError(response.status), status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null };
   }
   let payload: { value?: string; expires_at?: number };
   try {
