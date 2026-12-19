@@ -119,6 +119,9 @@ export async function codingFileRequest(input: {
     if (persisted.status === "replayed" && !persisted.current) {
       return fail("The original operation committed, but a newer account revision now exists. The historical receipt was preserved and no file was rewritten.", "replayed", true, generation);
     }
+    if (persisted.status === "replayed" && persisted.receipt.expectedRevision !== intent.expectedRevision) {
+      return fail("The original operation was already committed, but the local file no longer matches its original precondition. No replay write was performed.", "replayed", true, generation);
+    }
     if (persisted.status === "replayed" && diskMatchesAfter) {
       return {
         ok: true,
