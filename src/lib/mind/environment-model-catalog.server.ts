@@ -89,6 +89,9 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
   let state = "catalogued", error = "", entries: Record<string, unknown>[] = [];
   let discoveryStatus: number | null = null;
   let discoveryRetryAfter: string | null = null;
+  // True once a provider response returned 2xx: a later shape/size/pagination
+  // defect is the provider answering badly, not an unreachable destination.
+  let answeredOk = false;
   try {
     const url = new URL(provider === "ollama" ? target.base + "/api/tags" : target.base + (provider === "grok" ? "/language-models" : "/models"));
     if (provider === "gemini") url.searchParams.set("pageSize", "1000");
@@ -102,6 +105,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
         failure.retryAfterHeader = response.status === 429 ? response.headers?.get("retry-after") ?? null : null;
         throw failure;
       }
+      answeredOk = true;
       const payload = await readBoundedJson(response);
       const listed = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.models) ? payload.models : null;
       if (!listed) throw new Error("shape");
@@ -132,8 +136,16 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     error = status === 401 || status === 403 ? "The provider rejected model discovery credentials or permissions. Review the connection and refresh explicitly." : status === 429 ? "Model discovery is rate limited. Retry the refresh explicitly later; no inference was sent." : "Model discovery did not return a complete usable catalogue. Refresh explicitly; no inference or substitute model was sent.";
   }
   if (deps.circuits) {
+    // Only transport failures (no status) and 408/429/5xx are outages. A
+    // non-retryable refusal (401/403/404) or a schema/pagination defect still
+    // means the provider answered, so a half-open trial resolves rather than
+    // staying leased.
+    const upstreamOutage = discoveryStatus === null
+      ? !answeredOk // a transport throw is an outage; a bad 2xx body is not
+      : discoveryStatus === 429 || discoveryStatus === 408 || discoveryStatus >= 500;
     if (state === "catalogued") deps.circuits.success(circuitKey);
-    else deps.circuits.failure(circuitKey, { status: discoveryStatus, retryAfterHeader: discoveryRetryAfter });
+    else if (upstreamOutage) deps.circuits.failure(circuitKey, { status: discoveryStatus, retryAfterHeader: discoveryRetryAfter });
+    else deps.circuits.success(circuitKey);
   }
   const models = [...new Set(entries.map(row => String(row.id)))];
   const capabilities = catalogCapabilities(new URL(target.base).hostname, entries, models);

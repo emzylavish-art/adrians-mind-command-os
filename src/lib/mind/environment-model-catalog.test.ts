@@ -214,3 +214,21 @@ test("discovery circuit is keyed per provider so one provider's outage does not 
   assert.equal(circuits.snapshot("discovery:grok")?.state, "open");
   assert.equal(circuits.snapshot("discovery:openai")?.state, "closed");
 });
+
+test("a 401 discovery refusal and an unreadable shape resolve a half-open discovery breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const f = fixture();
+  let now = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => now, fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch });
+  assert.equal(circuits.snapshot("discovery:grok")?.state, "open");
+  now += 5_000;
+  const refused = await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => now, fetchImpl: (async () => new Response("{}", { status: 401 })) as typeof fetch });
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot("discovery:grok")?.state, "closed", "a 401 refusal is a live provider answer");
+  await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => now, fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch });
+  now += 5_000;
+  const unreadable = await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => now, fetchImpl: (async () => Response.json({ unexpected: true })) as typeof fetch });
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot("discovery:grok")?.state, "closed", "an unexpected shape from a live provider is not an outage");
+});

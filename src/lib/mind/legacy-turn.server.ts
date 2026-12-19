@@ -82,10 +82,16 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
     }
     if (!response.ok) {
       if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      // A non-retryable refusal still means Grok answered: release any trial lease.
+      else circuits?.success(circuitKey);
       return { ok: false as const, error: `Grok returned ${response.status}. Nothing was saved as a success.` };
     }
     const parsed = readModelPayload(await response.text());
-    if (!parsed.text) return { ok: false as const, error: "Grok returned an empty reply.", usage: parsed.usage, requestId: response.headers.get("x-request-id") };
+    if (!parsed.text) {
+      // Grok answered 2xx; an empty reply is not a transport outage.
+      circuits?.success(circuitKey);
+      return { ok: false as const, error: "Grok returned an empty reply.", usage: parsed.usage, requestId: response.headers.get("x-request-id") };
+    }
     circuits?.success(circuitKey);
     return { ok: true as const, text: parsed.text, model: reportedModel(parsed.model), modelTier: prepared.modelTier.selected,
       resolvedTier: prepared.modelTier.resolved, tierReason: prepared.modelTier.reason, requestId: response.headers.get("x-request-id"), usage: parsed.usage,
