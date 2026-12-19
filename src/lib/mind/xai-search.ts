@@ -239,10 +239,21 @@ export async function searchWithGrok(
   try {
     raw = await readBoundedResponseText(response);
     if (raw === null) {
+      // The provider answered with an oversize body: a shape defect, not an outage.
+      if (response.ok) circuits?.success(circuitKey);
+      else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: "The search provider returned a result that is too large. No citations were created." };
     }
     body = JSON.parse(raw) as unknown;
   } catch (caught) {
+    // The response status is already known here: settle the trial on what arrived
+    // (transport-level body failure stays unresolved unless a status was answered).
+    if (!options.signal?.aborted && !isTimeoutAbort(requestSignal, caught)) {
+      if (response.ok) circuits?.success(circuitKey);
+      else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+    }
     const error = options.signal?.aborted
       ? (isTimeoutAbort(options.signal, options.signal.reason) ? "Search timed out. No citations were created." : "Research stopped. No citations were created.")
       : isTimeoutAbort(requestSignal, caught) ? "Search timed out. No citations were created." : "The search provider returned an unreadable result. No citations were created.";

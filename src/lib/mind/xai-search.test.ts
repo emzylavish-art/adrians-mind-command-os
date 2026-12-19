@@ -95,3 +95,24 @@ it("xai search half-open trials close on a 2xx with no citations and on a client
   await run(400, { error: "bad request" });
   assert.equal(circuits.snapshot(key)?.state, "closed");
 });
+
+it("xai search trials close on an unreadable 2xx body and an oversize body", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 51_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-s2:research:search";
+  const opts = { apiKey: "fixture-not-real", circuits, circuitKey: key };
+  const failing = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+  await searchWithGrok("fixture query", { ...opts, fetchImpl: failing });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const unreadable = await searchWithGrok("fixture query", { ...opts, fetchImpl: (async () => new Response("<html>bad gateway page</html>", { status: 200 })) as unknown as typeof fetch });
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx body is a shape defect, not an outage");
+  await searchWithGrok("fixture query", { ...opts, fetchImpl: failing });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const oversize = await searchWithGrok("fixture query", { ...opts, fetchImpl: (async () => new Response("x".repeat(3_000_000), { status: 200 })) as unknown as typeof fetch });
+  assert.equal(oversize.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an oversize 2xx body is a shape defect, not an outage");
+});

@@ -354,6 +354,10 @@ async function performSingleSearch(input: {
       if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
         return { ok: false, configured: true, citations: [], error: SEARCH_TIMEOUT_REPLY };
       }
+      // The status line already arrived: settle the trial on what the provider answered
+      // instead of leaving the half-open lease held after a body-read interruption.
+      if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+      else circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: "The search provider returned an unreadable result. No citations were created." };
     }
     if (Buffer.byteLength(raw, "utf8") > MAX_SEARCH_RESPONSE_BYTES) {
