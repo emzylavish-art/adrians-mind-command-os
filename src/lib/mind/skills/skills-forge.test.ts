@@ -530,6 +530,28 @@ describe("Skill Forge harvest lease recovery", () => {
     assert.equal(called, false);
   });
 
+  it("prevents an expired worker from overwriting a newer lease holder", async () => {
+    const now = "2026-12-19T12:00:00.000Z";
+    const { sql, state, history } = makeSql();
+    let markStarted!: () => void;
+    let finishHarvest!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const blocked = new Promise<void>((resolve) => { finishHarvest = resolve; });
+    const running = runScheduledSkillForgeHarvest(sql, now, undefined, {
+      leaseMs: 30_000,
+      harvest: async (input) => { markStarted(); await blocked; return successfulHarvest(input); },
+    });
+    await started;
+    state.lease_token = "newer-worker";
+    state.lease_until = "2026-12-19T12:10:00.000Z";
+    finishHarvest();
+    const result = await running;
+    assert.deepEqual(result, { skipped: true, reason: "lease_lost" });
+    assert.equal(state.revision, 0);
+    assert.equal(state.lease_token, "newer-worker");
+    assert.equal(history.length, 0);
+  });
+
   it("releases a failed harvest and schedules a short retry instead of waiting a day", async () => {
     const now = "2026-12-19T12:00:00.000Z";
     const { sql, state, history } = makeSql();
