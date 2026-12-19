@@ -14,7 +14,7 @@
     "Changes are committed and pushed without force, exact remote HEAD is confirmed, and no device/production pairing or deployment occurs."
   ],
   "implementation": {
-    "summary": "Static repairs and contract tests are in progress. Original defects: the NSIS installer persisted its pairing code before manifest verification; the PowerShell installer generated keys, handshook, and wrote config before verifying the signed bundle; NSIS uninstall deleted its PowerShell cleanup helper without running it; and emergency stop performed network calls before process termination while local failures could be swallowed. Repairs add a URL-only signed-bundle preflight before pairing-code persistence, repeat verification before key generation/handshake/config/startup, atomic restricted-depth config writes, NSIS cleanup invocation/status handling, explicit local cleanup errors, and local-first emergency-stop behavior. A static post-handshake/local-persistence rollback gap remains. This Linux host has no PowerShell, Wine, container runtime or NSIS compiler; the P0 item must remain open for native tests and rollback follow-up.",
+    "summary": "Static repairs and contract tests are committed and pushed; native validation and failure rollback remain open. Original defects: the NSIS installer persisted its pairing code before manifest verification; the PowerShell installer generated keys, handshook, and wrote config before verifying the signed bundle; NSIS uninstall deleted its PowerShell cleanup helper without running it; and emergency stop performed network calls before process termination while local failures could be swallowed. Repairs add a URL-only signed-bundle preflight before pairing-code persistence, repeat verification before key generation/handshake/config/startup, atomic restricted-depth config writes, NSIS cleanup invocation/status handling, explicit local cleanup errors, and local-first emergency-stop behavior. A static post-handshake/local-persistence rollback gap remains. This Linux host has no PowerShell, Wine, container runtime or NSIS compiler; the P0 item must remain open for native tests and rollback follow-up.",
     "files": [
       "agent/windows/AdriansMind.nsi",
       "agent/windows/Emergency-Stop.ps1",
@@ -44,14 +44,15 @@
     "git diff --cached --check — passed.",
     "npm run apex:guard — passed; exactly 8 engineering files are covered by this record.",
     "No Windows PowerShell parsing/execution, NSIS compilation, installation, uninstall, emergency stop, registry/ACL/process behavior, or live/server revoke path has been run. No pairing code or device was used.",
-    "Final staged diff review passed across 12 scoped paths; no unrelated files, credentials or live-pairing data were introduced. Commit/push and remote verification remain pending."
+    "Final staged diff review passed across 12 scoped paths; no unrelated files, credentials or live-pairing data were introduced.",
+    "Committed as 08fef2c7a5c3d8bed45b6193aa9f08efeaca6ed8 and pushed to origin/dashboard/evolution-5h; git ls-remote matched local HEAD and the worktree is clean."
   ],
   "risks": "Static tests cannot establish PowerShell 5.1 parsing, NSIS compilation/exit-code semantics, registry behavior, ACLs, file replacement, process-tree termination, user-context details or server revocation on Windows. A server-accepted handshake followed by local config/ACL/registry/process-launch failure has no guaranteed transactional rollback and can leave server-side or local partial state; this is explicitly recorded in the report and must be addressed before closure. The manifest check also depends on trusting the unsigned NSIS/bootstrap to execute the preflight; it is not an independent Authenticode trust anchor. Native tests remain mandatory before checking the P0 backlog item.",
   "missionState": {
     "state": "IN PROGRESS",
-    "phase": "static-repairs-and-contract-tests-complete-pending-final-checks-and-native-windows",
-    "lastSuccessfulAction": "Added signed preflight ordering, NSIS uninstaller cleanup/status propagation, local-first emergency-stop behavior, explicit PowerShell cleanup exits, atomic config serialization, APEX NSIS classification, and six source-contract tests; 16 focused tests passed.",
-    "lastFailedAction": "Node v20.20.2 rejected --experimental-strip-types; full TypeScript-based/repository suite and Windows runtime testing are unavailable in the current host.",
-    "nextAction": "Commit and push these static repairs/report without marking the P0 backlog item complete; then arrange disposable Windows validation and address the post-handshake rollback gap before closure."
+    "phase": "static-repairs-pushed-pending-native-windows-validation-and-rollback",
+    "lastSuccessfulAction": "Added signed preflight ordering, NSIS uninstaller cleanup/status propagation, local-first emergency-stop behavior, explicit PowerShell cleanup exits, ACL hardening, atomic config serialization, APEX NSIS classification, and six source-contract tests; 16 focused tests passed. Commit 08fef2c7a5c3d8bed45b6193aa9f08efeaca6ed8 is pushed and remote-verified.",
+    "lastFailedAction": "npm run test exited 9 because Node v20.20.2 rejects --experimental-strip-types; no Windows runtime is available in this host.",
+    "nextAction": "Obtain a disposable Windows environment, address the post-handshake rollback gap, compile the NSIS installer, and execute install, uninstall, emergency-stop and failure-path tests before marking the P0 item complete."
   }
 }
