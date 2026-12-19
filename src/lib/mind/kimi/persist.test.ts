@@ -44,15 +44,15 @@ test("file artifact, generation, immutable receipt and runtime readiness commit 
   const state = await sql.query<{ generation: number; revision: string }>(
     "select generation,revision from mind_kimi_file_write_state where user_id=$1 and path=$2", ["owner-a", "src/app.ts"],
   );
-  const receipt = await sql.query<{ operation_id: string; generation: number; result_revision: string }>(
-    "select operation_id,generation,result_revision from mind_kimi_file_write_receipt where user_id=$1", ["owner-a"],
+  const receipt = await sql.query<{ operation_id: string; expected_generation: number; generation: number; result_revision: string }>(
+    "select operation_id,expected_generation,generation,result_revision from mind_kimi_file_write_receipt where user_id=$1", ["owner-a"],
   );
   const runtime = await sql.query<{ status: string }>(
     "select status from mind_kimi_runtime where user_id=$1 and id='hosted'", ["owner-a"],
   );
   assert.deepEqual(file, [{ text_copy: "revision A", generation: 1 }]);
   assert.deepEqual(state, [{ generation: 1, revision: fileRevision("revision A") }]);
-  assert.deepEqual(receipt, [{ operation_id: "session-a:1", generation: 1, result_revision: fileRevision("revision A") }]);
+  assert.deepEqual(receipt, [{ operation_id: "session-a:1", expected_generation: 0, generation: 1, result_revision: fileRevision("revision A") }]);
   assert.deepEqual(runtime, [{ status: "ready" }]);
 });
 
