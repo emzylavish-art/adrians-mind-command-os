@@ -70,3 +70,33 @@ describe("dictation refinement circuit breaker", () => {
     assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed");
   });
 });
+
+describe("dictation refinement half-open trial resolution", () => {
+  it("closes the breaker when a 2xx trial has an unreadable or rejected polish", async () => {
+    let clock = 20_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const fail = () => polishDictationWithXai({
+      text: "hello there", apiKey: "synthetic-key", circuits,
+      fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch,
+    });
+    await fail();
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open");
+    clock += 5_000;
+    const unreadable = await polishDictationWithXai({
+      text: "hello there", apiKey: "synthetic-key", circuits,
+      fetchImpl: (async () => new Response("not json", { status: 200 })) as typeof fetch,
+    });
+    assert.equal(unreadable.ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed", "a 2xx answer means the destination is up");
+
+    // A rejected polish (empty content) during a fresh trial also closes the breaker.
+    await fail();
+    clock += 5_000;
+    const rejected = await polishDictationWithXai({
+      text: "hello there", apiKey: "synthetic-key", circuits,
+      fetchImpl: (async () => new Response(JSON.stringify({ choices: [{ message: { content: "" } }] }), { status: 200 })) as typeof fetch,
+    });
+    assert.equal(rejected.ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed");
+  });
+});

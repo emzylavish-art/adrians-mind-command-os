@@ -109,10 +109,14 @@ export async function polishDictationWithXai(input: {
       skipped: true,
     };
   }
+  // The provider answered 2xx: the destination is up, so the breaker records
+  // success even if the body is unreadable or the polish is rejected. Otherwise a
+  // half-open trial would stay leased and keep blocking refinement after cooldown.
   let payload: { choices?: Array<{ message?: { content?: string } }> };
   try {
     payload = (await response.json()) as typeof payload;
   } catch {
+    circuits?.success(circuitKey);
     return {
       ok: false,
       error: "Optional LLM refinement returned unreadable JSON. Local refinement was kept.",
@@ -121,6 +125,6 @@ export async function polishDictationWithXai(input: {
   }
   const content = payload.choices?.[0]?.message?.content ?? "";
   const accepted = acceptPolishedText(text, String(content));
-  if (accepted.ok) circuits?.success(circuitKey);
+  circuits?.success(circuitKey);
   return accepted;
 }

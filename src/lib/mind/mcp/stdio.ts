@@ -55,6 +55,8 @@ export type StdioListResult =
 export type StdioCallResult = {
   status: StdioStatus;
   ok: boolean;
+  /** True when the server answered the JSON-RPC call, even with a tool-level error. */
+  transportOk?: boolean;
   text: string;
   stderr: string;
   data?: Record<string, unknown> | null;
@@ -347,6 +349,9 @@ export async function callStdioTool(
   return {
     status: isError || !content ? "error" : "ok",
     ok: !isError && Boolean(content),
+    // The process answered with a JSON-RPC result: a tool-level isError or empty
+    // content is not a server outage and must not count against the server breaker.
+    transportOk: true,
     text: content || "The MCP server returned no text. Nothing was invented.",
     stderr: outcome.stderr,
     data: structured,

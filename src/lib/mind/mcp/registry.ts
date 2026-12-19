@@ -724,7 +724,9 @@ export async function callRegistryTool(input: {
     }
     const result = await callStdioTool(stdioConfig(server), input.tool, args, input.stdio);
     if (stdioCircuits) {
-      if (result.ok) stdioCircuits.success(stdioKey);
+      // A tool-level error (isError) or an empty result is still a live server
+      // answer; only a missing transport response counts against the breaker.
+      if (result.ok || result.transportOk === true) stdioCircuits.success(stdioKey);
       else stdioCircuits.failure(stdioKey, { status: null });
     }
     return {

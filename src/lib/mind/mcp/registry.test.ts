@@ -191,6 +191,27 @@ describe("mcp registry", () => {
     assert.equal(activeStdioChildren(), 0);
   });
 
+  it("a tool-level error from a live command server does not count against its breaker", async () => {
+    const { sharedIntegrationCircuits } = await import("../integration-resilience.ts");
+    setMcpRegistryDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-reg-")));
+    const server = await registerFixture("tool-error-owner");
+    const key = "owner:tool-error-owner:mcp:" + server.id;
+    await setServerEnabled("tool-error-owner", server.id, true);
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const called = await callRegistryTool({ userId: "tool-error-owner", serverId: server.id, tool: "fail", args: {}, getSql: noSql, isHalted: () => false });
+        assert.equal(called.ok, false);
+        assert.equal(called.status, "error");
+        assert.match(called.text, /fixture failure/);
+      }
+      const snap = sharedIntegrationCircuits.snapshot(key);
+      assert.notEqual(snap?.state, "open", "tool-level errors must not pause the command server");
+      assert.equal(snap?.consecutiveFailures ?? 0, 0);
+    } finally {
+      sharedIntegrationCircuits.success(key);
+    }
+  });
+
   it("pauses a repeatedly failing command server after the circuit opens and never spawns while paused", async () => {
     const { sharedIntegrationCircuits } = await import("../integration-resilience.ts");
     setMcpRegistryDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-reg-")));

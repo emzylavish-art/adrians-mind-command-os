@@ -148,6 +148,7 @@ describe("stdio MCP runner", () => {
     const called = await callStdioTool(fixture(), "fail", {});
     assert.equal(called.status, "error");
     assert.equal(called.ok, false);
+    assert.equal(called.transportOk, true, "the server answered; a tool-level error is not an outage");
     assert.match(called.text, /fixture failure/);
   });
 
