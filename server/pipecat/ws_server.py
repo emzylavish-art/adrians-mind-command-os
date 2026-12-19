@@ -125,16 +125,27 @@ class RawPcmSpeakSerializer(FrameSerializer):
             if not frame.audio:
                 return None
             raw = bytes(frame.audio)
-            if self.on_audio_out is not None:
-                self.on_audio_out(raw, frame.sample_rate or self.pipeline_sample_rate)
+            frame_sr = frame.sample_rate or self.pipeline_sample_rate
+            wire_raw = raw
             if (
                 self.output_sample_rate
-                and frame.sample_rate
-                and frame.sample_rate != self.output_sample_rate
+                and frame_sr
+                and frame_sr != self.output_sample_rate
                 and frame.num_channels == 1
             ):
-                raw = resample_pcm16_mono(raw, frame.sample_rate, self.output_sample_rate)
-            return raw
+                wire_raw = resample_pcm16_mono(raw, frame_sr, self.output_sample_rate)
+            if self.on_audio_out is not None:
+                if wire_raw is not raw and self.output_sample_rate:
+                    # Feed EchoCancelIn's PlaybackRef the bandlimited wire-equivalent waveform
+                    # (matching deserialize's wire->pipeline resample) so narrowband 8 kHz echo
+                    # cancellation is not biased by out-of-band >4 kHz energy never sent on wire.
+                    ref_raw = resample_pcm16_mono(
+                        wire_raw, self.output_sample_rate, self.pipeline_sample_rate
+                    )
+                    self.on_audio_out(ref_raw, self.pipeline_sample_rate)
+                else:
+                    self.on_audio_out(raw, frame_sr)
+            return wire_raw
         if isinstance(frame, InterruptionFrame):
             if self.on_interruption is not None:
                 self.on_interruption()

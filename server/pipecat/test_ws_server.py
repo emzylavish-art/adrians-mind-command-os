@@ -347,3 +347,43 @@ def test_acoustic_bargein_processor_and_serializer():
         assert m2.speaking is False
 
     asyncio.run(_run())
+
+
+def test_narrowband_bandlimited_playback_ref_hook():
+    """Verify 8 kHz wire mode feeds bandlimited (<4 kHz) PlaybackRef to on_audio_out."""
+    import math
+    import numpy as np
+    from pipecat.frames.frames import OutputAudioRawFrame
+    from ws_server import RawPcmSpeakSerializer
+
+    sr = 16000
+    n = 1600  # 100 ms
+    t = np.arange(n, dtype=np.float64) / sr
+    # 1 kHz in-band tone + 6 kHz out-of-band tone (above 8 kHz Nyquist of 4 kHz)
+    sig_1k = np.sin(2.0 * math.pi * 1000.0 * t)
+    sig_6k = np.sin(2.0 * math.pi * 6000.0 * t)
+    pcm = np.clip(np.rint(10000.0 * (sig_1k + sig_6k)), -32768, 32767).astype(np.int16).tobytes()
+
+    ser_nb = RawPcmSpeakSerializer(input_sample_rate=8000, pipeline_sample_rate=16000, output_sample_rate=8000)
+    captured = []
+    ser_nb.on_audio_out = lambda raw, srate: captured.append((raw, srate))
+
+    wire = asyncio.run(ser_nb.serialize(OutputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)))
+    assert isinstance(wire, bytes) and len(wire) == len(pcm) // 2
+    assert len(captured) == 1
+    ref_raw, ref_sr = captured[0]
+    assert ref_sr == 16000
+    assert len(ref_raw) == len(pcm)
+
+    ref_f = np.frombuffer(ref_raw, dtype=np.int16).astype(np.float64)
+    in_f = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
+    spec_ref = np.abs(np.fft.rfft(ref_f))
+    spec_in = np.abs(np.fft.rfft(in_f))
+    freqs = np.fft.rfftfreq(len(ref_f), 1.0 / sr)
+    idx_1k = int(np.argmin(np.abs(freqs - 1000.0)))
+    idx_6k = int(np.argmin(np.abs(freqs - 6000.0)))
+    # In-band 1 kHz preserved within 1 dB; out-of-band 6 kHz attenuated >30 dB
+    ratio_1k_db = 20.0 * math.log10((spec_ref[idx_1k] + 1e-9) / (spec_in[idx_1k] + 1e-9))
+    ratio_6k_db = 20.0 * math.log10((spec_ref[idx_6k] + 1e-9) / (spec_in[idx_6k] + 1e-9))
+    assert abs(ratio_1k_db) < 1.0, f"1 kHz altered too much: {ratio_1k_db:.2f} dB"
+    assert ratio_6k_db < -30.0, f"6 kHz not attenuated enough in PlaybackRef: {ratio_6k_db:.2f} dB"
