@@ -192,6 +192,17 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["kimi:catalog"] = { state: "open", openUntil: kimiCircuit.openUntil };
     }
 
+    // Environment model-discovery breakers are keyed owner:<id>:discovery:<provider>;
+    // report each open one under discovery:<provider> so a paused discovery is named.
+    const discoveryPrefix = "owner:" + context.userId + ":discovery:";
+    for (const key of sharedIntegrationCircuits.openKeys()) {
+      if (!key.startsWith(discoveryPrefix)) continue;
+      const provider = key.slice(discoveryPrefix.length);
+      if (!/^[a-z0-9_-]{1,40}$/i.test(provider)) continue;
+      const snapshot = sharedIntegrationCircuits.snapshot(key);
+      if (snapshot) integrationCircuits["discovery:" + provider] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+
     // Process-wide public catalogue breakers are shared by every owner and are
     // keyed without an owner prefix (pipedream-components, apis-guru,
     // npm-registry-search). Surface an open one so a paused catalogue lookup is
@@ -203,7 +214,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     // short key, so a pause can never be invisible. Process-wide keys (handled
     // above) and other owners' keys never appear here.
     const ownerPrefix = "owner:" + context.userId + ":";
-    const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins"];
+    const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins", "discovery:"];
     for (const key of sharedIntegrationCircuits.openKeys()) {
       if (!key.startsWith(ownerPrefix)) continue;
       const short = key.slice(ownerPrefix.length);
