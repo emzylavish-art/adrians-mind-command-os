@@ -387,3 +387,20 @@ def test_narrowband_bandlimited_playback_ref_hook():
     ratio_6k_db = 20.0 * math.log10((spec_ref[idx_6k] + 1e-9) / (spec_in[idx_6k] + 1e-9))
     assert abs(ratio_1k_db) < 1.0, f"1 kHz altered too much: {ratio_1k_db:.2f} dB"
     assert ratio_6k_db < -30.0, f"6 kHz not attenuated enough in PlaybackRef: {ratio_6k_db:.2f} dB"
+
+
+def test_hands_free_echo_defaults_preset():
+    """Verify HANDS_FREE_ECHO_DEFAULTS populates missing VS_ECHO_* keys without overriding caller settings."""
+    from ws_server import HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
+
+    env: dict[str, str] = {"VS_ECHO_LEVEL_MAX_RATIO": "0.65"}
+    applied = apply_hands_free_echo_defaults(env)
+    assert env["VS_ECHO_LEVEL_MAX_RATIO"] == "0.65"
+    assert "VS_ECHO_LEVEL_MAX_RATIO" not in applied
+    for k, v in HANDS_FREE_ECHO_DEFAULTS.items():
+        if k != "VS_ECHO_LEVEL_MAX_RATIO":
+            assert env[k] == v
+            assert applied[k] == v
+    assert env["VS_ECHO_GUARD"] == "mdf"
+    assert env["VS_ECHO_LEVEL_SOFT_KNEE"] == "1"
+    assert env["VS_ECHO_FG_RESET_DT_GUARD"] == "1"

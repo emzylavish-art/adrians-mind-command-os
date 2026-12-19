@@ -25,6 +25,7 @@ import argparse
 import asyncio
 import datetime
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -343,6 +344,39 @@ def build_ws_transport(
     return SingleClientWebsocketServerTransport(params=params, host=host, port=port)
 
 
+
+# Verified hands-free full-duplex MDF EchoCancelIn defaults (Cycle 146-147):
+# 0 false acoustic barge-ins + sub-1s Turn-2 V2V across 16 kHz / 8 kHz narrowband,
+# -12 dB and louder -6 dB RT60=400 ms reverb, and simulated 4G jitter/packet-drop.
+HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
+    "VS_ECHO_GUARD": "mdf",
+    "VS_ECHO_TAPS_MS": "480",
+    "VS_ECHO_POSTFILTER": "1.0",
+    "VS_ECHO_LEVEL_K": "4.0",
+    "VS_ECHO_LEVEL_LAG_MS": "60",
+    "VS_ECHO_LEVEL_COLD_ERLE_DB": "10.0",
+    "VS_ECHO_LEVEL_COLD_FRAMES": "3",
+    "VS_ECHO_LEVEL_MAX_RATIO": "0.75",
+    "VS_ECHO_LEVEL_SOFT_KNEE": "1",
+    "VS_ECHO_RES_RHO": "0.6",
+    "VS_ECHO_RES_GAIN": "0.0",
+    "VS_ECHO_FG_RESET_DT_GUARD": "1",
+    "VS_ECHO_FG_RESET_RATIO": "1.5",
+    "VS_ECHO_FG_RESET_FRAMES": "3",
+}
+
+
+def apply_hands_free_echo_defaults(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Populate missing VS_ECHO_* keys with verified hands-free MDF defaults without overwriting overrides."""
+    target = os.environ if env is None else env
+    applied: dict[str, str] = {}
+    for k, v in HANDS_FREE_ECHO_DEFAULTS.items():
+        if k not in target:
+            target[k] = v
+            applied[k] = v
+    return applied
+
+
 def build_ws_processors(
     transport: SingleClientWebsocketServerTransport,
     emit: Callable[[dict[str, Any]], None] | None = None,
@@ -350,6 +384,7 @@ def build_ws_processors(
     use_real_local: bool = False,
     forward_speak_events: bool = True,
     acoustic_bargein: bool = True,
+    hands_free: bool = False,
 ) -> List[FrameProcessor]:
     """Build ordered duplex WebSocket speak-path processors.
 
@@ -364,6 +399,8 @@ def build_ws_processors(
     bridge_emit = fwd.record if fwd is not None else (emit or (lambda ev: None))
 
     if use_real_local:
+        if hands_free:
+            apply_hands_free_echo_defaults()
         if str(_WHISPER_LOOP_DIR) not in sys.path:
             sys.path.insert(0, str(_WHISPER_LOOP_DIR))
         import loop as wl  # noqa: E402
@@ -432,6 +469,7 @@ def build_ws_worker(
     use_real_local: bool = False,
     emit: Callable[[dict[str, Any]], None] | None = None,
     forward_speak_events: bool = True,
+    hands_free: bool = False,
 ) -> tuple[SingleClientWebsocketServerTransport, Pipeline, PipelineWorker]:
     transport = build_ws_transport(
         host=host,
@@ -446,6 +484,7 @@ def build_ws_worker(
         mode=mode,
         use_real_local=use_real_local,
         forward_speak_events=forward_speak_events,
+        hands_free=hands_free,
     )
     pipeline = Pipeline(procs)
     worker = PipelineWorker(
@@ -465,6 +504,7 @@ def dry_construct(
     mode: str = "pipecat",
     use_real_local: bool = False,
     wire_sample_rate: int = 16000,
+    hands_free: bool = False,
 ) -> dict[str, Any]:
     """Construct transport + serializer + pipeline + worker with no network socket opened."""
     transport, pipeline, worker = build_ws_worker(
@@ -474,11 +514,13 @@ def dry_construct(
         audio_in_sample_rate=wire_sample_rate,
         audio_out_sample_rate=wire_sample_rate,
         use_real_local=use_real_local,
+        hands_free=hands_free,
     )
     procs = build_ws_processors(
         transport=transport,
         mode=mode,
         use_real_local=use_real_local,
+        hands_free=hands_free,
     )
     return {
         "ok": True,
@@ -492,6 +534,7 @@ def dry_construct(
         "processor_count": len(procs),
         "processor_types": [type(p).__name__ for p in procs],
         "use_real_local": use_real_local,
+        "hands_free": hands_free,
     }
 
 
@@ -501,6 +544,7 @@ async def run_ws_server(
     mode: str = "pipecat",
     wire_sample_rate: int = 16000,
     use_real_local: bool = False,
+    hands_free: bool = False,
     handle_sigint: bool = True,
 ) -> None:
     _transport, _pipeline, worker = build_ws_worker(
@@ -510,6 +554,7 @@ async def run_ws_server(
         audio_in_sample_rate=wire_sample_rate,
         audio_out_sample_rate=wire_sample_rate,
         use_real_local=use_real_local,
+        hands_free=hands_free,
     )
     runner = WorkerRunner(handle_sigint=handle_sigint)
     await runner.add_workers(worker)
@@ -523,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=sorted(PIPELINE_MODES), default="pipecat")
     parser.add_argument("--wire-sample-rate", type=int, default=16000, help="Wire PCM16 rate (e.g. 8000 or 16000)")
     parser.add_argument("--real-local", action="store_true", help="Wire local VAD/STT/LLM/TTS")
+    parser.add_argument("--hands-free", action="store_true", help="Apply verified MDF EchoCancelIn defaults for hands-free acoustic barge-in")
     parser.add_argument("--dry-construct", action="store_true", help="Build only; no socket")
     args = parser.parse_args(argv)
     if args.dry_construct:
@@ -532,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
                     mode=args.mode,
                     use_real_local=args.real_local,
                     wire_sample_rate=args.wire_sample_rate,
+                    hands_free=args.hands_free,
                 ),
                 indent=2,
             )
@@ -544,6 +591,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             wire_sample_rate=args.wire_sample_rate,
             use_real_local=args.real_local,
+            hands_free=args.hands_free,
         )
     )
     return 0
