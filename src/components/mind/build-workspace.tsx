@@ -1282,7 +1282,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (props.freeOnly) { setNotice("Free-only is selected. A free Build voice task route is unavailable."); return; }
     if (branch.trim()) { setNotice("Paste the transcript into the Coding task field to check the target Git branch before running."); return; }
     if (!transcript.trim()) return;
-    if (runtimeChoice && runtimeChoice === companion.hostedBuild?.id) { setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it and submit using the selected hosted project."); return; }
+    if (runtimeChoice && runtimeChoice === companion.hostedBuild?.id) {
+      if (prompt.trim()) { setNotice("Your current Coding task was kept. Copy the transcript into it when you are ready."); return; }
+      setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it and submit using the selected hosted project."); return;
+    }
     const instructions = projects.find((project) => project.cwd === cwd)?.instructions || "";
     const response = await fetch("/api/mind/build/voice", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ transcript, cwd, instructions, ...(runtimeChoice ? { agentId: runtimeChoice } : {}) }) });
     const data = await response.json() as { ok?: boolean; jobId?: string; error?: string; limitation?: string };

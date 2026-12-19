@@ -2,7 +2,7 @@
 
 - Branch: `arena/79e33edb-adrians-mind-command-os`; latest confirmed implementation push `ec57858ed1240cf41425f2c2ef1b506256bd139e`. Documentation may follow in a later commit; check `git log` and remote before relying on this SHA as HEAD.
 - Chat: tool timeline heading now reflects actual event states; targeted tests and architecture/typecheck passed. Real tool-call browser verification remains open.
-- Work/Build: source audit started; actual worker, editor, task and browser workflows not verified this iteration.
+- Work/Build: guarded the hosted voice-transcript path against silently replacing a nonempty task; source-contract test passed. Actual worker, editor, task and browser workflows are not end-to-end verified.
 - Intelligence: idle Nuance video explanation tested at 375×800 with a missing key (axe 0, no horizontal document overflow); real Nuance call and model catalog not end-to-end verified.
 - Speak: existing slow/natural/brisk pace is now passed to browser read-aloud as well as MPEG, verified with mocked speech; audible playback remains unverified. Requested numeric playback speeds remain unimplemented; see `ACCOUNT-4-SPEAK-IMPROVEMENTS.md` for the precise Account 1 preference dependency and path-specific limitations.
 - Landing: not inspected this iteration. Onboarding and shell: prior mobile, accessibility and landmark fixes at `5072c83` and `691ad98`.
