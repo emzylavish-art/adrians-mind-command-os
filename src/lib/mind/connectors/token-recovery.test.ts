@@ -241,3 +241,29 @@ test("a 404 revoke answer closes a half-open revoke breaker instead of holding t
   assert.equal(circuits.snapshot(key)?.state, "closed");
   assert.equal(circuits.admit(key).allowed, true);
 });
+
+test("a local renewal guard releases a half-open trial lease without overwriting a recorded outage", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-c" });
+  let clock = 5_000_000;
+  const now = () => clock;
+  const circuits = new CircuitRegistry({ now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:oauth:gmail:guarded";
+  const failed = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-c", env, fetch: async () => reply({}, 503), circuits, circuitKey: key, now: clock });
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  // The grant disappears before dispatch: the local guard exits without a reply,
+  // so the half-open trial lease must be released rather than leaked.
+  const raced = await resolveOAuthAccessToken({
+    ownerId: "owner", connector: "gmail", accountId: "google-fixture-c", env, circuits, circuitKey: key, now: clock,
+    fetch: async () => {
+      clearConnection("owner", "gmail", undefined, "google-fixture-c");
+      return reply({ access_token: "late", expires_in: 3600 });
+    },
+  });
+  assert.equal(raced.ok, false);
+  assert.notEqual(circuits.snapshot(key)?.state, "open", "the trial lease is resolved, not leaked");
+  assert.notEqual(circuits.snapshot(key)?.state, "half-open", "the trial lease is resolved, not leaked");
+});

@@ -45,6 +45,9 @@ export async function resolveOAuthAccessToken(input: {
   const provider = getProvider(input.connector);
   const now = input.now ?? Date.now();
   let release: (() => Promise<void>) | null = null;
+  // Set once the circuit admits this renewal so any later non-outage exit
+  // (guard, cached token, storage error) can release the half-open trial lease.
+  let settleOnExit: (() => void) | null = null;
   try {
     let conn = await selectedGrant(input.ownerId, input.connector, input.workspaceId, input.accountId);
     if (!conn) return { ok: false, error: `${provider.displayName} is not connected to this selected account or workspace.`, reconnect: true };
@@ -69,6 +72,10 @@ export async function resolveOAuthAccessToken(input: {
         return { ok: false, error: `${provider.displayName} authorization renewal is paused after repeated upstream failures. Nothing was sent. Try again explicitly after ${decision.retryAt}.`, reconnect: false };
       }
     }
+    // Track whether this attempt already settled the breaker so a later local
+    // guard or storage error cannot overwrite a recorded outage failure.
+    let trialSettled = false;
+    if (circuits) settleOnExit = () => { if (!trialSettled) circuits.success(circuitKey); };
     release = await claimRefresh(input.ownerId, input.connector, conn.workspaceId ?? (input.connector === "gmail" ? conn.externalAccountId ?? input.accountId ?? "" : ""));
     if (!release) return { ok: false, error: "Authorization renewal is already in progress. Retry this check shortly.", reconnect: false };
     // Re-read after claiming so a prior refresh cannot leave us using an obsolete rotating token.
@@ -91,14 +98,14 @@ export async function resolveOAuthAccessToken(input: {
     if (input.connector === "notion") { headers["Content-Type"] = "application/json"; headers["Notion-Version"] = "2022-06-28"; }
     const reject = async (): Promise<TokenResult> => {
       const error = `${provider.displayName} authorization renewal was rejected or unconfirmed. Reconnect the same account or workspace. No external action was repeated.`;
-      if (circuits) circuits.success(circuitKey);
+      if (circuits) { trialSettled = true; circuits.success(circuitKey); }
       await saveOAuthRecovery(input.ownerId, input.connector, { connectionAt: conn!.connectedAt, status: "reconnect_required", detail: error, at: new Date(now).toISOString() });
       return { ok: false, error, reconnect: true };
     };
     // A transport failure or 429/5xx is an outage, not a revoked grant. It must
     // not mark the connection reconnect_required; the next attempt may renew.
     const transient = async (status: number | null, retryAfterHeader: string | null = null): Promise<TokenResult> => {
-      if (circuits) circuits.failure(circuitKey, { status, retryAfterHeader });
+      if (circuits) { trialSettled = true; circuits.failure(circuitKey, { status, retryAfterHeader }); }
       const retry = circuits?.snapshot(circuitKey);
       const until = retry?.state === "open" && retry.openUntil ? ` Try again explicitly after ${retry.openUntil}.` : "";
       return { ok: false, error: `${provider.displayName} authorization renewal could not reach the provider. The saved connection is unchanged.${until}`, reconnect: false };
@@ -116,12 +123,15 @@ export async function resolveOAuthAccessToken(input: {
       refreshTokenEnc: typeof json.refresh_token === "string" && json.refresh_token ? encryptSecret(json.refresh_token).ciphertext : conn.refreshTokenEnc,
       expiresAt: tokenExpiresAt(json.expires_in, now), scopes: typeof json.scope === "string" ? json.scope : conn.scopes,
       scopeEvidence: typeof json.scope === "string" ? "provider" : conn.scopeEvidence };
-    if (circuits) circuits.success(circuitKey);
+    if (circuits) { trialSettled = true; circuits.success(circuitKey); }
     const saved = hasDurableOAuthStore() ? await replaceDurableGrant(conn, next) : replaceLocalGrant(conn, next);
     if (!saved) return { ok: false, error: "The selected connection changed during renewal. No action was sent using the replacement account.", reconnect: true };
     await saveOAuthRecovery(input.ownerId, input.connector, { connectionAt: conn.connectedAt, status: "refreshed", detail: "Authorization renewed for the same connection. Operation permissions are checked when used.", at: new Date(now).toISOString() });
     return { ok: true, token: json.access_token, grant: next, refreshed: true };
   } catch {
     return { ok: false, error: "Authorization recovery storage is unavailable. No external action was repeated.", reconnect: false };
-  } finally { await release?.().catch(() => undefined); }
+  } finally {
+    settleOnExit?.();
+    await release?.().catch(() => undefined);
+  }
 }
