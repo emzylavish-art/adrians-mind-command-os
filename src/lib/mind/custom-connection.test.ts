@@ -972,3 +972,35 @@ it("a bookkeeping throw after MCP discovery admission releases the half-open tri
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+it("a local access-record throw after an HTTP call answer still releases the half-open trial", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { readFileSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  void readFileSync; void mkdtempSync; void tmpdir; void join;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  // A kind=http GET row is callable without an MCP handshake.
+  db.rows.push({ user_id: "owner", id: "http-throw", record: JSON.stringify({ id: "http-throw", label: "G", kind: "http", method: "GET", enabled: true, url: "http://127.0.0.1:9/status", protocol: "http", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true }] }) });
+  let now = 12_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:mcp:http-throw";
+  await callCustomConnection({ db, userId: "owner", id: "http-throw", operation: "status", args: {}, circuits, circuitKey: key, fetch: (async () => { throw new Error("fixture down"); }) as never });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const originalQuery = db.query.bind(db);
+  db.query = (async (sql: string, params?: unknown[]) => {
+    if (/^\s*UPDATE mind_mcp_registry/i.test(String(sql))) throw new Error("bookkeeping outage");
+    return originalQuery(sql as never, params as never);
+  }) as typeof db.query;
+  let threw = false;
+  try {
+    await callCustomConnection({ db, userId: "owner", id: "http-throw", operation: "status", args: {}, circuits, circuitKey: key, fetch: (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } })) as never });
+  } catch { threw = true; }
+  void threw;
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a bookkeeping throw after the HTTP answer is not an outage");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});

@@ -826,20 +826,22 @@ export async function callCustomConnection(input: {
     for (const [key, value] of Object.entries(checked.args)) url.searchParams.set(key, String(value));
     const sent = await send(url.toString(), { method: "GET", headers }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
+    // The destination answered; settle before any local bookkeeping can throw.
+    if (circuits) circuits.success(circuitKey);
     if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheldSettled(sent.status);
-    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
     if (!await stillReviewed()) return staleSettled();
     const sent = await send(row.url ?? "", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(checked.args) }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
+    // The destination answered; settle before any local bookkeeping can throw.
+    if (circuits) circuits.success(circuitKey);
     if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheldSettled(sent.status);
-    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   const opened = await send(row.url ?? "", {
