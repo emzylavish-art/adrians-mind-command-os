@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readSavedSpeechPace, speakWithBrowser } from "./stage-routing.ts";
+
+test("existing account pace reaches browser speech without changing storage", async () => {
+  for (const [value, expected] of [["slow", 0.85], ["natural", 1], ["brisk", 1.15], [null, 1]] as const) {
+    const rate = readSavedSpeechPace({ getItem: () => value });
+    let receivedRate = 0;
+    const utterance = { rate: 0, volume: 0, onend: null as (() => void) | null, onerror: null };
+    await speakWithBrowser({
+      text: "A response", signal: new AbortController().signal, rate,
+      makeUtterance: () => utterance as unknown as SpeechSynthesisUtterance,
+      synthesis: { speak: (item) => { receivedRate = item.rate; utterance.onend?.(); }, cancel: () => {} },
+    });
+    assert.equal(receivedRate, expected);
+  }
+  assert.equal(readSavedSpeechPace({ getItem: () => { throw new Error("blocked"); } }), 1);
+});

@@ -4,7 +4,7 @@
 - Chat: tool timeline heading now reflects actual event states; targeted tests and architecture/typecheck passed. Real tool-call browser verification remains open.
 - Work/Build: source audit started; actual worker, editor, task and browser workflows not verified this iteration.
 - Intelligence: source audit started; Nuance and model catalog not end-to-end verified.
-- Speak: requested playback speeds remain unimplemented; see `ACCOUNT-4-SPEAK-IMPROVEMENTS.md` for the precise Account 1 preference dependency and path-specific limitations.
+- Speak: existing slow/natural/brisk pace is now passed to browser read-aloud as well as MPEG, verified with mocked speech; audible playback remains unverified. Requested numeric playback speeds remain unimplemented; see `ACCOUNT-4-SPEAK-IMPROVEMENTS.md` for the precise Account 1 preference dependency and path-specific limitations.
 - Landing: not inspected this iteration. Onboarding and shell: prior mobile, accessibility and landmark fixes at `5072c83` and `691ad98`.
 - Tests for `b1c4994`: 7 timeline/label tests, 15 integration tests, typecheck, changed-file ESLint and architecture gate passed. No browser verification of that specific change; the prior full suite at `a9ff7ca` reported 4,428 pass and 6 skipped, not a full-suite claim for HEAD.
 - Prior browser tests: Social and Plugins axe in two themes, mobile home and GPT wrapper; prior onboarding Next/Back/dismiss focus. Owner screenshots not supplied here.

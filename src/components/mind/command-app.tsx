@@ -5,7 +5,7 @@ import { failureEnvelopeFromAction, type FailureDetails } from "@/lib/mind/failu
 import { memorySendRevision, checkMemorySendRevision } from "@/lib/mind/memory-send-policy";
 import { archiveReview, packMemoryOnly, unpackMemoryOnly, quarantineImportedMemory, unreviewedMemoryScopeIds } from "@/lib/mind/archive-review";
 import { applyExecutionUsage } from "@/lib/mind/execution-usage";
-import { speakWithBrowser } from "@/lib/mind/voice/stage-routing";
+import { readSavedSpeechPace, speakWithBrowser } from "@/lib/mind/voice/stage-routing";
 import { currentMemoryContext } from "@/lib/mind/context-permission";
 import { checkpointReply, completedHistory } from "@/lib/mind/partial-reply";
 import { ResearchEvidence, ResearchLibrary } from "@/components/mind/research-evidence";
@@ -5723,7 +5723,7 @@ ${message.content}`;
               const stop = () => playback.abort();
               abort.signal.addEventListener("abort", stop, { once: true });
               try {
-                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume });
+                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume, rate: readSavedSpeechPace(preferenceStorage) });
                 if (current()) {
                   voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
                   voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
@@ -5742,11 +5742,10 @@ ${message.content}`;
             }
             window.speechSynthesis?.cancel();
             voiceSession.current?.interruptPlayback();
-            const pace = preferenceStorage.getItem("adrian-speak-rate");
             const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
             try {
               await sharedAudioOutput.playMpegBase64(audio, {
-                rate: pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1,
+                rate: readSavedSpeechPace(preferenceStorage),
                 volume: Number.isFinite(volume) ? volume / 100 : 1,
               });
               voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");

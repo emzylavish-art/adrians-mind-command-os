@@ -50,6 +50,16 @@ export function voiceStagePlan(input: {
   };
 }
 
+/** Read the existing Speak pace without changing its account-owned persistence contract. */
+export function readSavedSpeechPace(storage: Pick<Storage, "getItem">): number {
+  try {
+    const pace = storage.getItem("adrian-speak-rate");
+    return pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1;
+  } catch {
+    return 1;
+  }
+}
+
 /** Playback is a separate stage; rejection must not resend the already committed answer. */
 export function speakWithBrowser(input: {
   text: string;
