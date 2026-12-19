@@ -26,9 +26,12 @@ export async function recordKimiAttempt(input: { ownerId: string; status: string
   }
 }
 
+export type KimiFileRevisionSnapshot = { generation: number; revision: string | null; exists: boolean };
+
 export type KimiFileWriteIntent = {
   operationId: string;
   expectedRevision: string | null;
+  expectedGeneration: number;
   expectedMissing: boolean;
 };
 
@@ -45,6 +48,27 @@ export type KimiFileWriteResult =
   | { status: "committed" | "replayed"; receipt: KimiFileWriteReceipt; current: boolean }
   | { status: "conflict" | "rejected" | "unknown"; error: string };
 
+export async function getWorkspaceFileRevision(userId: string, path: string, suppliedSql?: Sql): Promise<KimiFileRevisionSnapshot | null> {
+  const clean = safePath(path);
+  if (!userId || !clean) return null;
+  try {
+    const sql = suppliedSql ?? await getSql();
+    const [state] = await sql.query<{ generation: number | string }>(
+      "select generation from mind_kimi_file_write_state where user_id=$1 and path=$2", [userId, clean],
+    );
+    const [current] = await sql.query<{ text_copy: string; generation: number | string }>(
+      "select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2", [userId, clean],
+    );
+    return {
+      generation: Math.max(Number(state?.generation ?? 0), Number(current?.generation ?? 0)),
+      revision: current ? fileRevision(current.text_copy) : null,
+      exists: Boolean(current),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function persistWorkspaceFileOperation(
   userId: string,
   path: string,
@@ -55,6 +79,7 @@ export async function persistWorkspaceFileOperation(
   const clean = safePath(path);
   if (!userId || !clean || text.length > 1_000_000
     || !/^[A-Za-z0-9:_-]{1,180}$/.test(intent.operationId)
+    || !Number.isSafeInteger(intent.expectedGeneration) || intent.expectedGeneration < 0
     || (intent.expectedMissing !== true && !/^[a-f0-9]{64}$/.test(intent.expectedRevision || ""))) {
     return { status: "rejected", error: "The file write intent is invalid. Nothing was persisted." };
   }
@@ -129,6 +154,11 @@ export async function persistWorkspaceFileOperation(
         "select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2 for update",
         [userId, clean],
       );
+      const currentGeneration = Math.max(state.generation, current?.generation ?? 0);
+      if (currentGeneration !== intent.expectedGeneration) {
+        await tx.query("update mind_kimi_file_write_receipt set status='conflict' where user_id=$1 and operation_id=$2 and status='pending'", [userId, intent.operationId]);
+        return { status: "conflict", error: "The account file generation changed after it was reviewed. Read the current file and create a new operation ID." } as const;
+      }
       if (intent.expectedMissing && current) {
         await tx.query("update mind_kimi_file_write_receipt set status='conflict' where user_id=$1 and operation_id=$2 and status='pending'", [userId, intent.operationId]);
         return { status: "conflict", error: "The file now exists in account storage. Read and review it before retrying." } as const;
