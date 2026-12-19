@@ -1081,3 +1081,44 @@ def test_echo_cancel_stamps_vs_dt_rms_only_on_strong_double_talk():
         assert "vs_dt_rms" in last_md and last_md["vs_dt_rms"] >= 3500.0
 
     asyncio.run(_run())
+def test_high_rtt_lag_lock_prevents_pre_arrival_erl_poisoning():
+    """High-RTT (220 ms) echo must not poison _level_erl during pre-arrival silence/tail noise."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(152)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    # 1.6 s of far-end playback audio
+    x = rng.normal(0, 5000, 16000 * 2).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), 16000, now=0.0)
+
+    # Simulate 220 ms (3520 samples) 3G RTT delay: first 11 frames (220 ms) have silence + tiny tail noise
+    delay_samples = int(0.220 * 16000)
+    echo = np.concatenate([np.zeros(delay_samples), x[:-delay_samples]]) * 0.25
+    # Inject small uncorrelated residual noise (RMS ~180) on frames 4..8 before echo arrives
+    echo[4 * 320:9 * 320] = rng.normal(0, 180, 5 * 320)
+
+    ec = EchoCancelIn(
+        ref, backend="mdf", taps_ms=480, maxlag_ms=360,
+        res_rho=0.6, res_gain=0.0, level_k=4.0, level_lag_ms=60.0, level_tau_ms=60.0,
+    )
+    async def _noop(f, d):
+        pass
+    ec.push_frame = _noop  # type: ignore[method-assign]
+
+    async def _run():
+        for i in range(60):  # 1.2 s total
+            f = InputAudioRawFrame(
+                audio=np.clip(echo[i * 320:(i + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (i + 1) * 0.02
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+    asyncio.run(_run())
+    assert ec.last_lag is not None
+    lag_ms = ec.last_lag * 1000.0 / 16000.0
+    assert 200.0 <= lag_ms <= 240.0, f"expected ~220 ms lag lock, got {lag_ms} ms"
+    assert ec._level_erl is not None and ec._level_erl >= 0.03, f"ERL poisoned: {ec._level_erl}"
+    assert ec.level_gated >= 30, f"expected >=30 level_gated frames on 220 ms echo, got {ec.level_gated}"

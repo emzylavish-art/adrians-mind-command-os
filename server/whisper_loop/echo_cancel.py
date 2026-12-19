@@ -188,7 +188,13 @@ class EchoCancelIn(FrameProcessor):
             c = abs(float(mh @ rr)) / den
             if c > best:
                 best, lag = c, k
-        self.last_lag = lag
+        if best >= 0.25:
+            if self.last_lag is None and (lag * 1000.0 / SR) > self.level_lag_ms + 40.0:
+                self._erl_hist.clear()
+                self._level_erl = None
+                self._level_tail = 0.0
+                self._level_env = 0.0
+            self.last_lag = lag
         rc = r[L - lag + H - n:L - lag + H]
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
         return rho > self.res_rho
@@ -216,7 +222,7 @@ class EchoCancelIn(FrameProcessor):
             and m_e > n * 100.0 ** 2
             and m_e < eff_ratio * self._level_env
         )
-        if r_e > 1e6 and self._level_env > 1e6:
+        if m_e > n * 100.0 ** 2 and r_e > 1e6 and self._level_env > 1e6:
             # Double-talk only adds energy to mic; never let speech exceeding 2x learned ERL poison _erl_hist.
             dt_guard = self._level_erl is not None and m_e >= min(self.level_k, 2.0) * self._level_erl * self._level_env
             r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)

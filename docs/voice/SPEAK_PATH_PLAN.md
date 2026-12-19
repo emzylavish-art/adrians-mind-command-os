@@ -1155,3 +1155,27 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Secret scan on `server/`, `scripts/`, `docs/`: `SECRET_SCAN_CLEAN`.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G delay/jitter/loss (not a real room, speaker, microphone, or cellular link).
 - **Next step (Cycle 152)**: Make `EchoCancelIn`'s level-gate reference window cover 3G/4G RTT lags (`last_lag_ms = 111–283 ms` currently falls outside `VS_ECHO_LEVEL_LAG_MS=60`, leaving `level_gated` at 9–15 frames on 3G/4G `echo_only` runs) without hurting 16 kHz / 8 kHz barge-in onset, then verify multi-run 100% `ALL_OK=True` on both 3G/multiturn and 4G/`-6 dB` probes.
+
+### Cycle 152 — High-RTT Lag-Lock Guard & Pre-Arrival ERL Poisoning Fix (`EchoCancelIn`)
+- **Root-cause diagnosis** (frame-by-frame instrumentation of `EchoCancelIn._echo_dominated` and `_level_echo_dominated` on 3G `echo_only`):
+  - On 4G (~110–150 ms RTT) and 3G (~170–280 ms RTT), far-end playback audio appeared at `t_end - level_lag_ms` (60 ms) **before** the acoustic echo arrived on the mic.
+  - Because `_level_echo_dominated` appended to `_erl_hist` even on silent mic frames (`m_e = 68 <= n * 100^2`) and `_echo_dominated` overwrote `self.last_lag` with random noise lags (`best = 0.059–0.093`, `lag = 5–160 ms`) during weak pre-arrival Turn-1 tail frames (`m_e ≈ 1.3e7`), `_level_erl` was poisoned to `0.0001`–`0.00318` (30–1000x below true ERL `~0.08–0.12`).
+  - Once poisoned, `dt_guard` (`m_e >= 2.0 * _level_erl * _level_env`) treated all subsequent real 3G/4G echo as double-talk, permanently preventing `_erl_hist` from recovering and collapsing `level_gated` to `0–15` frames.
+- **Implementation**:
+  - `server/whisper_loop/echo_cancel.py`:
+    - `_echo_dominated()`: only updates `self.last_lag = lag` when correlation `best >= 0.25` (real echo lock; measured `0.535–0.890` on 3G echo vs `0.059–0.093` pre-arrival noise).
+    - On the first high-RTT lock (`self.last_lag is None` and `lag_ms > self.level_lag_ms + 40.0`), clears stale pre-lock `_erl_hist`, `_level_erl`, `_level_tail`, and `_level_env` so ERL calibrates cleanly at the true RTT lag (leaving local `<= 60 ms` fast calibration untouched).
+    - `_level_echo_dominated()`: requires `m_e > n * 100.0 ** 2` before updating `_erl_hist`, preventing silent pre-arrival mic frames from poisoning `_level_erl`.
+  - `server/whisper_loop/test_echo_cancel.py`: added `test_high_rtt_lag_lock_prevents_pre_arrival_erl_poisoning`.
+- **Measured verification (real local CPU models: Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low)**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server`: **130 passed** (up from 129).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: exit 0 (**5/5 modes ok**: `pipecat` 391.0 ms, `pipecat_ws` 11.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 48.1 ms).
+  - `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py` (3 runs):
+    - **9/9 (100% pass) across all `echo_only` profiles** (`-6 dB` 16 kHz: 3/3 `inter=0`, `level_gated=105–108`; `-6 dB` 8 kHz: 3/3 `inter=0`, `level_gated=96–101`; **4G 8 kHz**: 3/3 `inter=0`, `level_gated=80–97` vs `9` before).
+    - All `acoustic_bargein` runs achieved `inter=1`, `bleed=0 B`, sub-1s onset (`223.42–763.64 ms`), and sub-1s Turn-2 V2V (`234.48–668.32 ms`); Run 2 passed 6/6 `ALL_OK=True`, while Runs 1 & 3 missed only the probe's `"lagos"/"weather"` substring check on 8 kHz 4G packet-dropped speech (`"legos"`).
+  - `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` (4 runs: 3 pilot + 1 post-refinement):
+    - **3G `echo_only`**: `level_gated` jumped from `0–15` to **`84–91`** on every run (3/4 `inter=0` pass; 1/4 had 1 stochastic `inter=1` during 3G `±60 ms` jitter).
+    - **3G `acoustic_bargein`**: **4/4 pass** (`onset = 511.48–743.95 ms`, `t2_v2v = 233.06–402.40 ms`, `bleed = 0 B`).
+    - **Post-refinement verification run**: `multiturn_16k` `ok=True` (`b1=403.57 ms`, `b2=351.17 ms`, `t2_v2v=282.58 ms`, `t3_v2v=256.31 ms`, `post_t3_false=0`, `level_gated=285`), `multiturn_8k` `ok=True` (`b1=505.02 ms`, `b2=324.77 ms`, `t2_v2v=238.31 ms`, `t3_v2v=271.75 ms`, `post_t3_false=0`, `level_gated=167`).
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G delay/jitter/loss (not a real room, speaker, microphone, or cellular link).
+- **Next step (Cycle 153)**: Close the remaining stochastic 3G jitter leak in `_level_echo_dominated` by using a jitter-tolerant reference envelope window around `lag_s` (e.g., max frame energy over `[lag_s - jitter, lag_s + jitter]` when `last_lag_ms > 100 ms`) so `±60 ms` 3G packet-arrival jitter cannot step off a single 20 ms reference slice, then re-verify multi-run 100% `echo_only` pass on 3G.
