@@ -1,29 +1,26 @@
 {
   "schemaVersion": 1,
-  "objective": "Audit Windows installer ordering and configuration generation, repair verified preflight/uninstall/stop lifecycle defects, and validate install, uninstall and emergency-stop paths as far as the available disposable environment permits.",
+  "objective": "Continue the Windows installer lifecycle audit by adding best-effort post-handshake rollback, protecting existing local state, validating re-pair/emergency-stop interactions, and preserving the open native-Windows P0.",
   "constraints": "No real device, pairing code, owner token, production account or live pairing call. Preserve per-user security boundaries and server-signed integrity checks. Do not claim Windows runtime behavior from Linux/static tests. Never expose credential values or disable Windows security. Keep the P0 backlog item unchecked unless the required disposable-Windows path tests actually run.",
-  "sourceOfTruth": "Branch dashboard/evolution-5h at verified starting HEAD 4f1ca4a4dc7ffc13b87bbed1deb56cf21c40ad6c; agent/windows NSIS/PowerShell sources, pairing manifest route and tests, scripts/embed-agent-files.mjs, existing Windows documentation and current host capabilities.",
-  "scope": "Inspect NSIS packaging/install/uninstall order, PowerShell pairing/config generation, signed-manifest verification, partial-failure handling and emergency stop. Verify the signed bundle before persisting the pairing code, generating keys, handshaking, persisting config or registering startup. Ensure NSIS invokes the per-user stop/cleanup helper before deleting it and propagates local cleanup failure. Add cross-platform source-contract tests, regenerate serverless embedded agent text, document static evidence and remaining native-Windows limitations. Add NSIS to APEX engineering-file classification.",
+  "sourceOfTruth": "Branch dashboard/evolution-5h at verified starting HEAD f5926105b1478372ba64ee39014314c266bc349e; agent/windows NSIS/PowerShell sources, pairing and Build-revocation routes, generated agent text, focused contract/unit tests, and current host capabilities.",
+  "scope": "Continue from the pushed signed-manifest preflight, NSIS cleanup/status propagation and local-first emergency stop. Add post-handshake rollback for new device and optional Build credentials, snapshot/restore prior config and Startup state on failed re-install, clear the local stop marker only after config persistence, validate re-pair behavior, regenerate embedded agent copies, add contract/unit tests, and record limits. Do not pair a real device, call production pairing, deploy, or check off the Windows P0 without disposable-Windows/NSIS execution.",
   "acceptanceCriteria": [
-    "NSIS and PowerShell verify the signed manifest and all signed-bundle file hashes before pairing-code persistence, key generation, handshake, config persistence or startup registration.",
-    "The NSIS uninstall section invokes Uninstall-MindAgent.ps1 before deleting bundled files and aborts visibly if local cleanup returns a failure code.",
-    "The PowerShell uninstaller engages Emergency-Stop, removes/verifies the current-user startup entry and per-user agent data, and returns nonzero when local cleanup remains incomplete.",
-    "Node source-contract tests cover installer ordering, NSIS preflight/code persistence and uninstall/status ordering, emergency-stop local-first behavior, and exact equality of the embedded files with source.",
-    "JSON, focused tests, whitespace/APEX checks and final diff review are run and recorded; the full repository suite is run when a compatible Node runtime is available or its incompatibility is explicitly recorded.",
-    "Native disposable-Windows execution is either performed with exact evidence or explicitly recorded as unavailable; when unavailable, the P0 backlog item remains unchecked and no Windows pass is claimed.",
-    "Changes are committed and pushed without force, exact remote HEAD is confirmed, and no device/production pairing or deployment occurs."
+    "Signed-bundle verification remains ahead of pairing-code persistence, key generation, handshake, config persistence and startup registration.",
+    "A successful handshake response is validated; if the new config reached disk, later install failures attempt local-only stop before remote device revocation, and attempt Build-credential rollback unless the supplied token exactly matches one in the previous config.",
+    "A failed re-install attempts to restore prior config and Startup state after confirmed local stop; first-install rollback removes matching new state; the local emergency-stop marker remains set.",
+    "Re-pair/emergency-stop unit coverage proves an owner-cleared stop requires a fresh token and does not reactivate the revoked token; static contracts cover route request/response shapes and ordering.",
+    "Generated embedded agent text exactly matches source; focused contract tests, relevant pairing tests, JSON/whitespace checks and the staged APEX gate pass, with unavailable full-suite/runtime checks recorded honestly.",
+    "Disposable Windows validation remains mandatory: compile NSIS and exercise install, uninstall, stop, post-handshake failure, re-pair and rollback-failure paths before checking the P0 item.",
+    "Commit and push changes without force, verify exact remote HEAD, and do not use real devices, production pairing or deployment."
   ],
   "implementation": {
-    "summary": "Static repairs and contract tests are committed and pushed; native validation and failure rollback remain open. Original defects: the NSIS installer persisted its pairing code before manifest verification; the PowerShell installer generated keys, handshook, and wrote config before verifying the signed bundle; NSIS uninstall deleted its PowerShell cleanup helper without running it; and emergency stop performed network calls before process termination while local failures could be swallowed. Repairs add a URL-only signed-bundle preflight before pairing-code persistence, repeat verification before key generation/handshake/config/startup, atomic restricted-depth config writes, NSIS cleanup invocation/status handling, explicit local cleanup errors, and local-first emergency-stop behavior. A static post-handshake/local-persistence rollback gap remains. This Linux host has no PowerShell, Wine, container runtime or NSIS compiler; the P0 item must remain open for native tests and rollback follow-up.",
+    "summary": "The current continuation adds best-effort post-handshake rollback, response validation, an in-memory snapshot/restore path for prior config and Startup state, preservation of a supplied Build token when it exactly matches a parsed prior config, stop-marker ordering, and static/dynamic re-pair coverage. The existing preflight, uninstall and local-first emergency-stop repairs remain in previous pushed commits. Rollback is not transactional and has not been exercised on Windows; changes are not yet committed or pushed.",
     "files": [
-      "agent/windows/AdriansMind.nsi",
       "agent/windows/Emergency-Stop.ps1",
       "agent/windows/Install-MindAgent.ps1",
-      "agent/windows/Uninstall-MindAgent.ps1",
       "scripts/agent/windows-installer-contract.test.mjs",
-      "scripts/apex-guard.mjs",
-      "scripts/apex-guard.test.mjs",
-      "src/lib/mind/pairing/agent-file-text.ts"
+      "src/lib/mind/pairing/agent-file-text.ts",
+      "src/lib/mind/pairing/emergency-stop.test.ts"
     ],
     "documentationFiles": [
       "agent/windows/README.md",
@@ -32,27 +29,24 @@
     ]
   },
   "verification": [
-    "Verified the branch was clean at starting HEAD 4f1ca4a4dc7ffc13b87bbed1deb56cf21c40ad6c with origin/dashboard/evolution-5h matched before this audit.",
-    "Inspected the signed GET/POST manifest flow and confirmed the initial source performed key generation, pairing handshake and config writes before its manifest verification; the initial NSIS section wrote the pairing code before any manifest check.",
-    "Inspected the initial NSIS Uninstall section and confirmed it deleted Uninstall-MindAgent.ps1 without executing it; the helper owns the current-user startup/per-user data cleanup.",
-    "Confirmed the current host is Linux with Node v20.20.2; pwsh, powershell, wine, Docker, Podman and makensis are unavailable.",
-    "node scripts/embed-agent-files.mjs — wrote five generated agent source files after the PowerShell edits.",
-    "node --test scripts/agent/windows-installer-contract.test.mjs scripts/apex-guard.test.mjs — 16 passed, 0 failed; includes exact source/embedded-copy equality. These are static source-contract tests only.",
-    "npm run test — exited 9 because the spawned Node v20.20.2 rejects --experimental-strip-types (bad option); the TypeScript pairing-manifest tests and full repository suite have not run in this host.",
-    "node --check scripts/agent/windows-installer-contract.test.mjs scripts/apex-guard.mjs scripts/embed-agent-files.mjs — passed.",
-    "python -m json.tool on the task record and relative-link checks for the touched Markdown files — passed.",
-    "git diff --cached --check — passed.",
-    "npm run apex:guard — passed; exactly 8 engineering files are covered by this record.",
-    "No Windows PowerShell parsing/execution, NSIS compilation, installation, uninstall, emergency stop, registry/ACL/process behavior, or live/server revoke path has been run. No pairing code or device was used.",
-    "Final staged diff review passed across 12 scoped paths; no unrelated files, credentials or live-pairing data were introduced.",
-    "Committed as 08fef2c7a5c3d8bed45b6193aa9f08efeaca6ed8 and pushed to origin/dashboard/evolution-5h; git ls-remote matched local HEAD and the worktree is clean."
+    "Verified the branch dashboard/evolution-5h started this continuation clean at f5926105b1478372ba64ee39014314c266bc349e with local/remote HEAD matching.",
+    "Reviewed POST /api/mind/pairing/stop: it accepts body.token and reports ok after engageDeviceEmergencyStop revokes/halts that device; reviewed DELETE /api/mind/pc/register?self=1: it authenticates the bearer agent token and unregisters that agent.",
+    "node scripts/embed-agent-files.mjs \u2014 wrote five generated agent files; the focused contract test confirms exact equality with their sources.",
+    "node --test scripts/agent/windows-installer-contract.test.mjs scripts/apex-guard.test.mjs \u2014 17 passed, 0 failed after the latest rollback and test changes.",
+    "A temporary Node ESM loader using the repository TypeScript compiler transpileModule ran src/lib/mind/pairing/emergency-stop.test.ts and src/lib/mind/pairing/handshake.test.ts \u2014 11 passed, 0 failed, including fresh re-pair after a human clear and non-revival of the revoked token. This is a focused Linux logic test, not native PowerShell validation.",
+    "Earlier npm run test exited 9 because Node v20.20.2 rejects --experimental-strip-types (bad option); the full repository suite remains unavailable on this runtime.",
+    "Native PowerShell, Wine, a container runtime and makensis are unavailable; no PowerShell parse/execute or NSIS compilation/install/uninstall/stop test has run.",
+    "No device, pairing code, owner token, production pairing call or deployment was used.",
+    "node --check scripts/agent/windows-installer-contract.test.mjs \u2014 passed.",
+    "jq empty .apex/records/2026-12-16-p0-windows-installer-audit.json and git diff --cached --check \u2014 passed.",
+    "npm run apex:guard \u2014 passed on the staged set; exactly five changed engineering files are declared by this record."
   ],
-  "risks": "Static tests cannot establish PowerShell 5.1 parsing, NSIS compilation/exit-code semantics, registry behavior, ACLs, file replacement, process-tree termination, user-context details or server revocation on Windows. A server-accepted handshake followed by local config/ACL/registry/process-launch failure has no guaranteed transactional rollback and can leave server-side or local partial state; this is explicitly recorded in the report and must be addressed before closure. The manifest check also depends on trusting the unsigned NSIS/bootstrap to execute the preflight; it is not an independent Authenticode trust anchor. Native tests remain mandatory before checking the P0 backlog item.",
+  "risks": "Static contracts and Linux pairing tests do not establish PowerShell 5.1 parsing, NSIS compilation/exit-code behavior, registry/ACL/file replacement/process-tree termination, endpoint behavior from Windows, or real network revocation. Rollback is best-effort: if the handshake response is lost after server acceptance, local stop fails, a remote revoke fails, or previous-state restoration fails, manual owner revocation/cleanup may be required. A preserved prior config remains locally stopped after rollback. The manifest flow still is not an independent Authenticode trust anchor. Keep the Windows P0 open.",
   "missionState": {
     "state": "IN PROGRESS",
-    "phase": "static-repairs-pushed-pending-native-windows-validation-and-rollback",
-    "lastSuccessfulAction": "Added signed preflight ordering, NSIS uninstaller cleanup/status propagation, local-first emergency-stop behavior, explicit PowerShell cleanup exits, ACL hardening, atomic config serialization, APEX NSIS classification, and six source-contract tests; 16 focused tests passed. Commit 08fef2c7a5c3d8bed45b6193aa9f08efeaca6ed8 is pushed and remote-verified.",
-    "lastFailedAction": "npm run test exited 9 because Node v20.20.2 rejects --experimental-strip-types; no Windows runtime is available in this host.",
-    "nextAction": "Obtain a disposable Windows environment, address the post-handshake rollback gap, compile the NSIS installer, and execute install, uninstall, emergency-stop and failure-path tests before marking the P0 item complete."
+    "phase": "post-handshake-rollback-added-pending-final-review-and-native-windows-validation",
+    "lastSuccessfulAction": "Added rollback endpoint contracts, response validation, in-memory prior-state snapshot/restore, exact preservation of a supplied Build token that matches the prior config, and re-pair/emergency-stop coverage; focused source-contract/APEX unit tests pass 17/17 and pairing emergency-stop/handshake tests pass 11/11 through a temporary TypeScript loader. The staged APEX guard passed with exact coverage of five engineering files.",
+    "lastFailedAction": "The first contract-test run after adding prior-config restoration caught a stale test index that selected the restoration ACL instead of the config-commit ACL; the test was corrected and the subsequent focused suite passed. Standard npm run test remains blocked by Node v20.20.2 rejecting --experimental-strip-types; native Windows/NSIS tools are unavailable.",
+    "nextAction": "Review the staged diff and environment limitations one last time, then commit/push without force and verify exact remote HEAD. Keep the Windows P0 unchecked."
   }
 }

@@ -14,6 +14,8 @@ const INSTALL = read("agent/windows/Install-MindAgent.ps1");
 const UNINSTALL = read("agent/windows/Uninstall-MindAgent.ps1");
 const STOP = read("agent/windows/Emergency-Stop.ps1");
 const NSIS = read("agent/windows/AdriansMind.nsi");
+const PAIRING_SERVER = read("src/lib/mind/pairing/pairing.server.ts");
+const PC_REGISTER = read("src/routes/api/mind/pc/register.ts");
 
 function indexOfOrFail(text, fragment, label = fragment) {
   const index = text.indexOf(fragment);
@@ -30,12 +32,25 @@ test("signed bundle verification precedes key generation, pairing, config, and s
   const rootAcl = indexOfOrFail(INSTALL, "Set-UserOnlyAcl $AgentRoot");
   const priorConfigAcl = indexOfOrFail(INSTALL, "Set-UserOnlyAcl $ConfigPath");
   const keyGeneration = indexOfOrFail(INSTALL, "$keyScript | & $NodePath");
+  const configSnapshot = indexOfOrFail(INSTALL, "$originalConfigContent = Get-Content -Raw -LiteralPath $ConfigPath");
+  const startupSnapshot = indexOfOrFail(INSTALL, "$originalStartupValue = [string]$originalStartupProperty.Value");
   const handshake = indexOfOrFail(INSTALL, "Invoke-RestMethod -Method Post -Uri $HandshakeUri");
+  const responseValidation = indexOfOrFail(INSTALL, "[string]::IsNullOrWhiteSpace([string]$resp.deviceId)");
   const configWrite = indexOfOrFail(INSTALL, "Set-Content -LiteralPath $ConfigTempPath");
   const configReplace = indexOfOrFail(INSTALL, "[System.IO.File]::Replace($ConfigTempPath, $ConfigPath, $null)");
-  const configAcl = INSTALL.lastIndexOf("Set-UserOnlyAcl $ConfigPath");
+  const configCommit = indexOfOrFail(INSTALL, "$configCommitted = $true");
+  const configAcl = INSTALL.indexOf("Set-UserOnlyAcl $ConfigPath", configCommit);
+  assert.notEqual(configAcl, -1, "config ACL hardening must follow the committed write");
+  const clearStopFlag = indexOfOrFail(INSTALL, "Remove-Item -LiteralPath $FlagPath -Force -ErrorAction Stop");
   const startup = indexOfOrFail(INSTALL, "Set-ItemProperty -Path $runKey");
   const launch = indexOfOrFail(INSTALL, "Start-Process -FilePath \"powershell.exe\"");
+  const rollback = indexOfOrFail(INSTALL, "# Roll back a successful pairing if any subsequent local install step fails.");
+  const localRollbackStop = indexOfOrFail(INSTALL, "& $StopScript -ReturnToCaller -LocalOnly");
+  const deviceRollback = indexOfOrFail(INSTALL, "$rollbackResponse = Invoke-RestMethod");
+  const buildRollback = indexOfOrFail(INSTALL, "$jobRollback = Invoke-RestMethod");
+  const stateRestore = indexOfOrFail(INSTALL, "if ($newConfigPersisted -and $localStopConfirmed) {");
+  const previousStartupRestore = indexOfOrFail(INSTALL, "Set-ItemProperty -LiteralPath $runKey -Name $StartupName -Value $originalStartupValue");
+  const previousConfigRestore = indexOfOrFail(INSTALL, "[System.IO.File]::WriteAllText($ConfigTempPath, $originalConfigContent, [System.Text.Encoding]::UTF8)");
 
   assert.ok(manifestFetch < localHashCompare);
   assert.ok(localHashCompare < signatureVerify);
@@ -44,12 +59,26 @@ test("signed bundle verification precedes key generation, pairing, config, and s
   assert.ok(nodeCheck < rootAcl);
   assert.ok(rootAcl < priorConfigAcl);
   assert.ok(priorConfigAcl < keyGeneration);
-  assert.ok(keyGeneration < handshake);
-  assert.ok(handshake < configWrite);
+  assert.ok(keyGeneration < configSnapshot);
+  assert.ok(configSnapshot < startupSnapshot);
+  assert.ok(startupSnapshot < handshake);
+  assert.ok(handshake < responseValidation);
+  assert.ok(responseValidation < configWrite);
   assert.ok(configWrite < configReplace);
-  assert.ok(configReplace < configAcl);
-  assert.ok(configAcl < startup);
+  assert.ok(configReplace < configCommit);
+  assert.ok(configCommit < configAcl);
+  assert.ok(configAcl < clearStopFlag);
+  assert.ok(clearStopFlag < startup);
   assert.ok(startup < launch);
+  assert.ok(launch < rollback);
+  assert.ok(rollback < localRollbackStop);
+  assert.ok(localRollbackStop < deviceRollback);
+  assert.ok(deviceRollback < buildRollback);
+  assert.ok(buildRollback < stateRestore);
+  assert.ok(stateRestore < previousStartupRestore);
+  assert.ok(previousStartupRestore < previousConfigRestore);
+  assert.ok(INSTALL.includes("if ($rollbackJobToken -and -not [string]::Equals([string]$rollbackJobToken, [string]$originalConfigJobToken, [StringComparison]::Ordinal)) {"));
+  assert.ok(INSTALL.includes("$restorePreviousConfig = [string]::Equals([string]$savedConfig.tokenId, [string]$resp.tokenId, [StringComparison]::Ordinal)"));
   assert.match(INSTALL, /ConvertTo-Json -Depth 8 \| Set-Content -LiteralPath \$ConfigTempPath/);
   assert.match(INSTALL, /\[System\.IO\.File\]::Replace\(\$ConfigTempPath, \$ConfigPath, \$null\)/);
   assert.match(INSTALL, /\[System\.Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name/);
@@ -105,15 +134,41 @@ test("emergency stop writes its local flag and kills the matching process before
   const localFlag = indexOfOrFail(STOP, "Set-Content -LiteralPath $FlagPath");
   const processQuery = indexOfOrFail(STOP, "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\"");
   const kill = indexOfOrFail(STOP, "taskkill.exe /PID");
+  const localOnlyGate = indexOfOrFail(STOP, "if (-not $LocalOnly -and (Test-Path -LiteralPath $ConfigPath");
   const remoteCall = indexOfOrFail(STOP, "Invoke-RestMethod");
   assert.ok(localFlag < processQuery);
   assert.ok(processQuery < kill);
-  assert.ok(kill < remoteCall);
+  assert.ok(kill < localOnlyGate);
+  assert.ok(localOnlyGate < remoteCall);
   assert.match(STOP, /IndexOf\(\$AgentScript, \[StringComparison\]::OrdinalIgnoreCase\)/);
   assert.match(STOP, /\/T \/F/);
   assert.match(STOP, /if \(\$ReturnToCaller\) \{ throw \}/);
   assert.match(STOP, /exit 1/);
   assert.match(STOP, /if \(-not \$ReturnToCaller\) \{ exit 0 \}/);
+});
+
+test("post-handshake rollback calls the pairing stop and Build self-unregister contracts", () => {
+  const serverStopStart = indexOfOrFail(PAIRING_SERVER, "export async function handleEmergencyStop");
+  const serverStopEnd = indexOfOrFail(PAIRING_SERVER, "export async function handleClearEmergencyStop");
+  const serverStop = PAIRING_SERVER.slice(serverStopStart, serverStopEnd);
+  const selfDeleteStart = indexOfOrFail(PC_REGISTER, "DELETE: async ({ request }) => {");
+  const selfDeleteEnd = indexOfOrFail(PC_REGISTER, "POST: async ({ request }) => {");
+  const selfDelete = PC_REGISTER.slice(selfDeleteStart, selfDeleteEnd);
+
+  assert.ok(INSTALL.includes('$rollbackUri = $dashboardOrigin + "/api/mind/pairing/stop"'));
+  assert.match(INSTALL, /\$rollbackBody = @\{ token = \$resp\.token \} \| ConvertTo-Json/);
+  assert.match(INSTALL, /-Method Post -Uri \$rollbackUri -Body \$rollbackBody -ContentType "application\/json"/);
+  assert.match(INSTALL, /if \(-not \$rollbackResponse\.ok\) \{ throw/);
+  assert.match(serverStop, /const deviceToken = typeof body\.token === "string" \? body\.token : ""/);
+  assert.match(serverStop, /engageDeviceEmergencyStop\(\{[\s\S]*?deviceToken,[\s\S]*?\}\)/);
+  assert.match(serverStop, /return json\(\{ ok: true, deviceId: result\.deviceId, killed: true \}\)/);
+
+  assert.ok(INSTALL.includes('$jobRollbackUri = $dashboardOrigin + "/api/mind/pc/register?self=1"'));
+  assert.match(INSTALL, /-Method Delete -Uri \$jobRollbackUri -Headers @\{ Authorization = "Bearer \$rollbackJobToken" \}/);
+  assert.match(INSTALL, /if \(-not \$jobRollback\.ok\) \{ throw/);
+  assert.match(selfDelete, /query\.get\("self"\) === "1"/);
+  assert.match(selfDelete, /findAgentByToken\(bearer\)/);
+  assert.match(selfDelete, /unregisterAgent\(agent\.ownerId, agent\.id\)/);
 });
 
 test("generated serverless agent text exactly matches the Windows source files", () => {

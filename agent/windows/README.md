@@ -47,7 +47,7 @@ No fake Connected state or fake completion is reported: if Kimi is missing, not 
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\MindCommandAgent\Emergency-Stop.ps1"
 ```
 
-The stop flag is written and matching per-user worker processes are terminated before any network request, so an offline dashboard cannot delay the local stop. Server credential revocation is best-effort; if the script warns that it was not confirmed, revoke credentials from the signed-in owner account. Clearing the dashboard stop requires a human dashboard action; re-pairing may be required.
+The stop flag is written and matching per-user worker processes are terminated before any network request, so an offline dashboard cannot delay the local stop. Server credential revocation is best-effort; if the script warns that it was not confirmed, revoke credentials from the signed-in owner account. Clearing the dashboard stop requires a human dashboard action; re-pairing may be required. A new verified pairing clears the old local stop marker only after its config is safely persisted. If a later install step fails, rollback checks whether the new config reached disk. If so, it attempts a local stop before server revocation; only after local stop is confirmed does it restore the previous config and Startup value on a re-install—or remove matching new state on a first install—while leaving the stop marker set. If the new config was not persisted, it leaves prior local state untouched and attempts server revocation. If stop, revocation or restoration fails, the installer warns and manual cleanup may be needed. These failure paths remain unverified on Windows.
 
 ## Uninstall
 

@@ -78,6 +78,29 @@ describe("device emergency stop", () => {
     assert.equal(findDeviceByToken(token).ok, false);
   });
 
+  it("re-pairs with a fresh device token after a human clear without reviving the stopped credential", () => {
+    engageDeviceEmergencyStop({ deviceId, userId: "owner" });
+    assert.equal(clearDeviceEmergencyStop({ deviceId, userId: "owner" }).ok, true);
+
+    const minted = mintPairingCode("owner");
+    assert.equal(minted.ok, true);
+    if (!minted.ok) return;
+    const replacement = exchangePairingCode({
+      code: minted.code,
+      publicKeyPem: PUB,
+      deviceName: "HP EliteBook re-paired",
+    });
+    assert.equal(replacement.ok, true);
+    if (!replacement.ok) return;
+
+    assert.notEqual(replacement.deviceId, deviceId);
+    assert.equal(findDeviceByToken(token).ok, false);
+    assert.equal(findDeviceByToken(replacement.token).ok, true);
+    assert.equal(isDeviceStopped(deviceId), false);
+    assert.equal(isDeviceStopped(replacement.deviceId), false);
+    assert.equal(readPairingStore().devices.find((device) => device.id === replacement.deviceId)?.emergencyStopped, false);
+  });
+
   it("local CLI/hotkey stop engages without waiting for the model", () => {
     assert.equal(localStopCheck({ serverStopped: false, localHotkey: true, localCli: false }).stop, true);
     assert.equal(localStopCheck({ serverStopped: false, localHotkey: false, localCli: true }).stop, true);

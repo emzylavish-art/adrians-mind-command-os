@@ -5,7 +5,10 @@
   Model / agent instructions cannot override this script.
 #>
 [CmdletBinding()]
-param([switch]$ReturnToCaller)
+param(
+  [switch]$ReturnToCaller,
+  [switch]$LocalOnly
+)
 
 $ErrorActionPreference = "Stop"
 $AgentRoot = Join-Path $env:LOCALAPPDATA "MindCommandAgent"
@@ -36,10 +39,10 @@ try {
   })
   if ($remaining.Count -gt 0) { throw "The local agent process is still running after emergency stop." }
 
-  # Server revocation is best-effort only after the local flag and process stop
-  # have succeeded. A network outage never prevents the local emergency stop.
+  # Normal emergency stop revokes server credentials only after local termination.
+  # Installer rollback passes -LocalOnly, then revokes the handshake token directly.
   $serverRevokeConfirmed = $true
-  if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+  if (-not $LocalOnly -and (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
     try {
       $cfg = Get-Content -Raw -LiteralPath $ConfigPath -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
       $dashUri = [Uri]$cfg.dashboardUrl
@@ -71,7 +74,8 @@ try {
   }
 
   Write-Host "Emergency stop engaged locally. Clear it from the dashboard, then re-pair."
-  if (-not $serverRevokeConfirmed) { Write-Warning "Remote credential revocation remains unconfirmed." }
+  if ($LocalOnly) { Write-Host "Server revocation was skipped for local install rollback." }
+  elseif (-not $serverRevokeConfirmed) { Write-Warning "Remote credential revocation remains unconfirmed." }
 } catch {
   if ($ReturnToCaller) { throw }
   [Console]::Error.WriteLine("Emergency stop failed locally: " + $_.Exception.Message)
