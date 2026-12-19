@@ -1,17 +1,18 @@
 {
   "schemaVersion": 1,
-  "objective": "Circuit-gate the auth gate's outbound JWKS fetch so a down identity endpoint fails closed immediately instead of stalling every gate-identity request for the 5 s fetch timeout.",
-  "constraints": "Process-wide key gate-identity:jwks (one shared endpoint per origin). Cached keys must keep verifying while the breaker is open; injected jwksFetch in gateKeyResolver untouched. Do not edit dashboard/components.",
+  "objective": "Circuit-gate the auth gate's outbound JWKS fetch while enforcing a hard 300-second signing-key cache lifetime.",
+  "constraints": "Process-wide key gate-identity:jwks (one shared endpoint per origin). Cached keys must keep verifying while the breaker is open; injected jwksFetch in gateKeyResolver untouched. Do not edit dashboard/components. Cached signing keys remain usable only until their 300-second TTL; an unsuccessful refresh after expiry must fail closed and evict the stale key.",
   "sourceOfTruth": "src/lib/auth/gate-identity.server.ts, src/lib/auth/gate-identity.test.ts, docs/integrations/resilience.md.",
-  "scope": "Admit in defaultJwksFetch, record transport/timeout/429/5xx/408 and malformed-body failures, close on a valid keys reply, expose defaultJwksFetch with an optional registry for tests, add a test and a resilience doc line.",
+  "scope": "Admit in defaultJwksFetch, record transport/timeout/429/5xx/408 and malformed-body failures, close on a valid keys reply, expose defaultJwksFetch with an optional registry for tests, add a test and a resilience doc line. Also make cache time injectable for deterministic testing, evict expired keys on failed refresh, and prevent stale-key verification after TTL.",
   "acceptanceCriteria": [
     "While gate-identity:jwks is open, defaultJwksFetch returns null without calling fetch.",
     "Two 503 replies open a threshold-2 registry; one healthy reply after the cooldown closes it.",
     "A token for a cached key still verifies through gateKeyResolver while the breaker is open and no extra fetch happens.",
-    "Existing gate-identity tests (24) stay green."
+    "Existing gate-identity tests (24) stay green.",
+    "A cached key verifies while fresh and the breaker is open, but after 300 seconds a failed refresh evicts it and token verification fails closed with exactly one refresh attempt."
   ],
   "implementation": {
-    "summary": "Exported defaultJwksFetch with an optional CircuitRegistry, admitted on gate-identity:jwks, recorded failures for timeout/transport/5xx/429/408 and malformed bodies, closed on valid keys; added a behavioural test covering open, cached verification, and recovery; documented in resilience.md.",
+    "summary": "Exported defaultJwksFetch with an optional CircuitRegistry, admitted on gate-identity:jwks, recorded failures for timeout/transport/5xx/429/408 and malformed bodies, closed on valid keys; added a behavioural test covering open, cached verification, and recovery; documented in resilience.md. Added a strict JWKS cache-expiry boundary: if a refresh fails after the 300-second TTL, the stale key is evicted and cannot continue authenticating newly signed tokens. Added an injectable clock and regression test.",
     "files": [
       "src/lib/auth/gate-identity.server.ts",
       "src/lib/auth/gate-identity.test.ts"
@@ -19,7 +20,8 @@
   },
   "verification": [
     "node --experimental-strip-types --test src/lib/auth/gate-identity.test.ts -> 25 pass, 0 fail",
-    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+    "npx tsc --noEmit -p tsconfig.json -> exit 0",
+    "New regression: a fresh cached key verifies; after 300,001 ms with refresh failure, verification returns null and only one refresh attempt occurs. CI receipt pending for the current branch head."
   ],
-  "risks": "A shared breaker means repeated JWKS failures pause key refresh for every user of that origin; cached keys still verify until the 300 s TTL lapses, after which authentication fails closed (the same outcome as the current fetch failure, without the stall). No health-register row was added for the gate identity endpoint in this wave."
+  "risks": "During a JWKS outage, cached keys remain usable only until the 300-second TTL. After expiry, authentication fails closed until a fresh JWKS is available; this intentionally trades availability for revocation correctness."
 }
