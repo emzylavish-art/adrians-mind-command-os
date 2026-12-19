@@ -43,13 +43,15 @@ export async function transcribeWavBytes(input: {
     return { ok: false, code: "network_failure", error: "Speech-to-text did not answer in time. Nothing was transcribed." };
   }
   if (!response.ok) {
-    return { ok: false, status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null, code: response.status === 429 ? "rate_limited" : response.status === 401 || response.status === 403 ? "provider_rejected" : "network_failure", error: `Speech-to-text returned ${response.status}. Nothing was transcribed.` };
+    return { ok: false, status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null, code: response.status === 429 ? "rate_limited" : response.status === 401 || response.status === 403 ? "provider_rejected" : response.status === 408 || response.status >= 500 ? "network_failure" : "provider_rejected", error: `Speech-to-text returned ${response.status}. Nothing was transcribed.` };
   }
   let payload: { text?: string; duration?: number };
   try {
     payload = (await response.json()) as { text?: string; duration?: number };
   } catch {
-    return { ok: false, code: "network_failure", error: "Speech-to-text returned a response that could not be read." };
+    // The 2xx status line arrived: an unreadable body is an answered malformed
+    // reply, not an outage, so the stage breaker releases its trial.
+    return { ok: false, code: "provider_rejected", error: "Speech-to-text returned a response that could not be read." };
   }
   const text = (payload.text || "").trim();
   if (!text) return { ok: false, code: "empty_transcript", error: "No words were recognized. Nothing was inserted." };

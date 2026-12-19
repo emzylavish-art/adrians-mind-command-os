@@ -61,7 +61,14 @@ export async function openAiSpeech(input: {
     return { ok: false, error: "OpenAI speech did not answer." };
   }
   if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `OpenAI speech returned ${res.status}.` };
-  const bytes = await readCappedBytes(res, 2_000_000);
+  let bytes: Buffer | null;
+  try {
+    bytes = await readCappedBytes(res, 2_000_000);
+  } catch {
+    // The 2xx status line arrived: a body that breaks mid-read is an answered
+    // malformed reply, not a transport outage.
+    bytes = null;
+  }
   if (!bytes || bytes.length < 32) return { ok: false, error: "OpenAI speech returned audio that could not be played." };
   return { ok: true, audio: bytes.toString("base64") };
 }
@@ -129,6 +136,7 @@ export async function openAiDirectChat(input: {
   try {
     payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   } catch {
+    // A 2xx with an unreadable body still means OpenAI answered.
     return { ok: false, error: "OpenAI chat returned a response that could not be read." };
   }
   const text = payload.choices?.[0]?.message?.content?.trim() ?? "";

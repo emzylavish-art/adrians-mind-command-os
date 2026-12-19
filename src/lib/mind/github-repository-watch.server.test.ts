@@ -279,3 +279,22 @@ test("a malformed 2xx GitHub payload resolves a half-open watch trial", async ()
   assert.equal(malformed.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "malformed 2xx JSON from GitHub is an answer, not an outage");
 });
+
+test("a caller abort releases a half-open GitHub watch trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 2_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-abort:github:watch";
+  const down = async () => fakeResponse({ message: "boom" }, 503);
+  await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-abort" }, {
+    fetchImpl: down, now: () => new Date(clock), save: async () => ({ reportId: "r", revision: 1 }), list: async () => ({ items: [], nextCursor: null }), circuits, circuitKey: key,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const controller = new AbortController();
+  const stop = async () => { controller.abort(); throw new Error("caller stopped the watch"); };
+  await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-abort", signal: controller.signal }, {
+    fetchImpl: stop as never, now: () => new Date(clock), save: async () => ({ reportId: "r", revision: 1 }), list: async () => ({ items: [], nextCursor: null }), circuits, circuitKey: key,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort is not an upstream outage");
+});
