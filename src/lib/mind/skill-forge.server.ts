@@ -144,26 +144,74 @@ export async function listSkillForgeEvents(ownerId: string, taskId: string | nul
 }
 
 /** Called only from the hosted worker. The locked due row makes concurrent worker passes idempotent. */
-export async function runScheduledSkillForgeHarvest(sql: Sql, now: string, fetch?: typeof globalThis.fetch) {
+export async function runScheduledSkillForgeHarvest(
+  sql: Sql,
+  now: string,
+  fetch?: typeof globalThis.fetch,
+  options: {
+    harvest?: typeof harvestSkillDirectories;
+    leaseMs?: number;
+    retryMs?: number;
+  } = {},
+) {
   if (!sql.transaction) throw new Error("Skill harvesting requires a transactional worker database.");
   const nowMs = Date.parse(now);
   if (!Number.isFinite(nowMs)) throw new Error("Invalid worker timestamp.");
+  const leaseMs = Math.max(30_000, Math.min(options.leaseMs ?? 5 * 60_000, 30 * 60_000));
+  const retryMs = Math.max(30_000, Math.min(options.retryMs ?? 5 * 60_000, 60 * 60_000));
+  const leaseToken = randomUUID();
   const claimed = await sql.transaction(async (tx) => {
     await tx.query("insert into mind_skill_forge_harvest_state(id) values('global') on conflict(id) do nothing");
-    const [state] = await tx.query<{ revision: number; catalog: SkillCatalog; next_run_at: string | null }>("select revision,catalog,next_run_at from mind_skill_forge_harvest_state where id='global' for update");
-    if (!state || (state.next_run_at && Date.parse(state.next_run_at) > nowMs)) return null;
-    const nextRun = new Date(nowMs + DAILY_HARVEST_MS).toISOString();
-    await tx.query("update mind_skill_forge_harvest_state set next_run_at=$1 where id='global'", [nextRun]);
-    return { revision: state.revision, catalog: parseSkillCatalog(state.catalog), nextRun };
+    const [state] = await tx.query<{ revision: number; catalog: SkillCatalog; next_run_at: string | null; lease_until: string | null }>(
+      "select revision,catalog,next_run_at,lease_until from mind_skill_forge_harvest_state where id='global' for update",
+    );
+    if (!state) return { skipped: "missing" as const };
+    if (state.next_run_at && Date.parse(state.next_run_at) > nowMs) return { skipped: "not_due" as const };
+    if (state.lease_until && Date.parse(state.lease_until) > nowMs) return { skipped: "leased" as const };
+    const leaseUntil = new Date(nowMs + leaseMs).toISOString();
+    await tx.query(
+      "update mind_skill_forge_harvest_state set lease_token=$1,lease_until=$2 where id='global'",
+      [leaseToken, leaseUntil],
+    );
+    return { revision: state.revision, catalog: parseSkillCatalog(state.catalog), leaseToken };
   });
-  if (!claimed) return { skipped: true, reason: "not_due" as const };
-  const result = await harvestSkillDirectories({ current: claimed.catalog, ...(fetch ? { fetch: fetch as never } : {}), now });
-  await sql.transaction(async (tx) => {
-    const summary = catalogChanges(claimed.catalog, result.catalog);
-    await tx.query("update mind_skill_forge_harvest_state set revision=revision+1,catalog=$2::jsonb,last_run_at=$3,next_run_at=$4,source_results=$5::jsonb where id='global' and revision=$1", [claimed.revision, JSON.stringify(result.catalog), now, claimed.nextRun, JSON.stringify(result.sources)]);
-    await tx.query("insert into mind_skill_forge_harvest_history(version,catalog,change_summary,source_results,created_at) values($1,$2::jsonb,$3::jsonb,$4::jsonb,$5) on conflict(version) do nothing", [claimed.revision + 1, JSON.stringify(result.catalog), JSON.stringify(summary), JSON.stringify(result.sources), now]);
-  });
-  return { skipped: false, version: claimed.revision + 1, sources: result.sources, newSkillIds: result.newSkillIds, staleSkillIds: result.staleSkillIds };
+  if ("skipped" in claimed) return { skipped: true, reason: claimed.skipped };
+  const harvest = options.harvest ?? harvestSkillDirectories;
+  try {
+    const result = await harvest({ current: claimed.catalog, ...(fetch ? { fetch: fetch as never } : {}), now });
+    const committed = await sql.transaction(async (tx) => {
+      const nextRun = new Date(nowMs + DAILY_HARVEST_MS).toISOString();
+      const rows = await tx.query<{ revision: number }>(
+        "update mind_skill_forge_harvest_state set revision=revision+1,catalog=$2::jsonb,last_run_at=$3,next_run_at=$4,source_results=$5::jsonb,lease_token=null,lease_until=null where id='global' and revision=$1 and lease_token=$6 returning revision",
+        [claimed.revision, JSON.stringify(result.catalog), now, nextRun, JSON.stringify(result.sources), leaseToken],
+      );
+      if (!rows[0]) return false;
+      const summary = catalogChanges(claimed.catalog, result.catalog);
+      await tx.query(
+        "insert into mind_skill_forge_harvest_history(version,catalog,change_summary,source_results,created_at) values($1,$2::jsonb,$3::jsonb,$4::jsonb,$5) on conflict(version) do nothing",
+        [rows[0].revision, JSON.stringify(result.catalog), JSON.stringify(summary), JSON.stringify(result.sources), now],
+      );
+      return true;
+    });
+    if (!committed) return { skipped: true, reason: "lease_lost" as const };
+    return { skipped: false, version: claimed.revision + 1, sources: result.sources, newSkillIds: result.newSkillIds, staleSkillIds: result.staleSkillIds };
+  } catch (error) {
+    // A normal failure releases the lease and schedules a short retry. If the
+    // process dies before this cleanup, lease_until expires and another worker
+    // can safely reclaim the still-due row.
+    try {
+      await sql.transaction(async (tx) => {
+        await tx.query(
+          "update mind_skill_forge_harvest_state set next_run_at=$1,lease_token=null,lease_until=null where id='global' and revision=$2 and lease_token=$3",
+          [new Date(nowMs + retryMs).toISOString(), claimed.revision, leaseToken],
+        );
+      });
+    } catch {
+      // Keep the original harvest/persistence error. The expiring lease is the
+      // recovery path if the cleanup transaction is unavailable too.
+    }
+    throw error;
+  }
 }
 
 export async function skillForgeHarvestStatus(sql: Sql) {
