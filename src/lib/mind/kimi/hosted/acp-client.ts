@@ -411,7 +411,7 @@ async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = 
   }
   const command = adrianBuildCommand();
   const child = spawn(process.execPath, [command, "acp"], { cwd, env: adrianBuildEnv(undefined, hubRoute), stdio: ["pipe", "pipe", "pipe"] });
-  const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
+  const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, sessionId: "", pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
   handle.child.stderr?.on("data", (chunk: Buffer) => {
     handle.stderr = publicError(`${handle.stderr}${chunk.toString("utf8")}`).slice(-400);
   });
