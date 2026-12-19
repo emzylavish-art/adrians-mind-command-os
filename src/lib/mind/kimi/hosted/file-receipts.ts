@@ -11,6 +11,7 @@ export type CodingToolReceipt = {
   operationId?: string;
   generation?: number;
   replayed?: boolean;
+  localMaterialized?: boolean;
   durable?: boolean;
   truncated?: boolean;
 };
@@ -74,8 +75,8 @@ export async function codingFileRequest(input: {
   const target = safeTarget(input.cwd, params.path);
   const receiptPath = safeRelativePath(input.cwd, target);
   const receipt: CodingToolReceipt = { method, path: receiptPath, status: "failed", operationId: input.operationId };
-  const fail = (error: string, status: CodingToolReceipt["status"] = "failed", durable?: boolean, generation?: number): CodingFileResult => ({
-    ok: false, error, receipt: { ...receipt, status, ...(durable !== undefined ? { durable } : {}), ...(generation !== undefined ? { generation } : {}), detail: error },
+  const fail = (error: string, status: CodingToolReceipt["status"] = "failed", durable?: boolean, generation?: number, localMaterialized?: boolean): CodingFileResult => ({
+    ok: false, error, receipt: { ...receipt, status, ...(durable !== undefined ? { durable } : {}), ...(generation !== undefined ? { generation } : {}), ...(localMaterialized !== undefined ? { localMaterialized } : {}), ...(status === "replayed" ? { replayed: true } : {}), detail: error },
   });
   if (!target || !receiptPath) return fail("That path is outside the coding workspace or is secret. No file operation was performed.", "denied");
   if (!/^[A-Za-z0-9:_-]{1,180}$/.test(input.operationId)) return fail("The file operation ID is invalid. Nothing was written.", "denied");
@@ -117,17 +118,17 @@ export async function codingFileRequest(input: {
     const diskMatchesBefore = currentDisk.ok && currentDisk.exists === Boolean(previous) && currentDisk.content === before;
     const diskMatchesAfter = currentDisk.ok && currentDisk.exists && currentDisk.content === params.content;
     if (persisted.status === "replayed" && !persisted.current) {
-      return fail("The original operation committed, but a newer account revision now exists. The historical receipt was preserved and no file was rewritten.", "replayed", true, generation);
+      return fail("The original operation committed, but a newer account revision now exists. The historical receipt was preserved and no file was rewritten.", "replayed", true, generation, false);
     }
     if (persisted.status === "replayed" && diskMatchesAfter) {
       return {
         ok: true,
         result: { written: false, replayed: true, durable: true, localMaterialized: true, operationId: input.operationId, generation, revision: persisted.receipt.resultRevision },
-        receipt: { ...receipt, status: "replayed", replayed: true, durable: true, generation, detail: "The original operation was already committed. The existing local bytes already match; no rewrite occurred." },
+        receipt: { ...receipt, status: "replayed", replayed: true, localMaterialized: true, durable: true, generation, detail: "The original operation was already committed. The existing local bytes already match; no rewrite occurred." },
       };
     }
     if (persisted.status === "replayed" && persisted.receipt.expectedRevision !== intent.expectedRevision) {
-      return fail("The original operation was already committed, but the local file no longer matches its original precondition. No replay write was performed.", "replayed", true, generation);
+      return fail("The original operation was already committed, but the local file no longer matches its original precondition. No replay write was performed.", "replayed", true, generation, false);
     }
     if (!diskMatchesBefore) {
       const detail = persisted.status === "replayed" && !persisted.current
@@ -153,7 +154,7 @@ export async function codingFileRequest(input: {
     return {
       ok: true,
       result: { written: !replayed, ...(replayed ? { replayed: true } : {}), verified: true, durable: true, operationId: input.operationId, generation, revision: persisted.receipt.resultRevision },
-      receipt: { ...receipt, status: replayed ? "replayed" : "succeeded", replayed, durable: true, generation, detail: replayed ? "Original durable receipt recovered; safe local materialization completed." : "Account write and local materialization verified." },
+      receipt: { ...receipt, status: replayed ? "replayed" : "succeeded", replayed, localMaterialized: true, durable: true, generation, detail: replayed ? "Original durable receipt recovered; safe local materialization completed." : "Account write and local materialization verified." },
       ...(replayed ? {} : { change }),
     };
   } catch {
