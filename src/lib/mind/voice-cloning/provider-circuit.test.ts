@@ -36,3 +36,19 @@ describe("voice cloning xAI list circuit breaker", () => {
     assert.equal(off.id, "xai-custom-voices");
   });
 });
+
+describe("voice cloning xAI list half-open trial resolution", () => {
+  it("closes the breaker when a trial gets a non-retryable refusal from a reachable endpoint", async () => {
+    let clock = 24_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const stub = (status: number) => (async () => new Response(status === 200 ? JSON.stringify({ data: [] }) : "refused", { status })) as unknown as typeof fetch;
+    const provider = (fetchImpl: typeof fetch) => createXaiCustomVoicesProvider({ apiKey: "synthetic-voice-key", fetchImpl, enabled: true, circuits });
+    await provider(stub(503)).status();
+    assert.equal(circuits.snapshot(voiceCloneXaiCircuitKey)?.state, "open");
+    clock += 5_000;
+    const refused = await provider(stub(401)).status();
+    assert.equal(refused.canList, false);
+    assert.equal(circuits.snapshot(voiceCloneXaiCircuitKey)?.state, "closed", "a client-error refusal is a live endpoint answer");
+    assert.equal((await provider(stub(200)).status()).canList, true);
+  });
+});

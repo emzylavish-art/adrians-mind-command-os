@@ -116,7 +116,15 @@ export function createXaiCustomVoicesProvider(deps: {
         headers: { Authorization: `Bearer ${deps.apiKey}` },
       });
       if (!list.ok) {
-        if (circuits && (list.status === 429 || list.status === 408 || list.status >= 500)) circuits.failure(voiceCloneXaiCircuitKey, { status: list.status, retryAfterHeader: list.status === 429 ? list.headers?.get("retry-after") ?? null : null });
+        if (circuits) {
+          if (list.status === 429 || list.status === 408 || list.status >= 500) {
+            circuits.failure(voiceCloneXaiCircuitKey, { status: list.status, retryAfterHeader: list.status === 429 ? list.headers?.get("retry-after") ?? null : null });
+          } else {
+            // A non-retryable refusal (e.g. 401/400) still means xAI answered:
+            // close a half-open trial instead of holding the lease after cooldown.
+            circuits.success(voiceCloneXaiCircuitKey);
+          }
+        }
         return {
           provider: "xai-custom-voices",
           endpoint: XAI_CUSTOM_VOICES_URL,
