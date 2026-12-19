@@ -119,3 +119,22 @@ def test_mdf_fg_reset_syncs_res_hist():
     for i in range(320, 320 * 10, 320):
         g.process(mic[i:i + 320], ref[i:i + 320])
     assert g.resets == 1
+
+def test_mdf_skips_silent_ref_onset_and_recovers_cold_shadow_divergence():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(24)
+    g = MdfEchoGuard(taps_ms=200, dual=True, floor_rms=30.0)
+    # Leading near-zero TTS onset frames (rms ~2) with ~280 RMS room noise must not adapt W
+    for _ in range(5):
+        ref_quiet = rng.standard_normal(320) * 2.0
+        mic_noise = rng.standard_normal(320) * 280.0
+        g.process(mic_noise, ref_quiet)
+    assert float(np.abs(g.W).max()) == 0.0
+
+    # Cold-start shadow divergence (Wf == 0, efg == em, ebg > 2 * em) must reset W back to Wf
+    g.adapt = False
+    g.W[:] = 5.0
+    ref_loud = rng.standard_normal(320) * 3000.0
+    mic_sig = rng.standard_normal(320) * 500.0
+    g.process(mic_sig, ref_loud)
+    assert float(np.abs(g.W).max()) == 0.0

@@ -142,6 +142,7 @@ class MdfEchoGuard:
         self.postfilter = postfilter
         self.postfilter_floor = postfilter_floor
         self.delta = self.N * (floor_rms ** 2)
+        self.ref_floor_e = self.B * (floor_rms ** 2)
         self.W = np.zeros((self.M, self.K), dtype=np.complex128)
         self.Wf = np.zeros((self.M, self.K), dtype=np.complex128)
         self.X_hist = np.zeros((self.M, self.K), dtype=np.complex128)
@@ -180,7 +181,7 @@ class MdfEchoGuard:
             Y_fg = Y_bg
             ef = eb
 
-        if self.adapt:
+        if self.adapt and float(x @ x) >= self.ref_floor_e:
             S_xx = np.sum(self.X_hist.real ** 2 + self.X_hist.imag ** 2, axis=0)
             self.psd = self.psd_beta * self.psd + (1.0 - self.psd_beta) * S_xx
             E = np.fft.rfft(np.concatenate([np.zeros(B), eb]), n=N)
@@ -252,8 +253,9 @@ class MdfEchoGuard:
             if em > floor_e and better:
                 self.Wf[:] = self.W; self.copies += 1
                 self.res_hist[:] = self.bg_hist
-            elif em > floor_e and ebg > 1.25 * efg and efg < 0.8 * em:
+            elif em > floor_e and ((ebg > 1.25 * efg and efg < 0.8 * em) or ebg > 2.0 * max(efg, em)):
                 self.W[:] = self.Wf
+                self.bg_hist[:] = self.res_hist
             elif em > floor_e and efg > 1.1 * em:
                 self.Wf[:] = 0.0; self.resets += 1
                 self.res_hist[:] = self.mic_hist  # output is now raw mic: stop cascading resets
