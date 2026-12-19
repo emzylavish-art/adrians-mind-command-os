@@ -113,8 +113,16 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
   }
   const recordWorkerFailure = (caught?: unknown) => {
     if (!options.circuits || !circuitApplies) return;
-    const failure = caught && typeof caught === "object" ? caught as { status?: unknown; retryAfterHeader?: unknown } : null;
+    const failure = caught && typeof caught === "object" ? caught as { status?: unknown; retryAfterHeader?: unknown; message?: unknown } : null;
     const status = typeof failure?.status === "number" && Number.isFinite(failure.status) ? failure.status : null;
+    const message = typeof failure?.message === "string" ? failure.message : "";
+    // The worker answered on every path except a transport/timeout throw or a
+    // 408/429/5xx reply: a non-retryable refusal, an oversize or malformed 2xx
+    // body, a bad frame or a halt guard must not hold a half-open trial lease.
+    const answered = status !== null
+      ? !(status === 408 || status === 429 || status >= 500)
+      : (caught instanceof SyntaxError || /Worker response too large|Invalid managed browser frame|Worker state unavailable|Emergency control stopped/.test(message));
+    if (answered) { options.circuits.success(circuitKey); return; }
     const retryAfterHeader = status === 429 && typeof failure?.retryAfterHeader === "string" ? failure.retryAfterHeader : null;
     options.circuits.failure(circuitKey, { status, retryAfterHeader });
   };
