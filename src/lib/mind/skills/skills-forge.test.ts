@@ -8,7 +8,7 @@ import { invokeSkillThroughBroker, skillActionHash, type SkillBrokerDependencies
 import { resolveSkillModelRoute } from "./model-routing.ts";
 import { NEMOTRON_FREE_MODEL } from "../provider-catalog.ts";
 import { resolveOwnerSkillModelRoute } from "./model-routing.server.ts";
-import { beginSkillForgeExecution, safeOwnerEdits } from "../skill-forge.server.ts";
+import { beginSkillForgeExecution, runScheduledSkillForgeHarvest, safeOwnerEdits } from "../skill-forge.server.ts";
 import type { Sql } from "../../db.ts";
 
 const seedText = readFileSync(new URL("./catalog.json", import.meta.url), "utf8");
@@ -426,5 +426,125 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.match(result.text, /adapter completed, but its completion event could not be saved/i);
     assert.deepEqual(persistedStatuses, ["running"]);
     assert.equal(result.eventIds.length, 1);
+  });
+});
+
+
+describe("Skill Forge harvest lease recovery", () => {
+  function makeSql(leaseUntil: string | null = null) {
+    const state: {
+      revision: number; catalog: typeof seed; next_run_at: string | null;
+      lease_token: string | null; lease_until: string | null; last_run_at: string | null;
+      source_results: unknown;
+    } = {
+      revision: 0, catalog: seed, next_run_at: null,
+      lease_token: leaseUntil ? "previous-worker" : null, lease_until: leaseUntil,
+      last_run_at: null, source_results: [],
+    };
+    const history: unknown[] = [];
+    let queue = Promise.resolve();
+    const tx = {
+      query: async <T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> => {
+        if (text.startsWith("insert into mind_skill_forge_harvest_state")) return [] as T[];
+        if (text.startsWith("select revision,catalog,next_run_at,lease_until")) return [{ ...state }] as T[];
+        if (text.startsWith("update mind_skill_forge_harvest_state set lease_token=$1")) {
+          state.lease_token = String(params[0]);
+          state.lease_until = String(params[1]);
+          return [] as T[];
+        }
+        if (text.startsWith("update mind_skill_forge_harvest_state set revision=revision+1")) {
+          if (state.revision !== params[0] || state.lease_token !== params[5]) return [] as T[];
+          state.revision += 1;
+          state.catalog = JSON.parse(String(params[1])) as typeof seed;
+          state.last_run_at = String(params[2]);
+          state.next_run_at = String(params[3]);
+          state.source_results = JSON.parse(String(params[4]));
+          state.lease_token = null;
+          state.lease_until = null;
+          return [{ revision: state.revision }] as T[];
+        }
+        if (text.startsWith("update mind_skill_forge_harvest_state set next_run_at=$1")) {
+          if (state.revision === params[1] && state.lease_token === params[2]) {
+            state.next_run_at = String(params[0]);
+            state.lease_token = null;
+            state.lease_until = null;
+          }
+          return [] as T[];
+        }
+        if (text.startsWith("insert into mind_skill_forge_harvest_history")) {
+          history.push(params);
+          return [] as T[];
+        }
+        throw new Error("Unexpected Skill Forge SQL in test: " + text);
+      },
+    };
+    const sql = {
+      transaction: async <T>(fn: (tx: Sql) => Promise<T>): Promise<T> => {
+        const previous = queue;
+        let release!: () => void;
+        queue = new Promise<void>((resolve) => { release = resolve; });
+        await previous;
+        const before = JSON.parse(JSON.stringify(state)) as typeof state;
+        const historyLength = history.length;
+        try {
+          return await fn(tx as unknown as Sql);
+        } catch (error) {
+          Object.assign(state, before);
+          history.length = historyLength;
+          throw error;
+        } finally {
+          release();
+        }
+      },
+    } as unknown as Sql;
+    return { sql, state, history };
+  }
+
+  const successfulHarvest = async ({ current, now }: { current: typeof seed; now: string }) => ({
+    catalog: { ...current, version: current.version + 1, updatedAt: now },
+    sources: [], newSkillIds: [], staleSkillIds: [],
+  });
+
+  it("reclaims an expired lease left by a crashed worker", async () => {
+    const now = "2026-12-19T12:00:00.000Z";
+    const { sql, state, history } = makeSql("2026-12-19T11:59:59.000Z");
+    const result = await runScheduledSkillForgeHarvest(sql, now, undefined, { harvest: successfulHarvest, leaseMs: 60_000 });
+    assert.equal(result.skipped, false);
+    assert.equal(state.revision, 1);
+    assert.equal(state.lease_token, null);
+    assert.equal(state.lease_until, null);
+    assert.equal(history.length, 1);
+  });
+
+  it("does not start a second worker while the current lease is valid", async () => {
+    const now = "2026-12-19T12:00:00.000Z";
+    const { sql } = makeSql("2026-12-19T12:01:00.000Z");
+    let called = false;
+    const result = await runScheduledSkillForgeHarvest(sql, now, undefined, {
+      harvest: async (input) => { called = true; return successfulHarvest(input); },
+    });
+    assert.deepEqual(result, { skipped: true, reason: "leased" });
+    assert.equal(called, false);
+  });
+
+  it("releases a failed harvest and schedules a short retry instead of waiting a day", async () => {
+    const now = "2026-12-19T12:00:00.000Z";
+    const { sql, state, history } = makeSql();
+    await assert.rejects(
+      runScheduledSkillForgeHarvest(sql, now, undefined, {
+        retryMs: 60_000,
+        harvest: async () => { throw new Error("simulated worker failure"); },
+      }),
+      /simulated worker failure/,
+    );
+    assert.equal(state.lease_token, null);
+    assert.equal(state.lease_until, null);
+    assert.equal(state.next_run_at, "2026-12-19T12:01:00.000Z");
+    assert.equal(history.length, 0);
+
+    const recovered = await runScheduledSkillForgeHarvest(sql, state.next_run_at, undefined, { harvest: successfulHarvest });
+    assert.equal(recovered.skipped, false);
+    assert.equal(state.revision, 1);
+    assert.equal(history.length, 1);
   });
 });
