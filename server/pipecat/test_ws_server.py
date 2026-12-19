@@ -449,3 +449,62 @@ def test_hands_free_whisper_hallucination_guard_wired():
         stt = FasterWhisperSTT()
         assert stt.max_no_speech_prob == 0.6
         assert stt.min_avg_logprob == -1.0
+
+
+def test_acoustic_bargein_fast_dt_trigger_and_reset():
+    """Verify AcousticBargeIn triggers dt_fast InterruptionFrame after N high-RMS double-talk frames."""
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor
+
+    async def _run():
+        mon = BotSpeechMonitor()
+        mon.speaking = True
+        bi = AcousticBargeIn(mon, fast_dt_frames=3, fast_dt_min_rms=3500.0)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        bi.push_frame = _capture  # type: ignore[method-assign]
+        silence = b"\x00\x00" * 320
+
+        # 2 strong frames followed by 1 weak frame should reset streak (no interruption)
+        for rms in (4000.0, 4200.0, 2000.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            f.metadata["vs_dt_rms"] = rms
+            await bi.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi.bargeins == 0
+        assert bi.fast_dt_bargeins == 0
+        assert mon.speaking is True
+
+        # 3 consecutive strong frames should trigger dt_fast acoustic interruption
+        for rms in (3600.0, 5000.0, 6200.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            f.metadata["vs_dt_rms"] = rms
+            await bi.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi.bargeins == 1
+        assert bi.fast_dt_bargeins == 1
+        assert mon.speaking is False
+        inters = [fr for fr in pushed if isinstance(fr, InterruptionFrame)]
+        assert len(inters) == 1
+        assert inters[0].metadata.get("source") == "acoustic"
+        assert inters[0].metadata.get("trigger") == "dt_fast"
+
+    asyncio.run(_run())
+
+
+def test_hands_free_fast_dt_defaults_wired():
+    """Verify HANDS_FREE_ECHO_DEFAULTS wires VS_ACOUSTIC_FAST_DT_FRAMES and VS_ACOUSTIC_FAST_DT_MIN_RMS."""
+    import os
+    from unittest.mock import patch
+    from ws_server import AcousticBargeIn, BotSpeechMonitor, HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
+
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_FRAMES"] == "5"
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_MIN_RMS"] == "3500"
+    env: dict[str, str] = {}
+    apply_hands_free_echo_defaults(env)
+    with patch.dict(os.environ, env, clear=False):
+        bi = AcousticBargeIn(BotSpeechMonitor())
+        assert bi.fast_dt_frames == 5
+        assert bi.fast_dt_min_rms == 3500.0

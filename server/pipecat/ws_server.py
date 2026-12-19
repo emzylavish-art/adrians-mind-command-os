@@ -296,27 +296,59 @@ class AcousticBargeIn(FrameProcessor):
     requiring an explicit client JSON bargein control frame.
     """
 
-    def __init__(self, monitor: BotSpeechMonitor, **kwargs):
+    def __init__(
+        self,
+        monitor: BotSpeechMonitor,
+        fast_dt_frames: int | None = None,
+        fast_dt_min_rms: float | None = None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.monitor = monitor
         self.bargeins: int = 0
+        self.fast_dt_bargeins: int = 0
+        if fast_dt_frames is None:
+            env_f = os.environ.get("VS_ACOUSTIC_FAST_DT_FRAMES", "").strip()
+            fast_dt_frames = int(env_f) if env_f else 0
+        if fast_dt_min_rms is None:
+            env_r = os.environ.get("VS_ACOUSTIC_FAST_DT_MIN_RMS", "").strip()
+            fast_dt_min_rms = float(env_r) if env_r else 3500.0
+        self.fast_dt_frames: int = max(0, int(fast_dt_frames))
+        self.fast_dt_min_rms: float = float(fast_dt_min_rms)
+        self._dt_streak: int = 0
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             self.monitor.speaking = False
+            self._dt_streak = 0
             await self.push_frame(frame, direction)
             return
-        if (
-            isinstance(frame, VADUserStartedSpeakingFrame)
-            and direction == FrameDirection.DOWNSTREAM
-            and self.monitor.speaking
-        ):
-            self.monitor.speaking = False
-            self.bargeins += 1
-            inter = InterruptionFrame()
-            inter.metadata["source"] = "acoustic"
-            await self.push_frame(inter, direction)
+        if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
+            if isinstance(frame, VADUserStartedSpeakingFrame):
+                self.monitor.speaking = False
+                self._dt_streak = 0
+                self.bargeins += 1
+                inter = InterruptionFrame()
+                inter.metadata["source"] = "acoustic"
+                await self.push_frame(inter, direction)
+            elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
+                dt_rms = (getattr(frame, "metadata", None) or {}).get("vs_dt_rms")
+                if dt_rms is not None and float(dt_rms) >= self.fast_dt_min_rms:
+                    self._dt_streak += 1
+                    if self._dt_streak >= self.fast_dt_frames:
+                        self.monitor.speaking = False
+                        self._dt_streak = 0
+                        self.bargeins += 1
+                        self.fast_dt_bargeins += 1
+                        inter = InterruptionFrame()
+                        inter.metadata["source"] = "acoustic"
+                        inter.metadata["trigger"] = "dt_fast"
+                        await self.push_frame(inter, direction)
+                else:
+                    self._dt_streak = 0
+        elif not self.monitor.speaking:
+            self._dt_streak = 0
         await self.push_frame(frame, direction)
 
 
@@ -366,6 +398,8 @@ HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
     "VS_ECHO_FG_RESET_FRAMES": "3",
     "VS_WHISPER_MAX_NO_SPEECH": "0.6",
     "VS_WHISPER_MIN_LOGPROB": "-1.0",
+    "VS_ACOUSTIC_FAST_DT_FRAMES": "5",
+    "VS_ACOUSTIC_FAST_DT_MIN_RMS": "3500",
 }
 
 

@@ -1033,3 +1033,51 @@ def test_dt_bypass_ratio_skips_echo_transients_and_respects_min_erl():
     # High-ERL (-6 dB, erl=0.20) strong double-talk allowed with dt_bypass_min_erl=0.10
     ec_high_allowed = asyncio.run(run(erl=0.20, mic_std=8000.0, min_erl=0.10))
     assert ec_high_allowed.dt_bypassed == 1
+
+
+def test_echo_cancel_stamps_vs_dt_rms_only_on_strong_double_talk():
+    """Verify EchoCancelIn stamps vs_dt_rms on unmuted strong double-talk and omits it on echo-only."""
+    import asyncio
+    import numpy as np
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef
+
+    async def _run():
+        t = [0.0]
+        ref = PlaybackRef(clock=lambda: t[0])
+        ec = EchoCancelIn(ref, backend="mdf", level_k=4.0, res_rho=0.6, res_gain=0.0)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        ec.push_frame = _capture  # type: ignore[method-assign]
+        rng = np.random.default_rng(151)
+        # Feed 15 frames of pure echo (gain 0.25) so ERL and envelope calibrate
+        for _ in range(15):
+            spk = (rng.normal(0, 6000, 320)).astype(np.int16)
+            t[0] += 0.02
+            ref.write(spk.tobytes(), 16000, now=t[0])
+            mic = (spk.astype(np.float64) * 0.25).astype(np.int16)
+            await ec.process_frame(
+                InputAudioRawFrame(audio=mic.tobytes(), sample_rate=16000, num_channels=1),
+                FrameDirection.DOWNSTREAM,
+            )
+        # Echo-only tail frames should NOT carry vs_dt_rms
+        assert all("vs_dt_rms" not in (fr.metadata or {}) for fr in pushed[-5:])
+
+        # Now inject strong near-end speech (RMS ~8000) on top of playback echo
+        spk = (rng.normal(0, 6000, 320)).astype(np.int16)
+        t[0] += 0.02
+        ref.write(spk.tobytes(), 16000, now=t[0])
+        user = (rng.normal(0, 8000, 320)).astype(np.int16)
+        mic = np.clip(spk.astype(np.float64) * 0.25 + user.astype(np.float64), -32768, 32767).astype(np.int16)
+        await ec.process_frame(
+            InputAudioRawFrame(audio=mic.tobytes(), sample_rate=16000, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        last_md = pushed[-1].metadata or {}
+        assert "vs_dt_rms" in last_md and last_md["vs_dt_rms"] >= 3500.0
+
+    asyncio.run(_run())

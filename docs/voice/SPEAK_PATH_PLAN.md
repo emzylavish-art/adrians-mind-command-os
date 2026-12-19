@@ -1131,3 +1131,27 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Secret scan on `server/`, `scripts/`, `docs/`: `SECRET_SCAN_CLEAN`.
   - **Honest scope note**: all probe runs were on loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G impairment (not a real room, speaker, microphone, or cellular link).
 - **Next step**: Instead of weakening global `VADParams`, address the `_prev_volume=0.0` mute-decay directly in the echo/barge-in path — e.g., either inject a tiny comfort-noise floor / double-talk unmute ramp in `EchoCancelIn` or add a double-talk-gated fast barge-in path in `AcousticBargeIn` when `EchoCancelIn` reports high-SNR double-talk + Silero `conf >= 0.7` — then re-verify multi-run 4/4 `ALL_OK=True` on `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` and 6/6 on the 4G / `-6 dB` loud-reverb probe.
+
+### Cycle 151 — Double-Talk-Gated Fast Acoustic Barge-In (`vs_dt_rms` + `VS_ACOUSTIC_FAST_DT_FRAMES`)
+- **Diagnosis & rejected global-VAD alternatives**:
+  - Baseline `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` reproduced the Turn-2->Turn-3 barge-in cliff on 8 kHz (`b2=1102.63 ms`).
+  - Piloted asymmetric fast-attack volume smoothing in `SileroVADAnalyzer` (both unconditional `attack_factor=0.8` and RMS-gated `attack_min_rms=3000`): unconditional fast-attack regressed 3G `echo_only` (2/3 runs `inter=1`, plus premature `onset=-35.39 ms`), and even RMS-gated fast-attack still hit `b2=1288.7 ms` / `1306.81 ms` on Run 3 because `probe_clip_24k.pcm`'s leading `"And"` is ~160 ms (5 frames) while Pipecat's `start_secs=0.2` requires 7 consecutive 32 ms frames (224 ms).
+  - Measured `EchoCancelIn` output RMS during 3G `echo_only` playback: `max_e_rms=2429.4`, `p95_e_rms=1794.7`, **0 frames >= 3000** (vs `7,000–12,800` on near-end double-talk).
+- **Implementation**:
+  - `server/whisper_loop/echo_cancel.py` (`EchoCancelIn.process_frame`): stamps `frame.metadata["vs_dt_rms"]` (post-AEC residual RMS) ONLY on unmuted (`not corr_hit and not level_hit`) calibrated strong double-talk frames (`mic_energy >= max(level_k, 4.0) * erl * env`).
+  - `server/pipecat/ws_server.py` (`AcousticBargeIn`): added opt-in `fast_dt_frames` (`VS_ACOUSTIC_FAST_DT_FRAMES`) and `fast_dt_min_rms` (`VS_ACOUSTIC_FAST_DT_MIN_RMS`, default `3500.0`). While `BotSpeechMonitor.speaking` is True, `N` consecutive `vs_dt_rms >= fast_dt_min_rms` frames immediately emit `InterruptionFrame(source="acoustic", trigger="dt_fast")`; streak resets on low RMS, non-speaking, or `InterruptionFrame`.
+  - Wired `"VS_ACOUSTIC_FAST_DT_FRAMES": "5"` (100 ms) and `"VS_ACOUSTIC_FAST_DT_MIN_RMS": "3500"` into `HANDS_FREE_ECHO_DEFAULTS` (19 keys; caller env overrides preserved).
+  - Added 3 unit tests: `test_echo_cancel_stamps_vs_dt_rms_only_on_strong_double_talk` (`server/whisper_loop/test_echo_cancel.py`), `test_acoustic_bargein_fast_dt_trigger_and_reset` and `test_hands_free_fast_dt_defaults_wired` (`server/pipecat/test_ws_server.py`).
+- **Measured verification (real local CPU models: Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low)**:
+  - `pytest -q server`: **129 passed** (up from 126).
+  - `scripts/voice/dry_construct_all.py`: exit 0 (**5/5 modes ok**: `pipecat` 424.7 ms, `pipecat_ws` 11.0 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 59.6 ms).
+  - `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` (4 runs: 3 pilot + 1 `--hands-free` defaults):
+    - **Multiturn 16 kHz + 8 kHz**: **8/8 (100% pass)**, `b2 = 323.06–352.43 ms` across every run (zero `1100–1687 ms` misses), `post_t3_false = 0` (8/8), `t2_v2v = 204.92–361.86 ms`, `t3_v2v = 146.03–412.41 ms`, `bleed = 0 B`.
+    - **3G `acoustic_bargein`**: **4/4 (100% pass)**, `onset = 504.38–744.41 ms`, `t2_v2v = 172.51–332.87 ms`.
+    - **3G `echo_only`**: 2/4 `ALL_OK=True` (`inter=0`); 2/4 had `inter=1` (`t2_stt=None`, `level_gated=9–15` at `last_lag_ms=200–233 ms`, because `VS_ECHO_LEVEL_LAG_MS=60` does not cover 200–280 ms 3G RTT lag).
+  - `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py` (2 runs):
+    - **`-6 dB` loud reverb (16 kHz + 8 kHz)**: **4/4 `echo_only` = 0 false triggers**, **4/4 `acoustic_bargein` pass** (`224.02–624.70 ms`, `v2v = 242.50–313.41 ms`).
+    - **4G `acoustic_bargein`**: **2/2 pass** (`225.90 ms`, `305.08 ms`). Run 2 achieved **6/6 `ALL_OK=True`**; Run 1 had 1 stochastic 4G `echo_only` leak (`level_gated=9`, `last_lag_ms=111 ms`).
+  - Secret scan on `server/`, `scripts/`, `docs/`: `SECRET_SCAN_CLEAN`.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G delay/jitter/loss (not a real room, speaker, microphone, or cellular link).
+- **Next step (Cycle 152)**: Make `EchoCancelIn`'s level-gate reference window cover 3G/4G RTT lags (`last_lag_ms = 111–283 ms` currently falls outside `VS_ECHO_LEVEL_LAG_MS=60`, leaving `level_gated` at 9–15 frames on 3G/4G `echo_only` runs) without hurting 16 kHz / 8 kHz barge-in onset, then verify multi-run 100% `ALL_OK=True` on both 3G/multiturn and 4G/`-6 dB` probes.

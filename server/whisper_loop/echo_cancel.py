@@ -366,6 +366,10 @@ class EchoCancelIn(FrameProcessor):
                     if float(e @ e) < self.res_k * float(y @ y):
                         e = e * self.res_gain; self.suppressed += 1
             md = dict(getattr(frame, "metadata", None) or {})
+            if (not corr_hit and not level_hit
+                    and self._level_erl is not None and self._level_env > 1e6
+                    and _m_e >= max(self.level_k or 4.0, 4.0) * self._level_erl * self._level_env):
+                md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
             frame.metadata.update(md)
