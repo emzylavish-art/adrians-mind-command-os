@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -38,7 +38,11 @@ describe("hosted Kimi ACP client", () => {
         } else if (m.id === "file") send(failAfterWrite ? {id:turn,error:{message:"fixture failed after file operation"}} : {id:turn,result:{}});
         else if (m.method) send({id:m.id,result:m.method === "session/new" ? {sessionId:"contract"} : {}});
       });`);
-    const first = await runCodingTurn({ prompt: "write", cwd: dir, mode: "auto", ownerId: "fixture-owner", persistFile: async (owner) => owner === "fixture-owner" });
+    const first = await runCodingTurn({ prompt: "write", cwd: dir, mode: "auto", ownerId: "fixture-owner", persistFile: async (owner, path, content, intent) => {
+      if (owner !== "fixture-owner") return { status: "rejected", error: "wrong owner" };
+      const digest = createHash("sha256").update(content, "utf8").digest("hex");
+      return { status: "committed", current: true, receipt: { operationId: intent.operationId, path, contentSha256: digest, expectedRevision: intent.expectedRevision, resultRevision: digest, generation: 1 } };
+    } });
     assert.equal(first.ok, true);
     assert.equal(first.toolReceipts?.[0].status, "succeeded");
     assert.deepEqual(first.filesChanged, [{ path: "change.txt", before: "", after: "verified local change", beforeExists: false }]);
@@ -56,11 +60,12 @@ describe("hosted Kimi ACP client", () => {
     assert.equal(long.outputComplete, true); assert.ok(long.output!.length > 20_000); assert.ok(long.output!.endsWith("TRAILING TEST FAILED"));
     const denied = await runCodingTurn({ prompt: "write", cwd: dir, mode: "default", resumeSessionId: first.sessionId, ownerId: "fixture-owner" });
     assert.equal(denied.toolReceipts?.[0].status, "denied"); assert.match(denied.output!, /Nothing was written/); assert.match(denied.output!, /writes require/);
-    const partial = await runCodingTurn({ prompt: "write-fail", cwd: dir, mode: "auto", resumeSessionId: first.sessionId, ownerId: "fixture-owner", persistFile: async () => false });
+    const partial = await runCodingTurn({ prompt: "write-fail", cwd: dir, mode: "auto", resumeSessionId: first.sessionId, ownerId: "fixture-owner", persistFile: async () => ({ status: "unknown", error: "Durable persistence acknowledgement is unknown." }) });
     assert.equal(partial.ok, false); assert.equal(partial.requestDispatched, true);
-    assert.match(partial.error!, /failed after file operation/); assert.equal(partial.toolReceipts?.[0].status, "written_locally");
-    assert.deepEqual(partial.filesChanged, [{ path: "partial.txt", before: "", after: "partial local change", beforeExists: false }]);
-    assert.match(partial.output!, /durable persistence unconfirmed/); assert.equal(partial.verification?.implementation, "unverified");
+    assert.match(partial.error!, /failed after file operation/); assert.equal(partial.toolReceipts?.[0].status, "unknown");
+    assert.deepEqual(partial.filesChanged, []);
+    assert.equal(existsSync(join(dir, "partial.txt")), false, "unknown durable outcome must not materialize uncommitted local bytes");
+    assert.match(partial.output!, /acknowledgement is unknown/); assert.equal(partial.verification?.implementation, "unverified");
   });
 
   it("answers each ACP permission request once, regardless of option order", async (t) => {
