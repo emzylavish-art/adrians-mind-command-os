@@ -1,0 +1,184 @@
+{
+  "note": "Cycle 140: frame-by-frame EchoCancelIn + Silero VAD root-cause diagnosis of louder_m6db Turn-2 drops + 8-run real-model pilot of looser soft-knee (VS_ECHO_LEVEL_SOFT_KNEE_FLOOR=1.5, VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO=0.45) on Cycle 136 baseline (SIMULATED reverberant echo, not a real room)",
+  "clip": "fixtures/audio/probe_clip_24k.pcm",
+  "simulated_echo": true,
+  "clean_clip_silero_vad": {
+    "ask_window_ms": [
+      3296,
+      3744
+    ],
+    "ask_conf_range": [
+      0.536,
+      0.985
+    ],
+    "not_window_ms": [
+      4000,
+      4320
+    ],
+    "not_conf_range": [
+      0.781,
+      0.995
+    ],
+    "not_onset_4000ms_conf": 0.859
+  },
+  "root_cause_findings": {
+    "fg_copies_myth_debunked": "At Turn-2 time (t=4040ms), both passing (REP 3: fgc=8) and failing (REP 0: fgc=5, REP 1: fgc=2) runs have unconverged MDF. Passing runs reach fg_copies=39..66 only after Turn 2 triggers a second TTS reply during trailing silence.",
+    "silero_vad_failure_mode": "With -6 dB reverberant echo overlapping Turn-2 'not' (t=4032..4256ms), Silero VAD confidence hovers at 0.317..0.890 with 1-2 dips below 0.70 (e.g. REP 1: [0.728, 0.669, 0.857, 0.890, 0.872, 0.691]), missing Pipecat default start_secs=0.20 (6 consecutive 32ms frames >= 0.70).",
+    "offline_ablation_rep1": {
+      "vad_out_4032_4192": [
+        0.728,
+        0.669,
+        0.857,
+        0.89,
+        0.872,
+        0.691
+      ],
+      "vad_hybA_mic_at_4020_4300": [
+        0.631,
+        0.731,
+        0.847,
+        0.85,
+        0.848,
+        0.614
+      ],
+      "vad_hybB_mic_at_3280_3660_and_4020_4300": [
+        0.753,
+        0.867,
+        0.934,
+        0.927,
+        0.933,
+        0.767
+      ]
+    }
+  },
+  "soft_knee_pilot_8run": {
+    "config": "pf_erl_sk15_rel70_rg16_skerl12_cr95_skmr45_pfdt03",
+    "overrides_vs_cycle136": {
+      "VS_ECHO_LEVEL_SOFT_KNEE_FLOOR": "1.5",
+      "VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO": "0.45"
+    },
+    "elapsed_s": 101,
+    "results": [
+      {
+        "scenario": "louder_m6db",
+        "rep": 0,
+        "ok": false,
+        "v2v_ms": null,
+        "turns": 1,
+        "fg_copies": 9,
+        "erl": 0.163,
+        "soft_frames": 32,
+        "gated_frames": 40,
+        "txts": [
+          "And so my fellow Americans."
+        ]
+      },
+      {
+        "scenario": "louder_m6db",
+        "rep": 1,
+        "ok": true,
+        "v2v_ms": 673.7,
+        "turns": 2,
+        "fg_copies": 66,
+        "erl": 0.1739,
+        "soft_frames": 68,
+        "gated_frames": 111,
+        "txts": [
+          "And so my fellow Americans.",
+          "And stop!"
+        ]
+      },
+      {
+        "scenario": "louder_m6db",
+        "rep": 2,
+        "ok": false,
+        "v2v_ms": null,
+        "turns": 1,
+        "fg_copies": 9,
+        "erl": 0.2153,
+        "soft_frames": 27,
+        "gated_frames": 39,
+        "txts": [
+          "And so my fellow Americans."
+        ]
+      },
+      {
+        "scenario": "louder_m6db",
+        "rep": 3,
+        "ok": false,
+        "v2v_ms": null,
+        "turns": 1,
+        "fg_copies": 11,
+        "erl": 0.1769,
+        "soft_frames": 26,
+        "gated_frames": 40,
+        "txts": [
+          "And so my fellow Americans."
+        ]
+      },
+      {
+        "scenario": "reverb_800ms",
+        "rep": 0,
+        "ok": true,
+        "v2v_ms": 493.5,
+        "turns": 2,
+        "fg_copies": 78,
+        "erl": 0.0719,
+        "soft_frames": 30,
+        "gated_frames": 76,
+        "txts": [
+          "And so my fellow Americans.",
+          "And not!"
+        ]
+      },
+      {
+        "scenario": "reverb_800ms",
+        "rep": 1,
+        "ok": true,
+        "v2v_ms": 467.1,
+        "turns": 3,
+        "fg_copies": 69,
+        "erl": 0.0697,
+        "soft_frames": 24,
+        "gated_frames": 78,
+        "txts": [
+          "And so my fellow Americans.",
+          "And",
+          "Not!"
+        ]
+      },
+      {
+        "scenario": "bargein_150ms_m6db",
+        "rep": 0,
+        "ok": true,
+        "v2v_ms": 608.8,
+        "turns": 2,
+        "fg_copies": 60,
+        "erl": 0.1827,
+        "soft_frames": 20,
+        "gated_frames": 65,
+        "txts": [
+          "And so my fellow Americans.",
+          "ask",
+          "Not!"
+        ]
+      },
+      {
+        "scenario": "bargein_150ms_m6db",
+        "rep": 1,
+        "ok": true,
+        "v2v_ms": 868.5,
+        "turns": 2,
+        "fg_copies": 27,
+        "erl": 0.1437,
+        "soft_frames": 46,
+        "gated_frames": 76,
+        "txts": [
+          "And so my fellow Americans.",
+          "Ask, not!"
+        ]
+      }
+    ],
+    "verdict": "Loosening soft-knee (floor 1.8->1.5, max_ratio 0.65->0.45) did not recover louder_m6db (1/4 ok, 3/4 Turn-2 drops) and introduced a Turn-2 split on reverb_800ms[1]. Keep Cycle 136 baseline unchanged."
+  }
+}
