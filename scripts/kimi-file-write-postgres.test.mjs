@@ -117,6 +117,10 @@ try {
   const aba = (await sql.query("select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2", ["owner-a", "aba.txt"]))[0];
   assert.equal(aba.text_copy, "A");
   assert.equal(Number(aba.generation), 3);
+  const historicalA = await persistWorkspaceFileOperation("owner-a", "aba.txt", "A", create("aba-create"), sql);
+  assert.equal(historicalA.status, "replayed");
+  assert.equal(historicalA.current, false);
+  assert.equal(historicalA.receipt.generation, 1);
 
   // A failure after file/state writes but before receipt finalization must roll
   // the whole transaction back. The runtime trigger simulates a provider/store
