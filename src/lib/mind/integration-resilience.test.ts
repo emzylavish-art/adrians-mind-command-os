@@ -303,7 +303,7 @@ describe("429 Retry-After reaches the breaker from every gated adapter", () => {
     "paperclip-bridge.server.ts", "environment-model-catalog.server.ts", "connector-catalog.server.ts",
     "mcp/registry.ts", "custom-connection.ts", "skill-upstream.server.ts", "research-evidence.server.ts",
     "voice/stage-circuit.ts", "voice/http.server.ts", "voice/transcription-dispatch.server.ts", "voice/call.server.ts",
-    "github-repository-watch.server.ts",
+    "github-repository-watch.server.ts", "managed-browser.server.ts", "hyperbrowser-cloud.server.ts",
   ];
   it("each adapter forwards the Retry-After header on its 429 failure record", async () => {
     const { readFileSync } = await import("node:fs");

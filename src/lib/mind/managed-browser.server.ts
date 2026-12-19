@@ -47,7 +47,12 @@ export function managedBrowserConfig(env = process.env, cloud?: { sql: Sql; owne
         body: JSON.stringify({ id, ...input, target, expires }), cache: "no-store", redirect: "error",
         signal: AbortSignal.timeout(11_000),
       });
-      if (!response.ok || !response.body) throw new Error("Worker action unconfirmed");
+      if (!response.ok || !response.body) {
+        throw Object.assign(new Error("Worker action unconfirmed"), {
+          status: response.status,
+          retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null,
+        });
+      }
       const reader = response.body.getReader();
       let size = 0;
       const parts: Uint8Array[] = [];
@@ -106,7 +111,13 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
       return error(503, "The browser worker is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
     }
   }
-  const recordWorkerFailure = () => { if (options.circuits && circuitApplies) options.circuits.failure(circuitKey, { status: null }); };
+  const recordWorkerFailure = (caught?: unknown) => {
+    if (!options.circuits || !circuitApplies) return;
+    const failure = caught && typeof caught === "object" ? caught as { status?: unknown; retryAfterHeader?: unknown } : null;
+    const status = typeof failure?.status === "number" && Number.isFinite(failure.status) ? failure.status : null;
+    const retryAfterHeader = status === 429 && typeof failure?.retryAfterHeader === "string" ? failure.retryAfterHeader : null;
+    options.circuits.failure(circuitKey, { status, retryAfterHeader });
+  };
   const recordWorkerSuccess = () => { if (options.circuits && circuitApplies) options.circuits.success(circuitKey); };
   const target = input.action === "start" ? managedBrowserUrl(body.target) : null;
   if (input.action === "start" && (body.approved !== true || !target || (!options.allowOwnerApprovedOrigins && !options.origins.has(target.origin)))) return error(400, "Review and approve a supported HTTPS website.");
@@ -178,7 +189,7 @@ export async function managedBrowserRequest(sql: Sql, owner: string, body: Recor
     liveUrl = response.liveUrl;
     frame = phase !== "closed" && (options.allowOwnerApprovedOrigins || options.origins.has(row.origin)) && await (options.localHalt ?? readHaltState)(owner) === "off"
       ? frameFor(row.origin, response.frame) : undefined;
-  } catch { recordWorkerFailure(); phase = "uncertain"; }
+  } catch (caught) { recordWorkerFailure(caught); phase = "uncertain"; }
   if (!claimToken) {
     const fresh = await selectSession(sql, owner, id);
     if (!fresh || fresh.revision !== row.revision || fresh.pending || phase !== fresh.phase || !frame) {

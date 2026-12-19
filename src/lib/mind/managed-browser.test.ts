@@ -248,3 +248,30 @@ test("pauses a failing browser worker after repeated failures while still allowi
   assert.equal(recoveredWorker.phase, "manual");
   assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.state, "closed");
 });
+
+test("the browser worker breaker records the worker's HTTP status and honours Retry-After on 429", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  const clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const worker = async (_id: string, input: BrowserInput) => {
+    if (input.action === "takeover") throw Object.assign(new Error("rate limited"), { status: 429, retryAfterHeader: "120" });
+    return { phase: "managed", frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "retry-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  const failed = state(await request("takeover", { revision: started.revision }));
+  assert.equal(failed.phase, "uncertain");
+  const snap = circuits.snapshot("owner:retry-owner:browser:worker");
+  assert.equal(snap?.state, "open");
+  assert.equal(snap?.openUntil, new Date(clock + 120_000).toISOString(), "the 429 Retry-After: 120 extends the pause");
+});

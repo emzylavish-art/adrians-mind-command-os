@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the managed browser worker breaker record the worker's real HTTP status and honour Retry-After on a 429 instead of collapsing every worker error to status:null.",
+  "constraints": "Only errors that carry a numeric status record it; Retry-After is forwarded only for 429; a worker failure without status still records status:null (existing behaviour); stop/recover remain exempt from the breaker.",
+  "sourceOfTruth": "src/lib/mind/managed-browser.server.ts, src/lib/mind/hyperbrowser-cloud.server.ts, src/lib/mind/managed-browser.test.ts, src/lib/mind/integration-resilience.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add retryAfter to JsonReply and the non-ok JsonReply from defaultJsonRequest, attach status/retryAfterHeader to requestHyperbrowser and the self-hosted worker error, read both in recordWorkerFailure, add a test and extend the Retry-After guard list.",
+  "acceptanceCriteria": [
+    "A worker 429 with Retry-After: 120 opens the browser:worker breaker until now+120s.",
+    "Existing managed-browser circuit tests still pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Threaded status/retryAfterHeader from the Hyperbrowser cloud and self-hosted browser workers into the browser:worker breaker via recordWorkerFailure, added a behavioural test with a 429 + Retry-After, and updated the guard list.",
+    "files": [
+      "src/lib/mind/managed-browser.server.ts",
+      "src/lib/mind/hyperbrowser-cloud.server.ts",
+      "src/lib/mind/managed-browser.test.ts",
+      "src/lib/mind/integration-resilience.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test managed-browser.test.ts -> 8 pass, 0 fail",
+    "node --experimental-strip-types --test hyperbrowser-cloud.server.test.ts -> included in 12 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Playwright/CDP connection errors thrown inside the cloud worker carry no status and still record status:null (counted as a transport failure)."
+}
