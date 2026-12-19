@@ -583,7 +583,11 @@ export async function executeCustomAgentRound(
       signal,
     }, undefined, () => { dispatched = true; deps.onDispatch?.(); });
     if (result.status < 200 || result.status >= 300) {
-      if (deps.circuits) deps.circuits.failure(circuitKey, { status: result.status, retryAfterHeader: result.retryAfter ?? null });
+      if (deps.circuits) {
+        const outage = result.status === 408 || result.status === 429 || result.status >= 500;
+        if (outage) deps.circuits.failure(circuitKey, { status: result.status, retryAfterHeader: result.retryAfter ?? null });
+        else deps.circuits.success(circuitKey);
+      }
       const error = providerError(result.status);
       await recordModelExecution(sql, userId, row.id, selection.model, {
         outcome: result.status === 429 ? "rate_limited" : result.status === 403 ? "permission_denied" : "failed",
@@ -594,6 +598,8 @@ export async function executeCustomAgentRound(
     let data: unknown;
     try { data = JSON.parse(result.text); } catch { data = null; }
     if (!data || typeof data !== "object" || Array.isArray(data)) {
+      // A 2xx with an unreadable body is a malformed answer, not an outage.
+      if (deps.circuits) deps.circuits.success(circuitKey);
       return { ok: false, error: "The connected API returned an unreadable agent response.", dispatched };
     }
     const parsed = readAgentMessage(data);
@@ -602,6 +608,7 @@ export async function executeCustomAgentRound(
         outcome: "failed", at: new Date().toISOString(), requestedModel: selection.model,
         error: "No usable assistant message or tool call was returned.",
       }).catch(() => undefined);
+      if (deps.circuits) deps.circuits.success(circuitKey);
       return { ok: false, error: "The connected API returned no usable assistant message or tool call.", dispatched };
     }
     if (deps.circuits) deps.circuits.success(circuitKey);
@@ -685,7 +692,11 @@ export async function executeCustomChat(
       }).catch(() => undefined);
     };
     if (res.status < 200 || res.status >= 300) {
-      if (deps.circuits) deps.circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.retryAfter ?? null });
+      if (deps.circuits) {
+        const outage = res.status === 408 || res.status === 429 || res.status >= 500;
+        if (outage) deps.circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.retryAfter ?? null });
+        else deps.circuits.success(circuitKey);
+      }
       const error = providerError(res.status);
       await record(res.status === 429 ? "rate_limited" : res.status === 403 ? "permission_denied" : "failed", error);
       const restriction = providerRestriction(res.status) || (res.status >= 500 ? "unavailable" : row.status);
@@ -694,7 +705,12 @@ export async function executeCustomChat(
     }
     const parsed = res.answer || parseProviderText(kind, res.text);
     if (parsed.ok && !res.answer && deps.onDelta) deps.onDelta(parsed.text);
-    if (!parsed.ok) { await record("failed", "Provider answer unavailable."); return { ...evidence, ...parsed }; }
+    if (!parsed.ok) {
+      // A 2xx without a usable answer is a shape defect, not an outage.
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      await record("failed", "Provider answer unavailable.");
+      return { ...evidence, ...parsed };
+    }
     if (deps.circuits) deps.circuits.success(circuitKey);
     await record("succeeded");
     // A completed paid answer is retained even if readiness bookkeeping is temporarily unavailable.

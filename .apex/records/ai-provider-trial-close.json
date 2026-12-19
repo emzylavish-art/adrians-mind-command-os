@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open custom AI provider breaker leases when the provider answered with a non-outage response.",
+  "constraints": "408/429/5xx replies and transport throws still record breaker failures with the upstream Retry-After header forwarded; the pause refusal never records success; provider payloads and accounting are unchanged.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-config.server.ts, src/lib/mind/ai-provider-lifecycle.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle breaker success for non-retryable provider refusals and 2xx shape defects in executeCustomAgentRound and executeCustomChat; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the custom:<id> breaker; a 422 refusal and a 2xx unreadable body each close it on the trial.",
+    "Existing AI provider tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Classified provider status handling as outage vs answered in both paths, settled shape defects as success, and added a regression test.",
+    "files": [
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test ai-provider-config.server.test.ts ai-provider-lifecycle.test.ts ai-provider-native.test.ts -> 28 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A permanently refusing custom provider keeps its breaker closed; real outages still pause it."
+}

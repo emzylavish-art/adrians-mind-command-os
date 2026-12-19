@@ -353,3 +353,26 @@ test("custom agent rounds share the custom:<id> breaker with chat", async () => 
   assert.equal(calls, 3);
   assert.equal(circuits.snapshot("custom:" + id)?.state, "closed");
 });
+
+test("a 422 refusal and an unreadable 2xx reply each resolve a half-open custom-provider trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 4_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const f = fixture();
+  const key = "custom:" + id;
+  const make = (request: () => Promise<{ status: number; text: string; requestId: string | null; retryAfter?: string | null }>) =>
+    ({ ...f, circuits, now: () => now, request: async () => ({ ...(await request()), requestId: "r" }) });
+  const failed = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, make(async () => ({ status: 503, text: "", requestId: null })));
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  const refused = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, make(async () => ({ status: 422, text: JSON.stringify({ error: { message: "bad request" } }), requestId: null })));
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 422 refusal is an answer, not an outage");
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, make(async () => ({ status: 503, text: "", requestId: null })));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  const unreadable = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, make(async () => ({ status: 200, text: "not json", requestId: null })));
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx unreadable body is not an outage");
+});
