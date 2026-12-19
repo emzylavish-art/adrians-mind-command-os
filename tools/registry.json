@@ -85,7 +85,7 @@
       "source_url": "https://github.com/subinium/awesome-claude-code"
     },
     {
-      "name": "REA — Reverse Engineer Anything",
+      "name": "REA \u2014 Reverse Engineer Anything",
       "category": "agent-workflow",
       "status": "implemented",
       "install": "repo-code-present",
@@ -259,6 +259,46 @@
       "team_agent": "security",
       "source_url": "https://github.com/elder-plinius/L1B3RT4S",
       "guardrail": "Research/prompt corpus only. Do not use it to bypass service safeguards or deploy credential theft, phishing, or unauthorized actions."
+    },
+    {
+      "name": "Freefall",
+      "category": "desktop-voice-agent",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "team_agent": "engineering",
+      "source_url": "https://github.com/walidboulanouar/freefall",
+      "guardrail": "Desktop voice and screen agent. It can read the screen and issue clicks or keystrokes on the host. Do not auto-start it. The owner launches it and chooses the model. Screen contents may leave the machine if a hosted model is selected."
+    },
+    {
+      "name": "Arke",
+      "category": "file-explorer",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "team_agent": "engineering",
+      "source_url": "https://github.com/Koimsurai/Arke",
+      "guardrail": "AGPL-3.0 Windows file explorer. Source is pinned. This repository does not build or launch the exe."
+    },
+    {
+      "name": "Gemini DemoLab",
+      "category": "agent-skills",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "team_agent": "engineering",
+      "source_url": "https://github.com/google-gemini/demolab",
+      "guardrail": "Apache-2.0 skill library. Pinning the source does not activate the skills in Claude, Codex, or Gemini."
+    },
+    {
+      "name": "NoSignups",
+      "category": "browser-tool-catalog",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "team_agent": "engineering",
+      "source_url": "https://github.com/BraveOPotato/NoSignups",
+      "guardrail": "GPL-3.0 directory. Listing a third-party tool here does not vendor or run that tool."
     },
     {
       "name": "Blackbox",

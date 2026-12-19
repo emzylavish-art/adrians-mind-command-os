@@ -124,6 +124,10 @@ if (-not $SkipSourceClones) {
         @("owasp-zap", "https://github.com/zaproxy/zaproxy.git"),
         @("gdb", "https://github.com/gnutools/binutils-gdb.git"),
         @("x64dbg", "https://github.com/x64dbg/x64dbg.git")
+        @("freefall", "https://github.com/walidboulanouar/freefall.git"),
+        @("arke", "https://github.com/Koimsurai/Arke.git"),
+        @("gemini-demolab", "https://github.com/google-gemini/demolab.git"),
+        @("nosignups", "https://github.com/BraveOPotato/NoSignups.git")
     )
     foreach ($item in $repos) {
         if ($script:GitExe) { Clone-OrUpdate $item[0] $item[1] }
@@ -179,6 +183,7 @@ Write-Host "Downloaded application archives: $InstallRoot\apps"
 Write-Host "Installed Node/Python/security apps depend on the package-manager output above."
 Write-Host "LightRAG still needs a model/embedding provider and secure local configuration."
 Write-Host "Claude-oriented skills/plugins may need explicit activation in the relevant client; this script does not overwrite your Codex/Claude settings."
+Write-Host "Freefall, Arke, Gemini DemoLab, and NoSignups are checked out only. Freefall is not started. Arke is not launched. DemoLab skills are not installed into a client. NoSignups does not vendor the tools it lists."
 Write-Host "God's Eyes and Arrow EA are excluded until their exact official projects are identified."
 Write-Host "BlackEye remains excluded because phishing/credential-harvesting deployment is not integrated."
 Write-Host "For a rerun, execute this same script again; source checkouts use fast-forward-only updates."

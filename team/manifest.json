@@ -667,7 +667,7 @@
     },
     {
       "id": "rea-reverse-engineer-anything",
-      "name": "REA — Reverse Engineer Anything",
+      "name": "REA \u2014 Reverse Engineer Anything",
       "category": "agent-workflow",
       "agent": "rea",
       "status": "implemented",
@@ -824,6 +824,46 @@
       "install": "repo-code-present",
       "live": "callable-runner-and-mcp",
       "guardrail": "Returns agent contract prompt and requirements; external model/runtime execution remains host-controlled."
+    },
+    {
+      "id": "freefall",
+      "name": "Freefall",
+      "category": "desktop-voice-agent",
+      "agent": "engineering",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "guardrail": "Desktop voice and screen agent. It can read the screen and issue clicks or keystrokes on the host. Do not auto-start it. The owner launches it and chooses the model. Screen contents may leave the machine if a hosted model is selected."
+    },
+    {
+      "id": "arke",
+      "name": "Arke",
+      "category": "file-explorer",
+      "agent": "engineering",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "guardrail": "AGPL-3.0 Windows file explorer. Source is pinned. This repository does not build or launch the exe."
+    },
+    {
+      "id": "gemini-demolab",
+      "name": "Gemini DemoLab",
+      "category": "agent-skills",
+      "agent": "engineering",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "guardrail": "Apache-2.0 skill library. Pinning the source does not activate the skills in Claude, Codex, or Gemini."
+    },
+    {
+      "id": "nosignups",
+      "name": "NoSignups",
+      "category": "browser-tool-catalog",
+      "agent": "engineering",
+      "status": "source-verified",
+      "install": "git-submodule-pinned+codespaces-bootstrap",
+      "live": "not-connected",
+      "guardrail": "GPL-3.0 directory. Listing a third-party tool here does not vendor or run that tool."
     }
   ]
 }

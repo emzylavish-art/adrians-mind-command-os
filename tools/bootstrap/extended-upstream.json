@@ -81,6 +81,50 @@
       "source_url": "https://github.com/CapSoftware/Cap",
       "install": "pinned-git-submodule+codespaces-bootstrap",
       "live": "not-connected"
+    },
+    {
+      "id": "freefall",
+      "name": "Freefall",
+      "repo": "walidboulanouar/freefall",
+      "commit": "67d375713405aab12cea4bc5eadab121d822af71",
+      "category": "desktop-voice-agent",
+      "source_url": "https://github.com/walidboulanouar/freefall",
+      "install": "pinned-git-submodule+codespaces-bootstrap",
+      "live": "not-connected",
+      "license": "MIT"
+    },
+    {
+      "id": "arke",
+      "name": "Arke",
+      "repo": "Koimsurai/Arke",
+      "commit": "5336b7c2c0c8b4e9ecea9019e949df6c61feb747",
+      "category": "file-explorer",
+      "source_url": "https://github.com/Koimsurai/Arke",
+      "install": "pinned-git-submodule+codespaces-bootstrap",
+      "live": "not-connected",
+      "license": "AGPL-3.0"
+    },
+    {
+      "id": "gemini-demolab",
+      "name": "Gemini DemoLab",
+      "repo": "google-gemini/demolab",
+      "commit": "482f4ef68d6faf4daca4443aca7a63d073f8f21d",
+      "category": "agent-skills",
+      "source_url": "https://github.com/google-gemini/demolab",
+      "install": "pinned-git-submodule+codespaces-bootstrap",
+      "live": "not-connected",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "nosignups",
+      "name": "NoSignups",
+      "repo": "BraveOPotato/NoSignups",
+      "commit": "9d6666f1aa8305cecd3f6a5fb9b6cf7c00f285a9",
+      "category": "browser-tool-catalog",
+      "source_url": "https://github.com/BraveOPotato/NoSignups",
+      "install": "pinned-git-submodule+codespaces-bootstrap",
+      "live": "not-connected",
+      "license": "GPL-3.0"
     }
   ],
   "unresolved": [

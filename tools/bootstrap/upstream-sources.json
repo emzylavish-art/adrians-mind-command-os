@@ -120,6 +120,34 @@
       "url": "https://github.com/elder-plinius/L1B3RT4S.git",
       "install_kind": "source-checkout",
       "note": "Prompt-injection/LLM red-team research corpus. Source checkout only; do not automatically execute attacks or bypass service safeguards."
+    },
+    {
+      "id": "freefall",
+      "name": "Freefall",
+      "url": "https://github.com/walidboulanouar/freefall.git",
+      "install_kind": "source-checkout",
+      "note": "Open-source voice and screen agent (Skydive alternative). Checkout only. The installer does not launch it. It can read the screen and click or type; the owner starts it and chooses the model."
+    },
+    {
+      "id": "arke",
+      "name": "Arke",
+      "url": "https://github.com/Koimsurai/Arke.git",
+      "install_kind": "source-checkout",
+      "note": "Windows file explorer written in Rust. Source checkout only. The native exe is not downloaded or launched by this repository."
+    },
+    {
+      "id": "gemini-demolab",
+      "name": "Gemini DemoLab",
+      "url": "https://github.com/google-gemini/demolab.git",
+      "install_kind": "source-checkout",
+      "note": "Gemini team skills, prompts, and demo scripts. Source checkout only. Skills are not auto-installed into a coding client."
+    },
+    {
+      "id": "nosignups",
+      "name": "NoSignups",
+      "url": "https://github.com/BraveOPotato/NoSignups.git",
+      "install_kind": "reference-catalog",
+      "note": "Directory of open-source in-browser tools that do not require an account. Catalog source only. The tools it lists are not vendored."
     }
   ],
   "not_auto_integrated": [

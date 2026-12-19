@@ -231,6 +231,58 @@
       "notes": "Source is available as a pinned submodule; research corpus is not automatically executed or used to bypass service safeguards."
     },
     {
+      "id": "freefall",
+      "name": "Freefall",
+      "kind": "upstream-source",
+      "status": "source-pinned",
+      "source": "https://github.com/walidboulanouar/freefall",
+      "activation": {
+        "submodule": "upstream/freefall",
+        "commit": "67d375713405aab12cea4bc5eadab121d822af71"
+      },
+      "live": "not-connected",
+      "notes": "Open-source voice and screen agent (Skydive alternative). Checkout only. The installer does not launch it. It can read the screen and click or type; the owner starts it and chooses the model."
+    },
+    {
+      "id": "arke",
+      "name": "Arke",
+      "kind": "upstream-source",
+      "status": "source-pinned",
+      "source": "https://github.com/Koimsurai/Arke",
+      "activation": {
+        "submodule": "upstream/arke",
+        "commit": "5336b7c2c0c8b4e9ecea9019e949df6c61feb747"
+      },
+      "live": "not-connected",
+      "notes": "Windows file explorer written in Rust. Source checkout only. The native exe is not downloaded or launched by this repository."
+    },
+    {
+      "id": "gemini-demolab",
+      "name": "Gemini DemoLab",
+      "kind": "upstream-source",
+      "status": "source-pinned",
+      "source": "https://github.com/google-gemini/demolab",
+      "activation": {
+        "submodule": "upstream/gemini-demolab",
+        "commit": "482f4ef68d6faf4daca4443aca7a63d073f8f21d"
+      },
+      "live": "not-connected",
+      "notes": "Gemini team skills, prompts, and demo scripts. Source checkout only. Skills are not auto-installed into a coding client."
+    },
+    {
+      "id": "nosignups",
+      "name": "NoSignups",
+      "kind": "reference-catalog",
+      "status": "source-pinned",
+      "source": "https://github.com/BraveOPotato/NoSignups",
+      "activation": {
+        "submodule": "upstream/nosignups",
+        "commit": "9d6666f1aa8305cecd3f6a5fb9b6cf7c00f285a9"
+      },
+      "live": "not-connected",
+      "notes": "Directory of open-source in-browser tools that do not require an account. Catalog source only. The tools it lists are not vendored."
+    },
+    {
       "id": "blackeye",
       "name": "BlackEye",
       "kind": "restricted-phishing-tool",

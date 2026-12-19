@@ -93,3 +93,15 @@
 [submodule "upstream/cap"]
 	path = upstream/cap
 	url = https://github.com/CapSoftware/Cap.git
+[submodule "upstream/freefall"]
+	path = upstream/freefall
+	url = https://github.com/walidboulanouar/freefall.git
+[submodule "upstream/arke"]
+	path = upstream/arke
+	url = https://github.com/Koimsurai/Arke.git
+[submodule "upstream/gemini-demolab"]
+	path = upstream/gemini-demolab
+	url = https://github.com/google-gemini/demolab.git
+[submodule "upstream/nosignups"]
+	path = upstream/nosignups
+	url = https://github.com/BraveOPotato/NoSignups.git
