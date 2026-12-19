@@ -91,12 +91,14 @@ export async function openAiTranscribe(input: {
   } catch {
     return { ok: false, code: "network_failure", error: "OpenAI transcription did not answer." };
   }
-  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, code: res.status === 429 ? "rate_limited" : res.status === 401 || res.status === 403 ? "provider_rejected" : "network_failure", error: `OpenAI transcription returned ${res.status}.` };
+  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, code: res.status === 429 ? "rate_limited" : res.status === 401 || res.status === 403 ? "provider_rejected" : res.status === 408 || res.status >= 500 ? "network_failure" : "provider_rejected", error: `OpenAI transcription returned ${res.status}.` };
   let payload: { text?: string };
   try {
     payload = (await res.json()) as { text?: string };
   } catch {
-    return { ok: false, code: "network_failure", error: "OpenAI transcription returned a response that could not be read." };
+    // The 2xx status line arrived: an unreadable body is an answered malformed
+    // reply, not a transport outage, so the stage breaker closes its trial.
+    return { ok: false, code: "provider_rejected", error: "OpenAI transcription returned a response that could not be read." };
   }
   const text = (payload.text || "").trim();
   if (!text) return { ok: false, code: "empty_transcript", error: "OpenAI transcription returned no words." };
