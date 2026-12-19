@@ -404,3 +404,27 @@ def test_hands_free_echo_defaults_preset():
     assert env["VS_ECHO_GUARD"] == "mdf"
     assert env["VS_ECHO_LEVEL_SOFT_KNEE"] == "1"
     assert env["VS_ECHO_FG_RESET_DT_GUARD"] == "1"
+
+
+def test_hands_free_maxlag_wired_to_echo_cancel(monkeypatch):
+    """Verify VS_ECHO_MAXLAG_MS=360 is in HANDS_FREE_ECHO_DEFAULTS and wired to EchoCancelIn.L."""
+    import sys
+    from pathlib import Path
+    from ws_server import HANDS_FREE_ECHO_DEFAULTS
+
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_ECHO_MAXLAG_MS"] == "360"
+    wl_dir = str(Path(__file__).resolve().parents[1] / "whisper_loop")
+    if wl_dir not in sys.path:
+        sys.path.insert(0, wl_dir)
+    import loop as wl
+
+    monkeypatch.setenv("VS_ECHO_GUARD", "mdf")
+    monkeypatch.setenv("VS_ECHO_MAXLAG_MS", "360")
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    procs = wl.build_processors(emit=lambda _ev: None, mode="whisper_loop")
+    ec = next((p for p in procs if type(p).__name__ == "EchoCancelIn"), None)
+    assert ec is not None
+    assert ec.L == int(16000 * 360 / 1000)

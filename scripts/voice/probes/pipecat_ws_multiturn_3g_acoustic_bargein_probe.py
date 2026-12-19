@@ -1,0 +1,839 @@
+"""Multi-turn back-to-back hands-free acoustic barge-in + 3G impairment WS stress probe.
+
+Tests server/pipecat/ws_server.py with --hands-free (HANDS_FREE_ECHO_DEFAULTS) and real local CPU
+models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low),
+zero explicit client JSON bargein frames:
+
+  1. multiturn_16k_back_to_back_reverb:
+       16 kHz wire, -12 dB / 40 ms + RT60=400 ms RIR:
+       Turn 1 -> acoustic barge-in #1 -> Turn 2 -> acoustic barge-in #2 -> Turn 3 -> echo-only tail.
+       Verifies EchoCancelIn, PlaybackRef, BotSpeechMonitor, and AcousticBargeIn stay clean across
+       repeated barge-ins without drift or post-Turn-3 false triggers.
+  2. multiturn_phone_8k_back_to_back_reverb:
+       8 kHz phone-width wire, -12 dB / 40 ms + RT60=400 ms RIR:
+       Same 3-turn double acoustic barge-in + post-Turn-3 echo-only tail over 8 kHz soxr resampling.
+  3. phone_3g_8k_reverb_400ms (echo_only & acoustic_bargein):
+       8 kHz phone-width wire, -12 dB / 40 ms + RT60=400 ms RIR + simulated 3G impairment on BOTH
+       downlink and uplink (90 ms +/- 30 ms one-way jitter, 5% packet drop, deterministic seed=148).
+
+Scope honesty: runs on loopback 127.0.0.1 WebSocket with simulated linear/reverberant synthetic RIR
+echo coupling and deterministically simulated 3G delay/jitter/packet-drop (not a real room, speaker,
+microphone, or cellular radio link). Turn 2 uses synthetic Piper speech (synth_pause_clip_24k.pcm).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import heapq
+import json
+import os
+import random
+import socket
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import websockets
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVER = ROOT / "server"
+for p in (SERVER / "pipecat", SERVER / "whisper_loop", SERVER / "speak_state"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from pipecat.frames.frames import EndFrame  # noqa: E402
+from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
+
+import loop as wl  # noqa: E402
+from ws_server import RESAMPLER_BACKEND, build_ws_worker, resample_pcm16_mono  # noqa: E402
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: float = 1.0) -> np.ndarray:
+    raw = path.read_bytes()
+    src_sr = 24000
+    clipped = raw[: int(max_secs * src_sr) * 2]
+    pcm = resample_pcm16_mono(clipped, src_sr, wire_sr)
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    pad = np.zeros(int(pad_silence_s * wire_sr), dtype=np.float32)
+    return np.concatenate([samples, pad])
+
+
+def _leading_silence_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int) -> float:
+    if len(clip) < chunk_samples:
+        return 0.0
+    for off in range(0, len(clip) - chunk_samples + 1, chunk_samples):
+        rms = float(np.sqrt(np.mean(clip[off : off + chunk_samples] ** 2)))
+        if rms >= 200.0:
+            return round(off * 1000.0 / wire_sr, 2)
+    return 0.0
+
+
+def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
+    if rt60_ms <= 0.0:
+        return np.array([1.0], dtype=np.float32)
+    rt60 = rt60_ms / 1000.0
+    n = max(1, int(sr * rt60))
+    t = np.arange(n, dtype=np.float64) / float(sr)
+    tail = np.random.default_rng(seed).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt60))
+    tail[0] = 0.0
+    norm = float(np.sqrt(np.sum(tail ** 2)))
+    if norm > 0.0:
+        tail *= 0.7 / norm
+    tail[0] = 0.7
+    total = float(np.sqrt(np.sum(tail ** 2)))
+    return (tail / total).astype(np.float32)
+
+
+class StreamingEchoPath:
+    def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 77) -> None:
+        self.gain = float(10.0 ** (echo_db / 20.0))
+        self.delay_samples = int(sr * delay_ms / 1000.0)
+        self.rir = build_reverb_rir(sr, rt60_ms, seed=seed)
+        self._delay_buf = collections.deque([0.0] * self.delay_samples)
+        self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
+
+    def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
+        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        if self.delay_samples > 0:
+            for i, s in enumerate(speaker_chunk):
+                self._delay_buf.append(float(s))
+                delayed[i] = self._delay_buf.popleft()
+        else:
+            delayed[:] = speaker_chunk
+
+        if len(self.rir) == 1:
+            return delayed * (self.gain * float(self.rir[0]))
+
+        x = np.concatenate([self._hist, delayed])
+        y = np.convolve(x, self.rir, mode="valid")
+        self._hist = x[-(len(self.rir) - 1) :].copy()
+        return (y * self.gain).astype(np.float32)
+
+
+async def run_multiturn_case(
+    profile: str,
+    wire_sr: int,
+    clip1: np.ndarray,
+    clip2: np.ndarray,
+    clip3: np.ndarray,
+    echo_db: float = -12.0,
+    echo_delay_ms: float = 40.0,
+    rt60_ms: float = 400.0,
+    bargein_after_ms: float = 400.0,
+) -> dict:
+    port = _free_port()
+    events: list[dict] = []
+    pipeline_sr = 16000
+    chunk_ms = 20
+    chunk_samples = wire_sr * chunk_ms // 1000
+
+    transport, pipeline, worker = build_ws_worker(
+        host="127.0.0.1",
+        port=port,
+        mode="pipecat",
+        audio_in_sample_rate=wire_sr,
+        audio_out_sample_rate=wire_sr,
+        pipeline_sample_rate=pipeline_sr,
+        use_real_local=True,
+        hands_free=True,
+        emit=events.append,
+        forward_speak_events=True,
+    )
+    ec_proc = next((p for p in pipeline._processors if type(p).__name__ == "EchoCancelIn"), None)
+    ready = asyncio.Event()
+
+    @transport.event_handler("on_websocket_ready")
+    async def _on_ready(_t):
+        ready.set()
+
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+    server_task = asyncio.create_task(runner.run())
+
+    # Phase: 1 = Turn 1 output, 2 = Turn 2 output, 3 = Turn 3 output (echo-only tail)
+    phase = 1
+    speaker_muted = False
+
+    t1_stt_text: str | None = None
+    t1_first_audio_t: float | None = None
+    t1_audio_bytes = 0
+    t1_bleed_after_ack = 0
+
+    t2_speech_start_t: float | None = None
+    bargein1_inter_t: float | None = None
+    t2_stt_final_t: float | None = None
+    t2_stt_text: str | None = None
+    t2_first_audio_t: float | None = None
+    t2_audio_bytes = 0
+    t2_bleed_after_ack = 0
+
+    t3_speech_start_t: float | None = None
+    bargein2_inter_t: float | None = None
+    t3_stt_final_t: float | None = None
+    t3_stt_text: str | None = None
+    t3_first_audio_t: float | None = None
+    t3_last_audio_t: float | None = None
+    t3_audio_bytes = 0
+    t3_audio_frames = 0
+    t3_tts_end = False
+
+    t3_extra_stt_texts: list[str] = []
+    post_t3_echo_stt_texts: list[str] = []
+    c3_done_t: float | None = None
+    acoustic_inter_count = 0
+    post_t3_false_bargeins = 0
+
+    echo_pending: collections.deque[float] = collections.deque()
+    echo_path = StreamingEchoPath(wire_sr, echo_db, echo_delay_ms, rt60_ms)
+
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=10.0)
+        async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
+            async def receiver():
+                nonlocal phase, speaker_muted
+                nonlocal t1_stt_text, t1_first_audio_t, t1_audio_bytes, t1_bleed_after_ack
+                nonlocal bargein1_inter_t, t2_stt_final_t, t2_stt_text, t2_first_audio_t
+                nonlocal t2_audio_bytes, t2_bleed_after_ack
+                nonlocal bargein2_inter_t, t3_stt_final_t, t3_stt_text, t3_first_audio_t
+                nonlocal t3_last_audio_t, t3_audio_bytes, t3_audio_frames, t3_tts_end
+                nonlocal acoustic_inter_count, post_t3_false_bargeins
+                try:
+                    async for msg in ws:
+                        now = time.perf_counter()
+                        if isinstance(msg, bytes):
+                            samples = np.frombuffer(msg, dtype=np.int16).astype(np.float32).tolist()
+                            if phase == 1:
+                                if not speaker_muted:
+                                    echo_pending.extend(samples)
+                                if t1_first_audio_t is None:
+                                    t1_first_audio_t = now
+                                if bargein1_inter_t is not None:
+                                    t1_bleed_after_ack += len(msg)
+                                else:
+                                    t1_audio_bytes += len(msg)
+                            elif phase == 2:
+                                if not speaker_muted:
+                                    echo_pending.extend(samples)
+                                if t2_first_audio_t is None:
+                                    t2_first_audio_t = now
+                                if bargein2_inter_t is not None:
+                                    t2_bleed_after_ack += len(msg)
+                                else:
+                                    t2_audio_bytes += len(msg)
+                            else:
+                                if not speaker_muted:
+                                    echo_pending.extend(samples)
+                                if t3_first_audio_t is None:
+                                    t3_first_audio_t = now
+                                t3_last_audio_t = now
+                                t3_audio_bytes += len(msg)
+                                t3_audio_frames += 1
+                        else:
+                            data = json.loads(msg)
+                            mtype = data.get("type")
+                            if mtype == "interrupted" and data.get("source") == "acoustic":
+                                acoustic_inter_count += 1
+                                if phase == 1 and bargein1_inter_t is None:
+                                    bargein1_inter_t = now
+                                    speaker_muted = True
+                                    echo_pending.clear()
+                                elif phase == 2 and bargein2_inter_t is None:
+                                    bargein2_inter_t = now
+                                    speaker_muted = True
+                                    echo_pending.clear()
+                                elif phase >= 3:
+                                    post_t3_false_bargeins += 1
+                            elif mtype == "stt.final":
+                                text = data.get("text")
+                                if t1_stt_text is None:
+                                    t1_stt_text = text
+                                elif t2_stt_final_t is None:
+                                    t2_stt_final_t = now
+                                    t2_stt_text = text
+                                    phase = 2
+                                    speaker_muted = False
+                                elif t3_stt_final_t is None:
+                                    t3_stt_final_t = now
+                                    t3_stt_text = text
+                                    phase = 3
+                                    speaker_muted = False
+                                else:
+                                    if c3_done_t is not None and (now - c3_done_t) > 1.5:
+                                        post_t3_echo_stt_texts.append(str(text))
+                                    else:
+                                        t3_extra_stt_texts.append(str(text))
+                            elif mtype == "tts.end" and phase == 3 and t3_audio_bytes > 0:
+                                t3_tts_end = True
+                except websockets.ConnectionClosed:
+                    pass
+
+            recv_task = asyncio.create_task(receiver())
+
+            t_base = time.perf_counter()
+            tick = 0
+            c1_pos = 0
+            c2_pos = 0
+            c3_pos = 0
+            c2_active = False
+            c3_active = False
+
+            while True:
+                now = time.perf_counter()
+
+                if (
+                    not c2_active
+                    and t1_first_audio_t is not None
+                    and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                ):
+                    c2_active = True
+                    t2_speech_start_t = now
+
+                if (
+                    not c3_active
+                    and t2_first_audio_t is not None
+                    and (now - t2_first_audio_t) * 1000.0 >= bargein_after_ms
+                ):
+                    c3_active = True
+                    t3_speech_start_t = now
+
+                user_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                if c1_pos < len(clip1):
+                    end = min(c1_pos + chunk_samples, len(clip1))
+                    user_chunk[: end - c1_pos] += clip1[c1_pos:end]
+                    c1_pos = end
+                if c2_active and c2_pos < len(clip2):
+                    end = min(c2_pos + chunk_samples, len(clip2))
+                    user_chunk[: end - c2_pos] += clip2[c2_pos:end]
+                    c2_pos = end
+                if c3_active and c3_pos < len(clip3):
+                    end = min(c3_pos + chunk_samples, len(clip3))
+                    user_chunk[: end - c3_pos] += clip3[c3_pos:end]
+                    c3_pos = end
+                    if c3_pos >= len(clip3) and c3_done_t is None:
+                        c3_done_t = now
+
+                spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                if not speaker_muted and echo_pending:
+                    for i in range(chunk_samples):
+                        if echo_pending:
+                            spk_chunk[i] = echo_pending.popleft()
+                        else:
+                            break
+                echo_chunk = echo_path.process(spk_chunk)
+
+                mix = np.clip(np.rint(user_chunk + echo_chunk), -32768, 32767).astype(np.int16).tobytes()
+                await ws.send(mix)
+
+                tick += 1
+                target = t_base + tick * (chunk_ms / 1000.0)
+                dt = target - time.perf_counter()
+                if dt > 0:
+                    await asyncio.sleep(dt)
+
+                quiet_margin = 1.0 + (rt60_ms / 1000.0)
+                if (
+                    c3_active
+                    and c3_pos >= len(clip3)
+                    and t3_first_audio_t is not None
+                    and t3_last_audio_t is not None
+                    and t3_tts_end
+                    and not echo_pending
+                    and (time.perf_counter() - t3_last_audio_t) >= quiet_margin
+                ):
+                    break
+                if tick * chunk_ms >= 26000:
+                    break
+
+            recv_task.cancel()
+            try:
+                await recv_task
+            except asyncio.CancelledError:
+                pass
+    finally:
+        await worker.queue_frame(EndFrame())
+        await asyncio.wait_for(server_task, timeout=10.0)
+
+    c2_lead = _leading_silence_ms(clip2, wire_sr, chunk_samples)
+    c3_lead = _leading_silence_ms(clip3, wire_sr, chunk_samples)
+
+    b1_ms = (
+        round((bargein1_inter_t - t2_speech_start_t) * 1000.0, 2)
+        if (bargein1_inter_t is not None and t2_speech_start_t is not None)
+        else None
+    )
+    b1_onset_ms = round(b1_ms - c2_lead, 2) if b1_ms is not None else None
+
+    b2_ms = (
+        round((bargein2_inter_t - t3_speech_start_t) * 1000.0, 2)
+        if (bargein2_inter_t is not None and t3_speech_start_t is not None)
+        else None
+    )
+    b2_onset_ms = round(b2_ms - c3_lead, 2) if b2_ms is not None else None
+
+    t2_v2v_ms = (
+        round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 2)
+        if (t2_first_audio_t is not None and t2_stt_final_t is not None)
+        else None
+    )
+    t3_v2v_ms = (
+        round((t3_first_audio_t - t3_stt_final_t) * 1000.0, 2)
+        if (t3_first_audio_t is not None and t3_stt_final_t is not None)
+        else None
+    )
+
+    ok = (
+        t1_audio_bytes > 0
+        and b1_onset_ms is not None and 50.0 <= b1_onset_ms < 800.0
+        and t1_bleed_after_ack == 0
+        and bool(t2_stt_text)
+        and "lagos" in (t2_stt_text or "").lower()
+        and t2_audio_bytes > 0
+        and t2_v2v_ms is not None and 0.0 <= t2_v2v_ms < 1000.0
+        and b2_onset_ms is not None and 50.0 <= b2_onset_ms < 800.0
+        and t2_bleed_after_ack == 0
+        and bool(t3_stt_text)
+        and t3_audio_bytes > 0
+        and t3_v2v_ms is not None and 0.0 <= t3_v2v_ms < 1000.0
+        and post_t3_false_bargeins == 0
+        and acoustic_inter_count == 2
+        and len(post_t3_echo_stt_texts) == 0
+    )
+
+    ec_stats = None
+    if ec_proc is not None:
+        ec_stats = {
+            "frames": getattr(ec_proc, "frames", 0),
+            "gated": getattr(ec_proc, "gated", 0),
+            "level_gated": getattr(ec_proc, "level_gated", 0),
+            "corr_gated": getattr(ec_proc, "corr_gated", 0),
+            "last_lag_ms": round(ec_proc.last_lag * 1000.0 / 16000.0, 2) if getattr(ec_proc, "last_lag", None) is not None else None,
+        }
+
+    return {
+        "profile": profile,
+        "name": f"{profile}__back_to_back_3turn",
+        "ok": ok,
+        "wire_sr": wire_sr,
+        "rt60_ms": rt60_ms,
+        "echo_db": echo_db,
+        "echo_delay_ms": echo_delay_ms,
+        "turn1_stt_text": t1_stt_text,
+        "turn1_audio_bytes": t1_audio_bytes,
+        "turn1_bleed_after_ack_bytes": t1_bleed_after_ack,
+        "bargein1_from_clip_start_ms": b1_ms,
+        "bargein1_leading_silence_ms": c2_lead,
+        "bargein1_from_speech_onset_ms": b1_onset_ms,
+        "turn2_stt_text": t2_stt_text,
+        "turn2_audio_bytes": t2_audio_bytes,
+        "turn2_v2v_ms": t2_v2v_ms,
+        "turn2_bleed_after_ack_bytes": t2_bleed_after_ack,
+        "bargein2_from_clip_start_ms": b2_ms,
+        "bargein2_leading_silence_ms": c3_lead,
+        "bargein2_from_speech_onset_ms": b2_onset_ms,
+        "turn3_stt_text": t3_stt_text,
+        "turn3_audio_bytes": t3_audio_bytes,
+        "turn3_audio_frames": t3_audio_frames,
+        "turn3_v2v_ms": t3_v2v_ms,
+        "acoustic_interrupted_count": acoustic_inter_count,
+        "post_turn3_false_bargeins": post_t3_false_bargeins,
+        "turn3_extra_stt_texts": t3_extra_stt_texts,
+        "post_turn3_echo_stt_texts": post_t3_echo_stt_texts,
+        "echo_cancel_stats": ec_stats,
+    }
+
+
+async def run_3g_case(
+    profile: str,
+    name: str,
+    wire_sr: int,
+    clip1: np.ndarray,
+    clip2: np.ndarray | None,
+    echo_db: float = -12.0,
+    echo_delay_ms: float = 40.0,
+    rt60_ms: float = 400.0,
+    one_way_ms: float = 90.0,
+    jitter_ms: float = 30.0,
+    loss_pct: float = 5.0,
+    bargein_after_ms: float = 400.0,
+    seed: int = 148,
+) -> dict:
+    rng = random.Random(seed)
+    port = _free_port()
+    events: list[dict] = []
+    pipeline_sr = 16000
+    chunk_ms = 20
+    chunk_samples = wire_sr * chunk_ms // 1000
+
+    transport, pipeline, worker = build_ws_worker(
+        host="127.0.0.1",
+        port=port,
+        mode="pipecat",
+        audio_in_sample_rate=wire_sr,
+        audio_out_sample_rate=wire_sr,
+        pipeline_sample_rate=pipeline_sr,
+        use_real_local=True,
+        hands_free=True,
+        emit=events.append,
+        forward_speak_events=True,
+    )
+    ec_proc = next((p for p in pipeline._processors if type(p).__name__ == "EchoCancelIn"), None)
+    ready = asyncio.Event()
+
+    @transport.event_handler("on_websocket_ready")
+    async def _on_ready(_t):
+        ready.set()
+
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+    server_task = asyncio.create_task(runner.run())
+
+    t1_first_audio_t: float | None = None
+    t2_speech_start_t: float | None = None
+    acoustic_inter_t: float | None = None
+    acoustic_inter_count = 0
+    speaker_muted = False
+
+    turn1_stt_text: str | None = None
+    turn1_audio_bytes = 0
+    turn1_bleed_after_ack = 0
+
+    turn2_stt_final_t: float | None = None
+    turn2_stt_text: str | None = None
+    turn2_first_audio_t: float | None = None
+    turn2_audio_bytes = 0
+    turn2_audio_frames = 0
+    in_turn2_phase = False
+    t2_done = asyncio.Event()
+    last_t1_audio_t: float | None = None
+
+    dl_drops = 0
+    ul_drops = 0
+    ul_sent = 0
+    dl_heap: list[tuple[float, int, list[float]]] = []
+    dl_seq = 0
+    ul_heap: list[tuple[float, int, bytes]] = []
+    ul_seq = 0
+
+    echo_pending: collections.deque[float] = collections.deque()
+    echo_path = StreamingEchoPath(wire_sr, echo_db, echo_delay_ms, rt60_ms)
+
+    def _net_delay_s() -> float:
+        d = one_way_ms + rng.uniform(-jitter_ms, jitter_ms)
+        return max(0.0, d) / 1000.0
+
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=10.0)
+        async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
+            async def receiver():
+                nonlocal t1_first_audio_t, acoustic_inter_t, acoustic_inter_count
+                nonlocal speaker_muted, turn1_audio_bytes, turn1_bleed_after_ack
+                nonlocal turn2_audio_bytes, turn2_audio_frames, turn2_stt_final_t
+                nonlocal turn2_stt_text, turn2_first_audio_t, turn1_stt_text
+                nonlocal in_turn2_phase, last_t1_audio_t, dl_drops, dl_seq
+                try:
+                    async for msg in ws:
+                        now = time.perf_counter()
+                        if isinstance(msg, bytes):
+                            if not in_turn2_phase:
+                                if not speaker_muted:
+                                    if loss_pct > 0.0 and rng.random() * 100.0 < loss_pct:
+                                        dl_drops += 1
+                                    else:
+                                        samples = np.frombuffer(msg, dtype=np.int16).astype(np.float32).tolist()
+                                        dl_seq += 1
+                                        heapq.heappush(dl_heap, (now + _net_delay_s(), dl_seq, samples))
+                                if t1_first_audio_t is None:
+                                    t1_first_audio_t = now
+                                last_t1_audio_t = now
+                                if acoustic_inter_t is not None:
+                                    turn1_bleed_after_ack += len(msg)
+                                else:
+                                    turn1_audio_bytes += len(msg)
+                            else:
+                                if turn2_stt_final_t is not None:
+                                    if turn2_first_audio_t is None:
+                                        turn2_first_audio_t = now
+                                    turn2_audio_bytes += len(msg)
+                                    turn2_audio_frames += 1
+                        else:
+                            data = json.loads(msg)
+                            mtype = data.get("type")
+                            if mtype == "interrupted" and data.get("source") == "acoustic":
+                                acoustic_inter_count += 1
+                                if acoustic_inter_t is None:
+                                    acoustic_inter_t = now
+                                    speaker_muted = True
+                                    echo_pending.clear()
+                                    dl_heap.clear()
+                            elif mtype == "stt.final":
+                                if turn1_stt_text is None:
+                                    turn1_stt_text = data.get("text")
+                                elif turn2_stt_final_t is None:
+                                    turn2_stt_final_t = now
+                                    turn2_stt_text = data.get("text")
+                                    in_turn2_phase = True
+                            elif mtype == "tts.end" and in_turn2_phase and turn2_audio_bytes > 0:
+                                t2_done.set()
+                except websockets.ConnectionClosed:
+                    pass
+
+            recv_task = asyncio.create_task(receiver())
+            t_base = time.perf_counter()
+            tick = 0
+            c1_pos = 0
+            c2_pos = 0
+            c2_active = False
+
+            while True:
+                now = time.perf_counter()
+                while dl_heap and dl_heap[0][0] <= now:
+                    _, _, samples = heapq.heappop(dl_heap)
+                    if not speaker_muted:
+                        echo_pending.extend(samples)
+
+                if (
+                    clip2 is not None
+                    and not c2_active
+                    and t1_first_audio_t is not None
+                    and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                ):
+                    c2_active = True
+                    t2_speech_start_t = now
+
+                user_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                if c1_pos < len(clip1):
+                    end = min(c1_pos + chunk_samples, len(clip1))
+                    user_chunk[: end - c1_pos] += clip1[c1_pos:end]
+                    c1_pos = end
+                if c2_active and clip2 is not None and c2_pos < len(clip2):
+                    end = min(c2_pos + chunk_samples, len(clip2))
+                    user_chunk[: end - c2_pos] += clip2[c2_pos:end]
+                    c2_pos = end
+
+                spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                if not speaker_muted and echo_pending:
+                    for i in range(chunk_samples):
+                        if echo_pending:
+                            spk_chunk[i] = echo_pending.popleft()
+                        else:
+                            break
+                echo_chunk = echo_path.process(spk_chunk)
+                mix = np.clip(np.rint(user_chunk + echo_chunk), -32768, 32767).astype(np.int16).tobytes()
+
+                if loss_pct > 0.0 and rng.random() * 100.0 < loss_pct:
+                    ul_drops += 1
+                else:
+                    ul_seq += 1
+                    heapq.heappush(ul_heap, (now + _net_delay_s(), ul_seq, mix))
+
+                while ul_heap and ul_heap[0][0] <= now:
+                    _, _, pkt = heapq.heappop(ul_heap)
+                    await ws.send(pkt)
+                    ul_sent += 1
+
+                tick += 1
+                target = t_base + tick * (chunk_ms / 1000.0)
+                dt = target - time.perf_counter()
+                if dt > 0:
+                    await asyncio.sleep(dt)
+
+                if clip2 is None:
+                    quiet_margin = 0.8 + (rt60_ms / 1000.0) + (2.0 * (one_way_ms + jitter_ms) / 1000.0)
+                    if (
+                        t1_first_audio_t is not None
+                        and last_t1_audio_t is not None
+                        and not echo_pending
+                        and not dl_heap
+                        and not ul_heap
+                        and (time.perf_counter() - last_t1_audio_t) >= quiet_margin
+                    ):
+                        break
+                    if tick * chunk_ms >= 15000:
+                        break
+                else:
+                    if c2_active and c2_pos >= len(clip2) and not ul_heap:
+                        try:
+                            await asyncio.wait_for(t2_done.wait(), timeout=12.0)
+                        except asyncio.TimeoutError:
+                            pass
+                        await asyncio.sleep(0.3)
+                        break
+                    if tick * chunk_ms >= 17000:
+                        break
+
+            recv_task.cancel()
+            try:
+                await recv_task
+            except asyncio.CancelledError:
+                pass
+    finally:
+        await worker.queue_frame(EndFrame())
+        await asyncio.wait_for(server_task, timeout=10.0)
+
+    lead = _leading_silence_ms(clip2, wire_sr, chunk_samples) if clip2 is not None else 0.0
+    detect_ms = (
+        round((acoustic_inter_t - t2_speech_start_t) * 1000.0, 2)
+        if (acoustic_inter_t is not None and t2_speech_start_t is not None)
+        else None
+    )
+    detect_from_onset_ms = round(detect_ms - lead, 2) if detect_ms is not None else None
+    t2_v2v_ms = (
+        round((turn2_first_audio_t - turn2_stt_final_t) * 1000.0, 2)
+        if (turn2_first_audio_t is not None and turn2_stt_final_t is not None)
+        else None
+    )
+
+    if clip2 is None:
+        ok = (
+            turn1_audio_bytes > 0
+            and acoustic_inter_count == 0
+            and turn2_stt_text is None
+        )
+    else:
+        ok = (
+            turn1_audio_bytes > 0
+            and acoustic_inter_count >= 1
+            and detect_from_onset_ms is not None and 50.0 <= detect_from_onset_ms < 800.0
+            and turn1_bleed_after_ack == 0
+            and bool(turn2_stt_text)
+            and turn2_audio_bytes > 0
+            and t2_v2v_ms is not None and 0.0 <= t2_v2v_ms < 1000.0
+        )
+
+    ec_stats = None
+    if ec_proc is not None:
+        ec_stats = {
+            "frames": getattr(ec_proc, "frames", 0),
+            "gated": getattr(ec_proc, "gated", 0),
+            "level_gated": getattr(ec_proc, "level_gated", 0),
+            "corr_gated": getattr(ec_proc, "corr_gated", 0),
+            "last_lag_ms": round(ec_proc.last_lag * 1000.0 / 16000.0, 2) if getattr(ec_proc, "last_lag", None) is not None else None,
+        }
+
+    return {
+        "profile": profile,
+        "name": name,
+        "ok": ok,
+        "wire_sr": wire_sr,
+        "rt60_ms": rt60_ms,
+        "echo_db": echo_db,
+        "echo_delay_ms": echo_delay_ms,
+        "one_way_ms": one_way_ms,
+        "jitter_ms": jitter_ms,
+        "loss_pct": loss_pct,
+        "dl_drops": dl_drops,
+        "ul_drops": ul_drops,
+        "ul_sent": ul_sent,
+        "turn1_stt_text": turn1_stt_text,
+        "turn1_audio_bytes": turn1_audio_bytes,
+        "turn1_bleed_after_ack_bytes": turn1_bleed_after_ack,
+        "acoustic_interrupted_count": acoustic_inter_count,
+        "acoustic_bargein_from_clip_start_ms": detect_ms,
+        "turn2_leading_silence_ms": lead,
+        "acoustic_bargein_from_speech_onset_ms": detect_from_onset_ms,
+        "turn2_stt_text": turn2_stt_text,
+        "turn2_stt_final_to_first_ws_audio_ms": t2_v2v_ms,
+        "turn2_audio_bytes": turn2_audio_bytes,
+        "turn2_audio_frames": turn2_audio_frames,
+        "echo_cancel_stats": ec_stats,
+    }
+
+
+async def main() -> int:
+    os.environ["VS_VAD"] = "silero"
+    os.environ["VS_WHISPER_STT"] = "faster"
+    os.environ["VS_WHISPER_MODEL"] = "tiny.en"
+    os.environ["VS_WHISPER_LLM"] = "llama"
+    os.environ["VS_WHISPER_TTS"] = "piper"
+    # Clear ambient VS_ECHO_* so ws_server's built-in hands_free=True preset is tested directly
+    for k in list(os.environ):
+        if k.startswith("VS_ECHO_"):
+            os.environ.pop(k, None)
+
+    t0 = time.perf_counter()
+    preload = wl.preload_models(parallel=True)
+    preload_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    clip1_path = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    clip2_path = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
+
+    c1_16k = _load_clip_f32(clip1_path, 16000, max_secs=3.2, pad_silence_s=1.0)
+    c2_16k = _load_clip_f32(clip2_path, 16000, max_secs=2.4, pad_silence_s=1.0)
+    c1_8k = _load_clip_f32(clip1_path, 8000, max_secs=3.2, pad_silence_s=1.0)
+    c2_8k = _load_clip_f32(clip2_path, 8000, max_secs=2.4, pad_silence_s=1.0)
+
+    results = []
+    results.append(await run_multiturn_case("multiturn_16k_back_to_back_reverb", 16000, c1_16k, c2_16k, c1_16k))
+    results.append(await run_multiturn_case("multiturn_phone_8k_back_to_back_reverb", 8000, c1_8k, c2_8k, c1_8k))
+    results.append(
+        await run_3g_case(
+            "phone_3g_8k_reverb_400ms",
+            "phone_3g_8k_reverb_400ms__echo_only",
+            8000,
+            c1_8k,
+            None,
+            seed=148,
+        )
+    )
+    results.append(
+        await run_3g_case(
+            "phone_3g_8k_reverb_400ms",
+            "phone_3g_8k_reverb_400ms__acoustic_bargein",
+            8000,
+            c1_8k,
+            c2_8k,
+            seed=148,
+        )
+    )
+
+    all_ok = all(r["ok"] for r in results)
+    report = {
+        "probe": "pipecat_ws_multiturn_3g_acoustic_bargein",
+        "resampler_backend": RESAMPLER_BACKEND,
+        "preload_ms": preload_ms,
+        "preload_errors": preload.get("errors", {}),
+        "all_ok": all_ok,
+        "cases": results,
+        "scope_note": (
+            "Loopback 127.0.0.1 WebSocket with real local CPU models (faster-whisper tiny.en, "
+            "llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low, Silero VAD) and simulated synthetic RIR "
+            "echo coupling + deterministically simulated 3G jitter/packet-drop; not a real room, "
+            "speaker, microphone, or cellular radio link."
+        ),
+    }
+
+    out_path = ROOT / "probe-results" / "pipecat_ws_multiturn_3g_acoustic_bargein_cycle148.json"
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+    print(f"WROTE {out_path}")
+    print(f"ALL_OK={all_ok} preload_ms={preload_ms}")
+    for r in results:
+        if "bargein1_from_speech_onset_ms" in r:
+            print(
+                f"  {r['name']}: ok={r['ok']} "
+                f"b1={r['bargein1_from_speech_onset_ms']}ms t1_bleed={r['turn1_bleed_after_ack_bytes']}B "
+                f"t2_v2v={r['turn2_v2v_ms']}ms t2_stt={r['turn2_stt_text']!r} "
+                f"b2={r['bargein2_from_speech_onset_ms']}ms t2_bleed={r['turn2_bleed_after_ack_bytes']}B "
+                f"t3_v2v={r['turn3_v2v_ms']}ms t3_stt={r['turn3_stt_text']!r} "
+                f"post_t3_false={r['post_turn3_false_bargeins']} inter={r['acoustic_interrupted_count']} "
+                f"ec={r['echo_cancel_stats']}"
+            )
+        else:
+            print(
+                f"  {r['name']}: ok={r['ok']} inter={r['acoustic_interrupted_count']} "
+                f"onset={r['acoustic_bargein_from_speech_onset_ms']}ms bleed={r['turn1_bleed_after_ack_bytes']}B "
+                f"t2_v2v={r['turn2_stt_final_to_first_ws_audio_ms']}ms t2_stt={r['turn2_stt_text']!r} "
+                f"drops=dl:{r['dl_drops']}/ul:{r['ul_drops']} ec={r['echo_cancel_stats']}"
+            )
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

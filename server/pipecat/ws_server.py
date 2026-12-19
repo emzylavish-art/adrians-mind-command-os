@@ -351,6 +351,7 @@ def build_ws_transport(
 HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
     "VS_ECHO_GUARD": "mdf",
     "VS_ECHO_TAPS_MS": "480",
+    "VS_ECHO_MAXLAG_MS": "360",
     "VS_ECHO_POSTFILTER": "1.0",
     "VS_ECHO_LEVEL_K": "4.0",
     "VS_ECHO_LEVEL_LAG_MS": "60",
