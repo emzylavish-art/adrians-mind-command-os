@@ -114,3 +114,21 @@ describe("stage circuit upstream text parsing", () => {
     assert.equal(circuits.snapshot("owner:text-owner:voice:tts")?.state, "open");
   });
 });
+
+describe("voice stage half-open trial resolution", () => {
+  it("closes a half-open stage breaker when a trial ends in a validation refusal", () => {
+    let clock = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = voiceStageKey("owner-trial", "tts");
+    const failing = admitVoiceStage(circuits, "owner-trial", "tts");
+    if (failing.allowed) failing.finish({ ok: false, error: "Voice returned 503. Nothing was played." });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const trial = admitVoiceStage(circuits, "owner-trial", "tts");
+    assert.equal(trial.allowed, true);
+    if (trial.allowed) trial.finish({ ok: false, error: "No speech key is configured. Nothing was played." });
+    assert.notEqual(circuits.snapshot(key)?.state, "half_open", "a refused trial must not hold the lease");
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+    assert.equal(admitVoiceStage(circuits, "owner-trial", "tts").allowed, true);
+  });
+});

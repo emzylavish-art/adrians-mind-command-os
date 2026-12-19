@@ -50,6 +50,11 @@ export function admitVoiceStage(circuits: CircuitRegistry | null | undefined, us
           status: resolvedStatus,
           retryAfterHeader: resolvedStatus === 429 ? retryAfterHeader ?? null : null,
         });
+      } else {
+        // A validation refusal or a missing key is not an upstream outage, but it
+        // still means the stage was reachable: close a half-open trial instead of
+        // leaving the lease held and blocking the next attempt after the cooldown.
+        circuits.success(key);
       }
     },
   };
