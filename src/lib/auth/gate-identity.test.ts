@@ -620,7 +620,7 @@ describe("gate JWKS circuit breaker", () => {
     clock += 300_001;
 
     const firstRefresh = getKey({ alg: "EdDSA", kid: newKey.kid }, {} as never);
-    const failedRefresh = getKey({ alg: "EdDSA", kid: newKey.kid });
+    const failedRefresh = getKey({ alg: "EdDSA", kid: newKey.kid }, {} as never);
     await Promise.resolve();
     await Promise.resolve();
     assert.equal(calls, 3);
@@ -629,7 +629,7 @@ describe("gate JWKS circuit breaker", () => {
     resolveFailedRefresh();
     const [firstKey] = await Promise.all([firstRefresh, failedRefresh]);
     assert.ok(firstKey);
-    const laterKey = await getKey({ alg: "EdDSA", kid: newKey.kid });
+    const laterKey = await getKey({ alg: "EdDSA", kid: newKey.kid }, {} as never);
     assert.ok(laterKey, "the concurrently refreshed key remains cached");
     assert.equal(calls, 3);
   });
