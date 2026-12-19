@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a research source stream that breaks after its status line from being counted as an upstream outage and holding a half-open lease.",
+  "constraints": "Transport errors before any status line, 408/429/5xx statuses and timeouts keep failure semantics; policy refusals and unreadable 2xx bodies still release the trial.",
+  "sourceOfTruth": "src/lib/mind/research-evidence.server.ts, src/lib/mind/research-evidence.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Mark response stream errors from pinnedSourceFetch as status-received, classify them as answered instead of upstream, and add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the research source breaker; a fetchSource rejection marked statusReceived closes the trial.",
+    "research-evidence tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Tagged response stream errors with statusReceived, translated them into a non-upstream error, and added the message to NON_UPSTREAM_SOURCE_ERROR plus a regression test.",
+    "files": [
+      "src/lib/mind/research-evidence.server.ts",
+      "src/lib/mind/research-evidence.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test research-evidence.server.test.ts -> 6 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A source that always breaks its body after headers keeps its breaker closed; connect-level outages still pause it."
+}
