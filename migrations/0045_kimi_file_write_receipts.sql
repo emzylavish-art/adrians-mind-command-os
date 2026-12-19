@@ -19,6 +19,7 @@ create table if not exists mind_kimi_file_write_receipt (
   path text not null,
   content_sha256 text not null,
   expected_revision text,
+  expected_generation bigint not null check (expected_generation >= 0),
   result_revision text,
   generation bigint check (generation > 0),
   status text not null default 'pending' check (status in ('pending','committed','conflict')),
