@@ -10,9 +10,46 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local credential files and private-key material; the example above stays trackable.
+*.env
 *.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+credentials.json
+service-account*.json
+client_secret*.json
+application_default_credentials.json
+
+# Local credential/config directories
+.secrets/
+local-secrets/
+.ssh/
+.aws/
+.azure/
+.kube/
+.config/gcloud/
+.docker/config.json
 .DS_Store
 .data/
+
+# Local build/test/runtime caches and Python environments
+.cache/
+.local/
+.next/
+.vite/
+.turbo/
+coverage/
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.nox/
+.tox/
 
 # The Windows installer is over GitHub's 100 MB file limit. The preview serves
 # the local file. Production redirects this path to the GitHub release.
