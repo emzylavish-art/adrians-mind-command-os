@@ -70,4 +70,11 @@ test("existing-file writes require a read generation and stale local bytes are n
   assert.equal(noRead.ok, false);
   assert.equal(noRead.receipt.status, "denied");
   assert.equal(readFileSync(join(cwd, "file"), "utf8"), "local A");
+  const deletedInAccount = await codingFileRequest({
+    cwd, ownerId: "fixture", operationId: "read-deleted", allowWrite: false, method: "fs/read_text_file", params: { path: "file" },
+    getRevision: async () => ({ generation: 5, revision: null, exists: false }),
+    persist: async () => ({ status: "rejected", error: "unused" }),
+  });
+  assert.equal(deletedInAccount.ok, false);
+  assert.match(deletedInAccount.error!, /no current account-store copy/);
 });
