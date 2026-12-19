@@ -75,6 +75,7 @@ class EchoCancelIn(FrameProcessor):
                  backend: str = "nlms", mu: float | None = None, psd_beta: float | None = None, floor_rms: float | None = None, postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
                  dt_bypass_ratio: float | None = None,
+                 dt_bypass_min_erl: float | None = None,
                  postfilter_erl_ref: float | None = None,
                  postfilter_erl_max_scale: float = 1.5, **kwargs):
         super().__init__(**kwargs)
@@ -154,6 +155,7 @@ class EchoCancelIn(FrameProcessor):
         self.postfilter_dt_scale = postfilter_dt_scale
         self.postfilter_dt_scaled = 0
         self.dt_bypass_ratio = dt_bypass_ratio
+        self.dt_bypass_min_erl = dt_bypass_min_erl
         self.dt_bypassed = 0
         self.postfilter_erl_ref = postfilter_erl_ref
         self.postfilter_erl_max_scale = max(1.0, float(postfilter_erl_max_scale))
@@ -294,12 +296,15 @@ class EchoCancelIn(FrameProcessor):
             _e_e = float(e @ e); _m_e = float(mic_f @ mic_f)
             if _e_e > _m_e:
                 e = mic_f; self.clamped += 1
-            elif (self.dt_bypass_ratio is not None and dt_active and not self._aec_converged
-                  and _m_e > 0.0 and _e_e >= self.dt_bypass_ratio * _m_e):
-                e = mic_f; self.dt_bypassed += 1
             t_ref = t_cap if t_cap is not None else t
             corr_hit = self.res_rho is not None and self._echo_dominated(mic_f, t_ref)
             raw_level_hit = self.level_k is not None and self._level_echo_dominated(mic_f, t_ref)
+            if (self.dt_bypass_ratio is not None and dt_active and not self._aec_converged
+                    and not raw_level_hit and not corr_hit
+                    and (self.dt_bypass_min_erl is None
+                         or (self._level_erl is not None and self._level_erl >= self.dt_bypass_min_erl))
+                    and _m_e > 0.0 and _e_e <= _m_e and _e_e >= self.dt_bypass_ratio * _m_e):
+                e = mic_f; self.dt_bypassed += 1
             if raw_level_hit and self._unlock_ratio is not None and self._aec_converged:
                 self.level_unlocked_frames += 1
                 level_hit = False

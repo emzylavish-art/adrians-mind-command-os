@@ -294,6 +294,8 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                                                if os.environ.get("VS_ECHO_POSTFILTER_DT_SCALE") else None),
                           dt_bypass_ratio=(float(os.environ["VS_ECHO_DT_BYPASS_RATIO"])
                                            if os.environ.get("VS_ECHO_DT_BYPASS_RATIO") else None),
+                          dt_bypass_min_erl=(float(os.environ["VS_ECHO_DT_BYPASS_MIN_ERL"])
+                                             if os.environ.get("VS_ECHO_DT_BYPASS_MIN_ERL") else None),
                           postfilter_erl_ref=(float(os.environ["VS_ECHO_POSTFILTER_ERL_REF"])
                                               if os.environ.get("VS_ECHO_POSTFILTER_ERL_REF") else None),
                           postfilter_erl_max_scale=float(os.environ.get("VS_ECHO_POSTFILTER_ERL_MAX_SCALE", "1.5")))
@@ -685,6 +687,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 "postfilter_dt_scale": echo_proc.postfilter_dt_scale,
                 "postfilter_dt_scaled": echo_proc.postfilter_dt_scaled,
                 "dt_bypass_ratio": echo_proc.dt_bypass_ratio,
+                "dt_bypass_min_erl": echo_proc.dt_bypass_min_erl,
                 "dt_bypassed": echo_proc.dt_bypassed,
                 "res_suppressed_frames": echo_proc.suppressed, "taps_ms": echo_proc.guard.L * 1000 // 16000,
                 "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k,

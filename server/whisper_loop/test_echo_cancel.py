@@ -983,3 +983,53 @@ def test_dt_bypass_ratio_bypasses_unconverged_filter_during_double_talk():
     assert ec_conv.dt_bypassed == 0
     assert not np.allclose(out_conv, mic_dt2)
     assert ec_echo.dt_bypassed == 0
+
+
+def test_dt_bypass_ratio_skips_echo_transients_and_respects_min_erl():
+    """dt_bypass_ratio must never fire on echo transients inside raw_level_hit (2*erl <= m_e/env < eff_ratio)
+    and must respect opt-in dt_bypass_min_erl."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run(erl: float, mic_std: float, min_erl: float | None):
+        rng = np.random.default_rng(138)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        ec = EchoCancelIn(
+            ref, taps_ms=200, backend="mdf", level_k=4.0, res_gain=0.05,
+            dt_bypass_ratio=0.70, dt_bypass_min_erl=min_erl,
+        )
+        ec._level_erl = erl
+        ec._level_env = float(320 * (4000.0 ** 2))
+        ec._level_tail = ec._level_env
+        ec._aec_converged = False
+        mic = rng.normal(0, mic_std, 320)
+        mic_i16 = np.clip(mic, -32768, 32767).astype(np.int16)
+        mic_f = mic_i16.astype(np.float64)
+        distorted = rng.normal(0, 1, 320)
+        distorted *= np.sqrt(0.85 * float(mic_f @ mic_f) / float(distorted @ distorted))
+        ec.guard.process = lambda m, r, **kw: distorted.copy()
+        async def push(f, d): pass
+        ec.push_frame = push
+        fr = InputAudioRawFrame(audio=mic_i16.tobytes(), sample_rate=16000, num_channels=1)
+        fr.metadata["capture_end_t"] = 0.12
+        await ec.process_frame(fr, FrameDirection.DOWNSTREAM)
+        return ec
+
+    # Low-ERL (-12 dB, erl=0.06) echo transient: m_e/env ~ 0.16 (between 2*erl=0.12 and 4*erl=0.24)
+    # -> dt_active=True, raw_level_hit=True -> must NOT bypass!
+    ec_transient = asyncio.run(run(erl=0.06, mic_std=1600.0, min_erl=None))
+    assert ec_transient.dt_bypassed == 0
+    assert ec_transient.level_gated == 1
+
+    # Low-ERL strong double-talk (m_e/env >> 0.24) blocked by dt_bypass_min_erl=0.10, allowed when min_erl=None
+    ec_low_blocked = asyncio.run(run(erl=0.06, mic_std=6000.0, min_erl=0.10))
+    ec_low_allowed = asyncio.run(run(erl=0.06, mic_std=6000.0, min_erl=None))
+    assert ec_low_blocked.dt_bypassed == 0
+    assert ec_low_allowed.dt_bypassed == 1
+
+    # High-ERL (-6 dB, erl=0.20) strong double-talk allowed with dt_bypass_min_erl=0.10
+    ec_high_allowed = asyncio.run(run(erl=0.20, mic_std=8000.0, min_erl=0.10))
+    assert ec_high_allowed.dt_bypassed == 1
