@@ -16,7 +16,7 @@ import numpy as np
 from pipecat.frames.frames import Frame, InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from echo_guard import SR, NlmsEchoGuard
+from echo_guard import SR, MdfEchoGuard, NlmsEchoGuard
 
 
 class PlaybackRef:
@@ -60,10 +60,16 @@ class EchoCancelIn(FrameProcessor):
     def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True,
                  res_k: float | None = None, res_gain: float = 0.1, res_rho: float | None = None,
                  maxlag_ms: float = 200, hist_ms: float = 400,
-                 level_k: float | None = None, level_tau_ms: float = 60.0, level_lag_ms: float = 60.0, **kwargs):
+                 level_k: float | None = None, level_tau_ms: float = 60.0, level_lag_ms: float = 60.0,
+                 backend: str = "nlms", postfilter: float = 0.0, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
-        self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
+        self.backend = backend
+        self.postfilter = postfilter
+        if backend == "mdf":
+            self.guard = MdfEchoGuard(taps_ms=taps_ms, dual=dual, postfilter=postfilter)
+        else:
+            self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
         # residual echo suppression (opt-in, res_k): while the speaker plays, if what is left after the
         # filter is weaker than res_k x the echo it removed, the frame is mostly the bot: scale it by
         # res_gain. Offline on the cycle-072 dump (simulated echo): single 120 ms filter + res_k 2 gave

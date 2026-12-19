@@ -248,18 +248,22 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         gate = TurnGate(grace_ms=float(grace), mode=setting("VS_TURN_MODE", "hold"),
                         revoke_ms=float(setting("VS_TURN_REVOKE_MS")) if setting("VS_TURN_REVOKE_MS") else None)
     ec = None
-    if setting("VS_ECHO_GUARD") == "nlms" and vad is not None:  # opt-in echo cancel ahead of the VAD
+    _eg_mode = setting("VS_ECHO_GUARD")
+    if _eg_mode in ("nlms", "mdf") and vad is not None:  # opt-in echo cancel ahead of the VAD
         from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
         import os
         _rk = os.environ.get("VS_ECHO_RES_K")
         _lk = os.environ.get("VS_ECHO_LEVEL_K")
-        ec = EchoCancelIn(PlaybackRef(), taps_ms=float(os.environ.get("VS_ECHO_TAPS_MS", "400")),
+        _default_taps = "480" if _eg_mode == "mdf" else "400"
+        ec = EchoCancelIn(PlaybackRef(), taps_ms=float(os.environ.get("VS_ECHO_TAPS_MS", _default_taps)),
                           dual=os.environ.get("VS_ECHO_DUAL", "1") != "0", res_k=float(_rk) if _rk else None,
                           res_rho=float(os.environ["VS_ECHO_RES_RHO"]) if os.environ.get("VS_ECHO_RES_RHO") else None,
                           res_gain=float(os.environ.get("VS_ECHO_RES_GAIN", "0.1")),
                           level_k=float(_lk) if _lk else None,
                           level_tau_ms=float(os.environ.get("VS_ECHO_LEVEL_TAU_MS", "60")),
-                          level_lag_ms=float(os.environ.get("VS_ECHO_LEVEL_LAG_MS", "60")))
+                          level_lag_ms=float(os.environ.get("VS_ECHO_LEVEL_LAG_MS", "60")),
+                          backend=_eg_mode,
+                          postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")))
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),
@@ -383,8 +387,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             sim_ir = _tail; sim_ir[0] = 0.7
             sim_ir /= _np.sqrt((sim_ir ** 2).sum())
 
+    sim_own = sim_ref is not None
     def on_out(frame):
-        if sim_ref is not None:
+        if sim_ref is not None and sim_own:
             if isinstance(frame, TTSAudioRawFrame):
                 sim_ref.write(frame.audio, frame.sample_rate)
             elif isinstance(frame, InterruptionFrame):
@@ -427,6 +432,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     off = 1 if any(type(p).__name__ == "VADProcessor" for p in processors) else 0
     ecn = 1 if any(type(p).__name__ == "EchoCancelIn" for p in processors) else 0
     echo_proc = processors[1] if ecn else None
+    if sim_ref is not None and echo_proc is not None:
+        sim_ref = echo_proc.ref
+        sim_own = False
     g = 1 if any(type(p).__name__ == "TurnGate" for p in processors) else 0
     stt, tts = processors[1 + ecn + off], processors[3 + ecn + off + g]
     gate = processors[2 + ecn + off] if g else None
@@ -560,7 +568,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "sim_echo": None if sim_ref is None else {"db": float(setting("VS_SIM_ECHO_DB")),
                 "delay_ms": round(sim_delay * 1000), "rt60_ms": round(sim_rt60 * 1000), "frames_with_echo": seen.get("sim_echo_frames", 0),
                 "label": "SIMULATED echo of modeled playback, not a real room"},
-            "echo_guard": None if echo_proc is None else {"frames": echo_proc.frames,
+            "echo_guard": None if echo_proc is None else {"backend": echo_proc.backend, "postfilter": echo_proc.postfilter, "frames": echo_proc.frames,
                 "max_residual_ratio_during_playback": round(echo_proc.max_ratio_during_playback, 3),
                 "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped,
                 "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets,

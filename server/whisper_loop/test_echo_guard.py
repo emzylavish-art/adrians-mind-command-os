@@ -61,3 +61,43 @@ def test_copy_erle_copies_at_least_as_often():
     for i in range(0, len(ref), 320):
         old.process(mic[i:i + 320], ref[i:i + 320]); new.process(mic[i:i + 320], ref[i:i + 320])
     assert new.copies >= old.copies and new.residual_ratio() < 0.5
+
+
+def test_mdf_cancels_reverb_echo_and_preserves_doubletalk():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(21)
+    # Speech-like colored reference (AR1)
+    raw = rng.standard_normal(SR * 4) * 3000
+    ref = np.zeros_like(raw)
+    for i in range(1, len(raw)):
+        ref[i] = 0.85 * ref[i - 1] + 0.5 * raw[i]
+    # 60 ms delay + 400 ms RT60 reverb tail
+    delay = int(0.06 * SR)
+    n_ir = int(0.4 * SR)
+    t = np.arange(n_ir) / float(SR)
+    tail = np.random.default_rng(77).normal(0, 1, n_ir) * 10 ** (-3 * t / 0.4)
+    tail[0] = 0.0
+    tail *= 0.7 / np.sqrt((tail ** 2).sum())
+    ir = tail; ir[0] = 0.7
+    ir /= np.sqrt((ir ** 2).sum())
+    full_ir = np.concatenate([np.zeros(delay), ir]) * (10 ** (-12.0 / 20.0))
+    echo = np.convolve(ref, full_ir)[:len(ref)]
+    user = np.zeros_like(echo)
+    user[2 * SR:3 * SR] = rng.standard_normal(SR) * np.sqrt(np.mean(echo[SR:2 * SR] ** 2))
+    mic = echo + user
+    g = MdfEchoGuard(taps_ms=480, dual=True, postfilter=0.5)
+    out = np.concatenate([g.process(mic[i:i + 320], ref[i:i + 320]) for i in range(0, len(mic), 320)])
+    erle_pre = 10 * np.log10((np.mean(echo[SR // 2:2 * SR] ** 2) + 1e-9) / (np.mean(out[SR // 2:2 * SR] ** 2) + 1e-9))
+    erle_post = 10 * np.log10((np.mean(echo[3 * SR:4 * SR] ** 2) + 1e-9) / (np.mean(out[3 * SR:4 * SR] ** 2) + 1e-9))
+    corr_u = np.corrcoef(out[2 * SR:3 * SR], user[2 * SR:3 * SR])[0, 1]
+    assert g.copies > 0 and erle_pre > 10.0 and erle_post > 10.0 and corr_u > 0.92
+
+
+def test_mdf_dual_does_not_leak_without_echo():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(22)
+    ref = rng.standard_normal(SR) * 3000
+    user = rng.standard_normal(SR) * 3000
+    g = MdfEchoGuard(taps_ms=200, dual=True)
+    out = np.concatenate([g.process(user[i:i + 320], ref[i:i + 320]) for i in range(0, SR, 320)])
+    assert np.allclose(out, user)

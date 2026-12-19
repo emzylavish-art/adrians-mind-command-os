@@ -111,3 +111,155 @@ class NlmsEchoGuard:
 
     def is_user(self) -> bool:
         return self.residual_ratio() > self.threshold
+
+
+class MdfEchoGuard:
+    """Partitioned-Block Frequency-Domain Adaptive Filter (MDF / PBFDAF) with dual-filter
+    double-talk protection (shadow adapts, foreground outputs when shadow beats foreground) and
+    optional soft Wiener spectral post-filter on residual echo bins only.
+
+    Same process(mic, ref) / residual_ratio() / is_user() contract as NlmsEchoGuard, but
+    per-bin frequency normalization converges much faster on colored speech + room reverb at a
+    fraction of the CPU cost (~0.25 ms per 20 ms frame vs 4-12 ms for time-domain NLMS).
+    """
+
+    def __init__(self, taps_ms: float = 480, block_ms: float = 20.0, mu: float = 1.0,
+                 window_ms: float = 200, threshold: float = 0.5, floor_rms: float = 30.0,
+                 dual: bool = True, copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
+                 psd_beta: float = 0.65, postfilter: float = 0.0, postfilter_floor: float = 0.01):
+        self.B = int(round(SR * block_ms / 1000.0))
+        self.N = 2 * self.B
+        self.K = self.B + 1
+        self.M = max(1, int(np.ceil(taps_ms / block_ms)))
+        self.L = self.M * self.B
+        self.mu = mu
+        self.threshold = threshold
+        self.dual = dual
+        self.copy_ratio = copy_ratio
+        self.copy_erle = copy_erle
+        self.psd_beta = psd_beta
+        self.postfilter = postfilter
+        self.postfilter_floor = postfilter_floor
+        self.delta = self.N * (floor_rms ** 2)
+        self.W = np.zeros((self.M, self.K), dtype=np.complex128)
+        self.Wf = np.zeros((self.M, self.K), dtype=np.complex128)
+        self.X_hist = np.zeros((self.M, self.K), dtype=np.complex128)
+        self.x_prev = np.zeros(self.B, dtype=np.float64)
+        self.psd = np.zeros(self.K, dtype=np.float64)
+        self.e_psd = np.zeros(self.K, dtype=np.float64)
+        self.y_psd = np.zeros(self.K, dtype=np.float64)
+        self.e_prev = np.zeros(self.B, dtype=np.float64)
+        self.copies = 0
+        self.resets = 0
+        self.win = int(SR * window_ms / 1000)
+        self.mic_hist = np.zeros(self.win)
+        self.res_hist = np.zeros(self.win)
+        self.bg_hist = np.zeros(self.win)
+        self.adapt = True
+        self._m_rem = np.zeros(0, dtype=np.float64)
+        self._r_rem = np.zeros(0, dtype=np.float64)
+
+    def _process_block(self, d: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        B, N = self.B, self.N
+        x_2b = np.concatenate([self.x_prev, x])
+        self.x_prev = x.copy()
+        X_new = np.fft.rfft(x_2b, n=N)
+        self.X_hist[1:] = self.X_hist[:-1]
+        self.X_hist[0] = X_new
+
+        Y_bg = np.sum(self.W * self.X_hist, axis=0)
+        y_bg = np.fft.irfft(Y_bg, n=N)[B:]
+        eb = d - y_bg
+
+        if self.dual:
+            Y_fg = np.sum(self.Wf * self.X_hist, axis=0)
+            y_fg = np.fft.irfft(Y_fg, n=N)[B:]
+            ef = d - y_fg
+        else:
+            Y_fg = Y_bg
+            ef = eb
+
+        if self.adapt:
+            S_xx = np.sum(self.X_hist.real ** 2 + self.X_hist.imag ** 2, axis=0)
+            self.psd = self.psd_beta * self.psd + (1.0 - self.psd_beta) * S_xx
+            E = np.fft.rfft(np.concatenate([np.zeros(B), eb]), n=N)
+            denom = np.maximum(self.psd, S_xx) + self.delta
+            # Shadow filter always adapts at full speed; foreground dual-filter guard protects
+            # output during double-talk and restores shadow from foreground on divergence.
+            step = (self.mu * E) / denom
+            dW = step[None, :] * np.conj(self.X_hist)
+            dw_t = np.fft.irfft(dW, n=N, axis=1)[:, :B]
+            self.W += np.fft.rfft(dw_t, n=N, axis=1)
+
+        out = ef
+        if self.postfilter > 0.0:
+            Ef = np.fft.rfft(np.concatenate([self.e_prev, ef]), n=N)
+            self.e_prev = ef.copy()
+            ef_pow = Ef.real ** 2 + Ef.imag ** 2
+            y_pow_fg = Y_fg.real ** 2 + Y_fg.imag ** 2
+            gain = np.clip(1.0 - (self.postfilter * y_pow_fg) / (ef_pow + 1e-9), self.postfilter_floor, 1.0)
+            out = np.fft.irfft(Ef * gain, n=N)[B:]
+
+        return out, ef, eb
+
+    def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        mic = mic.astype(np.float64)
+        ref = ref.astype(np.float64)
+        n = len(mic)
+        if n == 0:
+            return np.zeros(0, dtype=np.float64)
+        if n % self.B == 0 and len(self._m_rem) == 0:
+            out = np.empty(n, dtype=np.float64)
+            ef = np.empty(n, dtype=np.float64)
+            eb = np.empty(n, dtype=np.float64)
+            for i in range(0, n, self.B):
+                out[i:i + self.B], ef[i:i + self.B], eb[i:i + self.B] = self._process_block(
+                    mic[i:i + self.B], ref[i:i + self.B]
+                )
+        else:
+            m_all = np.concatenate([self._m_rem, mic])
+            r_all = np.concatenate([self._r_rem, ref])
+            n_blocks = len(m_all) // self.B
+            o_list, f_list, b_list = [], [], []
+            for b in range(n_blocks):
+                s = b * self.B
+                ob, fb, bb = self._process_block(m_all[s:s + self.B], r_all[s:s + self.B])
+                o_list.append(ob); f_list.append(fb); b_list.append(bb)
+            self._m_rem = m_all[n_blocks * self.B:]
+            self._r_rem = r_all[n_blocks * self.B:]
+            out = np.concatenate(o_list) if o_list else np.zeros(0, dtype=np.float64)
+            ef = np.concatenate(f_list) if f_list else np.zeros(0, dtype=np.float64)
+            eb = np.concatenate(b_list) if b_list else np.zeros(0, dtype=np.float64)
+            if len(out) < n:
+                pad = mic[len(out):]
+                out = np.concatenate([out, pad])
+                ef = np.concatenate([ef, pad])
+                eb = np.concatenate([eb, pad])
+            elif len(out) > n:
+                out = out[-n:]; ef = ef[-n:]; eb = eb[-n:]
+
+        k = min(n, self.win)
+        self.mic_hist = np.concatenate([self.mic_hist, mic[-k:]])[-self.win:]
+        self.res_hist = np.concatenate([self.res_hist, ef[-k:]])[-self.win:]
+        self.bg_hist = np.concatenate([self.bg_hist, eb[-k:]])[-self.win:]
+        if self.dual:
+            em, ebg, efg = (float(h @ h) for h in (self.mic_hist, self.bg_hist, self.res_hist))
+            floor_e = self.win * (50.0 ** 2)
+            better = ebg < self.copy_ratio * efg
+            if self.copy_erle is not None:
+                better = better or (ebg < efg and ebg < self.copy_erle * em)
+            if em > floor_e and better:
+                self.Wf[:] = self.W; self.copies += 1
+                self.res_hist[:] = self.bg_hist
+            elif em > floor_e and ebg > 1.25 * efg and efg < 0.8 * em:
+                self.W[:] = self.Wf
+            elif em > floor_e and efg > 1.1 * em:
+                self.Wf[:] = 0.0; self.resets += 1
+        return out
+
+    def residual_ratio(self) -> float:
+        me = float(self.mic_hist @ self.mic_hist)
+        return 0.0 if me <= 1e-6 else min(1.0, float(self.res_hist @ self.res_hist) / me)
+
+    def is_user(self) -> bool:
+        return self.residual_ratio() > self.threshold

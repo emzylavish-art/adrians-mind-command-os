@@ -188,3 +188,34 @@ def test_level_gate_erl_median_resists_doubletalk_and_decays_fast():
     post_gated = asyncio.run(go())
     assert ec._level_erl is not None and 0.03 <= ec._level_erl <= 0.10, f"ERL drifted: {ec._level_erl}"
     assert post_gated == 0, f"reverb envelope held too long after playback: {post_gated} frames gated"
+
+
+def test_echo_cancel_mdf_backend_cancels_reverb_echo():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(31)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 4000, 16000 * 2)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25
+    ec = EchoCancelIn(ref, taps_ms=480, backend="mdf", postfilter=0.5)
+    out_frames = []
+    async def push(f, dd): out_frames.append(f)
+    ec.push_frame = push
+
+    async def go():
+        for n in range(100):
+            f = InputAudioRawFrame(
+                audio=np.clip(echo[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+
+    asyncio.run(go())
+    res = np.concatenate([np.frombuffer(f.audio, dtype=np.int16).astype(np.float64) for f in out_frames[50:]])
+    orig = echo[50 * 320:100 * 320]
+    erle = 10 * np.log10((np.mean(orig ** 2) + 1e-9) / (np.mean(res ** 2) + 1e-9))
+    assert ec.backend == "mdf" and ec.guard.copies > 0 and erle > 12.0
