@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open owner video start breaker lease on pre-dispatch reservation guards and malformed 2xx bodies.",
+  "constraints": "408/429/5xx replies, transport throws and the pause refusal still record or hold the breaker as before; results and error text are unchanged.",
+  "sourceOfTruth": "src/lib/mind/media/video.ts, src/lib/mind/media/monetary-dispatch.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle breaker success for reservation refusals and any unreadable status-line answer in startOwnerVideo; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the owner video breaker; a reservation refusal and an unreadable 2xx body each close it on the trial.",
+    "Existing media tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Settled the breaker on the reservation-refusal return and made the body-read catch classify by status, with a regression test.",
+    "files": [
+      "src/lib/mind/media/video.ts",
+      "src/lib/mind/media/monetary-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test media/monetary-dispatch.test.ts -> 7 pass, 0 fail",
+    "node --experimental-strip-types --test media/video-poll.test.ts -> 5 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider that answers 2xx with an unreadable body keeps its breaker closed; true outages still pause it."
+}

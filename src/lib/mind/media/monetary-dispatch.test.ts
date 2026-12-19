@@ -127,3 +127,30 @@ test("a video status poll 2xx resolves a half-open video trial on pending, done,
   assert.equal(refused.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live answer");
 });
+
+test("a video start reservation refusal and an unreadable 2xx body each resolve a half-open start trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 31_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:vid-start:media:video";
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  const fail = () => startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-start", apiKey: "k", fetchImpl: failing, circuits });
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const denied = await startOwnerVideo({ prompt: "Fixture video" }, {
+    ownerId: "vid-start", apiKey: "k", circuits,
+    reserve: async () => ({ ok: false as const, status: 503, error: "Fixture ledger unavailable" }),
+  });
+  assert.equal(denied.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a pre-dispatch reservation refusal never reached the video service");
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const unreadable = await startOwnerVideo({ prompt: "Fixture video" }, {
+    ownerId: "vid-start", apiKey: "k", circuits,
+    fetchImpl: (async () => new Response("not json", { status: 200 })) as typeof fetch,
+  });
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx start body is not an outage");
+});
