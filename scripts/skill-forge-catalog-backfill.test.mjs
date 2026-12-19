@@ -23,6 +23,25 @@ const sourceHash = (catalog) => createHash("sha256")
   .update(JSON.stringify(canonicalize({ ...catalog, skills: stableSkills(catalog.skills) })))
   .digest("hex");
 
+// Deterministic scheduler for synthetic source-row lock ordering. PGlite's test
+// harness uses one connection, so this models (but does not validate) database
+// lock contention or PostgreSQL isolation behavior.
+const syntheticSourceLocks = new Map();
+async function withSyntheticSourceLock(key, task) {
+  const previous = syntheticSourceLocks.get(key) ?? Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  const tail = previous.then(() => current);
+  syntheticSourceLocks.set(key, tail);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (syntheticSourceLocks.get(key) === tail) syntheticSourceLocks.delete(key);
+  }
+}
+
 async function applyCatalogMigrations(db) {
   await db.exec(`
     create table mind_skill_forge_harvest_state (
@@ -98,7 +117,12 @@ async function restartChangedSource(db, { scope, sourceId }) {
   });
 }
 
-async function backfillBatch(db, { scope, sourceId, limit = 2, failAfterRows = false }) {
+async function backfillBatch(db, args) {
+  const { scope, sourceId } = args;
+  return withSyntheticSourceLock(`${scope}:${sourceId}`, () => runBackfillBatch(db, args));
+}
+
+async function runBackfillBatch(db, { scope, sourceId, limit = 2, failAfterRows = false, afterSourceRead }) {
   return db.transaction(async (tx) => {
     const legacyTable = scope === "shared" ? "mind_skill_forge_harvest_state" : "mind_skill_forge_catalog";
     const sourceKey = scope === "shared" ? "id" : "owner_id";
@@ -106,6 +130,7 @@ async function backfillBatch(db, { scope, sourceId, limit = 2, failAfterRows = f
     if (!legacy.rows[0]) throw new Error(`Legacy ${scope} catalog not found.`);
     const revision = Number(legacy.rows[0].revision);
     const catalog = legacy.rows[0].catalog;
+    await afterSourceRead?.({ revision, catalog });
     const hash = sourceHash(catalog);
     const checkpoints = await tx.query(
       "select source_revision, source_hash, last_skill_id, processed_records, status from mind_skill_forge_catalog_backfill_checkpoint where source_scope=$1 and source_id=$2",
@@ -350,6 +375,97 @@ test("shared backfill preserves successful and stale records from a partial harv
     const records = await completedSharedRows(db);
     assert.deepEqual(records.rows.map(({ record: persisted }) => persisted), [successful, staleAfterFailure]);
     assert.deepEqual((await db.query("select source_results from mind_skill_forge_harvest_state where id='global'")).rows[0].source_results, outcomes);
+  } finally {
+    await db.close();
+  }
+});
+
+test("a synthetic source-row lock fences a competing owner edit behind an interrupted batch", async () => {
+  const db = await PGlite.create();
+  try {
+    await applyCatalogMigrations(db);
+    await db.exec(`
+      create table mind_skill_forge_catalog_history (
+        owner_id text not null, version integer not null, catalog jsonb not null,
+        change_summary jsonb not null, primary key(owner_id,version)
+      );
+    `);
+    const original = makeCatalog([record("a", "Alpha v1"), record("b", "Removed by winner"), record("c", "Gamma")]);
+    const winner = makeCatalog([record("a", "Alpha v2"), record("c", "Gamma retained")]);
+    await db.query("insert into mind_skill_forge_catalog(owner_id,revision,catalog) values ('owner-lock',1,$1::jsonb)", [JSON.stringify(original)]);
+    await db.query(
+      "insert into mind_skill_forge_catalog_history(owner_id,version,catalog,change_summary) values ('owner-lock',1,$1::jsonb,$2::jsonb)",
+      [JSON.stringify(original), JSON.stringify({ changed: ["initial"] })],
+    );
+
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-lock", limit: 1 }), { done: false, processed: 1 });
+
+    let sourceRead;
+    const observedSourceRead = new Promise((resolve) => { sourceRead = resolve; });
+    let allowBatchCommit;
+    const batchMayCommit = new Promise((resolve) => { allowBatchCommit = resolve; });
+    const batch = backfillBatch(db, {
+      scope: "owner", sourceId: "owner-lock", limit: 1, failAfterRows: true,
+      afterSourceRead: async ({ revision }) => {
+        assert.equal(revision, 1);
+        sourceRead();
+        await batchMayCommit;
+      },
+    });
+    await observedSourceRead;
+
+    let writerAttempted;
+    const writerHasAttempted = new Promise((resolve) => { writerAttempted = resolve; });
+    let writerCommitted = false;
+    const writer = (async () => {
+      writerAttempted();
+      return withSyntheticSourceLock("owner:owner-lock", async () => {
+        const result = await db.transaction(async (tx) => {
+          const updated = await tx.query(
+            "update mind_skill_forge_catalog set revision=2,catalog=$2::jsonb where owner_id=$1 and revision=1",
+            ["owner-lock", JSON.stringify(winner)],
+          );
+          assert.equal(updated.rowCount, 1, "winner uses the expected-revision predicate");
+          await tx.query(
+            "insert into mind_skill_forge_catalog_history(owner_id,version,catalog,change_summary) values ('owner-lock',2,$1::jsonb,$2::jsonb)",
+            [JSON.stringify(winner), JSON.stringify({ changed: ["name", "records"] })],
+          );
+          return updated.rowCount;
+        });
+        writerCommitted = true;
+        return result;
+      });
+    })();
+    await writerHasAttempted;
+    await Promise.resolve();
+    assert.equal(writerCommitted, false, "the competing writer cannot enter the protected source section before the batch releases its lock");
+
+    allowBatchCommit();
+    const [batchResult, writerResult] = await Promise.allSettled([batch, writer]);
+    assert.equal(batchResult.status, "rejected");
+    assert.match(batchResult.reason.message, /synthetic interruption before checkpoint commit/);
+    assert.equal(writerResult.status, "fulfilled");
+    assert.equal(writerResult.value, 1);
+    assert.equal(writerCommitted, true);
+    assert.deepEqual((await db.query("select source_hash,last_skill_id,processed_records,status from mind_skill_forge_catalog_backfill_checkpoint where source_scope='owner' and source_id='owner-lock'")).rows[0], {
+      source_hash: sourceHash(original),
+      last_skill_id: "a",
+      processed_records: 1,
+      status: "running",
+    }, "the failed batch rolls its cursor back to the previously committed boundary");
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_owner_record where owner_id='owner-lock'")).rows[0].count, 1, "the interrupted second batch leaves no partial row behind");
+    assert.equal((await db.query("select revision from mind_skill_forge_catalog where owner_id='owner-lock'")).rows[0].revision, 2);
+    assert.equal((await completedOwnerRows(db, "owner-lock")).rows.length, 0, "the old partial generation is ineligible after the winning source revision commits");
+    await assert.rejects(backfillBatch(db, { scope: "owner", sourceId: "owner-lock", limit: 1 }), /Source changed during backfill/);
+
+    assert.deepEqual(await restartChangedSource(db, { scope: "owner", sourceId: "owner-lock" }), { revision: 2, hash: sourceHash(winner) });
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-lock", limit: 1 }), { done: false, processed: 1 });
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-lock", limit: 1 }), { done: true, processed: 1 });
+    assert.deepEqual((await completedOwnerRows(db, "owner-lock")).rows.map(({ record: persisted }) => persisted), winner.skills);
+    assert.deepEqual((await db.query("select version,catalog from mind_skill_forge_catalog_history where owner_id='owner-lock' order by version")).rows, [
+      { version: 1, catalog: original }, { version: 2, catalog: winner },
+    ]);
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_owner_record where owner_id='owner-lock' and skill_id='b'")).rows[0].count, 0);
   } finally {
     await db.close();
   }

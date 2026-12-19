@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `5b9f5801990a5cda74f1a29a8874936e98245f40` (stale owner edit conflict fence).
+**Latest pushed head:** current head of PR #153 on `arena/a104e426-adrians-mind-command-os`; query the PR for the exact OID.
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs passed on exact head `5b9f5801990a5cda74f1a29a8874936e98245f40`; hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds succeeded. No merge or production deployment occurred.
+**Hosted verification:** the last fully verified head before the current synthetic lock-scheduler fixture was `4a86622aa031512a9c9bb7bc1de9124aa982b0bc` (30/30 check runs passed). Run exact-head workflows after the current fixture is pushed; no merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -40,14 +40,14 @@ Committed and pushed at `9fb909a`, `src/lib/mind/settings-definitions.ts` is the
 
 Synthetic-only checkpoint/restart and history compatibility rehearsals shipped in `5a4bf19`. PGlite fixtures read legacy JSONB snapshots, commit row writes/cursor advancement atomically, resume deterministically, verify reconciliation, roll back interruption, reject changed source revision/hash, hide partial/stale generations from a synthetic completion-gated read, and prove migrations preserve existing catalog revisions/history while leaving new tables empty. Seed/global and owner/global merge-order fixtures cover the two current reader source combinations. Focused migration tests passed (12); Skill Forge tests passed (31); the full suite passed (4,463 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, build, diff check, staged/base APEX passed. All 29 hosted checks passed for exact commit `5a4bf194a0a91d9ee663dca49b6a8ca6c01001c3`. Build warnings are existing bundler/PGlite warnings. No runtime reads/writes changed; JSONB/history remains authoritative. Migration 0046 is additive and unused by runtime; no production database was queried or changed.
 
-## Current follow-up (local, not yet committed)
+## Latest synthetic concurrency fixture
 
-Pushed changed-source replacement and partial-harvest parity in `ef4c3d2`, owner revision/history rehearsal in `1805b4f`, review-state preservation in `9a3522d`, and stale-writer conflict fencing in `5b9f580`; all 29 hosted checks passed on exact head `5b9f580`. The synthetic conflict fixture proves a losing stale revision update changes zero rows and does not append history. Focused migration/backfill/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, staged/base APEX and diff checks pass. A repository-only concurrency review is now being documented: the test harness does not model an update during an in-flight batch, and any future backfill needs a short source-row lock or equivalent atomic revision fence. That doc checkpoint is local; no runtime row access, production query, PostgreSQL lock test, or operational job was added.
+The source-locking review is documented in `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md`. `scripts/skill-forge-catalog-backfill.test.mjs` now has a deterministic in-process lock scheduler: a second batch pauses after reading the owner source, a competing expected-revision owner edit queues behind it, the batch fails after a row write, and the assertions prove the failed batch leaves the prior cursor/rows intact before the winner advances revision and appends history. Stale checkpoint resume is rejected; the stale generation is hidden, then restart imports the winner and removes absent rows only after completion. This models protocol ordering only; it does not validate real PostgreSQL locks or isolation. Focused migration/backfill/plan suites passed 16/16; full suite passed (4,467 passed, 0 failed, 6 skipped); typecheck and scoped ESLint passed. Final staged/base APEX and diff checks, push, and exact-head hosted workflows remain. No runtime row access, production query, database lock test, or operational job was added.
 
 ## In progress / next steps
 
-1. Finish the source-locking documentation/APEX checkpoint and push it with exact-head hosted verification.
-2. Add a synthetic intra-batch source-change/interruption fixture for the selected locking/fence protocol; do not treat it as PostgreSQL concurrency validation.
-3. Define deterministic seed reference/versioning and rehearse row-lock behavior/isolation against PostgreSQL before any runtime row access or operational runner; a real-data runner would require owner authorization and a separately reviewed plan.
+1. Finish local focused/full verification and APEX/diff checks, push the synthetic fixture, then verify exact-head hosted workflows.
+2. Define deterministic seed reference/versioning and rehearse row-lock behavior/isolation against PostgreSQL before runtime row reads/writes; a real-data runner would require owner authorization and a separately reviewed plan.
+3. Keep JSONB and current revision/history logic authoritative; no merge, deployment, or runtime storage cutover is authorized.
 4. Continue Account 1 shared-settings ownership/precedence inventory while keeping registries descriptive and leaving dashboard/visual/account-3 execution implementation to their owners.
 5. Keep JSONB and current revision/history logic authoritative until full parity is proven; PR #153 remains open/draft. Add synthetic scale claims only for sizes actually run; no merge/deployment authorized.
