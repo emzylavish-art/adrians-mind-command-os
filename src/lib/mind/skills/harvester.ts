@@ -20,12 +20,16 @@ const MAX_SOURCE_BYTES = 1_000_000;
 const MAX_SOURCE_ROWS = 300;
 const STALE_AFTER_MS = 45 * 24 * 60 * 60 * 1000;
 
+function exceedsSourceByteLimit(value: string): boolean {
+  return value.length > MAX_SOURCE_BYTES || new TextEncoder().encode(value).byteLength > MAX_SOURCE_BYTES;
+}
+
 async function readBoundedBody(response: FetchResponse): Promise<string> {
   const declared = Number(response.headers?.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_SOURCE_BYTES) throw new Error("response exceeded 1 MB");
   if (!response.body) {
     const body = await response.text();
-    if (body.length > MAX_SOURCE_BYTES) throw new Error("response exceeded 1 MB");
+    if (exceedsSourceByteLimit(body)) throw new Error("response exceeded 1 MB");
     return body;
   }
   const reader = response.body.getReader();
@@ -117,7 +121,7 @@ function parseHtmlRows(raw: string, platform: string, baseUrl: string): HarvestC
 
 /** Normalize JSON arrays/objects, CSV listings, and semantic HTML directory cards. */
 export function normalizeDirectoryListing(input: { sourceId: string; platform: string; sourceUrl: string; contentType?: string | null; body: string }): SkillRecord[] {
-  if (input.body.length > MAX_SOURCE_BYTES) throw new Error("Directory response exceeded the 1 MB catalog limit.");
+  if (exceedsSourceByteLimit(input.body)) throw new Error("Directory response exceeded the 1 MB catalog limit.");
   const contentType = (input.contentType ?? "").toLowerCase();
   const trimmed = input.body.trimStart();
   const format = contentType.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[") ? "json"

@@ -150,6 +150,18 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.ok(result.catalog.skills.filter((skill) => result.newSkillIds.includes(skill.id)).every((skill) => skill.endpoint.kind === "link" && skill.health === "unverified" && !skill.enabled));
   });
 
+  it("caps non-streamed directory bodies by UTF-8 bytes, not JavaScript character count", async () => {
+    const oversizedUnicode = "😀".repeat(250_001);
+    assert.ok(oversizedUnicode.length < 1_000_000);
+    const result = await harvestSkillDirectories({ current: seed, now: "2026-12-15T00:00:00.000Z", fetch: async (url) => {
+      if (url === HARVEST_SOURCES[0]!.url) return { ok: true, status: 200, headers: new Headers({ "content-type": "text/html" }), body: null, text: async () => oversizedUnicode };
+      return new Response("[]", { headers: { "content-type": "application/json" } });
+    } });
+    assert.equal(result.sources[0]?.ok, false);
+    assert.match(result.sources[0]?.error ?? "", /1 MB/i);
+    assert.equal(result.sources.slice(1).filter((source) => source.ok).length, 6);
+  });
+
   it("caps streamed directory bodies at one megabyte", async () => {
     const result = await harvestSkillDirectories({ current: seed, now: "2026-12-15T00:00:00.000Z", fetch: async (url) => {
       if (url === HARVEST_SOURCES[0]!.url) {

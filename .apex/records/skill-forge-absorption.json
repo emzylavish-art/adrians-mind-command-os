@@ -44,8 +44,8 @@
   "verification": [
     "npx tsc --noEmit passed.",
     "Scoped ESLint passed for changed Skill Forge and model-routing implementation/tests.",
-    "Focused Skill Forge suite: 18 passed, 0 failed after adding owner-edit permission/metadata preservation and disabled-proposal regressions; prior focused Skill Forge/agent/model-route suite: 64 passed, 0 failed.",
-    "Full local suite after owner-edit safety regressions: 4,442 passed, 0 failed, 6 skipped (4,448 total).",
+    "Focused Skill Forge suite: 19 passed, 0 failed, including JSON/YAML key rejection, owner-edit permission/metadata preservation, disabled proposals, and streamed/non-streamed UTF-8 response byte caps; prior focused Skill Forge/agent/model-route suite: 64 passed, 0 failed.",
+    "Full local suite after parser and UTF-8 response-bound regressions: 4,443 passed, 0 failed, 6 skipped (4,449 total).",
     "npm run build passed with existing bundler warnings; YAML parser is bundled in server output and parser-specific symbols are absent from client static JS.",
     "GitHub CI on d272a72 passed the APEX base gate, build, typecheck, unit-test shards, browser accessibility/layout, runtime, migration rehearsal, repo gates, and native-vault jobs; browser aggregate was still pending at last check.",
     "The full-PR APEX base gate passes with all 25 engineering files declared; staged APEX guard also passes its contract-integrity check (the record-only staging set contains no engineering files)."
