@@ -22,8 +22,12 @@ create table if not exists mind_skill_forge_harvest_state (
   catalog jsonb not null default '{"version":1,"updatedAt":"1970-01-01T00:00:00.000Z","skills":[]}'::jsonb,
   last_run_at timestamptz,
   next_run_at timestamptz,
+  lease_token text,
+  lease_until timestamptz,
   source_results jsonb not null default '[]'::jsonb
 );
+alter table mind_skill_forge_harvest_state add column if not exists lease_token text;
+alter table mind_skill_forge_harvest_state add column if not exists lease_until timestamptz;
 
 create table if not exists mind_skill_forge_harvest_history (
   version integer primary key check (version > 0),
