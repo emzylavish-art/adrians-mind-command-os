@@ -130,6 +130,56 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.deepEqual(result[0]?.sourceUrls, [...seed.skills[0]!.sourceUrls, "https://example.org/zap"]);
   });
 
+  it("preserves current seed/global and owner/global precedence for canonical-name duplicates", () => {
+    const template = seed.skills[0]!;
+    const seedRecord = {
+      ...template,
+      id: "seed-baseline-entry",
+      name: "Cross Scope Capability",
+      description: "Bundled baseline description",
+      sourceUrls: ["https://seed.example/capability"],
+      reviewStatus: "pending" as const,
+      enabled: false,
+    };
+    const globalRecord = {
+      ...template,
+      id: "harvested-global-entry",
+      name: " cross-scope capability! ",
+      description: "Harvested directory refresh",
+      sourceUrls: ["https://global.example/capability"],
+      reviewStatus: "accepted" as const,
+      enabled: true,
+    };
+    const ownerRecord = {
+      ...template,
+      id: "owner-reviewed-entry",
+      name: "CROSS SCOPE CAPABILITY",
+      description: "Owner-reviewed decision",
+      endpoint: { kind: "mcp" as const, serverId: "owner-bound-server", toolName: "reviewed_action" },
+      sourceUrls: ["https://owner.example/capability"],
+      reviewStatus: "rejected" as const,
+      enabled: false,
+    };
+
+    // A new owner reads bundled seed before shared harvest; a persisted owner
+    // snapshot instead leads, then shared harvest contributes provenance.
+    const firstRead = dedupeSkillRecords([seedRecord], [globalRecord]);
+    assert.equal(firstRead.length, 1);
+    assert.equal(firstRead[0]?.id, seedRecord.id);
+    assert.equal(firstRead[0]?.description, seedRecord.description);
+    assert.equal(firstRead[0]?.reviewStatus, "pending");
+    assert.deepEqual(firstRead[0]?.sourceUrls, [...seedRecord.sourceUrls, ...globalRecord.sourceUrls]);
+
+    const ownerRead = dedupeSkillRecords([ownerRecord], [globalRecord]);
+    assert.equal(ownerRead.length, 1);
+    assert.equal(ownerRead[0]?.id, ownerRecord.id);
+    assert.equal(ownerRead[0]?.description, ownerRecord.description);
+    assert.deepEqual(ownerRead[0]?.endpoint, ownerRecord.endpoint);
+    assert.equal(ownerRead[0]?.reviewStatus, "rejected");
+    assert.equal(ownerRead[0]?.enabled, false);
+    assert.deepEqual(ownerRead[0]?.sourceUrls, [...ownerRecord.sourceUrls, ...globalRecord.sourceUrls]);
+  });
+
   it("preserves owner-first canonical record semantics across legacy owner/shared catalog snapshots", () => {
     const template = seed.skills[0]!;
     const ownerRecord = {

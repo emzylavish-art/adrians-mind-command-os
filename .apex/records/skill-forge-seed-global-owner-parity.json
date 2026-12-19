@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Add focused synthetic coverage for existing seed/global and owner/global canonical-name precedence without changing catalog runtime behavior.",
+  "constraints": "Work only on the active Arena branch. Preserve JSONB authority and owner-first merge semantics. No runtime changes, production data access, database backfill, cutover, deployment, merge, or Account 3 execution ownership.",
+  "sourceOfTruth": "src/lib/mind/skill-forge.server.ts readSkillForgeCatalog source order (owner-or-seed, then shared harvest); src/lib/mind/skills/registry.ts dedupeSkillRecords and canonicalSkillName.",
+  "scope": "Add one pure synthetic merge regression using distinct same-canonical-name seed, shared-harvest, and owner records to lock down the two existing read-source combinations: seed then shared when no owner row exists, and owner then shared when a persisted owner catalog exists.",
+  "acceptanceCriteria": [
+    "Seed/shared duplicate fixture proves bundled baseline canonical metadata remains left-most while global provenance is accumulated.",
+    "Owner/shared duplicate fixture proves rejected/disabled owner decision and endpoint metadata remain canonical while global provenance is accumulated.",
+    "The test is explicitly a regression over merge ordering, not a claim that seed is independently merged alongside an existing owner snapshot.",
+    "Focused Skill Forge test, full suite, diff checks and APEX gates pass; no runtime or production operation is introduced."
+  ],
+  "implementation": {
+    "summary": "Added a fixture comparing the existing seed-then-global and owner-then-global dedupe inputs, including canonicalized name variants, provenance accumulation, and preservation of owner rejected/disabled endpoint metadata.",
+    "files": [
+      "src/lib/mind/skills/skills-forge.test.ts"
+    ]
+  },
+  "verification": [
+    "Focused Skill Forge test file: 31 passed, 0 failed.",
+    "Full npm test: 4,463 passed, 0 failed, 6 skipped (4,469 total); npm run typecheck and scoped ESLint passed.",
+    "Final staged APEX gate and git diff --check passed; hosted checks and push remain pending safe PR-branch checkpointing."
+  ],
+  "risks": "This pure helper test does not query the repository or assert full relational-read parity. It documents source-order semantics only; all catalog readers still use legacy JSONB.",
+  "nextAction": "Extend synthetic parity to owner revision/history behavior and source/partial-harvest failure outcomes without changing runtime."
+}

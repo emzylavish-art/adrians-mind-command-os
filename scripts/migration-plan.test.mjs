@@ -116,6 +116,7 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
       "0043_frontier_intelligence_index.sql",
       "0044_skill_forge.sql",
       "0045_skill_forge_catalog_records.sql",
+      "0046_skill_forge_catalog_backfill_checkpoint.sql",
     ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Specify and synthetically rehearse resumable Skill Forge catalog backfill checkpoint semantics without changing runtime storage authority.",
+  "constraints": "Work only on the active Arena branch. No production/live database access, production backfill, runtime row reads/writes, deployment, merge, or seed import. Preserve legacy JSONB and history as authoritative and preserve owner isolation and execution safeguards.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql legacy owner/global JSONB revisions; migrations/0045_skill_forge_catalog_records.sql row representation; migrations/0046_skill_forge_catalog_backfill_checkpoint.sql checkpoint contract; scripts/migration-runner.mjs migration transaction interface.",
+  "scope": "Add an additive checkpoint schema and synthetic PGlite-only rehearsal. The fixture must source data from legacy JSONB, use stable bounded batches, atomically commit row upserts with checkpoint advancement, validate source revision/hash, support interruption/restart, and verify full-record reconciliation before completion. No operational worker or application runtime integration.",
+  "acceptanceCriteria": [
+    "Migration adds a checkpoint keyed by scope/source identity with source revision/hash, stable cursor, processed count, state, and completion timestamp; source row tables record source revision.",
+    "Synthetic PGlite applies exact 0045/0046 SQL to legacy schema and verifies migration-plan inventory.",
+    "Fixture proves bounded batch restart continues after the last committed stable ID without duplicating records, preserves same-ID shared/owner isolation, and hides partial/stale generations from a completion-gated read contract.",
+    "Fixture proves row writes and checkpoint progress roll back together on a synthetic interruption.",
+    "Fixture refuses to resume when the legacy source revision or canonical hash changes, and verifies record hash/count before marking complete.",
+    "Docs state concurrency/locking and seed-version limitations; no runtime reader/writer, live database, production mutation, deployment, or merge is introduced."
+  ],
+  "implementation": {
+    "summary": "Added migration 0046 and a PGlite rehearsal that reads synthetic legacy snapshots, imports bounded stable-ID batches, persists revision/hash/cursor checkpoints atomically with row upserts, resumes after interruption, rejects source changes, checks final content hashes, and hides partial or stale generations from a completion-gated read contract. Updated migration inventory and readiness/continuation documentation. Runtime remains JSONB-backed.",
+    "files": [
+      "migrations/0046_skill_forge_catalog_backfill_checkpoint.sql",
+      "scripts/skill-forge-catalog-backfill.test.mjs",
+      "scripts/migration-plan.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused migration-plan, catalog migration, and checkpoint rehearsal tests: 11 passed, 0 failed.",
+    "Full npm test: 4,463 passed, 0 failed, 6 skipped (4,469 total).",
+    "npm run typecheck passed; scoped ESLint passed; npm run build passed with existing bundler/PGlite warnings.",
+    "git diff --check and staged APEX guard passed; hosted checks and push are pending safe branch checkpointing."
+  ],
+  "risks": "This is synthetic rehearsal only, not a production backfill job. A production implementation must lock source rows or use a commit-time revision fence, define seed-version/import semantics, and handle source removals/replacement and partial imports before exposing rows. No actual PostgreSQL, data volume, performance, or production parity is established.",
+  "nextAction": "Independently review checkpoint locking and completed-generation visibility/replace semantics; add synthetic tests before any runtime row access or real-data operation."
+}

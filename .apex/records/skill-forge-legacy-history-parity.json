@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Prove the additive catalog-row and checkpoint migrations leave legacy catalog revisions and history snapshots unchanged in synthetic PGlite.",
+  "constraints": "Do not access or modify live/production databases, backfill production data, cut over runtime readers/writers, deploy, merge, or weaken revision/history behavior. Preserve legacy JSONB authority.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql owner catalog/history and harvest state/history tables; migrations/0045_skill_forge_catalog_records.sql and migrations/0046_skill_forge_catalog_backfill_checkpoint.sql are additive schema changes.",
+  "scope": "Add a synthetic PGlite compatibility test that starts with legacy owner/shared snapshot tables and history, records nonzero revisions and prior snapshots, applies exact checked-in 0045/0046 SQL, and asserts revisions, source JSONB and existing history remain unchanged while row/checkpoint tables remain empty.",
+  "acceptanceCriteria": [
+    "Exact 0045/0046 migration SQL applies and replays without errors in synthetic PGlite.",
+    "Owner catalog and shared harvest source revisions and catalog JSONB remain identical after schema application.",
+    "Existing owner and harvest history snapshots remain present and unchanged.",
+    "New catalog row and checkpoint tables contain no implicit backfilled data.",
+    "Focused migration tests and full suite pass; no runtime or production operation is introduced."
+  ],
+  "implementation": {
+    "summary": "Added synthetic legacy owner/global revision and history records, applied exact 0045/0046 migrations, and asserted source snapshots/history/revisions remain unchanged with empty new tables and replay-safe migrations.",
+    "files": [
+      "scripts/skill-forge-catalog-migration.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused migration-plan, catalog-row, and checkpoint tests: 12 passed, 0 failed.",
+    "Full npm test: 4,463 passed, 0 failed, 6 skipped (4,469 total); npm run typecheck and scoped ESLint passed.",
+    "Final staged APEX gate and git diff --check passed; hosted checks and push remain pending safe PR-branch checkpointing."
+  ],
+  "risks": "PGlite verifies synthetic SQL behavior only. No hosted PostgreSQL migration rehearsal, production data inspection, or performance claim is made.",
+  "nextAction": "Continue synthetic owner history/revision semantics and source-failure parity before considering runtime row access."
+}

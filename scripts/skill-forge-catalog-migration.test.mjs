@@ -6,6 +6,8 @@ import { applyMigrationSet } from "./migration-runner.mjs";
 
 const migrationName = "0045_skill_forge_catalog_records.sql";
 const migration = readFileSync(new URL(`../migrations/${migrationName}`, import.meta.url), "utf8");
+const checkpointMigrationName = "0046_skill_forge_catalog_backfill_checkpoint.sql";
+const checkpointMigration = readFileSync(new URL(`../migrations/${checkpointMigrationName}`, import.meta.url), "utf8");
 
 test("catalog-row schema migration is additive, replay-safe, indexed for facets, and leaves legacy JSONB untouched", async () => {
   const db = await PGlite.create();
@@ -39,6 +41,53 @@ test("catalog-row schema migration is additive, replay-safe, indexed for facets,
     assert.ok(indexes.rows.some(({ indexname }) => indexname === "mind_skill_forge_shared_record_facets_idx"));
     assert.ok(indexes.rows.some(({ indexname }) => indexname === "mind_skill_forge_owner_record_facets_idx"));
     assert.equal((await db.query("select relrowsecurity from pg_class where relname='mind_skill_forge_owner_record'")).rows[0].relrowsecurity, true);
+    assert.deepEqual((await db.transaction((tx) => applyMigrationSet(tx, sources))).applied, []);
+  } finally {
+    await db.close();
+  }
+});
+
+test("catalog row/checkpoint migrations preserve legacy revisions and append-only history snapshots", async () => {
+  const db = await PGlite.create();
+  try {
+    await db.exec(`
+      create table mind_skill_forge_harvest_state (
+        id text primary key, revision integer not null, catalog jsonb not null,
+        last_run_at timestamptz, next_run_at timestamptz, lease_token text, lease_until timestamptz,
+        source_results jsonb not null default '[]'::jsonb
+      );
+      create table mind_skill_forge_catalog (
+        owner_id text primary key, revision integer not null, catalog jsonb not null, updated_at timestamptz not null default now()
+      );
+      create table mind_skill_forge_harvest_history (
+        version integer primary key, catalog jsonb not null, change_summary jsonb not null default '{}'::jsonb,
+        source_results jsonb not null default '[]'::jsonb, created_at timestamptz not null default now()
+      );
+      create table mind_skill_forge_catalog_history (
+        owner_id text not null, version integer not null, catalog jsonb not null,
+        change_summary jsonb not null default '{}'::jsonb, created_at timestamptz not null default now(),
+        primary key(owner_id,version)
+      );
+    `);
+    const ownerSnapshot = { version: 3, skills: [{ id: "owner-row", name: "Owner snapshot" }] };
+    const sharedSnapshot = { version: 5, skills: [{ id: "shared-row", name: "Shared snapshot" }] };
+    const ownerHistory = { version: 2, skills: [{ id: "owner-row", name: "Prior owner snapshot" }] };
+    const harvestHistory = { version: 4, skills: [{ id: "shared-row", name: "Prior shared snapshot" }] };
+    await db.query("insert into mind_skill_forge_catalog(owner_id,revision,catalog) values ('owner-a',9,$1::jsonb)", [JSON.stringify(ownerSnapshot)]);
+    await db.query("insert into mind_skill_forge_catalog_history(owner_id,version,catalog,change_summary) values ('owner-a',8,$1::jsonb,$2::jsonb)", [JSON.stringify(ownerHistory), JSON.stringify({ changed: ["name"] })]);
+    await db.query("insert into mind_skill_forge_harvest_state(id,revision,catalog) values ('global',17,$1::jsonb)", [JSON.stringify(sharedSnapshot)]);
+    await db.query("insert into mind_skill_forge_harvest_history(version,catalog,change_summary) values (16,$1::jsonb,$2::jsonb)", [JSON.stringify(harvestHistory), JSON.stringify({ changed: ["description"] })]);
+
+    const sources = { [migrationName]: migration, [checkpointMigrationName]: checkpointMigration };
+    const applied = await db.transaction((tx) => applyMigrationSet(tx, sources));
+    assert.deepEqual(applied.applied, [migrationName, checkpointMigrationName]);
+    assert.deepEqual((await db.query("select revision,catalog from mind_skill_forge_catalog where owner_id='owner-a'")).rows[0], { revision: 9, catalog: ownerSnapshot });
+    assert.deepEqual((await db.query("select catalog from mind_skill_forge_catalog_history where owner_id='owner-a' and version=8")).rows[0].catalog, ownerHistory);
+    assert.deepEqual((await db.query("select revision,catalog from mind_skill_forge_harvest_state where id='global'")).rows[0], { revision: 17, catalog: sharedSnapshot });
+    assert.deepEqual((await db.query("select catalog from mind_skill_forge_harvest_history where version=16")).rows[0].catalog, harvestHistory);
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_shared_record")).rows[0].count, 0);
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_owner_record")).rows[0].count, 0);
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_catalog_backfill_checkpoint")).rows[0].count, 0);
     assert.deepEqual((await db.transaction((tx) => applyMigrationSet(tx, sources))).applied, []);
   } finally {
     await db.close();
