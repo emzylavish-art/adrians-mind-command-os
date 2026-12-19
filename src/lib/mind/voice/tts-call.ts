@@ -53,7 +53,14 @@ export async function callXaiTts(input: {
     return { ok: false, error: "Voice did not answer in time. Nothing was played." };
   }
   if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `Voice returned ${res.status}. Nothing was played.` };
-  const bytes = await readCappedBytes(res, 2_000_000);
+  let bytes: Buffer | null;
+  try {
+    bytes = await readCappedBytes(res, 2_000_000);
+  } catch {
+    // The 2xx status line arrived: a body that breaks mid-read is an answered
+    // malformed reply, not a transport outage.
+    bytes = null;
+  }
   if (!bytes || bytes.length < 32) return { ok: false, error: "Voice returned audio that could not be played." };
   return { ok: true, audio: bytes.toString("base64"), mime: "audio/mpeg" };
 }

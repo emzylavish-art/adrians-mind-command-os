@@ -157,3 +157,39 @@ describe("openai transcription stage trial resolution", () => {
     assert.equal(circuits.snapshot(voiceStageKey("owner-o", "stt"))?.state, "closed", "a 422 refusal is a live answer");
   });
 });
+
+describe("xai voice body-read trial resolution", () => {
+  it("closes half-open TTS and STT trials when a 2xx body breaks mid-read", async () => {
+    const { callXaiTts } = await import("./tts-call.ts");
+    const { transcribeWavBytes } = await import("./stt.ts");
+    let clock = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const broken = (async () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([1, 2, 3])); c.error(new TypeError("body stream terminated")); } }), { status: 200, headers: { "content-type": "audio/mpeg" } })) as unknown as typeof fetch;
+    const down = (async () => new Response("down", { status: 503 })) as unknown as typeof fetch;
+    const runTts = async (reply: typeof fetch) => {
+      const admission = admitVoiceStage(circuits, "owner-t", "tts");
+      assert.equal(admission.allowed, true);
+      if (!admission.allowed) return;
+      const result = await callXaiTts({ text: "hello", apiKey: "k", fetchImpl: reply });
+      admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error, status: result.ok ? undefined : result.status ?? null });
+    };
+    await runTts(down);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-t", "tts"))?.state, "open");
+    clock += 5_000;
+    await runTts(broken);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-t", "tts"))?.state, "closed", "a broken 2xx TTS body is not an outage");
+
+    const runStt = async (reply: typeof fetch) => {
+      const admission = admitVoiceStage(circuits, "owner-s2", "stt");
+      assert.equal(admission.allowed, true);
+      if (!admission.allowed) return;
+      const result = await transcribeWavBytes({ bytes: new Uint8Array([1, 2, 3]), apiKey: "k", fetchImpl: reply });
+      admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error, code: result.ok ? undefined : result.code, status: result.ok ? undefined : result.status ?? null });
+    };
+    await runStt(down);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-s2", "stt"))?.state, "open");
+    clock += 5_000;
+    await runStt(broken);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-s2", "stt"))?.state, "closed", "a broken 2xx STT body is not an outage");
+  });
+});
