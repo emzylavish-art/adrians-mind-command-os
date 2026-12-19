@@ -232,6 +232,8 @@ def make_vad() -> FrameProcessor | None:
     kw = {"stop_secs": stop}
     if setting("VS_VAD_START_SECS"):  # opt-in: speech needed before VADUserStarted (pipecat default 0.2)
         kw["start_secs"] = float(setting("VS_VAD_START_SECS"))
+    if setting("VS_VAD_CONFIDENCE"):  # opt-in: Silero speech confidence threshold (pipecat default 0.7)
+        kw["confidence"] = float(setting("VS_VAD_CONFIDENCE"))
     return VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
 
 
@@ -608,6 +610,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "turn_mode": gate.mode if gate else None,
             "turn_revoke_ms": gate.revoke_ms if gate else None,
             "vad_start_secs": setting("VS_VAD_START_SECS") or "pipecat default",
+            "vad_confidence": setting("VS_VAD_CONFIDENCE") or "pipecat default",
             "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
             "sim_echo": None if sim_ref is None else {"db": float(setting("VS_SIM_ECHO_DB")),
