@@ -178,3 +178,30 @@ def test_mdf_fg_reset_hysteresis_and_allow_flag():
     assert g.resets == 0
     g.process(mic[320 * 6:320 * 7], ref[320 * 6:320 * 7], allow_fg_reset=True)
     assert g.resets == 1 and float(np.abs(g.Wf).max()) == 0.0
+
+
+
+def test_mdf_postfilter_scale_bypasses_and_preserves_ef():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(27)
+    ref = rng.standard_normal(SR) * 3000.0
+    user = rng.standard_normal(SR) * 1500.0
+    mic = 0.5 * ref + user
+    g_full = MdfEchoGuard(taps_ms=200, dual=True, postfilter=1.5)
+    g_scale = MdfEchoGuard(taps_ms=200, dual=True, postfilter=1.5)
+    g_nopf = MdfEchoGuard(taps_ms=200, dual=True, postfilter=0.0)
+    for g in (g_full, g_scale, g_nopf):
+        g.adapt = False
+        g.W[0] = g.Wf[0] = 0.5
+    out_full, out_zero, out_nopf = [], [], []
+    for i in range(0, 320 * 10, 320):
+        out_full.append(g_full.process(mic[i:i + 320], ref[i:i + 320], postfilter_scale=1.0))
+        out_zero.append(g_scale.process(mic[i:i + 320], ref[i:i + 320], postfilter_scale=0.0))
+        out_nopf.append(g_nopf.process(mic[i:i + 320], ref[i:i + 320]))
+    assert np.allclose(np.concatenate(out_zero), np.concatenate(out_nopf))
+    ef_rms = float(np.sqrt(np.mean(np.concatenate(out_zero) ** 2)))
+    pf_rms = float(np.sqrt(np.mean(np.concatenate(out_full) ** 2)))
+    assert ef_rms > pf_rms * 1.1
+    # Switching back to postfilter_scale=1.0 stays finite and clean
+    tail = g_scale.process(mic[320 * 10:320 * 11], ref[320 * 10:320 * 11], postfilter_scale=1.0)
+    assert np.all(np.isfinite(tail))

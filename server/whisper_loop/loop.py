@@ -273,7 +273,9 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                           fg_reset_ratio=float(os.environ.get("VS_ECHO_FG_RESET_RATIO", "1.1")),
                           fg_reset_frames=int(os.environ.get("VS_ECHO_FG_RESET_FRAMES", "1")),
                           backend=_eg_mode,
-                          postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")))
+                          postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")),
+                          postfilter_dt_scale=(float(os.environ["VS_ECHO_POSTFILTER_DT_SCALE"])
+                                               if os.environ.get("VS_ECHO_POSTFILTER_DT_SCALE") else None))
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),
@@ -601,6 +603,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped,
                 "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets,
                 "fg_reset_dt_blocked": echo_proc.fg_reset_dt_blocked,
+                "postfilter_dt_scale": echo_proc.postfilter_dt_scale,
+                "postfilter_dt_scaled": echo_proc.postfilter_dt_scaled,
                 "res_suppressed_frames": echo_proc.suppressed, "taps_ms": echo_proc.guard.L * 1000 // 16000,
                 "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k,
                 "res_rho": echo_proc.res_rho, "corr_gated_frames": echo_proc.corr_gated, "last_echo_lag_ms": None if echo_proc.last_lag is None else echo_proc.last_lag / 16,

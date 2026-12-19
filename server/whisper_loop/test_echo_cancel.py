@@ -481,3 +481,45 @@ def test_fg_reset_dt_guard_blocks_doubletalk_reset():
     asyncio.run(go())
     assert ec.fg_reset_dt_blocked == 1
     assert ec.guard.resets == 0
+
+
+def test_postfilter_dt_scale_preserves_doubletalk_speech():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run(dt_scale):
+        rng = np.random.default_rng(43)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000 * 2)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.5
+        user = np.zeros_like(echo)
+        user[50 * 320:80 * 320] = rng.normal(0, 3500, 30 * 320)
+        mic = echo + user
+        ec = EchoCancelIn(
+            ref, taps_ms=200, backend="mdf", postfilter=1.5,
+            level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+            fg_reset_dt_guard=True, fg_reset_ratio=1.5, fg_reset_frames=3,
+            postfilter_dt_scale=dt_scale,
+        )
+        outs = []
+        async def push(f, dd): outs.append(np.frombuffer(f.audio, dtype=np.int16).astype(np.float64))
+        ec.push_frame = push
+        for n in range(80):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        dt_rms = float(np.sqrt(np.mean(np.concatenate(outs[50:80]) ** 2)))
+        return ec, dt_rms
+
+    ec_base, rms_base = asyncio.run(run(None))
+    ec_scaled, rms_scaled = asyncio.run(run(0.0))
+    assert ec_base.postfilter_dt_scaled == 0
+    assert ec_scaled.postfilter_dt_scaled > 0
+    assert rms_scaled > rms_base * 1.1

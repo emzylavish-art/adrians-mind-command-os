@@ -165,7 +165,7 @@ class MdfEchoGuard:
         self._m_rem = np.zeros(0, dtype=np.float64)
         self._r_rem = np.zeros(0, dtype=np.float64)
 
-    def _process_block(self, d: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _process_block(self, d: np.ndarray, x: np.ndarray, postfilter_scale: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         B, N = self.B, self.N
         x_2b = np.concatenate([self.x_prev, x])
         self.x_prev = x.copy()
@@ -199,16 +199,21 @@ class MdfEchoGuard:
 
         out = ef
         if self.postfilter > 0.0:
-            Ef = np.fft.rfft(np.concatenate([self.e_prev, ef]), n=N)
-            self.e_prev = ef.copy()
-            ef_pow = Ef.real ** 2 + Ef.imag ** 2
-            y_pow_fg = Y_fg.real ** 2 + Y_fg.imag ** 2
-            gain = np.clip(1.0 - (self.postfilter * y_pow_fg) / (ef_pow + 1e-9), self.postfilter_floor, 1.0)
-            out = np.fft.irfft(Ef * gain, n=N)[B:]
+            eff_pf = self.postfilter * postfilter_scale
+            if eff_pf > 0.0:
+                Ef = np.fft.rfft(np.concatenate([self.e_prev, ef]), n=N)
+                self.e_prev = ef.copy()
+                ef_pow = Ef.real ** 2 + Ef.imag ** 2
+                y_pow_fg = Y_fg.real ** 2 + Y_fg.imag ** 2
+                gain = np.clip(1.0 - (eff_pf * y_pow_fg) / (ef_pow + 1e-9), self.postfilter_floor, 1.0)
+                out = np.fft.irfft(Ef * gain, n=N)[B:]
+            else:
+                self.e_prev = ef.copy()
 
         return out, ef, eb
 
-    def process(self, mic: np.ndarray, ref: np.ndarray, allow_fg_reset: bool = True) -> np.ndarray:
+    def process(self, mic: np.ndarray, ref: np.ndarray, allow_fg_reset: bool = True,
+                postfilter_scale: float = 1.0) -> np.ndarray:
         mic = mic.astype(np.float64)
         ref = ref.astype(np.float64)
         n = len(mic)
@@ -220,7 +225,7 @@ class MdfEchoGuard:
             eb = np.empty(n, dtype=np.float64)
             for i in range(0, n, self.B):
                 out[i:i + self.B], ef[i:i + self.B], eb[i:i + self.B] = self._process_block(
-                    mic[i:i + self.B], ref[i:i + self.B]
+                    mic[i:i + self.B], ref[i:i + self.B], postfilter_scale=postfilter_scale
                 )
         else:
             m_all = np.concatenate([self._m_rem, mic])
@@ -229,7 +234,7 @@ class MdfEchoGuard:
             o_list, f_list, b_list = [], [], []
             for b in range(n_blocks):
                 s = b * self.B
-                ob, fb, bb = self._process_block(m_all[s:s + self.B], r_all[s:s + self.B])
+                ob, fb, bb = self._process_block(m_all[s:s + self.B], r_all[s:s + self.B], postfilter_scale=postfilter_scale)
                 o_list.append(ob); f_list.append(fb); b_list.append(bb)
             self._m_rem = m_all[n_blocks * self.B:]
             self._r_rem = r_all[n_blocks * self.B:]

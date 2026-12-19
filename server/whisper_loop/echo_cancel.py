@@ -66,7 +66,8 @@ class EchoCancelIn(FrameProcessor):
                  level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
                  level_max_ratio: float | None = None,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
-                 backend: str = "nlms", postfilter: float = 0.0, **kwargs):
+                 backend: str = "nlms", postfilter: float = 0.0,
+                 postfilter_dt_scale: float | None = None, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
         self.backend = backend
@@ -117,6 +118,8 @@ class EchoCancelIn(FrameProcessor):
         self.level_max_ratio = level_max_ratio
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
+        self.postfilter_dt_scale = postfilter_dt_scale
+        self.postfilter_dt_scaled = 0
         self._unlock_ratio = (10.0 ** (-level_cold_erle_db / 10.0)) if level_cold_erle_db is not None else None
         self._unlock_total_ratio = (10.0 ** (-level_cold_total_db / 10.0)) if level_cold_total_db is not None else None
         self._aec_converged = False
@@ -192,14 +195,21 @@ class EchoCancelIn(FrameProcessor):
             if t_cap is not None:
                 self.stamped += 1
             r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
-            allow_fg_reset = True
-            if self.fg_reset_dt_guard and self._level_erl is not None and self._level_env > 1e6:
+            dt_active = False
+            if (self.fg_reset_dt_guard or self.postfilter_dt_scale is not None) and self._level_erl is not None and self._level_env > 1e6:
                 _mic_f = mic.astype(np.float64)
                 if float(_mic_f @ _mic_f) >= min(self.level_k or 2.0, 2.0) * self._level_erl * self._level_env:
-                    allow_fg_reset = False
-                    self.fg_reset_dt_blocked += 1
-            if not allow_fg_reset and isinstance(self.guard, MdfEchoGuard):
-                e = self.guard.process(mic, r, allow_fg_reset=False)
+                    dt_active = True
+            allow_fg_reset = True
+            if self.fg_reset_dt_guard and dt_active:
+                allow_fg_reset = False
+                self.fg_reset_dt_blocked += 1
+            pf_scale = 1.0
+            if self.postfilter_dt_scale is not None and dt_active:
+                pf_scale = max(0.0, float(self.postfilter_dt_scale))
+                self.postfilter_dt_scaled += 1
+            if isinstance(self.guard, MdfEchoGuard) and (not allow_fg_reset or pf_scale != 1.0):
+                e = self.guard.process(mic, r, allow_fg_reset=allow_fg_reset, postfilter_scale=pf_scale)
             else:
                 e = self.guard.process(mic, r)
             self.proc_ms_max = max(self.proc_ms_max, (self.ref.clock() - t) * 1000.0)
