@@ -432,10 +432,10 @@ export function ServiceBoard({
           </section>
           <section className="intelligence-group" aria-label="Not connected">
             <h3>Not connected</h3>
-            <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" aria-expanded={showWaiting} onClick={() => setShowWaiting((open) => !open)}>
+            {connected.length > 0 && !needle && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" aria-expanded={showWaiting} onClick={() => setShowWaiting((open) => !open)}>
               {showWaiting ? "Hide services that are not connected" : `Show ${waiting.length} services that are not connected`}
-            </button>
-            {showWaiting || needle ? (
+            </button>}
+            {showWaiting || needle || connected.length === 0 ? (
               <div className="mt-3 space-y-3">
 
                 {bands.length === 0 && !connected.some(matchesSearch) && !checking.length && !foundProviders.length && !foundMcp.length && !matchesSearch(grok) ? <p className="text-sm text-muted">No saved or built-in service matches that search.</p> : bands.map((band) => (

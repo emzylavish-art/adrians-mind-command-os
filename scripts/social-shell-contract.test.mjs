@@ -82,10 +82,11 @@ test("a signed-out Social save cannot authorize itself after a confirmed clear",
   assert.match(dispose, /activeRefresh\?\.abort\(\)/);
 });
 
-test("embedded Social names its workspace region without changing standalone main", () => {
+test("embedded Social retains one named workspace landmark and the standalone main", () => {
   assert.match(page, /<main id="workspace" tabindex="-1">/);
   assert.match(shell, /querySelector<HTMLElement>\("main#workspace"\)/);
-  assert.match(shell, /workspace\?\.setAttribute\("role", "region"\)/);
-  assert.match(shell, /workspace\?\.setAttribute\("aria-label", "Adrian Social workspace"\)/);
-  assert.ok(shell.indexOf('workspace?.setAttribute("role", "region")') < shell.indexOf("shadow.append(style, ...panel.childNodes)"));
+  assert.match(shell, /document\.createElement\("div"\)/);
+  assert.match(shell, /workspace\.replaceWith\(embeddedWorkspace\)/);
+  assert.match(shell, /aria-label="Adrian Social workspace"/);
+  assert.ok(shell.indexOf("workspace.replaceWith(embeddedWorkspace)") < shell.indexOf("shadow.append(style, ...panel.childNodes)"));
 });
