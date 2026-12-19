@@ -500,10 +500,13 @@ describe("Skill Forge harvest lease recovery", () => {
     return { sql, state, history };
   }
 
-  const successfulHarvest = async ({ current, now }: { current: typeof seed; now: string }) => ({
-    catalog: { ...current, version: current.version + 1, updatedAt: now },
-    sources: [], newSkillIds: [], staleSkillIds: [],
-  });
+  const successfulHarvest: typeof harvestSkillDirectories = async ({ current, now }) => {
+    const runAt = now ?? "2026-12-19T12:00:00.000Z";
+    return {
+      catalog: { ...current, version: current.version + 1, updatedAt: runAt },
+      sources: [], newSkillIds: [], staleSkillIds: [],
+    };
+  };
 
   it("reclaims an expired lease left by a crashed worker", async () => {
     const now = "2026-12-19T12:00:00.000Z";
