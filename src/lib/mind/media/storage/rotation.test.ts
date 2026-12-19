@@ -221,6 +221,68 @@ describe("storage rotation policy", () => {
     assert.equal(circuits.snapshot("owner:u-circuit:storage:google_drive")?.state, "closed");
   });
 
+  it("resolves a half-open storage trial when the provider refuses with 403 or cannot report quota", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-trial-"));
+    const audit = join(dir, "audit.md");
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 100, order: 1, enabled: true },
+      { service: "dropbox", accountEmail: "x@example.com", capBytes: 1_000_000, order: 2, enabled: true },
+    ]);
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u-trial:storage:google_drive";
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    let mode: "outage" | "refused" | "quota-down" = "outage";
+    providers.google_drive = {
+      ...drive,
+      async quota(token) {
+        if (mode === "quota-down") throw new Error("Drive quota unreadable");
+        return drive.quota(token);
+      },
+      async upload() {
+        if (mode === "outage") throw new Error("Google Drive upload returned 503");
+        if (mode === "refused") throw new Error("Google Drive upload returned 403");
+        throw new Error("unexpected upload during the quota-down step");
+      },
+    };
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive", MIND_DROPBOX_TOKEN: "tok-dropbox" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-trial", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    mode = "refused";
+    const refused = await storeMedia(input, deps);
+    assert.equal(refused.ok, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 403 refusal is an answer, not an outage");
+
+    // Fill the tiny Drive cap via the ledger so the next attempt is skipped as near cap
+    // after a quota read that fails even though the provider answered.
+    mode = "outage";
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    bumpLedgerUsed("google_drive", "d@example.com", 90, ledger);
+    clock += 6_000;
+    mode = "quota-down";
+    const skipped = await storeMedia(input, deps);
+    assert.equal(skipped.ok, true);
+    if (skipped.ok) assert.equal(skipped.service, "dropbox");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable quota after an answer is not an outage");
+  });
+
   it("fails honestly with storage_full when every connected account is near cap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mind-full-"));
     const audit = join(dir, "audit.md");

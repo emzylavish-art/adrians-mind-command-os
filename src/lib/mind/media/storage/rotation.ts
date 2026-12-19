@@ -34,19 +34,19 @@ async function resolveUsed(
   token: string,
   account: StorageAccountConfig,
   ledgerPath?: string,
-): Promise<{ used: number; quota: StorageQuota }> {
+): Promise<{ used: number; quota: StorageQuota; quotaFailed: boolean }> {
   try {
     const quota = await provider.quota(token);
     if (quota.source === "live" && Number.isFinite(quota.usedBytes)) {
       // Keep ledger roughly in sync with live usage (never decreases remote; just mirrors).
       await setLedgerUsed(account.service, account.accountEmail, quota.usedBytes, ledgerPath);
-      return { used: quota.usedBytes, quota };
+      return { used: quota.usedBytes, quota, quotaFailed: false };
     }
   } catch {
     /* fall through to ledger */
   }
   const used = readLedgerUsed(account.service, account.accountEmail, ledgerPath);
-  return { used, quota: { usedBytes: used, totalBytes: account.capBytes, source: "ledger" } };
+  return { used, quota: { usedBytes: used, totalBytes: account.capBytes, source: "ledger" }, quotaFailed: true };
 }
 
 /**
@@ -109,11 +109,17 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       }
     }
 
-    const { used, quota } = await resolveUsed(provider, tokenResult.token, account, deps.ledgerPath);
+    const { used, quota, quotaFailed } = await resolveUsed(provider, tokenResult.token, account, deps.ledgerPath);
     const cap = account.capBytes > 0 ? account.capBytes : quota.totalBytes || account.capBytes;
 
     if (nearCap(used, input.bytes.byteLength, cap, config.switchThreshold)) {
       if (!switchedFrom) switchedFrom = account.service;
+      if (quotaFailed) {
+        // The provider answered but its quota could not be read, so this account
+        // was skipped without an upload. That is an answer, not an outage: do not
+        // hold a half-open trial lease on it.
+        circuits?.success(circuitKey);
+      }
       continue;
     }
 
@@ -173,7 +179,14 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       const statusMatch = /returned (\d{3})/.exec(message);
       const failureStatus = err instanceof StorageHttpError ? err.status : statusMatch ? Number(statusMatch[1]) : null;
       const retryAfterHeader = err instanceof StorageHttpError ? err.retryAfterHeader : null;
-      circuits?.failure(circuitKey, { status: failureStatus, retryAfterHeader });
+      if (circuits) {
+        // Only a transport failure or a 408/429/5xx reply is an outage; a
+        // non-retryable refusal (401/403/404/413/422) or a malformed 2xx reply
+        // means the provider answered, so release any half-open trial lease.
+        const outage = failureStatus === null || failureStatus === 408 || failureStatus === 429 || failureStatus >= 500;
+        if (outage) circuits.failure(circuitKey, { status: failureStatus, retryAfterHeader });
+        else circuits.success(circuitKey);
+      }
       lastFailure = { service: account.service, error: safe };
       continue;
     }
