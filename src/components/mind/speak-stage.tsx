@@ -47,6 +47,9 @@ type ActivationId = (typeof ACTIVATION)[number]["id"];
  */
 function SpeakMicrophone(props: {
   push: boolean; live: boolean; muted: boolean; paused: boolean; compact?: boolean;
+  selected?: boolean; selectedBusy?: boolean;
+  onSelectedSpeak?: () => Promise<void>;
+  onStopSelected?: () => void;
   onMute: (muted: boolean) => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
@@ -74,12 +77,19 @@ function SpeakMicrophone(props: {
     };
   }, [props.push, props.live]);
   const active = props.live && !props.muted && !props.paused;
-  const label = props.push ? "Hold to talk" : props.muted ? "Unmute microphone" : "Mute microphone";
-  return <button ref={button} type="button" disabled={!props.live} aria-label={label} aria-pressed={active}
-    className={active ? "speak-mic-active" : undefined} style={props.push ? { touchAction: "none" } : undefined}
-    onClick={() => { if (!props.push) onMute.current(!props.muted); }}
+  const selectedReady = Boolean(props.selected && props.onSelectedSpeak);
+  const label = props.live
+    ? props.push ? "Hold to talk" : props.muted ? "Unmute microphone" : "Mute microphone"
+    : props.selectedBusy ? "Stop selected voice turn" : "Speak with selected voice";
+  return <button ref={button} type="button" disabled={!props.live && !selectedReady} aria-label={label} aria-pressed={active || selectedReady}
+    className={active || selectedReady ? "speak-mic-active" : undefined} style={props.push && props.live ? { touchAction: "none" } : undefined}
+    onClick={() => {
+      if (props.live) { if (!props.push) onMute.current(!props.muted); return; }
+      if (props.selectedBusy) props.onStopSelected?.();
+      else void props.onSelectedSpeak?.();
+    }}
     onPointerDown={event => {
-      if (!props.push || !event.isPrimary || event.button !== 0 || held.current !== null) return;
+      if (!props.push || !props.live || !event.isPrimary || event.button !== 0 || held.current !== null) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       held.current = event.pointerId;
       onMute.current(false);
@@ -88,7 +98,7 @@ function SpeakMicrophone(props: {
     onPointerCancel={event => { if (held.current === event.pointerId) release(); }}
     onLostPointerCapture={event => { if (held.current === event.pointerId) release(); }}
     onKeyDown={event => {
-      if (!props.push || (event.key !== " " && event.key !== "Enter")) return;
+      if (!props.push || !props.live || (event.key !== " " && event.key !== "Enter")) return;
       event.preventDefault();
       if (event.repeat || held.current !== null) return;
       held.current = event.key;
@@ -465,7 +475,17 @@ export function SpeakStage(props: {
   const attachedNames = props.attachments?.map((item) => item.name) ?? [];
   const transcript = [props.heard && `You: ${props.heard}`, (reply || props.spoken) && `Adrian: ${reply || props.spoken}`].filter(Boolean).join("\n");
 
-  const micProps = { push: activation === "push", live: Boolean(props.live), muted: props.micMuted, paused: Boolean(props.playbackPaused), onMute: props.onMicMute };
+  const micProps = {
+    push: activation === "push",
+    live: Boolean(props.live),
+    muted: props.micMuted,
+    paused: Boolean(props.playbackPaused),
+    selected: !props.live && Boolean(props.onSelectedSpeak) && props.signedIn && !props.freeOnly && !props.halted,
+    selectedBusy: Boolean(props.selectedBusy),
+    onSelectedSpeak: props.onSelectedSpeak,
+    onStopSelected: props.onStopSelected,
+    onMute: props.onMicMute,
+  };
   if (props.minimized) return createPortal(<>
     {props.operatorControls}
     <SpeakFloat status={status} reply={reply || props.spoken || ""}
