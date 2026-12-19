@@ -483,3 +483,12 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `cold6_k4_g03` (`0.03`) and `cold6_k4_g0` (`0.0`): 1/3 runs each sub-1-second (`369.9`, `734.0 ms`, 0 phantom turns), 2/3 dropped turn #2 while `fg_copies=0`.
   - Status: `VS_ECHO_GUARD=mdf` and `VS_ECHO_LEVEL_COLD_ERLE_DB` remain opt-in only.
   - Next: test higher `VS_ECHO_LEVEL_COLD_ERLE_DB` (`8.0–10.0 dB`) and/or `VS_ECHO_POSTFILTER=1.5–2.0` with `VS_ECHO_RES_GAIN=0.05` on the same benchmark to eliminate the 1/3 post-unlock phantom turn while keeping 100% barge-in survival.
+
+### Cycle 087 (2026-12-19) — Cold ERLE threshold & postfilter sweep with soft-mute res_gain=0.05 (real-model reverb run_file)
+- Real-model `run_file` (`fixtures/audio/probe_clip_24k.pcm`, faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper + Silero VAD, `VS_VAD_TRAIL_S=4.0`, `VS_TURN_GRACE_MS=400`, `VS_TURN_MODE=cancel`, `VS_ECHO_GUARD=mdf`, `VS_ECHO_TAPS_MS=480`, `VS_ECHO_LEVEL_K=4.0`, `VS_ECHO_LEVEL_COLD_FRAMES=3`, `VS_ECHO_RES_GAIN=0.05`, `fallbacks: {}`, SIMULATED `-12 dB` `60 ms` `RT60=400 ms` echo, 12 runs across 4 configs): `probe-results/whisper_loop_mdf_cold_erle_pf_reverb_run_file.json`.
+  - `cold10_pf10_g05` (`VS_ECHO_LEVEL_COLD_ERLE_DB=10.0`, `VS_ECHO_POSTFILTER=1.0`): **3/3 runs (100% barge-in survival)**, **3/3 sub-1-second v2v (`396.3`, `385.3`, `647.3 ms`)**, **0 phantom turns**, **0 self-barges** (`cold10_pf10_g05_2` converged with `fg_copies=31`, `level_unlocked_frames=2`, `v2v=385.3 ms`).
+  - `cold8_pf15_g05` (`VS_ECHO_LEVEL_COLD_ERLE_DB=8.0`, `VS_ECHO_POSTFILTER=1.5`): **3/3 runs (100% barge-in survival)**, **3/3 sub-1-second v2v (`405.9`, `671.2`, `405.9 ms`)**, **0 phantom turns**, **0 self-barges**.
+  - `cold8_pf10_g05` (`8.0 dB`, `postfilter=1.0`): **3/3 barge-in survival**, **2/3 sub-1-second (`401.3`, `646.2 ms`)**, 1/3 (`cold8_pf10_g05_1`) leaked 1 phantom turn (`3476.5 ms`) after `aec_converged=true` (`level_unlocked_frames=56`).
+  - `cold8_pf20_g05` (`8.0 dB`, `postfilter=2.0`): **3/3 barge-in survival**, 1/3 sub-1-second (`334.4 ms`), 2/3 leaked phantom turns (`5322.5`, `3385.8 ms`, including 1 with `aec_converged=false`).
+  - Status: `VS_ECHO_GUARD=mdf` and `VS_ECHO_LEVEL_COLD_ERLE_DB` remain opt-in only.
+  - Next: run a deeper stress sweep on the winning `cold10_pf10_g05` / `cold8_pf15_g05` settings across harsher simulated acoustic conditions (`-6 dB` louder echo, `RT60=800 ms` longer reverb, and/or `bargein_after_s` mid-reply barge-in) to verify stability before considering any default promotion.
