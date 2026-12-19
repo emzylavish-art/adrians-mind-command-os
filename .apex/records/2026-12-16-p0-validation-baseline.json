@@ -29,12 +29,12 @@
     "Focused dashboard TypeScript check — exit 0; appearance/wiring tests — 18/18 passed.",
     "python -m json.tool, report/backlog link cross-check, git diff --cached --check and npm run apex:guard — passed; staged batch is documentation/record only with no engineering source paths."
   ],
-  "risks": "The full TypeScript command remains blocked by V8 heap exhaustion; the Node 22 higher-heap attempt stalled in disk sleep with about 1.19 GiB RSS and was stopped. The default test script is incompatible with installed Node 20; Node 22 completes the suite but reports one deterministic stale route-source assertion. Lint passes with 103 warnings. No behavior changes were made in this documentation-only batch.",
+  "risks": "At the baseline snapshot, the full TypeScript command was blocked by V8 heap exhaustion; the Node 22 higher-heap attempt stalled in disk sleep with about 1.19 GiB RSS and was stopped. The default test script was incompatible with installed Node 20. The baseline Node 22 suite had one deterministic stale route-source assertion, later repaired in the separate test-only follow-up; lint passed with 103 warnings. The repository-wide typecheck remains unresolved. No behavior changes were made in this documentation-only batch.",
   "missionState": {
-    "state": "IN PROGRESS",
-    "phase": "baseline-results-documented-awaiting-commit-and-push",
-    "lastSuccessfulAction": "Build and lint passed; full test suite and typecheck were run with exact failures/limitations recorded; the lone test failure was reproduced in isolation and traced to a stale source assertion; JSON/report/link/whitespace checks and APEX guard passed.",
-    "lastFailedAction": "Full typecheck OOM/stalled. Node 20 package test command rejected --experimental-strip-types; Node 22 suite has one deterministic stale public-dashboard route assertion.",
-    "nextAction": "Commit this validated documentation-only batch, push without force, and verify the remote branch head before starting the separately recorded dashboard-test repair."
+    "state": "COMPLETE",
+    "phase": "report-and-backlog-pushed-and-remote-head-verified",
+    "lastSuccessfulAction": "Baseline report and backlog update passed their JSON/link/whitespace/APEX checks, were pushed in commit 87d96e65efad2587682e4995bb767aa898290b7e, and the remote branch head matched. The report preserves the exact baseline test and typecheck limitations; the separate route-test follow-up later passed the full Node 22 suite.",
+    "lastFailedAction": "Full typecheck OOMed/stalled. Node 20 package test command rejected --experimental-strip-types; the baseline Node 22 suite had one deterministic stale public-dashboard route assertion, later repaired in the separate test-only batch.",
+    "nextAction": "Proceed with the next unchecked P0 backlog item: review environment examples and tracked files for secrets and verify ignore-rule coverage in a separate record-backed batch."
   }
 }

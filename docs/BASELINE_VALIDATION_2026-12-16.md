@@ -17,16 +17,25 @@
 | Lint | `npm run lint` (`eslint .`) on installed Node 20 | **Exit 0; 0 errors, 103 warnings.** Warnings include existing React Hook dependency, Fast Refresh export, and unused-variable notices across the repository. |
 | Package test command | `npm run test` on installed Node 20 | **Exit 9.** The runner passes `--experimental-strip-types`, which this installed Node 20 binary rejects as `bad option`. |
 | Full repository tests on compatible runtime | `npm exec --yes --package=node@22 -- node scripts/run-tests.mjs` | **Exit 1:** 3,881 tests across 564 suites; 3,874 passed, 1 failed, 6 skipped. Duration about 369 seconds. |
-| Failure isolation | Re-ran the same 685 `scripts/` + `src/` test files serially under Node 22 with the `spec` reporter, then ran `src/lib/mind/dashboard/require-dashboard-user.test.ts` by itself | **Same single failure, reproduced.** The assertion expects `/component: AgentCommandCenter/`; current `src/routes/dashboard.tsx` correctly wraps `<AgentCommandCenter />` in a route component and `<main>`. The test's source-text assertion is stale; this run did not demonstrate a dashboard runtime failure. The focused test exits 1 until the guard is updated to assert the current accessible wrapper and no-auth-gate behavior. |
+| Failure isolation | Re-ran the same 685 `scripts/` + `src/` test files serially under Node 22 with the `spec` reporter, then ran `src/lib/mind/dashboard/require-dashboard-user.test.ts` by itself | **At this baseline snapshot:** the same single failure reproduced. The assertion expected `/component: AgentCommandCenter/`; `src/routes/dashboard.tsx` wrapped `<AgentCommandCenter />` in a route component and `<main>`. The test's source-text assertion was stale; this did not demonstrate a dashboard runtime failure. The focused test exited 1 at this snapshot. A separate test-only follow-up repaired the assertion and passed the focused and full suites; see [Follow-up after the baseline snapshot](#follow-up-after-the-baseline-snapshot). |
 | Appearance regression tests | Node 22 `--experimental-strip-types --test` on `nexus-theme-wiring.test.ts` and `spatial-graph-wiring.test.ts` | **18/18 passed.** |
 
 ## Interpretation
 
-- The current repository passes the production build and full ESLint command with warnings, but the full typecheck cannot complete inside this environment as configured.
-- The default `npm run test` script is not executable with installed Node 20. Node 22 runs the suite, exposing one deterministic stale public-dashboard source assertion; the other 3,874 tests passed and 6 were skipped.
-- The identified test failure should be corrected narrowly in a separate record-backed batch: preserve the public/no-auth-gate checks and assert the existing `<main>` wrapper plus rendered `AgentCommandCenter`, rather than weakening or deleting the test.
-- No provider, production account, database migration state, live deployment, credential, or physical-device state was changed or inferred by this baseline run.
+- **At baseline source snapshot `51d406fe4732225b57935841a2c8f630239f72fe`,** the production build and full ESLint command passed with warnings, while the full typecheck did not complete inside this environment as configured.
+- At that baseline snapshot, Node 20 could not run the package test script, and the Node 22 suite had one deterministic stale public-dashboard source assertion. That historical outcome is preserved above; it is not the current suite status.
+- **Follow-up completed:** the separate test-only repair preserved the public/no-auth-gate checks and asserted the existing `<main>` wrapper plus rendered `AgentCommandCenter`. The focused test and full Node 22 suite now pass; exact results and record links are below.
+- The follow-up did not resolve the full-repository typecheck limitation. No provider, production account, database migration state, live deployment, credential, or physical-device state was changed or inferred by either batch.
+
+## Follow-up after the baseline snapshot
+
+A separate, test-only batch corrected `src/lib/mind/dashboard/require-dashboard-user.test.ts` to match the current component-arrow route wrapper and assert that its `<main>` contains `<AgentCommandCenter />`. The existing route/command-center no-auth-gate and legacy-shell assertions were preserved; runtime code was not changed.
+
+- Focused Node 22 route test: exit 0, 1/1 passed.
+- Targeted ESLint: exit 0.
+- Full Node 22 suite at the corrected source state: exit 0; 3,875 passed, 0 failed, 6 skipped across 3,881 tests and 564 suites (355,387 ms).
+- The test-only change was pushed in commit `6e0e94c610ea7ef513f5a72191c3f31a6800b354`; its task record and push verification were subsequently committed. See [dashboard public-route test record](../.apex/records/2026-12-16-dashboard-public-route-test.json).
 
 ## Refresh procedure
 
-Re-run `npm run build`, `npm run typecheck -- --pretty false`, `npm run lint`, and the repository test runner at a recorded commit. Use Node 22 for the tests when the installed Node 20 cannot support the runner's TypeScript stripping flag. If the stale dashboard guard is repaired, re-run that test and the full Node 22 suite; report the full typecheck separately unless it completes successfully.
+For a future baseline, rerun `npm run build`, `npm run typecheck -- --pretty false`, `npm run lint`, and the repository test runner at a recorded commit. Use Node 22 for tests when the installed Node 20 cannot support the runner's TypeScript stripping flag. The stale dashboard assertion is already repaired; rerun the focused test and full Node 22 suite if that source test changes again. The full-repository typecheck remains unverified until it completes successfully; report any memory or I/O limitation rather than calling it a pass.

@@ -29,6 +29,6 @@ This inventory completes the first P0 item in [`IMPLEMENTATION_BACKLOG.md`](IMPL
 4. Compare changes with the current backlog and update this report only when counts or evidence actually change.
 5. Re-run `npm run apex:guard` for engineering changes. Keep live-service claims separate and require real, timestamped verification evidence.
 
-## Follow-up still open
+## Follow-up status
 
-This document closes only the repository-inventory checkbox. The remaining P0 baseline items—full build/typecheck/lint/test result capture, documentation reconciliation, secret/ignore review, Windows installer path testing in a disposable environment, and an evidence-backed integration capability matrix—remain separate work. No production action or external-account access was performed for this inventory.
+This inventory remains a point-in-time count of checked-in repository artifacts from the recorded source snapshot; later commits may change those counts. The inventory checkbox is complete. Subsequent P0 work also completed the build/typecheck/lint/test result capture in [the baseline validation report](BASELINE_VALIDATION_2026-12-16.md) and reconciled current stale P0 claims in [the documentation reconciliation](DOCS_RECONCILIATION_2026-12-16.md). Still-open P0 items are the secret/environment-example and ignore-rule review, Windows installer path testing in a disposable environment, and an evidence-backed integration capability matrix. No production action or external-account access was performed for this inventory.

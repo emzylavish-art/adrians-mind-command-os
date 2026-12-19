@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "objective": "Complete the P0 backlog item for reconciling conflicting or stale repository documentation by correcting only claims contradicted by verified repository state or later recorded evidence.",
+  "constraints": "Documentation and task-record reconciliation only. Preserve historical test results as historical; do not rewrite or erase baseline failures, infer a full typecheck pass, change runtime behavior, credentials, production state, or unrelated/historic project claims. No merge, deployment, force-push, or live-service mutation.",
+  "sourceOfTruth": "Current branch dashboard/evolution-5h at verified remote HEAD d7392d2f54880e660597b750eadedbc25a512e15; current source route/test, git history, the baseline validation report and inventory, completed dashboard route-test record, and exact remote branch state.",
+  "scope": "Reconcile the P0 baseline validation report, repository inventory close-out, implementation backlog, and two prior P0 task-record mission states against later committed/pushed outcomes. Add a concise dated reconciliation note with evidence links. Do not edit source code or broaden into unrelated historical/audit documents.",
+  "acceptanceCriteria": [
+    "The baseline report continues to preserve the exact pre-fix result at commit 51d406fe4732225b57935841a2c8f630239f72fe while clearly recording that the separate route-test repair later passed the focused test and full Node 22 suite.",
+    "The backlog distinguishes the historical one-test baseline failure from the later full-suite pass, and the docs-reconciliation P0 item is checked only after this report and cross-links are complete.",
+    "The inventory's P0 close-out paragraph no longer describes already-completed validation or documentation reconciliation as open work; remaining P0 work is named accurately.",
+    "The inventory and validation task records reflect their observed pushed/remote-verified completion states, with exact historical SHAs and no change to their recorded test outcomes.",
+    "A dated reconciliation note identifies each corrected stale claim and its source evidence; all local links resolve and all changed JSON parses.",
+    "The documentation/record-only diff passes whitespace checks and npm run apex:guard, is reviewed, committed and pushed without merge/deployment, and the final remote head is verified."
+  ],
+  "implementation": {
+    "summary": "Clarified that the one-failure Node 22 result is historical baseline evidence and documented the later test-only full-suite pass; corrected the backlog and inventory close-out to reflect current P0 status; reconciled the two prior P0 task records to their pushed completion state; added a dated evidence note. Historical counts and unresolved full-typecheck limitations remain intact; no runtime code changed.",
+    "files": [
+      "docs/BASELINE_VALIDATION_2026-12-16.md",
+      "docs/IMPLEMENTATION_BACKLOG.md",
+      "docs/REPOSITORY_BASELINE_INVENTORY_2026-12-16.md",
+      "docs/DOCS_RECONCILIATION_2026-12-16.md",
+      ".apex/records/2026-12-16-p0-validation-baseline.json",
+      ".apex/records/2026-12-16-p0-repository-inventory.json"
+    ]
+  },
+  "verification": [
+    "Read APEX_ENGINEERING.md, APEX_AUTONOMOUS_EXECUTION_V3.md, AGENTS.md and the portable APEX skill before editing.",
+    "Verified branch dashboard/evolution-5h was clean at d7392d2f54880e660597b750eadedbc25a512e15 and origin/dashboard/evolution-5h matched that SHA before this task.",
+    "Read the current dashboard route/test, baseline report, backlog, inventory and task records; the route-test record documents focused/full-suite success and its pushed test commit 6e0e94c610ea7ef513f5a72191c3f31a6800b354.",
+    "python JSON parsing — passed for all three changed APEX records.",
+    "Local Markdown link and heading check — 17 references checked across the four updated Markdown documents; all targets resolve.",
+    "git diff --cached --check — passed.",
+    "npm run apex:guard — passed; no engineering code/config/instruction/workflow paths were changed.",
+    "Commit/push and final remote-head verification pending."
+  ],
+  "risks": "Baseline build/lint/test/typecheck results belong to the earlier source snapshot and must remain labelled as such. The later full Node 22 suite pass does not resolve the separate repository-wide typecheck OOM/disk-I/O limitation. Older audit/handoff documents are not being bulk-rewritten absent verified contradiction.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "corrections-and-local-verification-complete-awaiting-commit-push",
+    "lastSuccessfulAction": "Updated the historical/current baseline wording, backlog, inventory close-out and two stale P0 mission states; all three records parse, 17 local Markdown links resolve, staged diff whitespace check and APEX guard pass.",
+    "lastFailedAction": "None.",
+    "nextAction": "Review the complete staged diff, rerun final JSON/link/whitespace/APEX checks, commit and push without force, then confirm remote branch HEAD and clean worktree."
+  }
+}

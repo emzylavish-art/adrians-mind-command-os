@@ -5,8 +5,8 @@ This backlog converts the intended system into verifiable engineering work. It i
 ## P0 — Establish trustworthy baseline
 
 - [x] Inventory routes, packages, database migrations, agent code, scripts, deployment configuration, and tests — see [Repository Baseline Inventory](REPOSITORY_BASELINE_INVENTORY_2026-12-16.md), captured at commit `77cc454c22a1ef060e7334f4cf8328f8a856f1ad`.
-- [x] Run build, typecheck, lint, and test commands; capture exact commands, exit codes, and known failures — see [Repository Baseline Validation](BASELINE_VALIDATION_2026-12-16.md). Build/lint pass with warnings; full typecheck OOM and Node 22 suite has one stale dashboard-source assertion recorded.
-- [ ] Reconcile conflicting docs and mark stale claims with corrections.
+- [x] Run build, typecheck, lint, and test commands; capture exact commands, exit codes, and known failures — see [Repository Baseline Validation](BASELINE_VALIDATION_2026-12-16.md). At the baseline snapshot, build/lint passed with warnings, full typecheck did not complete, and the Node 22 suite had one stale dashboard-source assertion. The separate [route-test follow-up](../.apex/records/2026-12-16-dashboard-public-route-test.json) corrected the test-only assertion; the full Node 22 suite then passed with 3,875 passed, 0 failed and 6 skipped. Full-project typecheck remains unresolved.
+- [x] Reconcile conflicting docs and mark stale claims with corrections — see [Repository Documentation Reconciliation](DOCS_RECONCILIATION_2026-12-16.md) for the historical/current status distinction, evidence and task-record close-outs.
 - [ ] Review environment examples and tracked files for secrets; verify ignore rules cover local credentials/runtime artifacts.
 - [ ] Audit the Windows installer ordering and configuration generation; test install/uninstall/stop paths in a disposable Windows environment.
 - [ ] Create a capability matrix with evidence and owner for every integration.
