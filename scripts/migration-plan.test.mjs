@@ -115,6 +115,7 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
       "0042_router_classifications.sql",
       "0043_frontier_intelligence_index.sql",
       "0044_skill_forge.sql",
+      "0045_kimi_file_write_receipts.sql",
     ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
@@ -127,6 +128,17 @@ test("Skill Forge harvest state persists crash-recovery lease fields", () => {
   assert.match(migration, /lease_until\\s+timestamptz/i);
   assert.match(migration, /add column if not exists lease_token/i);
   assert.match(migration, /add column if not exists lease_until/i);
+});
+
+
+test("Kimi file write receipts bind immutable operation identity to path, content and generation", () => {
+  const migration = readFileSync(join(projectRoot(), "migrations", "0045_kimi_file_write_receipts.sql"), "utf8");
+  assert.match(migration, /mind_kimi_file_write_state/);
+  assert.match(migration, /mind_kimi_file_write_receipt/);
+  assert.match(migration, /operation_id text not null/);
+  assert.match(migration, /content_sha256 text not null/);
+  assert.match(migration, /generation bigint not null/);
+  assert.match(migration, /primary key \(user_id, operation_id\)/);
 });
 
 test("this workspace's auth schema copy is byte-identical to its source", () => {
