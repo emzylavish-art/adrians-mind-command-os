@@ -354,8 +354,16 @@ async function requestProvider(
     });
     return { status: response.status, text: "", requestId: receipt.requestId, answer, receipt, observedModel };
   }
-  const text = await response.text();
-  if (text.length > 8_000_000) throw new Error("The provider response exceeded the allowed size.");
+  // The status line arrived: a broken or oversize body is a shape defect, not an outage.
+  const answeredStatus = response.ok || (response.status !== 408 && response.status !== 429 && response.status < 500);
+  const answeredError = (message: string) => Object.assign(new Error(message), { answered: answeredStatus });
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    throw answeredError("The provider returned an unreadable response.");
+  }
+  if (text.length > 8_000_000) throw answeredError("The provider response exceeded the allowed size.");
   return { status: response.status, text, requestId: response.headers.get("x-request-id"), retryAfter: response.headers.get("retry-after") };
 }
 
@@ -624,8 +632,11 @@ export async function executeCustomAgentRound(
       ok: true, ...parsed, model: typeof reported === "string" ? reported : selection.model,
       requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
     };
-  } catch {
-    if (deps.circuits) deps.circuits.failure(circuitKey, { status: null });
+  } catch (caught) {
+    if (deps.circuits) {
+      if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else deps.circuits.failure(circuitKey, { status: null });
+    }
     return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
   }
 }
@@ -669,8 +680,9 @@ export async function executeCustomChat(
   try {
     const kind = providerWireProtocol(row.base_url);
     const freeOpenRouter = publicRow(row).host === "openrouter.ai";
-    if (freeOpenRouter && !isOpenRouterFreeModel(selection.model)) return { ...execution(), ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED };
-    if (deps.options?.images?.length || messages.some(message => message.images?.length)) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) return { ...execution(), ok: false, error: imageReason }; }
+    // Post-admission local guards never reached the provider: release any half-open trial lease.
+    if (freeOpenRouter && !isOpenRouterFreeModel(selection.model)) { if (deps.circuits) deps.circuits.success(circuitKey); return { ...execution(), ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED }; }
+    if (deps.options?.images?.length || messages.some(message => message.images?.length)) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) { if (deps.circuits) deps.circuits.success(circuitKey); return { ...execution(), ok: false, error: imageReason }; } }
     const request = buildProviderChatRequest(kind, key, selection.model, messages, freeOpenRouter, { ...deps.options, stream: Boolean(deps.onDelta) });
     const res = await (deps.request || requestProvider)(row, request.path, {
       method: "POST",
@@ -719,8 +731,11 @@ export async function executeCustomChat(
       ...evidence, ok: true, text: parsed.text, model: parsed.model, provider: row.label,
       delivery: res.answer ? "streamed" : "buffered", requestId: res.requestId ?? receipt.requestId, usage: receipt.usage ?? parsed.usage,
     };
-  } catch {
-    if (deps.circuits) deps.circuits.failure(circuitKey, { status: null });
+  } catch (caught) {
+    if (deps.circuits) {
+      if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else deps.circuits.failure(circuitKey, { status: null });
+    }
     return { ...execution(), ok: false, error: "The provider could not be reached or returned an unreadable response." };
   }
 }
