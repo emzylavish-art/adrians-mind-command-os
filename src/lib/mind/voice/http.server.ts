@@ -191,8 +191,16 @@ export async function handleVoiceStt(request: Request, deps: VoiceHttpDeps = {})
     const admitted = circuits.admit(circuitKey);
     if (!admitted.allowed) return pausedVoiceResponse("transcription", admitted.retryAt);
   }
-  const { result, status } = await dispatchTranscription(opened.userId, { ...read.body, operationId: request.headers.get("x-mind-operation-id") ?? read.body.operationId },
-    { ...parsed, bytes: decoded.bytes }, { allowHandy: false, deps });
+  let dispatched: Awaited<ReturnType<typeof dispatchTranscription>>;
+  try {
+    dispatched = await dispatchTranscription(opened.userId, { ...read.body, operationId: request.headers.get("x-mind-operation-id") ?? read.body.operationId },
+      { ...parsed, bytes: decoded.bytes }, { allowHandy: false, deps });
+  } catch (error) {
+    // A local throw after admission never reports an upstream answer: release the lease.
+    circuits?.success(circuitKey);
+    throw error;
+  }
+  const { result, status } = dispatched;
   if (circuits) {
     if (result.ok) circuits.success(circuitKey);
     else if (result.code === "rate_limited" || result.code === "network_failure") {
@@ -232,10 +240,17 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
     if (!admitted.allowed) return pausedVoiceResponse("speech", admitted.retryAt);
   }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
-  const spoken = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
-    const reply = await speakSelected({ selected, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
-    return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
-  }, deps.settle);
+  let spoken: { ok: true; audio: string; mime: "audio/mpeg" | "audio/wav"; provider: string } | { ok: false; provider: null; error: string; status?: number; retryAfterHeader?: string | null } | { ok: false; dispatched: false; error: string };
+  try {
+    spoken = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
+      const reply = await speakSelected({ selected, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
+      return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
+    }, deps.settle);
+  } catch (error) {
+    // A local throw after admission never reports an upstream answer: release the lease.
+    circuits?.success(circuitKey);
+    throw error;
+  }
   // A failed usage journal means the provider was never contacted (or the
   // bookkeeping failed locally); neither is an upstream outage, so the breaker
   // must stay untouched instead of opening on a storage error.
