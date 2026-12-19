@@ -268,3 +268,82 @@ def test_ws_multiturn_bargein_and_turn2_recovery():
     assert "turn one" in stt_finals[0].get("text", "").lower()
     assert "lagos" in stt_finals[-1].get("text", "").lower()
     assert any(m.get("type") == "interrupted" and m.get("id") == "bi-turn1" for m in msgs)
+
+
+def test_acoustic_bargein_processor_and_serializer():
+    """Verify AcousticBargeIn fires InterruptionFrame(source='acoustic') only while bot speaks."""
+    from pipecat.frames.frames import (
+        TTSStartedFrame,
+        TTSStoppedFrame,
+        VADUserStartedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor, BotSpeechTap, RawPcmSpeakSerializer
+
+    monitor = BotSpeechMonitor()
+    bargein = AcousticBargeIn(monitor)
+    tap = BotSpeechTap(monitor)
+    emitted = []
+
+    async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+        emitted.append(frame)
+
+    bargein.push_frame = _capture  # type: ignore[method-assign]
+    tap.push_frame = lambda f, d=FrameDirection.DOWNSTREAM: asyncio.sleep(0)  # type: ignore[method-assign]
+
+    async def _run():
+        # Idle: VADUserStartedSpeakingFrame must NOT emit InterruptionFrame
+        await bargein.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert bargein.bargeins == 0
+        assert not any(isinstance(f, InterruptionFrame) for f in emitted)
+
+        # Bot starts speaking -> VADUserStartedSpeakingFrame MUST emit acoustic InterruptionFrame
+        await tap.process_frame(TTSStartedFrame(), FrameDirection.DOWNSTREAM)
+        assert monitor.speaking is True
+        emitted.clear()
+        await bargein.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert bargein.bargeins == 1
+        assert monitor.speaking is False
+        inters = [f for f in emitted if isinstance(f, InterruptionFrame)]
+        assert len(inters) == 1
+        assert inters[0].metadata.get("source") == "acoustic"
+
+        # Serializer emits source='acoustic' without consuming pending explicit bargein ids
+        ser = RawPcmSpeakSerializer(input_sample_rate=16000)
+        await ser.deserialize(json.dumps({"type": "bargein", "id": "explicit-1"}))
+        out_ac = json.loads(await ser.serialize(inters[0]))
+        assert out_ac == {"type": "interrupted", "source": "acoustic"}
+        out_ex = json.loads(await ser.serialize(InterruptionFrame()))
+        assert out_ex == {"type": "interrupted", "id": "explicit-1"}
+
+        # Wire-paced on_audio_out and on_interruption hooks (used by EchoCancelIn PlaybackRef)
+        from pipecat.frames.frames import OutputAudioRawFrame
+        seen_audio = []
+        seen_cuts = []
+        ser.on_audio_out = lambda raw, sr: seen_audio.append((len(raw), sr))
+        ser.on_interruption = lambda: seen_cuts.append(True)
+        await ser.serialize(OutputAudioRawFrame(audio=b"\x01\x02" * 160, sample_rate=16000, num_channels=1))
+        await ser.serialize(InterruptionFrame())
+        assert seen_audio == [(320, 16000)]
+        assert seen_cuts == [True]
+
+        # Bot stops speaking with no queued audio -> idle again
+        await tap.process_frame(TTSStartedFrame(), FrameDirection.DOWNSTREAM)
+        assert monitor.speaking is True
+        await tap.process_frame(TTSStoppedFrame(), FrameDirection.DOWNSTREAM)
+        assert monitor.speaking is False
+
+        # Faster-than-realtime TTS: TTSStoppedFrame arrives early while 1.0s of audio
+        # is still paced on transport.output() -> monitor.speaking stays True until window ends
+        from pipecat.frames.frames import TTSAudioRawFrame
+        now = [100.0]
+        m2 = BotSpeechMonitor(clock=lambda: now[0])
+        m2.on_frame(TTSStartedFrame())
+        m2.on_frame(TTSAudioRawFrame(audio=b"\x00" * 32000, sample_rate=16000, num_channels=1))
+        m2.on_frame(TTSStoppedFrame())
+        now[0] = 100.4
+        assert m2.speaking is True
+        now[0] = 101.1
+        assert m2.speaking is False
+
+    asyncio.run(_run())

@@ -26,6 +26,7 @@ import asyncio
 import datetime
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, List
 
@@ -38,6 +39,10 @@ from pipecat.frames.frames import (
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
     TranscriptionFrame,
+    TTSAudioRawFrame,
+    TTSStartedFrame,
+    TTSStoppedFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import WorkerRunner
@@ -110,6 +115,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self.pipeline_sample_rate = pipeline_sample_rate or input_sample_rate
         self.output_sample_rate = output_sample_rate
         self._pending_bargein_ids: list[str] = []
+        self.on_audio_out: Callable[[bytes, int], None] | None = None
+        self.on_interruption: Callable[[], None] | None = None
 
     async def serialize(self, frame: Frame) -> str | bytes | None:
         if self.should_ignore_frame(frame):
@@ -118,6 +125,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
             if not frame.audio:
                 return None
             raw = bytes(frame.audio)
+            if self.on_audio_out is not None:
+                self.on_audio_out(raw, frame.sample_rate or self.pipeline_sample_rate)
             if (
                 self.output_sample_rate
                 and frame.sample_rate
@@ -127,8 +136,13 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 raw = resample_pcm16_mono(raw, frame.sample_rate, self.output_sample_rate)
             return raw
         if isinstance(frame, InterruptionFrame):
+            if self.on_interruption is not None:
+                self.on_interruption()
             payload: dict[str, Any] = {"type": "interrupted"}
-            if self._pending_bargein_ids:
+            src = (getattr(frame, "metadata", None) or {}).get("source")
+            if src:
+                payload["source"] = str(src)
+            elif self._pending_bargein_ids:
                 payload["id"] = self._pending_bargein_ids.pop(0)
             return json.dumps(payload)
         if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
@@ -205,6 +219,95 @@ class SpeakStateForwarder(FrameProcessor):
         await self._flush()
 
 
+class BotSpeechMonitor:
+    """Tracks active bot synthesis AND real-time paced playback window for AcousticBargeIn.
+
+    TTS engines (e.g. Piper) synthesize faster than 1.0x real-time and emit TTSStoppedFrame
+    well before the output WebSocket transport finishes streaming queued audio. Tracking the
+    cumulative audio duration against monotonic time keeps speaking=True for the full wire
+    playback window until either playback finishes or an InterruptionFrame cuts it.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._synthesizing: bool = False
+        self._play_end: float = 0.0
+
+    @property
+    def speaking(self) -> bool:
+        return self._synthesizing or self._clock() < self._play_end
+
+    @speaking.setter
+    def speaking(self, value: bool) -> None:
+        if not value:
+            self._synthesizing = False
+            self._play_end = 0.0
+        else:
+            self._synthesizing = True
+
+    def on_frame(self, frame: Frame) -> None:
+        now = self._clock()
+        if isinstance(frame, TTSStartedFrame):
+            self._synthesizing = True
+            self._play_end = max(self._play_end, now)
+        elif isinstance(frame, (TTSAudioRawFrame, OutputAudioRawFrame)):
+            sr = getattr(frame, "sample_rate", 0) or 16000
+            ch = getattr(frame, "num_channels", 0) or 1
+            dur_s = len(frame.audio) / float(2 * sr * ch)
+            self._play_end = max(self._play_end, now) + dur_s
+        elif isinstance(frame, TTSStoppedFrame):
+            self._synthesizing = False
+        elif isinstance(frame, InterruptionFrame):
+            self._synthesizing = False
+            self._play_end = 0.0
+
+
+class BotSpeechTap(FrameProcessor):
+    """Pass-through tap updating BotSpeechMonitor on TTS start/audio/stop and interruptions."""
+
+    def __init__(self, monitor: BotSpeechMonitor, **kwargs):
+        super().__init__(**kwargs)
+        self.monitor = monitor
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if direction == FrameDirection.DOWNSTREAM:
+            self.monitor.on_frame(frame)
+        await self.push_frame(frame, direction)
+
+
+class AcousticBargeIn(FrameProcessor):
+    """Converts VADUserStartedSpeakingFrame into InterruptionFrame while bot TTS is speaking.
+
+    Placed right after VADProcessor (upstream of STT, LLM, TTS, SpeakStateBridge, and
+    transport.output()) so hands-free user speech immediately cuts active playback without
+    requiring an explicit client JSON bargein control frame.
+    """
+
+    def __init__(self, monitor: BotSpeechMonitor, **kwargs):
+        super().__init__(**kwargs)
+        self.monitor = monitor
+        self.bargeins: int = 0
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, InterruptionFrame):
+            self.monitor.speaking = False
+            await self.push_frame(frame, direction)
+            return
+        if (
+            isinstance(frame, VADUserStartedSpeakingFrame)
+            and direction == FrameDirection.DOWNSTREAM
+            and self.monitor.speaking
+        ):
+            self.monitor.speaking = False
+            self.bargeins += 1
+            inter = InterruptionFrame()
+            inter.metadata["source"] = "acoustic"
+            await self.push_frame(inter, direction)
+        await self.push_frame(frame, direction)
+
+
 def build_ws_transport(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -235,6 +338,7 @@ def build_ws_processors(
     mode: str = "pipecat",
     use_real_local: bool = False,
     forward_speak_events: bool = True,
+    acoustic_bargein: bool = True,
 ) -> List[FrameProcessor]:
     """Build ordered duplex WebSocket speak-path processors.
 
@@ -263,6 +367,32 @@ def build_ws_processors(
             else p
             for p in wl_procs[1:]
         ]
+        ec_proc = next((p for p in middle if type(p).__name__ == "EchoCancelIn"), None)
+        ser = getattr(getattr(transport, "_params", None), "serializer", None)
+        monitor: BotSpeechMonitor | None = None
+        if acoustic_bargein:
+            vad_idx = next(
+                (i for i, p in enumerate(middle) if type(p).__name__ == "VADProcessor"),
+                None,
+            )
+            if vad_idx is not None:
+                monitor = BotSpeechMonitor()
+                middle.insert(vad_idx + 1, AcousticBargeIn(monitor))
+                bridge_idx = next(
+                    (i for i, p in enumerate(middle) if isinstance(p, SpeakStateBridge)),
+                    len(middle) - 1,
+                )
+                middle.insert(bridge_idx + 1, BotSpeechTap(monitor))
+        if isinstance(ser, RawPcmSpeakSerializer) and ec_proc is not None:
+            # Feed EchoCancelIn's PlaybackRef at the exact wire-paced transmission clock
+            # of SingleClientWebsocketServerOutputTransport (avoids upstream queue lead).
+            for p in middle:
+                if type(p).__name__ == "AudioFrameOut":
+                    p._on_frame = lambda f, _ref=ec_proc.ref: (
+                        _ref.cut() if isinstance(f, InterruptionFrame) else None
+                    )
+            ser.on_audio_out = ec_proc.ref.write
+            ser.on_interruption = ec_proc.ref.cut
         return [
             transport.input(),
             *middle,
