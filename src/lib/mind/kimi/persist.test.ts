@@ -23,10 +23,10 @@ async function schema(db: PGlite) {
 }
 
 const create = (operationId: string, expectedMissing = true): KimiFileWriteIntent => ({
-  operationId, expectedMissing, expectedRevision: null,
+  operationId, expectedMissing, expectedRevision: null, expectedGeneration: 0,
 });
-const update = (operationId: string, content: string): KimiFileWriteIntent => ({
-  operationId, expectedMissing: false, expectedRevision: fileRevision(content),
+const update = (operationId: string, content: string, expectedGeneration = 1): KimiFileWriteIntent => ({
+  operationId, expectedMissing: false, expectedRevision: fileRevision(content), expectedGeneration,
 });
 
 test("file artifact, generation, immutable receipt and runtime readiness commit atomically", async (t) => {
