@@ -1,0 +1,134 @@
+"""Tests for server/pipecat/ws_server.py: serializer, dry-construct, and live loopback WS."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+import sys
+from pathlib import Path
+
+import websockets
+
+_HERE = Path(__file__).resolve().parent
+for p in (_HERE, _HERE.parent / "speak_state"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from pipecat.frames.frames import (  # noqa: E402
+    EndFrame,
+    InputAudioRawFrame,
+    InterruptionFrame,
+    OutputAudioRawFrame,
+    OutputTransportMessageUrgentFrame,
+    TTSAudioRawFrame,
+    TranscriptionFrame,
+)
+from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
+
+from ws_server import (  # noqa: E402
+    RawPcmSpeakSerializer,
+    build_ws_worker,
+    dry_construct,
+)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_serializer_roundtrip():
+    ser = RawPcmSpeakSerializer(input_sample_rate=16000)
+
+    async def _run():
+        pcm = b"\x01\x02" * 160
+        f_in = await ser.deserialize(pcm)
+        assert isinstance(f_in, InputAudioRawFrame)
+        assert f_in.audio == pcm and f_in.sample_rate == 16000 and f_in.num_channels == 1
+
+        assert await ser.deserialize(b"") is None
+        assert isinstance(await ser.deserialize(json.dumps({"type": "bargein"})), InterruptionFrame)
+        assert isinstance(await ser.deserialize(json.dumps({"type": "interrupt"})), InterruptionFrame)
+
+        f_txt = await ser.deserialize(json.dumps({"type": "text", "text": "hello world"}))
+        assert isinstance(f_txt, TranscriptionFrame) and f_txt.text == "hello world"
+        assert await ser.deserialize("not-json") is None
+
+        tts = TTSAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)
+        assert await ser.serialize(tts) == pcm
+        assert await ser.serialize(OutputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1)) == pcm
+
+        inter = await ser.serialize(InterruptionFrame())
+        assert json.loads(inter) == {"type": "interrupted"}
+
+        msg = await ser.serialize(OutputTransportMessageUrgentFrame(message={"type": "stt.final", "text": "hi"}))
+        assert json.loads(msg) == {"type": "stt.final", "text": "hi"}
+
+    asyncio.run(_run())
+
+
+def test_dry_construct_ws():
+    res = dry_construct(mode="pipecat", use_real_local=False)
+    assert res["ok"] is True
+    assert res["mode"] == "pipecat"
+    assert res["transport"] == "SingleClientWebsocketServerTransport"
+    assert res["serializer"] == "RawPcmSpeakSerializer"
+    assert "SpeakStateBridge" in res["processor_types"]
+
+
+def test_live_loopback_ws_text_and_bargein():
+    port = _free_port()
+    observed_events: list[dict] = []
+
+    async def _run():
+        transport, _pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode="pipecat",
+            use_real_local=False,
+            emit=observed_events.append,
+            forward_speak_events=True,
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_transport):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        received_json: list[dict] = []
+
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+                await ws.send(json.dumps({"type": "text", "text": "check status"}))
+                await asyncio.sleep(0.15)
+                await ws.send(json.dumps({"type": "bargein"}))
+
+                deadline = asyncio.get_running_loop().time() + 2.0
+                while asyncio.get_running_loop().time() < deadline:
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.25)
+                    except asyncio.TimeoutError:
+                        if any(m.get("type") == "interrupted" for m in received_json):
+                            break
+                        continue
+                    if isinstance(raw, str):
+                        received_json.append(json.loads(raw))
+                    if any(m.get("type") == "interrupted" for m in received_json):
+                        break
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+        return received_json
+
+    msgs = asyncio.run(_run())
+    ev_types = [e["type"] for e in observed_events]
+    assert "pipeline.mode" in ev_types
+    assert "stt.final" in ev_types
+    assert any(m.get("type") == "interrupted" for m in msgs)
