@@ -191,3 +191,80 @@ def test_resample_antialiasing_and_bargein_id():
         assert out2 == {"type": "interrupted"}
 
     asyncio.run(_run())
+
+def test_ws_multiturn_bargein_and_turn2_recovery():
+    """Verify Turn 1 -> bargein(id) -> interrupted(id) -> immediate Turn 2 over same WS."""
+    import socket
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    observed_events = []
+
+    async def _run():
+        transport, _pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode="pipecat",
+            use_real_local=False,
+            emit=observed_events.append,
+            forward_speak_events=True,
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        received_json = []
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+                # Turn 1
+                await ws.send(json.dumps({"type": "text", "text": "turn one hello"}))
+                # Barge-in with correlation id
+                await ws.send(json.dumps({"type": "bargein", "id": "bi-turn1"}))
+                deadline = asyncio.get_event_loop().time() + 5.0
+                got_ack = False
+                while asyncio.get_event_loop().time() < deadline:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
+                    if isinstance(raw, str):
+                        msg = json.loads(raw)
+                        received_json.append(msg)
+                        if msg.get("type") == "interrupted" and msg.get("id") == "bi-turn1":
+                            got_ack = True
+                            break
+                assert got_ack, f"missing interrupted ack with id bi-turn1: {received_json}"
+
+                # Immediate Turn 2 on same WS connection
+                await ws.send(json.dumps({"type": "text", "text": "turn two lagos weather"}))
+                got_t2 = False
+                deadline2 = asyncio.get_event_loop().time() + 5.0
+                while asyncio.get_event_loop().time() < deadline2:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
+                    if isinstance(raw, str):
+                        msg = json.loads(raw)
+                        received_json.append(msg)
+                        if msg.get("type") == "stt.final" and "lagos" in str(msg.get("text", "")).lower():
+                            got_t2 = True
+                            break
+                assert got_t2, f"missing Turn 2 stt.final over WS: {received_json}"
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+        return received_json
+
+    msgs = asyncio.run(_run())
+    stt_finals = [e for e in observed_events if e.get("type") == "stt.final"]
+    assert len(stt_finals) >= 2, f"expected >=2 stt.final events, got {stt_finals}"
+    assert "turn one" in stt_finals[0].get("text", "").lower()
+    assert "lagos" in stt_finals[-1].get("text", "").lower()
+    assert any(m.get("type") == "interrupted" and m.get("id") == "bi-turn1" for m in msgs)
