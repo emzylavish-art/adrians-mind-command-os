@@ -37,7 +37,8 @@
       "src/lib/mind/kimi/account-workspace.test.ts",
       "src/lib/mind/kimi/hosted/builder-instructions.ts",
       "src/lib/mind/kimi/file-reconciliation.ts",
-      "src/lib/mind/kimi/hosted/file-receipts.test.ts"
+      "src/lib/mind/kimi/hosted/file-receipts.test.ts",
+      "src/lib/mind/kimi/project-workspace.test.ts"
     ]
   },
   "verification": [
@@ -51,7 +52,8 @@
     "Added account-workspace PGlite regression for an A→B→A sequence: account generation advances to 3 and an ACP write carrying generation 1 is rejected despite the content hash returning to A.",
     "Added shared-generation ABA regression across accountFileOperation and persistWorkspaceFileOperation, plus generation updates on hosted rename/delete. Builder prompt hash now covers the added file-write safety contract.",
     "Extended account-workspace PGlite tests to assert source/destination generation changes after reviewed rename and delete reconciliation.",
-    "Added migration-plan and PGlite assertions for expected_generation in the immutable receipt."
+    "Added migration-plan and PGlite assertions for expected_generation in the immutable receipt.",
+    "The first full unit run found the existing project-workspace PGlite fixture did not apply migration 0045. Added the migration to that fixture so all file-workspace tests exercise the new generation table."
   ],
   "risks": "The direct dev-user filesystem API still uses the legacy saveWorkspaceFile boolean path; it is transaction-atomic and reports unknown acknowledgement, but does not yet expose caller-supplied durable operation IDs. Cross-path writes through accountFileOperation are guarded by content revision and generation comparisons, but should be exercised with independent PostgreSQL connections before release. PGlite tests are not a substitute for two-worker PostgreSQL concurrency/fault-injection tests. Migration 0045 must be applied before ACP durable receipts are used. Same-operation concurrent reservation is serialized by the PostgreSQL unique owner+operation key; PGlite verifies sequential replay semantics, but independent-connection race behavior still requires a disposable PostgreSQL test before release. PGlite validates atomicity and replay behavior; independent PostgreSQL connections and a real multi-process filesystem race remain required release-gate tests. The shared account-file generation fence is now wired through accountFileOperation write/rename/delete. Independent PostgreSQL multi-connection tests remain required to validate lock ordering and unique operation reservations under true concurrent sessions. Reads from the ACP tool surface now carry generation snapshots. Two independent PostgreSQL connections and crash/restart testing remain the final release proof; local PGlite coverage is not a production concurrency certification. All inspected mind_kimi_file write/delete/rename paths now update generation state. Independent PostgreSQL multi-connection concurrency remains the final external verification requirement.",
   "handoff": "Review migration 0045 and run two independent PostgreSQL connections against a disposable database: race A/B writes, lose the commit acknowledgement, replay A after B, reuse an operation ID with altered content, and verify owner isolation. Apply migration only in a non-production environment. Do not merge/deploy until the PostgreSQL race suite passes."
