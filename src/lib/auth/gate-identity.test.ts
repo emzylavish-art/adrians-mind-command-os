@@ -615,11 +615,11 @@ describe("gate JWKS circuit breaker", () => {
       if (calls === 2) return new Promise<GateJwks | null>((resolve) => { resolveSuccessfulRefresh = resolve; });
       return new Promise<GateJwks | null>((resolve) => { resolveFailedRefresh = () => resolve(null); });
     }, () => clock);
-    const prime = await getKey({ alg: "EdDSA", kid: oldKey.kid });
+    const prime = await getKey({ alg: "EdDSA", kid: oldKey.kid }, {} as never);
     assert.ok(prime);
     clock += 300_001;
 
-    const firstRefresh = getKey({ alg: "EdDSA", kid: newKey.kid });
+    const firstRefresh = getKey({ alg: "EdDSA", kid: newKey.kid }, {} as never);
     const failedRefresh = getKey({ alg: "EdDSA", kid: newKey.kid });
     await Promise.resolve();
     await Promise.resolve();
