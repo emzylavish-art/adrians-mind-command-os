@@ -39,3 +39,15 @@ test("the connections board exposes setup categories when no service is verified
   assert.match(source, /showWaiting \|\| needle \|\| connected\.length === 0 \?/);
   assert.match(source, /<details key=\{band\.label\}[^\n]*open=\{needle\.length > 0\}/);
 });
+
+test("onboarding announces both progress and guidance as steps change", () => {
+  const source = read("src/components/mind/first-steps.tsx");
+  const start = source.indexOf('<div aria-live="polite" aria-atomic="true">');
+  const end = source.indexOf('<div className="mt-3 flex flex-wrap gap-2">', start);
+  assert.ok(start >= 0 && end > start);
+  const announcement = source.slice(start, end);
+  assert.match(announcement, /Step \{state\.step \+ 1\} of \{FIRST_STEPS\.length\}/);
+  assert.match(announcement, /\{step\.title\}/);
+  assert.match(announcement, /\{step\.body\}/);
+  assert.match(announcement, /aria-hidden="true"/);
+});
