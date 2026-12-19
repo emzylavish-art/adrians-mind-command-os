@@ -58,12 +58,16 @@ export async function defaultJwksFetch(
     if (!res.ok) {
       if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) {
         circuits.failure(GATE_JWKS_CIRCUIT_KEY, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
+      } else {
+        // A non-retryable refusal (403/404) still means the JWKS host answered.
+        circuits?.success(GATE_JWKS_CIRCUIT_KEY);
       }
       return null;
     }
-    const body = (await res.json()) as GateJwks;
+    const body = (await res.json().catch(() => null)) as GateJwks | null;
     if (!Array.isArray(body?.keys)) {
-      circuits?.failure(GATE_JWKS_CIRCUIT_KEY, { status: null });
+      // A 2xx reply with an unusable key set is a malformed answer, not an outage.
+      circuits?.success(GATE_JWKS_CIRCUIT_KEY);
       return null;
     }
     circuits?.success(GATE_JWKS_CIRCUIT_KEY);

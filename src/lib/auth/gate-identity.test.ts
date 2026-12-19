@@ -578,6 +578,37 @@ describe("gate JWKS circuit breaker", () => {
     }
   });
 
+  it("resolves a half-open JWKS trial on a 403 refusal or a malformed 2xx key set", async () => {
+    const original = globalThis.fetch;
+    const { CircuitRegistry } = await import("../mind/integration-resilience.ts");
+    let clock = 55_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    let mode: "outage" | "refused" | "malformed" = "outage";
+    const url = uniqueUrl();
+    globalThis.fetch = (async () => {
+      if (mode === "outage") return new Response("down", { status: 503 });
+      if (mode === "refused") return new Response("denied", { status: 403 });
+      return new Response(JSON.stringify({ keys: "nope" }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      assert.equal(await defaultJwksFetch(url, circuits), null);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "open");
+      clock += 6_000;
+      mode = "refused";
+      assert.equal(await defaultJwksFetch(url, circuits), null);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "closed", "a 403 refusal is an answer, not an outage");
+      mode = "outage";
+      assert.equal(await defaultJwksFetch(url, circuits), null);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "open");
+      clock += 6_000;
+      mode = "malformed";
+      assert.equal(await defaultJwksFetch(url, circuits), null);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "closed", "a malformed 2xx key set is not an outage");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it("fails closed when a cached signing key is older than the JWKS TTL and refresh fails", async () => {
     const key = await makeKey("k-expired-cache");
     const url = uniqueUrl();

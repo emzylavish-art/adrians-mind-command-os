@@ -43,4 +43,22 @@ describe("account mail circuit breaker", () => {
     assert.equal(await sendAccountMail(config, "verify", "o@example.com", "tok-bad", { fetch: bad, circuits }), false);
     assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed");
   });
+
+  it("a 422 refusal and a receipt-less 2xx both release a half-open trial lease", async () => {
+    let clock = 2_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const failing = (async () => response(503)) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-1", { fetch: failing, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "open");
+    clock += 6_000;
+    const refused = (async () => response(422, {})) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-2", { fetch: refused, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a 422 refusal is an answer, not an outage");
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-3", { fetch: failing, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "open");
+    clock += 6_000;
+    const receiptless = (async () => response(200, {})) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-4", { fetch: receiptless, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a receipt-less 2xx still means Resend answered");
+  });
 });
