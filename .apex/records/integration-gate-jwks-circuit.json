@@ -9,10 +9,11 @@
     "Two 503 replies open a threshold-2 registry; one healthy reply after the cooldown closes it.",
     "A token for a cached key still verifies through gateKeyResolver while the breaker is open and no extra fetch happens.",
     "Existing gate-identity tests (24) stay green.",
-    "A cached key verifies while fresh and the breaker is open, but after 300 seconds a failed refresh evicts it and token verification fails closed with exactly one refresh attempt."
+    "A cached key verifies while fresh and the breaker is open, but after 300 seconds a failed refresh evicts it and token verification fails closed with exactly one refresh attempt.",
+    "Concurrent stale refreshes are race-safe: a failed request cannot evict a newer successful cache entry."
   ],
   "implementation": {
-    "summary": "Exported defaultJwksFetch with an optional CircuitRegistry, admitted on gate-identity:jwks, recorded failures for timeout/transport/5xx/429/408 and malformed bodies, closed on valid keys; added a behavioural test covering open, cached verification, and recovery; documented in resilience.md. Added a strict JWKS cache-expiry boundary: if a refresh fails after the 300-second TTL, the stale key is evicted and cannot continue authenticating newly signed tokens. Added an injectable clock and regression test.",
+    "summary": "Exported defaultJwksFetch with an optional CircuitRegistry, admitted on gate-identity:jwks, recorded failures for timeout/transport/5xx/429/408 and malformed bodies, closed on valid keys; added a behavioural test covering open, cached verification, and recovery; documented in resilience.md. Added a strict JWKS cache-expiry boundary: if a refresh fails after the 300-second TTL, the stale key is evicted and cannot continue authenticating newly signed tokens. Added an injectable clock and regression test. Added race protection so a failed refresh only evicts the exact stale entry it observed; if another request already published a newer entry, that entry remains usable. Documented the bounded cache lifetime.",
     "files": [
       "src/lib/auth/gate-identity.server.ts",
       "src/lib/auth/gate-identity.test.ts"
@@ -21,7 +22,8 @@
   "verification": [
     "node --experimental-strip-types --test src/lib/auth/gate-identity.test.ts -> 25 pass, 0 fail",
     "npx tsc --noEmit -p tsconfig.json -> exit 0",
-    "New regression: a fresh cached key verifies; after 300,001 ms with refresh failure, verification returns null and only one refresh attempt occurs. CI receipt pending for the current branch head."
+    "New regression: a fresh cached key verifies; after 300,001 ms with refresh failure, verification returns null and only one refresh attempt occurs. CI receipt pending for the current branch head.",
+    "Added concurrent-refresh regression: two stale-cache requests race, one refresh succeeds and the other fails; the newer key remains cached without an extra fetch. CI receipt pending for the final branch head."
   ],
   "risks": "During a JWKS outage, cached keys remain usable only until the 300-second TTL. After expiry, authentication fails closed until a fresh JWKS is available; this intentionally trades availability for revocation correctness."
 }
