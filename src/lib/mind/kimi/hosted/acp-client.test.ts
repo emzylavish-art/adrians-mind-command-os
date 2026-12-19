@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { ADRIAN_OS_BUILDER_OUTPUT, ADRIAN_OS_BUILDER_VERSION } from "../../adrian-os-skill.ts";
+import { builderInstructions } from "./builder-instructions.ts";
 import { describe, it } from "node:test";
 import { closeHostedCodingSession, probeKimiAcp, runCodingTurn, runHostedPrompt } from "./acp-client.ts";
 
