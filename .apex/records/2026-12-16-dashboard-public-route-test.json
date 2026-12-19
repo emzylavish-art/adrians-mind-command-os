@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "objective": "Repair the deterministic public-dashboard test failure discovered in the P0 baseline by aligning its source assertion with the current /dashboard route wrapper without weakening its public/no-access-gate checks.",
+  "constraints": "Test-only change. Preserve assertions that the active route has no sign-in/owner gate and renders AgentCommandCenter. Do not alter runtime behavior, auth policy, production state or unrelated files. Do not delete the failing assertion without replacing it with an assertion for the current accessible route structure.",
+  "sourceOfTruth": "Current route source src/routes/dashboard.tsx, the actual component chain, exact Node 22 failing assertion from src/lib/mind/dashboard/require-dashboard-user.test.ts, and repository baseline report at commit 87d96e65efad2587682e4995bb767aa898290b7e.",
+  "scope": "Update the source-level dashboard route contract test to recognize the component-arrow wrapper, assert the <main> landmark contains AgentCommandCenter, preserve the no-gate assertions and existing legacy-shell checks, then rerun the focused test and full Node 22 suite.",
+  "acceptanceCriteria": [
+    "The test asserts the current /dashboard route component structure, including a <main> landmark that contains <AgentCommandCenter />.",
+    "The test continues to reject requireDashboardUser/beforeLoad access gates in the route and command center.",
+    "The previously failing test passes alone under Node 22 without deleting or loosening the relevant access/route assertions.",
+    "The full repository test suite is rerun at the final source state and its exact pass/fail/skip counts are recorded.",
+    "The single test-file change passes targeted lint, APEX gate and diff checks, and is committed and pushed without merge/deployment."
+  ],
+  "implementation": {
+    "summary": "Updated the public dashboard contract test to match the current component-arrow wrapper and assert its <main> landmark contains AgentCommandCenter. Preserved the route/command-center no-auth-gate assertions and the existing legacy shell checks. No runtime code changed.",
+    "files": [
+      "src/lib/mind/dashboard/require-dashboard-user.test.ts"
+    ]
+  },
+  "verification": [
+    "Pre-change full Node 22 suite at 87d96e65efad2587682e4995bb767aa898290b7e: 3,874 passed, 1 failed, 6 skipped across 3,881 tests.",
+    "The failing assertion was reproduced in isolation: it expected /component: AgentCommandCenter/ while src/routes/dashboard.tsx uses component: () => (<main><AgentCommandCenter /></main>).",
+    "Node 22 focused route test — exit 0, 1/1 passed.",
+    "./node_modules/.bin/eslint src/lib/mind/dashboard/require-dashboard-user.test.ts — exit 0.",
+    "Final full Node 22 scripts/run-tests.mjs after the test correction — exit 0; 3,875 passed, 0 failed, 6 skipped across 3,881 tests and 564 suites (355,387 ms).",
+    "git diff --check and final git diff --cached --check — passed; the first staged check caught a trailing space in this task record, which was removed. npm run apex:guard — passed and exactly covered the one engineering test file; remote push/HEAD verification is pending."
+  ],
+  "risks": "The full Node 22 suite takes about six minutes. The repository-wide typecheck remains blocked by environment memory/I/O limits as documented in the baseline report; this test-only patch does not address it. No auth or production behavior is being changed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "recorded-before-test-correction",
+    "lastSuccessfulAction": "The source assertion now matches the active route wrapper; focused test and ESLint pass, and the full Node 22 suite passes all 3,875 active tests with 6 skipped.",
+    "lastFailedAction": "Before the correction, the full suite had one deterministic stale component-shorthand assertion; fixed and verified at the current source state.",
+    "nextAction": "Stage and review the one-file test diff and task record, run APEX gate, commit and push without force, then verify remote HEAD."
+  }
+}
