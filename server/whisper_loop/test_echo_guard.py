@@ -138,3 +138,22 @@ def test_mdf_skips_silent_ref_onset_and_recovers_cold_shadow_divergence():
     mic_sig = rng.standard_normal(320) * 500.0
     g.process(mic_sig, ref_loud)
     assert float(np.abs(g.W).max()) == 0.0
+
+def test_mdf_skips_fg_reset_on_silent_ref_tail():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(25)
+    g = MdfEchoGuard(taps_ms=200, dual=True, floor_rms=30.0)
+    g.adapt = False
+    # Prime X_hist with active playback, then set a converged Wf before the silent tail
+    ref_active = rng.standard_normal(320) * 3000.0
+    g.process(ref_active * 0.25, ref_active)
+    g.Wf[:] = 0.25
+    g.W[:] = 0.25
+    prev_resets = g.resets
+    # Playback ends (silent reference tail rms ~3) while late room tail/noise remains on mic
+    for _ in range(5):
+        ref_tail = rng.standard_normal(320) * 3.0
+        mic_tail = rng.standard_normal(320) * 150.0
+        g.process(mic_tail, ref_tail)
+    assert g.resets == prev_resets
+    assert float(np.abs(g.Wf).max()) > 0.0

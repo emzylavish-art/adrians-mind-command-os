@@ -161,8 +161,10 @@ class EchoCancelIn(FrameProcessor):
             and m_e < self.level_k * self._level_erl * self._level_env
         )
         if r_e > 1e6 and self._level_env > 1e6:
+            # Double-talk only adds energy to mic; never let speech exceeding 2x learned ERL poison _erl_hist.
+            dt_guard = self._level_erl is not None and m_e >= min(self.level_k, 2.0) * self._level_erl * self._level_env
             r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
-            if float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
+            if not dt_guard and float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
                 ratio = min(max(m_e / self._level_env, 1e-4), self.level_erl_cap)
                 self._erl_hist.append(ratio)
                 self._level_erl = float(np.median(self._erl_hist))

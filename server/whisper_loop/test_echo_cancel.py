@@ -352,3 +352,46 @@ def test_res_gain_erl_ref_scales_down_on_loud_coupling():
     assert ec_m12.level_gated >= 10 and ec_m6.level_gated >= 10
     # Loud -6 dB coupling is 2x louder in input, yet ERL-scaled soft-mute keeps output RMS <= -12 dB output RMS
     assert rms_m6 <= rms_m12 * 1.15
+
+def test_level_gate_double_talk_does_not_poison_erl():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(52)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 8000, 16000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    # True -12 dB echo (power ratio ~0.0625)
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25
+    # Sustained double-talk (frames 12..30) whose peaks stay below 0.75 * max(|ref|)
+    user = np.zeros_like(echo)
+    user[12 * 320:30 * 320] = np.clip(rng.normal(0, 5000, 18 * 320), -12000, 12000)
+    mic = echo + user
+
+    ec = EchoCancelIn(
+        ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+        res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+    )
+    ec.guard.process = lambda m, r: m.astype(np.float64)
+    async def push(f, dd): pass
+    ec.push_frame = push
+
+    async def go():
+        erl_max = 0.0
+        for n in range(35):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+            if ec._level_erl is not None:
+                erl_max = max(erl_max, ec._level_erl)
+        return erl_max
+
+    erl_max = asyncio.run(go())
+    assert ec._level_erl is not None
+    # Without the 2x double-talk ERL guard, sustained double-talk poisoned _level_erl to 0.50 (level_erl_cap)
+    assert erl_max < 0.15, f"double-talk poisoned ERL up to {erl_max}"

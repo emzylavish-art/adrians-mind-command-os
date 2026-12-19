@@ -256,7 +256,7 @@ class MdfEchoGuard:
             elif em > floor_e and ((ebg > 1.25 * efg and efg < 0.8 * em) or ebg > 2.0 * max(efg, em)):
                 self.W[:] = self.Wf
                 self.bg_hist[:] = self.res_hist
-            elif em > floor_e and efg > 1.1 * em:
+            elif em > floor_e and float(ref @ ref) >= self.ref_floor_e and efg > 1.1 * em:
                 self.Wf[:] = 0.0; self.resets += 1
                 self.res_hist[:] = self.mic_hist  # output is now raw mic: stop cascading resets
         return out
