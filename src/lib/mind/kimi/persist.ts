@@ -64,16 +64,27 @@ export async function persistWorkspaceFileOperation(
     const sql = suppliedSql ?? await getSql();
     if (!sql.transaction) return { status: "rejected", error: "Atomic file persistence is unavailable. Nothing was persisted." };
     return await sql.transaction(async (tx) => {
+      // Reserve the operation ID first. The unique owner+ID key serializes
+      // concurrent retries, including attempts that target different paths.
+      await tx.query(
+        `insert into mind_kimi_file_write_receipt
+         (user_id,operation_id,path,content_sha256,expected_revision,status)
+         values ($1,$2,$3,$4,$5,'pending') on conflict(user_id,operation_id) do nothing`,
+        [userId, intent.operationId, clean, contentSha256, intent.expectedRevision],
+      );
       const [prior] = await tx.query<{
         path: string; content_sha256: string; expected_revision: string | null;
-        result_revision: string; generation: number;
+        result_revision: string | null; generation: number | null; status: string;
       }>(
-        "select path,content_sha256,expected_revision,result_revision,generation from mind_kimi_file_write_receipt where user_id=$1 and operation_id=$2 for update",
+        "select path,content_sha256,expected_revision,result_revision,generation,status from mind_kimi_file_write_receipt where user_id=$1 and operation_id=$2 for update",
         [userId, intent.operationId],
       );
-      if (prior) {
-        if (prior.path !== clean || prior.content_sha256 !== contentSha256) {
-          return { status: "conflict", error: "This operation ID was already used for a different file write. Nothing was changed." } as const;
+      if (!prior || prior.path !== clean || prior.content_sha256 !== contentSha256) {
+        return { status: "conflict", error: "This operation ID was already used for a different file write. Nothing was changed." } as const;
+      }
+      if (prior.status === "committed") {
+        if (prior.result_revision === null || prior.generation === null) {
+          return { status: "unknown", error: "The stored operation receipt is incomplete. Reconcile before retrying." } as const;
         }
         const [state] = await tx.query<{ generation: number }>(
           "select generation from mind_kimi_file_write_state where user_id=$1 and path=$2 for update",
@@ -94,6 +105,9 @@ export async function persistWorkspaceFileOperation(
             generation: prior.generation,
           },
         } as const;
+      }
+      if (prior.status !== "pending") {
+        return { status: "unknown", error: "The stored operation receipt is not in a recoverable state." } as const;
       }
 
       await tx.query(
@@ -136,10 +150,8 @@ export async function persistWorkspaceFileOperation(
         [userId],
       );
       await tx.query(
-        `insert into mind_kimi_file_write_receipt
-         (user_id,operation_id,path,content_sha256,expected_revision,result_revision,generation)
-         values ($1,$2,$3,$4,$5,$6,$7)`,
-        [userId, intent.operationId, clean, contentSha256, intent.expectedRevision, resultRevision, generation],
+        "update mind_kimi_file_write_receipt set result_revision=$3,generation=$4,status='committed' where user_id=$1 and operation_id=$2 and status='pending'",
+        [userId, intent.operationId, resultRevision, generation],
       );
       return {
         status: "committed",
