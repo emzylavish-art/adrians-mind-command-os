@@ -91,7 +91,9 @@ export function gateKeyResolver(
       );
 
     let entry = jwksCache.get(url);
+    let refreshAttempted = false;
     if (!entry || now() - entry.fetchedAt > JWKS_CACHE_TTL_MS) {
+      refreshAttempted = true;
       const jwks = await jwksFetch(url);
       if (jwks) {
         entry = { jwks, fetchedAt: now() };
@@ -106,7 +108,7 @@ export function gateKeyResolver(
     }
 
     let key = entry ? findKey(entry.jwks) : undefined;
-    if (!key) {
+    if (!key && !refreshAttempted) {
       const jwks = await jwksFetch(url);
       if (jwks) {
         entry = { jwks, fetchedAt: now() };
