@@ -20,18 +20,15 @@
   "implementation": {
     "summary": "Added migration 0045 with owner/path generation state and owner-scoped immutable write receipts. Added persistWorkspaceFileOperation with transaction locking, content binding, monotonic generations, idempotent receipt replay and stale-revision rejection. ACP writes now use session-scoped operation IDs, persist before local materialization, recover lost acknowledgements, and refuse to replay superseded historical receipts. Legacy saveWorkspaceFile now commits the artifact, generation state and runtime-ready record atomically. Direct hosted writes report unconfirmed account-store persistence as outcome=unknown with reconciliationRequired=true. Updated Kimi feature matrix and migration-plan tests. Operation IDs are reserved inside the same transaction using a unique owner+operation primary key and pending/committed receipt state, so concurrent retries serialize before file locking. Replay checks both the account generation and the original expected revision; a replay cannot materialize over newer unpersisted local bytes. Receipt reservation rows have explicit pending/committed/conflict states; precondition failures become terminal conflict receipts rather than stranded pending records. Same-operation concurrent retries serialize on the unique owner+operation key.",
     "files": [
-      ".apex/records/kimi-file-write-receipts.json",
       "migrations/0045_kimi_file_write_receipts.sql",
       "scripts/migration-plan.test.mjs",
-      "docs/KIMI_FEATURE_MATRIX.md",
-      "src/lib/mind/kimi/persist.ts",
-      "src/lib/mind/kimi/persist.test.ts",
-      "src/lib/mind/kimi/hosted/file-receipts.ts",
-      "src/lib/mind/kimi/hosted/file-receipts.test.ts",
-      "src/lib/mind/kimi/hosted/acp-client.ts",
-      "src/lib/mind/kimi/hosted/acp-client.test.ts",
       "src/lib/mind/kimi/hosted-files.server.ts",
-      "src/lib/mind/kimi/hosted-files.test.ts"
+      "src/lib/mind/kimi/hosted-files.test.ts",
+      "src/lib/mind/kimi/hosted/acp-client.test.ts",
+      "src/lib/mind/kimi/hosted/acp-client.ts",
+      "src/lib/mind/kimi/hosted/file-receipts.ts",
+      "src/lib/mind/kimi/persist.test.ts",
+      "src/lib/mind/kimi/persist.ts"
     ]
   },
   "verification": [
