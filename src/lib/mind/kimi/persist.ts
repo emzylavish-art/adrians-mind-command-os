@@ -72,7 +72,7 @@ export async function persistWorkspaceFileOperation(
         [userId, intent.operationId],
       );
       if (prior) {
-        if (prior.path !== clean || prior.content_sha256 !== contentSha256 || prior.expected_revision !== intent.expectedRevision) {
+        if (prior.path !== clean || prior.content_sha256 !== contentSha256) {
           return { status: "conflict", error: "This operation ID was already used for a different file write. Nothing was changed." } as const;
         }
         const [state] = await tx.query<{ generation: number }>(
