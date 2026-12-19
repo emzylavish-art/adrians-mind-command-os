@@ -1,6 +1,6 @@
 # Account 1 architecture inventory
 
-**Evidence snapshot:** current checkout on `arena/a104e426-adrians-mind-command-os`, including code commit `3376c086` (record-count ceiling removal). This is a repository inspection, not a live production audit. No production database was queried and no live harvest or external capability execution was performed.
+**Evidence snapshot:** current checkout on `arena/a104e426-adrians-mind-command-os`, code commit `3376c086` (record-count ceiling removal), plus local documentation commit `6024cca` (scale design). This is a repository inspection, not a live production audit. No production database was queried and no live harvest or external capability execution was performed.
 
 Status labels: **verified existing** means code/schema/docs exist; **verified functional** means a relevant automated test or hosted check exercised the behavior; **incomplete** means some of the lifecycle exists but the full requested behavior is not present; **unknown** means the repository does not establish the claim.
 
@@ -8,11 +8,11 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 
 - The repository has multiple mature settings surfaces and several persistence patterns, but no central typed settings-definition registry was found in the inspected paths. Settings are modules/components connected to account-scoped browser storage, server-side owner/workspace records, or direct browser storage depending on feature. This is **verified existing; centrally governed/settings-wide completeness is incomplete**.
 - `AccountPreferencesProvider` namespaces browser local-storage keys by owner ID and provides an in-memory session fallback. It prevents accidental reuse of another account's local settings, but is not cross-device/server synchronization. **Verified existing** by `account-preferences.ts` and its tests.
-- Appearance is split: account `InterfacePrefs` stores custom colors/font; the OS shell stores `obsidian | graphite | daylight`, contrast, and motion separately under unscoped local-storage keys and applies separate `data-adrian-*` attributes. A single application-wide appearance source and one complete precedence model are **not verified**.
+- Appearance/accessibility controls are split across multiple authorities: account `InterfacePrefs` (`mind.interface.v2` via owner-namespaced account preferences); app shell dark/light/system (`amcos.theme.v1` → `data-theme`); OS shell `obsidian | graphite | daylight` (`adrian:os-theme` → `data-adrian-theme`); app-level motion choice (`MOTION_KEY`); OS motion/contrast (`adrian:os-motion`, `adrian:os-contrast` → `data-adrian-*`); and account accessibility text scale/spacing/contrast. Some controls overlap but apply different DOM attributes/stores. A single application-wide source, ownership policy, and full precedence/migration model are **not verified**.
 - Skill Forge is a validated, owner-scoped catalog with a separate global harvest catalog, history, provenance-by-source-URL, status, permissions, brokered execution, approval records, and event evidence. Its current scale design is not suitable for an arbitrarily growing catalog: each owner/global catalog is a JSONB document, reads and writes load/replace whole arrays, `/api/mind/skills?view=forge` returns the whole merged catalog, and the client searches in memory. The parser's arbitrary 10,000-row ceiling has been removed and a 10,001-row synthetic validation test passes; this is not a large-catalog storage/search implementation. **Scale architecture remains incomplete**.
 - The Skill Forge catalog seed currently contains **20 records across all 10 taxonomy categories**. The harvester knows **7 configured public directory URLs** and GitHub has a separate public-skill-source inspector; this is not evidence that any source has been live-harvested or that external tools are executable. No database connection was used to establish the live catalog count.
 - The existing MCP registry is separate from Skill Forge and must remain the execution/configuration authority for MCP connections. It has owner-scoped records, encrypted secrets when configured, enabled/disabled state, and existing transport/policy enforcement. Skill Forge binds only to an exact currently-listed owner MCP tool and still goes through the existing registry caller.
-- The previously unfinished scheduled-harvest reliability work is committed and pushed. PR #153 remains open/draft. The managed-browser screenshot/control job subsequently passed; the final `gh pr checks 153` snapshot showed every listed check passing.
+- The previously unfinished scheduled-harvest reliability work is committed and pushed. PR #153 remains open/draft. Prior remote head `1c20080` had a full green check snapshot; on remote head `74a8f4a`, the latest observed snapshot had APEX, dependency diagnostic, interface inventory, iOS app build and selected native-vault jobs passing while multiple build, test, browser and migration jobs were still pending. Do not treat that partial snapshot as full green.
 - No specialist multi-agent orchestration tool is exposed in this session. No agents are claimed as launched; work is being sequenced with explicit ownership boundaries.
 
 ## Settings inventory (initial pass)
@@ -55,7 +55,7 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 
 ### Catalog work queue
 
-1. Replace monolithic read/write architecture with normalized, owner-scoped rows and stable pagination/search before attempting large catalogs. The parser's fixed row-count ceiling is removed; preserve seed and JSONB data through an additive/backfillable migration and keep current endpoints compatible during transition.
+1. Replace monolithic read/write architecture with normalized, owner-scoped rows and stable pagination/search before attempting large catalogs. The parser's fixed row-count ceiling is removed; preserve seed and JSONB data through an additive/backfillable migration and keep current endpoints compatible during transition. Design notes: `docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md`.
 2. Make history delta/event-oriented or otherwise avoid duplicating a growing full catalog per revision; define retention based on operational policy rather than a product-count ceiling.
 3. Add explicit identity candidates/confidence and source provenance/version fields; avoid name-only automatic merges.
 4. Add indexed server-side filtering and pagination; benchmark synthetic datasets with disclosed sizes. Do not state million-row readiness until actually measured.
@@ -74,15 +74,15 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 ## Blueprint/source availability
 
 - The connected Notion integration is disconnected in this session, so no live Notion page was read. Repository document `docs/NOTION_BLUEPRINT_SOURCES.md` records historical source-page references and summarized requirements; this inventory treats that as repository documentation, not a fresh Notion verification.
-- Available first-party repository architecture references include `docs/ADRIAN_OS_KIMI_MASTER_BLUEPRINT.txt`, `docs/IMPLEMENTATION_ARCHITECTURE.md`, `docs/COMMAND_CENTER_TARGET_ARCHITECTURE.md`, `docs/AGENT_AUTONOMY_AND_APPROVAL_CONTRACT.md`, `docs/SECURITY_AND_PERMISSIONS.md`, `docs/SKILL_FORGE.md`, and `docs/INTEGRATIONS.md`.
+- Available first-party repository architecture references include `docs/ADRIAN_OS_KIMI_MASTER_BLUEPRINT.txt`, `docs/IMPLEMENTATION_ARCHITECTURE.md`, `docs/COMMAND_CENTER_TARGET_ARCHITECTURE.md`, `docs/AGENT_AUTONOMY_AND_APPROVAL_CONTRACT.md`, `docs/SECURITY_AND_PERMISSIONS.md`, `docs/SKILL_FORGE.md`, `docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md`, and `docs/INTEGRATIONS.md`.
 - No external research or source claims are needed for the findings above. This pass did not verify current third-party API/pricing/licensing statements.
 
 ## Integration/release status
 
 - Account submissions inspected in this pass: none; no other account branches were read.
-- PR #153: open/draft, current head `1c200803aa44362870b9164dda060864357349d9`; do not merge.
-- Hosted check snapshot for current PR head: all listed checks passed, including APEX, build, typecheck, script tests, four unit shards, migration rehearsal, repo gates, native-vault/runtime, accessibility, transitions, zoom, WebKit layout, and managed-browser controls/screenshots (run `50464073520`).
-- Local verification after removing the arbitrary record-count ceiling: 37 focused Skill Forge/migration tests pass, including 10,001 synthetic catalog records; full `npm test` passed 4,454, failed 0, skipped 6 (4,460 total); `npx tsc --noEmit`, scoped ESLint, production build and APEX base gate passed. Hosted checks currently apply to the previous PR head until this new code is pushed.
+- PR #153: open/draft, current remote head `74a8f4a007e316c5ded734627e10137c7d82944c`; do not merge.
+- Prior head `1c20080` had all listed checks pass, including managed-browser controls/screenshots. For current head `74a8f4a`, APEX passed; build, typecheck, unit shards, browser, migration, runtime and native-vault checks were pending in the latest `gh pr checks 153` snapshot.
+- Local verification after removing the arbitrary record-count ceiling: 37 focused Skill Forge/migration tests pass, including 10,001 synthetic catalog records; full `npm test` passed 4,454, failed 0, skipped 6 (4,460 total); `npx tsc --noEmit`, scoped ESLint, production build and APEX base gate passed.
 
 ## Risks / unknowns
 

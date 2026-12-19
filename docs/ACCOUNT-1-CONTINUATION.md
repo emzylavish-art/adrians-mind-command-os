@@ -2,53 +2,43 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Code HEAD at this checkpoint:** `3376c086` (`fix(skills): remove arbitrary catalog record ceiling`)
-**Last confirmed push:** `0a8e614` (`docs(account-1): record architecture inventory and checkpoint`) to `origin/arena/a104e426-adrians-mind-command-os`; code commit `3376c086` is committed locally but not yet pushed.
+**Remote HEAD at this checkpoint:** `74a8f4a007e316c5ded734627e10137c7d82944c` on `arena/a104e426-adrians-mind-command-os`
+**Latest confirmed push:** `74a8f4a` to `origin/arena/a104e426-adrians-mind-command-os`
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Working tree at checkpoint update:** checkpoint text is being updated; no other changes are intended.
+**Working tree:** catalog scale design and architecture evidence updates are committed locally in `6024cca`; latest remote push is still `74a8f4a`, and the documentation commit is not yet pushed.
 
 ## Current responsibilities and ownership
 
 - Continue Account 1 work on settings ecosystem, capability metadata/catalog foundations, shared contracts, integration validation, architectural inventory, and production-readiness records.
-- Respect Account 2 dashboard, Account 3 adapters/orchestration, and Account 4 visual implementation ownership. No other account branches were inspected.
-- No multi-agent deployment tool is exposed in this session. No specialist agents have been claimed as launched; cover the responsibilities through bounded sequential reviews.
-- Notion connector lookup returned `disconnected`. No live Notion content was read; repository docs contain historical blueprint-source notes. Continue from verifiable repository evidence without blocking on Notion.
+- Respect Account 2 dashboard, Account 3 adapters/orchestration, and Account 4 visual implementation ownership. No other account branches were read.
+- No multi-agent deployment tool is exposed in this session. No specialist agents have been claimed as launched; cover responsibilities through bounded sequential reviews.
+- Notion connector lookup returned `disconnected`. No live Notion content was read; repository docs contain historical blueprint-source notes. Continue from repository evidence without blocking on Notion.
 
-## Completed in the previous work package
+## Existing Skill Forge delivery preserved
 
-- Skill Forge scheduled harvesting has an expiring DB lease, reclaim after worker crash, token-fenced writes against stale holders, and short retry after ordinary failure.
-- Migration and tests cover lease columns, expired lease reclaim, active-lease refusal, stale-holder fencing, and failure recovery.
-- Latest code/test/APEX-record fixes were committed and pushed as `1c20080` after fast-forwarding a remote migration-regex fix; no force-push was used.
-- PR #153 remains open/draft.
-
-## Verification and hosted state
-
-- Focused tests after removing the parser ceiling: 37 passed, 0 failed (`node --experimental-strip-types --test --test-concurrency=1 --test-timeout=120000 src/lib/mind/skills/skills-forge.test.ts scripts/migration-plan.test.mjs`), including 10,001 distinct synthetic records.
-- `npm test`: 4,454 passed, 0 failed, 6 skipped (4,460 total).
-- `npx tsc --noEmit`, scoped ESLint, production build (existing bundler warnings), `git diff --check`, local APEX base gate: passed for the ceiling removal and regression.
-- Current-head hosted APEX gate: passed.
-- Current-head hosted checks are green. The managed-browser controls/screenshots job completed successfully in run `50464073520`; `gh pr checks 153` showed all listed checks passing.
-- No live harvesting, paid API calls, merge, or production deployment occurred.
+- Skill Forge harvesting/recovery, stale-worker fencing, owner approvals/events, broker safeguards, and earlier verification history remain intact. No harvest, paid API call, execution, merge, or production deployment occurred in this continuation.
+- Removed the arbitrary parser-level 10,000-record ceiling in `3376c08`; a synthetic 10,001-record regression passes. This is a validator fix only, not proof of scalable persistence, API payload handling or search.
+- Verification for the parser change: focused tests 37 passed; full `npm test` 4,454 passed, 0 failed, 6 skipped; typecheck, scoped ESLint, production build, `git diff --check`, and APEX base gate passed.
+- Code and checkpoint documentation were pushed in `74a8f4a`. The architecture inventory is refreshed for the ceiling removal and accurately retains JSONB/full-response/client-filtering scale caveats.
+- Current-head hosted checks on `74a8f4a`: APEX, dependency diagnostic, interface inventory, iOS app build, iOS native vault, and Windows native vault passed in the latest observed snapshot. Build, typecheck, unit shards, migration, browser, runtime and other platform checks were still pending. Recheck before treating the hosted suite as green.
 
 ## Architecture audit findings
 
-See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository snapshot. Highest-priority real gaps:
+See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository snapshot. Highest-priority gaps:
 
-1. Skill Forge stores owner and global catalogs as whole JSONB documents; API loads whole records and UI searches in browser memory.
-2. The arbitrary `MAX_SKILLS = 10_000` validation ceiling is removed and tested at 10,001 synthetic records. This is only a validator fix; it does not solve whole-document storage, payload, or search limits.
-3. Owner catalogs and full snapshots in history grow with the catalog; no pagination/indexed search or scale benchmark exists.
-4. Settings have feature-specific persistence and validation but no central settings-definition registry was found. Account preference localStorage is owner-namespaced and local to a browser; OS-shell appearance/contrast/motion use a distinct unscoped localStorage contract.
-5. Seed catalog contains 20 records over the 10 taxonomy categories; 7 harvester source URLs are configured. Live production catalog size/source availability remain unknown.
+1. Skill Forge owner/global catalogs and history are whole JSONB documents/snapshots; API and UI operate on full catalogs; no pagination/indexed search or scale benchmark exists.
+2. Settings have feature-specific persistence and validation but no central settings-definition registry was found. Account preference localStorage is owner-namespaced and local to a browser; OS-shell appearance/contrast/motion use distinct unscoped keys.
+3. Appearance precedence is split across `amcos.theme.v1` (`data-theme` dark/light/system), OS shell `adrian:os-theme` (`data-adrian-theme` obsidian/graphite/daylight), app-level `MOTION_KEY` and OS `adrian:os-motion`, account interface appearance preferences, and accessibility text-scale/spacing settings. Multiple controls can coexist and apply separate document attributes. No unified precedence, migration, or cross-device settings contract is verified.
+4. Seed catalog contains 20 records over 10 taxonomy categories; 7 harvester source URLs are configured. Live production catalog size/source availability remain unknown.
 
-## In progress
+## Current design work
 
-- `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` and this continuation checkpoint are committed and pushed in `0a8e614`.
-- Removed the arbitrary parser-level 10,000-skill ceiling in `3376c086`; the synthetic 10,001-row validation regression passes. The change is committed locally and awaiting push; it does not solve whole-document persistence, API payload, or client-side search constraints.
+`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. It is a repository-grounded proposal only: no migration, production data change, or scale benchmark has been performed.
 
-## Next concrete steps
+## In progress / next steps
 
-1. Push verified code commit `3376c086` to the active branch and confirm the hosted checks.
-2. Inspect migrations, SQL interfaces, route consumers, and existing test fakes to design an additive catalog-row migration with resumable backfill, compatibility reads, stable cursor pagination, server filters, and safe concurrent revision semantics.
-3. Add scale and compatibility tests using clearly marked synthetic data; avoid claiming unrun benchmark sizes.
-4. Audit the appearance control lifecycle and define scope/precedence before changing the two separate theme stores.
-5. Maintain this checkpoint after each significant verified work package.
+1. Recheck hosted checks for pushed head `74a8f4a`; do not infer all green from the earlier partial snapshot. The local documentation-only commit `6024cca` should be pushed after final whitespace/APEX checks.
+2. Continue evidence gathering for catalog consumer/data compatibility and actual DB driver/migration capabilities before adding schema. Review the scale design against tested SQL backends; no assumed extension.
+3. Define settings ownership and precedence before changing any persistence: enumerate preference data, account-local vs browser-local scope, sync capability, theme and motion writers, runtime consumers, and reset/migration behavior. Keep dashboard and visual-surface implementations within their owning accounts.
+4. Add synthetic scale/compatibility tests only with explicit dataset sizes and do not claim unrun benchmark sizes.
+5. Maintain this checkpoint after significant verified work packages.
