@@ -68,7 +68,7 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 - Actual MCP execution remains in `src/lib/mind/mcp/registry.ts`; actual Skill Forge authorization/dispatch is in `src/lib/mind/skills/broker.ts` and its server/API wiring. Catalog rows cannot grant themselves permission.
 - Settings and visual consumers already use more than one appearance contract. Account 1 owns any future shared state/token interface; dashboard and other visual-surface implementation ownership remains with the relevant accounts. No other account branch was inspected in this pass.
 - Existing project docs include `docs/INTEGRATIONS.md`, `docs/INTEGRATION-CHECK-2026-12-18.md`, and historical C1/C2/C3/C4 audits; historical branch statements are not treated as current state without checking the current branch.
-- Current branch: `arena/a104e426-adrians-mind-command-os`; head `1c200803aa44362870b9164dda060864357349d9`; PR #153 is open and draft. No merge or production deployment was performed.
+- Current branch: `arena/a104e426-adrians-mind-command-os`; verified code/design head `b86514f9dd4a1a74794e1badc850008eb42b6538`; PR #153 is open and draft. No merge or production deployment was performed.
 - A Vercel PR check is green, but that check is not authorization for an owner-directed production release. No production behavior was inspected.
 
 ## Blueprint/source availability
@@ -80,8 +80,8 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 ## Integration/release status
 
 - Account submissions inspected in this pass: none; no other account branches were read.
-- PR #153: open/draft, current remote head `74a8f4a007e316c5ded734627e10137c7d82944c`; do not merge.
-- Prior head `1c20080` had all listed checks pass, including managed-browser controls/screenshots. For current head `74a8f4a`, APEX passed; build, typecheck, unit shards, browser, migration, runtime and native-vault checks were pending in the latest `gh pr checks 153` snapshot.
+- PR #153: open/draft, verified code/design head `b86514f9dd4a1a74794e1badc850008eb42b6538`; do not merge.
+- The immediately preceding `74a8f4a` workflow runs were superseded/cancelled; the complete hosted check set on `b86514f` concluded with all 29 checks successful, including build, typecheck, migration rehearsal, unit/script tests, browser/accessibility/WebKit and native-vault builds.
 - Local verification after removing the arbitrary record-count ceiling: 37 focused Skill Forge/migration tests pass, including 10,001 synthetic catalog records; full `npm test` passed 4,454, failed 0, skipped 6 (4,460 total); `npx tsc --noEmit`, scoped ESLint, production build and APEX base gate passed.
 
 ## Risks / unknowns
@@ -95,6 +95,6 @@ Status labels: **verified existing** means code/schema/docs exist; **verified fu
 ## Next concrete work
 
 1. Keep this continuation checkpoint current as evidence changes.
-2. Design and test an additive scalable Skill Forge storage/API migration (record rows, cursors, indexes, compatibility/backfill, history strategy) before implementing it.
-3. Start the settings lifecycle matrix, then address the appearance source-of-truth only after scope/consumer mapping.
+2. Review `docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` against actual SQL backend/migration support; design and test an additive catalog/API migration before implementing it.
+3. Continue the settings lifecycle matrix, then address appearance source-of-truth only after scope/consumer and account-vs-device mapping.
 4. Re-run security/ownership review and the relevant gates; push work only on this branch and keep PR #153 open/draft.

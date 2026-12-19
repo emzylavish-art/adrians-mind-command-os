@@ -2,10 +2,11 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Remote HEAD at this checkpoint:** `74a8f4a007e316c5ded734627e10137c7d82944c` on `arena/a104e426-adrians-mind-command-os`
-**Latest confirmed push:** `74a8f4a` to `origin/arena/a104e426-adrians-mind-command-os`
+**Verified code-and-design head:** `b86514f9dd4a1a74794e1badc850008eb42b6538` on `arena/a104e426-adrians-mind-command-os`
+**Latest confirmed push:** `b86514f` to `origin/arena/a104e426-adrians-mind-command-os`
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Working tree:** catalog scale design and architecture evidence updates are committed locally in `6024cca`; latest remote push is still `74a8f4a`, and the documentation commit is not yet pushed.
+**Hosted verification:** all 29 check runs on `b86514f` concluded success; PR #153 remains open/draft.
+**Working tree:** clean at the time of this checkpoint update.
 
 ## Current responsibilities and ownership
 
@@ -20,7 +21,7 @@
 - Removed the arbitrary parser-level 10,000-record ceiling in `3376c08`; a synthetic 10,001-record regression passes. This is a validator fix only, not proof of scalable persistence, API payload handling or search.
 - Verification for the parser change: focused tests 37 passed; full `npm test` 4,454 passed, 0 failed, 6 skipped; typecheck, scoped ESLint, production build, `git diff --check`, and APEX base gate passed.
 - Code and checkpoint documentation were pushed in `74a8f4a`. The architecture inventory is refreshed for the ceiling removal and accurately retains JSONB/full-response/client-filtering scale caveats.
-- Current-head hosted checks on `74a8f4a`: APEX, dependency diagnostic, interface inventory, iOS app build, iOS native vault, and Windows native vault passed in the latest observed snapshot. Build, typecheck, unit shards, migration, browser, runtime and other platform checks were still pending. Recheck before treating the hosted suite as green.
+- Hosted CI for `b86514f` completed successfully: all 29 check runs passed, including APEX, build, typecheck, migration rehearsal, full test suite/unit shards, browser/accessibility/WebKit, native-vault and application builds. The immediately preceding `74a8f4a` run was superseded/cancelled by the newer head; the completed `b86514f` run is the authoritative verification.
 
 ## Architecture audit findings
 
@@ -37,8 +38,8 @@ See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository
 
 ## In progress / next steps
 
-1. Recheck hosted checks for pushed head `74a8f4a`; do not infer all green from the earlier partial snapshot. The local documentation-only commit `6024cca` should be pushed after final whitespace/APEX checks.
-2. Continue evidence gathering for catalog consumer/data compatibility and actual DB driver/migration capabilities before adding schema. Review the scale design against tested SQL backends; no assumed extension.
+1. Continue evidence gathering for catalog consumer/data compatibility and actual DB driver/migration capabilities before adding schema. Review the scale design against tested SQL backends; no assumed extension.
+2. Before implementation, test the proposed normalized storage contract and migration/backfill against the repository's actual supported SQL backends and fixture data; preserve current write/revision semantics.
 3. Define settings ownership and precedence before changing any persistence: enumerate preference data, account-local vs browser-local scope, sync capability, theme and motion writers, runtime consumers, and reset/migration behavior. Keep dashboard and visual-surface implementations within their owning accounts.
 4. Add synthetic scale/compatibility tests only with explicit dataset sizes and do not claim unrun benchmark sizes.
 5. Maintain this checkpoint after significant verified work packages.
