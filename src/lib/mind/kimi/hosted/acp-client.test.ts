@@ -29,8 +29,8 @@ describe("hosted Kimi ACP client", () => {
           turn = m.id;
           const text = m.params.prompt[0].text;
           failAfterWrite = text.endsWith("write-fail");
-          if (text.endsWith("write")) send({id:`file-${++fileCounter}`,method:"fs/write_text_file",params:{path:"change.txt",content:"verified local change"}});
-          else if (failAfterWrite) send({id:`file-${++fileCounter}`,method:"fs/write_text_file",params:{path:"partial.txt",content:"partial local change"}});
+          if (text.endsWith("write")) send({id:"file-" + (++fileCounter),method:"fs/write_text_file",params:{path:"change.txt",content:"verified local change"}});
+          else if (failAfterWrite) send({id:"file-" + (++fileCounter),method:"fs/write_text_file",params:{path:"partial.txt",content:"partial local change"}});
           else if (text.endsWith("long")) {
             send({method:"session/update",params:{sessionUpdate:"agent_message_chunk",content:{text:"x".repeat(20000)}}});
             send({id:turn,result:{text:"TRAILING TEST FAILED"}});
