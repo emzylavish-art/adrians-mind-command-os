@@ -156,8 +156,9 @@ describe("hosted Kimi ACP client", () => {
     });
     const result = await runHostedPrompt("fixture task", script, dir);
     assert.equal(result.status, "session_created");
-    assert.equal(result.output, `${ADRIAN_OS_BUILDER_OUTPUT}\n\nCurrent task:\nfixture task`);
-    assert.equal(result.instructionReceipt?.sha256, createHash("sha256").update(ADRIAN_OS_BUILDER_OUTPUT).digest("hex"));
+    const expectedInstructions = builderInstructions("fixture task");
+    assert.equal(result.output, expectedInstructions.text);
+    assert.deepEqual(result.instructionReceipt, expectedInstructions.receipt);
   });
 
 });
