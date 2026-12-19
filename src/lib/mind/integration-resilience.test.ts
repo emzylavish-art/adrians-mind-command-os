@@ -420,3 +420,22 @@ describe("collectProcessWideCatalogCircuits", () => {
     assert.equal(Object.keys(report).some((key) => key.includes("owner:")), false);
   });
 });
+
+describe("half-open trial resolved by a non-retryable client error", () => {
+  it("closes the circuit when the destination answers with a 400/404 during the trial", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    registry.failure("dest", { status: 503 });
+    assert.equal(registry.snapshot("dest")?.state, "open");
+    now += 5_000;
+    const trial = registry.admit("dest");
+    assert.equal(trial.allowed, true);
+    assert.equal(trial.state, "half_open");
+    // The destination answered (a 404), so it is up: the trial is healthy and the
+    // circuit must close rather than block other callers until the lease expires.
+    registry.failure("dest", { status: 404 });
+    assert.equal(registry.snapshot("dest")?.state, "closed");
+    assert.equal(registry.admit("dest").allowed, true);
+    assert.equal(registry.admit("dest").allowed, true, "a closed circuit admits concurrent callers");
+  });
+});

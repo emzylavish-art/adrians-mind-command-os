@@ -220,7 +220,16 @@ export function circuitRecordFailure(
 
   // Non-retryable client errors (e.g. 400/404) are still recorded but should not
   // alone trip the circuit: they mean the request is wrong, not the destination down.
+  // When such an answer arrives during a half-open trial, the destination clearly
+  // answered, so the trial is treated as healthy and the circuit closes instead of
+  // staying half-open and blocking other callers until the trial lease expires.
   if (!circuitFailureStatus(options.status)) {
+    if (current.state !== "closed") {
+      return {
+        ...current, key, state: "closed", consecutiveFailures: 0, openedAt: null, openUntil: null,
+        cooldownMs: base, lastFailureAt: iso(now),
+      };
+    }
     return { ...current, key, consecutiveFailures: 0, lastFailureAt: iso(now) };
   }
 
