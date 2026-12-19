@@ -29,14 +29,6 @@ test("two signed-in owners with identical file names have independent read, sear
   assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedContent: "stale", content: "replacement" })).status, 409);
   assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedMissing: true, content: "replacement" })).status, 409);
   assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedContent: "user-a", content: "changed" })).status, 200);
-  assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedContent: "changed", content: "user-a" })).status, 200);
-  const revisionAfterAba = await getWorkspaceFileRevision("user-a", "notes.txt", sql);
-  assert.equal(revisionAfterAba?.generation, 3);
-  const staleAba = await persistWorkspaceFileOperation("user-a", "notes.txt", "stale overwrite", {
-    operationId: "stale-aba-write", expectedRevision: fileRevision("user-a"), expectedGeneration: 1, expectedMissing: false,
-  }, sql);
-  assert.equal(staleAba.status, "conflict", "same bytes at a later generation must not satisfy a stale precondition");
-  assert.equal((await (await call("user-a", { operation: "read", path: "notes.txt" })).json()).content, "user-a");
   for (const unsafe of [
     { operation: "write", path: "notes.txt", content: "blind overwrite" },
     { operation: "rename", path: "notes.txt", to: "lost.txt", confirm: true },
@@ -49,6 +41,16 @@ test("two signed-in owners with identical file names have independent read, sear
   assert.equal((await call("user-a", { operation: "rename", path: "notes.txt", to: "moved.txt", confirm: true, expectedRevision: fileRevision("changed") })).status, 200);
   assert.equal((await call("user-b", { operation: "delete", path: "moved.txt", confirm: true, expectedRevision: fileRevision("changed") })).status, 404);
   assert.equal((await call("user-a", { operation: "delete", path: "moved.txt", confirm: true, expectedRevision: fileRevision("changed") })).status, 200);
+  await call("user-a", { operation: "write", path: "aba.txt", content: "A", expectedMissing: true });
+  await call("user-a", { operation: "write", path: "aba.txt", content: "B", expectedContent: "A" });
+  await call("user-a", { operation: "write", path: "aba.txt", content: "A", expectedContent: "B" });
+  const revisionAfterAba = await getWorkspaceFileRevision("user-a", "aba.txt", sql);
+  assert.equal(revisionAfterAba?.generation, 3);
+  const staleAba = await persistWorkspaceFileOperation("user-a", "aba.txt", "stale overwrite", {
+    operationId: "stale-aba-write", expectedRevision: fileRevision("A"), expectedGeneration: 1, expectedMissing: false,
+  }, sql);
+  assert.equal(staleAba.status, "conflict", "same bytes at a later generation must not satisfy a stale precondition");
+  assert.equal((await (await call("user-a", { operation: "read", path: "aba.txt" })).json()).content, "A");
   assert.equal((await (await call("user-b", { operation: "read", path: "notes.txt" })).json()).result.content, "user-b");
   await call("user-a", { operation: "write", path: "recover.txt", content: "reviewed", expectedMissing: true });
   const reconcile = { action: "rename" as const, path: "recover.txt", to: "recovered.txt", expectedRevision: fileRevision("reviewed") };
