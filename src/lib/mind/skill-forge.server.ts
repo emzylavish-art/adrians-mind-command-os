@@ -28,7 +28,7 @@ export async function readSkillForgeCatalog(ownerId: string, sql: Sql): Promise<
   return { revision: row?.revision ?? 0, catalog: { version: Math.max(ownerCatalog.version, global.version), updatedAt: global.updatedAt > ownerCatalog.updatedAt ? global.updatedAt : ownerCatalog.updatedAt, skills: merged } };
 }
 
-function safeOwnerEdits(previous: SkillRecord[], submitted: SkillCatalog, allowedMcpBindings: ReadonlySet<string>): SkillRecord[] {
+export function safeOwnerEdits(previous: SkillRecord[], submitted: SkillCatalog, allowedMcpBindings: ReadonlySet<string> = new Set()): SkillRecord[] {
   const prior = new Map(previous.map((skill) => [skill.id, skill]));
   return submitted.skills.map((row) => {
     const existing = prior.get(row.id);

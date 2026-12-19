@@ -12,7 +12,7 @@
     "Typecheck, scoped lint, focused and full tests, production build, browser/CI verification, whitespace checks, and APEX base/staged gates pass; PR remains draft with no merge or production deployment."
   ],
   "implementation": {
-    "summary": "Implemented the full Skill Forge workflow across schema, persistence, server routes, panel, worker scheduling, bounded directory harvesting, and tests. Hardened model dispatch to use fresh owner-scoped free-only models with no tools, and added server-isolated JSON/YAML catalog parsing with byte, duplicate-key, and alias bounds. Updated this task record to cover every changed engineering file in the complete PR diff so the required APEX base gate can validate the branch.",
+    "summary": "Implemented the full Skill Forge workflow across schema, persistence, server routes, panel, worker scheduling, bounded directory harvesting, and tests. Hardened model dispatch to use fresh owner-scoped free-only models with no tools, and added server-isolated JSON/YAML catalog parsing with byte, duplicate-key, and alias bounds. Added direct regressions proving ordinary owner edits cannot mutate endpoint, permissions, credentials, risk, health, verification, or cost metadata and that new entries remain disabled, unverified link proposals. Updated this task record to cover every changed engineering file in the complete PR diff so the required APEX base gate can validate the branch.",
     "files": [
       "migrations/0044_skill_forge.sql",
       "package-lock.json",
@@ -44,12 +44,12 @@
   "verification": [
     "npx tsc --noEmit passed.",
     "Scoped ESLint passed for changed Skill Forge and model-routing implementation/tests.",
-    "Focused Skill Forge suite: 16 passed, 0 failed; prior focused Skill Forge/agent/model-route suite: 64 passed, 0 failed.",
-    "Full local suite: 4,440 passed, 0 failed, 6 skipped.",
+    "Focused Skill Forge suite: 18 passed, 0 failed after adding owner-edit permission/metadata preservation and disabled-proposal regressions; prior focused Skill Forge/agent/model-route suite: 64 passed, 0 failed.",
+    "Full local suite after owner-edit safety regressions: 4,442 passed, 0 failed, 6 skipped (4,448 total).",
     "npm run build passed with existing bundler warnings; YAML parser is bundled in server output and parser-specific symbols are absent from client static JS.",
-    "GitHub CI on the current PR head passed build, typecheck, unit-test shards, browser/accessibility, runtime, migration rehearsal, repo gates, and native-vault jobs; APEX base gate identified incomplete task-record scope and is being corrected here.",
+    "GitHub CI on the prior PR head passed build, typecheck, unit-test shards, browser/accessibility, runtime, migration rehearsal, repo gates, and native-vault jobs; the APEX base gate is corrected by expanding task-record scope to the full diff.",
     "The full-PR APEX base gate passes with all 25 engineering files declared; staged APEX guard also passes its contract-integrity check (the record-only staging set contains no engineering files)."
   ],
   "risks": "No live directory harvest, current pricing/API verification, worker-availability check, or paid API call was performed. Seed metadata remains unverified and harvested items remain disabled until owner review and explicit binding/permission. Existing build warnings remain. No merge or production deployment.",
-  "nextAction": "Run APEX base and staged gates with this complete-PR record, push the record fix to the same branch, then continue reviewing remaining Skill Forge safety and integration edges while keeping PR #153 draft."
+  "nextAction": "Monitor the corrected APEX CI run, then continue reviewing Skill Forge safety, owner isolation, and adapter lifecycle edges while keeping PR #153 draft."
 }

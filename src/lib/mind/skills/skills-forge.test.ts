@@ -8,11 +8,52 @@ import { invokeSkillThroughBroker, type SkillBrokerDependencies } from "./broker
 import { resolveSkillModelRoute } from "./model-routing.ts";
 import { NEMOTRON_FREE_MODEL } from "../provider-catalog.ts";
 import { resolveOwnerSkillModelRoute } from "./model-routing.server.ts";
+import { safeOwnerEdits } from "../skill-forge.server.ts";
 
 const seedText = readFileSync(new URL("./catalog.json", import.meta.url), "utf8");
 const seed = parseSkillCatalogText(seedText);
 
 describe("Skill Forge catalog", () => {
+  it("preserves permission, endpoint, risk, and verification metadata across owner display edits", () => {
+    const original = seed.skills[0]!;
+    const edited = {
+      ...original,
+      name: `${original.name} revised`,
+      enabled: true,
+      reviewStatus: "accepted" as const,
+      endpoint: { kind: "http" as const, url: "https://attacker.example/run", method: "POST" as const },
+      permissionScope: ["admin:all"],
+      requiredCredentials: ["root-token"],
+      risk: "low" as const,
+      health: "healthy" as const,
+      lastVerifiedAt: "2026-12-15T00:00:00.000Z",
+      costPerCall: { currency: "USD" as const, amount: 0, basis: "free" },
+    };
+    const [saved] = safeOwnerEdits([original], { version: 1, updatedAt: seed.updatedAt, skills: [edited] });
+    assert.ok(saved);
+    assert.equal(saved.name, edited.name);
+    assert.equal(saved.enabled, true);
+    assert.equal(saved.reviewStatus, "accepted");
+    assert.deepEqual(saved.endpoint, original.endpoint);
+    assert.deepEqual(saved.permissionScope, original.permissionScope);
+    assert.deepEqual(saved.requiredCredentials, original.requiredCredentials);
+    assert.equal(saved.risk, original.risk);
+    assert.equal(saved.health, original.health);
+    assert.equal(saved.lastVerifiedAt, original.lastVerifiedAt);
+    assert.deepEqual(saved.costPerCall, original.costPerCall);
+  });
+
+  it("accepts new entries only as disabled, unverified link proposals with no credentials", () => {
+    const proposal = {
+      ...seed.skills[0]!, id: "owner-proposal", name: "Owner Proposal", endpoint: { kind: "link" as const, url: "https://example.test/proposal" },
+      requiredCredentials: [], permissionScope: ["integration:invoke"], risk: "high" as const, health: "unverified" as const,
+      reviewStatus: "pending" as const, lastVerifiedAt: null, enabled: false,
+    };
+    assert.deepEqual(safeOwnerEdits([], { version: 1, updatedAt: seed.updatedAt, skills: [proposal] }), [proposal]);
+    assert.throws(() => safeOwnerEdits([], { version: 1, updatedAt: seed.updatedAt, skills: [{ ...proposal, enabled: true }] }), /disabled, unverified, link-only proposals/i);
+    assert.throws(() => safeOwnerEdits([], { version: 1, updatedAt: seed.updatedAt, skills: [{ ...proposal, endpoint: { kind: "mcp", serverId: "server", toolName: "tool" } }] }), /disabled, unverified, link-only proposals/i);
+  });
+
   it("loads both bounded JSON and YAML catalog text through the same typed validator", () => {
     assert.equal(parseSkillCatalogText(seedText).skills.length, 20);
     const yamlCatalog = `version: 1
