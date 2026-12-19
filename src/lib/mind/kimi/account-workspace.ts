@@ -116,9 +116,14 @@ async function scopedFileOperation(sql: Sql, owner: string, body: AccountFileReq
   const missing = () => response({ ok: false, error: "File was not found in your workspace." }, 404);
   const conflict = () => response({ ok: false, code: "revision_conflict", error: "The file changed or its reviewed revision is missing. Read the current copy and review the action again." }, 409);
   if (operation === "read") {
-    const [row] = await sql.query<{ text_copy: string }>(`select text_copy from ${table} where ${pathWhere}`, [...scope, path]);
+    const [row] = await sql.query<{ text_copy: string; generation?: number | string }>(
+      `select text_copy${projectId === null ? ",generation" : ""} from ${table} where ${pathWhere}`, [...scope, path],
+    );
     if (!row) return missing();
-    const result = { path, content: row.text_copy, revision: fileRevision(row.text_copy) };
+    const result = {
+      path, content: row.text_copy, revision: fileRevision(row.text_copy),
+      ...(projectId === null ? { generation: Number(row.generation ?? 0) } : {}),
+    };
     return response({ ok: true, ...result, result });
   }
   if (!locked && !sql.transaction) return response({ ok: false, error: "Account storage is unavailable." }, 503);
