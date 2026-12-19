@@ -40,6 +40,9 @@ Confirm the preview answers before changing UI. If port 8080 is down, restart it
 
 - Build runs the cloned Kimi process with Kimi login stripped and the saved Grok key. The coding model is grok-4.7.
 - File writes stay inside the hosted workspace. Secret and `.git` paths are refused.
+- Read an existing file through ACP before modifying it; the write path fences the account-store generation observed by that read. New-file writes check the current missing-file generation.
+- A hosted ACP write commits the account artifact, generation state, runtime-ready row, and immutable operation receipt before local materialization. An unknown acknowledgement is not success: recover the same operation ID or reconcile. Never replay a historical receipt over newer local/account bytes.
+- Account file API writes, rename, delete, and explicit reconciliation advance the same generation state, so an A→B→A content cycle does not satisfy a stale write.
 - A hosted write must also land in `mind_kimi_file`. After a process restart, listing files restores them from that table. `/tmp` is not durable.
 - Human Code discusses. Execution and diffs go through Build.
 The coding conversation is labeled Intelligence in the product. Do not show the name Human Code. Saved threads may still carry the old internal marker. The main pane is grouped into Threads, Files, Discussion, Actions, Lines, and Message. Do not put those controls back into one stack. The sidebar and top bar stay as they are.
