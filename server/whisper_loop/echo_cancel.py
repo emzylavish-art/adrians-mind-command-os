@@ -70,6 +70,7 @@ class EchoCancelIn(FrameProcessor):
                  level_soft_knee_erl_ref: float | None = None,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
+                 copy_dt_guard: bool = False,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
                  postfilter_erl_ref: float | None = None,
@@ -136,6 +137,8 @@ class EchoCancelIn(FrameProcessor):
         self._last_eff_ratio: float | None = None
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
+        self.copy_dt_guard = copy_dt_guard
+        self.fg_copy_dt_blocked = 0
         self.postfilter_dt_scale = postfilter_dt_scale
         self.postfilter_dt_scaled = 0
         self.postfilter_erl_ref = postfilter_erl_ref
@@ -219,7 +222,7 @@ class EchoCancelIn(FrameProcessor):
                 self.stamped += 1
             r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
             dt_active = False
-            if (self.fg_reset_dt_guard or self.postfilter_dt_scale is not None) and self._level_erl is not None and self._level_env > 1e6:
+            if (self.fg_reset_dt_guard or self.copy_dt_guard or self.postfilter_dt_scale is not None) and self._level_erl is not None and self._level_env > 1e6:
                 _mic_f = mic.astype(np.float64)
                 if float(_mic_f @ _mic_f) >= min(self.level_k or 2.0, 2.0) * self._level_erl * self._level_env:
                     dt_active = True
@@ -227,6 +230,10 @@ class EchoCancelIn(FrameProcessor):
             if self.fg_reset_dt_guard and dt_active:
                 allow_fg_reset = False
                 self.fg_reset_dt_blocked += 1
+            allow_fg_copy = True
+            if self.copy_dt_guard and dt_active:
+                allow_fg_copy = False
+                self.fg_copy_dt_blocked += 1
             pf_scale = 1.0
             if (self.postfilter_erl_ref is not None and self._level_erl is not None
                     and self._level_erl > self.postfilter_erl_ref):
@@ -238,8 +245,8 @@ class EchoCancelIn(FrameProcessor):
             if self.postfilter_dt_scale is not None and dt_active:
                 pf_scale = max(0.0, float(self.postfilter_dt_scale))
                 self.postfilter_dt_scaled += 1
-            if isinstance(self.guard, MdfEchoGuard) and (not allow_fg_reset or pf_scale != 1.0):
-                e = self.guard.process(mic, r, allow_fg_reset=allow_fg_reset, postfilter_scale=pf_scale)
+            if isinstance(self.guard, MdfEchoGuard) and (not allow_fg_reset or not allow_fg_copy or pf_scale != 1.0):
+                e = self.guard.process(mic, r, allow_fg_reset=allow_fg_reset, postfilter_scale=pf_scale, allow_fg_copy=allow_fg_copy)
             else:
                 e = self.guard.process(mic, r)
             self.proc_ms_max = max(self.proc_ms_max, (self.ref.clock() - t) * 1000.0)

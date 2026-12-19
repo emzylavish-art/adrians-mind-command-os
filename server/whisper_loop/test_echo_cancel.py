@@ -741,3 +741,52 @@ def test_copy_ratio_and_copy_erle_passthrough():
     out = np.concatenate([ec_loose.guard.process(u[i:i + 320], r[i:i + 320]) for i in range(0, 16000, 320)])
     assert np.allclose(out, u)
     assert ec_loose.guard.copies == 0
+
+
+def test_copy_dt_guard_blocks_fg_copy_during_double_talk():
+    """Opt-in copy_dt_guard blocks Wf=W foreground copies while dt_active is true."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(92)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 6000, 16000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.30
+    user = np.zeros_like(echo)
+    user[25 * 320:40 * 320] = rng.normal(0, 7000, 15 * 320)
+    mic = echo + user
+
+    async def run_case(guard_on: bool):
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+            copy_ratio=0.92, copy_erle=0.70, copy_dt_guard=guard_on,
+        )
+        async def push(f, dd): pass
+        ec.push_frame = push
+        copies_before_dt = 0
+        copies_after_dt = 0
+        for n in range(42):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+            if n == 24:
+                copies_before_dt = ec.guard.copies
+            if n == 39:
+                copies_after_dt = ec.guard.copies
+        return ec, copies_before_dt, copies_after_dt
+
+    ec_off, b_off, a_off = asyncio.run(run_case(False))
+    ec_on, b_on, a_on = asyncio.run(run_case(True))
+    assert ec_off.fg_copy_dt_blocked == 0
+    assert ec_on.fg_copy_dt_blocked >= 8
+    # Echo-only adaptation before double-talk still copies normally
+    assert b_on > 0 and b_on == b_off
+    # During double-talk, guarded mode makes no more copies than unguarded
+    assert (a_on - b_on) <= (a_off - b_off)

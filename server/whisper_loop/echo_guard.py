@@ -213,7 +213,7 @@ class MdfEchoGuard:
         return out, ef, eb
 
     def process(self, mic: np.ndarray, ref: np.ndarray, allow_fg_reset: bool = True,
-                postfilter_scale: float = 1.0) -> np.ndarray:
+                postfilter_scale: float = 1.0, allow_fg_copy: bool = True) -> np.ndarray:
         mic = mic.astype(np.float64)
         ref = ref.astype(np.float64)
         n = len(mic)
@@ -259,7 +259,7 @@ class MdfEchoGuard:
             better = ebg < self.copy_ratio * efg
             if self.copy_erle is not None:
                 better = better or (ebg < efg and ebg < self.copy_erle * em)
-            if em > floor_e and better:
+            if allow_fg_copy and em > floor_e and better:
                 self.Wf[:] = self.W; self.copies += 1
                 self.res_hist[:] = self.bg_hist
                 self._fg_reset_streak = 0
