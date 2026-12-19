@@ -793,6 +793,40 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     assert.equal(circuits.admit("mcp:mcp-trial").allowed, true);
   });
 
+  it("resolves a half-open MCP discovery trial on a 401/403 refusal and on a local policy guard", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    db.rows.push({ user_id: "owner", id: "mcp-401", record: JSON.stringify({ id: "mcp-401", label: "Auth", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    let now = 3_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const unreachable = { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never };
+    const failed = await refreshMcp(db, "owner", "mcp-401", unreachable);
+    assert.match(failed.error ?? "", /could not be reached/i);
+    assert.equal(circuits.snapshot("mcp:mcp-401")?.state, "open");
+    now = Date.parse(circuits.snapshot("mcp:mcp-401")?.openUntil ?? "") + 1;
+    // A 401 refusal means the server answered: it must release the trial lease.
+    const refused = await refreshMcp(db, "owner", "mcp-401", {
+      circuits, now: () => now,
+      fetch: (async () => new Response("{}", { status: 401 })) as never,
+    });
+    assert.equal(refused.state, "unauthorized");
+    assert.equal(circuits.snapshot("mcp:mcp-401")?.state, "closed", "a 401 refusal is an answer, not an outage");
+    // A local emergency-stop guard after admission never reaches the server.
+    db.rows.push({ user_id: "owner", id: "mcp-local", record: JSON.stringify({ id: "mcp-local", label: "Local", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    await refreshMcp(db, "owner", "mcp-local", { ...unreachable, circuits });
+    assert.equal(circuits.snapshot("mcp:mcp-local")?.state, "open");
+    now = Date.parse(circuits.snapshot("mcp:mcp-local")?.openUntil ?? "") + 1;
+    let dispatched = 0;
+    const guarded = await refreshMcp(db, "owner", "mcp-local", {
+      circuits, now: () => now,
+      isHalted: async () => true,
+      fetch: (async () => { dispatched++; return new Response("{}", { status: 200 }); }) as never,
+    });
+    assert.notEqual(guarded.state, "ready");
+    assert.equal(dispatched, 0, "the halt guard prevents any server contact");
+    assert.equal(circuits.snapshot("mcp:mcp-local")?.state, "closed", "a local halt guard is not an outage");
+  });
+
   it("pauses repeated failed custom-connection calls and recovers after the cooldown", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;
