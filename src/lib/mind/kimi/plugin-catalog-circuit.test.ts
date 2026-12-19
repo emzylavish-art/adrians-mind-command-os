@@ -41,3 +41,30 @@ describe("kimi plugin catalogue half-open trial resolution", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a no-request return must not hold the trial lease");
   });
 });
+
+describe("kimi plugin catalogue body-read trial resolution", () => {
+  it("settles a half-open trial from the status line when the body breaks mid-read", async () => {
+    const { getSql } = await import("../../db.ts");
+    const { encryptSecret } = await import("../connectors/crypto.ts");
+    const { listKimiPlugins } = await import("./plugin-catalog.server.ts");
+    process.env.CONNECTOR_TOKEN_SECRET = "kimi-fixture-not-a-real-secret";
+    const owner = "kimi-body-owner-" + Date.now();
+    const token = encryptSecret("access-kimi-fixture");
+    const sql = await getSql();
+    await sql.query("INSERT INTO mind_oauth_connections (owner_id, connector, access_token_enc) VALUES ($1,$2,$3) ON CONFLICT (owner_id, connector) DO UPDATE SET access_token_enc=$3", [owner, "kimi", token.ciphertext]);
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = kimiPluginCircuitKey(owner);
+    const down = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+    await listKimiPlugins(owner, down, circuits);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const brokenBody = (async () => ({
+      ok: true, status: 200,
+      body: new ReadableStream({ start(controller) { controller.error(new TypeError("stream broke")); } }),
+    })) as unknown as typeof fetch;
+    const result = await listKimiPlugins(owner, brokenBody, circuits);
+    assert.equal(result.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is a shape defect, not an outage");
+  });
+});
