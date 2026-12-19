@@ -873,3 +873,33 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     assert.equal(refusedCall.ok, false);
     assert.equal(circuits.snapshot(callKey)?.state, "closed", "a 403 refusal on a call is an answer, not an outage");
   });
+
+  it("resolves a half-open MCP call trial on a catalogue shape defect and a halt guard after a live answer", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { callCustomConnection } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    const fingerprint = "a".repeat(64);
+    db.rows.push({ user_id: "owner", id: "mcp-shape", record: JSON.stringify({ id: "mcp-shape", label: "Shape", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, definitionFingerprint: fingerprint }] }) });
+    let now = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const key = "owner:owner:mcp:mcp-shape";
+    const run = (fetchImpl: unknown) => callCustomConnection({ db, userId: "owner", id: "mcp-shape", operation: "status", args: {}, confirmed: true, circuits, circuitKey: key, fetch: fetchImpl as never });
+    const dead = async () => { throw new Error("fixture down"); };
+    await run(dead);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    now += 5_000;
+    // The server answers 2xx but tools/list has no tools array: a shape defect, not an outage.
+    const shape = await run(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      const payload = body.includes("tools/list")
+        ? { jsonrpc: "2.0", id: 9, result: { tools: "not-an-array" } }
+        : body.includes("tools/call")
+          ? { jsonrpc: "2.0", id: 3, result: { content: [{ type: "text", text: "ok" }] } }
+          : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    assert.equal(shape.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx tools/list body is not an outage");
+  });

@@ -687,6 +687,8 @@ export async function callCustomConnection(input: {
   if (!row.enabled) return { ok: false, status: "error", text: "This connection is disabled.", connection, transport: null, rpc: null };
   const revision = connectionRevision(row);
   const stale = () => ({ ok: false, status: "incompatible" as const, text: "The connection or tool definition changed. Review the current connection and approve again. Nothing was called.", connection, transport: null, rpc: null });
+  // A local guard or a 2xx shape defect is not an outage: release any half-open trial lease.
+  const staleSettled = () => { if (circuits) circuits.success(circuitKey); return stale(); };
   if (input.expectedRevision && input.expectedRevision !== revision) return stale();
   async function stillReviewed() {
     try {
@@ -698,11 +700,13 @@ export async function callCustomConnection(input: {
 
   const dispatchDeps = {...input, authorizeDispatch: stillReviewed, isStopped: () => (input.isHalted ?? haltIsOn)(input.userId)};
   const withheld = (status: number) => ({ ok:false, status:"error" as const, text:"The request may have completed, but access changed before its result could be returned. No automatic retry was made.", connection:null, transport:{ok:true,status,ms:Date.now()-started}, rpc:null });
+  // The destination answered before the guard tripped: release a half-open trial lease.
+  const withheldSettled = (status: number) => { if (circuits) circuits.success(circuitKey); return withheld(status); };
   if (input.operation.toLowerCase() === "model.generate") {
     return { ok: false, status: "incompatible", text: "model.generate is not a connectivity check. Nothing was called.", connection, transport: null, rpc: null };
   }
   const operation = connection.operations.find((item) => item.name === input.operation);
-  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return stale();
+  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return staleSettled();
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
@@ -781,24 +785,24 @@ export async function callCustomConnection(input: {
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http" && connection.method === "GET") {
-    if (!await stillReviewed()) return stale();
+    if (!await stillReviewed()) return staleSettled();
     const url = new URL(row.url ?? "");
     for (const [key, value] of Object.entries(checked.args)) url.searchParams.set(key, String(value));
     const sent = await send(url.toString(), { method: "GET", headers }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
-    if (!await stillReviewed()) return stale();
+    if (!await stillReviewed()) return staleSettled();
     const sent = await send(row.url ?? "", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(checked.args) }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
@@ -838,37 +842,38 @@ export async function callCustomConnection(input: {
     }, dispatchDeps, token);
     if (!listed.ok) return reportTransportFailure(listed);
     const catalogue = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
-    if (!Array.isArray(catalogue?.tools)) return stale();
+    if (!Array.isArray(catalogue?.tools)) return staleSettled();
     for (const tool of catalogue.tools) {
       const candidate = operationFromTool(tool);
       if (candidate) refreshed.push(candidate);
-      if (refreshed.length > MCP_DISCOVERY_MAX_TOOLS) return stale();
+      if (refreshed.length > MCP_DISCOVERY_MAX_TOOLS) return staleSettled();
       if (candidate?.name === operation.name) {
-        if (currentOperation) return stale(); // ambiguous duplicate names are not executable
+        if (currentOperation) return staleSettled(); // ambiguous duplicate names are not executable
         currentOperation = candidate;
       }
     }
     cursor = typeof catalogue.nextCursor === "string" ? catalogue.nextCursor : undefined;
-    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return stale();
+    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return staleSettled();
     if (cursor) cursors.add(cursor);
   } while (cursor);
   try {
-    if (await (input.isHalted ?? haltIsOn)(input.userId)) return { ...stale(), status: "error", text: "Emergency stop is on. No MCP tool was called." };
-  } catch { return { ...stale(), status: "error", text: "Emergency stop could not be verified. No MCP tool was called." }; }
+    if (await (input.isHalted ?? haltIsOn)(input.userId)) { if (circuits) circuits.success(circuitKey); return { ...stale(), status: "error", text: "Emergency stop is on. No MCP tool was called." }; }
+  } catch { if (circuits) circuits.success(circuitKey); return { ...stale(), status: "error", text: "Emergency stop could not be verified. No MCP tool was called." }; }
   // Legacy catalogues have no full-definition fingerprint and need rediscovery first.
   if (!operation.definitionFingerprint || currentOperation?.definitionFingerprint !== operation.definitionFingerprint) {
     const next = { ...row, operations: refreshed, state: refreshed.some(item => item.compatible) ? "ready" : "incompatible", error: "" };
     const published = await publishDiscovery(input.db, input.userId, row, next);
+    if (circuits) circuits.success(circuitKey);
     return { ...stale(), status: "definition_changed", connection: published ? toPublic(next) : null };
   }
-  if (!await stillReviewed()) return stale();
+  if (!await stillReviewed()) return staleSettled();
   const called = await send(row.url ?? "", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
     body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: dispatchArgs } }),
   }, dispatchDeps, token);
   if (!called.ok) return reportTransportFailure(called);
-  if (!await stillReviewed()) return withheld(called.status);
+  if (!await stillReviewed()) return withheldSettled(called.status);
   const parsed = rpcEnvelope(called.text);
   if (parsed.error) {
     // A JSON-RPC error reply is still a live server answer, not an outage.
@@ -885,7 +890,7 @@ export async function callCustomConnection(input: {
   }
   if (circuits) circuits.success(circuitKey);
   await recordAccess("ready", "");
-  if (!await stillReviewed()) return withheld(called.status);
+  if (!await stillReviewed()) return withheldSettled(called.status);
   const rpc = rpcFromResult(parsed.result, token);
   const text = rpc?.content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n") ?? "";
   const hasPayload = Boolean(text) || Boolean(rpc && (rpc.content.length > 0 || rpc.structuredContent != null));
