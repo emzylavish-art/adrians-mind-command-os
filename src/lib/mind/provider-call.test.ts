@@ -261,3 +261,25 @@ describe("provider call circuits and retry guidance", () => {
     assert.equal(calls, 1);
   });
 });
+
+describe("provider call caller aborts", () => {
+  it("releases a half-open provider trial when the caller's own stop cancels the fetch", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let now = 4_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const down = await callConfiguredProvider({ id: "openai" as const, key: "fixture", prompt: "hello", circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never });
+    assert.equal(down.ok, false);
+    assert.equal(circuits.snapshot("openai")?.state, "open");
+    now += 5_000;
+    const controller = new AbortController();
+    const stopped = await callConfiguredProvider({
+      id: "openai" as const, key: "fixture", prompt: "hello", circuits, now: () => now, signal: controller.signal,
+      fetch: (_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("stopped")));
+        controller.abort();
+      }) as never,
+    });
+    assert.equal(stopped.ok, false);
+    assert.equal(circuits.snapshot("openai")?.state, "closed", "an owner stop is not an upstream outage");
+  });
+});

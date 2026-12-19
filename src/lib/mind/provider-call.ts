@@ -217,8 +217,10 @@ export async function callConfiguredProvider(input: {
   try {
     input.onDispatch?.();
     response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
-  } catch {
-    if (circuits) circuits.failure(circuitKey, { status: null });
+  } catch (caught) {
+    // The caller's own stop is not an outage; a timeout or failed transport is.
+    if (input.signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits?.success(circuitKey);
+    else if (circuits) circuits.failure(circuitKey, { status: null });
     const backoff = adaptiveBackoffMs({ attempt: 1, baseMs: input.backoffBaseMs, maxMs: input.backoffMaxMs, rng: input.rng });
     return { ok: false, text: "", dispatched: true, retryAfterMs: backoff, error: input.id + " could not be reached. Nothing was substituted." };
   }
