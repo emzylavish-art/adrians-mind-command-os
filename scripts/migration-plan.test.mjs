@@ -138,6 +138,8 @@ test("Kimi file write receipts bind immutable operation identity to path, conten
   assert.match(migration, /operation_id text not null/);
   assert.match(migration, /content_sha256 text not null/);
   assert.match(migration, /generation bigint not null/);
+  assert.match(migration, /status text not null default 'pending'/);
+  assert.match(migration, /status in \('pending','committed'\)/);
   assert.match(migration, /primary key \(user_id, operation_id\)/);
 });
 
