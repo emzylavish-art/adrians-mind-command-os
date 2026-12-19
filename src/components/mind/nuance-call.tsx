@@ -349,7 +349,8 @@ export function NuanceCallCard(props: { halted: boolean }) {
     <section className="intelligence-group rounded-panel border border-line bg-surface p-4" aria-label="Video call" data-testid="nuance-call">
       <h2 className="mt-4 text-base font-semibold">Video call</h2>
       <p className="text-sm text-muted">Sonia, Sam, and Mira can join a face-to-face call. Each one is an AI. This does not replay an unshared conversation.</p>
-      <video ref={videoRef} data-testid="nuance-video" autoPlay playsInline style={{ width: "100%", maxHeight: "12rem", marginTop: "0.75rem", background: "#07080c", borderRadius: "0.75rem" }} />
+      {!live && <p className="mt-3 rounded-panel border border-line bg-surface-2 p-3 text-sm text-muted" data-testid="nuance-video-placeholder">Video appears when the call connects.</p>}
+      <video ref={videoRef} data-testid="nuance-video" hidden={!live} autoPlay playsInline style={{ width: "100%", maxHeight: "12rem", marginTop: "0.75rem", background: "#07080c", borderRadius: "0.75rem" }} />
       <audio ref={audioRef} autoPlay />
       <p className="mt-2 text-sm" role="status" data-testid="nuance-status">{props.halted ? "Emergency stop is on. The video call stays off." : status}</p>
       <p className="mt-1 text-sm" data-testid="nuance-mic">{mic}</p>
