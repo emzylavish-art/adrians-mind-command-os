@@ -35,7 +35,8 @@
       "src/lib/mind/kimi/account-workspace.ts",
       "src/lib/mind/kimi/account-workspace.test.ts",
       "src/lib/mind/kimi/hosted/builder-instructions.ts",
-      "src/lib/mind/kimi/file-reconciliation.ts"
+      "src/lib/mind/kimi/file-reconciliation.ts",
+      "src/lib/mind/kimi/hosted/file-receipts.test.ts"
     ]
   },
   "verification": [
