@@ -277,7 +277,10 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                           backend=_eg_mode,
                           postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")),
                           postfilter_dt_scale=(float(os.environ["VS_ECHO_POSTFILTER_DT_SCALE"])
-                                               if os.environ.get("VS_ECHO_POSTFILTER_DT_SCALE") else None))
+                                               if os.environ.get("VS_ECHO_POSTFILTER_DT_SCALE") else None),
+                          postfilter_erl_ref=(float(os.environ["VS_ECHO_POSTFILTER_ERL_REF"])
+                                              if os.environ.get("VS_ECHO_POSTFILTER_ERL_REF") else None),
+                          postfilter_erl_max_scale=float(os.environ.get("VS_ECHO_POSTFILTER_ERL_MAX_SCALE", "1.5")))
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),

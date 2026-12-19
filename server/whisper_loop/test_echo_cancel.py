@@ -576,3 +576,49 @@ def test_level_soft_knee_preserves_doubletalk_and_suppresses_echo():
     assert ec_hard.level_soft_frames == 0
     assert ec_soft.level_soft_frames > 0
     assert dt_soft > dt_hard * 2.5, f"expected soft knee to lift double-talk ({dt_soft:.1f} vs {dt_hard:.1f})"
+
+
+def test_postfilter_erl_ref_boosts_only_loud_coupling():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run_case(echo_gain: float, erl_ref: float | None):
+        rng = np.random.default_rng(99)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * echo_gain
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=1.0, level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+            postfilter=1.0, postfilter_erl_ref=erl_ref, postfilter_erl_max_scale=1.5,
+        )
+        out_rms = []
+        async def push(f, dd):
+            if isinstance(f, InputAudioRawFrame):
+                arr = np.frombuffer(f.audio, dtype=np.int16).astype(np.float64)
+                out_rms.append(float(np.sqrt(np.mean(arr ** 2))))
+        ec.push_frame = push
+        for n in range(30):
+            f = InputAudioRawFrame(
+                audio=np.clip(echo[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec, float(np.median(out_rms[15:]))
+
+    # -12 dB coupling (gain=0.25, ERL ~ 0.0625 <= 0.12): no boost, identical residual
+    ec_q_base, rms_q_base = asyncio.run(run_case(0.25, None))
+    ec_q_erl, rms_q_erl = asyncio.run(run_case(0.25, 0.12))
+    assert ec_q_erl.postfilter_erl_boosted == 0
+    assert abs(rms_q_erl - rms_q_base) < 1e-3
+
+    # -6 dB coupling (gain=0.50, ERL ~ 0.25 > 0.12): boosts postfilter and lowers residual
+    ec_l_base, rms_l_base = asyncio.run(run_case(0.50, None))
+    ec_l_erl, rms_l_erl = asyncio.run(run_case(0.50, 0.12))
+    assert ec_l_base.postfilter_erl_boosted == 0
+    assert ec_l_erl.postfilter_erl_boosted > 0
+    assert rms_l_erl <= rms_l_base

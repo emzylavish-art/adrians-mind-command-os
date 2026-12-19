@@ -68,7 +68,9 @@ class EchoCancelIn(FrameProcessor):
                  level_soft_knee: bool = False, level_soft_knee_floor: float = 2.0,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  backend: str = "nlms", postfilter: float = 0.0,
-                 postfilter_dt_scale: float | None = None, **kwargs):
+                 postfilter_dt_scale: float | None = None,
+                 postfilter_erl_ref: float | None = None,
+                 postfilter_erl_max_scale: float = 1.5, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
         self.backend = backend
@@ -125,6 +127,9 @@ class EchoCancelIn(FrameProcessor):
         self.fg_reset_dt_blocked = 0
         self.postfilter_dt_scale = postfilter_dt_scale
         self.postfilter_dt_scaled = 0
+        self.postfilter_erl_ref = postfilter_erl_ref
+        self.postfilter_erl_max_scale = max(1.0, float(postfilter_erl_max_scale))
+        self.postfilter_erl_boosted = 0
         self._unlock_ratio = (10.0 ** (-level_cold_erle_db / 10.0)) if level_cold_erle_db is not None else None
         self._unlock_total_ratio = (10.0 ** (-level_cold_total_db / 10.0)) if level_cold_total_db is not None else None
         self._aec_converged = False
@@ -211,6 +216,13 @@ class EchoCancelIn(FrameProcessor):
                 allow_fg_reset = False
                 self.fg_reset_dt_blocked += 1
             pf_scale = 1.0
+            if (self.postfilter_erl_ref is not None and self._level_erl is not None
+                    and self._level_erl > self.postfilter_erl_ref):
+                pf_scale = min(
+                    self.postfilter_erl_max_scale,
+                    float(np.sqrt(self._level_erl / max(self.postfilter_erl_ref, 1e-6))),
+                )
+                self.postfilter_erl_boosted += 1
             if self.postfilter_dt_scale is not None and dt_active:
                 pf_scale = max(0.0, float(self.postfilter_dt_scale))
                 self.postfilter_dt_scaled += 1
