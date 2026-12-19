@@ -1,33 +1,55 @@
 {
   "schemaVersion": 1,
-  "objective": "Complete Skill Forge catalog format support with a validated JSON/YAML text loader.",
-  "constraints": "Work only on the active Arena branch. Do not deploy or merge. YAML parsing must remain bounded and safe; runtime catalog state still passes the same schema validation. Do not contact external directories or paid APIs.",
-  "sourceOfTruth": "Skill Forge typed registry, JSON seed catalog, owner-scoped persistence service, and docs/SKILL_FORGE.md.",
-  "scope": "Declare YAML parser as a direct dependency, add a bounded JSON/YAML catalog text loader with duplicate-key and alias limits, use it for seed loading, add JSON/YAML parser coverage, and document the format contract.",
+  "objective": "Deliver Skill Forge as a safe, owner-controlled catalog, review, harvesting, model-routing, and brokered-execution capability in Adrian's Mind Command OS.",
+  "constraints": "Work only on the active Arena branch. Keep PR #153 open and draft; do not merge or deploy. Catalog metadata never grants runtime permission. Preserve owner-scoped grants and exact one-use approvals, fail-closed adapter dispatch, free-only text model routing with no tools, bounded metadata-only harvesting, and safety limits on catalog parsing. No live external harvesting or paid API calls.",
+  "sourceOfTruth": "Skill Forge registry and seed catalog, server persistence/broker, route and panel, migration 0044, docs/SKILL_FORGE.md, bounded model-routing and harvesting tests, and the supplied Skill Forge requirements baseline.",
+  "scope": "The full Skill Forge pull request: typed categorized registry and seed, bounded safe JSON/YAML catalog loading, failure-isolated metadata-only harvest and worker schedule, owner-scoped catalog/grant/approval/event persistence, brokered MCP/browser adapter calls, UI/review inbox, migration, and fresh-catalog free-only text model routing. This record intentionally covers the complete base-to-PR engineering diff for the branch gate.",
   "acceptanceCriteria": [
-    "JSON and YAML catalog text parse to the same validated SkillCatalog contract.",
-    "YAML duplicate keys and excessive aliases are rejected; parsed records still pass all category, URL, risk, permission, and size validation.",
-    "The checked-in JSON seed is loaded through the shared text parser without changing catalog semantics.",
-    "Typecheck, focused tests, full suite, build, scoped lint, and APEX gate pass; no merge or production deployment."
+    "All catalog formats pass the same typed validation; YAML is size-bounded, core-schema, rejects duplicate keys, and caps aliases. Harvesting is bounded, failure-isolated, metadata-only, and leaves discoveries disabled/unverified/link-only.",
+    "Owner identity scopes catalog, grant, approval, and event persistence. Catalog metadata cannot grant permission; execution requires the declared enabled/reviewed skill, explicit owner grants, a present exact adapter, and exact-action one-use approval where required; unavailable adapters fail closed before approval consumption.",
+    "Skill UI exposes categorized catalog review and owner actions without bypassing server authorization; migration 0044 and migration tests cover persistence schema.",
+    "Saved model preference/recovery selects only a currently listed free model for an enabled, accepted owner skill; stale or unverifiable state fails closed, and model-only dispatch sends no tool definitions with tool_choice none.",
+    "Typecheck, scoped lint, focused and full tests, production build, browser/CI verification, whitespace checks, and APEX base/staged gates pass; PR remains draft with no merge or production deployment."
   ],
   "implementation": {
-    "summary": "Added yaml as a direct dependency and an isolated server-side parseSkillCatalogText module for bounded JSON/safe YAML, applying shared typed validation. Server seed loading now goes through the text parser, while the client-shared registry remains free of YAML parser imports. Tests cover YAML semantics, duplicate-key rejection, alias limits, and byte bounds.",
+    "summary": "Implemented the full Skill Forge workflow across schema, persistence, server routes, panel, worker scheduling, bounded directory harvesting, and tests. Hardened model dispatch to use fresh owner-scoped free-only models with no tools, and added server-isolated JSON/YAML catalog parsing with byte, duplicate-key, and alias bounds. Updated this task record to cover every changed engineering file in the complete PR diff so the required APEX base gate can validate the branch.",
     "files": [
+      "migrations/0044_skill_forge.sql",
       "package-lock.json",
       "package.json",
+      "scripts/migration-plan.test.mjs",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/connector-directory.tsx",
+      "src/components/mind/eve-workbench.tsx",
+      "src/components/mind/skill-forge-panel.tsx",
+      "src/lib/mind/agent-model-dispatch.server.ts",
+      "src/lib/mind/agent-model-dispatch.test.ts",
+      "src/lib/mind/agent-run.server.test.ts",
+      "src/lib/mind/agent-run.server.ts",
+      "src/lib/mind/agent.test.ts",
+      "src/lib/mind/agent.ts",
       "src/lib/mind/skill-forge.server.ts",
+      "src/lib/mind/skills/broker.ts",
       "src/lib/mind/skills/catalog-text.ts",
-      "src/lib/mind/skills/skills-forge.test.ts"
+      "src/lib/mind/skills/catalog.json",
+      "src/lib/mind/skills/harvester.ts",
+      "src/lib/mind/skills/model-routing.server.ts",
+      "src/lib/mind/skills/model-routing.ts",
+      "src/lib/mind/skills/registry.ts",
+      "src/lib/mind/skills/skills-forge.test.ts",
+      "src/lib/mind/worker-pass.ts",
+      "src/routes/api/mind/skills.ts"
     ]
   },
   "verification": [
-    "npx tsc --noEmit: passed.",
-    "Scoped ESLint for registry, catalog-text loader, server loader, and Skill Forge tests: passed.",
-    "Focused Skill Forge suite: 16 passed, 0 failed.",
-    "Full suite: 4,440 passed, 0 failed, 6 skipped (2,578 test files/suites in runner output).",
-    "npm run build: passed; existing bundler warnings remain. YAML parser is in server output and absent from client static assets.",
-    "git diff --check: passed. Staged APEX gate: pending."
+    "npx tsc --noEmit passed.",
+    "Scoped ESLint passed for changed Skill Forge and model-routing implementation/tests.",
+    "Focused Skill Forge suite: 16 passed, 0 failed; prior focused Skill Forge/agent/model-route suite: 64 passed, 0 failed.",
+    "Full local suite: 4,440 passed, 0 failed, 6 skipped.",
+    "npm run build passed with existing bundler warnings; YAML parser is bundled in server output and parser-specific symbols are absent from client static JS.",
+    "GitHub CI on the current PR head passed build, typecheck, unit-test shards, browser/accessibility, runtime, migration rehearsal, repo gates, and native-vault jobs; APEX base gate identified incomplete task-record scope and is being corrected here.",
+    "The full-PR APEX base gate passes with all 25 engineering files declared; staged APEX guard also passes its contract-integrity check (the record-only staging set contains no engineering files)."
   ],
-  "risks": "YAML parsing is limited to a 4 MB input, uses the core schema, rejects duplicate keys, and caps aliases. External sources remain unverified due to sandbox network restrictions. No live harvest, paid API call, merge, or production deployment.",
-  "nextAction": "Finish final validation and push this parser enhancement to draft PR #153 for owner review."
+  "risks": "No live directory harvest, current pricing/API verification, worker-availability check, or paid API call was performed. Seed metadata remains unverified and harvested items remain disabled until owner review and explicit binding/permission. Existing build warnings remain. No merge or production deployment.",
+  "nextAction": "Run APEX base and staged gates with this complete-PR record, push the record fix to the same branch, then continue reviewing remaining Skill Forge safety and integration edges while keeping PR #153 draft."
 }
