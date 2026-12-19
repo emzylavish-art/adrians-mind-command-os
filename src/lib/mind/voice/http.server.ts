@@ -18,6 +18,7 @@ import { readJsonObjectBody } from "../request-body.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
 import { dispatchTranscription } from "./transcription-dispatch.server.ts";
+import { voiceStageKey, type VoiceStage } from "./stage-circuit.ts";
 import { resolveSelectedSpeechCredential, speakSelected } from "./provider-selection.server.ts";
 import type { SelectedSpeechCredential } from "./provider-selection.ts";
 import { decodeAudioBase64, validateSpeakTextInput, validateTranscribeAudioInput } from "./voice-input.ts";
@@ -105,8 +106,8 @@ async function voiceCircuits(deps: VoiceHttpDeps): Promise<CircuitRegistry | nul
   return (await import("../integration-resilience.ts")).sharedIntegrationCircuits;
 }
 
-function voiceCircuitKey(userId: string, stage: "session" | "tts" | "stt"): string {
-  return "owner:" + userId + ":voice:" + stage;
+function voiceCircuitKey(userId: string, stage: VoiceStage): string {
+  return voiceStageKey(userId, stage);
 }
 
 function pausedVoiceResponse(stage: string, retryAt: string | null): Response {
