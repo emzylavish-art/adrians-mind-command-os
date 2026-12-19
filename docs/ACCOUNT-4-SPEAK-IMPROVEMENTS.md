@@ -1,0 +1,5 @@
+# Speak improvement queue
+
+Existing Speak pace choices are slow/natural/brisk, not the requested 0.75–3× range. MPEG and PCM rate paths are clamped to 0.7–1.5; browser speech is clamped to 0.5–2 and the command application's browser read-aloud call currently omits its rate argument. These observations are source inspection, not an audible test. Live PCM chunk scheduling is distinct from file playback; do not assert that changing streaming speed is safe without testing scheduling and interruption.
+
+Account 1 integration request: approve an account-scoped versioned playback-rate preference, numeric allowed values 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5 and 3, default 1, with explicit migration from existing `adrian-speak-rate` slow/natural/brisk and clear per-provider unsupported behavior. Avoid adding a competing persistent preference. Account 4 next: design visible read-aloud controls using that contract, wire actual supported audio paths, and test audible speed and fallback, stopping, active playback and provider limitations.
