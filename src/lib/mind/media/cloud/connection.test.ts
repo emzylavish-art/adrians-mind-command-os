@@ -233,6 +233,20 @@ describe("drive list/fetch helpers", () => {
     assert.equal(fresh.snapshot(key)?.state, "closed");
   });
 
+  it("a Drive 401 answer closes a half-open trial instead of holding the lease", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u2:cloud:google_drive";
+    const reply = (status: number) => async () => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => ({ files: [] }), arrayBuffer: async () => new ArrayBuffer(1), text: async () => "hello" });
+    await listGoogleDriveFiles({ token: "t", fetchImpl: reply(503) as never, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const refused = await listGoogleDriveFiles({ token: "t", fetchImpl: reply(401) as never, circuits, circuitKey: key });
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an auth refusal is a live Drive answer");
+  });
+
   it("lists and fetches via injected fetch", async () => {
     const listed = await listGoogleDriveFiles({
       token: "t",

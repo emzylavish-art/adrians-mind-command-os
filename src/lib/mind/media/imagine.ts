@@ -257,11 +257,15 @@ export async function generateImagineImages(
           ? String((err as { message: string }).message)
           : `Image generation failed (HTTP ${response.status}).`;
     if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    // A non-retryable refusal still means the image endpoint answered: resolve any trial lease.
+    else if (circuits) circuits.success(circuitKey);
     return finish({ ok: false, error: mapImagineHttpError(response.status, raw), status: response.status });
   }
 
   const rawData = Array.isArray(record.data) ? record.data : [];
   if (rawData.length === 0) {
+    // The endpoint answered 2xx; an empty image list is not a transport outage.
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image generation returned no images.", status: response.status });
   }
 
@@ -283,6 +287,7 @@ export async function generateImagineImages(
   }
 
   if (images.length === 0) {
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image generation returned no usable image payloads.", status: response.status });
   }
 
@@ -457,11 +462,14 @@ export async function editImagineImage(
           ? String((err as { message: string }).message)
           : `Image editing failed (HTTP ${response.status}).`;
     if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    // A non-retryable refusal still means the editing endpoint answered: resolve any trial lease.
+    else if (circuits) circuits.success(circuitKey);
     return finish({ ok: false, error: mapImagineHttpError(response.status, raw), status: response.status });
   }
 
   const rawData = Array.isArray(record.data) ? record.data : [];
   if (rawData.length === 0) {
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image editing returned no images.", status: response.status });
   }
 
@@ -483,6 +491,7 @@ export async function editImagineImage(
   }
 
   if (images.length === 0) {
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image editing returned no usable image payloads.", status: response.status });
   }
 

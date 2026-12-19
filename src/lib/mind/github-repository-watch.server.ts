@@ -356,10 +356,18 @@ export async function inspectGithubRepository(
     }
     if (!(input.signal?.aborted)) {
       if (error instanceof UpstreamHttpError) {
-        circuits?.failure(circuitKey, { status: error.status, retryAfterHeader: error.status === 429 ? error.retryAfterHeader : (error.status >= 500 || error.status === 408 ? error.retryAfterHeader : null) });
+        if (error.status === 429 || error.status >= 500 || error.status === 408) {
+          circuits?.failure(circuitKey, { status: error.status, retryAfterHeader: error.status === 429 ? error.retryAfterHeader : (error.status >= 500 || error.status === 408 ? error.retryAfterHeader : null) });
+        } else {
+          // GitHub answered (e.g. 404 private/missing): the API is reachable,
+          // so a half-open trial resolves rather than staying leased.
+          circuits?.success(circuitKey);
+        }
       } else {
         const status = httpStatusFromError(error);
-        circuits?.failure(circuitKey, { status });
+        // An unexpected payload shape or unreadable JSON still came from a live API.
+        if (status === null || status === 429 || status >= 500 || status === 408) circuits?.failure(circuitKey, { status });
+        else circuits?.success(circuitKey);
       }
     }
     return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };

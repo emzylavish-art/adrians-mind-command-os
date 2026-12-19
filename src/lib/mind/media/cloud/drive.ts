@@ -108,10 +108,16 @@ export async function listGoogleDriveFiles(input: {
     return { ok: false, error: "Google Drive could not be reached. Nothing was listed." };
   }
   if (res.status === 401 || res.status === 403) {
+    // Drive answered (auth refusal): release any half-open trial lease.
+    circuit?.success(input.circuitKey ?? "");
     return { ok: false, error: "Google Drive refused the stored token. Nothing was listed.", state: "not_connected" };
   }
   if (!res.ok) {
-    circuit?.failure(input.circuitKey ?? "", { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
+    if (res.status === 429 || res.status >= 500 || res.status === 408) {
+      circuit?.failure(input.circuitKey ?? "", { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
+    } else {
+      circuit?.success(input.circuitKey ?? "");
+    }
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
   circuit?.success(input.circuitKey ?? "");
@@ -188,10 +194,15 @@ export async function fetchGoogleDriveFile(input: {
     return { ok: false, error: "Google Drive could not be reached. Nothing was downloaded." };
   }
   if (res.status === 401 || res.status === 403) {
+    circuit?.success(input.circuitKey ?? "");
     return { ok: false, error: "Google Drive refused the stored token. Nothing was downloaded." };
   }
   if (!res.ok) {
-    circuit?.failure(input.circuitKey ?? "", { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
+    if (res.status === 429 || res.status >= 500 || res.status === 408) {
+      circuit?.failure(input.circuitKey ?? "", { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
+    } else {
+      circuit?.success(input.circuitKey ?? "");
+    }
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
   }
   circuit?.success(input.circuitKey ?? "");

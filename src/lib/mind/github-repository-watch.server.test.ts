@@ -240,3 +240,25 @@ test("a 404 repository is recorded as a 404 and does not trip the breaker", asyn
   assert.equal(result.ok, false);
   assert.equal(circuits.snapshot("owner:owner-1:github:watch")?.state, "closed", "a 404 is a client error, not an outage");
 });
+
+
+test("a 404 answer during a half-open trial closes the watch breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = Date.parse("2026-12-10T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const key = "owner:owner-trial:github:watch";
+  const deps = (status: number) => ({
+    fetchImpl: (async () => new Response("{}", { status })) as unknown as typeof fetch,
+    save: async () => ({ reportId: "x", revision: 1 }) as never,
+    list: async () => ({ items: [], nextCursor: null }) as never,
+    now: () => new Date(clock),
+    circuits,
+    circuitKey: key,
+  });
+  await inspectGithubRepository({ repository: "acme/trial", accountOwnerId: "owner-trial" }, deps(503));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const result = await inspectGithubRepository({ repository: "acme/trial", accountOwnerId: "owner-trial" }, deps(404));
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 is a live GitHub API answer, not an outage");
+});

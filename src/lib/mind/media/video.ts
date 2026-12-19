@@ -89,15 +89,20 @@ export async function startOwnerVideo(
   try {
     body = await response.json();
   } catch {
+    // A non-retryable answer with an unreadable body still means the endpoint answered.
+    if (circuits && response.status >= 400 && response.status < 500 && response.status !== 429 && response.status !== 408) circuits.success(circuitKey);
     return { ok: false, error: "Video generation returned a response that could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {
     if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else if (circuits) circuits.success(circuitKey);
     return { ok: false, error: errorMessage(body, response.status, "Video generation did not start."), status: response.status };
   }
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const requestId = typeof record.request_id === "string" ? record.request_id : "";
   if (!REQUEST_ID.test(requestId)) {
+    // The endpoint answered 2xx; a missing request id is not a transport outage.
+    circuits?.success(circuitKey);
     return { ok: false, error: "Video generation did not return a request.", status: 502 };
   }
   completed = true;
