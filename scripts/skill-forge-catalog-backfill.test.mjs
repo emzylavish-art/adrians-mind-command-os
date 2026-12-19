@@ -265,6 +265,14 @@ test("catalog backfill replaces changed sources without exposing partial generat
         [JSON.stringify(revised), JSON.stringify({ changed: ["name", "records"] })],
       );
     });
+    const staleConcurrentEdit = makeCatalog([record("a", "Competing stale name")]);
+    const lostRace = await db.query(
+      "update mind_skill_forge_catalog set revision=3,catalog=$2::jsonb where owner_id=$1 and revision=1",
+      ["owner-replace", JSON.stringify(staleConcurrentEdit)],
+    );
+    assert.equal(lostRace.rowCount, 0, "a competing stale full-catalog edit loses the optimistic revision race without replacing the winner");
+    assert.deepEqual((await db.query("select revision,catalog from mind_skill_forge_catalog where owner_id='owner-replace'")).rows[0], { revision: 2, catalog: revised });
+    assert.deepEqual((await db.query("select version from mind_skill_forge_catalog_history where owner_id='owner-replace' order by version")).rows.map(({ version }) => version), [1, 2]);
     await assert.rejects(backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 1 }), /Source changed during backfill/);
     assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 0, "stale v1 is hidden as soon as legacy revision becomes v2");
 

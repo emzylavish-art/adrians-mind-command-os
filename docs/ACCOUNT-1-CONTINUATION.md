@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `1805b4f3ef0e8350a344444d6e9e1a54383c4e86` (owner revision/history parity).
+**Latest pushed head:** `9a3522d10670d2cf1b376b9f9d12e2b7ef5411e0` (owner review-state parity).
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs passed on exact head `1805b4f3ef0e8350a344444d6e9e1a54383c4e86`; hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds succeeded. No merge or production deployment occurred.
+**Hosted verification:** all 29 check runs passed on exact head `9a3522d10670d2cf1b376b9f9d12e2b7ef5411e0`; hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds succeeded. No merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -42,7 +42,7 @@ Synthetic-only checkpoint/restart and history compatibility rehearsals shipped i
 
 ## Current follow-up (local, not yet committed)
 
-Built and pushed the PGlite-only changed-source replacement, partial-harvest parity, and owner revision/history rehearsal in `ef4c3d2` and `1805b4f`. Exact-head hosted checks finished 29/29 successful on `1805b4f`. A further local extension now also asserts that the new owner revision preserves accepted/enabled/last-verified metadata through backfill while retaining both append-only history snapshots. Focused backfill/migration/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. This review-state assertion is not yet committed; final APEX and diff gates remain to rerun. The fixtures are synthetic only; no runtime row access, production query, or operational job was added.
+Pushed changed-source replacement and partial-harvest parity in `ef4c3d2`, owner revision/history rehearsal in `1805b4f`, and review-state preservation in `9a3522d`; all 29 hosted checks passed on exact head `9a3522d`. The current local extension adds a competing stale owner edit after a revision-fenced winner and asserts that it updates zero rows, leaves the winning catalog revision untouched, and creates no extra history snapshot. Focused migration/backfill/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. Final APEX and diff checks for the conflict fixture remain. All work remains synthetic-only; no runtime row access, production query, or operational job was added.
 
 ## In progress / next steps
 
