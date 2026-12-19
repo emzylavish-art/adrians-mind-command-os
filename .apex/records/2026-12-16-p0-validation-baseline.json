@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "objective": "Complete the second open P0 Implementation Backlog item by running the repository build, full typecheck, lint and test commands and recording exact commands, outcomes and known failures.",
+  "constraints": "This is a validation-and-documentation batch only. Do not weaken or delete tests, suppress errors, change runtime behavior or production settings, touch protected projects, or merge/deploy. Run checks serially within the 1.9 GiB environment; use Node 22 for the repository test runner if its TypeScript stripping requirement needs it. Record failures honestly; a baseline task does not claim all checks pass.",
+  "sourceOfTruth": "Current branch dashboard/evolution-5h at commit 51d406fe4732225b57935841a2c8f630239f72fe; package.json scripts, tsconfig.json, existing run-tests.mjs runner, docs/IMPLEMENTATION_BACKLOG.md and actual process exit results.",
+  "scope": "Execute npm run build, npm run typecheck, npm run lint and the repository test runner in a resource-aware order; record exact runtime/command/exit evidence in a dated baseline report; update only the matching P0 backlog item. No source changes.",
+  "acceptanceCriteria": [
+    "The build, typecheck, lint and test commands are each attempted against the current source snapshot, with exact exit/result evidence captured.",
+    "If a command fails, its actual failure category and observed environment are recorded without calling it passed or hiding it.",
+    "The report distinguishes successful checks from OOM, runtime incompatibility, timeout, warnings or unauthenticated/live-service limitations.",
+    "The second P0 backlog item links to the report and is checked only when each required command has an exact documented result, even if a failure remains unresolved.",
+    "The documentation-only batch passes JSON/Markdown/whitespace and APEX checks, is committed and pushed without merge or deployment."
+  ],
+  "implementation": {
+    "summary": "Ran the repository build, full typecheck, full lint and repository tests; recorded exact outcomes and isolated the single deterministic test failure to an outdated public-dashboard source assertion. Added a dated baseline validation report and linked the completed command/result-capture item from the backlog. No application code changed in this batch.",
+    "files": [
+      "docs/IMPLEMENTATION_BACKLOG.md",
+      "docs/BASELINE_VALIDATION_2026-12-16.md"
+    ]
+  },
+  "verification": [
+    "npm run build — exit 0; fresh .vercel/output generated with upstream module-level directive warnings.",
+    "npm run typecheck -- --pretty false — exit 134 from Node 20 V8 heap OOM around 924 MiB; no type result.",
+    "Node 22 full tsc with --max-old-space-size=1100 — no exit code; after 6m46s, RSS was about 1.19 GiB and the process was in D state waiting in folio_wait_bit_common; stopped after observing the I/O stall.",
+    "npm run lint — exit 0; 0 errors and 103 warnings.",
+    "npm run test on Node 20 — exit 9 because the installed Node rejects --experimental-strip-types.",
+    "Full suite via Node 22 scripts/run-tests.mjs — exit 1; 3,881 tests, 3,874 pass, 1 fail, 6 skipped across 564 suites.",
+    "Node 22 serial spec-reporter rerun of 685 scripts/src test files and isolated dashboard route test reproduced the single failure: stale /component: AgentCommandCenter/ assertion versus the existing component-arrow/main wrapper.",
+    "Focused dashboard TypeScript check — exit 0; appearance/wiring tests — 18/18 passed.",
+    "python -m json.tool, report/backlog link cross-check, git diff --cached --check and npm run apex:guard — passed; staged batch is documentation/record only with no engineering source paths."
+  ],
+  "risks": "The full TypeScript command remains blocked by V8 heap exhaustion; the Node 22 higher-heap attempt stalled in disk sleep with about 1.19 GiB RSS and was stopped. The default test script is incompatible with installed Node 20; Node 22 completes the suite but reports one deterministic stale route-source assertion. Lint passes with 103 warnings. No behavior changes were made in this documentation-only batch.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "baseline-results-documented-awaiting-commit-and-push",
+    "lastSuccessfulAction": "Build and lint passed; full test suite and typecheck were run with exact failures/limitations recorded; the lone test failure was reproduced in isolation and traced to a stale source assertion; JSON/report/link/whitespace checks and APEX guard passed.",
+    "lastFailedAction": "Full typecheck OOM/stalled. Node 20 package test command rejected --experimental-strip-types; Node 22 suite has one deterministic stale public-dashboard route assertion.",
+    "nextAction": "Commit this validated documentation-only batch, push without force, and verify the remote branch head before starting the separately recorded dashboard-test repair."
+  }
+}

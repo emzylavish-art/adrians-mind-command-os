@@ -5,7 +5,7 @@ This backlog converts the intended system into verifiable engineering work. It i
 ## P0 — Establish trustworthy baseline
 
 - [x] Inventory routes, packages, database migrations, agent code, scripts, deployment configuration, and tests — see [Repository Baseline Inventory](REPOSITORY_BASELINE_INVENTORY_2026-12-16.md), captured at commit `77cc454c22a1ef060e7334f4cf8328f8a856f1ad`.
-- [ ] Run build, typecheck, lint, and test commands; capture exact commands, exit codes, and known failures.
+- [x] Run build, typecheck, lint, and test commands; capture exact commands, exit codes, and known failures — see [Repository Baseline Validation](BASELINE_VALIDATION_2026-12-16.md). Build/lint pass with warnings; full typecheck OOM and Node 22 suite has one stale dashboard-source assertion recorded.
 - [ ] Reconcile conflicting docs and mark stale claims with corrections.
 - [ ] Review environment examples and tracked files for secrets; verify ignore rules cover local credentials/runtime artifacts.
 - [ ] Audit the Windows installer ordering and configuration generation; test install/uninstall/stop paths in a disposable Windows environment.
