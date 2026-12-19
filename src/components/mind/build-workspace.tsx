@@ -14,6 +14,7 @@ import { BuildAcceptanceCard } from "@/components/mind/build-acceptance-card";
 import { ActionsButton, ActionOverlay } from "@/components/mind/conversation-menu";
 import { getBearerToken } from "@/lib/auth/client";
 import { readVoicePreferences } from "@/lib/mind/voice-preferences";
+import { readSavedSpeechPace } from "@/lib/mind/voice/stage-routing";
 import type { ModelTier, ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import type { ImageAttachment } from "@/lib/mind/media";
 import { ComposerMore, MenuCluster, menuChip } from "@/components/mind/menu-material";
@@ -196,6 +197,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }, [preferenceStorage]);
   const apiPrefix = typeof window === "undefined" ? "" : previewPathPrefix(window.location.hostname, window.location.pathname) || "";
   const mounted = useRef(true);
+  const buildSpeechGeneration = useRef(0);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [companion, setCompanion] = useState<CompanionState>({});
@@ -1308,13 +1310,20 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   function speakResult() {
     const text = assistantText || job?.output || "";
-    if (!text || typeof window === "undefined" || !window.speechSynthesis) { setNotice("Speech output is not available in this browser."); return; }
-   window.speechSynthesis.cancel();
+    if (!text.trim()) { setNotice("There is no Build result to read yet."); return; }
+    if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") { setNotice("Speech output is not available in this browser."); return; }
+    const generation = ++buildSpeechGeneration.current;
+    window.speechSynthesis.cancel();
     window.dispatchEvent(new Event("adrian-one-voice"));
-   const utterance = new SpeechSynthesisUtterance(text.slice(0, 1_000));
-    const pace = preferenceStorage.getItem("adrian-speak-rate");
-    utterance.rate = pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1;
-    window.speechSynthesis.speak(utterance);
+    const utterance = new SpeechSynthesisUtterance(text.slice(0, 1_000));
+    utterance.rate = readSavedSpeechPace(preferenceStorage);
+    utterance.onerror = () => { if (mounted.current && buildSpeechGeneration.current === generation) setNotice("Browser speech did not finish. The Build result is still available as text."); };
+    try {
+      window.speechSynthesis.speak(utterance);
+      setNotice(text.length > 1_000 ? "Starting browser speech for the first 1,000 characters of the result." : "Starting browser speech for the Build result.");
+    } catch {
+      setNotice("Browser speech could not start. The Build result is still available as text.");
+    }
   }
 
   return (
