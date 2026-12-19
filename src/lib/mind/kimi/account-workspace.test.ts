@@ -5,12 +5,14 @@ import { PGlite } from "@electric-sql/pglite";
 import { reconcileStoredMutation } from "./file-reconciliation.ts";
 import { fileRevision } from "./file-revision.ts";
 import { accountFileOperation } from "./account-workspace.ts";
+import { getWorkspaceFileRevision, persistWorkspaceFileOperation } from "./persist.ts";
 import type { Sql } from "../../db.ts";
 
 test("two signed-in owners with identical file names have independent read, search, edit, and delete results", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(await readFile(new URL("../../../../migrations/0009_kimi_files.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../../migrations/0045_kimi_file_write_receipts.sql", import.meta.url), "utf8"));
   const adapter = (driver: Pick<PGlite, "query">) => ({
     query: async <T>(text: string, params: unknown[]) => (await driver.query<T>(text, params)).rows,
   } as Sql);
@@ -27,6 +29,14 @@ test("two signed-in owners with identical file names have independent read, sear
   assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedContent: "stale", content: "replacement" })).status, 409);
   assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedMissing: true, content: "replacement" })).status, 409);
   assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedContent: "user-a", content: "changed" })).status, 200);
+  assert.equal((await call("user-a", { operation: "write", path: "notes.txt", expectedContent: "changed", content: "user-a" })).status, 200);
+  const revisionAfterAba = await getWorkspaceFileRevision("user-a", "notes.txt", sql);
+  assert.equal(revisionAfterAba?.generation, 3);
+  const staleAba = await persistWorkspaceFileOperation("user-a", "notes.txt", "stale overwrite", {
+    operationId: "stale-aba-write", expectedRevision: fileRevision("user-a"), expectedGeneration: 1, expectedMissing: false,
+  }, sql);
+  assert.equal(staleAba.status, "conflict", "same bytes at a later generation must not satisfy a stale precondition");
+  assert.equal((await (await call("user-a", { operation: "read", path: "notes.txt" })).json()).content, "user-a");
   for (const unsafe of [
     { operation: "write", path: "notes.txt", content: "blind overwrite" },
     { operation: "rename", path: "notes.txt", to: "lost.txt", confirm: true },
