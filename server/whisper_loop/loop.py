@@ -345,6 +345,20 @@ def preload_models(parallel: bool = True) -> dict[str, Any]:
     return out
 
 
+def _convolve_valid_fft(h, ir, ir_fft=None, nfft: int = 0):
+    """Exact equivalent of np.convolve(h, ir, mode='valid') using rfft with zero-input fast path."""
+    import numpy as np
+    out_len = len(h) - len(ir) + 1
+    if out_len <= 0 or not np.any(h):
+        return np.zeros(max(0, out_len), dtype=np.float64)
+    need = len(h) + len(ir) - 1
+    if ir_fft is None or nfft < need:
+        nfft = 1 << (need - 1).bit_length()
+        ir_fft = np.fft.rfft(ir, n=nfft)
+    y = np.fft.irfft(np.fft.rfft(h, n=nfft) * ir_fft, n=nfft)
+    return y[len(ir) - 1 : len(ir) - 1 + out_len]
+
+
 async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                    tail_s: float = 4.0, bargein_after_s: float | None = None,
                    vad_trail_s: float = 1.5) -> dict[str, Any]:
@@ -380,6 +394,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         # fixed seed, energy-normalised so VS_SIM_ECHO_DB stays the total echo level (cycle 077)
         sim_rt60 = float(setting("VS_SIM_ECHO_RT60_MS", "0") or 0) / 1000.0
         sim_ir = None
+        sim_ir_fft = None
+        sim_nfft = 0
         if sim_rt60 > 0:
             import numpy as _np
             _n = int(16000 * sim_rt60); _t = _np.arange(_n) / 16000.0
@@ -388,6 +404,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             _tail *= 0.7 / _np.sqrt((_tail ** 2).sum())  # tail holds about half the energy
             sim_ir = _tail; sim_ir[0] = 0.7
             sim_ir /= _np.sqrt((sim_ir ** 2).sum())
+            sim_nfft = 1 << (320 + 2 * len(sim_ir) - 3).bit_length()
+            sim_ir_fft = _np.fft.rfft(sim_ir, n=sim_nfft)
 
     sim_own = sim_ref is not None
     def on_out(frame):
@@ -478,7 +496,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                     ech = sim_ref.read(t_cap - sim_delay, len(c0)) * sim_gain
                 else:
                     _h = sim_ref.read(t_cap - sim_delay, len(c0) + len(sim_ir) - 1)
-                    ech = np.convolve(_h, sim_ir, mode="valid") * sim_gain
+                    ech = _convolve_valid_fft(_h, sim_ir, sim_ir_fft, sim_nfft) * sim_gain
                 if np.any(ech):
                     seen["sim_echo_frames"] = seen.get("sim_echo_frames", 0) + 1
                 chunk = np.clip(c0 + ech, -32768, 32767).astype(np.int16).tobytes()
