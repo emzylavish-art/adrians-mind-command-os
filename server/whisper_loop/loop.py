@@ -280,6 +280,7 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                           copy_ratio=float(os.environ.get("VS_ECHO_COPY_RATIO", "0.85")),
                           copy_erle=float(os.environ["VS_ECHO_COPY_ERLE"]) if os.environ.get("VS_ECHO_COPY_ERLE") else 0.5,
                           copy_dt_guard=os.environ.get("VS_ECHO_COPY_DT_GUARD", "0") == "1",
+                          copy_dt_k=(float(os.environ["VS_ECHO_COPY_DT_K"]) if os.environ.get("VS_ECHO_COPY_DT_K") else None),
                           backend=_eg_mode,
                           postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")),
                           postfilter_dt_scale=(float(os.environ["VS_ECHO_POSTFILTER_DT_SCALE"])
@@ -614,7 +615,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 "proc_ms_max": round(echo_proc.proc_ms_max, 2), "frames_clamped": echo_proc.clamped,
                 "fg_copies": echo_proc.guard.copies, "copy_ratio": echo_proc.guard.copy_ratio, "copy_erle": echo_proc.guard.copy_erle, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets,
                 "fg_reset_dt_blocked": echo_proc.fg_reset_dt_blocked,
-                "fg_copy_dt_blocked": echo_proc.fg_copy_dt_blocked,
+                "fg_copy_dt_blocked": echo_proc.fg_copy_dt_blocked, "copy_dt_k": echo_proc.copy_dt_k,
                 "level_soft_knee": echo_proc.level_soft_knee,
                 "level_soft_knee_floor": echo_proc.level_soft_knee_floor,
                 "level_soft_knee_release": echo_proc.level_soft_knee_release,
@@ -698,24 +699,3 @@ def main(argv: list[str] | None = None) -> int:
 
         result = asyncio.run(run_file(args.run_file, paced=not args.unpaced, bargein_after_s=args.bargein_after))
         print(json.dumps(result, indent=2))
-        return 0 if result.get("ok") else 1
-    if args.preload:
-        import json
-
-        print(json.dumps(preload_models(parallel=not args.sequential), indent=2))
-        return 0
-    if args.dry_construct:
-        import json
-
-        result = dry_construct()
-        print(json.dumps(result, indent=2))
-        return 0 if result.get("ok") else 1
-    print(
-        "Live run not wired yet. Use: python -m loop --dry-construct",
-        file=sys.stderr,
-    )
-    return 2
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

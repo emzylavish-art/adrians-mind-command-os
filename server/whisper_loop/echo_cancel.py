@@ -70,7 +70,7 @@ class EchoCancelIn(FrameProcessor):
                  level_soft_knee_erl_ref: float | None = None,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
-                 copy_dt_guard: bool = False,
+                 copy_dt_guard: bool = False, copy_dt_k: float | None = None,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
                  postfilter_erl_ref: float | None = None,
@@ -138,6 +138,7 @@ class EchoCancelIn(FrameProcessor):
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
         self.copy_dt_guard = copy_dt_guard
+        self.copy_dt_k = copy_dt_k
         self.fg_copy_dt_blocked = 0
         self.postfilter_dt_scale = postfilter_dt_scale
         self.postfilter_dt_scaled = 0
@@ -222,18 +223,22 @@ class EchoCancelIn(FrameProcessor):
                 self.stamped += 1
             r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
             dt_active = False
+            _mic_e: float | None = None
             if (self.fg_reset_dt_guard or self.copy_dt_guard or self.postfilter_dt_scale is not None) and self._level_erl is not None and self._level_env > 1e6:
                 _mic_f = mic.astype(np.float64)
-                if float(_mic_f @ _mic_f) >= min(self.level_k or 2.0, 2.0) * self._level_erl * self._level_env:
+                _mic_e = float(_mic_f @ _mic_f)
+                if _mic_e >= min(self.level_k or 2.0, 2.0) * self._level_erl * self._level_env:
                     dt_active = True
             allow_fg_reset = True
             if self.fg_reset_dt_guard and dt_active:
                 allow_fg_reset = False
                 self.fg_reset_dt_blocked += 1
             allow_fg_copy = True
-            if self.copy_dt_guard and dt_active:
-                allow_fg_copy = False
-                self.fg_copy_dt_blocked += 1
+            if self.copy_dt_guard and _mic_e is not None:
+                _copy_dt_k = self.copy_dt_k if self.copy_dt_k is not None else min(self.level_k or 2.0, 2.0)
+                if _mic_e >= _copy_dt_k * self._level_erl * self._level_env:
+                    allow_fg_copy = False
+                    self.fg_copy_dt_blocked += 1
             pf_scale = 1.0
             if (self.postfilter_erl_ref is not None and self._level_erl is not None
                     and self._level_erl > self.postfilter_erl_ref):

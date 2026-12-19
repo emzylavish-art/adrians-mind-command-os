@@ -790,3 +790,55 @@ def test_copy_dt_guard_blocks_fg_copy_during_double_talk():
     assert b_on > 0 and b_on == b_off
     # During double-talk, guarded mode makes no more copies than unguarded
     assert (a_on - b_on) <= (a_off - b_off)
+
+
+def test_copy_dt_k_raises_copy_guard_threshold():
+    """Opt-in copy_dt_k raises the double-talk ratio required to block Wf=W copies."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(93)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 6000, 16000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.30
+    # Moderate echo transient (~2.5-3.5x learned ERL) vs strong double-talk (>4x)
+    transient = np.zeros_like(echo)
+    transient[25 * 320:35 * 320] = echo[25 * 320:35 * 320] * 0.75
+    strong_dt = np.zeros_like(echo)
+    strong_dt[35 * 320:42 * 320] = rng.normal(0, 9000, 7 * 320)
+    mic = echo + transient + strong_dt
+
+    async def run_case(copy_dt_k: float | None):
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+            copy_ratio=0.92, copy_erle=0.70, copy_dt_guard=True, copy_dt_k=copy_dt_k,
+        )
+        async def push(f, dd): pass
+        ec.push_frame = push
+        blocked_transient = 0
+        blocked_strong = 0
+        for n in range(42):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            before = ec.fg_copy_dt_blocked
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+            if 25 <= n < 35 and ec.fg_copy_dt_blocked > before:
+                blocked_transient += 1
+            if 35 <= n < 42 and ec.fg_copy_dt_blocked > before:
+                blocked_strong += 1
+        return ec, blocked_transient, blocked_strong
+
+    ec_def, tr_def, st_def = asyncio.run(run_case(None))
+    ec_hi, tr_hi, st_hi = asyncio.run(run_case(4.0))
+    assert ec_def.copy_dt_k is None and ec_hi.copy_dt_k == 4.0
+    # Higher copy_dt_k blocks strictly fewer moderate echo-transient frames
+    assert tr_hi < tr_def
+    # Strong double-talk (>4x ERL) is still blocked under copy_dt_k=4.0
+    assert st_hi >= 5
