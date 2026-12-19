@@ -141,3 +141,37 @@ test("Gmail verification and read trials resolve on a client refusal", async () 
   await run(401);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a 401 refusal is a live Gmail answer");
 });
+
+test("an unreadable Gmail 2xx receipt and a 404 send refusal resolve a half-open send trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 21_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:gmail:send";
+  let profileStatus = 503;
+  let sendStatus = 200;
+  let sendBody = "{}";
+  const run = () => executeFleetGmail("owner", request, {
+    ...deps((async (url: string | URL | Request) => {
+      if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" }, profileStatus);
+      return new Response(sendBody, { status: sendStatus, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch),
+    circuits,
+  } as unknown as FleetAdapterDeps);
+  // A profile 503 is a real outage and opens the send breaker.
+  const failed = await run();
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  profileStatus = 200; sendStatus = 200; sendBody = "not json";
+  const unreadable = await run();
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx unreadable receipt is an answer, not an outage");
+  profileStatus = 503;
+  await run();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  profileStatus = 200; sendStatus = 404; sendBody = "{}";
+  const refused = await run();
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 send refusal is a live Gmail answer");
+});
