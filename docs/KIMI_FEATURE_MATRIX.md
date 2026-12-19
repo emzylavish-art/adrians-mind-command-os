@@ -24,6 +24,8 @@ Not found: `src/lib/mind/kimi/hosted/`, a runtime URL, a runtime service token, 
 
 The website is an authenticated control plane. `POST /api/mind/kimi/session` queues a `kimi-acp` job for the first online paired Windows agent. File operations queue `file-op` jobs. If no Companion is online, the route returns 409 and the UI says nothing was executed. `agent/windows/MindAgent.ps1` launches `KimiAcpClient.mjs` only for `kimi-acp` and `file-op`. It rejects every other job kind, including the `shell` jobs created by the approved-terminal path in `src/lib/mind/pc-pairing/run.ts`. The ACP client sends `session/new` with `mcpServers: []`, denies ACP terminal reverse-RPC, and cancels ACP permission requests instead of opening an approval.
 
+Hosted ACP file persistence has an additional durability boundary: writes are stored first under an owner-scoped operation ID, expected revision and monotonic generation. The account artifact, runtime-ready row, generation state and immutable receipt commit in one transaction. A lost acknowledgement can recover the same receipt; replaying a superseded receipt never rewrites newer bytes. Local materialization happens only after a durable receipt is returned. A direct local filesystem write whose account-store acknowledgement is not confirmed is reported as an unknown outcome and requires reconciliation. Migration 0045 adds the receipt/state tables. This is code-level verification, not proof of a live Kimi provider session.
+
 ## Canonical matrix
 
 Row count is the number of capability records below, excluding the header. Runtime `Companion` means Windows Companion code only, not the website release. Runtime `Hosted` means the required website runtime. Runtime `Website` means the Adrian OS control plane.
