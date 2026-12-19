@@ -37,7 +37,7 @@ from pipecat.frames.frames import EndFrame  # noqa: E402
 from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
 
 import loop as wl  # noqa: E402
-from ws_server import build_ws_worker, resample_pcm16_mono  # noqa: E402
+from ws_server import RESAMPLER_BACKEND, build_ws_worker, resample_pcm16_mono  # noqa: E402
 
 
 def _free_port() -> int:
@@ -110,6 +110,11 @@ async def run_profile(
     audio_bytes_after = 0
     audio_frames_before = 0
     audio_frames_after = 0
+    flushed_bytes_after = 0
+    flushed_frames_after = 0
+    played_bytes_after_flush = 0
+    local_bargein_muted = False
+    bargein_id = f"bi-{name}"
     ws_json_msgs: list[dict] = []
     send_done = asyncio.Event()
 
@@ -141,17 +146,22 @@ async def run_profile(
                 nonlocal first_audio_t, last_audio_t, bargein_sent_t, interrupted_recv_t
                 nonlocal audio_bytes_before, audio_bytes_after
                 nonlocal audio_frames_before, audio_frames_after
+                nonlocal flushed_bytes_after, flushed_frames_after, played_bytes_after_flush
+                nonlocal local_bargein_muted
                 bargein_task: asyncio.Task | None = None
 
                 async def _fire_bargein():
-                    nonlocal bargein_sent_t
+                    nonlocal bargein_sent_t, local_bargein_muted
                     assert bargein_after_ms is not None
                     await asyncio.sleep(bargein_after_ms / 1000.0)
                     bargein_sent_t = time.perf_counter()
+                    # Client-side instant playback flush: mute/drop in-flight wire frames
+                    # until server acks {"type": "interrupted", "id": bargein_id}.
+                    local_bargein_muted = True
                     if one_way_ms > 0:
                         sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
                         await asyncio.sleep(sim_d / 1000.0)
-                    await ws.send(json.dumps({"type": "bargein"}))
+                    await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
 
                 deadline = time.perf_counter() + 18.0
                 while time.perf_counter() < deadline:
@@ -179,14 +189,21 @@ async def run_profile(
                         else:
                             audio_bytes_after += len(raw)
                             audio_frames_after += 1
+                            if local_bargein_muted:
+                                flushed_bytes_after += len(raw)
+                                flushed_frames_after += 1
+                            else:
+                                played_bytes_after_flush += len(raw)
                     elif isinstance(raw, str):
                         msg = json.loads(raw)
                         ws_json_msgs.append(msg)
                         if msg.get("type") == "interrupted" and interrupted_recv_t is None:
-                            if one_way_ms > 0:
-                                sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
-                                await asyncio.sleep(sim_d / 1000.0)
-                            interrupted_recv_t = time.perf_counter()
+                            if msg.get("id") in (None, bargein_id):
+                                if one_way_ms > 0:
+                                    sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                                    await asyncio.sleep(sim_d / 1000.0)
+                                interrupted_recv_t = time.perf_counter()
+                                local_bargein_muted = False
                 if bargein_task is not None and not bargein_task.done():
                     bargein_task.cancel()
 
@@ -209,6 +226,7 @@ async def run_profile(
         else None
     )
     bargein_tail_ms = round((audio_bytes_after / (2 * wire_sr)) * 1000.0, 2)
+    perceived_tail_after_flush_ms = round((played_bytes_after_flush / (2 * wire_sr)) * 1000.0, 2)
 
     ok = bool(transcript) and first_audio_t is not None
     if bargein_after_ms is not None:
@@ -237,6 +255,10 @@ async def run_profile(
         "audio_frames_after_bargein": audio_frames_after,
         "bargein_ack_ms": bargein_ack_ms,
         "bargein_tail_audio_ms": bargein_tail_ms,
+        "resampler_backend": RESAMPLER_BACKEND,
+        "flushed_bytes_after_bargein": flushed_bytes_after,
+        "flushed_frames_after_bargein": flushed_frames_after,
+        "perceived_tail_after_flush_ms": perceived_tail_after_flush_ms,
         "ws_json_types": [m.get("type") for m in ws_json_msgs],
         "fallbacks": dict(wl.FALLBACKS),
     }
@@ -283,7 +305,7 @@ def main() -> int:
         "profiles": results,
         "ts_unix_ms": int(time.time() * 1000),
     }
-    out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle142.json"
+    out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle143.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n")
     print(json.dumps(payload, indent=2))

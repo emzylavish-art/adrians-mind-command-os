@@ -158,3 +158,36 @@ def test_serializer_narrowband_8k_resample():
         assert len(wire_out) == 320
 
     asyncio.run(_run())
+
+def test_resample_antialiasing_and_bargein_id():
+    import numpy as np
+    from ws_server import RESAMPLER_BACKEND, resample_pcm16_mono
+
+    assert RESAMPLER_BACKEND == "soxr"
+
+    # 5 kHz out-of-band tone at 24 kHz downsampled to 8 kHz (Nyquist = 4 kHz)
+    t24 = np.arange(24000, dtype=np.float32) / 24000.0
+    oob = (np.sin(2 * np.pi * 5000.0 * t24) * 10000).astype(np.int16).tobytes()
+    down = resample_pcm16_mono(oob, 24000, 8000)
+    down_i16 = np.frombuffer(down, dtype=np.int16).astype(np.float64)
+    in_rms = float(np.sqrt(np.mean((np.frombuffer(oob, dtype=np.int16).astype(np.float64)) ** 2)))
+    out_rms = float(np.sqrt(np.mean(down_i16 ** 2)))
+    # Expect > 35 dB rejection (~56x lower RMS) vs linear (~1.15x)
+    assert out_rms < in_rms / 50.0, f"expected >34 dB OOB rejection, got in={in_rms:.1f} out={out_rms:.1f}"
+
+    # Barge-in id correlation roundtrip
+    ser = RawPcmSpeakSerializer(input_sample_rate=16000)
+
+    async def _run():
+        f1 = await ser.deserialize(json.dumps({"type": "bargein", "id": "b-143"}))
+        assert isinstance(f1, InterruptionFrame)
+        out1 = json.loads(await ser.serialize(InterruptionFrame()))
+        assert out1 == {"type": "interrupted", "id": "b-143"}
+
+        # Backwards-compatible no-id barge-in
+        f2 = await ser.deserialize(json.dumps({"type": "bargein"}))
+        assert isinstance(f2, InterruptionFrame)
+        out2 = json.loads(await ser.serialize(InterruptionFrame()))
+        assert out2 == {"type": "interrupted"}
+
+    asyncio.run(_run())
