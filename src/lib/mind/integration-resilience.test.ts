@@ -358,3 +358,30 @@ describe("auth-side gated 429/408 paths", () => {
     assert.match(jwks, /retryAfterHeader: res\.status === 429/);
   });
 });
+
+describe("CircuitRegistry bounded memory", () => {
+  it("evicts closed snapshots oldest-first but never open or half-open breakers", () => {
+    let clock = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000, maxEntries: 3 });
+    // Open one breaker that must survive pruning.
+    registry.failure("owner:a:open", { status: 503 });
+    assert.equal(registry.snapshot("owner:a:open")?.state, "open");
+    // Fill remaining capacity with closed entries at increasing times.
+    for (let i = 0; i < 3; i++) {
+      clock += 1_000;
+      registry.success(`owner:a:ok-${i}`);
+    }
+    assert.equal(registry.size(), 3);
+    assert.equal(registry.snapshot("owner:a:open")?.state, "open");
+    // The oldest closed entry went first; the newest closed entries remain.
+    assert.equal(registry.snapshot("owner:a:ok-0")?.state, undefined);
+    assert.equal(registry.snapshot("owner:a:ok-1")?.state, "closed");
+    assert.equal(registry.snapshot("owner:a:ok-2")?.state, "closed");
+  });
+
+  it("keeps bounded memory when many owners churn closed breakers", () => {
+    const registry = new CircuitRegistry({ now: () => 1_000_000, maxEntries: 50 });
+    for (let i = 0; i < 500; i++) registry.success(`owner:user-${i}:grok`);
+    assert.equal(registry.size(), 50);
+  });
+});

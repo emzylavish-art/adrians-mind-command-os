@@ -115,7 +115,13 @@ export type CircuitOptions = {
   rng?: () => number;
   /** How long a half-open trial may stay unrecorded before another trial is admitted. */
   trialLeaseMs?: number;
+  /** Maximum retained breaker snapshots; closed entries are evicted oldest-first first. */
+  maxEntries?: number;
 };
+
+export const DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES = 2_048;
+/** Closed entries whose last activity is older than this may be evicted once the cap is hit. */
+export const CIRCUIT_CLOSED_STALE_MS = 6 * 60 * 60_000;
 
 export const DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3;
 export const DEFAULT_CIRCUIT_COOLDOWN_MS = 30_000;
@@ -229,6 +235,12 @@ export function circuitRecordFailure(
   };
 }
 
+function activityMs(snapshot: CircuitSnapshot): number {
+  const stamp = snapshot.lastFailureAt ?? snapshot.lastSuccessAt ?? snapshot.openedAt ?? null;
+  const parsed = stamp ? Date.parse(stamp) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /**
  * Process-local registry of circuit snapshots keyed by destination. Callers
  * may pass an isolated registry for tests or per-owner isolation.
@@ -240,22 +252,48 @@ export class CircuitRegistry {
     this.options = options;
   }
 
+  /**
+   * Bound retained memory: drop closed breakers oldest-first until the map fits
+   * `maxEntries`. Open and half-open breakers are never evicted, so an active
+   * outage pause cannot be forgotten by pruning.
+   */
+  prune(maxEntries = this.options.maxEntries ?? DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES): void {
+    if (this.snapshots.size <= maxEntries) return;
+    const closed = [...this.snapshots.entries()]
+      .filter(([, current]) => current.state === "closed")
+      .sort((a, b) => activityMs(a[1]) - activityMs(b[1]));
+    let excess = this.snapshots.size - maxEntries;
+    for (const [key] of closed) {
+      if (excess <= 0) break;
+      this.snapshots.delete(key);
+      excess -= 1;
+    }
+  }
+
+  /** Count of retained breaker snapshots after any pruning. */
+  size(): number {
+    return this.snapshots.size;
+  }
+
   /** Reserve an attempt. Returns allowed=false with the retry time when open. */
   admit(key: string): { allowed: boolean; state: CircuitState; retryAt: string | null } {
     const decision = circuitDecision(this.snapshots.get(key), key, this.options);
     this.snapshots.set(key, decision.snapshot);
+    this.prune();
     return { allowed: decision.allowed, state: decision.state, retryAt: decision.retryAt };
   }
 
   success(key: string): CircuitSnapshot {
     const next = circuitRecordSuccess(this.snapshots.get(key), key, this.options);
     this.snapshots.set(key, next);
+    this.prune();
     return next;
   }
 
   failure(key: string, info: { status?: number | null; retryAfterHeader?: string | null } = {}): CircuitSnapshot {
     const next = circuitRecordFailure(this.snapshots.get(key), key, { ...this.options, ...info });
     this.snapshots.set(key, next);
+    this.prune();
     return next;
   }
 
