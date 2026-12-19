@@ -48,3 +48,26 @@ test("denied writes cannot produce a success receipt; persistence failure retain
   assert.equal(saved.ok, true); assert.equal(saved.receipt.durable, true);
   assert.deepEqual(saved.change, { path: "file", before: "new content", after: "new content", beforeExists: true });
 });
+
+test("existing-file writes require a read generation and stale local bytes are not exposed", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "coding-generation-read-")); t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "file"), "local A");
+  const revision = { generation: 4, revision: fileRevision("account B"), exists: true };
+  const staleRead = await codingFileRequest({
+    cwd, ownerId: "fixture", operationId: "read-stale", allowWrite: false, method: "fs/read_text_file", params: { path: "file" },
+    getRevision: async () => revision, persist: async () => ({ status: "rejected", error: "unused" }),
+  });
+  assert.equal(staleRead.ok, false);
+  assert.match(staleRead.error!, /differs from the durable account revision/);
+  assert.equal(staleRead.readRevision?.generation, 4);
+  assert.equal(staleRead.result, undefined);
+
+  const noRead = await codingFileRequest({
+    cwd, ownerId: "fixture", operationId: "write-without-read", allowWrite: true, method: "fs/write_text_file",
+    params: { path: "file", content: "unreviewed" },
+    getRevision: async () => revision, persist: async () => { throw new Error("must not persist"); },
+  });
+  assert.equal(noRead.ok, false);
+  assert.equal(noRead.receipt.status, "denied");
+  assert.equal(readFileSync(join(cwd, "file"), "utf8"), "local A");
+});
