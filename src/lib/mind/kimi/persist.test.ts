@@ -107,6 +107,8 @@ test("same operation ID with changed payload is rejected and owner namespaces ar
   assert.equal(first.status, "committed");
   const changed = await persistWorkspaceFileOperation("owner-a", "a.txt", "tampered", intent, sql);
   assert.equal(changed.status, "conflict");
+  const otherPath = await persistWorkspaceFileOperation("owner-a", "b.txt", "alpha", intent, sql);
+  assert.equal(otherPath.status, "conflict", "an operation ID cannot be replayed onto another path");
   const otherOwner = await persistWorkspaceFileOperation("owner-b", "a.txt", "beta", intent, sql);
   assert.equal(otherOwner.status, "committed");
   const rows = await sql.query<{ user_id: string; text_copy: string }>(
