@@ -19,6 +19,7 @@ export class SharedAudioOutput {
   private outputGain: GainNode | null = null;
   private outputVolume = 1;
   private pcmRate = 1;
+  private readAloudRate: number | null = null;
   private nextChunkAt = 0;
   private generation = 0;
   private playing = false;
@@ -54,6 +55,28 @@ export class SharedAudioOutput {
 
   setPcmRate(rate: number) {
     if (Number.isFinite(rate)) this.pcmRate = Math.max(0.7, Math.min(1.5, rate));
+  }
+
+  /** A temporary playback choice, separate from the account-owned voice settings. */
+  setReadAloudRate(rate: number | null, fallback = 1): boolean {
+    if (rate !== null && (!Number.isFinite(rate) || rate < 0.75 || rate > 3)) return false;
+    if (!Number.isFinite(fallback) || fallback < 0.75 || fallback > 3) return false;
+    if (this.htmlAudio) {
+      try {
+        const previous = this.htmlAudio.playbackRate;
+        const next = rate ?? fallback;
+        this.htmlAudio.playbackRate = next;
+        if (Math.abs(this.htmlAudio.playbackRate - next) > 0.0001) { this.htmlAudio.playbackRate = previous; return false; }
+      } catch { return false; }
+    }
+    this.readAloudRate = rate;
+    return true;
+  }
+
+  clearReadAloudRate() { this.readAloudRate = null; }
+
+  getReadAloudRate(fallback = 1): number {
+    return this.readAloudRate ?? fallback;
   }
 
   setOutputVolume(level: number) {
@@ -163,7 +186,13 @@ export class SharedAudioOutput {
     const blob = new Blob([copy], { type: "audio/mpeg" });
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
-    if (options?.rate && Number.isFinite(options.rate)) audio.playbackRate = Math.min(1.5, Math.max(0.7, options.rate));
+    if (options?.rate && Number.isFinite(options.rate)) {
+      try {
+        const requested = Math.min(3, Math.max(0.75, options.rate));
+        audio.playbackRate = requested;
+        if (Math.abs(audio.playbackRate - requested) > 0.0001) throw new Error();
+      } catch { URL.revokeObjectURL(url); throw new Error("This browser could not use that playback speed."); }
+    }
     audio.volume = options?.volume != null && Number.isFinite(options.volume) ? Math.min(this.outputVolume, Math.max(0, options.volume)) : this.outputVolume;
     this.htmlAudio = audio;
     this.playing = true;

@@ -75,7 +75,7 @@ export function speakWithBrowser(input: {
   return new Promise((resolve, reject) => {
     const utterance = input.makeUtterance ? input.makeUtterance(input.text) : new SpeechSynthesisUtterance(input.text);
     utterance.volume = Math.max(0, Math.min(1, input.volume ?? 1));
-    utterance.rate = Math.max(0.5, Math.min(2, input.rate ?? 1));
+    utterance.rate = Math.max(0.5, Math.min(3, input.rate ?? 1));
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;

@@ -205,3 +205,37 @@ describe("SharedAudioOutput", () => {
     }
   });
 });
+
+describe("temporary recorded-reply playback rate", () => {
+  it("uses a temporary rate, applies changes to active MPEG and restores the saved fallback", async () => {
+    const audio: { playbackRate: number; onended: (() => void) | null; onerror: (() => void) | null; play: () => Promise<void>; pause: () => void; removeAttribute: () => void; load: () => void } = { playbackRate: 1, onended: null, onerror: null, play: () => new Promise<void>(() => {}), pause: () => {}, removeAttribute: () => {}, load: () => {} };
+    const oldAudio = globalThis.Audio;
+    const oldCreate = URL.createObjectURL;
+    const oldRevoke = URL.revokeObjectURL;
+    globalThis.Audio = function () { return audio; } as unknown as typeof Audio;
+    URL.createObjectURL = () => "blob:fixture";
+    URL.revokeObjectURL = () => {};
+    try {
+      const out = new SharedAudioOutput();
+      assert.equal(out.getReadAloudRate(1.15), 1.15);
+      assert.equal(out.setReadAloudRate(3), true);
+      const pending = out.playMpegBase64(Buffer.from("ID3").toString("base64"), { rate: out.getReadAloudRate(1) });
+      assert.equal(audio?.playbackRate, 3);
+      assert.equal(out.setReadAloudRate(1.75), true);
+      assert.equal(audio?.playbackRate, 1.75);
+      assert.equal(out.setReadAloudRate(4), false);
+      assert.equal(audio?.playbackRate, 1.75);
+      Object.defineProperty(audio, "playbackRate", { configurable: true, get: () => 1.75, set: () => { throw new Error("unsupported"); } });
+      assert.equal(out.setReadAloudRate(3), false);
+      assert.equal(out.getReadAloudRate(), 1.75);
+      Object.defineProperty(audio, "playbackRate", { configurable: true, writable: true, value: 1.75 });
+      assert.equal(out.setReadAloudRate(null, 1.15), true);
+      assert.equal(audio?.playbackRate, 1.15);
+      assert.equal(out.getReadAloudRate(1.15), 1.15);
+      out.interrupt();
+      await pending;
+    } finally {
+      globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke;
+    }
+  });
+});

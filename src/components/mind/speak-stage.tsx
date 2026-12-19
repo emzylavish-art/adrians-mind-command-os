@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
 import { canvasJpeg, openCameraStream, openScreenStream } from "@/components/mind/live-voice-bar/frame-capture";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
+import { readSavedSpeechPace } from "@/lib/mind/voice/stage-routing";
 import { keyboardPathHasOpenDialog } from "@/lib/mind/voice/shortcut";
 import {
   readStoredVoiceChoice,
@@ -28,6 +29,8 @@ const RATES = [
   { id: "natural", label: "Natural" },
   { id: "brisk", label: "Brisk" },
 ] as const;
+
+const READ_ALOUD_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
 
 const STYLES = ["Storyteller", "Supportive", "Playful", "Calm", "Unhinged"] as const;
 const ACTIVATION = [
@@ -164,6 +167,7 @@ export function SpeakStage(props: {
   const [voice, setVoice] = useState<XaiBuiltinVoice>("eve");
   const [rate, setRate] = useState<RateId>("natural");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [readAloudRate, setReadAloudRate] = useState("saved");
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const speakerMutedRef = useRef(false);
   speakerMutedRef.current = speakerMuted;
@@ -211,6 +215,11 @@ export function SpeakStage(props: {
       window.removeEventListener("beforeunload", cut);
     };
   }, [props.open]);
+
+  useEffect(() => {
+    if (!props.open) { setReadAloudRate("saved"); return; }
+    return () => { if (!sharedAudioOutput.setReadAloudRate(null, readSavedSpeechPace(preferenceStorage))) sharedAudioOutput.clearReadAloudRate(); };
+  }, [props.open, preferenceStorage]);
 
   useEffect(() => {
     if (!props.open) return;
@@ -492,7 +501,7 @@ export function SpeakStage(props: {
         }
         if (event.key !== "Tab") return;
         const root = settingsOpen ? dialogRef.current?.querySelector(".speak-sheet") : dialogRef.current;
-        const controls = root?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([hidden]):not([disabled])');
+        const controls = root?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
         if (!controls?.length) return;
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) { event.preventDefault(); last.focus(); }
@@ -528,6 +537,14 @@ export function SpeakStage(props: {
           </section>
         ) : null}
         {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) props.onStopSelected?.(); else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
+        <label className="mx-auto mt-3 flex max-w-md flex-wrap items-center justify-center gap-2 text-sm">Read-aloud speed
+          <select aria-label="Read-aloud speed" className="min-h-11 rounded-panel border border-line bg-bg px-2 text-fg" value={readAloudRate} onChange={(event) => {
+            const next = event.target.value;
+            if (sharedAudioOutput.setReadAloudRate(next === "saved" ? null : Number(next), readSavedSpeechPace(preferenceStorage))) setReadAloudRate(next);
+            else setNotice("This browser could not change the current playback speed.");
+          }}><option value="saved">Use saved pace</option>{READ_ALOUD_RATES.map((value) => <option key={value} value={value}>{value}×</option>)}</select>
+          <span className="text-xs text-muted">Until Speak closes. Recorded replies only; browser speech changes on the next reply and may limit speed. Live calls are unchanged.</span>
+        </label>
         {!props.live && props.selectedRoute && <p className="speak-call__transcript">{props.selectedRoute}. One recorded turn uses these selected stages. Playback and transcription are reported separately.</p>}
         {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
         {props.answerReceipt && <p className="speak-call__transcript">Answer from {props.answerReceipt}</p>}
@@ -549,7 +566,7 @@ export function SpeakStage(props: {
         <SpeakMicrophone {...micProps} />
         <button ref={settingsButton} type="button" aria-label="Voice settings" aria-pressed={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><Settings /></button>
         <button type="button" className="speak-call__notes" aria-label="Transcript" aria-pressed={showTranscript} onClick={() => setShowTranscript((open) => !open)}><AudioLines /></button>
-        <button type="button" className="speak-call__code" aria-label="Open in Intelligence" onClick={() => props.onHandCode?.(line.trim() || props.heard || props.spoken || "")}>Code</button>
+        <button type="button" className="speak-call__code" aria-label="Code: open in Intelligence" onClick={() => props.onHandCode?.(line.trim() || props.heard || props.spoken || "")}>Code</button>
       </div>
       <form className="speak-call__bar" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
         <button type="button" aria-label="Add a file" onClick={() => fileRef.current?.click()}><Plus /></button>

@@ -68,7 +68,7 @@ function fixture(overrides = {}) {
       cancel: () => { calls.cancel++; }, // Deliberately emits no onend/onerror.
     } }),
     voiceSession: { current: null }, listenMintAbortRef: { current: null }, auxiliaryHistory: { current: null },
-    sharedAudioOutput: { playMpegBase64: async () => {} },
+    sharedAudioOutput: { playMpegBase64: async () => {}, getReadAloudRate: (fallback) => fallback },
     reportFailure: (message) => calls.failures.push(message), clearFailure: () => {},
     setFailure: () => {}, classifyHonestFailure: () => null, resolveXaiVoiceId: (value) => value,
     ...overrides,
@@ -217,6 +217,15 @@ test("AA003: browser read-aloud outside Speak preserves saved volume and pace", 
   const utterance = await host.spoken.promise;
   assert.equal(utterance.volume, 0.25);
   assert.equal(utterance.rate, 1.15);
+  utterance.onend();
+  assert.deepEqual(await pending, { ok: true, speech: "played" });
+});
+
+test("temporary read-aloud speed reaches actual browser-speech callback", async () => {
+  const host = fixture({ sharedAudioOutput: { getReadAloudRate: () => 3, playMpegBase64: async () => {} } });
+  const pending = host.speak("saved answer");
+  const utterance = await host.spoken.promise;
+  assert.equal(utterance.rate, 3);
   utterance.onend();
   assert.deepEqual(await pending, { ok: true, speech: "played" });
 });

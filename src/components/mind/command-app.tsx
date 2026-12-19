@@ -5723,7 +5723,7 @@ ${message.content}`;
               const stop = () => playback.abort();
               abort.signal.addEventListener("abort", stop, { once: true });
               try {
-                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume, rate: readSavedSpeechPace(preferenceStorage) });
+                await speakWithBrowser({ text: browserReply, signal: playback.signal, volume: voiceOutput.current.volume, rate: sharedAudioOutput.getReadAloudRate(readSavedSpeechPace(preferenceStorage)) });
                 if (current()) {
                   voiceReceipt = recordVoiceStage(voiceReceipt, "output", { ok: true, provider: "browser" });
                   voiceReceipt = recordVoicePlayback(voiceReceipt, "played");
@@ -5745,7 +5745,7 @@ ${message.content}`;
             const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
             try {
               await sharedAudioOutput.playMpegBase64(audio, {
-                rate: readSavedSpeechPace(preferenceStorage),
+                rate: sharedAudioOutput.getReadAloudRate(readSavedSpeechPace(preferenceStorage)),
                 volume: Number.isFinite(volume) ? volume / 100 : 1,
               });
               voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");

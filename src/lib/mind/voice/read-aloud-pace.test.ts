@@ -16,3 +16,14 @@ test("existing account pace reaches browser speech without changing storage", as
   }
   assert.equal(readSavedSpeechPace({ getItem: () => { throw new Error("blocked"); } }), 1);
 });
+
+test("browser speech receives requested playback rates up to three times", async () => {
+  for (const rate of [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
+    const utterance = { rate: 0, volume: 0, onend: null as (() => void) | null, onerror: null };
+    await speakWithBrowser({ text: "hello", signal: new AbortController().signal, rate,
+      makeUtterance: () => utterance as unknown as SpeechSynthesisUtterance,
+      synthesis: { speak: () => utterance.onend?.(), cancel: () => {} },
+    });
+    assert.equal(utterance.rate, rate);
+  }
+});
