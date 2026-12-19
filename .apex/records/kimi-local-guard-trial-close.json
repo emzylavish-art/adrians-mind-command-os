@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release a half-open Kimi plugin catalogue trial lease when a local pre-dispatch step (store lookup) throws.",
+  "constraints": "A thrown fetch before any status line is still an outage; a body break after a status line still settles on that status.",
+  "sourceOfTruth": "src/lib/mind/kimi/plugin-catalog.server.ts, src/lib/mind/kimi/plugin-catalog-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle success in the catalogue catch when the failure happened before any fetch was dispatched; add a regression test.",
+  "acceptanceCriteria": [
+    "After a 503 opens the breaker, a local store-read throw before dispatch leaves the breaker closed.",
+    "kimi plugin catalogue tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added a pre-dispatch local-failure success settlement in listKimiPlugins and a regression test that throws from the store read.",
+    "files": [
+      "src/lib/mind/kimi/plugin-catalog.server.ts",
+      "src/lib/mind/kimi/plugin-catalog-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test kimi/plugin-catalog-circuit.test.ts -> 4 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Persistent local store failures keep the Kimi breaker closed; real Kimi outages still pause it."
+}

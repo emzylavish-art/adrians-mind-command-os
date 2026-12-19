@@ -68,3 +68,28 @@ describe("kimi plugin catalogue body-read trial resolution", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is a shape defect, not an outage");
   });
 });
+
+describe("kimi plugin catalogue local guard trial resolution", () => {
+  it("releases a half-open trial lease when the local store read throws before dispatch", async () => {
+    const { getSql } = await import("../../db.ts");
+    const { listKimiPlugins } = await import("./plugin-catalog.server.ts");
+    const sql = await getSql();
+    let clock = 13_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = kimiPluginCircuitKey("owner-guard");
+    circuits.failure(key, { status: 503 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    let fetched = 0;
+    const originalQuery = sql.query.bind(sql);
+    sql.query = (async () => { throw new Error("local store unavailable"); }) as unknown as typeof sql.query;
+    try {
+      const result = await listKimiPlugins("owner-guard", (async () => { fetched++; return new Response("{}", { status: 200 }); }) as unknown as typeof fetch, circuits);
+      assert.equal(result.ok, false);
+      assert.equal(fetched, 0, "no request was sent after the local store read threw");
+      assert.equal(circuits.snapshot(key)?.state, "closed", "a local pre-dispatch failure is not an outage");
+    } finally {
+      sql.query = originalQuery;
+    }
+  });
+});

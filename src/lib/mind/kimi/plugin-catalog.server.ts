@@ -63,6 +63,9 @@ export async function listKimiPlugins(ownerId: string, fetchImpl: typeof fetch =
     else registry.success(circuitKey);
    }
   } else if (fetching) registry?.failure(circuitKey, { status: null });
+  // A local pre-dispatch failure (store lookup or credential decrypt) never
+  // reached Kimi: release any half-open trial lease instead of holding it.
+  else registry?.success(circuitKey);
   return {ok:false,error:"Kimi's catalogue could not be verified. Retry from the same authorized account."}
  }
 }
