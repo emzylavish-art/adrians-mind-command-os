@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileRevision } from "../file-revision.ts";
-import type { KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
+import type { KimiFileRevisionSnapshot, KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 
 export type CodingToolReceipt = {
   method: string;
@@ -17,7 +17,7 @@ export type CodingToolReceipt = {
 };
 
 export type CodingFileChange = { path: string; before: string; after: string; beforeExists: boolean };
-export type CodingFileResult = { ok: boolean; result?: Record<string, unknown>; error?: string; receipt: CodingToolReceipt; change?: CodingFileChange };
+export type CodingFileResult = { ok: boolean; result?: Record<string, unknown>; error?: string; receipt: CodingToolReceipt; change?: CodingFileChange; readRevision?: KimiFileRevisionSnapshot };
 
 function safeTarget(cwd: string, requested: unknown): string | null {
   if (typeof requested !== "string" || !requested.trim() || requested.includes("\0")) return null;
@@ -67,8 +67,10 @@ export async function codingFileRequest(input: {
   cwd: string;
   ownerId: string;
   operationId: string;
+  expectedGeneration?: number;
   allowWrite: boolean;
   params: Record<string, unknown>;
+  getRevision?: (ownerId: string, path: string) => Promise<KimiFileRevisionSnapshot | null>;
   persist: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
 }): Promise<CodingFileResult> {
   const { method, params } = input;
@@ -82,10 +84,14 @@ export async function codingFileRequest(input: {
   if (!/^[A-Za-z0-9:_-]{1,180}$/.test(input.operationId)) return fail("The file operation ID is invalid. Nothing was written.", "denied");
   try {
     if (method === "fs/read_text_file") {
+      const revision = await input.getRevision?.(input.ownerId, receiptPath! ) ?? undefined;
       const info = statSync(target, { throwIfNoEntry: false });
-      if (!info?.isFile()) return fail("File not found. This is different from an existing empty file.");
-      if (info.size > 1_000_000) return fail("The file exceeds the supported read size. Use a bounded file reader.");
+      if (!info?.isFile()) return { ...fail("File not found. This is different from an existing empty file."), ...(revision ? { readRevision: revision } : {}) };
+      if (info.size > 1_000_000) return { ...fail("The file exceeds the supported read size. Use a bounded file reader."), ...(revision ? { readRevision: revision } : {}) };
       const content = readFileSync(target, "utf8");
+      if (revision?.exists && revision.revision !== fileRevision(content)) {
+        return { ...fail("The local file differs from the durable account revision. Reconcile the workspace before reading or editing it."), readRevision: revision };
+      }
       const all = content.split("\n");
       const line = typeof params.line === "number" && Number.isFinite(params.line) ? Math.max(0, Math.floor(params.line)) : 0;
       const limit = typeof params.limit === "number" && Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : all.length;
@@ -94,16 +100,24 @@ export async function codingFileRequest(input: {
       const excerpt = selected.slice(offset, offset + 20_000);
       const truncated = selected.length > excerpt.length || line > 0 || line + limit < all.length;
       const continuation = offset + excerpt.length < selected.length ? { line, limit, offset: offset + excerpt.length, unit: "characters" } : null;
-      return { ok: true, result: { content: excerpt, exists: true, truncated, totalLines: all.length, startLine: line, returnedCharacters: excerpt.length, selectedCharacters: selected.length, ...(offset || continuation ? { startCharacter: offset, continuation } : {}) }, receipt: { ...receipt, status: "succeeded", truncated } };
+      return { ok: true, result: { content: excerpt, exists: true, truncated, totalLines: all.length, startLine: line, returnedCharacters: excerpt.length, selectedCharacters: selected.length, ...(offset || continuation ? { startCharacter: offset, continuation } : {}) }, receipt: { ...receipt, status: "succeeded", truncated }, ...(revision ? { readRevision: revision } : {}) };
     }
     if (!input.allowWrite) return fail("File writes require an acknowledged Run mode. Nothing was written.", "denied");
     if (typeof params.content !== "string" || params.content.length > 1_000_000) return fail("Write content is missing or exceeds 1,000,000 characters. Nothing was written.", "denied");
     const previous = statSync(target, { throwIfNoEntry: false });
     if (previous && (!previous.isFile() || previous.size > 1_000_000)) return fail("The existing file cannot be captured within the supported review limit. Nothing was written.", "denied");
     const before = previous ? readFileSync(target, "utf8") : "";
+    const discovered = input.expectedGeneration === undefined && !previous
+      ? await input.getRevision?.(input.ownerId, receiptPath!)
+      : null;
+    const expectedGeneration = input.expectedGeneration ?? (discovered && !discovered.exists ? discovered.generation : undefined);
+    if (expectedGeneration === undefined || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+      return fail("Read the current file before writing so its account generation can be fenced. No file was written.", "denied");
+    }
     const intent: KimiFileWriteIntent = {
       operationId: input.operationId,
       expectedRevision: previous ? fileRevision(before) : null,
+      expectedGeneration,
       expectedMissing: !previous,
     };
     let persisted: KimiFileWriteResult;
