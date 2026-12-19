@@ -289,3 +289,26 @@ describe("notion append verification breaker", () => {
     assert.equal(calls, before, "no verification read while the breaker is open");
   });
 });
+
+describe("notion breaker half-open trial resolution", () => {
+  it("closes the breaker when a trial receives a client refusal from a reachable workspace", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { memoryStore } = await import("./notion-test-fixture.ts");
+    let clock = 21_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-t:notion";
+    const { store } = memoryStore();
+    const reply = (status: number) => (async () => ({ ok: status >= 200 && status < 300, status, json: async () => ({}) })) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const run = (status: number) => runNotionTurn({
+      token: "fixture", disabled: false, text: "Read the Notion page about roadmap",
+      confirmed: false, pageId: "p1", fetch: reply(status), operationStore: store,
+      operationId: "op-trial-1", workspaceId: "ws-1", ownerId: "owner-t", breaker: { circuits, key },
+    });
+    await run(503);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const refused = await run(404);
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live Notion answer, not an outage");
+  });
+});
