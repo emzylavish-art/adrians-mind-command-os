@@ -1,11 +1,17 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
+import { fileRevision } from "../file-revision.ts";
+import type { KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 
 export type CodingToolReceipt = {
   method: string;
   path?: string;
-  status: "succeeded" | "denied" | "failed" | "written_locally";
+  status: "succeeded" | "denied" | "failed" | "written_locally" | "replayed" | "unknown";
   detail?: string;
+  operationId?: string;
+  generation?: number;
+  replayed?: boolean;
+  localMaterialized?: boolean;
   durable?: boolean;
   truncated?: boolean;
 };
@@ -60,16 +66,20 @@ export async function codingFileRequest(input: {
   method: "fs/read_text_file" | "fs/write_text_file";
   cwd: string;
   ownerId: string;
+  operationId: string;
   allowWrite: boolean;
   params: Record<string, unknown>;
-  persist: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  persist: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
 }): Promise<CodingFileResult> {
   const { method, params } = input;
   const target = safeTarget(input.cwd, params.path);
   const receiptPath = safeRelativePath(input.cwd, target);
-  const receipt: CodingToolReceipt = { method, path: receiptPath, status: "failed" };
-  const fail = (error: string, status: CodingToolReceipt["status"] = "failed"): CodingFileResult => ({ ok: false, error, receipt: { ...receipt, status, detail: error } });
+  const receipt: CodingToolReceipt = { method, path: receiptPath, status: "failed", operationId: input.operationId };
+  const fail = (error: string, status: CodingToolReceipt["status"] = "failed", durable?: boolean, generation?: number, localMaterialized?: boolean): CodingFileResult => ({
+    ok: false, error, receipt: { ...receipt, status, ...(durable !== undefined ? { durable } : {}), ...(generation !== undefined ? { generation } : {}), ...(localMaterialized !== undefined ? { localMaterialized } : {}), ...(status === "replayed" ? { replayed: true } : {}), detail: error },
+  });
   if (!target || !receiptPath) return fail("That path is outside the coding workspace or is secret. No file operation was performed.", "denied");
+  if (!/^[A-Za-z0-9:_-]{1,180}$/.test(input.operationId)) return fail("The file operation ID is invalid. Nothing was written.", "denied");
   try {
     if (method === "fs/read_text_file") {
       const info = statSync(target, { throwIfNoEntry: false });
@@ -91,15 +101,63 @@ export async function codingFileRequest(input: {
     const previous = statSync(target, { throwIfNoEntry: false });
     if (previous && (!previous.isFile() || previous.size > 1_000_000)) return fail("The existing file cannot be captured within the supported review limit. Nothing was written.", "denied");
     const before = previous ? readFileSync(target, "utf8") : "";
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, params.content);
-    if (readFileSync(target, "utf8") !== params.content) return fail("The local write could not be verified. Review the file before retrying.", "written_locally");
+    const intent: KimiFileWriteIntent = {
+      operationId: input.operationId,
+      expectedRevision: previous ? fileRevision(before) : null,
+      expectedMissing: !previous,
+    };
+    let persisted: KimiFileWriteResult;
+    try { persisted = await input.persist(input.ownerId, receipt.path!, params.content, intent); }
+    catch {
+      return fail("The account-store outcome is unknown. Reconcile with this operation ID before retrying.", "unknown");
+    }
+    if (persisted.status === "conflict" || persisted.status === "rejected") return fail(persisted.error, "failed", false);
+    if (persisted.status === "unknown") return fail(persisted.error, "unknown");
+    const generation = persisted.receipt.generation;
+    const currentDisk = readCodingFileSnapshot(input.cwd, receipt.path!);
+    const diskMatchesBefore = currentDisk.ok && currentDisk.exists === Boolean(previous) && currentDisk.content === before;
+    const diskMatchesAfter = currentDisk.ok && currentDisk.exists && currentDisk.content === params.content;
+    if (persisted.status === "replayed" && !persisted.current) {
+      return fail("The original operation committed, but a newer account revision now exists. The historical receipt was preserved and no file was rewritten.", "replayed", true, generation, false);
+    }
+    if (persisted.status === "replayed" && diskMatchesAfter) {
+      return {
+        ok: true,
+        result: { written: false, replayed: true, durable: true, localMaterialized: true, operationId: input.operationId, generation, revision: persisted.receipt.resultRevision },
+        receipt: { ...receipt, status: "replayed", replayed: true, localMaterialized: true, durable: true, generation, detail: "The original operation was already committed. The existing local bytes already match; no rewrite occurred." },
+      };
+    }
+    if (persisted.status === "replayed" && persisted.receipt.expectedRevision !== intent.expectedRevision) {
+      return fail("The original operation was already committed, but the local file no longer matches its original precondition. No replay write was performed.", "replayed", true, generation, false);
+    }
+    if (!diskMatchesBefore) {
+      const detail = persisted.status === "replayed" && !persisted.current
+        ? "The original write committed historically, but a newer account revision exists. The local file was preserved; no replay write occurred."
+        : "The account copy committed, but the local file changed after review. The newer local bytes were preserved; reconcile before continuing.";
+      return {
+        ok: false,
+        error: detail,
+        receipt: { ...receipt, status: persisted.status === "replayed" ? "replayed" : "succeeded", replayed: persisted.status === "replayed", durable: true, generation, detail },
+      };
+    }
+    try {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, params.content);
+      if (readFileSync(target, "utf8") !== params.content) {
+        return fail("The account copy committed, but local materialization could not be verified. Restore from account storage before retrying.", "failed", true, generation);
+      }
+    } catch {
+      return fail("The account copy committed, but the local file could not be materialized. Restore from account storage before retrying.", "failed", true, generation);
+    }
     const change: CodingFileChange = { path: receipt.path!, before, after: params.content, beforeExists: Boolean(previous) };
-    let durable = false;
-    try { durable = await input.persist(input.ownerId, receipt.path!, params.content); } catch { /* Keep the confirmed local outcome distinct from durability. */ }
-    if (!durable) return { ...fail("The file was written and verified locally, but durable persistence was not confirmed. Reconcile the existing file before retrying.", "written_locally"), receipt: { ...receipt, status: "written_locally", durable: false, detail: "Local write verified; durable persistence unconfirmed." }, change };
-    return { ok: true, result: { written: true, verified: true, durable: true }, receipt: { ...receipt, status: "succeeded", durable: true }, change };
+    const replayed = persisted.status === "replayed";
+    return {
+      ok: true,
+      result: { written: !replayed, ...(replayed ? { replayed: true } : {}), verified: true, durable: true, operationId: input.operationId, generation, revision: persisted.receipt.resultRevision },
+      receipt: { ...receipt, status: replayed ? "replayed" : "succeeded", replayed, localMaterialized: true, durable: true, generation, detail: replayed ? "Original durable receipt recovered; safe local materialization completed." : "Account write and local materialization verified." },
+      ...(replayed ? {} : { change }),
+    };
   } catch {
-    return fail("The file operation failed. Its completion was not assumed; inspect the file before retrying.");
+    return fail("The file operation could not be verified. Inspect account storage and the local file before retrying.", "unknown");
   }
 }
