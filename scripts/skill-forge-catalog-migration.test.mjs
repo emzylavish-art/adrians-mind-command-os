@@ -29,7 +29,11 @@ test("catalog-row schema migration is additive, replay-safe, indexed for facets,
 
     await db.query("insert into mind_skill_forge_shared_record(skill_id,canonical_name,category,review_status,record) values ($1,$2,$3,$4,$5::jsonb)", ["shared-a", "Alpha", "utility", "approved", JSON.stringify(shared.skills[0])]);
     await db.query("insert into mind_skill_forge_owner_record(owner_id,skill_id,canonical_name,category,review_status,enabled,record) values ($1,$2,$3,$4,$5,true,$6::jsonb)", ["owner-a", "shared-a", "Alpha override", "utility", "approved", JSON.stringify(owner.skills[0])]);
+    const otherOwner = { id: "shared-a", name: "Owner B private interpretation", endpoint: { kind: "link", url: "https://owner-b.example/tool" } };
+    await db.query("insert into mind_skill_forge_owner_record(owner_id,skill_id,canonical_name,category,review_status,enabled,record) values ($1,$2,$3,$4,$5,false,$6::jsonb)", ["owner-b", "shared-a", otherOwner.name, "browser", "pending", JSON.stringify(otherOwner)]);
     assert.deepEqual((await db.query("select record from mind_skill_forge_owner_record where owner_id=$1 and skill_id=$2", ["owner-a", "shared-a"])).rows[0].record, owner.skills[0]);
+    assert.deepEqual((await db.query("select record from mind_skill_forge_owner_record where owner_id=$1 and skill_id=$2", ["owner-b", "shared-a"])).rows[0].record, otherOwner);
+    assert.equal((await db.query("select count(*)::int as n from mind_skill_forge_owner_record where owner_id=$1", ["owner-a"])).rows[0].n, 1);
 
     const indexes = await db.query("select indexname from pg_indexes where tablename in ('mind_skill_forge_shared_record','mind_skill_forge_owner_record')");
     assert.ok(indexes.rows.some(({ indexname }) => indexname === "mind_skill_forge_shared_record_facets_idx"));

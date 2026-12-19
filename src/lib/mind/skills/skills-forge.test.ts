@@ -130,6 +130,65 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.deepEqual(result[0]?.sourceUrls, [...seed.skills[0]!.sourceUrls, "https://example.org/zap"]);
   });
 
+  it("preserves owner-first canonical record semantics across legacy owner/shared catalog snapshots", () => {
+    const template = seed.skills[0]!;
+    const ownerRecord = {
+      ...template,
+      id: "owner-local-alpha",
+      name: "Capability Alpha",
+      category: "code-build" as const,
+      secondaryCategories: [],
+      description: "Owner-authored reviewed metadata",
+      endpoint: { kind: "mcp" as const, serverId: "owner-server", toolName: "alpha_action" },
+      permissionScope: ["integration:invoke"],
+      requiredCredentials: ["owner-secret-ref"],
+      risk: "high" as const,
+      reviewStatus: "rejected" as const,
+      enabled: false,
+      sourceUrls: ["https://owner.example/alpha"],
+    };
+    const sharedRecord = {
+      ...template,
+      id: "shared-harvest-alpha",
+      name: " capability-alpha ",
+      category: "research" as const,
+      description: "Newer directory summary that must not replace owner metadata",
+      endpoint: { kind: "link" as const, url: "https://shared.example/alpha" },
+      permissionScope: ["integration:invoke"],
+      requiredCredentials: [],
+      reviewStatus: "accepted" as const,
+      enabled: true,
+      sourceUrls: ["https://shared.example/alpha"],
+    };
+    const disabledProposal = {
+      ...template,
+      id: "owner-disabled-proposal",
+      name: "Unrelated owner proposal",
+      reviewStatus: "pending" as const,
+      enabled: false,
+      endpoint: { kind: "link" as const, url: "https://proposal.example/tool" },
+      sourceUrls: ["https://proposal.example/tool"],
+    };
+
+    const merged = dedupeSkillRecords([ownerRecord, disabledProposal], [sharedRecord]);
+    const alpha = merged.find(({ id }) => id === ownerRecord.id);
+    assert.ok(alpha);
+    assert.equal(alpha.name, ownerRecord.name);
+    assert.equal(alpha.category, ownerRecord.category);
+    assert.equal(alpha.description, ownerRecord.description);
+    assert.deepEqual(alpha.endpoint, ownerRecord.endpoint);
+    assert.deepEqual(alpha.permissionScope, ownerRecord.permissionScope);
+    assert.deepEqual(alpha.requiredCredentials, ownerRecord.requiredCredentials);
+    assert.equal(alpha.risk, ownerRecord.risk);
+    assert.equal(alpha.reviewStatus, "rejected");
+    assert.equal(alpha.enabled, false);
+    assert.deepEqual(alpha.sourceUrls, [...ownerRecord.sourceUrls, ...sharedRecord.sourceUrls]);
+    assert.ok(merged.some(({ id, reviewStatus, enabled }) => id === disabledProposal.id && reviewStatus === "pending" && enabled === false));
+    // A repository query must supply only this owner’s rows; the merge helper
+    // does not infer identity from unscoped record JSON.
+    assert.equal(merged.some(({ id }) => id === "a-different-owners-private-record"), false);
+  });
+
   it("normalizes JSON, CSV, and HTML directory formats without treating listings as executable", () => {
     const jsonRows = normalizeDirectoryListing({ sourceId: "json", platform: "Directory A", sourceUrl: "https://directory.example/tools", contentType: "application/json", body: JSON.stringify({ tools: [{ name: "Lead Lens", description: "Sales lead scoring", url: "https://lead.example" }] }) });
     const csvRows = normalizeDirectoryListing({ sourceId: "csv", platform: "Directory B", sourceUrl: "https://directory.example/tools.csv", contentType: "text/csv", body: "name,description,url\n\"Talk Notes\",\"Speech transcription\",https://talk.example" });
