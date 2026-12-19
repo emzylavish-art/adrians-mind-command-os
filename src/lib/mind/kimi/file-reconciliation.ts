@@ -48,7 +48,7 @@ export async function reconcileStoredMutation(sql: Sql, owner: string, input: Fi
     const [destination] = await tx.query<{ text_copy: string }>("select text_copy from mind_kimi_file where user_id=$1 and path=$2 for update", [owner, to]);
     if (!source) return destination && fileRevision(destination.text_copy) === input.expectedRevision ? { ok: true } : { ok: false, error: "The account destination does not match the reviewed rename." };
     if (destination) return { ok: false, error: "The destination already exists in account storage. Both copies were preserved." };
-    const sourceGeneration = (states.get(path) ?? 0) + 1;
+    const sourceGeneration = Math.max(states.get(path) ?? 0, Number(source.generation ?? 0)) + 1;
     const destinationGeneration = Math.max(states.get(to!) ?? 0, Number(source.generation ?? 0)) + 1;
     try {
       await tx.query("update mind_kimi_file set path=$3,generation=$4,updated_at=now() where user_id=$1 and path=$2", [owner, path, to, destinationGeneration]);
