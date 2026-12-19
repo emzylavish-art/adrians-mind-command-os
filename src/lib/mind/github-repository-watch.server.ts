@@ -354,21 +354,22 @@ export async function inspectGithubRepository(
       circuits?.failure(circuitKey, { status: 429, retryAfterHeader: error.retryAt ?? null });
       return { ok: false, owner, repo, error: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) };
     }
-    if (!(input.signal?.aborted)) {
-      if (error instanceof UpstreamHttpError) {
-        if (error.status === 429 || error.status >= 500 || error.status === 408) {
-          circuits?.failure(circuitKey, { status: error.status, retryAfterHeader: error.status === 429 ? error.retryAfterHeader : (error.status >= 500 || error.status === 408 ? error.retryAfterHeader : null) });
-        } else {
-          // GitHub answered (e.g. 404 private/missing): the API is reachable,
-          // so a half-open trial resolves rather than staying leased.
-          circuits?.success(circuitKey);
-        }
+    if (input.signal?.aborted) {
+      // A caller-requested abort is not an upstream outage: release any half-open trial lease.
+      circuits?.success(circuitKey);
+    } else if (error instanceof UpstreamHttpError) {
+      if (error.status === 429 || error.status >= 500 || error.status === 408) {
+        circuits?.failure(circuitKey, { status: error.status, retryAfterHeader: error.status === 429 ? error.retryAfterHeader : (error.status >= 500 || error.status === 408 ? error.retryAfterHeader : null) });
       } else {
-        const status = httpStatusFromError(error);
-        // An unexpected payload shape or unreadable JSON still came from a live API.
-        if (status === null || status === 429 || status >= 500 || status === 408) circuits?.failure(circuitKey, { status });
-        else circuits?.success(circuitKey);
+        // GitHub answered (e.g. 404 private/missing): the API is reachable,
+        // so a half-open trial resolves rather than staying leased.
+        circuits?.success(circuitKey);
       }
+    } else {
+      const status = httpStatusFromError(error);
+      // An unexpected payload shape or unreadable JSON still came from a live API.
+      if (status === null || status === 429 || status >= 500 || status === 408) circuits?.failure(circuitKey, { status });
+      else circuits?.success(circuitKey);
     }
     return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };
   }
