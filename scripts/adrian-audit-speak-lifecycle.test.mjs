@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence } from "../src/lib/mind/voice/speak-click.ts";
-import { speakWithBrowser } from "../src/lib/mind/voice/stage-routing.ts";
+import { readSavedSpeechPace, speakWithBrowser } from "../src/lib/mind/voice/stage-routing.ts";
 import { resolveVoiceMode } from "../src/lib/mind/voice/errors.ts";
 
 // Execute the actual component callbacks against safe, deferred effects. These
@@ -54,7 +54,7 @@ function fixture(overrides = {}) {
     draftOwner: "owner-a", turnOwner: { current: "owner-a" }, wsRef: { current: { chats: [], halted: false } },
     voiceOutput: { current: { muted: false, volume: 0.35 } },
     setSpeaking: (value) => { state.speaking = value; }, setAvatarPresence: () => {},
-    runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence,
+    runMountedSpeak, runSpeakOutputStage, persistSpeakVoiceEvidence, readSavedSpeechPace,
     captureSpeakUtterance: async () => { calls.captures++; return { ok: true, audioBase64: "fixture", mime: "audio/webm" }; },
     previewPathPrefix: () => null, getBearerToken: () => null, sanitizeAudioFilename: () => "fixture.webm",
     fetch: async (_url, options) => { calls.transcriptions.push(JSON.parse(options.body)); return Response.json({ ok: true, text: "fixture question", provider: "OpenAI" }); },
@@ -211,11 +211,12 @@ test("AA003: denied microphone and free-only recorded input dispatch no transcri
 });
 
 
-test("AA003: browser read-aloud outside Speak preserves the saved volume", async () => {
-  const host = fixture({ speakStageOpenRef: { current: false }, localStorage: { getItem: (key) => key === "adrian-speak-volume" ? "25" : null } });
+test("AA003: browser read-aloud outside Speak preserves saved volume and pace", async () => {
+  const host = fixture({ speakStageOpenRef: { current: false }, localStorage: { getItem: (key) => key === "adrian-speak-volume" ? "25" : key === "adrian-speak-rate" ? "brisk" : null } });
   const pending = host.speak("saved answer");
   const utterance = await host.spoken.promise;
   assert.equal(utterance.volume, 0.25);
+  assert.equal(utterance.rate, 1.15);
   utterance.onend();
   assert.deepEqual(await pending, { ok: true, speech: "played" });
 });
