@@ -97,3 +97,33 @@ test("video generation circuit breaker: refuses while open and closes on a healt
     assert.equal(healthy.ok, true);
     assert.equal(circuits.snapshot("owner:vid-owner:media:video")?.state, "closed");
 });
+
+test("a video status poll 2xx resolves a half-open video trial on pending, done, unreadable and refused answers", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 30_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:vid-trial:media:video";
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  const fail = () => readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", fetchImpl: failing, circuits });
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const pending = await readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", circuits,
+    fetchImpl: (async () => Response.json({ status: "pending" })) as typeof fetch });
+  assert.equal(pending.ok, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a pending poll is a live answer");
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const unreadable = await readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", circuits,
+    fetchImpl: (async () => new Response("not json", { status: 200 })) as typeof fetch });
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx is not an outage");
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const refused = await readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", circuits,
+    fetchImpl: (async () => Response.json({ error: "not found" }, { status: 404 })) as typeof fetch });
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live answer");
+});

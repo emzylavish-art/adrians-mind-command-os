@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open owner video breaker lease when a status poll got a readable non-outage answer.",
+  "constraints": "408/429/5xx replies and transport throws still record breaker failures with Retry-After on 429; the pause refusal never records success; poll results and payloads are unchanged.",
+  "sourceOfTruth": "src/lib/mind/media/video.ts, src/lib/mind/media/monetary-dispatch.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle breaker success in readOwnerVideo after admission for any 2xx readable record, unreadable 2xx body and non-retryable 4xx; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the owner video breaker; a pending poll, an unreadable 2xx body and a 404 refusal each close it on the trial.",
+    "Existing media tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added breaker settlement to every post-admission return path of readOwnerVideo and a regression test.",
+    "files": [
+      "src/lib/mind/media/video.ts",
+      "src/lib/mind/media/monetary-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test media/monetary-dispatch.test.ts -> 6 pass, 0 fail",
+    "node --experimental-strip-types --test media/video-poll.test.ts media/video-progress.test.ts -> 5 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider that answers 2xx with permanent failure states keeps its breaker closed; true outages still pause it."
+}

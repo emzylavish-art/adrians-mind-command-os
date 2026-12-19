@@ -146,12 +146,20 @@ export async function readOwnerVideo(
   try {
     body = await response.json();
   } catch {
+    // A 2xx with an unreadable body is a malformed answer, not an outage.
+    if (response.ok) circuits?.success(circuitKey);
+    else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else circuits?.success(circuitKey);
     return { ok: false, error: "Video status could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {
     if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else circuits?.success(circuitKey);
     return { ok: false, error: errorMessage(body, response.status, "Video status could not be read."), status: response.status };
   }
+  // The provider answered 2xx with a readable record: the destination is live, so the
+  // trial lease is released even for terminal failures or pending polls.
+  circuits?.success(circuitKey);
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const state = record.status === "done" || record.status === "failed" || record.status === "pending" ? record.status : "pending";
   if (state === "failed") {
