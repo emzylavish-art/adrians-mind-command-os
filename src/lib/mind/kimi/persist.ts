@@ -149,10 +149,11 @@ export async function persistWorkspaceFileOperation(
          on conflict (user_id,id) do update set status='ready',target='account-store',updated_at=now()`,
         [userId],
       );
-      await tx.query(
-        "update mind_kimi_file_write_receipt set result_revision=$3,generation=$4,status='committed' where user_id=$1 and operation_id=$2 and status='pending'",
+      const finalized = await tx.query<{ operation_id: string }>(
+        "update mind_kimi_file_write_receipt set result_revision=$3,generation=$4,status='committed' where user_id=$1 and operation_id=$2 and status='pending' returning operation_id",
         [userId, intent.operationId, resultRevision, generation],
       );
+      if (!finalized[0]) throw new Error("The durable file receipt could not be finalized.");
       return {
         status: "committed",
         current: true,
