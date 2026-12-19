@@ -51,6 +51,11 @@ test("two signed-in owners with identical file names have independent read, sear
   }, sql);
   assert.equal(staleAba.status, "conflict", "same bytes at a later generation must not satisfy a stale precondition");
   assert.equal((await (await call("user-a", { operation: "read", path: "aba.txt" })).json()).content, "A");
+  assert.equal((await call("user-a", { operation: "rename", path: "aba.txt", to: "aba-renamed.txt", confirm: true, expectedRevision: fileRevision("A") })).status, 200);
+  assert.equal((await getWorkspaceFileRevision("user-a", "aba.txt", sql))?.generation, 4);
+  assert.equal((await getWorkspaceFileRevision("user-a", "aba-renamed.txt", sql))?.generation, 4);
+  assert.equal((await call("user-a", { operation: "delete", path: "aba-renamed.txt", confirm: true, expectedRevision: fileRevision("A") })).status, 200);
+  assert.equal((await getWorkspaceFileRevision("user-a", "aba-renamed.txt", sql))?.generation, 5);
   assert.equal((await (await call("user-b", { operation: "read", path: "notes.txt" })).json()).result.content, "user-b");
   await call("user-a", { operation: "write", path: "recover.txt", content: "reviewed", expectedMissing: true });
   const reconcile = { action: "rename" as const, path: "recover.txt", to: "recovered.txt", expectedRevision: fileRevision("reviewed") };
