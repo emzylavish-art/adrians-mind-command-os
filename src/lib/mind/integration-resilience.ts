@@ -205,6 +205,29 @@ export function circuitFailureStatus(status: number | null | undefined): boolean
 }
 
 /**
+ * Settle a breaker after an upstream answer: record a failure when the answer is
+ * an outage (429/408/5xx or transport), otherwise record success. A non-retryable
+ * refusal (400/401/403/404) still means the destination answered, so a half-open
+ * trial lease is released instead of blocking other callers until it expires.
+ */
+export function settleCircuit(
+  registry: CircuitRegistry | null | undefined,
+  key: string,
+  outcome: { status?: number | null; retryAfterHeader?: string | null; failure?: boolean },
+): void {
+  if (!registry) return;
+  const hardFailure = outcome.failure ?? circuitFailureStatus(outcome.status);
+  if (hardFailure) {
+    registry.failure(key, {
+      status: outcome.status ?? null,
+      retryAfterHeader: outcome.status === 429 ? outcome.retryAfterHeader ?? null : null,
+    });
+  } else {
+    registry.success(key);
+  }
+}
+
+/**
  * Record a failure. Opens the circuit at the threshold, doubling the cooldown
  * for each subsequent failed trial up to maxCooldownMs. A caller-supplied
  * Retry-After extends the cooldown when it is longer.

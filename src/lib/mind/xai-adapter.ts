@@ -1,7 +1,7 @@
 /** Minimal xAI chat adapter. Never fabricates a model reply. Never logs key values. */
 
 import { existsSync, readFileSync } from "node:fs";
-import { adaptiveBackoffMs, type CircuitRegistry } from "./integration-resilience.ts";
+import { adaptiveBackoffMs, settleCircuit, type CircuitRegistry } from "./integration-resilience.ts";
 
 export const XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
 export const XAI_MODELS_URL = "https://api.x.ai/v1/models";
@@ -308,14 +308,16 @@ export async function listXaiModels(input: {
   }
   if (!res.ok) {
     const bodyText = await readBodySafe(res);
+    const upstreamModelsFailure = res.status === 429 || res.status === 408 || res.status >= 500;
     if (looksLikeInvalidKeyBody(res.status, bodyText)) {
+      if (circuits && !upstreamModelsFailure) circuits.success(circuitKey);
       return unavailable("invalid_key", "xAI rejected the API key. Nothing was sent and nothing was persisted as a model reply.", {
         status: res.status,
         requestId: res.headers.get("x-request-id"),
         latencyMs: Date.now() - started,
       });
     }
-    if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers.get("retry-after") : null });
+    settleCircuit(circuits, circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
     return unavailable("api_error", redactSecretsFromText(`xAI models returned ${res.status}.`, [keyed.key, env.XAI_MANAGEMENT_KEY]), {
       status: res.status,
       requestId: res.headers.get("x-request-id"),
@@ -419,6 +421,7 @@ export async function callXaiChat(input: {
       // Consume/redact body so callers never see key material even if upstream echoed it.
       void redactSecretsFromText(bodyText, [keyed.key, env.XAI_MANAGEMENT_KEY]);
       if (looksLikeInvalidKeyBody(res.status, bodyText)) {
+        if (circuits && res.status !== 429 && res.status !== 408 && res.status < 500) circuits.success(circuitKey);
         return unavailable("invalid_key", "xAI rejected the API key. Nothing was persisted as a model reply.", {
           status: res.status,
           requestId,
@@ -426,7 +429,7 @@ export async function callXaiChat(input: {
           model,
         });
       }
-      if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) circuits.failure(circuitKey, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers.get("retry-after") : null });
+      settleCircuit(circuits, circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
       return unavailable("api_error", `xAI returned ${res.status}. Nothing was persisted as a model reply.`, {
         status: res.status,
         requestId,

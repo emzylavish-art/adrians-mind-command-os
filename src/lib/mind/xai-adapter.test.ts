@@ -185,3 +185,21 @@ describe("xai adapter forwards Retry-After to the breaker", () => {
     assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
   });
 });
+
+describe("xAI adapter half-open trials resolve on client refusals", () => {
+  it("closes the chat breaker when a trial receives a client refusal", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 30_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const env = { XAI_API_KEY: FAKE_INFERENCE };
+  const stub = (status: number) => (async () => new Response(JSON.stringify({ error: "nope" }), { status, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  const run = (status: number) => callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: stub(status), circuits, maxRetries: 0 });
+  const opened = await run(503);
+  assert.equal(opened.ok, false);
+  assert.equal(circuits.snapshot("xai:chat")?.state, "open");
+  clock += 5_000;
+  const refused = await run(400);
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot("xai:chat")?.state, "closed", "a 400 refusal is a live xAI answer, not an outage");
+  });
+});
