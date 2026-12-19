@@ -9,6 +9,7 @@ No disk writes; reference kept for keep_s seconds only.
 """
 from __future__ import annotations
 
+from collections import deque
 import time
 
 import numpy as np
@@ -59,7 +60,7 @@ class EchoCancelIn(FrameProcessor):
     def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True,
                  res_k: float | None = None, res_gain: float = 0.1, res_rho: float | None = None,
                  maxlag_ms: float = 200, hist_ms: float = 400,
-                 level_k: float | None = None, level_tau_ms: float = 200.0, level_lag_ms: float = 60.0, **kwargs):
+                 level_k: float | None = None, level_tau_ms: float = 60.0, level_lag_ms: float = 60.0, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
         self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
@@ -80,13 +81,15 @@ class EchoCancelIn(FrameProcessor):
         self.mic_hist = np.zeros(0)
         self.corr_gated = 0; self.last_lag = None
         # level gate (opt-in, level_k): while reference envelope is active, treat a frame as echo unless
-        # its energy exceeds level_k x learned ERL x decaying peak-hold envelope of delayed reference energy.
-        # Offline on cycle-072 dump (simulated reverb): 91-100% echo-only gated, 100% OR-ed with corr gate,
-        # at the cost of gating 15-41% of user-dominated double-talk frames (cycle 081).
+        # its energy exceeds level_k x learned ERL x reverb-shaped energy envelope of delayed reference.
+        # Direct + leaky-integrator tail tracks room decay without peak-hold overhang; ERL uses a clamped
+        # sliding median so brief double-talk cannot pull the threshold up (cycle 083).
         self.level_k = level_k
         self.level_tau_ms = level_tau_ms
         self.level_lag_ms = level_lag_ms
+        self._level_tail = 0.0
         self._level_env = 0.0
+        self._erl_hist: deque[float] = deque(maxlen=21)
         self._level_erl: float | None = None
         self.level_gated = 0
 
@@ -121,7 +124,8 @@ class EchoCancelIn(FrameProcessor):
         r_del = self.ref.read(t_end - lag_s, n)
         r_e = float(r_del @ r_del)
         dec = float(np.exp(-(n / SR * 1000.0) / self.level_tau_ms))
-        self._level_env = max(r_e, self._level_env * dec)
+        self._level_tail = self._level_tail * dec + (1.0 - dec) * r_e
+        self._level_env = 0.5 * r_e + 0.5 * self._level_tail
         m_e = float(mic @ mic)
         active = self._level_env > (1e6 / 320.0 * 10.0) * (n / 320.0)
         gated = bool(
@@ -130,11 +134,12 @@ class EchoCancelIn(FrameProcessor):
             and m_e > n * 100.0 ** 2
             and m_e < self.level_k * self._level_erl * self._level_env
         )
-        if r_e > 1e6:
+        if r_e > 1e6 and self._level_env > 1e6:
             r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
             if float(np.abs(mic).max()) < 0.5 * float(np.abs(r_win).max()):
-                ratio = m_e / self._level_env
-                self._level_erl = ratio if self._level_erl is None else 0.95 * self._level_erl + 0.05 * ratio
+                ratio = min(max(m_e / self._level_env, 1e-4), 0.25)
+                self._erl_hist.append(ratio)
+                self._level_erl = float(np.median(self._erl_hist))
         return gated
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):

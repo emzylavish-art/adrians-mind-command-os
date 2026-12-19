@@ -102,7 +102,7 @@ def test_level_gate_hits_reverb_echo_not_loud_user():
     echo = 0.25 * np.convolve(np.concatenate([np.zeros(d), x[:-d]]), ir)[:len(x)]
     loud_user = rng.normal(0, 8000, 32000)
 
-    ec = EchoCancelIn(ref, level_k=4.0, level_tau_ms=200.0, level_lag_ms=60.0, res_gain=0.0)
+    ec = EchoCancelIn(ref, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0, res_gain=0.0)
     async def push(f, dd): pass
     ec.push_frame = push
 
@@ -150,3 +150,41 @@ def test_level_and_corr_gate_compose():
             await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
     asyncio.run(go())
     assert ec.corr_gated >= 20 and ec.level_gated >= 35
+
+
+def test_level_gate_erl_median_resists_doubletalk_and_decays_fast():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(17)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    # 1.0 s of speech-like reference followed by 0.4 s of silence
+    x = np.concatenate([rng.normal(0, 4000, 16000), np.zeros(6400)])
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25  # true G^2 = 0.0625
+    # Inject a brief double-talk burst during playback, then moderate user speech 160 ms after playback stops
+    mic = echo.copy()
+    mic[30 * 320:35 * 320] += rng.normal(0, 1800, 5 * 320)
+    mic[58 * 320:68 * 320] += rng.normal(0, 1500, 10 * 320)
+    ec = EchoCancelIn(ref, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0, res_gain=0.1)
+    async def push(f, dd): pass
+    ec.push_frame = push
+
+    async def go():
+        post_gated = 0
+        for n in range(68):
+            before = ec.level_gated
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+            if n >= 58 and ec.level_gated > before:
+                post_gated += 1
+        return post_gated
+
+    post_gated = asyncio.run(go())
+    assert ec._level_erl is not None and 0.03 <= ec._level_erl <= 0.10, f"ERL drifted: {ec._level_erl}"
+    assert post_gated == 0, f"reverb envelope held too long after playback: {post_gated} frames gated"

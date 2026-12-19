@@ -258,7 +258,7 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                           res_rho=float(os.environ["VS_ECHO_RES_RHO"]) if os.environ.get("VS_ECHO_RES_RHO") else None,
                           res_gain=float(os.environ.get("VS_ECHO_RES_GAIN", "0.1")),
                           level_k=float(_lk) if _lk else None,
-                          level_tau_ms=float(os.environ.get("VS_ECHO_LEVEL_TAU_MS", "200")),
+                          level_tau_ms=float(os.environ.get("VS_ECHO_LEVEL_TAU_MS", "60")),
                           level_lag_ms=float(os.environ.get("VS_ECHO_LEVEL_LAG_MS", "60")))
         on_out = playback_tap(ec.ref, on_out)
     return [
