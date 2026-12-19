@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { dedupeSkillRecords, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
+import { dedupeSkillRecords, parseSkillCatalog, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
 import { parseSkillCatalogText } from "./catalog-text.ts";
 import { catalogChanges, HARVEST_SOURCES, harvestSkillDirectories, normalizeDirectoryListing } from "./harvester.ts";
 import { invokeSkillThroughBroker, skillActionHash, type SkillBrokerDependencies } from "./broker.ts";
@@ -107,6 +107,18 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
 `;
     assert.throws(() => parseSkillCatalogText(excessiveAliases), /valid JSON or safe YAML/i);
     assert.throws(() => parseSkillCatalogText(" ".repeat(4 * 1024 * 1024 + 1)), /exceeds the 4 MB/i);
+  });
+
+  it("validates catalogs above the former 10,000-record product ceiling", () => {
+    const template = seed.skills[0]!;
+    const syntheticSkills = Array.from({ length: 10_001 }, (_, index) => ({
+      ...template,
+      id: `synthetic-capability-${index}`,
+      name: `Synthetic capability ${index}`,
+    }));
+    const catalog = parseSkillCatalog({ version: 1, updatedAt: seed.updatedAt, skills: syntheticSkills });
+    assert.equal(catalog.skills.length, 10_001);
+    assert.equal(catalog.skills[10_000]?.id, "synthetic-capability-10000");
   });
 
   it("loads the typed seed catalog and deduplicates canonical names across directories", () => {

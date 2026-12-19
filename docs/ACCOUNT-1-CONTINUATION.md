@@ -23,9 +23,9 @@
 
 ## Verification and hosted state
 
-- Focused tests: 36 passed, 0 failed (`node --experimental-strip-types --test --test-concurrency=1 --test-timeout=120000 src/lib/mind/skills/skills-forge.test.ts scripts/migration-plan.test.mjs`).
-- `npm test`: 4,453 passed, 0 failed, 6 skipped (4,459 total).
-- `npx tsc --noEmit`, scoped ESLint, production build, `git diff --check`, local APEX base gate: passed before the inventory documentation package.
+- Focused tests after removing the parser ceiling: 37 passed, 0 failed (`node --experimental-strip-types --test --test-concurrency=1 --test-timeout=120000 src/lib/mind/skills/skills-forge.test.ts scripts/migration-plan.test.mjs`), including 10,001 distinct synthetic records.
+- `npm test`: 4,454 passed, 0 failed, 6 skipped (4,460 total).
+- `npx tsc --noEmit`, scoped ESLint, production build (existing bundler warnings), `git diff --check`, local APEX base gate: passed for the ceiling removal and regression.
 - Current-head hosted APEX gate: passed.
 - Current-head hosted checks are green. The managed-browser controls/screenshots job completed successfully in run `50464073520`; `gh pr checks 153` showed all listed checks passing.
 - No live harvesting, paid API calls, merge, or production deployment occurred.
@@ -35,7 +35,7 @@
 See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository snapshot. Highest-priority real gaps:
 
 1. Skill Forge stores owner and global catalogs as whole JSONB documents; API loads whole records and UI searches in browser memory.
-2. `src/lib/mind/skills/registry.ts` has `MAX_SKILLS = 10_000`, an arbitrary product ceiling. It must be removed as part of a safe data migration; simply removing this constant is not sufficient for large-scale storage/search.
+2. The arbitrary `MAX_SKILLS = 10_000` validation ceiling is removed and tested at 10,001 synthetic records. This is only a validator fix; it does not solve whole-document storage, payload, or search limits.
 3. Owner catalogs and full snapshots in history grow with the catalog; no pagination/indexed search or scale benchmark exists.
 4. Settings have feature-specific persistence and validation but no central settings-definition registry was found. Account preference localStorage is owner-namespaced and local to a browser; OS-shell appearance/contrast/motion use a distinct unscoped localStorage contract.
 5. Seed catalog contains 20 records over the 10 taxonomy categories; 7 harvester source URLs are configured. Live production catalog size/source availability remain unknown.

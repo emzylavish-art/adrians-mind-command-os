@@ -52,7 +52,6 @@ const HEALTH = new Set<SkillHealth>(["unverified", "healthy", "degraded", "unava
 const REVIEW = new Set<SkillReviewStatus>(["accepted", "pending", "rejected"]);
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const SCOPE = /^[a-z][a-z0-9:_-]{0,79}$/;
-const MAX_SKILLS = 10_000;
 
 function object(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -125,7 +124,7 @@ export function validateSkillRecord(value: unknown): SkillRecord {
 }
 
 export function parseSkillCatalog(value: unknown): SkillCatalog {
-  if (!object(value) || !Number.isSafeInteger(value.version) || Number(value.version) < 1 || !Array.isArray(value.skills) || value.skills.length > MAX_SKILLS) throw new Error("Invalid Skill Forge catalog.");
+  if (!object(value) || !Number.isSafeInteger(value.version) || Number(value.version) < 1 || !Array.isArray(value.skills)) throw new Error("Invalid Skill Forge catalog.");
   const updatedAt = boundedString(value.updatedAt, 40, "catalog timestamp");
   if (!Number.isFinite(Date.parse(updatedAt))) throw new Error("Invalid catalog timestamp.");
   const skills = value.skills.map(validateSkillRecord);
