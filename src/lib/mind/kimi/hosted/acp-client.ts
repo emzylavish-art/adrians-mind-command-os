@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { codingFileRequest, type CodingToolReceipt, type CodingFileChange } from "./file-receipts.ts";
+import { codingFileRequest, codingFilePathKey, type CodingToolReceipt, type CodingFileChange } from "./file-receipts.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
@@ -8,7 +8,7 @@ import { resolveXaiInferenceApiKey } from "../../media/xai-key.ts";
 import { installCodingExtensions } from "./coding-extensions.server.ts";
 import { codingSearchUrl } from "./coding-search-bridge.server.ts";
 import { builderInstructions, type BuilderInstructionReceipt } from "./builder-instructions.ts";
-import type { KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
+import type { KimiFileRevisionSnapshot, KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 import { localDataPath } from "../../../local-data.ts";
 
 export type KimiProbe = {
@@ -239,6 +239,7 @@ type LiveHandle = {
   clientPending: Set<Promise<void>>;
   ownerId: string;
   sessionId: string;
+  fileRevisions: Map<string, KimiFileRevisionSnapshot>;
   persistFile?: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
   isHalted?: () => Promise<boolean>;
   onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
@@ -362,11 +363,19 @@ function attachLive(handle: LiveHandle) {
               fail(message.id, detail);
               return;
             }
+            const pathKey = codingFilePathKey(handle.cwd, params.path);
             const outcome = await codingFileRequest({
               method: message.method as "fs/read_text_file" | "fs/write_text_file", cwd: handle.cwd, ownerId: handle.ownerId,
-              operationId: `${handle.sessionId}:${String(message.id)}`, allowWrite: allow && !halted, params,
+              operationId: `${handle.sessionId}:${String(message.id)}`,
+              expectedGeneration: pathKey ? handle.fileRevisions.get(pathKey)?.generation : undefined,
+              allowWrite: allow && !halted, params,
+              getRevision: async (ownerId, path) => (await import("../persist.ts")).getWorkspaceFileRevision(ownerId, path),
               persist: handle.persistFile || (async (ownerId, path, content, intent) => (await import("../persist.ts")).persistWorkspaceFileOperation(ownerId, path, content, intent)),
             });
+            if (outcome.readRevision && outcome.receipt.path) handle.fileRevisions.set(outcome.receipt.path, outcome.readRevision);
+            if (outcome.receipt.durable && outcome.receipt.generation && typeof outcome.result?.revision === "string" && outcome.receipt.path) {
+              handle.fileRevisions.set(outcome.receipt.path, { generation: outcome.receipt.generation, revision: outcome.result.revision, exists: true });
+            }
             handle.receipts.push(outcome.receipt);
             handle.onPermission?.({ action: actionKind, target: targetPath || outcome.receipt.path || "", allowed: outcome.ok, halted, detail: outcome.receipt.detail || (outcome.ok ? "File operation succeeded." : "File operation denied.") });
             if (outcome.change) {
@@ -411,7 +420,7 @@ async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = 
   }
   const command = adrianBuildCommand();
   const child = spawn(process.execPath, [command, "acp"], { cwd, env: adrianBuildEnv(undefined, hubRoute), stdio: ["pipe", "pipe", "pipe"] });
-  const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, sessionId: "", pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
+  const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, sessionId: "", fileRevisions: new Map(), pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
   handle.child.stderr?.on("data", (chunk: Buffer) => {
     handle.stderr = publicError(`${handle.stderr}${chunk.toString("utf8")}`).slice(-400);
   });
