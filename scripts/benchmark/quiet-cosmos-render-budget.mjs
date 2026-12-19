@@ -170,8 +170,8 @@ Options:
   --help             Show this message
 
 Decision-grade runs require distinct HTTP resources and full distinct Git commit IDs. They fail closed
-on software/unknown WebGL renderer, incorrect Cosmos state, canvas visibility below 98%, invalid samples,
-or browser/page errors. JSON schema v2 includes per-pair deltas and cross-pair spread. The script measures rAF pacing, not direct GPU time.`;
+on software/unknown WebGL renderer, incorrect Cosmos state, hidden pages, canvas visibility below 98%,
+invalid samples, or browser/page errors. JSON schema v2 includes per-pair deltas and cross-pair spread. The script measures rAF pacing, not direct GPU time.`;
 }
 
 async function inspectScene(page) {
@@ -219,6 +219,7 @@ async function inspectScene(page) {
       webglAvailable: Boolean(gl),
       renderer,
       vendor,
+      pageVisibility: document.visibilityState,
       hasUnmaskedRenderer: Boolean(debug),
       browserUserAgent: navigator.userAgent,
     };
@@ -226,17 +227,32 @@ async function inspectScene(page) {
 }
 
 async function waitFrames(page, durationMs) {
-  return page.evaluate((duration) => new Promise((resolveSample) => {
+  return page.evaluate((duration) => new Promise((resolveSample, rejectSample) => {
     const intervals = [];
     const started = performance.now();
     let previous = null;
+    let finished = false;
+    const finish = (error) => {
+      if (finished) return;
+      finished = true;
+      document.removeEventListener("visibilitychange", checkVisibility);
+      if (error) rejectSample(error);
+      else resolveSample(intervals);
+    };
+    const checkVisibility = () => {
+      if (document.visibilityState !== "visible") finish(new Error("Document became hidden during frame-pacing measurement"));
+    };
     const tick = (now) => {
+      checkVisibility();
+      if (finished) return;
       if (previous !== null) intervals.push(now - previous);
       previous = now;
-      if (now - started >= duration) resolveSample(intervals);
+      if (now - started >= duration) finish();
       else requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    document.addEventListener("visibilitychange", checkVisibility);
+    checkVisibility();
+    if (!finished) requestAnimationFrame(tick);
   }), durationMs);
 }
 
@@ -263,6 +279,7 @@ async function runOne({ browser, options, revision, url, runIndex, totalRuns }) 
         && stage?.dataset.spatialActive === "true";
     }, null, { timeout: 60_000 });
     const probe = await inspectScene(page);
+    if (probe.pageVisibility !== "visible") throw new Error(`Document is not visible before measurement (${probe.pageVisibility})`);
     if (!probe.webglAvailable || probe.canvasWidth < 1 || probe.canvasHeight < 1) {
       throw new Error("Canvas did not provide a nonzero WebGL drawing buffer");
     }
