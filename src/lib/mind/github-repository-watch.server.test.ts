@@ -206,3 +206,37 @@ test("a rate-limit reset time extends the breaker cooldown beyond the default", 
   assert.equal(snapshot.state, "open");
   assert.equal(Date.parse(snapshot.openUntil ?? "") > clock + 5_000, true, "reset window extends the cooldown");
 });
+
+test("a 503 with Retry-After records the real status and header on the watch breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const now = () => Date.parse("2026-12-10T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "owner-1" }, {
+    fetchImpl: (async () => new Response("{}", { status: 503, headers: { "retry-after": "120" } })) as unknown as typeof fetch,
+    save: async () => ({ reportId: "x", revision: 1 }) as never,
+    list: async () => ({ items: [], nextCursor: null }) as never,
+    now: () => new Date(now()),
+    circuits,
+    circuitKey: "owner:owner-1:github:watch",
+  });
+  assert.equal(result.ok, false);
+  const snap = circuits.snapshot("owner:owner-1:github:watch");
+  assert.equal(snap?.state, "open");
+  assert.equal(snap?.openUntil, new Date(now() + 120_000).toISOString(), "Retry-After: 120 extends the breaker pause");
+});
+
+test("a 404 repository is recorded as a 404 and does not trip the breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const now = () => Date.parse("2026-12-10T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const result = await inspectGithubRepository({ repository: "acme/missing", accountOwnerId: "owner-1" }, {
+    fetchImpl: (async () => new Response("{}", { status: 404 })) as unknown as typeof fetch,
+    save: async () => ({ reportId: "x", revision: 1 }) as never,
+    list: async () => ({ items: [], nextCursor: null }) as never,
+    now: () => new Date(now()),
+    circuits,
+    circuitKey: "owner:owner-1:github:watch",
+  });
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot("owner:owner-1:github:watch")?.state, "closed", "a 404 is a client error, not an outage");
+});

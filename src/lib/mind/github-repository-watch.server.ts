@@ -32,6 +32,16 @@ class RateLimitError extends Error {
     this.retryAt = retryAt;
   }
 }
+/** Upstream HTTP failure carrying the real status and any Retry-After header. */
+class UpstreamHttpError extends Error {
+  status: number;
+  retryAfterHeader: string | null;
+  constructor(message: string, status: number, retryAfterHeader: string | null) {
+    super(message);
+    this.status = status;
+    this.retryAfterHeader = retryAfterHeader;
+  }
+}
 function rateLimitReset(response: Response, nowMs: number): string | undefined {
   const raw = response.headers.get("x-ratelimit-reset") ?? response.headers.get("retry-after");
   if (!raw) return undefined;
@@ -121,8 +131,9 @@ async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike
         retryAt,
       );
     }
-    if (response.status === 404) throw new Error("The repository is private or does not exist at this public GitHub address.");
-    throw new Error("GitHub public API returned HTTP " + response.status + ".");
+    if (response.status === 404) throw new UpstreamHttpError("The repository is private or does not exist at this public GitHub address.", 404, null);
+    throw new UpstreamHttpError("GitHub public API returned HTTP " + response.status + ".",
+      response.status, response.status === 429 ? response.headers.get("retry-after") : (response.status >= 500 || response.status === 408 ? response.headers.get("retry-after") : null));
   }
   try { return JSON.parse(text) as T; }
   catch { throw new Error("GitHub returned invalid JSON. No report was saved."); }
@@ -344,15 +355,22 @@ export async function inspectGithubRepository(
       return { ok: false, owner, repo, error: error.message, ...(error.retryAt ? { retryAt: error.retryAt } : {}) };
     }
     if (!(input.signal?.aborted)) {
-      const status = httpStatusFromError(error);
-      circuits?.failure(circuitKey, { status });
+      if (error instanceof UpstreamHttpError) {
+        circuits?.failure(circuitKey, { status: error.status, retryAfterHeader: error.status === 429 ? error.retryAfterHeader : (error.status >= 500 || error.status === 408 ? error.retryAfterHeader : null) });
+      } else {
+        const status = httpStatusFromError(error);
+        circuits?.failure(circuitKey, { status });
+      }
     }
     return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };
   }
 }
 
 function httpStatusFromError(error: unknown): number | null {
+  if (error instanceof UpstreamHttpError) return error.status;
   const message = error instanceof Error ? error.message : "";
-  if (/HTTP 5\d\d/.test(message) || /returned invalid JSON|larger than the research limit|unexpected repository listing/i.test(message)) return 500;
+  const explicit = /\bHTTP (5\d\d)\b/.exec(message);
+  if (explicit) return Number(explicit[1]);
+  if (/returned invalid JSON|larger than the research limit|unexpected repository listing/i.test(message)) return 500;
   return null;
 }
