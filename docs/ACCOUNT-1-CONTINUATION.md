@@ -2,11 +2,11 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Verified code-and-design head:** `b86514f9dd4a1a74794e1badc850008eb42b6538` on `arena/a104e426-adrians-mind-command-os`
-**Latest confirmed push:** `b86514f` to `origin/arena/a104e426-adrians-mind-command-os`
+**Branch:** `arena/a104e426-adrians-mind-command-os`
+**Latest code-and-design commit with complete hosted verification:** `b86514f9dd4a1a74794e1badc850008eb42b6538`
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs on `b86514f` concluded success; PR #153 remains open/draft.
-**Working tree:** clean at the time of this checkpoint update.
+**Hosted verification:** all 29 check runs on `b86514f` concluded success. A later documentation-only evidence refresh is pushed; its corresponding 29 checks were queued in the latest snapshot. No code changed after `b86514f`.
+**Scope since `b86514f`:** documentation-only evidence refresh; no code, migration, deployment, or production-data changes.
 
 ## Current responsibilities and ownership
 
