@@ -79,6 +79,7 @@ const jwksCache = new Map<string, { jwks: GateJwks; fetchedAt: number }>();
 export function gateKeyResolver(
   url: string,
   jwksFetch: JwksFetch = defaultJwksFetch,
+  now: () => number = Date.now,
 ): JWTVerifyGetKey {
   return async (protectedHeader) => {
     const kid =
@@ -90,11 +91,17 @@ export function gateKeyResolver(
       );
 
     let entry = jwksCache.get(url);
-    if (!entry || Date.now() - entry.fetchedAt > JWKS_CACHE_TTL_MS) {
+    if (!entry || now() - entry.fetchedAt > JWKS_CACHE_TTL_MS) {
       const jwks = await jwksFetch(url);
       if (jwks) {
-        entry = { jwks, fetchedAt: Date.now() };
+        entry = { jwks, fetchedAt: now() };
         jwksCache.set(url, entry);
+      } else if (entry) {
+        // Never keep trusting a signing key beyond the cache's declared TTL.
+        // During a short outage, still-valid cached keys remain usable; once
+        // stale, fail closed until the issuer can publish a fresh JWKS.
+        entry = undefined;
+        jwksCache.delete(url);
       }
     }
 
@@ -102,7 +109,7 @@ export function gateKeyResolver(
     if (!key) {
       const jwks = await jwksFetch(url);
       if (jwks) {
-        entry = { jwks, fetchedAt: Date.now() };
+        entry = { jwks, fetchedAt: now() };
         jwksCache.set(url, entry);
         key = findKey(jwks);
       }
