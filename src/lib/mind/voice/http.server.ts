@@ -150,7 +150,12 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
   // A failed usage journal means the provider was never contacted (or the
   // bookkeeping failed locally); neither is an upstream outage, so the breaker
   // must stay untouched instead of opening on a storage error.
-  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
+  if (tracker.error) {
+    // Local bookkeeping failure: the provider was never contacted, so release the
+    // admitted trial lease instead of holding it (and never count it as an outage).
+    circuits?.success(circuitKey);
+    return json({ ok: false, error: tracker.error, dispatched: false }, 503);
+  }
   if (!minted.ok) {
     const mintedFailure = minted as { status?: number; retryAfterHeader?: string | null };
     const mintedStatus = typeof mintedFailure.status === "number" ? mintedFailure.status : null;
@@ -234,7 +239,10 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
   // A failed usage journal means the provider was never contacted (or the
   // bookkeeping failed locally); neither is an upstream outage, so the breaker
   // must stay untouched instead of opening on a storage error.
-  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
+  if (tracker.error) {
+    circuits?.success(circuitKey);
+    return json({ ok: false, error: tracker.error, dispatched: false }, 503);
+  }
   if (!spoken.ok) {
     const spokenFailure = spoken as { status?: number; retryAfterHeader?: string | null };
     const spokenStatus = typeof spokenFailure.status === "number" ? spokenFailure.status : null;

@@ -177,7 +177,15 @@ export async function mintNuanceSession(input: {
     circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
   }
-  const raw = await response.text();
+  let raw = "";
+  try {
+    raw = await response.text();
+  } catch {
+    // The status line arrived: a broken body read settles like any other answer.
+    if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) circuits?.success(circuitKey);
+    else circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+    return { ok: false, error: "Nuance returned an unreadable answer. Nothing was started.", status: 502 };
+  }
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
     // A non-retryable refusal still means Nuance answered: release any trial lease.

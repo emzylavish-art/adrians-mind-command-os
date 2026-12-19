@@ -86,7 +86,15 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
       else circuits?.success(circuitKey);
       return { ok: false as const, error: `Grok returned ${response.status}. Nothing was saved as a success.` };
     }
-    const parsed = readModelPayload(await response.text());
+    let raw = "";
+    try {
+      raw = await response.text();
+    } catch {
+      // The 2xx status line arrived: a broken body read is a shape defect, not an outage.
+      circuits?.success(circuitKey);
+      return { ok: false as const, error: "Grok returned an unreadable response. Nothing was saved as a success." };
+    }
+    const parsed = readModelPayload(raw);
     if (!parsed.text) {
       // Grok answered 2xx; an empty reply is not a transport outage.
       circuits?.success(circuitKey);
