@@ -9,7 +9,9 @@ function adapter(driver: Pick<PGlite, "query">): Sql {
   const sql = {
     query: async <T>(text: string, params: unknown[] = []) => (await driver.query<T>(text, params)).rows,
   } as Sql;
-  sql.transaction = (fn) => (driver as PGlite).transaction((tx) => fn(adapter(tx)));
+  if (typeof (driver as PGlite).transaction === "function") {
+    sql.transaction = (fn) => (driver as PGlite).transaction((tx) => fn(adapter(tx)));
+  }
   return sql;
 }
 
