@@ -14,7 +14,7 @@
     "Commit and push changes without force, verify exact remote HEAD, and do not use real devices, production pairing or deployment."
   ],
   "implementation": {
-    "summary": "The current continuation adds best-effort post-handshake rollback, response validation, an in-memory snapshot/restore path for prior config and Startup state, preservation of a supplied Build token when it exactly matches a parsed prior config, stop-marker ordering, and static/dynamic re-pair coverage. The existing preflight, uninstall and local-first emergency-stop repairs remain in previous pushed commits. Rollback is not transactional and has not been exercised on Windows; changes are not yet committed or pushed.",
+    "summary": "Added best-effort post-handshake rollback, response validation, in-memory snapshot/restore for prior config and Startup state, preservation of a supplied Build token when it exactly matches a parsed prior config, stop-marker ordering, and static/dynamic re-pair coverage. Embedded copies are synchronized. The rollback extension is committed and pushed as 8adccf6fa17986ec7a4ae8493ad295a59abc8018; native Windows/NSIS validation is still outstanding and the P0 remains open.",
     "files": [
       "agent/windows/Emergency-Stop.ps1",
       "agent/windows/Install-MindAgent.ps1",
@@ -39,14 +39,16 @@
     "No device, pairing code, owner token, production pairing call or deployment was used.",
     "node --check scripts/agent/windows-installer-contract.test.mjs \u2014 passed.",
     "jq empty .apex/records/2026-12-16-p0-windows-installer-audit.json and git diff --cached --check \u2014 passed.",
-    "npm run apex:guard \u2014 passed on the staged set; exactly five changed engineering files are declared by this record."
+    "npm run apex:guard \u2014 passed on the staged set; exactly five changed engineering files are declared by this record.",
+    "Committed as 8adccf6fa17986ec7a4ae8493ad295a59abc8018 with message fix(windows): roll back failed post-handshake installs.",
+    "Pushed without force to origin/dashboard/evolution-5h; git ls-remote matched 8adccf6fa17986ec7a4ae8493ad295a59abc8018 immediately after the implementation push."
   ],
   "risks": "Static contracts and Linux pairing tests do not establish PowerShell 5.1 parsing, NSIS compilation/exit-code behavior, registry/ACL/file replacement/process-tree termination, endpoint behavior from Windows, or real network revocation. Rollback is best-effort: if the handshake response is lost after server acceptance, local stop fails, a remote revoke fails, or previous-state restoration fails, manual owner revocation/cleanup may be required. A preserved prior config remains locally stopped after rollback. The manifest flow still is not an independent Authenticode trust anchor. Keep the Windows P0 open.",
   "missionState": {
     "state": "IN PROGRESS",
-    "phase": "post-handshake-rollback-added-pending-final-review-and-native-windows-validation",
-    "lastSuccessfulAction": "Added rollback endpoint contracts, response validation, in-memory prior-state snapshot/restore, exact preservation of a supplied Build token that matches the prior config, and re-pair/emergency-stop coverage; focused source-contract/APEX unit tests pass 17/17 and pairing emergency-stop/handshake tests pass 11/11 through a temporary TypeScript loader. The staged APEX guard passed with exact coverage of five engineering files.",
+    "phase": "post-handshake-rollback-committed-pushed-pending-native-windows-validation",
+    "lastSuccessfulAction": "Committed and pushed 8adccf6fa17986ec7a4ae8493ad295a59abc8018 after passing focused static tests 17/17, pairing emergency-stop/handshake tests 11/11, generated-copy parity and the staged APEX gate for five engineering files. The remote branch matched the implementation commit.",
     "lastFailedAction": "The first contract-test run after adding prior-config restoration caught a stale test index that selected the restoration ACL instead of the config-commit ACL; the test was corrected and the subsequent focused suite passed. Standard npm run test remains blocked by Node v20.20.2 rejecting --experimental-strip-types; native Windows/NSIS tools are unavailable.",
-    "nextAction": "Review the staged diff and environment limitations one last time, then commit/push without force and verify exact remote HEAD. Keep the Windows P0 unchecked."
+    "nextAction": "Keep the P0 unchecked. Obtain a disposable Windows environment, compile NSIS, and record install, uninstall, emergency-stop, post-handshake-failure, rollback-failure and re-pair test evidence before considering closure."
   }
 }
