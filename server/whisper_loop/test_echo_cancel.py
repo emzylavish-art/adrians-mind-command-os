@@ -538,9 +538,11 @@ def test_level_soft_knee_preserves_doubletalk_and_suppresses_echo():
         d = 960
         # -6 dB echo (gain=0.5, ERL ~ 0.25)
         echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.5
-        # Frames 12..19: add user speech so mic energy sits between lo (0.25*env) and hi (0.75*env)
+        # Frames 10..11: 1.5x energy echo peaks (between 1.0*erl and 2.0*erl) must stay pinned at res_gain
+        # Frames 12..19: add user speech so mic energy sits between lo (2.0*erl*env ~ 0.50*env) and hi (0.75*env)
         mic = echo.copy()
-        mic[12 * 320:20 * 320] += rng.normal(0, 2200, 8 * 320)
+        mic[10 * 320:12 * 320] *= np.sqrt(1.5)
+        mic[12 * 320:20 * 320] += rng.normal(0, 2600, 8 * 320)
         ec = EchoCancelIn(
             ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
             res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75, level_max_ratio=0.75,
@@ -568,8 +570,8 @@ def test_level_soft_knee_preserves_doubletalk_and_suppresses_echo():
 
     ec_hard, echo_hard, dt_hard = asyncio.run(run_case(False))
     ec_soft, echo_soft, dt_soft = asyncio.run(run_case(True))
-    # Pure echo stays heavily suppressed in both modes
-    assert echo_soft <= echo_hard * 1.25
+    # Pure echo and 1.5x echo peaks stay pinned at res_gain (floor = 2.0 * erl)
+    assert echo_soft <= echo_hard * 1.05
     # Double-talk between erl*env and eff_ratio*env is preserved significantly better with soft knee
     assert ec_hard.level_soft_frames == 0
     assert ec_soft.level_soft_frames > 0

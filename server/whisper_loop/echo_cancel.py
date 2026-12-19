@@ -65,7 +65,7 @@ class EchoCancelIn(FrameProcessor):
                  level_cold_total_db: float | None = None, res_gain_erl_ref: float | None = None,
                  level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
                  level_max_ratio: float | None = None,
-                 level_soft_knee: bool = False,
+                 level_soft_knee: bool = False, level_soft_knee_floor: float = 2.0,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None, **kwargs):
@@ -118,6 +118,7 @@ class EchoCancelIn(FrameProcessor):
         self.level_erl_peak_ratio = level_erl_peak_ratio
         self.level_max_ratio = level_max_ratio
         self.level_soft_knee = bool(level_soft_knee)
+        self.level_soft_knee_floor = float(level_soft_knee_floor)
         self.level_soft_frames = 0
         self._last_eff_ratio: float | None = None
         self.fg_reset_dt_guard = fg_reset_dt_guard
@@ -261,7 +262,7 @@ class EchoCancelIn(FrameProcessor):
                     _gain = min(_gain, _gain * (self.res_gain_erl_ref / max(self._level_erl, 1e-6)))
                 if (level_hit and not corr_hit and self.level_soft_knee
                         and self._level_erl is not None and self._last_eff_ratio is not None):
-                    _lo = self._level_erl * self._level_env
+                    _lo = self.level_soft_knee_floor * self._level_erl * self._level_env
                     _hi = self._last_eff_ratio * self._level_env
                     _me = float(mic_f @ mic_f)
                     if _hi > _lo and _me > _lo:
