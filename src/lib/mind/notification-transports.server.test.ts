@@ -73,4 +73,25 @@ describe("notification transport circuit breakers", () => {
     assert.equal(await healthy.email!.send("owner@example.com", "idem-4"), "accepted");
     assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "closed");
   });
+
+  it("resolves half-open notification trials on a client refusal and on a receipt-less 2xx", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { NOTIFICATION_EMAIL_CIRCUIT_KEY } = await import("./notification-transports.server.ts");
+    let clock = 6_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { MIND_NOTIFICATION_EMAIL_FROM: "alerts@example.com", MIND_NOTIFICATION_EMAIL_KEY: "k" };
+    const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    const send = (status: number, body: unknown) => notificationTransports(env, reply(status, body), circuits).email!.send("owner@example.com", "idem-x");
+    assert.equal(await send(503, {}), "unknown");
+    assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "open");
+    clock += 5_000;
+    // A 422 refusal is a live Resend answer, not an outage.
+    await send(422, {});
+    assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "closed");
+    assert.equal(await send(503, {}), "unknown");
+    clock += 5_000;
+    // A 2xx without a receipt id still means Resend answered.
+    assert.equal(await send(200, {}), "unknown");
+    assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "closed");
+  });
 });

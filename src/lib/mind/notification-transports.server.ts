@@ -91,6 +91,8 @@ export function notificationTransports(
         if (registry) {
           if (outcome === "accepted") registry.success(NOTIFICATION_PUSH_CIRCUIT_KEY);
           else if (result.status === 429 || result.status >= 500 || result.status === 408) registry.failure(NOTIFICATION_PUSH_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
+          // A non-retryable refusal still means the push service answered: release any trial lease.
+          else registry.success(NOTIFICATION_PUSH_CIRCUIT_KEY);
         }
         return outcome;
       } catch {
@@ -108,14 +110,19 @@ export function notificationTransports(
           body: JSON.stringify({ from: email.from, to: [to], subject: "Adrian workspace update", text: concealmentText }),
         });
         if (!result.ok) {
-          if (registry && (result.status === 429 || result.status >= 500 || result.status === 408)) {
-            registry.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
+          if (registry) {
+            if (result.status === 429 || result.status >= 500 || result.status === 408) {
+              registry.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
+            } else {
+              registry.success(NOTIFICATION_EMAIL_CIRCUIT_KEY);
+            }
           }
           return providerOutcome(result.status);
         }
-        const receipt: unknown = await result.json();
+        const receipt: unknown = await result.json().catch(() => null);
         const accepted = Boolean(receipt && typeof receipt === "object" && "id" in receipt && typeof receipt.id === "string" && receipt.id);
-        if (registry && accepted) registry.success(NOTIFICATION_EMAIL_CIRCUIT_KEY);
+        // The email service answered 2xx; a missing receipt id is not an outage.
+        if (registry) registry.success(NOTIFICATION_EMAIL_CIRCUIT_KEY);
         return accepted ? "accepted" : "unknown";
       } catch {
         registry?.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: null });
