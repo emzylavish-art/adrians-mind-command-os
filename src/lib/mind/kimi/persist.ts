@@ -255,8 +255,26 @@ export async function forgetWorkspaceFile(userId: string, path: string): Promise
   if (!userId || !clean) return false;
   try {
     const sql = await getSql();
-    await sql.query("delete from mind_kimi_file where user_id = $1 and path = $2", [userId, clean]);
-    return true;
+    if (!sql.transaction) return false;
+    return await sql.transaction(async (tx) => {
+      await tx.query(
+        "insert into mind_kimi_file_write_state(user_id,path,generation,revision) values($1,$2,0,null) on conflict(user_id,path) do nothing",
+        [userId, clean],
+      );
+      const [state] = await tx.query<{ generation: number }>(
+        "select generation from mind_kimi_file_write_state where user_id=$1 and path=$2 for update", [userId, clean],
+      );
+      const [current] = await tx.query<{ generation: number }>(
+        "select generation from mind_kimi_file where user_id=$1 and path=$2 for update", [userId, clean],
+      );
+      if (!current) return false;
+      await tx.query("delete from mind_kimi_file where user_id=$1 and path=$2", [userId, clean]);
+      await tx.query(
+        "update mind_kimi_file_write_state set generation=$3,revision=null,updated_at=now() where user_id=$1 and path=$2",
+        [userId, clean, Math.max(state?.generation ?? 0, current.generation ?? 0) + 1],
+      );
+      return true;
+    });
   } catch {
     return false;
   }
@@ -265,11 +283,42 @@ export async function forgetWorkspaceFile(userId: string, path: string): Promise
 export async function renameWorkspaceFile(userId: string, from: string, to: string): Promise<boolean> {
   const source = safePath(from);
   const dest = safePath(to);
-  if (!userId || !source || !dest) return false;
+  if (!userId || !source || !dest || source === dest) return false;
   try {
     const sql = await getSql();
-    const changed = await sql.query("update mind_kimi_file set path = $3, updated_at = now() where user_id = $1 and path = $2 returning path", [userId, source, dest]);
-    return changed.length === 1;
+    if (!sql.transaction) return false;
+    return await sql.transaction(async (tx) => {
+      const states = new Map<string, number>();
+      for (const path of [...new Set([source, dest])].sort()) {
+        await tx.query(
+          "insert into mind_kimi_file_write_state(user_id,path,generation,revision) values($1,$2,0,null) on conflict(user_id,path) do nothing",
+          [userId, path],
+        );
+        const [state] = await tx.query<{ generation: number }>(
+          "select generation from mind_kimi_file_write_state where user_id=$1 and path=$2 for update", [userId, path],
+        );
+        states.set(path, state?.generation ?? 0);
+      }
+      const [current] = await tx.query<{ text_copy: string; generation: number }>(
+        "select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2 for update", [userId, source],
+      );
+      if (!current) return false;
+      const destinationGeneration = Math.max(states.get(dest) ?? 0, current.generation ?? 0) + 1;
+      const changed = await tx.query(
+        "update mind_kimi_file set path=$3,generation=$4,updated_at=now() where user_id=$1 and path=$2 returning path",
+        [userId, source, dest, destinationGeneration],
+      );
+      if (changed.length !== 1) return false;
+      await tx.query(
+        "update mind_kimi_file_write_state set generation=$3,revision=null,updated_at=now() where user_id=$1 and path=$2",
+        [userId, source, (states.get(source) ?? 0) + 1],
+      );
+      await tx.query(
+        "update mind_kimi_file_write_state set generation=$3,revision=$4,updated_at=now() where user_id=$1 and path=$2",
+        [userId, dest, destinationGeneration, fileRevision(current.text_copy)],
+      );
+      return true;
+    });
   } catch {
     return false;
   }
