@@ -1,0 +1,1245 @@
+{
+  "cycle": "089",
+  "simulated": "SIMULATED reverberant echo verification (-6 dB RT60=400ms, -12 dB RT60=800ms, -12 dB RT60=400ms + 150ms barge-in, -12 dB RT60=400ms) on real local CPU models (faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper + Silero VAD) testing opt-in ERL-aware cold-start total-attenuation gate (VS_ECHO_LEVEL_COLD_TOTAL_DB=20.0) + ERL-scaled soft-mute (VS_ECHO_RES_GAIN_ERL_REF=0.063) + loud-coupling ERL ceiling (0.5 / 0.75)",
+  "fixture": "fixtures/audio/probe_clip_24k.pcm",
+  "base_env": {
+    "VS_WHISPER_LOOP_PROFILE": "fast",
+    "VS_WHISPER_STT": "faster",
+    "VS_WHISPER_TTS": "piper",
+    "VS_WHISPER_LLM": "llama",
+    "VS_VAD": "silero",
+    "VS_VAD_TRAIL_S": "4.0",
+    "VS_TURN_GRACE_MS": "400",
+    "VS_TURN_MODE": "cancel",
+    "VS_SIM_ECHO_DELAY_MS": "60",
+    "VS_ECHO_GUARD": "mdf",
+    "VS_ECHO_TAPS_MS": "480",
+    "VS_ECHO_LEVEL_TAU_MS": "60",
+    "VS_ECHO_LEVEL_LAG_MS": "60",
+    "VS_ECHO_LEVEL_K": "4.0",
+    "VS_ECHO_LEVEL_COLD_FRAMES": "3",
+    "VS_ECHO_RES_GAIN": "0.05",
+    "VS_ECHO_LEVEL_COLD_ERLE_DB": "8.0",
+    "VS_ECHO_POSTFILTER": "1.5",
+    "VS_ECHO_LEVEL_COLD_TOTAL_DB": "20.0",
+    "VS_ECHO_RES_GAIN_ERL_REF": "0.063",
+    "VS_ECHO_LEVEL_ERL_CAP": "0.5",
+    "VS_ECHO_LEVEL_ERL_PEAK_RATIO": "0.75"
+  },
+  "scenarios": {
+    "louder_m6db": {
+      "env": {
+        "VS_SIM_ECHO_DB": "-6",
+        "VS_SIM_ECHO_RT60_MS": "400"
+      },
+      "args": [],
+      "reps": 3
+    },
+    "reverb_800ms": {
+      "env": {
+        "VS_SIM_ECHO_DB": "-12",
+        "VS_SIM_ECHO_RT60_MS": "800"
+      },
+      "args": [],
+      "reps": 2
+    },
+    "bargein_150ms": {
+      "env": {
+        "VS_SIM_ECHO_DB": "-12",
+        "VS_SIM_ECHO_RT60_MS": "400"
+      },
+      "args": [
+        "--bargein-after",
+        "0.15"
+      ],
+      "reps": 2
+    },
+    "reverb_400ms": {
+      "env": {
+        "VS_SIM_ECHO_DB": "-12",
+        "VS_SIM_ECHO_RT60_MS": "400"
+      },
+      "args": [],
+      "reps": 2
+    }
+  },
+  "runs": {
+    "louder_m6db__cold8_pf15_g05_erl_1": {
+      "ok": false,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 794.3,
+          "tts": 469.9,
+          "llm": 854.7
+        },
+        "errors": {},
+        "wall_ms": 856.2
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": null,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4403.1,
+        "last_vad_stop": 2708.3,
+        "reply_audio_starts": [
+          3046.1
+        ]
+      },
+      "audio_out_ms": 1664.0,
+      "audio_out_bytes": 53248,
+      "run_wall_ms": 12506.0,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 323.4,
+        "tail_audio_ms": 2400.0,
+        "tail_audio_used_ms": 2400.0,
+        "spec_used": false
+      },
+      "transcript": "And so my fellow Americans.",
+      "transcripts": [
+        "And so my fellow Americans."
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 1,
+        "reply_audio_starts": 1,
+        "turn_grace_ms": 400.0,
+        "turns_released": 1,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            2005,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            2005,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -6.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 104,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 1.31,
+          "frames_clamped": 12,
+          "fg_copies": 0,
+          "capture_stamped_frames": 425,
+          "fg_resets": 0,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 49,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.208
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 547.1,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 1
+    },
+    "louder_m6db__cold8_pf15_g05_erl_2": {
+      "ok": false,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 662.3,
+          "tts": 440.9,
+          "llm": 738.0
+        },
+        "errors": {},
+        "wall_ms": 739.3
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": null,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4401.2,
+        "last_vad_stop": 2652.3,
+        "reply_audio_starts": [
+          3078.6
+        ]
+      },
+      "audio_out_ms": 1664.0,
+      "audio_out_bytes": 53248,
+      "run_wall_ms": 12505.2,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 269.2,
+        "tail_audio_ms": 2400.0,
+        "tail_audio_used_ms": 2400.0,
+        "spec_used": false
+      },
+      "transcript": "And so my fellow Americans.",
+      "transcripts": [
+        "And so my fellow Americans."
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 1,
+        "reply_audio_starts": 1,
+        "turn_grace_ms": 400.0,
+        "turns_released": 1,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1947,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1947,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -6.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 105,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 0.62,
+          "frames_clamped": 12,
+          "fg_copies": 0,
+          "capture_stamped_frames": 425,
+          "fg_resets": 0,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 51,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.1684
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 490.8,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 1
+    },
+    "louder_m6db__cold8_pf15_g05_erl_3": {
+      "ok": false,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 566.8,
+          "tts": 390.9,
+          "llm": 664.0
+        },
+        "errors": {},
+        "wall_ms": 665.8
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": null,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4402.4,
+        "last_vad_stop": 2665.4,
+        "reply_audio_starts": [
+          2969.6
+        ]
+      },
+      "audio_out_ms": 1648.0,
+      "audio_out_bytes": 52736,
+      "run_wall_ms": 12505.2,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 281.5,
+        "tail_audio_ms": 2400.0,
+        "tail_audio_used_ms": 2400.0,
+        "spec_used": false
+      },
+      "transcript": "And so my fellow Americans.",
+      "transcripts": [
+        "And so my fellow Americans."
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 1,
+        "reply_audio_starts": 1,
+        "turn_grace_ms": 400.0,
+        "turns_released": 1,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1961,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1961,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -6.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 103,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 0.88,
+          "frames_clamped": 10,
+          "fg_copies": 0,
+          "capture_stamped_frames": 425,
+          "fg_resets": 0,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 57,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.1808
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 504.4,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 1
+    },
+    "reverb_800ms__cold8_pf15_g05_erl_1": {
+      "ok": true,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 620.3,
+          "tts": 439.9,
+          "llm": 693.9
+        },
+        "errors": {},
+        "wall_ms": 695.6
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": 399.2,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4401.6,
+        "last_vad_stop": 4644.5,
+        "reply_audio_starts": [
+          3017.0,
+          4800.7,
+          5291.1
+        ]
+      },
+      "audio_out_ms": 7664.0,
+      "audio_out_bytes": 245248,
+      "run_wall_ms": 12507.0,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 1,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 179.0,
+        "tail_audio_ms": 560.0,
+        "tail_audio_used_ms": 560.0,
+        "spec_used": false
+      },
+      "transcript": "And stop!",
+      "transcripts": [
+        "And so my fellow Americans.",
+        "And stop!"
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 2,
+        "reply_audio_starts": 3,
+        "turn_grace_ms": 400.0,
+        "turns_released": 2,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1960,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1960,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ],
+          [
+            3520,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3940,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3940,
+            "TranscriptionFrame:DOWNSTREAM:And stop!"
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -12.0,
+          "delay_ms": 60,
+          "rt60_ms": 800,
+          "frames_with_echo": 272,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 1.39,
+          "frames_clamped": 20,
+          "fg_copies": 39,
+          "capture_stamped_frames": 425,
+          "fg_resets": 2,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 190,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": true,
+          "level_unlocked_frames": 33,
+          "level_erl": 0.0714
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 242.9,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 0
+    },
+    "reverb_800ms__cold8_pf15_g05_erl_2": {
+      "ok": false,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 660.4,
+          "tts": 450.5,
+          "llm": 761.5
+        },
+        "errors": {},
+        "wall_ms": 763.0
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": null,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4402.8,
+        "last_vad_stop": 2650.0,
+        "reply_audio_starts": [
+          2960.1
+        ]
+      },
+      "audio_out_ms": 1472.0,
+      "audio_out_bytes": 47104,
+      "run_wall_ms": 12503.4,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 265.9,
+        "tail_audio_ms": 2400.0,
+        "tail_audio_used_ms": 2400.0,
+        "spec_used": false
+      },
+      "transcript": "And so my fellow Americans.",
+      "transcripts": [
+        "And so my fellow Americans."
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 1,
+        "reply_audio_starts": 1,
+        "turn_grace_ms": 400.0,
+        "turns_released": 1,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1946,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1947,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -12.0,
+          "delay_ms": 60,
+          "rt60_ms": 800,
+          "frames_with_echo": 115,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 0.7,
+          "frames_clamped": 13,
+          "fg_copies": 0,
+          "capture_stamped_frames": 425,
+          "fg_resets": 0,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 37,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.0863
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 487.8,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 1
+    },
+    "bargein_150ms__cold8_pf15_g05_erl_1": {
+      "ok": true,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 579.7,
+          "tts": 421.0,
+          "llm": 697.4
+        },
+        "errors": {},
+        "wall_ms": 699.3
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": 510.9,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4401.0,
+        "last_vad_stop": 4635.2,
+        "reply_audio_starts": [
+          2950.6,
+          4912.0
+        ]
+      },
+      "audio_out_ms": 5184.0,
+      "audio_out_bytes": 165888,
+      "run_wall_ms": 12504.0,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 90.7,
+        "tail_audio_ms": 580.0,
+        "tail_audio_used_ms": 580.0,
+        "spec_used": false
+      },
+      "transcript": "Not!",
+      "transcripts": [
+        "And so my fellow Americans.",
+        "ask",
+        "Not!"
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 3,
+        "reply_audio_starts": 2,
+        "turn_grace_ms": 400.0,
+        "turns_released": 2,
+        "turns_merged": 1,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1965,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1965,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ],
+          [
+            3060,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3785,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3785,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3785,
+            "TranscriptionFrame:DOWNSTREAM:ask"
+          ],
+          [
+            3932,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3933,
+            "TranscriptionFrame:DOWNSTREAM:Not!"
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -12.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 206,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 1.08,
+          "frames_clamped": 20,
+          "fg_copies": 1,
+          "capture_stamped_frames": 425,
+          "fg_resets": 1,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 173,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.0604
+        },
+        "heard_ms_before_first_interrupt": 5.6,
+        "queued_unplayed_ms_at_first_interrupt": 14.4,
+        "audio_ms_out_before_first_interrupt": 160.0,
+        "last_speech_to_vad_stop_ms": 234.2,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": {
+        "after_first_audio_s": 0.15,
+        "speaking_at_bargein": true,
+        "bargein_to_tts_stop_ms": 1.4,
+        "audio_frames_out_after_bargein": 252,
+        "bus_interrupts": 1
+      },
+      "returncode": 0
+    },
+    "bargein_150ms__cold8_pf15_g05_erl_2": {
+      "ok": true,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 699.3,
+          "tts": 416.7,
+          "llm": 739.2
+        },
+        "errors": {},
+        "wall_ms": 741.0
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": 514.8,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4402.9,
+        "last_vad_stop": 4652.4,
+        "reply_audio_starts": [
+          2952.0,
+          4917.7
+        ]
+      },
+      "audio_out_ms": 4976.0,
+      "audio_out_bytes": 159232,
+      "run_wall_ms": 12504.1,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 98.3,
+        "tail_audio_ms": 580.0,
+        "tail_audio_used_ms": 580.0,
+        "spec_used": false
+      },
+      "transcript": "Not!",
+      "transcripts": [
+        "And so my fellow Americans.",
+        "ask",
+        "Not!"
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 3,
+        "reply_audio_starts": 2,
+        "turn_grace_ms": 400.0,
+        "turns_released": 2,
+        "turns_merged": 1,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1958,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1958,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ],
+          [
+            3060,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3849,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3849,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3849,
+            "TranscriptionFrame:DOWNSTREAM:ask"
+          ],
+          [
+            3948,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            3948,
+            "TranscriptionFrame:DOWNSTREAM:Not!"
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -12.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 206,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 4.81,
+          "frames_clamped": 24,
+          "fg_copies": 1,
+          "capture_stamped_frames": 425,
+          "fg_resets": 1,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 170,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.0581
+        },
+        "heard_ms_before_first_interrupt": 2.9,
+        "queued_unplayed_ms_at_first_interrupt": 17.1,
+        "audio_ms_out_before_first_interrupt": 160.0,
+        "last_speech_to_vad_stop_ms": 249.5,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": {
+        "after_first_audio_s": 0.15,
+        "speaking_at_bargein": true,
+        "bargein_to_tts_stop_ms": 0.7,
+        "audio_frames_out_after_bargein": 241,
+        "bus_interrupts": 1
+      },
+      "returncode": 0
+    },
+    "reverb_400ms__cold8_pf15_g05_erl_1": {
+      "ok": true,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 651.0,
+          "tts": 437.2,
+          "llm": 733.0
+        },
+        "errors": {},
+        "wall_ms": 740.1
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": 819.0,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4401.4,
+        "last_vad_stop": 5003.6,
+        "reply_audio_starts": [
+          3095.2,
+          5220.4,
+          5539.0
+        ]
+      },
+      "audio_out_ms": 5648.0,
+      "audio_out_bytes": 180736,
+      "run_wall_ms": 12505.6,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 1,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 538.4,
+        "tail_audio_ms": 680.0,
+        "tail_audio_used_ms": 680.0,
+        "spec_used": false
+      },
+      "transcript": "Stop!",
+      "transcripts": [
+        "And so my fellow Americans.",
+        "Stop!"
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 2,
+        "reply_audio_starts": 3,
+        "turn_grace_ms": 400.0,
+        "turns_released": 2,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1976,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1976,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ],
+          [
+            3522,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            4299,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            4300,
+            "TranscriptionFrame:DOWNSTREAM:Stop!"
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -12.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 257,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 1.12,
+          "frames_clamped": 21,
+          "fg_copies": 36,
+          "capture_stamped_frames": 425,
+          "fg_resets": 0,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 137,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": true,
+          "level_unlocked_frames": 51,
+          "level_erl": 0.0505
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 602.2,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 0
+    },
+    "reverb_400ms__cold8_pf15_g05_erl_2": {
+      "ok": false,
+      "mode": "whisper_loop",
+      "preload": {
+        "parallel": true,
+        "load_ms": {
+          "stt": 674.7,
+          "tts": 422.9,
+          "llm": 715.9
+        },
+        "errors": {},
+        "wall_ms": 717.7
+      },
+      "components": [
+        "AudioFrameIn",
+        "EchoCancelIn",
+        "VADProcessor",
+        "FasterWhisperSTT",
+        "TurnGate",
+        "LocalLLM",
+        "PiperTTS",
+        "SpeakStateBridge",
+        "AudioFrameOut"
+      ],
+      "fallbacks": {},
+      "paced": true,
+      "feed_max_late_ms": 0.0,
+      "end_of_speech_to_first_audio_out_ms": null,
+      "v2v_timeline_ms": {
+        "real_end_of_speech": 4401.1,
+        "last_vad_stop": 2643.5,
+        "reply_audio_starts": [
+          2952.7
+        ]
+      },
+      "audio_out_ms": 1488.0,
+      "audio_out_bytes": 47616,
+      "run_wall_ms": 12503.9,
+      "no_disk_speak_step": true,
+      "stt_split": {
+        "prefix_jobs": 0,
+        "prefix_wait_ms": 0.0,
+        "tail_stt_ms": 259.0,
+        "tail_audio_ms": 2400.0,
+        "tail_audio_used_ms": 2400.0,
+        "spec_used": false
+      },
+      "transcript": "And so my fellow Americans.",
+      "transcripts": [
+        "And so my fellow Americans."
+      ],
+      "vad": {
+        "stop_secs": 0.2,
+        "vad_stop_frames": 1,
+        "reply_audio_starts": 1,
+        "turn_grace_ms": 400.0,
+        "turns_released": 1,
+        "turns_merged": 0,
+        "turn_mode": "cancel",
+        "turn_revoke_ms": 400.0,
+        "vad_start_secs": "pipecat default",
+        "gate_events": [
+          [
+            0,
+            "VADUserStartedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1940,
+            "VADUserStoppedSpeakingFrame:DOWNSTREAM:"
+          ],
+          [
+            1940,
+            "TranscriptionFrame:DOWNSTREAM:And so my fellow Americans."
+          ]
+        ],
+        "replies_cancelled": 0,
+        "sim_echo": {
+          "db": -12.0,
+          "delay_ms": 60,
+          "rt60_ms": 400,
+          "frames_with_echo": 95,
+          "label": "SIMULATED echo of modeled playback, not a real room"
+        },
+        "echo_guard": {
+          "backend": "mdf",
+          "postfilter": 1.5,
+          "frames": 425,
+          "max_residual_ratio_during_playback": 1.0,
+          "proc_ms_max": 0.76,
+          "frames_clamped": 15,
+          "fg_copies": 0,
+          "capture_stamped_frames": 425,
+          "fg_resets": 0,
+          "res_suppressed_frames": 0,
+          "taps_ms": 480,
+          "dual": true,
+          "res_k": null,
+          "res_rho": null,
+          "corr_gated_frames": 0,
+          "last_echo_lag_ms": null,
+          "level_k": 4.0,
+          "level_tau_ms": 60.0,
+          "level_gated_frames": 35,
+          "level_cold_erle_db": 8.0,
+          "level_cold_total_db": 20.0,
+          "res_gain_erl_ref": 0.063,
+          "aec_converged": false,
+          "level_unlocked_frames": 0,
+          "level_erl": 0.0692
+        },
+        "heard_ms_before_first_interrupt": null,
+        "queued_unplayed_ms_at_first_interrupt": null,
+        "audio_ms_out_before_first_interrupt": null,
+        "last_speech_to_vad_stop_ms": 480.9,
+        "trail_silence_ms": 4000,
+        "metric_note": "end_of_speech_to_first_audio_out_ms: from the last fed frame >= 400 RMS (real end of speech) to the first reply audio that starts after the final VAD stop; no injected stop"
+      },
+      "bargein": null,
+      "returncode": 1
+    }
+  },
+  "total_wall_s": 126.1
+}

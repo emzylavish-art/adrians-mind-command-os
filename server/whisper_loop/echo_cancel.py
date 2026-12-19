@@ -62,6 +62,8 @@ class EchoCancelIn(FrameProcessor):
                  maxlag_ms: float = 200, hist_ms: float = 400,
                  level_k: float | None = None, level_tau_ms: float = 60.0, level_lag_ms: float = 60.0,
                  level_cold_erle_db: float | None = None, level_cold_frames: int = 3,
+                 level_cold_total_db: float | None = None, res_gain_erl_ref: float | None = None,
+                 level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
                  backend: str = "nlms", postfilter: float = 0.0, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
@@ -105,7 +107,12 @@ class EchoCancelIn(FrameProcessor):
         # consecutive active-playback frames so converged double-talk passes untouched (cycle 085).
         self.level_cold_erle_db = level_cold_erle_db
         self.level_cold_frames = max(1, int(level_cold_frames))
+        self.level_cold_total_db = level_cold_total_db
+        self.res_gain_erl_ref = res_gain_erl_ref
+        self.level_erl_cap = level_erl_cap
+        self.level_erl_peak_ratio = level_erl_peak_ratio
         self._unlock_ratio = (10.0 ** (-level_cold_erle_db / 10.0)) if level_cold_erle_db is not None else None
+        self._unlock_total_ratio = (10.0 ** (-level_cold_total_db / 10.0)) if level_cold_total_db is not None else None
         self._aec_converged = False
         self._conv_streak = 0
         self._last_resets = 0
@@ -155,8 +162,8 @@ class EchoCancelIn(FrameProcessor):
         )
         if r_e > 1e6 and self._level_env > 1e6:
             r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
-            if float(np.abs(mic).max()) < 0.5 * float(np.abs(r_win).max()):
-                ratio = min(max(m_e / self._level_env, 1e-4), 0.25)
+            if float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
+                ratio = min(max(m_e / self._level_env, 1e-4), self.level_erl_cap)
                 self._erl_hist.append(ratio)
                 self._level_erl = float(np.median(self._erl_hist))
         return gated
@@ -184,7 +191,11 @@ class EchoCancelIn(FrameProcessor):
                     self._aec_converged = False
                     self._conv_streak = 0
                 elif not self._aec_converged and float(r @ r) > 1e6:
-                    if self.guard.copies > self._reset_copies and self.guard.residual_ratio() <= self._unlock_ratio:
+                    _rr = self.guard.residual_ratio()
+                    _total_ok = True
+                    if self._unlock_total_ratio is not None:
+                        _total_ok = self._level_erl is not None and (_rr * self._level_erl <= self._unlock_total_ratio)
+                    if self.guard.copies > self._reset_copies and _rr <= self._unlock_ratio and _total_ok:
                         self._conv_streak += 1
                         if self._conv_streak >= self.level_cold_frames:
                             self._aec_converged = True
@@ -208,7 +219,10 @@ class EchoCancelIn(FrameProcessor):
             if level_hit:
                 self.level_gated += 1
             if corr_hit or level_hit:
-                e = e * self.res_gain
+                _gain = self.res_gain
+                if level_hit and self.res_gain_erl_ref is not None and self._level_erl is not None:
+                    _gain = min(_gain, _gain * (self.res_gain_erl_ref / max(self._level_erl, 1e-6)))
+                e = e * _gain
             elif self.res_k is not None and float(r @ r) > 1e6:
                 y = mic_f - e
                 if float(e @ e) < self.res_k * float(y @ y):

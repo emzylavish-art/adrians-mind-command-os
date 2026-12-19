@@ -273,3 +273,82 @@ def test_cold_start_level_gate_releases_once_mdf_converges():
     assert ec._aec_converged, "MDF should converge and unlock the cold-start gate"
     assert ec.level_unlocked_frames > 0, "gate should release frames after convergence"
     assert gated_dt == 0, f"converged double-talk should not be level-gated: {gated_dt}"
+
+
+def test_level_cold_total_db_holds_gate_on_loud_coupling():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def drive(gain: float):
+        rng = np.random.default_rng(29)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * gain
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            level_cold_erle_db=8.0, level_cold_frames=2, level_cold_total_db=20.0,
+            level_erl_cap=0.5, level_erl_peak_ratio=0.75, res_gain=0.05,
+        )
+        # Force guard to report exactly 9 dB ERLE (residual_ratio=0.125):
+        # passes 8 dB ERLE alone, passes 20 dB total at -12 dB (0.125*0.063=0.008<=0.01),
+        # but fails 20 dB total at -6 dB (0.125*0.25=0.031>0.01).
+        ec.guard.copies = 1
+        ec.guard.residual_ratio = lambda: 0.125
+        ec.guard.process = lambda mic, r: mic.astype(np.float64) * np.sqrt(0.125)
+        async def push(f, dd): pass
+        ec.push_frame = push
+        for n in range(15):
+            f = InputAudioRawFrame(
+                audio=np.clip(echo[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec
+
+    ec_m12 = asyncio.run(drive(0.25))   # -12 dB
+    ec_m6 = asyncio.run(drive(0.50))    # -6 dB
+    assert ec_m12._level_erl is not None and ec_m12._aec_converged is True
+    assert ec_m6._level_erl is not None and ec_m6._level_erl > 0.20 and ec_m6._aec_converged is False
+
+
+def test_res_gain_erl_ref_scales_down_on_loud_coupling():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run_case(gain: float):
+        rng = np.random.default_rng(31)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * gain
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=0.05, res_gain_erl_ref=0.063, level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+        )
+        ec.guard.process = lambda mic, r: mic.astype(np.float64)
+        out_rms = []
+        async def push(f, dd):
+            if isinstance(f, InputAudioRawFrame):
+                arr = np.frombuffer(f.audio, dtype=np.int16).astype(np.float64)
+                out_rms.append(float(np.sqrt(np.mean(arr ** 2))))
+        ec.push_frame = push
+        for n in range(20):
+            f = InputAudioRawFrame(
+                audio=np.clip(echo[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec, float(np.median(out_rms[-8:]))
+
+    ec_m12, rms_m12 = asyncio.run(run_case(0.25))
+    ec_m6, rms_m6 = asyncio.run(run_case(0.50))
+    assert ec_m12.level_gated >= 10 and ec_m6.level_gated >= 10
+    # Loud -6 dB coupling is 2x louder in input, yet ERL-scaled soft-mute keeps output RMS <= -12 dB output RMS
+    assert rms_m6 <= rms_m12 * 1.15
