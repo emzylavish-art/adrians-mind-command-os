@@ -16,11 +16,11 @@ function committed(path: string, content: string, intent: KimiFileWriteIntent, g
   };
 }
 
-function replayed(path: string, content: string, intent: KimiFileWriteIntent, generation: number, current: boolean): KimiFileWriteResult {
+function replayed(path: string, content: string, intent: KimiFileWriteIntent, generation: number, current: boolean, expectedRevision = intent.expectedRevision): KimiFileWriteResult {
   const digest = createHash("sha256").update(content, "utf8").digest("hex");
   return {
     status: "replayed", current,
-    receipt: { operationId: intent.operationId, path, contentSha256: digest, expectedRevision: intent.expectedRevision, resultRevision: fileRevision(content), generation },
+    receipt: { operationId: intent.operationId, path, contentSha256: digest, expectedRevision, resultRevision: fileRevision(content), generation },
   };
 }
 
@@ -91,4 +91,25 @@ test("a replayed historical receipt never overwrites newer local or durable byte
   assert.equal(replay.receipt.status, "replayed");
   assert.equal(replay.receipt.generation, 1);
   assert.equal(readFileSync(join(cwd, "file"), "utf8"), "B");
+});
+
+test("replaying a current historical receipt cannot overwrite newer unpersisted local bytes", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "coding-local-replay-")); t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "file"), "original");
+  const operationId = "op-original";
+  const first = await codingFileRequest({
+    cwd, ownerId: "fixture", operationId, allowWrite: true, method: "fs/write_text_file",
+    params: { path: "file", content: "A" },
+    persist: async (_owner, path, content, intent) => committed(path, content, intent, 1),
+  });
+  assert.equal(first.ok, true);
+  writeFileSync(join(cwd, "file"), "newer local bytes");
+  const replay = await codingFileRequest({
+    cwd, ownerId: "fixture", operationId, allowWrite: true, method: "fs/write_text_file",
+    params: { path: "file", content: "A" },
+    persist: async (_owner, path, content, intent) => replayed(path, content, intent, 1, true, fileRevision("original")),
+  });
+  assert.equal(replay.ok, false);
+  assert.equal(replay.receipt.status, "replayed");
+  assert.equal(readFileSync(join(cwd, "file"), "utf8"), "newer local bytes");
 });
