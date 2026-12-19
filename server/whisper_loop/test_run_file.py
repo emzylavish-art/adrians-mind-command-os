@@ -80,3 +80,45 @@ def test_run_file_paced_capture_end_t_not_in_future(monkeypatch, tmp_path):
     asyncio.run(asyncio.wait_for(loop.run_file(str(pcm), paced=True, tail_s=0.1), timeout=20))
     assert len(lead_ms) >= 10
     assert max(lead_ms) <= 0.5, f"capture_end_t stamped in future: max lead={max(lead_ms):.2f} ms"
+
+
+def test_burst_play_tracker_survives_pacing_jitter():
+    """A small (>1 us) scheduling overrun inside a paced TTS reply must not reset heard_ms."""
+    b = loop._BurstPlayTracker()
+    b.start()
+    # 8 x 20 ms chunks, with frame 7 arriving 5.35 ms after play_clock (reproduces cycle 134 trace)
+    times = [0.000, 0.0169, 0.0376, 0.0580, 0.0791, 0.0978, 0.1253, 0.1375]
+    for t in times:
+        b.add(t, 0.020)
+    heard, queued = b.interrupt(0.1507)
+    assert heard is not None and queued is not None
+    # Total emitted = 160 ms; play_clock = 0.1253 + 0.040 = 0.1653 -> queued = 14.6 ms, heard = 145.4 ms
+    assert abs(queued * 1000.0 - 14.6) < 0.05
+    assert abs(heard * 1000.0 - 145.4) < 0.05
+    assert abs((heard + queued) * 1000.0 - 160.0) < 0.05
+
+
+def test_burst_play_tracker_resets_between_replies():
+    """TTSStartedFrame (or >100 ms idle gap without TTSStartedFrame) starts a fresh burst."""
+    b = loop._BurstPlayTracker()
+    b.start()
+    for i in range(5):
+        b.add(i * 0.020, 0.020)
+    b.stop()
+    # Reply 2 starts after 500 ms
+    b.start()
+    for i in range(4):
+        b.add(0.600 + i * 0.018, 0.020)
+    heard, queued = b.interrupt(0.650)
+    assert heard is not None and queued is not None
+    assert abs(heard * 1000.0 - 50.0) < 0.05
+    assert abs(queued * 1000.0 - 30.0) < 0.05
+
+    # Without TTSStartedFrame, an idle gap > idle_reset_s resets the burst too
+    b2 = loop._BurstPlayTracker(idle_reset_s=0.1)
+    b2.add(0.0, 0.040)
+    b2.add(0.300, 0.060)
+    heard2, queued2 = b2.interrupt(0.325)
+    assert heard2 is not None and queued2 is not None
+    assert abs(heard2 * 1000.0 - 25.0) < 0.05
+    assert abs(queued2 * 1000.0 - 35.0) < 0.05

@@ -388,6 +388,45 @@ def _convolve_valid_fft(h, ir, ir_fft=None, nfft: int = 0):
     return y[len(ir) - 1 : len(ir) - 1 + out_len]
 
 
+
+class _BurstPlayTracker:
+    """Track audio actually played in the current TTS reply burst for barge-in/revoke metrics.
+
+    Accumulates burst audio duration and subtracts queued unplayed audio at interrupt time,
+    instead of resetting a burst start timestamp on any >1 us pacing jitter (cycle 134).
+    """
+
+    def __init__(self, idle_reset_s: float = 0.1):
+        self.idle_reset_s = idle_reset_s
+        self.play_clock = 0.0
+        self.burst_audio_s = 0.0
+        self.in_burst = False
+
+    def start(self) -> None:
+        self.burst_audio_s = 0.0
+        self.in_burst = True
+
+    def stop(self) -> None:
+        self.in_burst = False
+
+    def add(self, now: float, dur: float) -> None:
+        if not self.in_burst and self.play_clock > 0.0 and now > self.play_clock + self.idle_reset_s:
+            self.burst_audio_s = 0.0
+        pstart = max(self.play_clock, now)
+        self.play_clock = pstart + dur
+        self.burst_audio_s += dur
+
+    def interrupt(self, t_int: float) -> tuple[float | None, float | None]:
+        if self.burst_audio_s <= 0.0:
+            self.in_burst = False
+            return None, None
+        queued = max(0.0, self.play_clock - t_int)
+        heard = max(0.0, self.burst_audio_s - queued)
+        self.play_clock = min(self.play_clock, t_int)
+        self.in_burst = False
+        return heard, queued
+
+
 async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                    tail_s: float = 4.0, bargein_after_s: float | None = None,
                    vad_trail_s: float = 1.5) -> dict[str, Any]:
@@ -403,11 +442,12 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     import asyncio
     import time
 
-    from pipecat.frames.frames import EndFrame, InputAudioRawFrame, TTSAudioRawFrame, VADUserStoppedSpeakingFrame
+    from pipecat.frames.frames import EndFrame, InputAudioRawFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame, VADUserStoppedSpeakingFrame
     from pipecat.workers.runner import WorkerRunner
 
     preload = preload_models()
     seen: dict[str, Any] = {"first_audio_t": None, "audio_bytes": 0, "texts": []}
+    burst = _BurstPlayTracker()
     first_audio_ev = asyncio.Event()  # set by on_out; event waits, no polling on the loop
     fed_done_ev = asyncio.Event()
 
@@ -443,7 +483,11 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 sim_ref.write(frame.audio, frame.sample_rate)
             elif isinstance(frame, InterruptionFrame):
                 sim_ref.cut()
-        if isinstance(frame, TTSAudioRawFrame):
+        if isinstance(frame, TTSStartedFrame):
+            burst.start()
+        elif isinstance(frame, TTSStoppedFrame):
+            burst.stop()
+        elif isinstance(frame, TTSAudioRawFrame):
             now = time.perf_counter()
             if now - seen.get("prev_audio_t", -1e9) > 0.2:
                 seen.setdefault("audio_starts", []).append(now)
@@ -456,21 +500,18 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             seen["audio_bytes"] += len(frame.audio)
             dur = len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
             seen["audio_s"] = seen.get("audio_s", 0.0) + dur
-            # modeled real-time speaker: each frame plays after the previous one, never before it arrives
-            pstart = max(seen.get("play_clock", 0.0), now)
-            if pstart > seen.get("play_clock", 0.0) + 1e-6:  # speaker went idle: a new reply burst starts
-                seen["burst_play_start"] = pstart
-            seen["play_clock"] = pstart + dur
+            burst.add(now, dur)
         elif isinstance(frame, TranscriptionFrame):
             seen["texts"].append(frame.text)
-        elif isinstance(frame, InterruptionFrame) and "audio_ms_at_first_interrupt" not in seen:
-            # reply audio already out when the first interruption (e.g. a turn-gate revoke) lands
-            seen["audio_ms_at_first_interrupt"] = round(seen.get("audio_s", 0.0) * 1000.0, 1)
+        elif isinstance(frame, InterruptionFrame):
             t_int = time.perf_counter()
-            if seen.get("burst_play_start") is not None:
-                heard = max(0.0, min(t_int, seen["play_clock"]) - seen["burst_play_start"])
-                seen["heard_ms_before_first_interrupt"] = round(heard * 1000.0, 1)
-                seen["queued_unplayed_ms_at_first_interrupt"] = round(max(0.0, seen["play_clock"] - t_int) * 1000.0, 1)
+            heard, queued = burst.interrupt(t_int)
+            if "audio_ms_at_first_interrupt" not in seen:
+                # reply audio already out when the first interruption (e.g. a turn-gate revoke) lands
+                seen["audio_ms_at_first_interrupt"] = round(seen.get("audio_s", 0.0) * 1000.0, 1)
+                if heard is not None and queued is not None:
+                    seen["heard_ms_before_first_interrupt"] = round(heard * 1000.0, 1)
+                    seen["queued_unplayed_ms_at_first_interrupt"] = round(queued * 1000.0, 1)
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             seen["vad_stops"] = seen.get("vad_stops", 0) + 1
             seen["last_vad_stop_t"] = time.perf_counter()
