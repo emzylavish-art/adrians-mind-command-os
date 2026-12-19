@@ -132,3 +132,29 @@ def test_live_loopback_ws_text_and_bargein():
     assert "pipeline.mode" in ev_types
     assert "stt.final" in ev_types
     assert any(m.get("type") == "interrupted" for m in msgs)
+
+def test_serializer_narrowband_8k_resample():
+    import numpy as np
+
+    ser = RawPcmSpeakSerializer(
+        input_sample_rate=8000,
+        pipeline_sample_rate=16000,
+        output_sample_rate=8000,
+    )
+
+    async def _run():
+        # 20 ms at 8 kHz = 160 samples (320 bytes)
+        t8 = np.arange(160, dtype=np.float32) / 8000.0
+        pcm8 = (np.sin(2 * np.pi * 440.0 * t8) * 12000).astype(np.int16).tobytes()
+        f_in = await ser.deserialize(pcm8)
+        assert isinstance(f_in, InputAudioRawFrame)
+        assert f_in.sample_rate == 16000
+        assert len(f_in.audio) == 640  # 320 samples at 16 kHz
+
+        # Outbound 16 kHz (320 samples, 640 bytes) -> 8 kHz (160 samples, 320 bytes)
+        tts16 = TTSAudioRawFrame(audio=f_in.audio, sample_rate=16000, num_channels=1)
+        wire_out = await ser.serialize(tts16)
+        assert isinstance(wire_out, bytes)
+        assert len(wire_out) == 320
+
+    asyncio.run(_run())

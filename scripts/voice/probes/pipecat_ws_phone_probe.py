@@ -1,0 +1,294 @@
+"""Phone-width WebSocket network & 8 kHz narrowband probe for server/pipecat/ws_server.py.
+
+Measures real local CPU models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B,
+Piper en_US-lessac-low) over a live loopback WebSocket (SingleClientWebsocketServerTransport
++ RawPcmSpeakSerializer) under:
+  1. wideband_16k_clean: 16 kHz PCM16 wire, 0 ms RTT, 0% drop (baseline)
+  2. narrowband_8k_clean: 8 kHz PCM16 wire (128 kbps), 0 ms RTT, 0% drop
+  3. phone_4g_8k_bargein: 8 kHz PCM16 wire, simulated 40 ms +/- 15 ms one-way jitter, 2% drop, 150 ms barge-in
+  4. phone_3g_8k_bargein: 8 kHz PCM16 wire, simulated 90 ms +/- 30 ms one-way jitter, 5% drop, 150 ms barge-in
+
+Scope honesty: network RTT, jitter, and packet loss are deterministically simulated on loopback
+127.0.0.1 WebSocket (not a real WAN/cellular radio link). The 8 kHz <-> 16 kHz PCM16 wire
+resampling, WebSocket transport framing, and VAD/STT/LLM/TTS inference are real.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import random
+import socket
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import websockets
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVER = ROOT / "server"
+for p in (SERVER / "pipecat", SERVER / "whisper_loop", SERVER / "speak_state"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from pipecat.frames.frames import EndFrame  # noqa: E402
+from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
+
+import loop as wl  # noqa: E402
+from ws_server import build_ws_worker, resample_pcm16_mono  # noqa: E402
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _load_clip_at_sr(path: Path, target_sr: int, max_secs: float = 3.2, pad_silence_s: float = 1.0) -> bytes:
+    raw = path.read_bytes()
+    src_sr = 24000
+    max_samples_src = int(max_secs * src_sr)
+    clipped = raw[: max_samples_src * 2]
+    pcm = resample_pcm16_mono(clipped, src_sr, target_sr)
+    pad = np.zeros(int(pad_silence_s * target_sr), dtype=np.int16).tobytes()
+    return pcm + pad
+
+
+async def run_profile(
+    name: str,
+    clip_path: Path,
+    wire_sr: int,
+    one_way_ms: float,
+    jitter_ms: float,
+    loss_pct: float,
+    bargein_after_ms: float | None,
+    seed: int = 142,
+) -> dict:
+    rng = random.Random(seed)
+    pcm_wire = _load_clip_at_sr(clip_path, target_sr=wire_sr, max_secs=3.2, pad_silence_s=1.0)
+    chunk_samples = int(wire_sr * 0.020)  # 20 ms chunks
+    chunk_bytes = chunk_samples * 2
+    port = _free_port()
+
+    events: list[tuple[float, dict]] = []
+
+    def _emit(ev: dict) -> None:
+        events.append((time.perf_counter(), ev))
+
+    transport, _pipeline, worker = build_ws_worker(
+        host="127.0.0.1",
+        port=port,
+        mode="pipecat",
+        audio_in_sample_rate=wire_sr,
+        audio_out_sample_rate=wire_sr,
+        pipeline_sample_rate=16000,
+        use_real_local=True,
+        emit=_emit,
+        forward_speak_events=True,
+    )
+
+    ready = asyncio.Event()
+
+    @transport.event_handler("on_websocket_ready")
+    async def _on_ready(_transport):
+        ready.set()
+
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+    server_task = asyncio.create_task(runner.run())
+
+    chunks_total = 0
+    chunks_dropped = 0
+    bytes_sent = 0
+    first_audio_t: float | None = None
+    last_audio_t: float | None = None
+    bargein_sent_t: float | None = None
+    interrupted_recv_t: float | None = None
+    audio_bytes_before = 0
+    audio_bytes_after = 0
+    audio_frames_before = 0
+    audio_frames_after = 0
+    ws_json_msgs: list[dict] = []
+    send_done = asyncio.Event()
+
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=10.0)
+        async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
+            async def _sender():
+                nonlocal chunks_total, chunks_dropped, bytes_sent
+                t0 = time.perf_counter()
+                for idx, off in enumerate(range(0, len(pcm_wire), chunk_bytes)):
+                    chunk = pcm_wire[off : off + chunk_bytes]
+                    chunks_total += 1
+                    target = t0 + idx * 0.020
+                    if jitter_ms > 0:
+                        target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
+                    dt = target - time.perf_counter()
+                    if dt > 0:
+                        await asyncio.sleep(dt)
+                    if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
+                        chunks_dropped += 1
+                        continue
+                    if one_way_ms > 0 and idx == 0:
+                        await asyncio.sleep(one_way_ms / 1000.0)
+                    await ws.send(chunk)
+                    bytes_sent += len(chunk)
+                send_done.set()
+
+            async def _receiver():
+                nonlocal first_audio_t, last_audio_t, bargein_sent_t, interrupted_recv_t
+                nonlocal audio_bytes_before, audio_bytes_after
+                nonlocal audio_frames_before, audio_frames_after
+                bargein_task: asyncio.Task | None = None
+
+                async def _fire_bargein():
+                    nonlocal bargein_sent_t
+                    assert bargein_after_ms is not None
+                    await asyncio.sleep(bargein_after_ms / 1000.0)
+                    bargein_sent_t = time.perf_counter()
+                    if one_way_ms > 0:
+                        sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                        await asyncio.sleep(sim_d / 1000.0)
+                    await ws.send(json.dumps({"type": "bargein"}))
+
+                deadline = time.perf_counter() + 18.0
+                while time.perf_counter() < deadline:
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
+                    except asyncio.TimeoutError:
+                        if bargein_sent_t is not None and interrupted_recv_t is not None:
+                            if time.perf_counter() - interrupted_recv_t >= 0.4:
+                                break
+                        elif send_done.is_set() and first_audio_t is not None and last_audio_t is not None:
+                            if time.perf_counter() - last_audio_t >= 0.7:
+                                break
+                        continue
+
+                    now = time.perf_counter()
+                    if isinstance(raw, (bytes, bytearray)):
+                        if first_audio_t is None:
+                            first_audio_t = now
+                            if bargein_after_ms is not None and bargein_task is None:
+                                bargein_task = asyncio.create_task(_fire_bargein())
+                        last_audio_t = now
+                        if bargein_sent_t is None:
+                            audio_bytes_before += len(raw)
+                            audio_frames_before += 1
+                        else:
+                            audio_bytes_after += len(raw)
+                            audio_frames_after += 1
+                    elif isinstance(raw, str):
+                        msg = json.loads(raw)
+                        ws_json_msgs.append(msg)
+                        if msg.get("type") == "interrupted" and interrupted_recv_t is None:
+                            if one_way_ms > 0:
+                                sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                                await asyncio.sleep(sim_d / 1000.0)
+                            interrupted_recv_t = time.perf_counter()
+                if bargein_task is not None and not bargein_task.done():
+                    bargein_task.cancel()
+
+            await asyncio.gather(_sender(), _receiver())
+    finally:
+        await worker.queue_frame(EndFrame())
+        await asyncio.wait_for(server_task, timeout=10.0)
+
+    stt_finals = [(t, ev) for t, ev in events if ev.get("type") == "stt.final"]
+    stt_final_t = stt_finals[0][0] if stt_finals else None
+    transcript = stt_finals[0][1].get("text", "") if stt_finals else ""
+    stt_to_first_ws_ms = (
+        round((first_audio_t - stt_final_t) * 1000.0, 2)
+        if (first_audio_t is not None and stt_final_t is not None)
+        else None
+    )
+    bargein_ack_ms = (
+        round((interrupted_recv_t - bargein_sent_t) * 1000.0, 2)
+        if (interrupted_recv_t is not None and bargein_sent_t is not None)
+        else None
+    )
+    bargein_tail_ms = round((audio_bytes_after / (2 * wire_sr)) * 1000.0, 2)
+
+    ok = bool(transcript) and first_audio_t is not None
+    if bargein_after_ms is not None:
+        ok = ok and interrupted_recv_t is not None
+
+    return {
+        "profile": name,
+        "ok": ok,
+        "wire_sample_rate": wire_sr,
+        "pipeline_sample_rate": 16000,
+        "simulated_network_impairment": {
+            "one_way_ms": one_way_ms,
+            "jitter_ms": jitter_ms,
+            "loss_pct": loss_pct,
+            "seed": seed,
+            "note": "loopback WS with deterministic client-side impairment; not a real cellular link",
+        },
+        "transcript": transcript,
+        "chunks_total": chunks_total,
+        "chunks_dropped": chunks_dropped,
+        "bytes_sent": bytes_sent,
+        "stt_final_to_first_ws_audio_ms": stt_to_first_ws_ms,
+        "audio_bytes_before_bargein": audio_bytes_before,
+        "audio_frames_before_bargein": audio_frames_before,
+        "audio_bytes_after_bargein": audio_bytes_after,
+        "audio_frames_after_bargein": audio_frames_after,
+        "bargein_ack_ms": bargein_ack_ms,
+        "bargein_tail_audio_ms": bargein_tail_ms,
+        "ws_json_types": [m.get("type") for m in ws_json_msgs],
+        "fallbacks": dict(wl.FALLBACKS),
+    }
+
+
+def main() -> int:
+    os.environ.setdefault("VS_WHISPER_LOOP_PROFILE", "fast")
+    os.environ.setdefault("VS_VAD", "silero")
+    os.environ.setdefault("VS_WHISPER_STT", "faster")
+    os.environ.setdefault("VS_WHISPER_LLM", "llama")
+    os.environ.setdefault("VS_WHISPER_TTS", "piper")
+
+    preload = wl.preload_models(parallel=True)
+    clip = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
+
+    async def _run_all():
+        profiles = [
+            ("wideband_16k_clean", 16000, 0.0, 0.0, 0.0, None),
+            ("narrowband_8k_clean", 8000, 0.0, 0.0, 0.0, None),
+            ("phone_4g_8k_bargein", 8000, 40.0, 15.0, 2.0, 150.0),
+            ("phone_3g_8k_bargein", 8000, 90.0, 30.0, 5.0, 150.0),
+        ]
+        out = {}
+        for name, sr, ow, jit, loss, barge in profiles:
+            out[name] = await run_profile(
+                name=name,
+                clip_path=clip,
+                wire_sr=sr,
+                one_way_ms=ow,
+                jitter_ms=jit,
+                loss_pct=loss,
+                bargein_after_ms=barge,
+            )
+        return out
+
+    results = asyncio.run(_run_all())
+    payload = {
+        "probe": "pipecat_ws_phone_width",
+        "transport": "SingleClientWebsocketServerTransport",
+        "serializer": "RawPcmSpeakSerializer",
+        "mode": "pipecat",
+        "clip": "fixtures/audio/probe_clip_24k.pcm (first 3.2s + 1.0s silence)",
+        "preload": preload,
+        "profiles": results,
+        "ts_unix_ms": int(time.time() * 1000),
+    }
+    out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle142.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2) + "\n")
+    print(json.dumps(payload, indent=2))
+    return 0 if all(v["ok"] for v in results.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

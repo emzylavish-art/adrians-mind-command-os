@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server"
 MODES = {
     "pipecat": SERVER / "pipecat" / "pipeline.py",
+    "pipecat_ws": SERVER / "pipecat" / "ws_server.py",
     "whisper_loop": SERVER / "whisper_loop" / "loop.py",
     "xai_realtime": SERVER / "xai_realtime" / "adapter.py",
     # whisper_loop built with the real faster-whisper STT and VS_WHISPER_LOOP_PROFILE=fast;
@@ -29,7 +30,7 @@ MODES = {
     "whisper_loop_fast": SERVER / "whisper_loop" / "loop.py",
 }
 ENV = {"whisper_loop_fast": {"VS_WHISPER_STT": "faster", "VS_WHISPER_LOOP_PROFILE": "fast"}}
-EXPECT_MODE = {"whisper_loop_fast": "whisper_loop"}
+EXPECT_MODE = {"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"}
 
 
 def _load(mode: str, path: Path):
