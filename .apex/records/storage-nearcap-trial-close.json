@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release a half-open storage rotation trial lease when an account is skipped as near cap from a live quota read, not only when the quota read failed.",
+  "constraints": "Genuine upload outages and non-answer transport failures still record failure and rotate to the next account.",
+  "sourceOfTruth": "src/lib/mind/media/storage/rotation.ts, src/lib/mind/media/storage/rotation.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle success on every near-cap skip after admission; add a regression test with a live near-cap quota.",
+  "acceptanceCriteria": [
+    "After a 503 opens the breaker, a live near-cap quota skip leaves the breaker closed.",
+    "storage rotation tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Moved the success settlement out of the quotaFailed-only branch so any near-cap skip releases the lease, plus a regression test.",
+    "files": [
+      "src/lib/mind/media/storage/rotation.ts",
+      "src/lib/mind/media/storage/rotation.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test media/storage/rotation.test.ts -> 17 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A live near-cap account keeps its breaker closed even while full; the ledger and cap still route uploads elsewhere."
+}

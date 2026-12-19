@@ -115,12 +115,10 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
 
     if (nearCap(used, input.bytes.byteLength, cap, config.switchThreshold)) {
       if (!switchedFrom) switchedFrom = account.service;
-      if (quotaFailed) {
-        // The provider answered but its quota could not be read, so this account
-        // was skipped without an upload. That is an answer, not an outage: do not
-        // hold a half-open trial lease on it.
-        circuits?.success(circuitKey);
-      }
+      // The account was skipped without an upload: either its quota could not be
+      // read or the live quota says it is near cap. Both are answers, not outages,
+      // so a half-open trial lease is released instead of held.
+      circuits?.success(circuitKey);
       continue;
     }
 

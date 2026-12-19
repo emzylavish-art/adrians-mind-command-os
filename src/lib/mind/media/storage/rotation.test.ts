@@ -283,6 +283,41 @@ describe("storage rotation policy", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable quota after an answer is not an outage");
   });
 
+  it("resolves a half-open storage trial when a live quota read says the account is near cap", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-nearcap-"));
+    const audit = join(dir, "audit.md");
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 100, order: 1, enabled: true },
+      { service: "dropbox", accountEmail: "x@example.com", capBytes: 1_000_000, order: 2, enabled: true },
+    ]);
+    let clock = 9_500_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u-nearcap:storage:google_drive";
+    // A live quota already above the switch threshold: the account is skipped, not uploaded.
+    const providers = mockProviders({ quotas: { google_drive: { used: 95, total: 100 } } });
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive", MIND_DROPBOX_TOKEN: "tok-dropbox" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-nearcap", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+    circuits.failure(key, { status: 503 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const stored = await storeMedia(input, deps);
+    assert.equal(stored.ok, true);
+    if (stored.ok) assert.equal(stored.service, "dropbox");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a live near-cap quota read is an answer, not an outage");
+  });
+
   it("resolves a half-open storage trial when a malformed 2xx upload reply breaks mid-read", async () => {
     const { CircuitRegistry } = await import("../../integration-resilience.ts");
     const { StorageMalformedReplyError } = await import("./types.ts");
