@@ -268,6 +268,39 @@ describe("Hyperbrowser dynamic client registration circuit breaker", () => {
   });
 });
 
+describe("Hyperbrowser registration breaker resolves half-open trials on non-outage answers", () => {
+  it("closes on a 400 registration refusal and a 2xx mismatched metadata document", async () => {
+    const redirect = "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback";
+    const goodMetadata = {
+      issuer: HYPERBROWSER_OAUTH_ISSUER,
+      authorization_endpoint: "https://app.hyperbrowser.ai/oauth/authorize",
+      token_endpoint: "https://app.hyperbrowser.ai/oauth/token",
+      registration_endpoint: "https://app.hyperbrowser.ai/oauth/reg",
+    };
+    let clock = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const outage = (async (input: URL | RequestInfo) =>
+      String(input).endsWith("/.well-known/oauth-authorization-server")
+        ? response(goodMetadata, 200)
+        : response({}, 503)) as typeof fetch;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, outage, circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "open");
+    clock += 6_000;
+    const refused = (async (input: URL | RequestInfo) =>
+      String(input).endsWith("/.well-known/oauth-authorization-server")
+        ? response(goodMetadata, 200)
+        : response({}, 400)) as typeof fetch;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, refused, circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "closed", "a 400 refusal is an answer, not an outage");
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, outage, circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "open");
+    clock += 6_000;
+    const mismatched = (async () => response({ ...goodMetadata, issuer: "https://evil.example" }, 200)) as typeof fetch;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, mismatched, circuits), /did not match its trusted issuer/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "closed", "a mismatched 2xx metadata document is not an outage");
+  });
+});
+
 describe("hyperbrowser registration breaker ignores caller aborts but counts timeouts", () => {
   it("does not record a failure for a caller AbortError and does for a TimeoutError", async () => {
     const { isCallerAbort, registerHyperbrowserOAuthClient } = await import("./hyperbrowser-mcp.ts");
