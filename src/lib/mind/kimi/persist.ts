@@ -25,23 +25,29 @@ export async function recordKimiAttempt(input: { ownerId: string; status: string
   }
 }
 
-export async function saveWorkspaceFile(userId: string, path: string, text: string): Promise<boolean> {
+export async function saveWorkspaceFile(userId: string, path: string, text: string, suppliedSql?: Sql): Promise<boolean> {
   const clean = safePath(path);
   if (!userId || !clean || text.length > 1_000_000) return false;
   try {
-    const sql = await getSql();
-    await sql.query(
-      `insert into mind_kimi_file (user_id, path, text_copy, bytes, updated_at)
-       values ($1, $2, $3, $4, now())
-       on conflict (user_id, path) do update set text_copy = excluded.text_copy, bytes = excluded.bytes, updated_at = now()`,
-      [userId, clean, text, Buffer.byteLength(text)],
-    );
-    await sql.query(
-      `insert into mind_kimi_runtime (user_id, id, target, version, status, updated_at)
-       values ($1, 'hosted', 'account-store', 'durable', 'ready', now())
-       on conflict (user_id, id) do update set status = 'ready', target = 'account-store', updated_at = now()`,
-      [userId],
-    );
+    const sql = suppliedSql ?? await getSql();
+    // The file bytes and the runtime's durable-ready claim are one logical
+    // outcome. Never leave the artifact committed while reporting failure
+    // merely because the follow-up health row failed.
+    if (!sql.transaction) return false;
+    await sql.transaction(async (tx) => {
+      await tx.query(
+        `insert into mind_kimi_file (user_id, path, text_copy, bytes, updated_at)
+         values ($1, $2, $3, $4, now())
+         on conflict (user_id, path) do update set text_copy = excluded.text_copy, bytes = excluded.bytes, updated_at = now()`,
+        [userId, clean, text, Buffer.byteLength(text)],
+      );
+      await tx.query(
+        `insert into mind_kimi_runtime (user_id, id, target, version, status, updated_at)
+         values ($1, 'hosted', 'account-store', 'durable', 'ready', now())
+         on conflict (user_id, id) do update set status = 'ready', target = 'account-store', updated_at = now()`,
+        [userId],
+      );
+    });
     return true;
   } catch {
     return false;
