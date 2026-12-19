@@ -523,3 +523,54 @@ def test_postfilter_dt_scale_preserves_doubletalk_speech():
     assert ec_base.postfilter_dt_scaled == 0
     assert ec_scaled.postfilter_dt_scaled > 0
     assert rms_scaled > rms_base * 1.1
+
+
+def test_level_soft_knee_preserves_doubletalk_and_suppresses_echo():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run_case(soft_knee: bool):
+        rng = np.random.default_rng(96)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        # -6 dB echo (gain=0.5, ERL ~ 0.25)
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.5
+        # Frames 12..19: add user speech so mic energy sits between lo (0.25*env) and hi (0.75*env)
+        mic = echo.copy()
+        mic[12 * 320:20 * 320] += rng.normal(0, 2200, 8 * 320)
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75, level_max_ratio=0.75,
+            level_soft_knee=soft_knee,
+        )
+        ec.guard.process = lambda m, r: m.astype(np.float64)
+        rms_echo, rms_dt = [], []
+        async def push(f, dd):
+            if isinstance(f, InputAudioRawFrame):
+                arr = np.frombuffer(f.audio, dtype=np.int16).astype(np.float64)
+                val = float(np.sqrt(np.mean(arr ** 2)))
+                if len(rms_echo) < 12:
+                    rms_echo.append(val)
+                else:
+                    rms_dt.append(val)
+        ec.push_frame = push
+        for n in range(20):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec, float(np.median(rms_echo[6:])), float(np.median(rms_dt))
+
+    ec_hard, echo_hard, dt_hard = asyncio.run(run_case(False))
+    ec_soft, echo_soft, dt_soft = asyncio.run(run_case(True))
+    # Pure echo stays heavily suppressed in both modes
+    assert echo_soft <= echo_hard * 1.25
+    # Double-talk between erl*env and eff_ratio*env is preserved significantly better with soft knee
+    assert ec_hard.level_soft_frames == 0
+    assert ec_soft.level_soft_frames > 0
+    assert dt_soft > dt_hard * 2.5, f"expected soft knee to lift double-talk ({dt_soft:.1f} vs {dt_hard:.1f})"

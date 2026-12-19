@@ -65,6 +65,7 @@ class EchoCancelIn(FrameProcessor):
                  level_cold_total_db: float | None = None, res_gain_erl_ref: float | None = None,
                  level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
                  level_max_ratio: float | None = None,
+                 level_soft_knee: bool = False,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None, **kwargs):
@@ -116,6 +117,9 @@ class EchoCancelIn(FrameProcessor):
         self.level_erl_cap = level_erl_cap
         self.level_erl_peak_ratio = level_erl_peak_ratio
         self.level_max_ratio = level_max_ratio
+        self.level_soft_knee = bool(level_soft_knee)
+        self.level_soft_frames = 0
+        self._last_eff_ratio: float | None = None
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
         self.postfilter_dt_scale = postfilter_dt_scale
@@ -168,6 +172,7 @@ class EchoCancelIn(FrameProcessor):
             if (self._level_erl is not None and self.level_max_ratio is not None)
             else (self.level_k * self._level_erl if self._level_erl is not None else 0.0)
         )
+        self._last_eff_ratio = eff_ratio if self._level_erl is not None else None
         gated = bool(
             active
             and self._level_erl is not None
@@ -254,6 +259,15 @@ class EchoCancelIn(FrameProcessor):
                 _gain = self.res_gain
                 if level_hit and self.res_gain_erl_ref is not None and self._level_erl is not None:
                     _gain = min(_gain, _gain * (self.res_gain_erl_ref / max(self._level_erl, 1e-6)))
+                if (level_hit and not corr_hit and self.level_soft_knee
+                        and self._level_erl is not None and self._last_eff_ratio is not None):
+                    _lo = self._level_erl * self._level_env
+                    _hi = self._last_eff_ratio * self._level_env
+                    _me = float(mic_f @ mic_f)
+                    if _hi > _lo and _me > _lo:
+                        _alpha = min(1.0, (_me - _lo) / (_hi - _lo))
+                        _gain = _gain + (1.0 - _gain) * (_alpha * _alpha)
+                        self.level_soft_frames += 1
                 e = e * _gain
             elif self.res_k is not None and float(r @ r) > 1e6:
                 y = mic_f - e
