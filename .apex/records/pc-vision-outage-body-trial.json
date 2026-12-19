@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "objective": "Record the outage when a PC vision call receives a 408/429/5xx status whose body read then breaks, instead of leaving the half-open trial unsettled.",
+  "constraints": "A 2xx body break or non-retryable 4xx refusal remains an answered malformed reply and closes the trial.",
+  "sourceOfTruth": "src/lib/mind/adrian-pc.server.ts, src/lib/mind/adrian-pc.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add the outage settlement in the vision body-read catch and keep the answered settlement for non-outage statuses.",
+  "acceptanceCriteria": [
+    "An outage status with an unreadable body records a breaker failure.",
+    "PC tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Settled the vision breaker as failure for 408/429/5xx statuses whose body breaks mid-read.",
+    "files": [
+      "src/lib/mind/adrian-pc.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test adrian-pc.test.ts -> 17 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "No behavior change for non-outage responses."
+}

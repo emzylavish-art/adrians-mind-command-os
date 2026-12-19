@@ -201,8 +201,13 @@ export async function readScreenshotWithGrok(
   try {
     raw = await response.text();
   } catch {
-    // The status line arrived: a broken body read is a shape defect, not an outage.
-    if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) circuits?.success(circuitKey);
+    // The status line arrived: a broken body read on a 2xx or non-retryable 4xx
+    // is a shape defect, not an outage; a 408/429/5xx status is still an outage.
+    if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) {
+      circuits?.success(circuitKey);
+    } else {
+      circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    }
     return "The screen was captured. The connected vision model returned an unreadable response. Nothing was invented.";
   }
   if (!response.ok) {
