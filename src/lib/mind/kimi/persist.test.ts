@@ -123,8 +123,11 @@ test("stale expected revision cannot overwrite a newer account file", async (t) 
   await persistWorkspaceFileOperation("owner-a", "note.txt", "A", create("write-A"), sql);
   const b = await persistWorkspaceFileOperation("owner-a", "note.txt", "B", update("write-B", "A"), sql);
   assert.equal(b.status, "committed");
-  const stale = await persistWorkspaceFileOperation("owner-a", "note.txt", "stale A", update("stale-write", "A"), sql);
+  const staleIntent = update("stale-write", "A");
+  const stale = await persistWorkspaceFileOperation("owner-a", "note.txt", "stale A", staleIntent, sql);
   assert.equal(stale.status, "conflict");
+  const retry = await persistWorkspaceFileOperation("owner-a", "note.txt", "stale A", staleIntent, sql);
+  assert.equal(retry.status, "conflict", "a rejected operation ID remains a durable conflict, not a stranded pending receipt");
   const current = await sql.query<{ text_copy: string }>("select text_copy from mind_kimi_file where user_id=$1 and path=$2", ["owner-a", "note.txt"]);
   assert.deepEqual(current, [{ text_copy: "B" }]);
 });
