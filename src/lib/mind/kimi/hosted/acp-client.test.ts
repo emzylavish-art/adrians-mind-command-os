@@ -109,10 +109,9 @@ describe("hosted Kimi ACP client", () => {
         assert.equal(result.ok, true);
         assert.equal(result.output, expected);
         const received = JSON.parse(readFileSync(join(dir, "captured-prompt.json"), "utf8"))[0].text as string;
-        assert.equal(received, `${ADRIAN_OS_BUILDER_OUTPUT}\n\nCurrent task:\n${prompt}`);
-        assert.deepEqual(result.instructionReceipt, { id: "adrian-os-builder", version: ADRIAN_OS_BUILDER_VERSION,
-          sha256: createHash("sha256").update(ADRIAN_OS_BUILDER_OUTPUT).digest("hex"),
-          characters: ADRIAN_OS_BUILDER_OUTPUT.length, delivery: "attached_to_acp_prompt" });
+        const expectedInstructions = builderInstructions(prompt);
+        assert.equal(received, expectedInstructions.text);
+        assert.deepEqual(result.instructionReceipt, expectedInstructions.receipt);
       } finally {
         closeHostedCodingSession("fixture");
       }
