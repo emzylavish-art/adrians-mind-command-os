@@ -99,8 +99,8 @@ export async function persistWorkspaceFileOperation(
         [userId, intent.operationId, clean, contentSha256, intent.expectedRevision, intent.expectedGeneration],
       );
       const [prior] = await tx.query<{
-        path: string; content_sha256: string; expected_revision: string | null; expected_generation: number;
-        result_revision: string | null; generation: number | null; status: string;
+        path: string; content_sha256: string; expected_revision: string | null; expected_generation: number | string;
+        result_revision: string | null; generation: number | string | null; status: string;
       }>(
         "select path,content_sha256,expected_revision,expected_generation,result_revision,generation,status from mind_kimi_file_write_receipt where user_id=$1 and operation_id=$2 for update",
         [userId, intent.operationId],
