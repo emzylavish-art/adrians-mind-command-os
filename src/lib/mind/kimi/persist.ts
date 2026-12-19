@@ -40,6 +40,7 @@ export type KimiFileWriteReceipt = {
   path: string;
   contentSha256: string;
   expectedRevision: string | null;
+  expectedGeneration: number;
   resultRevision: string;
   generation: number;
 };
@@ -93,15 +94,15 @@ export async function persistWorkspaceFileOperation(
       // concurrent retries, including attempts that target different paths.
       await tx.query(
         `insert into mind_kimi_file_write_receipt
-         (user_id,operation_id,path,content_sha256,expected_revision,status)
-         values ($1,$2,$3,$4,$5,'pending') on conflict(user_id,operation_id) do nothing`,
-        [userId, intent.operationId, clean, contentSha256, intent.expectedRevision],
+         (user_id,operation_id,path,content_sha256,expected_revision,expected_generation,status)
+         values ($1,$2,$3,$4,$5,$6,'pending') on conflict(user_id,operation_id) do nothing`,
+        [userId, intent.operationId, clean, contentSha256, intent.expectedRevision, intent.expectedGeneration],
       );
       const [prior] = await tx.query<{
-        path: string; content_sha256: string; expected_revision: string | null;
+        path: string; content_sha256: string; expected_revision: string | null; expected_generation: number;
         result_revision: string | null; generation: number | null; status: string;
       }>(
-        "select path,content_sha256,expected_revision,result_revision,generation,status from mind_kimi_file_write_receipt where user_id=$1 and operation_id=$2 for update",
+        "select path,content_sha256,expected_revision,expected_generation,result_revision,generation,status from mind_kimi_file_write_receipt where user_id=$1 and operation_id=$2 for update",
         [userId, intent.operationId],
       );
       if (!prior || prior.path !== clean || prior.content_sha256 !== contentSha256) {
@@ -129,8 +130,8 @@ export async function persistWorkspaceFileOperation(
           current: currentNow,
           receipt: {
             operationId: intent.operationId, path: clean, contentSha256,
-            expectedRevision: prior.expected_revision, resultRevision: prior.result_revision,
-            generation: prior.generation,
+            expectedRevision: prior.expected_revision, expectedGeneration: prior.expected_generation,
+            resultRevision: prior.result_revision, generation: prior.generation,
           },
         } as const;
       }
