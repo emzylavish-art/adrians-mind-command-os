@@ -100,10 +100,16 @@ export function gateKeyResolver(
         jwksCache.set(url, entry);
       } else if (entry) {
         // Never keep trusting a signing key beyond the cache's declared TTL.
-        // During a short outage, still-valid cached keys remain usable; once
-        // stale, fail closed until the issuer can publish a fresh JWKS.
-        entry = undefined;
-        jwksCache.delete(url);
+        // Another request may have refreshed this URL while our fetch was in
+        // flight; prefer that newer entry rather than deleting it on a stale
+        // request's failed refresh.
+        const latest = jwksCache.get(url);
+        if (latest && latest.fetchedAt > entry.fetchedAt) {
+          entry = latest;
+        } else {
+          entry = undefined;
+          jwksCache.delete(url);
+        }
       }
     }
 
