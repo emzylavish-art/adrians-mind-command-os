@@ -334,6 +334,27 @@ export class CircuitRegistry {
   reset(): void { this.snapshots.clear(); }
 }
 
+/** Process-wide catalogue breakers keyed outside the owner namespace. */
+export const PROCESS_WIDE_CATALOG_KEYS: ReadonlySet<string> = new Set(["pipedream-components", "apis-guru", "npm-registry-search"]);
+
+/**
+ * Open (or half-open) process-wide catalogue breakers reported under
+ * `catalog:<key>`, so a paused public catalogue lookup is never invisible in
+ * diagnostics. Owner-scoped keys are never read here.
+ */
+export function collectProcessWideCatalogCircuits(
+  circuits: CircuitRegistry,
+  now = Date.now(),
+): Record<string, { state: string; openUntil: string | null }> {
+  const result: Record<string, { state: string; openUntil: string | null }> = {};
+  for (const key of circuits.openKeys(now)) {
+    if (!PROCESS_WIDE_CATALOG_KEYS.has(key)) continue;
+    const snapshot = circuits.snapshot(key);
+    if (snapshot) result["catalog:" + key] = { state: snapshot.state, openUntil: snapshot.openUntil };
+  }
+  return result;
+}
+
 /** Map an HTTP response status to the existing provider lifecycle restriction, if any. */
 export function providerRestrictionForStatus(status: number): string | null {
   return providerRestriction(status);

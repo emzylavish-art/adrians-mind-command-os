@@ -57,7 +57,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       }),
     });
 
-    const { sharedProviderCircuits, sharedIntegrationCircuits } = await import("./integration-resilience");
+    const { sharedProviderCircuits, sharedIntegrationCircuits, collectProcessWideCatalogCircuits } = await import("./integration-resilience");
     // Feed this owner's circuit snapshots into the report. Keys are namespaced
     // "owner:<id>:<provider>", so another owner's outage never appears here.
     const providerCircuits: Record<string, { state: string; openUntil: string | null }> = {};
@@ -192,10 +192,16 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["kimi:catalog"] = { state: "open", openUntil: kimiCircuit.openUntil };
     }
 
+    // Process-wide public catalogue breakers are shared by every owner and are
+    // keyed without an owner prefix (pipedream-components, apis-guru,
+    // npm-registry-search). Surface an open one so a paused catalogue lookup is
+    // never invisible just because the key is process-scoped.
+    Object.assign(integrationCircuits, await collectProcessWideCatalogCircuits(sharedIntegrationCircuits));
+
     // Any owner-scoped breaker that is still open but not represented by a named
     // row above (e.g. owner:<id>:custom:<providerId>) is reported under its own
-    // short key, so a pause can never be invisible. Process-wide keys and other
-    // owners' keys never appear here.
+    // short key, so a pause can never be invisible. Process-wide keys (handled
+    // above) and other owners' keys never appear here.
     const ownerPrefix = "owner:" + context.userId + ":";
     const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins"];
     for (const key of sharedIntegrationCircuits.openKeys()) {

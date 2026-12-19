@@ -8,6 +8,7 @@ import {
   circuitRecordFailure,
   circuitRecordSuccess,
   CIRCUIT_CLOSED_STALE_MS,
+  collectProcessWideCatalogCircuits,
   DEFAULT_CIRCUIT_COOLDOWN_MS,
   DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
   httpStatusFromMessage,
@@ -398,5 +399,22 @@ describe("CircuitRegistry stale closed eviction", () => {
     assert.equal(registry.snapshot("owner:u:stale"), undefined);
     assert.equal(registry.snapshot("owner:u:fresh"), undefined);
     assert.equal(registry.snapshot("owner:u:newer")?.state, "closed");
+  });
+});
+
+describe("collectProcessWideCatalogCircuits", () => {
+  it("reports only open process-wide catalogue breakers, never owner-scoped ones", () => {
+    let clock = 5_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000 });
+    registry.failure("pipedream-components", { status: 503 });
+    registry.failure("apis-guru", { status: 429, retryAfterHeader: "90" });
+    registry.failure("owner:u:oauth:notion", { status: 503 });
+    registry.success("npm-registry-search");
+    const report = collectProcessWideCatalogCircuits(registry, clock);
+    assert.equal(report["catalog:pipedream-components"].state, "open");
+    assert.equal(report["catalog:apis-guru"].state, "open");
+    assert.equal(report["catalog:apis-guru"].openUntil, new Date(clock + 90_000).toISOString());
+    assert.equal(report["catalog:npm-registry-search"], undefined);
+    assert.equal(Object.keys(report).some((key) => key.includes("owner:")), false);
   });
 });

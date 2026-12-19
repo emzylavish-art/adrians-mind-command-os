@@ -726,3 +726,11 @@ describe("diagnostics sweeps open owner-scoped provider breakers", () => {
     assert.match(source, /providerOwnerPrefix/);
   });
 });
+
+describe("diagnostics surface process-wide catalogue breakers", () => {
+  it("wires the process-wide catalogue collector into the diagnostics report", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /collectProcessWideCatalogCircuits\(sharedIntegrationCircuits\)/);
+  });
+});
