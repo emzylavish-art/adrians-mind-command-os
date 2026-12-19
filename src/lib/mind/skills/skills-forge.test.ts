@@ -539,10 +539,12 @@ describe("Skill Forge harvest lease recovery", () => {
     );
     assert.equal(state.lease_token, null);
     assert.equal(state.lease_until, null);
-    assert.equal(state.next_run_at, "2026-12-19T12:01:00.000Z");
+    const retryAt = state.next_run_at;
+    assert.equal(retryAt, "2026-12-19T12:01:00.000Z");
     assert.equal(history.length, 0);
+    assert.ok(retryAt);
 
-    const recovered = await runScheduledSkillForgeHarvest(sql, state.next_run_at, undefined, { harvest: successfulHarvest });
+    const recovered = await runScheduledSkillForgeHarvest(sql, retryAt, undefined, { harvest: successfulHarvest });
     assert.equal(recovered.skipped, false);
     assert.equal(state.revision, 1);
     assert.equal(history.length, 1);
