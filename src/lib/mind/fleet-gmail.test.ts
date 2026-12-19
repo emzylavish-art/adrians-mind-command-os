@@ -123,3 +123,21 @@ test("pauses Gmail after repeated upstream failures without reading or sending, 
   assert.equal(mismatch.ok, false);
   assert.equal(fresh.snapshot("owner:owner:gmail:send")?.consecutiveFailures, 0);
 });
+
+
+
+test("Gmail verification and read trials resolve on a client refusal", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:gmail:send";
+  const run = (status: number) => executeFleetGmail("owner", request, {
+    ...deps((async () => json({}, status)) as unknown as typeof fetch),
+    circuits, circuitKey: key,
+  } as unknown as FleetAdapterDeps);
+  await run(503);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  await run(401);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 401 refusal is a live Gmail answer");
+});

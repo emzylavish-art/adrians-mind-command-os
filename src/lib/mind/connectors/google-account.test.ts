@@ -36,4 +36,20 @@ describe("google userinfo circuit breaker", () => {
     assert.deepEqual(await lookup(200, { email: "a@b.co", sub: "sub-2" }), { email: "a@b.co", subject: "sub-2" });
     assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed");
   });
+
+  it("resolves a half-open trial on a 401 refusal and on an identity-less 2xx body", async () => {
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const counter = { calls: 0 };
+    const lookup = (status: number, body: unknown) => googleAccountIdentity("synthetic-token", stub(status, body, counter), 1_000, circuits);
+    await lookup(503, {});
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open");
+    clock += 5_000;
+    assert.equal(await lookup(401, {}), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed", "a 401 refusal is a live Google answer");
+    await lookup(503, {});
+    clock += 5_000;
+    assert.equal(await lookup(200, {}), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed", "an identity-less 2xx body is not an outage");
+  });
 });

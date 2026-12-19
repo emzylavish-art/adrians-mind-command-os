@@ -38,12 +38,20 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
       });
       if (!response.ok || controller.signal.aborted) {
         const status = response.status ?? null;
-        if (!controller.signal.aborted && registry && (status === 429 || (status !== null && status >= 500) || status === 408)) registry.failure(googleUserinfoCircuitKey, { status, retryAfterHeader: status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        if (!controller.signal.aborted && registry) {
+          if (status === 429 || (status !== null && status >= 500) || status === 408) registry.failure(googleUserinfoCircuitKey, { status, retryAfterHeader: status === 429 ? response.headers?.get("retry-after") ?? null : null });
+          // A non-retryable refusal (401/403) still means Google answered: release any trial lease.
+          else if (status !== null) registry.success(googleUserinfoCircuitKey);
+        }
         return null;
       }
       const identity = identityFromGoogleUserinfo(await response.json().catch(() => null));
       if (controller.signal.aborted) return null;
-      if (!identity.email && !identity.subject) return null;
+      if (!identity.email && !identity.subject) {
+        // Google answered 2xx; an identity-less body is not a transport outage.
+        registry?.success(googleUserinfoCircuitKey);
+        return null;
+      }
       registry?.success(googleUserinfoCircuitKey);
       return identity;
     } catch {

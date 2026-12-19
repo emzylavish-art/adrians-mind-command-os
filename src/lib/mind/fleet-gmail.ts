@@ -46,6 +46,8 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     const profileResponse = await get("profile");
     if (!profileResponse.ok) {
       if (profileResponse.status === 429 || profileResponse.status >= 500 || profileResponse.status === 408) circuits?.failure(circuitKey, { status: profileResponse.status, retryAfterHeader: profileResponse.status === 429 ? profileResponse.headers?.get("retry-after") ?? null : null });
+      // A non-retryable refusal still means Gmail answered: release any trial lease.
+      else circuits?.success(circuitKey);
       return { ok: false, error: "Gmail could not verify this account. Check its connection and permissions; nothing was sent.", outcome: "not_sent" };
     }
     const profile = await boundedJson(profileResponse);
@@ -56,6 +58,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
       const response = await get(`messages?maxResults=10&q=${encodeURIComponent(request.goal)}`);
       if (!response.ok) {
         if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        else circuits?.success(circuitKey);
         return { ok: false, error: `Gmail rejected the read (HTTP ${response.status}). Check this account's permissions.`, outcome: "rejected" };
       }
       const listing = await boundedJson(response);
