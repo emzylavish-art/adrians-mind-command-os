@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, unambiguousToolReceiptIds } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -818,10 +818,17 @@ export function ChatPane({
                   </p>
                 );
               })()}
-              <RunActivity label="Tool activity" rows={toolTimeline.map(row => ({
-                id: row.id, label: row.name, detail: row.text, state: row.status, meta: formatElapsed(elapsedMs(row, timelineNowMs)),
-                logo: toolTimelineLogo(row.toolId), receipt: row.auditId ? () => onViewAudit(row.auditId) : undefined,
-              }))} />
+              {(() => {
+                const receiptTools = unambiguousToolReceiptIds(toolTimeline);
+                const ambiguous = toolTimeline.some((row) => row.auditId && !receiptTools.has(row.toolId));
+                return <>
+                  {ambiguous && <p className="mb-2 text-xs text-muted">Receipt links for repeated tools are unavailable because individual calls cannot be distinguished.</p>}
+                  <RunActivity label="Tool activity" rows={toolTimeline.map(row => ({
+                    id: row.id, label: row.name, detail: row.text, state: row.status, meta: formatElapsed(elapsedMs(row, timelineNowMs)),
+                    logo: toolTimelineLogo(row.toolId), receipt: row.auditId && receiptTools.has(row.toolId) ? () => onViewAudit(row.auditId) : undefined,
+                  }))} />
+                </>;
+              })()}
             </div>
           )}
           {browserActivity}
