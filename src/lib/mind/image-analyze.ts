@@ -61,10 +61,16 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
   }
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    // A non-retryable refusal still means the endpoint answered: release any trial lease.
+    else circuits?.success(circuitKey);
     return { ok: false, analyzed: false, provider: "openai", text: "", error: `Vision returned ${response.status}. Nothing was invented.` };
   }
   const text = parseProviderText("openai", await response.text()).slice(0, 2000);
-  if (!text.trim()) return { ok: false, analyzed: false, provider: "openai", text: "", error: "Vision returned an empty reply. Nothing was invented." };
+  if (!text.trim()) {
+    // The provider answered 2xx; an empty reply is not an outage.
+    circuits?.success(circuitKey);
+    return { ok: false, analyzed: false, provider: "openai", text: "", error: "Vision returned an empty reply. Nothing was invented." };
+  }
   circuits?.success(circuitKey);
   return { ok: true, analyzed: true, provider: "openai", text, error: "" };
 }

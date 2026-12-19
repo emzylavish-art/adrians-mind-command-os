@@ -83,3 +83,29 @@ describe("image analysis circuit breaker", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("image analysis half-open trial resolution", () => {
+  it("closes on a 2xx empty reply and on a client refusal", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 40_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-img:vision:image";
+    const reply = (status: number, content: string) => (async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    const run = (status: number, content: string) => analyzeImage({
+      name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key",
+      fetch: reply(status, content), circuits, circuitKey: key,
+    });
+    const opened = await run(503, "");
+    assert.equal(opened.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    // A 2xx with an empty reply is a live endpoint answer, not an outage.
+    await run(200, "");
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+    // And a client refusal also resolves the trial.
+    await run(503, "");
+    clock += 5_000;
+    await run(400, "");
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});

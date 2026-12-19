@@ -250,6 +250,8 @@ export async function searchWithGrok(
   }
   if (!response.ok) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    // A non-retryable refusal still means the search endpoint answered: release any trial lease.
+    else circuits?.success(circuitKey);
     const record = body && typeof body === "object" ? (body as { error?: { message?: unknown } | string }) : {};
     const raw = typeof record.error === "string" ? record.error : typeof record.error?.message === "string" ? record.error.message : "";
     return {
@@ -261,6 +263,8 @@ export async function searchWithGrok(
   }
   const citations: ResearchCitation[] = preferDirect(normalizeCitations(collectHits(body), { query: text, retrievedAt: new Date().toISOString() }));
   if (!citations.length) {
+    // The provider answered 2xx; an empty result set is not an outage.
+    circuits?.success(circuitKey);
     return { ok: false, configured: true, citations: [], error: "The search returned no usable sources. No citations were created." };
   }
   const annotatedAnswer = extractResearchAnswer(body);
