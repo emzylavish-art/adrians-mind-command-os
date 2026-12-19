@@ -116,7 +116,7 @@ export async function codingFileRequest(input: {
     const discovered = input.expectedGeneration === undefined && !previous
       ? await input.getRevision?.(input.ownerId, receiptPath!)
       : null;
-    const expectedGeneration = input.expectedGeneration ?? (discovered && !discovered.exists ? discovered.generation : undefined);
+    const expectedGeneration = input.expectedGeneration ?? (discovered ? (!discovered.exists ? discovered.generation : undefined) : (!previous ? 0 : undefined));
     if (expectedGeneration === undefined || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
       return fail("Read the current file before writing so its account generation can be fenced. No file was written.", "denied");
     }
