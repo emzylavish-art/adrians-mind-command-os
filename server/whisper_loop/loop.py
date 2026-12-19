@@ -268,6 +268,7 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                           res_gain_erl_ref=float(os.environ["VS_ECHO_RES_GAIN_ERL_REF"]) if os.environ.get("VS_ECHO_RES_GAIN_ERL_REF") else None,
                           level_erl_cap=float(os.environ.get("VS_ECHO_LEVEL_ERL_CAP", "0.25")),
                           level_erl_peak_ratio=float(os.environ.get("VS_ECHO_LEVEL_ERL_PEAK_RATIO", "0.5")),
+                          level_max_ratio=float(os.environ["VS_ECHO_LEVEL_MAX_RATIO"]) if os.environ.get("VS_ECHO_LEVEL_MAX_RATIO") else None,
                           backend=_eg_mode,
                           postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")))
         on_out = playback_tap(ec.ref, on_out)

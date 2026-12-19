@@ -395,3 +395,55 @@ def test_level_gate_double_talk_does_not_poison_erl():
     assert ec._level_erl is not None
     # Without the 2x double-talk ERL guard, sustained double-talk poisoned _level_erl to 0.50 (level_erl_cap)
     assert erl_max < 0.15, f"double-talk poisoned ERL up to {erl_max}"
+
+
+def test_level_gate_max_ratio_caps_loud_coupling_threshold():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run_with_cap(max_ratio):
+        rng = np.random.default_rng(61)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 6000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        # Loud -6 dB coupling (power ratio ~0.25): level_k=4.0 * 0.25 = 1.00 * env without cap
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.50
+        # Equal-level user speech during frames 20..35 (power ~0.85x ref, total mic ~1.1x ref)
+        user = np.zeros_like(echo)
+        user[20 * 320:35 * 320] = rng.normal(0, 5200, 15 * 320)
+        mic = echo + user
+
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75,
+            level_max_ratio=max_ratio,
+        )
+        ec.guard.process = lambda m, r: m.astype(np.float64)
+        async def push(f, dd): pass
+        ec.push_frame = push
+
+        echo_gated = 0
+        dt_gated = 0
+        for n in range(35):
+            before = ec.level_gated
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+            delta = ec.level_gated - before
+            if 5 <= n < 20:
+                echo_gated += delta
+            elif n >= 20:
+                dt_gated += delta
+        return echo_gated, dt_gated, ec._level_erl
+
+    echo_uncapped, dt_uncapped, _ = asyncio.run(run_with_cap(None))
+    echo_capped, dt_capped, erl_capped = asyncio.run(run_with_cap(0.65))
+    assert erl_capped is not None and 0.15 < erl_capped < 0.35
+    # Pure -6 dB echo stays gated with cap=0.65, while double-talk frames stop getting soft-muted
+    assert echo_capped >= 12
+    assert dt_uncapped >= 5 and dt_capped < dt_uncapped

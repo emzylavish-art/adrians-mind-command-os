@@ -64,6 +64,7 @@ class EchoCancelIn(FrameProcessor):
                  level_cold_erle_db: float | None = None, level_cold_frames: int = 3,
                  level_cold_total_db: float | None = None, res_gain_erl_ref: float | None = None,
                  level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
+                 level_max_ratio: float | None = None,
                  backend: str = "nlms", postfilter: float = 0.0, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
@@ -111,6 +112,7 @@ class EchoCancelIn(FrameProcessor):
         self.res_gain_erl_ref = res_gain_erl_ref
         self.level_erl_cap = level_erl_cap
         self.level_erl_peak_ratio = level_erl_peak_ratio
+        self.level_max_ratio = level_max_ratio
         self._unlock_ratio = (10.0 ** (-level_cold_erle_db / 10.0)) if level_cold_erle_db is not None else None
         self._unlock_total_ratio = (10.0 ** (-level_cold_total_db / 10.0)) if level_cold_total_db is not None else None
         self._aec_converged = False
@@ -154,11 +156,16 @@ class EchoCancelIn(FrameProcessor):
         self._level_env = 0.5 * r_e + 0.5 * self._level_tail
         m_e = float(mic @ mic)
         active = self._level_env > (1e6 / 320.0 * 10.0) * (n / 320.0)
+        eff_ratio = (
+            min(self.level_k * self._level_erl, self.level_max_ratio)
+            if (self._level_erl is not None and self.level_max_ratio is not None)
+            else (self.level_k * self._level_erl if self._level_erl is not None else 0.0)
+        )
         gated = bool(
             active
             and self._level_erl is not None
             and m_e > n * 100.0 ** 2
-            and m_e < self.level_k * self._level_erl * self._level_env
+            and m_e < eff_ratio * self._level_env
         )
         if r_e > 1e6 and self._level_env > 1e6:
             # Double-talk only adds energy to mic; never let speech exceeding 2x learned ERL poison _erl_hist.
