@@ -8,7 +8,7 @@ import { fileRevision } from "../file-revision.ts";
 import { codingFileRequest, readCodingFileSnapshot } from "./file-receipts.ts";
 import type { KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 
-function committed(ownerId: string, path: string, content: string, intent: KimiFileWriteIntent, generation = 1): KimiFileWriteResult {
+function committed(path: string, content: string, intent: KimiFileWriteIntent, generation = 1): KimiFileWriteResult {
   const digest = createHash("sha256").update(content, "utf8").digest("hex");
   return {
     status: "committed", current: true,
@@ -16,7 +16,7 @@ function committed(ownerId: string, path: string, content: string, intent: KimiF
   };
 }
 
-function replayed(ownerId: string, path: string, content: string, intent: KimiFileWriteIntent, generation: number, current: boolean): KimiFileWriteResult {
+function replayed(path: string, content: string, intent: KimiFileWriteIntent, generation: number, current: boolean): KimiFileWriteResult {
   const digest = createHash("sha256").update(content, "utf8").digest("hex");
   return {
     status: "replayed", current,
@@ -71,7 +71,7 @@ test("durable commit precedes local materialization; unknown persistence never w
   assert.equal(unknown.ok, false); assert.equal(unknown.receipt.status, "unknown");
   assert.equal(readCodingFileSnapshot(cwd, "file").ok && readCodingFileSnapshot(cwd, "file").exists, false);
 
-  const saved = await codingFileRequest({ ...input, persist: async (owner, path, content, intent) => committed(owner, path, content, intent) });
+  const saved = await codingFileRequest({ ...input, persist: async (_owner, path, content, intent) => committed(path, content, intent) });
   assert.equal(saved.ok, true); assert.equal(saved.receipt.durable, true); assert.equal(saved.receipt.generation, 1);
   assert.equal(readFileSync(join(cwd, "file"), "utf8"), "new content");
   assert.deepEqual(saved.change, { path: "file", before: "", after: "new content", beforeExists: false });
@@ -82,11 +82,11 @@ test("a replayed historical receipt never overwrites newer local or durable byte
   writeFileSync(join(cwd, "file"), "original");
   const write = (operationId: string, content: string, persist: (owner: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>) =>
     codingFileRequest({ cwd, ownerId: "fixture", operationId, allowWrite: true, method: "fs/write_text_file", params: { path: "file", content }, persist });
-  const first = await write("op-A", "A", async (owner, path, content, intent) => committed(owner, path, content, intent, 1));
+  const first = await write("op-A", "A", async (_owner, path, content, intent) => committed(path, content, intent, 1));
   assert.equal(first.ok, true);
-  const second = await write("op-B", "B", async (owner, path, content, intent) => committed(owner, path, content, intent, 2));
+  const second = await write("op-B", "B", async (_owner, path, content, intent) => committed(path, content, intent, 2));
   assert.equal(second.ok, true);
-  const replay = await write("op-A", "A", async (owner, path, content, intent) => replayed(owner, path, content, intent, 1, false));
+  const replay = await write("op-A", "A", async (_owner, path, content, intent) => replayed(path, content, intent, 1, false));
   assert.equal(replay.ok, false);
   assert.equal(replay.receipt.status, "replayed");
   assert.equal(replay.receipt.generation, 1);
