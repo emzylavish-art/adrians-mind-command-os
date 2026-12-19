@@ -213,3 +213,31 @@ test("slack_auth_revoke uses Bearer auth without Notion-Version header", async (
   assert.equal(seen.headers?.authorization, "Bearer xoxb-fixture-token");
   assert.equal(seen.headers?.["notion-version"], undefined);
 });
+
+test("a 404 revoke answer closes a half-open revoke breaker instead of holding the lease", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const { oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+  setup();
+  let now = 5_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = oauthExchangeCircuitKey("slack");
+  // Open the breaker with a 503 revoke answer.
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-seed", accountLabel: "slack-team" });
+  const failed = await disconnectProvider(getProvider("slack"), {
+    ownerId: "owner", env, circuits,
+    fetch: async () => reply({}, 503),
+  });
+  assert.equal(failed.revokeOk, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  // The next revoke gets a 404 (token already revoked): the provider is reachable,
+  // so the trial must resolve and close the breaker.
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-again", accountLabel: "slack-team" });
+  const answered = await disconnectProvider(getProvider("slack"), {
+    ownerId: "owner", env, circuits,
+    fetch: async () => reply({}, 404),
+  });
+  assert.equal(answered.revokeOk, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  assert.equal(circuits.admit(key).allowed, true);
+});

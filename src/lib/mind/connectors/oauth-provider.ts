@@ -448,7 +448,12 @@ export async function disconnectProvider(
       revokeOk = await revocationSucceeded(provider.revokeStyle, response);
       if (circuits) {
         if (revokeOk) circuits.success(circuitKey);
-        else if (!response || response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response?.status ?? null, retryAfterHeader: response?.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        else if (!response) circuits.failure(circuitKey, { status: null });
+        else if (response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        // A non-retryable answer (e.g. 404 token already gone, 400/401) shows the
+        // provider endpoint is reachable: close a half-open trial instead of leaving
+        // it leased and blocking every later revoke after cooldown.
+        else circuits.success(circuitKey);
       }
       revokeDetail = revokeOk
         ? "Provider revoke succeeded; local token cleared."
