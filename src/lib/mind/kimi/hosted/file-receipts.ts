@@ -62,6 +62,12 @@ function safeRelativePath(cwd: string, target: string | null): string | undefine
   }
 }
 
+export function codingFilePathKey(cwd: string, path: unknown): string | null {
+  const target = safeTarget(cwd, path);
+  const relativePath = safeRelativePath(cwd, target);
+  return relativePath ? relativePath.replaceAll("\\", "/") : null;
+}
+
 export async function codingFileRequest(input: {
   method: "fs/read_text_file" | "fs/write_text_file";
   cwd: string;
