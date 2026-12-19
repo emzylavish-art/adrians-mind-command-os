@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { completeLegacyModelReply, type LegacyPreparedTurn } from "./legacy-turn.server.ts";
+import { completeLegacyModelReply, type LegacyPreparedTurn, type LegacyTurnDependencies } from "./legacy-turn.server.ts";
 
 function baseTurn(overrides: Partial<LegacyPreparedTurn> = {}): LegacyPreparedTurn {
   return {
@@ -115,4 +115,36 @@ test("legacy model reply half-open trials resolve on an empty 2xx reply and a cl
   const refused = await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 400 })) as typeof fetch));
   assert.equal(refused.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed");
+});
+
+test("legacy model reply releases a half-open trial when the pre-dispatch reservation refuses", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 5_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-1:grok";
+  let allow = true;
+  const reserve = (async () => allow
+    ? { ok: true as const, reservationId: "res-1" }
+    : { ok: false as const, error: "Daily budget reached. Nothing was sent.", status: 402 }) as unknown as never;
+  const settle = (async () => ({ ok: true as const })) as unknown as never;
+  const reservation = { reserve, settle } as unknown as NonNullable<LegacyTurnDependencies["finance"]>;
+  const deps = (fetchImpl: typeof fetch, finance?: LegacyTurnDependencies["finance"]) => ({
+    halt: async () => "off" as const,
+    memory: async () => ({ ok: true as const }),
+    catalogue: async () => ({ ok: true as const, availability: "unverified" as const, verifiedInference: false as const }),
+    credential: () => ({ ok: true as const, key: "synthetic-key" }),
+    finance,
+    fetchImpl,
+    circuits,
+  });
+  await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 503 })) as typeof fetch, reservation));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  allow = false;
+  let sent = 0;
+  const blocked = await completeLegacyModelReply(baseTurn(), deps((async () => { sent++; return Response.json({ choices: [{ message: { content: "hi" } }] }); }) as typeof fetch, reservation));
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error ?? "", /Daily budget reached/);
+  assert.equal(sent, 0, "the reservation refusal sends no provider request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local pre-dispatch reservation refusal is not an outage");
 });

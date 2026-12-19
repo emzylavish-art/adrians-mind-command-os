@@ -69,7 +69,9 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
   if (admitted && !admitted.allowed) {
     return refused("Grok is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
   }
-  return runOwnerProviderRequest(prepared.userId, dispatch, async () => {
+  let executeStarted = false;
+  const result = await runOwnerProviderRequest(prepared.userId, dispatch, async () => {
+    executeStarted = true;
     let response: Response;
     try {
       response = await (deps.fetchImpl ?? fetch)("https://api.x.ai/v1/chat/completions", {
@@ -104,5 +106,15 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
     return { ok: true as const, text: parsed.text, model: reportedModel(parsed.model), modelTier: prepared.modelTier.selected,
       resolvedTier: prepared.modelTier.resolved, tierReason: prepared.modelTier.reason, requestId: response.headers.get("x-request-id"), usage: parsed.usage,
       memory: prepared.memory, usedIds: prepared.assembled.usedIds, memorySaved: false as const, savedMemoryId: null as string | null };
-  }, deps.finance);
+  }, deps.finance).catch((error) => {
+    // A throw before any provider outcome is local bookkeeping, not an outage.
+    if (!executeStarted) circuits?.success(circuitKey);
+    throw error;
+  });
+  if (!executeStarted) {
+    // The pre-dispatch reservation refused (local guard): the provider was never
+    // contacted, so release the admitted half-open trial lease instead of holding it.
+    circuits?.success(circuitKey);
+  }
+  return result;
 }

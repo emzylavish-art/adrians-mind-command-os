@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open legacy chat Grok trial when the dispatch reservation refuses before the provider is contacted.",
+  "constraints": "Provider outages and transport failures still record failure; an open-circuit refusal still never settles.",
+  "sourceOfTruth": "src/lib/mind/legacy-turn.server.ts, src/lib/mind/legacy-turn.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Track whether execution started, settle success when the reservation refuses or a local throw precedes execution, and add a regression test.",
+  "acceptanceCriteria": [
+    "After a 503 opens the breaker, a pre-dispatch reservation refusal leaves it closed.",
+    "legacy-turn tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added an executeStarted flag and post-reservation settlement in completeLegacyModelReply, plus a regression test with a refusing reservation.",
+    "files": [
+      "src/lib/mind/legacy-turn.server.ts",
+      "src/lib/mind/legacy-turn.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test legacy-turn.server.test.ts legacy-turn.test.ts -> 12 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Refused reservations no longer pause the Grok breaker; real outages still do."
+}
