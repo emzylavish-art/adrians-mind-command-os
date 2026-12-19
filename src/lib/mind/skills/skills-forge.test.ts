@@ -245,6 +245,34 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.deepEqual(catalogChanges(seed, next), { added: [], removed: ["owasp-zap"], changed: ["virustotal"], flags: { virustotal: ["pricing_or_free_tier"] } });
   });
 
+  it("enforces the broker input limit in UTF-8 bytes before any skill lookup", async () => {
+    let loaded = false;
+    const deps: SkillBrokerDependencies = {
+      loadSkill: async () => { loaded = true; return null; }, grantedScopes: async () => new Set(), isHalted: async () => false,
+      hasApproval: async () => false, workerAvailable: async () => false,
+      execute: async () => ({ ok: false, text: "unexpected" }), emitEvent: async () => {}, taskId: "task-utf8-input-limit",
+    };
+    const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: "valid-skill", args: { query: "€".repeat(10_700) } }, deps);
+    assert.equal(result.status, "denied");
+    assert.equal(loaded, false);
+    assert.match(result.text, /safe request limit/i);
+  });
+
+  it("denies non-serializable arguments without throwing or looking up a skill", async () => {
+    let loaded = false;
+    const args: Record<string, unknown> = {};
+    args.self = args;
+    const deps: SkillBrokerDependencies = {
+      loadSkill: async () => { loaded = true; return null; }, grantedScopes: async () => new Set(), isHalted: async () => false,
+      hasApproval: async () => false, workerAvailable: async () => false,
+      execute: async () => ({ ok: false, text: "unexpected" }), emitEvent: async () => {}, taskId: "task-circular-input",
+    };
+    const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: "valid-skill", args }, deps);
+    assert.equal(result.status, "denied");
+    assert.equal(loaded, false);
+    assert.match(result.text, /safely encoded/i);
+  });
+
   it("denies an out-of-scope skill without calling its adapter", async () => {
     let executed = false;
     const skill = { ...seed.skills.find((entry) => entry.id === "tavily-search")!, endpoint: { kind: "mcp" as const, serverId: "s", toolName: "search" }, enabled: true, reviewStatus: "accepted" as const };

@@ -50,7 +50,13 @@ export async function invokeSkillThroughBroker(input: { ownerId: string; skillId
   if (!input.ownerId || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(input.skillId) || !args || typeof args !== "object" || Array.isArray(args)) {
     return { status: "denied", ok: false, taskId, eventIds, text: "The Skill Forge request is invalid. Nothing ran." };
   }
-  if (JSON.stringify(args).length > 32_000) return { status: "denied", ok: false, taskId, eventIds, text: "The skill input exceeds the safe request limit. Nothing ran." };
+  let argsBytes: number;
+  try {
+    argsBytes = Buffer.byteLength(JSON.stringify(args), "utf8");
+  } catch {
+    return { status: "denied", ok: false, taskId, eventIds, text: "The skill input could not be safely encoded. Nothing ran." };
+  }
+  if (argsBytes > 32_000) return { status: "denied", ok: false, taskId, eventIds, text: "The skill input exceeds the safe request limit. Nothing ran." };
   const skill = await deps.loadSkill(input.ownerId, input.skillId);
   if (!skill) return { status: "denied", ok: false, taskId, eventIds, text: "This skill is not in the owner catalog. Nothing ran." };
   if (!skill.enabled || skill.reviewStatus !== "accepted") {
