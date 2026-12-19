@@ -57,7 +57,11 @@ export async function startOwnerVideo(
   }
   const context = dispatchContext({ operationId: options.operationId, taskId: options.taskId, projectId: options.projectId, provider: "xai", model: VIDEO_MODEL, stage: "video-start", args: { prompt: normalized.prompt, ...validated.settings }, textOnly: false });
   const reserved = options.ownerId ? await reserveDispatchAttempt(options.ownerId, context, options.reserve) : { ok: true as const, reservationId: undefined };
-  if (!reserved.ok) return { ok: false, error: reserved.error, status: reserved.status, approvalId: reserved.approvalId, dispatched: false };
+  if (!reserved.ok) {
+    // A pre-dispatch reservation refusal never reached the video service: release the trial lease.
+    circuits?.success(circuitKey);
+    return { ok: false, error: reserved.error, status: reserved.status, approvalId: reserved.approvalId, dispatched: false };
+  }
   let completed = false;
   let providerRequestId: string | null = null;
   try {
@@ -89,8 +93,12 @@ export async function startOwnerVideo(
   try {
     body = await response.json();
   } catch {
-    // A non-retryable answer with an unreadable body still means the endpoint answered.
-    if (circuits && response.status >= 400 && response.status < 500 && response.status !== 429 && response.status !== 408) circuits.success(circuitKey);
+    // The status line arrived: settle on it. A 2xx or non-retryable 4xx with an
+    // unreadable body is a live answer; only 408/429/5xx are an outage.
+    if (circuits) {
+      if (response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits.success(circuitKey);
+    }
     return { ok: false, error: "Video generation returned a response that could not be read.", status: response.status || 502 };
   }
   if (!response.ok) {

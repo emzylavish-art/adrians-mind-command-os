@@ -247,6 +247,25 @@ describe("drive list/fetch helpers", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "an auth refusal is a live Drive answer");
   });
 
+  it("an unsupported Google Drive type selection releases a half-open download trial without a request", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    let clock = 9_500_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u3:cloud:google_drive";
+    const reply = (status: number) => (async () => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(1), text: async () => "" })) as never;
+    await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "doc", mimeType: "application/pdf", fetchImpl: reply(503), circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    let calls = 0;
+    const guarded = await fetchGoogleDriveFile({
+      token: "t", fileId: "f", name: "folder", mimeType: "application/vnd.google-apps.folder",
+      fetchImpl: (async () => { calls += 1; return reply(200); }) as never, circuits, circuitKey: key,
+    });
+    assert.equal(guarded.ok, false);
+    assert.equal(calls, 0, "the guard makes no Drive request");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local type guard released the trial lease");
+  });
+
   it("lists and fetches via injected fetch", async () => {
     const listed = await listGoogleDriveFiles({
       token: "t",

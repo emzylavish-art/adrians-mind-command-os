@@ -176,6 +176,8 @@ export async function fetchGoogleDriveFile(input: {
   // Native Google editors have no binary body; export to an attachable format.
   const exportMime = DRIVE_EXPORT_MIME[mime];
   if (mime.startsWith("application/vnd.google-apps.") && !exportMime) {
+    // A local selection guard: no Drive request was sent, so release the trial lease.
+    circuit?.success(input.circuitKey ?? "");
     return {
       ok: false,
       error: "That Google Drive item is a folder or an unsupported Google type. Attach a document, sheet, slide deck or binary file.",

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Settle the half-open Kimi plugin catalogue breaker lease from the status line once a response has arrived.",
+  "constraints": "A thrown fetch before any response, 408/429/5xx replies and the pause refusal still record an outage; results and error text are unchanged.",
+  "sourceOfTruth": "src/lib/mind/kimi/plugin-catalog.server.ts, src/lib/mind/kimi/plugin-catalog-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Track the answered status and settle on it in the body-read catch path; add a regression test using the shared PGlite database.",
+  "acceptanceCriteria": [
+    "A 503 opens the Kimi catalogue breaker; a 2xx whose body breaks mid-read closes it on the trial.",
+    "Existing Kimi plugin circuit tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Recorded answeredStatus after fetch and settled the breaker by status in the catch block, with a regression test.",
+    "files": [
+      "src/lib/mind/kimi/plugin-catalog.server.ts",
+      "src/lib/mind/kimi/plugin-catalog-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test kimi/plugin-catalog-circuit.test.ts -> 3 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A catalogue that answers 2xx with an unreadable body keeps its breaker closed; true outages still pause it."
+}

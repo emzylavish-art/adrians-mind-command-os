@@ -20,6 +20,7 @@ export async function listKimiPlugins(ownerId: string, fetchImpl: typeof fetch =
   return { ok: false, error: "Kimi’s plugin catalog is paused after repeated upstream failures. Nothing was requested. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + "." };
  }
  let fetching = false;
+ let answeredStatus: number | null = null;
  try {
   const sql = await getSql();
   const rows = await sql.query<{ access_token_enc: string }>("SELECT access_token_enc FROM mind_oauth_connections WHERE owner_id = $1 AND connector = $2",[ownerId, "kimi"]);
@@ -31,10 +32,12 @@ export async function listKimiPlugins(ownerId: string, fetchImpl: typeof fetch =
   }
   fetching = true;
   const response = await fetchImpl(MARKETPLACE,{headers:{authorization:"Bearer "+token,accept:"application/json","user-agent":"kimi-code-cli/2.5.3"},redirect:"error",signal:AbortSignal.timeout(12000),cache:"no-store"});
+  answeredStatus = response.status;
   if(!response.ok||!response.body){
    if (registry) {
     if (response.status === 429 || response.status >= 500 || response.status === 408) registry.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? (response.headers?.get?.("retry-after") ?? null) : null });
-    // A non-retryable refusal (401/403/404) still means the catalogue answered: resolve a trial lease.
+    // A non-retryable refusal (401/403/404) or a 2xx with no body still means the
+    // catalogue destination answered: resolve a trial lease.
     else registry.success(circuitKey);
    }
    return {ok:false,error:"Kimi's plugin catalog did not load. The login is saved, but the catalog was refused."};
@@ -51,5 +54,15 @@ export async function listKimiPlugins(ownerId: string, fetchImpl: typeof fetch =
   if(payload.nextCursor||payload.next_cursor||payload.next_page_token||payload.has_more===true){registry?.success(circuitKey);return {ok:false,error:"Kimi returned a paginated response with an unverified continuation contract. No complete catalogue is claimed."}}
   registry?.success(circuitKey);
   return {ok:true,plugins};
- }catch{if(fetching)registry?.failure(circuitKey,{status:null});return {ok:false,error:"Kimi's catalogue could not be verified. Retry from the same authorized account."}}
+ }catch{
+  // Once the status line arrived, settle on it: a body-read break after a 2xx is a
+  // shape defect, not an outage. Before any response, a thrown fetch is an outage.
+  if (answeredStatus !== null) {
+   if (registry) {
+    if (answeredStatus === 429 || answeredStatus >= 500 || answeredStatus === 408) registry.failure(circuitKey, { status: answeredStatus });
+    else registry.success(circuitKey);
+   }
+  } else if (fetching) registry?.failure(circuitKey, { status: null });
+  return {ok:false,error:"Kimi's catalogue could not be verified. Retry from the same authorized account."}
+ }
 }

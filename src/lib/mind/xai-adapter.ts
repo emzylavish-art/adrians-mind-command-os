@@ -324,7 +324,19 @@ export async function listXaiModels(input: {
       latencyMs: Date.now() - started,
     });
   }
-  const payload = (await res.json()) as { data?: { id?: string }[] };
+  let payload: { data?: { id?: string }[] };
+  try {
+    payload = (await res.json()) as { data?: { id?: string }[] };
+  } catch {
+    // The 2xx status line already arrived: an unreadable body is a shape defect,
+    // not an outage, so release a half-open trial lease instead of throwing.
+    circuits?.success(circuitKey);
+    return unavailable("empty_reply", "xAI returned an unreadable model list. Nothing was sent.", {
+      status: res.status,
+      requestId: res.headers.get("x-request-id"),
+      latencyMs: Date.now() - started,
+    });
+  }
   const ids = Array.isArray(payload.data) ? payload.data.map((row) => row.id).filter((id): id is string => typeof id === "string" && id.length > 0) : [];
   circuits?.success(circuitKey);
   return { ok: true, ids };

@@ -208,6 +208,25 @@ describe("oauth token exchange circuit breaker", () => {
     const malformed = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
     await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: malformed as never, circuits });
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx body without a token is not an outage");
+    // A 2xx token that cannot be stored locally (expired/mismatched claim) is a guard, not an outage.
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: failing as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const healthy = async () => ({ ok: true, status: 200, json: async () => ({ access_token: "tok-" + Math.random(), token_type: "bearer" }), text: async () => "" });
+    // A 2xx token that cannot be encrypted/stored locally is a local guard, not an outage.
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: failing as never, circuits });
+    const opened = circuits.snapshot(key);
+    assert.equal(opened?.state, "open");
+    clock = Date.parse(opened.openUntil ?? new Date(clock).toISOString()) + 1;
+    const savedSecret = process.env.CONNECTOR_TOKEN_SECRET;
+    delete process.env.CONNECTOR_TOKEN_SECRET;
+    try {
+      const storageFailed = await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: healthy as never, circuits });
+      assert.equal(storageFailed.ok, false, JSON.stringify(storageFailed));
+      assert.equal(circuits.snapshot(key)?.state, "closed", "a local storage failure after a 2xx token releases the trial lease");
+    } finally {
+      process.env.CONNECTOR_TOKEN_SECRET = savedSecret;
+    }
   });
 
   it("pauses exchanges for a connector after repeated 5xx and recovers after cooldown", async () => {
