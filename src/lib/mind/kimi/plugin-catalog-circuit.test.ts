@@ -25,3 +25,19 @@ describe("kimi plugin catalog circuit key", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("kimi plugin catalogue half-open trial resolution", () => {
+  it("releases a trial lease when no Kimi token is stored so no request is made", async () => {
+    const { listKimiPlugins } = await import("./plugin-catalog.server.ts");
+    let clock = 4_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = kimiPluginCircuitKey("owner-nt");
+    circuits.failure(key, { status: 503 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const result = await listKimiPlugins("owner-nt", (async () => { throw new Error("fetch must not run"); }) as unknown as typeof fetch, circuits);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Connect Kimi Code first/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a no-request return must not hold the trial lease");
+  });
+});
