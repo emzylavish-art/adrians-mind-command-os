@@ -608,11 +608,12 @@ describe("gate JWKS circuit breaker", () => {
     let clock = 18_000_000;
     let calls = 0;
     let resolveSuccessfulRefresh!: (value: GateJwks | null) => void;
+    let resolveFailedRefresh!: () => void;
     const getKey = gateKeyResolver(url, async () => {
       calls += 1;
       if (calls === 1) return { keys: [oldKey.jwk] };
       if (calls === 2) return new Promise<GateJwks | null>((resolve) => { resolveSuccessfulRefresh = resolve; });
-      return null;
+      return new Promise<GateJwks | null>((resolve) => { resolveFailedRefresh = () => resolve(null); });
     }, () => clock);
     const prime = await getKey({ alg: "EdDSA", kid: oldKey.kid });
     assert.ok(prime);
@@ -624,6 +625,8 @@ describe("gate JWKS circuit breaker", () => {
     await Promise.resolve();
     assert.equal(calls, 3);
     resolveSuccessfulRefresh({ keys: [newKey.jwk] });
+    await Promise.resolve();
+    resolveFailedRefresh();
     const [firstKey] = await Promise.all([firstRefresh, failedRefresh]);
     assert.ok(firstKey);
     const laterKey = await getKey({ alg: "EdDSA", kid: newKey.kid });
