@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open Hyperbrowser registration trial leases on caller-initiated aborts instead of holding them until the lease expires.",
+  "constraints": "Timeouts and transport failures must still record failure; the open-circuit pause refusal must never record success.",
+  "sourceOfTruth": "src/lib/mind/connectors/hyperbrowser-mcp.ts, its tests, and docs/integrations/resilience.md.",
+  "scope": "Record success when isCallerAbort catches the fetch throw in the metadata and registration steps; add a regression test.",
+  "acceptanceCriteria": [
+    "After a 503 opens the registration breaker, a caller AbortError closes the half-open trial.",
+    "Existing timeout/abort tests still hold; hyperbrowser tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Settled the half-open trial as success on caller-abort throws in both registration fetch steps and added a regression test.",
+    "files": [
+      "src/lib/mind/connectors/hyperbrowser-mcp.ts",
+      "src/lib/mind/connectors/hyperbrowser-mcp.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test hyperbrowser-mcp.test.ts -> 14 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Caller-abort storms no longer pause registration; timeouts and outages still do."
+}
