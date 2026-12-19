@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "objective": "Bound the process-local CircuitRegistry map so a long-lived server does not retain a snapshot for every owner+destination forever, while never evicting an open or half-open breaker. Closed breakers inactive for more than six hours are also dropped on the next write.",
+  "objective": "Bound the process-local CircuitRegistry map so a long-lived server does not retain a snapshot for every owner+destination forever, while never evicting an open or half-open breaker. Closed breakers inactive for more than six hours are also dropped on the next write. Under the cap, the stale sweep runs at most once per minute so breaker writes stay cheap.",
   "constraints": "Only closed snapshots are evictable, oldest activity first; open and half-open entries are always retained; default cap 2048 overridable via maxEntries; existing admit/success/failure/snapshot/describe behaviour is unchanged.",
   "sourceOfTruth": "src/lib/mind/integration-resilience.ts, src/lib/mind/integration-resilience.test.ts, docs/integrations/resilience.md.",
   "scope": "Add maxEntries option + DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES, prune()/size()/activityMs helper, call prune after admit/success/failure writes, add two tests and a docs bullet.",
@@ -19,7 +19,8 @@
   "verification": [
     "node --experimental-strip-types --test (integration-resilience, integration-self-diag, relay) -> 70 pass, 0 fail",
     "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
-    "node --experimental-strip-types --test integration-resilience.test.ts -> 23 pass, 0 fail"
+    "node --experimental-strip-types --test integration-resilience.test.ts -> 23 pass, 0 fail",
+    "node --experimental-strip-types --test (integration-resilience, integration-self-diag) -> 62 pass, 0 fail"
   ],
   "risks": "A closed breaker evicted under churn forgets its consecutive-failure count, so one more failure starts the count over; open pauses are unaffected."
 }

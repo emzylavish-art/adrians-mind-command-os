@@ -122,6 +122,8 @@ export type CircuitOptions = {
 export const DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES = 2_048;
 /** Closed entries whose last activity is older than this may be evicted once the cap is hit. */
 export const CIRCUIT_CLOSED_STALE_MS = 6 * 60 * 60_000;
+/** Minimum spacing between under-cap stale sweeps so breaker writes stay cheap. */
+const PRUNE_MIN_INTERVAL_MS = 60_000;
 
 export const DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3;
 export const DEFAULT_CIRCUIT_COOLDOWN_MS = 30_000;
@@ -247,6 +249,7 @@ function activityMs(snapshot: CircuitSnapshot): number {
  */
 export class CircuitRegistry {
   private snapshots = new Map<string, CircuitSnapshot>();
+  private lastPrunedAt = 0;
   private readonly options: CircuitOptions;
   constructor(options: CircuitOptions = {}) {
     this.options = options;
@@ -260,6 +263,10 @@ export class CircuitRegistry {
    */
   prune(maxEntries = this.options.maxEntries ?? DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES): void {
     const now = this.options.now?.() ?? Date.now();
+    // Under the cap, the stale sweep only needs to run occasionally; the sort
+    // that feeds eviction must not happen on every single breaker write.
+    if (this.snapshots.size <= maxEntries && now - this.lastPrunedAt < PRUNE_MIN_INTERVAL_MS) return;
+    this.lastPrunedAt = now;
     const closed = [...this.snapshots.entries()]
       .filter(([, current]) => current.state === "closed")
       .sort((a, b) => activityMs(a[1]) - activityMs(b[1]));
