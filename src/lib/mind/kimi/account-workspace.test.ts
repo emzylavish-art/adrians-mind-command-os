@@ -58,9 +58,14 @@ test("two signed-in owners with identical file names have independent read, sear
   assert.equal((await reconcileStoredMutation(sql, "user-a", { ...reconcile, expectedRevision: fileRevision("stale") }, () => true)).ok, false);
   assert.equal((await reconcileStoredMutation(sql, "user-a", reconcile, () => true)).ok, true);
   assert.equal((await reconcileStoredMutation(sql, "user-a", reconcile, () => true)).ok, true, "verified repeated reconciliation is harmless");
+  assert.equal((await getWorkspaceFileRevision("user-a", "recover.txt", sql))?.generation, 2);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recover.txt", sql))?.exists, false);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recovered.txt", sql))?.generation, 2);
   assert.equal((await (await call("user-a", { operation: "read", path: "recovered.txt" })).json()).content, "reviewed");
   assert.equal((await reconcileStoredMutation(sql, "user-a", { action: "delete", path: "recovered.txt", expectedRevision: fileRevision("stale") }, () => true)).ok, false);
   assert.equal((await reconcileStoredMutation(sql, "user-a", { action: "delete", path: "recovered.txt", expectedRevision: fileRevision("reviewed") }, () => true)).ok, true);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recovered.txt", sql))?.generation, 3);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recovered.txt", sql))?.exists, false);
   assert.equal((await call("user-a", { operation: "read", path: "recovered.txt" })).status, 404);
   await sql.query("insert into mind_kimi_file(user_id,path,text_copy,bytes) select $1, 'src/deep/file-' || lpad(n::text,4,'0') || '.ts', 'needle', 6 from generate_series(1,1105) as n", ["large-repo"]);
   let cursor: string | undefined;
