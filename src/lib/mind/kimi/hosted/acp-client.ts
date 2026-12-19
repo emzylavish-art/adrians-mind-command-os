@@ -503,7 +503,7 @@ export async function runCodingTurn(input: {
     handle.onPermission = input.onPermission;
     let requestDispatched = false;
     const receiptForTurn = (outcome: Partial<CodingTurn>): CodingTurn => {
-      const warnings = handle.receipts.filter(receipt => receipt.status !== "succeeded" && receipt.method !== "session/request_permission").map(receipt => `${receipt.method}${receipt.path ? ` (${receipt.path})` : ""}: ${receipt.detail || receipt.status}`);
+      const warnings = handle.receipts.filter(receipt => receipt.status !== "succeeded" && !(receipt.status === "replayed" && receipt.durable && receipt.localMaterialized) && receipt.method !== "session/request_permission").map(receipt => `${receipt.method}${receipt.path ? ` (${receipt.path})` : ""}: ${receipt.detail || receipt.status}`);
       if (warnings.length) appendCodingOutput(handle, `\n\nTool outcome warnings:\n${warnings.join("\n")}`);
       return {
         ...empty, sessionId, resumed: Boolean(input.resumeSessionId), reused, mode: handle.mode,
@@ -513,7 +513,7 @@ export async function runCodingTurn(input: {
         filesChanged: [...handle.changes.values()].filter(change => !change.beforeExists || change.before !== change.after),
         outputCharacters: handle.outputCharacters, outputComplete: handle.outputComplete,
         processNote: handle.stderr.trim().slice(0, 240),
-        output: (handle.output.trim() || (handle.receipts.some(receipt => receipt.method === "fs/write_text_file" && receipt.status === "succeeded") ? "A workspace file write was verified. Implementation verification is still pending." : outcome.ok ? "The coding request completed. No file write or implementation completion was verified." : "The coding request did not complete. Review the recorded tool outcomes before retrying.")) + (handle.outputComplete ? "" : "\n[Output exceeded the 1,000,000-character supported limit. This result is incomplete; do not treat it as full verification evidence.]"),
+        output: (handle.output.trim() || (handle.receipts.some(receipt => receipt.method === "fs/write_text_file" && (receipt.status === "succeeded" || (receipt.status === "replayed" && receipt.durable && receipt.localMaterialized))) ? "A workspace file write was verified. Implementation verification is still pending." : outcome.ok ? "The coding request completed. No file write or implementation completion was verified." : "The coding request did not complete. Review the recorded tool outcomes before retrying.")) + (handle.outputComplete ? "" : "\n[Output exceeded the 1,000,000-character supported limit. This result is incomplete; do not treat it as full verification evidence.]"),
         ...outcome,
       };
     };
