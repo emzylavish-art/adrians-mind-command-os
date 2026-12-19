@@ -564,6 +564,17 @@ export async function executeCustomAgentRound(
     stream: false,
     ...(openRouterFree ? { provider: OPENROUTER_FREE_ROUTING } : {}),
   };
+  // The agent round reuses the same saved BYOK record and transport as custom chat,
+  // so it shares the custom:<row.id> breaker: a paused connection must not be retried
+  // by the agent loop while chat is paused, and a successful round recovers it.
+  const circuitKey = deps.circuitKey ?? ("custom:" + row.id);
+  if (deps.circuits) {
+    const decision = circuitDecision(deps.circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ok: false, error: "The provider is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + ".", dispatched };
+    }
+    deps.circuits.admit(circuitKey);
+  }
   try {
     const result = await (deps.request || requestProvider)(row, "chat/completions", {
       method: "POST",
@@ -572,6 +583,7 @@ export async function executeCustomAgentRound(
       signal,
     }, undefined, () => { dispatched = true; deps.onDispatch?.(); });
     if (result.status < 200 || result.status >= 300) {
+      if (deps.circuits) deps.circuits.failure(circuitKey, { status: result.status, retryAfterHeader: result.retryAfter ?? null });
       const error = providerError(result.status);
       await recordModelExecution(sql, userId, row.id, selection.model, {
         outcome: result.status === 429 ? "rate_limited" : result.status === 403 ? "permission_denied" : "failed",
@@ -592,6 +604,7 @@ export async function executeCustomAgentRound(
       }).catch(() => undefined);
       return { ok: false, error: "The connected API returned no usable assistant message or tool call.", dispatched };
     }
+    if (deps.circuits) deps.circuits.success(circuitKey);
     const providerHost = publicRow(row).host;
     const receiptProvider = openRouterFree ? "openrouter" : providerHost === "api.groq.com" ? "groq" : providerHost === "api.x.ai" ? "xai" : "openai";
     const receipt = readProviderReceipt(receiptProvider, data as Record<string, unknown>);
@@ -605,6 +618,7 @@ export async function executeCustomAgentRound(
       requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
     };
   } catch {
+    if (deps.circuits) deps.circuits.failure(circuitKey, { status: null });
     return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
   }
 }

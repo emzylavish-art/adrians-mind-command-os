@@ -316,3 +316,40 @@ test("custom chat circuit pauses repeated failed dispatches and recovers after c
   assert.equal(calls, 3);
   assert.equal(circuits.snapshot("custom:" + id)?.state, "closed");
 });
+
+test("custom agent rounds share the custom:<id> breaker with chat", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 2, cooldownMs: 5_000 });
+  const model = "fixture/tool-model:free";
+  const f = fixture({
+    base_url: "https://openrouter.ai/api/v1",
+    default_model: model,
+    models: [model],
+    model_profiles: { [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {}, required: [] } } };
+  const selection = { id, model };
+  let calls = 0;
+  const failing = { ...f, circuits, now: () => now, request: async () => { calls++; return { status: 503, text: "", requestId: null, retryAfter: "120" }; } };
+  await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, failing);
+  await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, failing);
+  assert.equal(calls, 2);
+  const snap = circuits.snapshot("custom:" + id);
+  assert.equal(snap?.state, "open");
+  assert.equal(snap?.openUntil, new Date(now + 120_000).toISOString(), "the 503 Retry-After extends the shared pause");
+  const blocked = await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, failing);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.dispatched, false);
+  assert.equal(calls, 2, "an open shared breaker never reaches the provider");
+  assert.match(blocked.error, /paused after repeated upstream failures/);
+  now += 120_000;
+  const recovered = await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...f, circuits, now: () => now,
+    request: async () => { calls++; return { status: 200, text: JSON.stringify({ model, choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "mcp_docs_search", arguments: "{}" } }] } }] }), requestId: "fixture" }; },
+  });
+  assert.equal(recovered.ok, true);
+  assert.equal(calls, 3);
+  assert.equal(circuits.snapshot("custom:" + id)?.state, "closed");
+});
