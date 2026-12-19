@@ -738,6 +738,32 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
       resetRegistryStoreForTests();
     }
   });
+
+  it("forwards the upstream status and Retry-After when MCP discovery first contact fails", async () => {
+    const db = memoryDb();
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let server: { close: () => void } | null = null;
+    try {
+      const listening = await listen((_req, res) => { res.writeHead(429, { "retry-after": "90" }); res.end(""); });
+      const url = listening.url;
+      server = listening.server;
+      db.rows.push({ user_id: "owner", id: "mcp-429", record: JSON.stringify({ id: "mcp-429", label: "Throttled", kind: "http", enabled: true, url, protocol: "mcp" }) });
+      const now = 1_000_000;
+      const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+      const failed = await refreshMcp(db, "owner", "mcp-429", {
+        circuits, now: () => now,
+        fetch: (async () => new Response("{}", { status: 429, headers: { "retry-after": "90" } })) as never,
+      });
+      assert.equal(failed.state, "failed");
+      const snap = circuits.snapshot("mcp:mcp-429");
+      assert.equal(snap?.state, "open");
+      assert.equal(snap?.openUntil, new Date(now + 90_000).toISOString(), "Retry-After: 90 extends the discovery pause");
+    } finally {
+      server?.close();
+      delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });
   it("pauses repeated failed custom-connection calls and recovers after the cooldown", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;

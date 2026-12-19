@@ -534,10 +534,18 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
   const dispatchDeps = {...deps, authorizeDispatch: stillCurrent};
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
-  const fail = (state: ConnectionState, error: string, status?: CallStatus) => {
+  const fail = (state: ConnectionState, error: string, status?: CallStatus, upstream?: { httpStatus?: number; retryAfterHeader?: string | null }) => {
     // Only transport/server failures count toward the circuit; a schema
     // problem (incompatible) or auth refusal is not an upstream outage.
-    if (deps.circuits && state === "failed") deps.circuits.failure(circuitKey, { status: null });
+    // Forward the real upstream HTTP status and (on 429) Retry-After when the
+    // failing transport result carries them.
+    if (deps.circuits && state === "failed") {
+      const httpStatus = typeof upstream?.httpStatus === "number" && upstream.httpStatus > 0 ? upstream.httpStatus : null;
+      deps.circuits.failure(circuitKey, {
+        status: httpStatus,
+        retryAfterHeader: httpStatus === 429 ? upstream?.retryAfterHeader ?? null : null,
+      });
+    }
     return publish({ ...row, state, error }, status);
   };
   const credential = row.id.startsWith("oauth-hyperbrowser-")
@@ -571,7 +579,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       headers: { "content-type": "application/json", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
     }, dispatchDeps, token);
-    if (!notified.ok) return fail("failed", notified.error, notified.status);
+    if (!notified.ok) return fail("failed", notified.error, notified.status, { httpStatus: notified.httpStatus, retryAfterHeader: notified.retryAfterHeader ?? null });
   }
   const operations: PublicOperation[] = [];
   const names=new Set<string>();
