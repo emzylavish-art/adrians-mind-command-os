@@ -131,3 +131,22 @@ test("a client refusal or an account mismatch resolves a half-open native read t
   assert.equal(mismatch.ok, false);
   assert.notEqual(circuits.snapshot(key)?.state, "half_open", "a local guard must not hold the trial lease");
 });
+
+test("a caller abort during an admitted native read releases the half-open trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 15_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:" + owner + ":oauth:google_drive";
+  const grants = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");
+  const request = { connector: "google_drive" as const, query: "invoice" };
+  await executeNativeRead(owner, request, grants, "fixture-secret", { stillAuthorized: async () => true, circuits, fetch: async () => new Response("down", { status: 503 }) });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const controller = new AbortController();
+  const result = await executeNativeRead(owner, request, grants, "fixture-secret", {
+    stillAuthorized: async () => true, circuits, signal: controller.signal,
+    fetch: async () => { controller.abort(); throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort is not an upstream outage");
+});

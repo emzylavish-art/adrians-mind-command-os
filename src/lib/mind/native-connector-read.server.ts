@@ -159,8 +159,14 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     // release the trial lease so the next call is not blocked. A paused-stage
     // refusal must never be treated as success (that would close an open breaker).
     if (!(error instanceof ReadError)) {
-      recordedFailure = true;
-      circuits?.failure(circuitKey, { status: null });
+      // A caller-owned cancellation (not our own 10s deadline timeout) is not an
+      // upstream outage: it releases the admitted lease instead of recording one.
+      const callerAborted = deps.signal?.aborted === true;
+      if (callerAborted) circuits?.success(circuitKey);
+      else {
+        recordedFailure = true;
+        circuits?.failure(circuitKey, { status: null });
+      }
     } else if (!recordedFailure && !/is paused after repeated upstream failures/.test(error.message)) {
       // A local guard (account mismatch, shape defect after a 2xx answer, stalled
       // state) never recorded a failure, so release any half-open trial lease.
