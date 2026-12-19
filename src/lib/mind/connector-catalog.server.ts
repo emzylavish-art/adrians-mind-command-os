@@ -85,8 +85,11 @@ async function readJson(url: string, maxBytes: number, request: typeof fetch = f
     failure.retryAfterHeader = response.status === 429 ? response.headers?.get("retry-after") ?? null : null;
     throw failure;
   }
+  // The status line arrived: a later body break, oversize body or bad JSON is a
+  // shape defect from a live host, not a transport outage.
+  const answered = (message: string) => Object.assign(new Error(message), { answered: true });
   const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > maxBytes) throw new Error("Catalog source exceeded its response-size limit.");
+  if (declared > maxBytes) throw answered("Catalog source exceeded its response-size limit.");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let body = "", size = 0;
@@ -97,16 +100,18 @@ async function readJson(url: string, maxBytes: number, request: typeof fetch = f
       size += chunk.value.byteLength;
       if (size > maxBytes) {
         await reader.cancel();
-        throw new Error("Catalog source exceeded its response-size limit.");
+        throw answered("Catalog source exceeded its response-size limit.");
       }
       body += decoder.decode(chunk.value, { stream: true });
     }
     body += decoder.decode();
+  } catch (error) {
+    throw error instanceof Error && (error as Error & { answered?: boolean }).answered ? error : answered(error instanceof Error ? error.message : "Catalog source body could not be read.");
   } finally {
     reader.releaseLock();
   }
   try { return JSON.parse(body) as unknown; }
-  catch { throw new Error("Catalog source returned invalid JSON."); }
+  catch { throw answered("Catalog source returned invalid JSON."); }
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -210,7 +215,10 @@ async function componentFallback(warning: string, request: typeof fetch | undefi
 function recordCatalogFailure(circuits: CircuitRegistry | null | undefined, key: string, error: Error, warning: string) {
   if (!circuits) return;
   const status = catalogHttpStatus(error) ?? httpStatusFromMessage(warning) ?? 0;
-  const retryable = status === 408 || status === 429 || status >= 500 || /rate limit|timeout|timed out|abort|network|fetch failed/i.test(warning);
+  // A body break, oversize body or bad JSON after a 2xx status line is an answered
+  // malformed reply, even if the transport's message mentions a network error.
+  const answeredError = status === 0 && (error as Error & { answered?: boolean }).answered === true;
+  const retryable = !answeredError && (status === 408 || status === 429 || status >= 500 || /rate limit|timeout|timed out|abort|network|fetch failed/i.test(warning));
   if (retryable) {
     circuits.failure(key, { status: status > 0 ? status : null, retryAfterHeader: catalogRetryAfter(error) });
   } else {

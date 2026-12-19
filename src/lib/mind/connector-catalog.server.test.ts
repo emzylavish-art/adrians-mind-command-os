@@ -167,6 +167,20 @@ test("live catalog breakers resolve half-open trials on non-outage answers", asy
   assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx body is not an outage");
 });
 
+  test("a catalog 2xx whose body stream breaks mid-read resolves a half-open trial", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 5_500_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "pipedream-components";
+    const outage: typeof fetch = async () => Response.json({ message: "boom" }, { status: 503 });
+    const broken: typeof fetch = async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("{part")); c.error(new TypeError("network error mid-body")); } }), { status: 200, headers: { "content-type": "application/json" } });
+    await readLiveComponentCatalog({ fetchImpl: outage, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    await readLiveComponentCatalog({ fetchImpl: broken, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a body break after a 2xx status is not an outage");
+  });
+
 test("NPM search resolves a half-open trial when the registry refuses or returns malformed JSON", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   let clock = 6_000_000;

@@ -326,3 +326,24 @@ describe("hyperbrowser registration breaker ignores caller aborts but counts tim
     assert.equal(timedOut.openKeys(now).length, 1, "a real timeout still counts toward the registration breaker");
   });
 });
+
+it("releases a half-open hyperbrowser registration trial when the caller aborts", async () => {
+  const { registerHyperbrowserOAuthClient } = await import("./hyperbrowser-mcp.ts");
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let now = 2_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "oauth-register:hyperbrowser";
+  await assert.rejects(() => registerHyperbrowserOAuthClient(
+    "https://example.test/callback",
+    (async () => new Response("{}", { status: 503 })) as typeof fetch,
+    circuits,
+  ));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  await assert.rejects(() => registerHyperbrowserOAuthClient(
+    "https://example.test/callback",
+    (async () => { throw Object.assign(new Error("caller stopped"), { name: "AbortError" }); }) as typeof fetch,
+    circuits,
+  ));
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort is not an upstream outage");
+});

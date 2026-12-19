@@ -523,6 +523,29 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     }
     deps.circuits.admit(circuitKey);
   }
+  try {
+    return await refreshMcpAdmitted(db, userId, id, deps, row, circuitKey);
+  } catch (error) {
+    // Every transport/HTTP outcome is handled inside; a throw that escapes the
+    // admitted section is a local bookkeeping failure, so release the lease.
+    deps.circuits?.success(circuitKey);
+    throw error;
+  }
+}
+
+async function refreshMcpAdmitted(
+  db: ConnectionDb | null,
+  userId: string,
+  id: string,
+  deps: McpRefreshDeps,
+  row: RegistryRecord,
+  circuitKey: string,
+): Promise<PublicConnection> {
+  const url = row.url;
+  if (!url) {
+    deps.circuits?.success(circuitKey);
+    return { ...toPublic(row)!, error: "That connection has no endpoint. No tools were refreshed." };
+  }
   const revision = connectionRevision(row);
   const stillCurrent = async () => {
     try {
@@ -539,7 +562,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     // problem (incompatible) or auth refusal is not an upstream outage.
     // Forward the real upstream HTTP status and (on 429) Retry-After when the
     // failing transport result carries them.
-    if (deps.circuits && state === "failed") {
+    if (deps.circuits && state === "failed" && status !== "incompatible") {
       // 0 means no HTTP response at all (transport failure), which must record
       // status:null rather than status:0 so the breaker counts it as an outage.
       const httpStatus = typeof upstream?.httpStatus === "number" && upstream.httpStatus > 0 ? upstream.httpStatus : null;
@@ -552,6 +575,9 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
         // A non-retryable refusal (401/403/404/422) means the server answered.
         deps.circuits.success(circuitKey);
       }
+    } else if (deps.circuits) {
+      // A local credential guard never reached the server: release any trial lease.
+      deps.circuits.success(circuitKey);
     }
     return publish({ ...row, state, error }, status);
   };
@@ -562,20 +588,25 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       : { ok: true as const, token: row.token ?? "" };
   if (!credential.ok) return fail("unauthorized", credential.error, "unauthorized");
   const token = credential.token;
-  const opened = await send(row.url, {
+  const opened = await send(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) {
-    if (deps.circuits && opened.status !== "unauthorized") {
-      // httpStatus 0 means no HTTP answer (unreachable host, timeout or a local
-      // pin/authorization refusal); only a 3xx/5xx/429/408 reply is an outage.
-      const openedStatus = opened.httpStatus > 0 ? opened.httpStatus : null;
-      if (openedStatus === null || openedStatus === 429 || openedStatus === 408 || openedStatus >= 500) {
-        deps.circuits.failure(circuitKey, { status: openedStatus, retryAfterHeader: openedStatus === 429 ? opened.retryAfterHeader ?? null : null });
-      } else {
+    if (deps.circuits) {
+      if (opened.status === "unauthorized" || opened.status === "incompatible") {
+        // A 401/403 refusal or a local policy/authorization guard: release any trial lease.
         deps.circuits.success(circuitKey);
+      } else {
+        // httpStatus 0 means no HTTP answer (unreachable host, timeout or a local
+        // pin/authorization refusal); only a 3xx/5xx/429/408 reply is an outage.
+        const openedStatus = opened.httpStatus > 0 ? opened.httpStatus : null;
+        if (openedStatus === null || openedStatus === 429 || openedStatus === 408 || openedStatus >= 500) {
+          deps.circuits.failure(circuitKey, { status: openedStatus, retryAfterHeader: openedStatus === 429 ? opened.retryAfterHeader ?? null : null });
+        } else {
+          deps.circuits.success(circuitKey);
+        }
       }
     }
     return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
@@ -601,7 +632,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     protocolHeaders["mcp-protocol-version"] = version;
   }
   if (opened.sessionId) {
-    const notified = await send(row.url, {
+    const notified = await send(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
@@ -613,18 +644,23 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
   const cursors = new Set<string>();
   let cursor: string | undefined;
   do {
-    const listed = await send(row.url, {
+    const listed = await send(url, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
     if (!listed.ok) {
-      if (deps.circuits && listed.status !== "unauthorized") {
-        const listedStatus = listed.httpStatus > 0 ? listed.httpStatus : null;
-        if (listedStatus === null || listedStatus === 429 || listedStatus === 408 || listedStatus >= 500) {
-          deps.circuits.failure(circuitKey, { status: listedStatus, retryAfterHeader: listedStatus === 429 ? listed.retryAfterHeader ?? null : null });
-        } else {
+      if (deps.circuits) {
+        if (listed.status === "unauthorized" || listed.status === "incompatible") {
+          // A 401/403 refusal or a local policy/authorization guard: release any trial lease.
           deps.circuits.success(circuitKey);
+        } else {
+          const listedStatus = listed.httpStatus > 0 ? listed.httpStatus : null;
+          if (listedStatus === null || listedStatus === 429 || listedStatus === 408 || listedStatus >= 500) {
+            deps.circuits.failure(circuitKey, { status: listedStatus, retryAfterHeader: listedStatus === 429 ? listed.retryAfterHeader ?? null : null });
+          } else {
+            deps.circuits.success(circuitKey);
+          }
         }
       }
       return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
@@ -790,20 +826,22 @@ export async function callCustomConnection(input: {
     for (const [key, value] of Object.entries(checked.args)) url.searchParams.set(key, String(value));
     const sent = await send(url.toString(), { method: "GET", headers }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
+    // The destination answered; settle before any local bookkeeping can throw.
+    if (circuits) circuits.success(circuitKey);
     if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheldSettled(sent.status);
-    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
     if (!await stillReviewed()) return staleSettled();
     const sent = await send(row.url ?? "", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(checked.args) }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
+    // The destination answered; settle before any local bookkeeping can throw.
+    if (circuits) circuits.success(circuitKey);
     if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
     if (!await stillReviewed()) return withheldSettled(sent.status);
-    if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   const opened = await send(row.url ?? "", {

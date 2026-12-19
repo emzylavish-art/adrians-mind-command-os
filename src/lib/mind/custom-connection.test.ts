@@ -793,6 +793,40 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     assert.equal(circuits.admit("mcp:mcp-trial").allowed, true);
   });
 
+  it("resolves a half-open MCP discovery trial on a 401/403 refusal and on a local policy guard", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    db.rows.push({ user_id: "owner", id: "mcp-401", record: JSON.stringify({ id: "mcp-401", label: "Auth", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    let now = 3_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const unreachable = { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never };
+    const failed = await refreshMcp(db, "owner", "mcp-401", unreachable);
+    assert.match(failed.error ?? "", /could not be reached/i);
+    assert.equal(circuits.snapshot("mcp:mcp-401")?.state, "open");
+    now = Date.parse(circuits.snapshot("mcp:mcp-401")?.openUntil ?? "") + 1;
+    // A 401 refusal means the server answered: it must release the trial lease.
+    const refused = await refreshMcp(db, "owner", "mcp-401", {
+      circuits, now: () => now,
+      fetch: (async () => new Response("{}", { status: 401 })) as never,
+    });
+    assert.equal(refused.state, "unauthorized");
+    assert.equal(circuits.snapshot("mcp:mcp-401")?.state, "closed", "a 401 refusal is an answer, not an outage");
+    // A local emergency-stop guard after admission never reaches the server.
+    db.rows.push({ user_id: "owner", id: "mcp-local", record: JSON.stringify({ id: "mcp-local", label: "Local", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    await refreshMcp(db, "owner", "mcp-local", { ...unreachable, circuits });
+    assert.equal(circuits.snapshot("mcp:mcp-local")?.state, "open");
+    now = Date.parse(circuits.snapshot("mcp:mcp-local")?.openUntil ?? "") + 1;
+    let dispatched = 0;
+    const guarded = await refreshMcp(db, "owner", "mcp-local", {
+      circuits, now: () => now,
+      isHalted: async () => true,
+      fetch: (async () => { dispatched++; return new Response("{}", { status: 200 }); }) as never,
+    });
+    assert.notEqual(guarded.state, "ready");
+    assert.equal(dispatched, 0, "the halt guard prevents any server contact");
+    assert.equal(circuits.snapshot("mcp:mcp-local")?.state, "closed", "a local halt guard is not an outage");
+  });
+
   it("pauses repeated failed custom-connection calls and recovers after the cooldown", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;
@@ -903,3 +937,70 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     assert.equal(shape.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx tools/list body is not an outage");
   });
+
+it("a bookkeeping throw after MCP discovery admission releases the half-open trial", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  db.rows.push({ user_id: "owner", id: "mcp-throw", record: JSON.stringify({ id: "mcp-throw", label: "Throw", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+  let now = 4_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  await refreshMcp(db, "owner", "mcp-throw", { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never });
+  assert.equal(circuits.snapshot("mcp:mcp-throw")?.state, "open");
+  now = Date.parse(circuits.snapshot("mcp:mcp-throw")?.openUntil ?? "") + 1;
+  // A publish write that throws after a successful handshake must not hold the lease.
+  const originalQuery = db.query.bind(db);
+  let publishes = 0;
+  db.query = (async (sql: string, params?: unknown[]) => {
+    if (String(sql).includes("UPDATE mind_mcp_registry")) { publishes++; throw new Error("bookkeeping outage"); }
+    return originalQuery(sql as never, params as never);
+  }) as typeof db.query;
+  const listed = await refreshMcp(db, "owner", "mcp-throw", {
+    circuits, now: () => now,
+    fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      const payload = body.includes("tools/list")
+        ? { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} } }] } }
+        : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+    }) as never,
+  });
+  assert.equal(listed.state, "failed");
+  assert.ok(publishes >= 1, "the bookkeeping path ran");
+  assert.equal(circuits.snapshot("mcp:mcp-throw")?.state, "closed", "a local bookkeeping failure is not an outage");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
+
+it("a local access-record throw after an HTTP call answer still releases the half-open trial", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { readFileSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  void readFileSync; void mkdtempSync; void tmpdir; void join;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  // A kind=http GET row is callable without an MCP handshake.
+  db.rows.push({ user_id: "owner", id: "http-throw", record: JSON.stringify({ id: "http-throw", label: "G", kind: "http", method: "GET", enabled: true, url: "http://127.0.0.1:9/status", protocol: "http", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true }] }) });
+  let now = 12_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:mcp:http-throw";
+  await callCustomConnection({ db, userId: "owner", id: "http-throw", operation: "status", args: {}, circuits, circuitKey: key, fetch: (async () => { throw new Error("fixture down"); }) as never });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const originalQuery = db.query.bind(db);
+  db.query = (async (sql: string, params?: unknown[]) => {
+    if (/^\s*UPDATE mind_mcp_registry/i.test(String(sql))) throw new Error("bookkeeping outage");
+    return originalQuery(sql as never, params as never);
+  }) as typeof db.query;
+  let threw = false;
+  try {
+    await callCustomConnection({ db, userId: "owner", id: "http-throw", operation: "status", args: {}, circuits, circuitKey: key, fetch: (async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } })) as never });
+  } catch { threw = true; }
+  void threw;
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a bookkeeping throw after the HTTP answer is not an outage");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});

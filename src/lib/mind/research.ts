@@ -332,8 +332,11 @@ async function performSingleSearch(input: {
       bound.cleanup();
       return { ok: false, configured: true, citations: [], error: caught.message };
     }
-    if (!input.signal?.aborted) circuits?.failure(circuitKey, { status: null });
-    if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
+    const timedOut = isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason);
+    if (timedOut) circuits?.failure(circuitKey, { status: null });
+    else if (input.signal?.aborted) circuits?.success(circuitKey); // The caller stopped the search: no outage.
+    else circuits?.failure(circuitKey, { status: null });
+    if (timedOut) {
       bound.cleanup();
       return { ok: false, configured: true, citations: [], error: SEARCH_TIMEOUT_REPLY };
     }

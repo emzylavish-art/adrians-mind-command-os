@@ -132,3 +132,28 @@ describe("voice stage half-open trial resolution", () => {
     assert.equal(admitVoiceStage(circuits, "owner-trial", "tts").allowed, true);
   });
 });
+
+describe("openai transcription stage trial resolution", () => {
+  it("closes a half-open STT trial on a 2xx unreadable body and a 422 refusal", async () => {
+    const { openAiTranscribe } = await import("./provider-fallback.ts");
+    let clock = 7_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const run = async (reply: typeof fetch) => {
+      const admission = admitVoiceStage(circuits, "owner-o", "stt");
+      assert.equal(admission.allowed, true);
+      if (!admission.allowed) return;
+      const result = await openAiTranscribe({ bytes: new Uint8Array([1, 2, 3]), apiKey: "k", fetchImpl: reply });
+      admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error, code: result.ok ? undefined : result.code, status: result.ok ? undefined : result.status ?? null });
+    };
+    await run((async () => new Response("upstream down", { status: 503 })) as unknown as typeof fetch);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-o", "stt"))?.state, "open");
+    clock += 5_000;
+    await run((async () => new Response("not json", { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-o", "stt"))?.state, "closed", "a 2xx whose body is unreadable is not an outage");
+    await run((async () => new Response("upstream down", { status: 503 })) as unknown as typeof fetch);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-o", "stt"))?.state, "open");
+    clock += 5_000;
+    await run((async () => new Response("bad audio", { status: 422 })) as unknown as typeof fetch);
+    assert.equal(circuits.snapshot(voiceStageKey("owner-o", "stt"))?.state, "closed", "a 422 refusal is a live answer");
+  });
+});

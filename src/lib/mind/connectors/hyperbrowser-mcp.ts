@@ -54,6 +54,7 @@ export async function registerHyperbrowserOAuthClient(
     // The request may have failed before any upstream contact (DNS, abort); the
     // failure is recorded only when it is an upstream transport failure.
     if (!isCallerAbort(error)) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+    else registry?.success(hyperbrowserRegistrationCircuitKey); // The caller stopped us: no outage.
     throw error;
   }
   if (!metadataResponse.ok) {
@@ -90,6 +91,7 @@ export async function registerHyperbrowserOAuthClient(
     });
   } catch (error) {
     if (!isCallerAbort(error)) registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+    else registry?.success(hyperbrowserRegistrationCircuitKey); // The caller stopped us: no outage.
     throw error;
   }
   const response = await registered.json().catch(() => null) as { client_id?: unknown; token_endpoint_auth_method?: unknown } | null;
