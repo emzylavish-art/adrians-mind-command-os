@@ -107,7 +107,11 @@ export async function runHostedFileOperation(body: { operation?: unknown; path?:
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, body.content, { flag: body.expectedMissing ? "wx" : "w" });
     const saved = await (deps.save ?? saveWorkspaceFile)(ownerId, relativePath, body.content);
-    if (!saved) return json({ ok: false, error: "The file was written on disk but was not saved to the account store. It will not survive a restart." }, 500);
+    if (!saved) return json({
+      ok: false, applied: "filesystem", durable: false, outcome: "unknown", reconciliationRequired: true,
+      path: relativePath,
+      error: "The file is on disk, but account-store persistence was not confirmed. It may have committed before its acknowledgement was lost. Inspect storage and reconcile before retrying.",
+    }, 503);
     return json({ ok: true, path: relativePath, before, after: body.content, revision: fileRevision(body.content), result: { path: relativePath, before, after: body.content, revision: fileRevision(body.content) } });
   }
   if (operation === "search") {
