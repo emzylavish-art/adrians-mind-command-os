@@ -577,4 +577,27 @@ describe("gate JWKS circuit breaker", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("fails closed when a cached signing key is older than the JWKS TTL and refresh fails", async () => {
+    const key = await makeKey("k-expired-cache");
+    const url = uniqueUrl();
+    let clock = 12_000_000;
+    let calls = 0;
+    const getKey = gateKeyResolver(url, async () => {
+      calls += 1;
+      return calls === 1 ? { keys: [key.jwk] } : null;
+    }, () => clock);
+    const first = await verifyGateIdentityToken(await signToken(key, { sub: "user-cache-valid" }), {
+      issuer: ISSUER, audience: AUDIENCE, getKey,
+    });
+    assert.equal(first?.sub, "user-cache-valid");
+    assert.equal(calls, 1);
+
+    clock += 300_001;
+    const stale = await verifyGateIdentityToken(await signToken(key, { sub: "user-cache-stale" }), {
+      issuer: ISSUER, audience: AUDIENCE, getKey,
+    });
+    assert.equal(stale, null, "expired cached keys must not authenticate after a failed refresh");
+    assert.equal(calls, 2, "an expired cache entry gets one refresh attempt, not repeated requests");
+  });
 });
