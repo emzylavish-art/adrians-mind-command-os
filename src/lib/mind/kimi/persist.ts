@@ -250,11 +250,11 @@ export async function saveWorkspaceFile(userId: string, path: string, text: stri
   }
 }
 
-export async function forgetWorkspaceFile(userId: string, path: string): Promise<boolean> {
+export async function forgetWorkspaceFile(userId: string, path: string, suppliedSql?: Sql): Promise<boolean> {
   const clean = safePath(path);
   if (!userId || !clean) return false;
   try {
-    const sql = await getSql();
+    const sql = suppliedSql ?? await getSql();
     if (!sql.transaction) return false;
     return await sql.transaction(async (tx) => {
       await tx.query(
@@ -280,12 +280,12 @@ export async function forgetWorkspaceFile(userId: string, path: string): Promise
   }
 }
 
-export async function renameWorkspaceFile(userId: string, from: string, to: string): Promise<boolean> {
+export async function renameWorkspaceFile(userId: string, from: string, to: string, suppliedSql?: Sql): Promise<boolean> {
   const source = safePath(from);
   const dest = safePath(to);
   if (!userId || !source || !dest || source === dest) return false;
   try {
-    const sql = await getSql();
+    const sql = suppliedSql ?? await getSql();
     if (!sql.transaction) return false;
     return await sql.transaction(async (tx) => {
       const states = new Map<string, number>();
