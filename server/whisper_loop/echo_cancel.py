@@ -71,7 +71,7 @@ class EchoCancelIn(FrameProcessor):
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  copy_dt_guard: bool = False, copy_dt_k: float | None = None,
-                 backend: str = "nlms", postfilter: float = 0.0,
+                 backend: str = "nlms", mu: float | None = None, postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
                  postfilter_erl_ref: float | None = None,
                  postfilter_erl_max_scale: float = 1.5, **kwargs):
@@ -80,11 +80,12 @@ class EchoCancelIn(FrameProcessor):
         self.backend = backend
         self.postfilter = postfilter
         if backend == "mdf":
-            self.guard = MdfEchoGuard(taps_ms=taps_ms, dual=dual, postfilter=postfilter,
+            self.guard = MdfEchoGuard(taps_ms=taps_ms, mu=(1.5 if mu is None else mu),
+                                      dual=dual, postfilter=postfilter,
                                       copy_ratio=copy_ratio, copy_erle=copy_erle,
                                       fg_reset_ratio=fg_reset_ratio, fg_reset_frames=fg_reset_frames)
         else:
-            self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual,
+            self.guard = NlmsEchoGuard(taps_ms=taps_ms, mu=(0.5 if mu is None else mu), dual=dual,
                                        copy_ratio=copy_ratio, copy_erle=copy_erle)
         # residual echo suppression (opt-in, res_k): while the speaker plays, if what is left after the
         # filter is weaker than res_k x the echo it removed, the frame is mostly the bot: scale it by

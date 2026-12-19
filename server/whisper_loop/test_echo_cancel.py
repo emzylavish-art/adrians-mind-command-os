@@ -842,3 +842,18 @@ def test_copy_dt_k_raises_copy_guard_threshold():
     assert tr_hi < tr_def
     # Strong double-talk (>4x ERL) is still blocked under copy_dt_k=4.0
     assert st_hi >= 5
+
+
+def test_echo_mu_opt_in_wiring():
+    """Opt-in mu passes through EchoCancelIn to MdfEchoGuard and NlmsEchoGuard without changing defaults."""
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ec_mdf_def = EchoCancelIn(ref, backend="mdf")
+    ec_nlms_def = EchoCancelIn(ref, backend="nlms")
+    ec_mdf_10 = EchoCancelIn(ref, backend="mdf", mu=1.0)
+    ec_mdf_20 = EchoCancelIn(ref, backend="mdf", mu=2.0)
+    ec_nlms_08 = EchoCancelIn(ref, backend="nlms", mu=0.8)
+    assert ec_mdf_def.guard.mu == 1.5
+    assert ec_nlms_def.guard.mu == 0.5
+    assert ec_mdf_10.guard.mu == 1.0
+    assert ec_mdf_20.guard.mu == 2.0
+    assert ec_nlms_08.guard.mu == 0.8
