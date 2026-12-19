@@ -634,7 +634,9 @@ export async function executeCustomAgentRound(
     };
   } catch (caught) {
     if (deps.circuits) {
+      // A caller-owned cancel (not our own deadline) is not an upstream outage.
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);
       else deps.circuits.failure(circuitKey, { status: null });
     }
     return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
@@ -734,6 +736,7 @@ export async function executeCustomChat(
   } catch (caught) {
     if (deps.circuits) {
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);
       else deps.circuits.failure(circuitKey, { status: null });
     }
     return { ...execution(), ok: false, error: "The provider could not be reached or returned an unreadable response." };
