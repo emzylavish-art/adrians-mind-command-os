@@ -101,3 +101,21 @@ def test_mdf_dual_does_not_leak_without_echo():
     g = MdfEchoGuard(taps_ms=200, dual=True)
     out = np.concatenate([g.process(user[i:i + 320], ref[i:i + 320]) for i in range(0, SR, 320)])
     assert np.allclose(out, user)
+
+
+def test_mdf_fg_reset_syncs_res_hist():
+    from echo_guard import MdfEchoGuard
+    rng = np.random.default_rng(23)
+    ref = rng.standard_normal(SR) * 3000
+    mic = rng.standard_normal(SR) * 1000
+    g = MdfEchoGuard(taps_ms=200, dual=True)
+    g.adapt = False
+    # Seed both W and Wf with diverged weights so shadow isn't better and efg > 1.1 * em triggers a reset
+    g.W[:] = 2.0
+    g.Wf[:] = 2.0
+    g.process(mic[:320], ref[:320])
+    assert g.resets == 1
+    # Keep W diverged; because reset synced res_hist to mic_hist, subsequent frames must NOT cascade-reset
+    for i in range(320, 320 * 10, 320):
+        g.process(mic[i:i + 320], ref[i:i + 320])
+    assert g.resets == 1

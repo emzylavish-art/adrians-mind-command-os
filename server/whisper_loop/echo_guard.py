@@ -103,6 +103,7 @@ class NlmsEchoGuard:
                 self.res_hist[:] = self.bg_hist  # output now uses w: judge it by w's recent residual
             elif efg > em:  # foreground adds energy: drop it
                 self.wf[:] = 0.0; self.resets += 1
+                self.res_hist[:] = self.mic_hist  # output is now raw mic: stop cascading resets
         return e
 
     def residual_ratio(self) -> float:
@@ -123,7 +124,7 @@ class MdfEchoGuard:
     fraction of the CPU cost (~0.25 ms per 20 ms frame vs 4-12 ms for time-domain NLMS).
     """
 
-    def __init__(self, taps_ms: float = 480, block_ms: float = 20.0, mu: float = 1.0,
+    def __init__(self, taps_ms: float = 480, block_ms: float = 20.0, mu: float = 1.5,
                  window_ms: float = 200, threshold: float = 0.5, floor_rms: float = 30.0,
                  dual: bool = True, copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  psd_beta: float = 0.65, postfilter: float = 0.0, postfilter_floor: float = 0.01):
@@ -255,6 +256,7 @@ class MdfEchoGuard:
                 self.W[:] = self.Wf
             elif em > floor_e and efg > 1.1 * em:
                 self.Wf[:] = 0.0; self.resets += 1
+                self.res_hist[:] = self.mic_hist  # output is now raw mic: stop cascading resets
         return out
 
     def residual_ratio(self) -> float:
