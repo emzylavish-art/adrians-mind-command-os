@@ -514,9 +514,19 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         for n, j in enumerate(range(0, len(pcm), step)):
             chunk = pcm[j:j + step]
             user_chunk = chunk  # clean user audio: end-of-speech must not be moved by simulated echo (cycle 076)
-            # capture clock: a real mic is sample-locked, so stamp frames on the ideal 20 ms grid (paced)
-            # rather than the jittery wall time of this loop (cycle 072: wall-time stamps broke echo alignment)
-            t_cap = t_feed0 + (n + 1) * 0.02 if paced else time.perf_counter() + 0.02
+            # capture clock: a real mic is sample-locked and delivers each 20 ms frame at the end of its
+            # capture window (due = t_feed0 + (n + 1) * 0.02), never 20 ms early. Waiting until due before
+            # stamping/reading sim_ref keeps capture_end_t <= now so EchoCancelIn never reads future zeros
+            # from PlaybackRef during paced TTS (barge-in).
+            if paced:  # absolute schedule: a busy loop must not stretch the input (a mic would not)
+                due = t_feed0 + (n + 1) * 0.02
+                rem = due - time.perf_counter()
+                late.append(max(0.0, -rem))
+                if rem > 0:
+                    await asyncio.sleep(rem)
+                t_cap = due
+            else:
+                t_cap = time.perf_counter()
             if sim_ref is not None and sample_rate == 16000:
                 c0 = np.frombuffer(chunk, dtype=np.int16).astype(np.float64)
                 if sim_ir is None:
@@ -533,10 +543,6 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             c = np.frombuffer(user_chunk, dtype=np.int16).astype(np.float32)
             if len(c) and np.sqrt((c ** 2).mean()) >= 400:
                 seen["last_loud_t"] = time.perf_counter()
-            if paced:  # absolute schedule: a busy loop must not stretch the input (a mic would not)
-                due = t_feed0 + (n + 1) * 0.02
-                late.append(max(0.0, time.perf_counter() - due))
-                await asyncio.sleep(max(0.0, due - time.perf_counter()))
         seen["feed_max_late_ms"] = round(max(late) * 1000.0, 1) if late else 0.0
         if off:
             seen["stop_t"] = seen.get("last_loud_t") or time.perf_counter()

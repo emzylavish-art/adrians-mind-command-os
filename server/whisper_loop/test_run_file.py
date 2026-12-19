@@ -46,3 +46,37 @@ def test_convolve_valid_fft_matches_direct_800ms():
     assert np.allclose(got, ref, atol=1e-9, rtol=1e-9)
     zeros = loop._convolve_valid_fft(np.zeros_like(h), ir, ir_fft, nfft)
     assert zeros.shape == (320,) and not np.any(zeros)
+
+
+def test_run_file_paced_capture_end_t_not_in_future(monkeypatch, tmp_path):
+    """Paced mic frames must be delivered at/after capture_end_t, never 20 ms early,
+    so EchoCancelIn does not read future zeros from PlaybackRef during paced TTS."""
+    import time
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+    for k in ("VS_WHISPER_STT", "VS_WHISPER_TTS", "VS_WHISPER_LLM", "VS_VAD", "VS_ECHO_GUARD"):
+        monkeypatch.delenv(k, raising=False)
+
+    lead_ms: list[float] = []
+    orig_build = loop.build_processors
+
+    class StampProbe(FrameProcessor):
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, InputAudioRawFrame) and direction == FrameDirection.DOWNSTREAM:
+                t_cap = (getattr(frame, "metadata", None) or {}).get("capture_end_t")
+                if t_cap is not None:
+                    lead_ms.append((t_cap - time.perf_counter()) * 1000.0)
+            await self.push_frame(frame, direction)
+
+    def wrapped_build(*args, **kwargs):
+        procs = orig_build(*args, **kwargs)
+        return [procs[0], StampProbe(), *procs[1:]]
+
+    monkeypatch.setattr(loop, "build_processors", wrapped_build)
+    pcm = tmp_path / "silence.pcm"
+    pcm.write_bytes(b"\x00\x00" * (24000 // 5))  # 0.2 s = 10 frames
+    asyncio.run(asyncio.wait_for(loop.run_file(str(pcm), paced=True, tail_s=0.1), timeout=20))
+    assert len(lead_ms) >= 10
+    assert max(lead_ms) <= 0.5, f"capture_end_t stamped in future: max lead={max(lead_ms):.2f} ms"
