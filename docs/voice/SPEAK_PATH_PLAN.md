@@ -917,3 +917,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
       - `bargein_150ms_m6db`: 1/2 `ok=True` (`[0]` split `543.3 ms, tts_stop=1.7 ms`; `[1]` phantom `ok=False, turns=4, tts_stop=0.6 ms`).
   - Honest verdict: both `0.55` and `0.60` cut `louder_m6db` drops (1/4 combined on `vc55`, 0/2 on `vc60`), with `vc60` delivering 9/10 sub-825ms v2v, **but** both introduced 5/10 Turn-2 splits (`"ask"` / `"Not."` emitted separately with `merged=0`) and still permitted occasional phantom echo leaks (`1/20` at `0.55`, `1/10` at `0.60` vs `0/30` at default `0.70`). Keep default `VS_VAD_CONFIDENCE=0.70` (`pf_erl_sk18_rel70_rg16_skerl12_cr95`) as champion (**28/30 `ok=True`, 27/30 sub-1s, 28/28 clean 2-turn, 0/30 splits, 0/30 phantoms** in cycles 119+120).
   - Next step: test `VS_VAD_CONFIDENCE=0.65` vs default `0.70` (or diagnose why `louder_m6db` stalls at `fg_copies=5–8` on ~50% of runs by comparing Turn-1 echo/reset traces on pass vs fail runs).
+
+- **Cycle 129 — 20-run real-model verification of `VS_VAD_CONFIDENCE=0.65` vs default `0.70` on `pf_erl_sk18_rel70_rg16_skerl12_cr95`**:
+  - Ran 20 real-model `run_file` runs (`probe-results/whisper_loop_vad_conf_65_vs_70_20run_run_file.json`, `fixtures/audio/probe_clip_24k.pcm`, SIMULATED reverberant echo, 2 configs x 5 scenarios x 2 reps, `fallbacks: {}`, `feed_max_late_ms=0.0 ms` across all 20 runs, `elapsed_s=285.1`):
+    - `pf_erl_sk18_rel70_rg16_skerl12_cr95_vc65` (`VS_VAD_CONFIDENCE=0.65`): **7/10 `ok=True`**, **7/10 sub-1s (`476.4–899.6 ms`)**, **7/10 clean 2-turn**, **2/10 Turn-2 drops** (`louder_m6db[0]` `turns=1, fg=6`; `reverb_800ms[0]` `turns=1, fg=3`), **1/10 split+phantom** (`bargein_150ms_m6db[1]`: `ok=False, turns=4, merged=1`, leaked `"I'm not sure what you're asking. Could you please?"`), **3/4 barge-in `ok=True`** (`4/4` `speaking_at_bargein=True, bus_interrupts=1, tts_stop=0.6 ms`):
+      - `louder_m6db`: 1/2 `ok=True` (`[0]` dropped `turns=1, fg=6`; `[1]` clean 2-turn `551.6 ms, fg=38`).
+      - `reverb_400ms`: **2/2 clean 2-turn sub-1s** (`791.7 / 740.4 ms`, `fg=62 / 59`).
+      - `reverb_800ms`: 1/2 `ok=True` (`[0]` dropped `turns=1, fg=3`; `[1]` clean 2-turn `476.4 ms, fg=67`).
+      - `bargein_150ms_m12db`: **2/2 clean 2-turn sub-1s** (`831.2 / 701.4 ms`, `tts_stop=0.6 ms`).
+      - `bargein_150ms_m6db`: 1/2 `ok=True` (`[0]` clean 2-turn `899.6 ms, tts_stop=0.6 ms`; `[1]` phantom `ok=False, turns=4, tts_stop=0.6 ms`).
+    - `pf_erl_sk18_rel70_rg16_skerl12_cr95_vc70_default` (default `VS_VAD_CONFIDENCE=0.70`, `pipecat default`): **6/10 `ok=True`**, **6/10 sub-1s (`426.9–989.5 ms`)**, **5/10 clean 2-turn**, **3/10 Turn-2 drops** (`louder_m6db[1]` `fg=8`, `reverb_400ms[0]` `fg=4`, `reverb_800ms[1]` `fg=5`), **2/10 splits** (`bargein_150ms_m12db[1]` `turns=3, merged=1, ok=True, 648.5 ms`; `bargein_150ms_m6db[1]` `turns=4, merged=1, ok=False` + phantom `"I'm not sure, but you..."`), **1/10 phantom**, **3/4 barge-in `ok=True`** (`4/4` `speaking_at_bargein=True, bus_interrupts=1, tts_stop=0.6–0.8 ms`):
+      - `louder_m6db`: 1/2 `ok=True` (`[0]` clean 2-turn `426.9 ms, fg=53`; `[1]` dropped `turns=1, fg=8`).
+      - `reverb_400ms`: 1/2 `ok=True` (`[0]` dropped `turns=1, fg=4`; `[1]` clean 2-turn `447.3 ms, fg=58`).
+      - `reverb_800ms`: 1/2 `ok=True` (`[0]` dropped `turns=1, fg=5`; `[1]` clean 2-turn `580.1 ms, fg=69`).
+      - `bargein_150ms_m12db`: 2/2 `ok=True` sub-1s (`[0]` clean 2-turn `989.5 ms, tts_stop=0.6 ms`; `[1]` split `648.5 ms, tts_stop=0.8 ms`).
+      - `bargein_150ms_m6db`: 1/2 `ok=True` (`[0]` clean 2-turn `913.3 ms, tts_stop=0.6 ms`; `[1]` phantom `ok=False, turns=4, tts_stop=0.6 ms`).
+      - Combined default `0.70` across cycles 119+120+129 (`N=40`): **34/40 `ok=True` (85%)**, **33/40 sub-1s**, **33/40 clean 2-turn**, **5/40 Turn-2 drops**, **1/40 phantom**.
+  - Honest verdict: `VS_VAD_CONFIDENCE=0.65` edged paired `0.70` (`7/10` vs `6/10` `ok=True`, `7/10` vs `5/10` clean 2-turn), completing the `0.50 / 0.55 / 0.60 / 0.65 / 0.70` sweep, but neither eliminates stochastic Turn-2 drops or `bargein_150ms_m6db` echo phantoms. Keep default `VS_VAD_CONFIDENCE=0.70` (`pf_erl_sk18_rel70_rg16_skerl12_cr95`) unchanged.
+  - Next step: analyze passing vs failing runs across the saved `probe-results/*.json` (Reply-1 duration/overlap with Turn 2 and `bargein_150ms_m6db` post-barge-in echo tail) to address the root cause of stochastic Turn-2 drops and post-barge-in phantom echo leaks rather than continuing scalar VAD threshold sweeps.
+
