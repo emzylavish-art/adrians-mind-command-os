@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "objective": "Remove duplicate primary-navigation shortcuts from the Adrian's Mind sidebar and make the 3D dashboard consistently inherit the global light appearance setting.",
+  "constraints": "Preserve the existing primary navigation, route behavior, sidebar footer and Settings access. Do not redesign unrelated surfaces, merge the PR, deploy to production, change production configuration or credentials, or modify Supabase data.",
+  "sourceOfTruth": "The current sidebar is rendered by src/components/mind/command-app.tsx and styled by src/components/mind/workspace-navigation.css. The dashboard 3D surface is styled by src/components/mind/dashboard-3d/dashboard-3d.css. User-provided screenshots show duplicate Home/Build/Speak/Dashboard/Plugins links crowding the sidebar and a dashboard palette that does not match the global white appearance.",
+  "scope": "Hide the duplicate inline shortcut block while retaining the real scrollable primary navigation and Settings footer; apply the app-wide light-theme palette to the dashboard root, HUD, panels, cards, labels and mobile controls; add focused regression assertions.",
+  "acceptanceCriteria": [
+    "The sidebar displays one primary route list only; the duplicate pinned shortcut block is not visible and cannot consume scroll height.",
+    "The existing primary navigation remains scrollable and the Settings control remains accessible in the sidebar footer.",
+    "When html[data-theme=light] is active, the dashboard background, text, HUD, cards, panels, labels, filters and mobile chrome use a coherent light palette.",
+    "Dark appearance behavior is unchanged.",
+    "The 3D scene and dashboard interactions remain intact.",
+    "Regression tests assert the duplicate block is hidden, the real navigation scroll region and Settings control remain present, and dashboard light-theme selectors exist.",
+    "No production deployment, merge, credential change, provider call or database mutation occurs."
+  ],
+  "implementation": {
+    "summary": "Add light-theme semantic tokens and scoped light-mode styling for dashboard surfaces; hide only the duplicate workspace-shortcuts-inline sidebar block; add regression assertions for sidebar structure and dashboard light appearance.",
+    "files": [
+      "src/components/mind/workspace-navigation.css",
+      "src/components/mind/dashboard-3d/dashboard-3d.css",
+      "scripts/navigation-drawer.test.mjs"
+    ]
+  },
+  "verification": [
+    "Run node --test scripts/navigation-drawer.test.mjs.",
+    "Run the repository's standard lint, typecheck and production build checks.",
+    "Run the isolated candidate browser workflow and inspect the sidebar at mobile and desktop widths.",
+    "Verify light appearance and dark appearance separately; verify dashboard HUD, panels, controls and text contrast in light appearance.",
+    "Inspect the exact PR diff and confirm only the intended sidebar and dashboard appearance surfaces changed.",
+    "Keep the pull request unmerged and do not deploy; provide the exact tested commit SHA for owner-controlled release."
+  ],
+  "risks": "CSS-only visual assertions do not prove full rendered visual fidelity. Browser screenshots at mobile and desktop sizes are required before release; actual production appearance must be checked after the owner-authorized deployment."
+}

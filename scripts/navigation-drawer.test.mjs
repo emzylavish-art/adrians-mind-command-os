@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const app = readFileSync(join(here, "../src/components/mind/command-app.tsx"), "utf8");
 const chatPane = readFileSync(join(here, "../src/components/mind/chat-pane.tsx"), "utf8");
+const navigationCss = readFileSync(join(here, "../src/components/mind/workspace-navigation.css"), "utf8");
+const dashboardCss = readFileSync(join(here, "../src/components/mind/dashboard-3d/dashboard-3d.css"), "utf8");
 
 describe("mobile workspace drawer", () => {
   it("labels the open navigation as a modal and restores focus to its trigger", () => {
@@ -60,3 +62,19 @@ describe("composer send guards", () => {
   });
 });
 
+
+
+describe("sidebar and dashboard appearance consistency", () => {
+  it("keeps duplicate pinned shortcuts out of the primary sidebar and preserves the real nav scroll region", () => {
+    assert.match(navigationCss, /#workspace-sidebar \.workspace-shortcuts-inline\s*\{\s*display:\s*none\s*!important;/);
+    assert.match(app, /className="min-h-0 flex-1 overflow-y-auto px-3 pb-3"/);
+    assert.match(app, /aria-label="Open Settings"/);
+  });
+
+  it("maps dashboard surfaces to the global light-theme palette", () => {
+    assert.match(dashboardCss, /html\[data-theme="light"\] \.dash3d-root\s*\{[\s\S]*--dash3d-bg:\s*#f5f7fc/);
+    assert.match(dashboardCss, /--dash3d-panel:\s*rgb\(255 255 255 \/ 0\.94\)/);
+    assert.match(dashboardCss, /html\[data-theme="light"\] \.dash3d-root \.dash3d-glass/);
+    assert.match(dashboardCss, /html\[data-theme="light"\] \.dash3d-root \.dash3d-mobile-chrome/);
+  });
+});
