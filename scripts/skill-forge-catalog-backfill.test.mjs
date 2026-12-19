@@ -58,6 +58,45 @@ async function completedOwnerRows(db, ownerId) {
   `, [ownerId]);
 }
 
+async function completedSharedRows(db) {
+  return db.query(`
+    select row.record from mind_skill_forge_shared_record row
+    join mind_skill_forge_catalog_backfill_checkpoint checkpoint
+      on checkpoint.source_scope='shared' and checkpoint.source_id='global'
+      and checkpoint.status='complete' and checkpoint.source_revision=row.source_revision
+    join mind_skill_forge_harvest_state legacy
+      on legacy.id=checkpoint.source_id and legacy.revision=checkpoint.source_revision
+    order by row.skill_id collate "C"
+  `);
+}
+
+async function restartChangedSource(db, { scope, sourceId }) {
+  return db.transaction(async (tx) => {
+    const legacyTable = scope === "shared" ? "mind_skill_forge_harvest_state" : "mind_skill_forge_catalog";
+    const sourceKey = scope === "shared" ? "id" : "owner_id";
+    const legacy = await tx.query(`select revision, catalog from ${legacyTable} where ${sourceKey}=$1`, [sourceId]);
+    if (!legacy.rows[0]) throw new Error(`Legacy ${scope} catalog not found.`);
+    const revision = Number(legacy.rows[0].revision);
+    const hash = sourceHash(legacy.rows[0].catalog);
+    const checkpoint = await tx.query(
+      "select source_revision, source_hash from mind_skill_forge_catalog_backfill_checkpoint where source_scope=$1 and source_id=$2",
+      [scope, sourceId],
+    );
+    if (!checkpoint.rows[0]) {
+      await tx.query(
+        "insert into mind_skill_forge_catalog_backfill_checkpoint(source_scope,source_id,source_revision,source_hash) values ($1,$2,$3,$4)",
+        [scope, sourceId, revision, hash],
+      );
+    } else if (checkpoint.rows[0].source_revision !== revision || checkpoint.rows[0].source_hash !== hash) {
+      await tx.query(
+        `update mind_skill_forge_catalog_backfill_checkpoint set source_revision=$3,source_hash=$4,last_skill_id=null,processed_records=0,status='running',completed_at=null,updated_at=now() where source_scope=$1 and source_id=$2`,
+        [scope, sourceId, revision, hash],
+      );
+    }
+    return { revision, hash };
+  });
+}
+
 async function backfillBatch(db, { scope, sourceId, limit = 2, failAfterRows = false }) {
   return db.transaction(async (tx) => {
     const legacyTable = scope === "shared" ? "mind_skill_forge_harvest_state" : "mind_skill_forge_catalog";
@@ -124,6 +163,11 @@ async function backfillBatch(db, { scope, sourceId, limit = 2, failAfterRows = f
     if (actualHash !== hash || processed !== catalog.skills.length) {
       throw new Error("Backfill reconciliation failed; checkpoint remains uncommitted for this batch.");
     }
+    if (scope === "owner") {
+      await tx.query("delete from mind_skill_forge_owner_record where owner_id=$1 and source_revision<>$2", [sourceId, revision]);
+    } else {
+      await tx.query("delete from mind_skill_forge_shared_record where source_revision<>$1", [revision]);
+    }
     await tx.query(
       "update mind_skill_forge_catalog_backfill_checkpoint set status='complete', completed_at=now(), updated_at=now() where source_scope=$1 and source_id=$2",
       [scope, sourceId],
@@ -183,6 +227,62 @@ test("catalog backfill commits bounded batches and resumes deterministically aft
     assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_shared_record where skill_id='same-id'")).rows[0].count, 1);
     assert.equal((await db.query("select record->>'name' as name from mind_skill_forge_shared_record where skill_id='same-id'")).rows[0].name, "Shared version");
     assert.equal((await db.query("select record->>'name' as name from mind_skill_forge_owner_record where owner_id='owner-a' and skill_id='same-id'")).rows[0].name, "Owner-specific interpretation");
+  } finally {
+    await db.close();
+  }
+});
+
+test("catalog backfill replaces changed sources without exposing partial generations or retaining removed records", async () => {
+  const db = await PGlite.create();
+  try {
+    await applyCatalogMigrations(db);
+    const original = makeCatalog([record("a", "Alpha v1"), record("b", "Removed later"), record("c", "Gamma")]);
+    await db.query("insert into mind_skill_forge_catalog(owner_id,revision,catalog) values ('owner-replace',1,$1::jsonb)", [JSON.stringify(original)]);
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 2 }), { done: false, processed: 2 });
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 2 }), { done: true, processed: 1 });
+    assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 3);
+
+    const revised = makeCatalog([record("a", "Alpha v2"), record("c", "Gamma retained"), record("d", "New Delta")]);
+    await db.query("update mind_skill_forge_catalog set revision=2,catalog=$2::jsonb where owner_id=$1", ["owner-replace", JSON.stringify(revised)]);
+    await assert.rejects(backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 1 }), /Source changed during backfill/);
+    assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 0, "stale v1 is hidden as soon as legacy revision becomes v2");
+
+    assert.deepEqual(await restartChangedSource(db, { scope: "owner", sourceId: "owner-replace" }), { revision: 2, hash: sourceHash(revised) });
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 1 }), { done: false, processed: 1 });
+    assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 0, "v2 remains hidden while its import is partial");
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 1 }), { done: false, processed: 1 });
+    assert.equal((await completedOwnerRows(db, "owner-replace")).rows.length, 0);
+    assert.deepEqual(await backfillBatch(db, { scope: "owner", sourceId: "owner-replace", limit: 1 }), { done: true, processed: 1 });
+
+    const visible = await completedOwnerRows(db, "owner-replace");
+    assert.deepEqual(visible.rows.map(({ record: persisted }) => persisted.id), ["a", "c", "d"]);
+    assert.equal(visible.rows.find(({ record: persisted }) => persisted.id === "a").record.name, "Alpha v2");
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_owner_record where owner_id='owner-replace' and skill_id='b'")).rows[0].count, 0);
+  } finally {
+    await db.close();
+  }
+});
+
+test("shared harvest replacement removes stale shared rows only after the new generation completes", async () => {
+  const db = await PGlite.create();
+  try {
+    await applyCatalogMigrations(db);
+    const original = makeCatalog([record("a", "Shared Alpha v1"), record("b", "Removed shared entry")]);
+    await db.query("insert into mind_skill_forge_harvest_state(id,revision,catalog) values ('global',6,$1::jsonb)", [JSON.stringify(original)]);
+    assert.deepEqual(await backfillBatch(db, { scope: "shared", sourceId: "global" }), { done: true, processed: 2 });
+    assert.equal((await completedSharedRows(db)).rows.length, 2);
+
+    const revised = makeCatalog([record("a", "Shared Alpha v2"), record("c", "New shared entry")]);
+    await db.query("update mind_skill_forge_harvest_state set revision=7,catalog=$1::jsonb where id='global'", [JSON.stringify(revised)]);
+    assert.equal((await completedSharedRows(db)).rows.length, 0);
+    await assert.rejects(backfillBatch(db, { scope: "shared", sourceId: "global" }), /Source changed during backfill/);
+    await restartChangedSource(db, { scope: "shared", sourceId: "global" });
+    assert.deepEqual(await backfillBatch(db, { scope: "shared", sourceId: "global", limit: 1 }), { done: false, processed: 1 });
+    assert.equal((await completedSharedRows(db)).rows.length, 0);
+    assert.deepEqual(await backfillBatch(db, { scope: "shared", sourceId: "global", limit: 1 }), { done: true, processed: 1 });
+    const visible = await completedSharedRows(db);
+    assert.deepEqual(visible.rows.map(({ record: persisted }) => persisted.id), ["a", "c"]);
+    assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_shared_record where skill_id='b'")).rows[0].count, 0);
   } finally {
     await db.close();
   }
