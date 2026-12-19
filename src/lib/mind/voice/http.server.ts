@@ -146,7 +146,10 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
     const reply = await mintRealtimeClientSecret({ env: deps.env, fetchImpl: tracker.fetch("realtime-session"), secretsPath: deps.secretsPath });
     return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
   }, deps.settle);
-  if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
+  // A failed usage journal means the provider was never contacted (or the
+  // bookkeeping failed locally); neither is an upstream outage, so the breaker
+  // must stay untouched instead of opening on a storage error.
+  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
   if (!minted.ok) {
     const mintedFailure = minted as { status?: number; retryAfterHeader?: string | null };
     const mintedStatus = typeof mintedFailure.status === "number" ? mintedFailure.status : null;
@@ -219,7 +222,10 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
     const reply = await speakSelected({ selected, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
     return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
   }, deps.settle);
-  if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
+  // A failed usage journal means the provider was never contacted (or the
+  // bookkeeping failed locally); neither is an upstream outage, so the breaker
+  // must stay untouched instead of opening on a storage error.
+  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
   if (!spoken.ok) {
     const spokenFailure = spoken as { status?: number; retryAfterHeader?: string | null };
     const spokenStatus = typeof spokenFailure.status === "number" ? spokenFailure.status : null;

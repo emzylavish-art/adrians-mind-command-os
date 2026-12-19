@@ -129,3 +129,22 @@ test("pauses voice speech after repeated upstream failures and makes no request 
   assert.equal(recovered.ok, true);
   assert.equal(circuits.snapshot(key)?.state, "closed");
 });
+
+test("a local usage-ledger failure does not open the provider breaker", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  resetMindRateLimitsForTests();
+  const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:voice-ledger:voice:tts";
+  let sends = 0;
+  const deps: VoiceHttpDeps = {
+    recordUsage: async () => { throw new Error("ledger down"); },
+    authorize: async () => async () => {}, requireUser: async () => "voice-ledger", halted: async () => false,
+    env: { OPENAI_API_KEY: "synthetic-key" }, reserve: async () => ({ ok: true }), circuits,
+    fetchImpl: (async () => { sends++; return new Response(new Uint8Array(64), { headers: { "content-type": "audio/mpeg" } }); }) as typeof fetch,
+  };
+  const reply = await (await handleVoiceTts(request({ provider: "openai", text: "Fixture reply" }), deps)).json();
+  assert.equal(reply.ok, false);
+  assert.equal(reply.dispatched, false);
+  assert.equal(sends, 0, "the provider was never contacted");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local storage error must not trip the provider breaker");
+});
