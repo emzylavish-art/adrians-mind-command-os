@@ -15,7 +15,8 @@ function allowedOrigin(origin) {
   if (!origin) return "http://127.0.0.1:41731";
   try {
     const url = new URL(origin);
-    if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return origin;
+    const normalized = `${url.protocol}//${url.host}`.replace(/\/$/, "");
+    if (configuredOrigins().has(normalized)) return origin;
   } catch {
     return "";
   }
@@ -24,6 +25,19 @@ function allowedOrigin(origin) {
 
 const HANDY_PROCESS_TIMEOUT_MS = 30_000;
 const HANDY_MAX_STDERR_CHARS = 16_384;
+const DEFAULT_ALLOWED_ORIGINS = new Set([
+  "https://adrians-mind.vercel.app",
+  "http://127.0.0.1:41731",
+  "http://localhost:41731",
+]);
+
+function configuredOrigins() {
+  const extra = (process.env.ADRIAN_HANDY_ORIGINS || "")
+    .split(",")
+    .map((value) => value.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]);
+}
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
