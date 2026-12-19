@@ -74,3 +74,36 @@ test("pc vision resolves a half-open trial on an empty 2xx reading and on a clie
     sharedIntegrationCircuits.success(key);
   }
 });
+
+test("pc vision releases a half-open trial when a 2xx body breaks mid-read", async (t) => {
+  const prior = process.env.XAI_API_KEY;
+  process.env.XAI_API_KEY = "xai-testinvalidkey00000000000001";
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (prior === undefined) delete process.env.XAI_API_KEY; else process.env.XAI_API_KEY = prior;
+  });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const owner = "pc-vision-body-owner";
+  const key = `owner:${owner}:vision:screenshot`;
+  let now = Date.now() + 6 * 60_000;
+  const priorOptions = (sharedIntegrationCircuits as unknown as { options: unknown }).options;
+  (sharedIntegrationCircuits as unknown as { options: unknown }).options = { now: () => now, failureThreshold: 1, cooldownMs: 5_000 };
+  try {
+    sharedIntegrationCircuits.reset();
+    globalThis.fetch = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+    await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open");
+    now = Date.parse(sharedIntegrationCircuits.snapshot(key)?.openUntil ?? "") + 1;
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw new SyntaxError("body stream broke"); },
+    })) as unknown as typeof fetch;
+    const text = await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.match(text, /unreadable response/i);
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "closed");
+  } finally {
+    (sharedIntegrationCircuits as unknown as { options: unknown }).options = priorOptions;
+    sharedIntegrationCircuits.success(key);
+  }
+});
