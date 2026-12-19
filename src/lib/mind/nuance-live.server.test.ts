@@ -63,3 +63,14 @@ test("nuance live trials settle on a 2xx body that breaks mid-read", async () =>
   assert.equal(result.ok, false);
   assert.equal(circuits.snapshot(circuitKey)?.state, "closed");
 });
+
+test("nuanceGet treats a broken body read after the status line as an answer", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { dirname, join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "nuance-live.server.ts"), "utf8");
+  // The fetch is isolated so a transport throw still records a failure...
+  assert.match(source, /let response: Response;\s*try \{\s*response = await fetch\(`\$\{NUANCE_API_URL\}\$\{path\}`,/);
+  // ...and the body read settles the lease by status instead of bubbling into that failure catch.
+  assert.match(source, /try \{\s*text = await response\.text\(\);\s*\} catch \{\s*\/\/ The status line arrived[\s\S]*?sharedIntegrationCircuits\.success\(circuitKey\)[\s\S]*?"Nuance returned an unreadable answer\. Nothing was started\."/);
+});
