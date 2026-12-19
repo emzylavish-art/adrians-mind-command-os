@@ -392,3 +392,33 @@ describe("http MCP registry hardening (REGRESSION)", () => {
     assert.notEqual(circuits.snapshot(key)?.state, "open");
   });
 });
+
+describe("MCP registry breaker trial resolution", () => {
+  it("closes a half-open call trial on a non-retryable server refusal", async () => {
+    let mode: "fail" | "refuse" = "fail";
+    const url = await listen((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const msg = JSON.parse(raw) as { id?: number; method: string };
+        if (msg.method === "initialize") return res.end(rpcReply(msg.id, { protocolVersion: "2024-11-05", capabilities: {} }));
+        if (mode === "fail") { res.statusCode = 503; return res.end("down"); }
+        res.statusCode = 404;
+        res.end("no such tool");
+      });
+    });
+    const server = await freshOwner(url, "trial-owner");
+    let clock = 5_000_000;
+    const now = () => clock;
+    const circuits = new resilience.CircuitRegistry({ now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:trial-owner:mcp:" + server.id;
+    const failed = await callRegistryTool({ userId: "trial-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(failed.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    mode = "refuse";
+    const refused = await callRegistryTool({ userId: "trial-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 model/tool refusal is an answer, not an outage");
+  });
+});

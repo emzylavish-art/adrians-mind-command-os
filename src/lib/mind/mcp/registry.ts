@@ -781,9 +781,16 @@ export async function callRegistryTool(input: {
   }
   let stopped = true;
   try { stopped = await (input.isHalted ?? haltIsOn)(input.userId); } catch { /* fail closed */ }
-  if (stopped) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called.", transport: null, rpc: null };
+  if (stopped) {
+    // A halt guard exits after admission without an outage; release any lease.
+    if (circuits) circuits.success(circuitKey);
+    return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called.", transport: null, rpc: null };
+  }
   const current = (await readServers(input.userId, input.registryDb)).find((item) => item.id === server.id);
-  if (!current?.enabled || current.url !== server.url || current.tokenEnc !== server.tokenEnc) return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "The MCP connection changed before dispatch. Nothing was called.", transport: null, rpc: null };
+  if (!current?.enabled || current.url !== server.url || current.tokenEnc !== server.tokenEnc) {
+    if (circuits) circuits.success(circuitKey);
+    return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "The MCP connection changed before dispatch. Nothing was called.", transport: null, rpc: null };
+  }
   const called = await registryRpc(fetchImpl, server.url, credential.token, opened.session, {
     jsonrpc: "2.0",
     id: 3,
@@ -799,8 +806,24 @@ export async function callRegistryTool(input: {
 }
 
 function recordMcpFailure(circuits: import("../integration-resilience.ts").CircuitRegistry, key: string, failure: RpcFailure): void {
+  // These paths never reached the server (invalid URL, private-target policy,
+  // DNS pin refusal, or no response), so they are neither an outage nor an
+  // answer; release any half-open trial lease instead of holding it.
+  if (failure.httpStatus === 0) { circuits.success(key); return; }
   if (failure.state === "unauthorized") return;
-  circuits.failure(key, { status: failure.state === "transport" ? null : failure.httpStatus, retryAfterHeader: failure.retryAfterHeader ?? null });
+  // A redirect or non-retryable refusal means the server answered; a 2xx with an
+  // unreadable or oversize body is a shape defect, not an outage.
+  if (failure.state === "transport") {
+    const status = failure.httpStatus;
+    if (status === 408 || status === 429 || status >= 500) {
+      circuits.failure(key, { status, retryAfterHeader: status === 429 ? failure.retryAfterHeader ?? null : null });
+    } else {
+      circuits.success(key);
+    }
+    return;
+  }
+  if (failure.state === "rpc") { circuits.success(key); return; }
+  circuits.failure(key, { status: failure.httpStatus, retryAfterHeader: failure.retryAfterHeader ?? null });
 }
 
 function textFromRpc(rpc: McpCallRpc): string {
