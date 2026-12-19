@@ -164,3 +164,19 @@ test("legacy saveWorkspaceFile also commits artifact and runtime health in one t
   assert.deepEqual(file, [{ generation: 1 }]);
   assert.deepEqual(state, [{ generation: 1 }]);
 });
+
+test("legacy saveWorkspaceFile rolls back its artifact when runtime readiness fails", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`create table mind_kimi_runtime (
+    user_id text not null, id text not null, target text not null, version text not null default '',
+    status text not null check (status <> 'ready'), lease_expires_at timestamptz,
+    created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+    primary key (user_id,id)
+  )`);
+  await schema(db);
+  const sql = adapter(db);
+  assert.equal(await saveWorkspaceFile("owner-a", "legacy.txt", "must roll back", sql), false);
+  const files = await sql.query<{ count: number }>("select count(*)::int as count from mind_kimi_file where user_id=$1", ["owner-a"]);
+  assert.equal(files[0]?.count, 0);
+});
