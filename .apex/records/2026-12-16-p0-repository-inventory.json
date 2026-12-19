@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "objective": "Complete the first open P0 Implementation Backlog item by creating an evidence-backed inventory of repository routes, packages, database migrations, agent code, scripts, deployment configuration and tests.",
+  "constraints": "This is a documentation-only batch. Do not change runtime behavior, credentials, production settings, databases, provider connectivity, secrets, protected projects, merge state or deployment state. Distinguish repository artifacts from live-service evidence. Work on the current authorized feature branch and commit/push this bounded batch before selecting another.",
+  "sourceOfTruth": "Repository tree and current commit 77cc454c22a1ef060e7334f4cf8328f8a856f1ad; package.json/package-lock.json, route source, migration files, agent/team source, scripts, deployment configuration, tests and docs/IMPLEMENTATION_BACKLOG.md.",
+  "scope": "Read-only enumeration of current repository implementation areas and creation of a dated baseline inventory document; update the corresponding P0 checkbox with the document path and scope limitation. No application code changes.",
+  "acceptanceCriteria": [
+    "The inventory names concrete source paths and reproducible counts or explicit counting rules for routes, packages, migrations, agent code, scripts, deployment configuration and tests.",
+    "The document records the inspected repository commit and commands/method used so a reviewer can reproduce or refresh the inventory.",
+    "The document clearly says it inventories checked-in repository artifacts only and does not establish live provider, production or external-service state.",
+    "The first P0 backlog item links to the inventory and is checked only when the document and its stated verification are complete.",
+    "The batch changes documentation only, passes JSON/Markdown consistency checks and APEX gate, and is committed and pushed without merge or deployment."
+  ],
+  "implementation": {
+    "summary": "Created a tracked-source inventory covering routes, manifests/dependencies/scripts, migration files, agent/runtime areas, scripts, filename-convention tests and selected deployment/build configuration. Updated the P0 backlog to link the dated inventory. No application code or runtime behavior changed.",
+    "files": [
+      "docs/IMPLEMENTATION_BACKLOG.md",
+      "docs/REPOSITORY_BASELINE_INVENTORY_2026-12-16.md"
+    ]
+  },
+  "verification": [
+    "Pre-change repository state inspected: branch dashboard/evolution-5h at 77cc454c22a1ef060e7334f4cf8328f8a856f1ad; clean worktree before this documentation batch.",
+    "One-shot Python 3 enumeration over git ls-files -z — all 17 asserted counts passed: 3,263 tracked files; 2 manifests; 80 root dependencies, 24 devDependencies and 32 scripts; 1,249 lockfile entries; 102 route modules (14 non-API, 88 API); 48 migrations; 52 team files including 15 role specs; 10 Windows agent files; 176 scripts; 709 test-named files; and 15 selected deployment/build files including 8 workflows.",
+    "python -m json.tool .apex/records/2026-12-16-p0-repository-inventory.json — passed.",
+    "git diff --check — passed; inventory and backlog link verified against the working tree.",
+    "npm run apex:guard — passed in staged mode after staging the exact documentation batch; no engineering code/config/instruction/workflow paths were present."
+  ],
+  "risks": "A repository inventory can be stale immediately after later commits and cannot prove production/live integration status. Counts will state their search method and checked-in source boundary; generated dependencies and ignored build output will not be represented as application source.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "inventory-documented-and-counts-validated-awaiting-commit-and-push",
+    "lastSuccessfulAction": "Created the baseline inventory and updated the P0 backlog link; 17 reproducible count assertions, JSON parsing and whitespace checks passed.",
+    "lastFailedAction": "None for this batch.",
+    "nextAction": "Review and stage the exact documentation/record diff, run the final APEX check, commit and push this bounded batch without force, and verify the remote head SHA."
+  }
+}

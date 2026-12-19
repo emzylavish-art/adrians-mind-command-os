@@ -4,7 +4,7 @@ This backlog converts the intended system into verifiable engineering work. It i
 
 ## P0 — Establish trustworthy baseline
 
-- [ ] Inventory routes, packages, database migrations, agent code, scripts, deployment configuration, and tests.
+- [x] Inventory routes, packages, database migrations, agent code, scripts, deployment configuration, and tests — see [Repository Baseline Inventory](REPOSITORY_BASELINE_INVENTORY_2026-12-16.md), captured at commit `77cc454c22a1ef060e7334f4cf8328f8a856f1ad`.
 - [ ] Run build, typecheck, lint, and test commands; capture exact commands, exit codes, and known failures.
 - [ ] Reconcile conflicting docs and mark stale claims with corrections.
 - [ ] Review environment examples and tracked files for secrets; verify ignore rules cover local credentials/runtime artifacts.
