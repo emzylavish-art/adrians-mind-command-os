@@ -89,7 +89,14 @@ async function notionApi(
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    if (circuit && (response.status === 429 || response.status >= 500 || response.status === 408)) circuit.registry.failure(circuit.key, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    if (circuit) {
+      if (response.status === 429 || response.status >= 500 || response.status === 408) {
+        circuit.registry.failure(circuit.key, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      } else {
+        // A client refusal (401/403/404) still means Notion answered: resolve any trial lease.
+        circuit.registry.success(circuit.key);
+      }
+    }
     // Provider error bodies may contain private page text or credentials. Never relay them.
     const message = response.status === 401 ? "Notion authorization is invalid or expired." : response.status === 403 ? "Notion denied access to this page." : response.status === 429 ? "Notion rate limited this read. Wait before checking again." : `Notion returned HTTP ${response.status}.`;
     return { ok: false, text: `${message} No page content was retrieved.` };
@@ -134,7 +141,11 @@ export async function notionReadPage(input: {
   const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET" }, circuit);
   if (!blocks.ok) return { ok: false, status: "error", text: blocks.text };
   const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
-  if (!body || !Array.isArray(body.results)) return { ok: false, status: "error", text: "Notion returned an unreadable page response. No page contents were verified." };
+  if (!body || !Array.isArray(body.results)) {
+    // Notion answered 2xx; an unreadable body is not a transport outage.
+    if (circuit) circuit.registry.success(circuit.key);
+    return { ok: false, status: "error", text: "Notion returned an unreadable page response. No page contents were verified." };
+  }
   const fullText = richText(body);
   const partial = body.has_more === true || fullText.length > 16000 || body.results.some((row: unknown) => !row || typeof row !== "object" || ("has_children" in row && row.has_children === true) || !richText({ results: [row] }));
   const preview = fullText.slice(0, 16000) || (partial ? "(no readable top-level text in this preview)" : "(empty page)");
