@@ -75,6 +75,12 @@ test("durable commit precedes local materialization; unknown persistence never w
   assert.equal(saved.ok, true); assert.equal(saved.receipt.durable, true); assert.equal(saved.receipt.generation, 1);
   assert.equal(readFileSync(join(cwd, "file"), "utf8"), "new content");
   assert.deepEqual(saved.change, { path: "file", before: "", after: "new content", beforeExists: false });
+  const replay = await codingFileRequest({ ...input, persist: async (_owner, path, content, intent) => replayed(path, content, intent, 1, true) });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.receipt.status, "replayed");
+  assert.equal(replay.receipt.localMaterialized, true);
+  assert.equal(replay.change, undefined, "a successful no-op replay does not invent a new file change");
+  assert.equal(readFileSync(join(cwd, "file"), "utf8"), "new content");
 });
 
 test("a replayed historical receipt never overwrites newer local or durable bytes", async t => {
