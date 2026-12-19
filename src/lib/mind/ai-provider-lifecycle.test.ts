@@ -429,3 +429,21 @@ test("an answered provider throw resolves a half-open custom agent-round trial",
   assert.equal(failed.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "an answered throw never opens the breaker");
 });
+
+test("custom chat releases a half-open trial when the caller cancels its own request", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 2_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const f = fixture();
+  const outage = { ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }) };
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, outage);
+  assert.equal(circuits.snapshot("custom:" + id)?.state, "open");
+  now += 6_000;
+  const controller = new AbortController();
+  const stopped = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], controller.signal, {
+    ...f, circuits, now: () => now,
+    request: async () => { controller.abort(); throw Object.assign(new Error("aborted"), { name: "AbortError" }); },
+  });
+  assert.equal(stopped.ok, false);
+  assert.equal(circuits.snapshot("custom:" + id)?.state, "closed", "a caller cancel is not an upstream outage");
+});
