@@ -20,7 +20,7 @@ export const OPENAI_CHAT_MODEL = "gpt-4o-mini";
 export type AnswerProvider = "xAI" | "OpenAI";
 
 export type FallbackOk<T> = { ok: true; provider: AnswerProvider } & T;
-export type FallbackFail = { ok: false; error: string; provider: null; status?: number };
+export type FallbackFail = { ok: false; error: string; provider: null; status?: number; retryAfterHeader?: string | null; code?: string };
 
 function definitiveRejection(status?: number) {
   return status !== undefined && [400, 401, 402, 403, 404, 422, 429].includes(status);
@@ -47,7 +47,7 @@ export async function openAiSpeech(input: {
   text: string;
   apiKey: string;
   fetchImpl: typeof fetch;
-}): Promise<{ ok: true; audio: string } | { ok: false; error: string; status?: number }> {
+}): Promise<{ ok: true; audio: string } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
   let res: Response;
   try {
     res = await input.fetchImpl(OPENAI_TTS_URL, {
@@ -60,7 +60,7 @@ export async function openAiSpeech(input: {
   } catch {
     return { ok: false, error: "OpenAI speech did not answer." };
   }
-  if (!res.ok) return { ok: false, status: res.status, error: `OpenAI speech returned ${res.status}.` };
+  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `OpenAI speech returned ${res.status}.` };
   const bytes = await readCappedBytes(res, 2_000_000);
   if (!bytes || bytes.length < 32) return { ok: false, error: "OpenAI speech returned audio that could not be played." };
   return { ok: true, audio: bytes.toString("base64") };
@@ -91,7 +91,7 @@ export async function openAiTranscribe(input: {
   } catch {
     return { ok: false, code: "network_failure", error: "OpenAI transcription did not answer." };
   }
-  if (!res.ok) return { ok: false, status: res.status, code: res.status === 429 ? "rate_limited" : res.status === 401 || res.status === 403 ? "provider_rejected" : "network_failure", error: `OpenAI transcription returned ${res.status}.` };
+  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, code: res.status === 429 ? "rate_limited" : res.status === 401 || res.status === 403 ? "provider_rejected" : "network_failure", error: `OpenAI transcription returned ${res.status}.` };
   let payload: { text?: string };
   try {
     payload = (await res.json()) as { text?: string };
@@ -188,7 +188,9 @@ export async function transcribeWithFallback(input: {
     // Silence is a successful recognition attempt with no words, not permission to resend audio.
     if (!definitiveRejection(result.status)) break;
   }
-  return { ok: false, error: failure.error, code: failure.code ?? "network_failure", provider: null, attempts };
+  return { ok: false, error: failure.error, code: failure.code ?? "network_failure", provider: null, attempts,
+    ...(failure.status !== undefined ? { status: failure.status } : {}),
+    ...(failure.retryAfterHeader !== undefined ? { retryAfterHeader: failure.retryAfterHeader } : {}) };
 }
 
 export async function speakWithFallback(input: {
@@ -252,7 +254,7 @@ export async function directChatWithFallback(input: {
     }
     const body = await res.text().catch(() => "");
     if (!isXaiAuthFailure(res.status, body)) {
-      return { ok: false, error: `xAI chat returned ${res.status}. Nothing was substituted.`, provider: null };
+      return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `xAI chat returned ${res.status}. Nothing was substituted.`, provider: null };
     }
   }
   if (input.fallbackProvider !== "openai" || !input.openaiKey) return { ok: false, error: "The selected xAI chat route is unavailable. No alternative was called.", provider: null };

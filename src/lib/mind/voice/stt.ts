@@ -7,7 +7,7 @@ export const STT_MODEL = "grok-voice-transcribe-2.0";
 
 export type SttResult =
   | { ok: true; text: string; duration: number | null }
-  | { ok: false; error: string; code?: "provider_not_configured" | "empty_transcript" | "provider_rejected" | "rate_limited" | "network_failure"; status?: number };
+  | { ok: false; error: string; code?: "provider_not_configured" | "empty_transcript" | "provider_rejected" | "rate_limited" | "network_failure"; status?: number; retryAfterHeader?: string | null };
 
 export async function transcribeWavBytes(input: {
   bytes: Uint8Array;
@@ -43,7 +43,7 @@ export async function transcribeWavBytes(input: {
     return { ok: false, code: "network_failure", error: "Speech-to-text did not answer in time. Nothing was transcribed." };
   }
   if (!response.ok) {
-    return { ok: false, status: response.status, code: response.status === 429 ? "rate_limited" : response.status === 401 || response.status === 403 ? "provider_rejected" : "network_failure", error: `Speech-to-text returned ${response.status}. Nothing was transcribed.` };
+    return { ok: false, status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null, code: response.status === 429 ? "rate_limited" : response.status === 401 || response.status === 403 ? "provider_rejected" : "network_failure", error: `Speech-to-text returned ${response.status}. Nothing was transcribed.` };
   }
   let payload: { text?: string; duration?: number };
   try {

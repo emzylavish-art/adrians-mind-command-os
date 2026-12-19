@@ -54,3 +54,37 @@ describe("voice stage circuit", () => {
     assert.equal(circuits.snapshot(voiceStageKey("owner-c", "stt"))?.state, "open");
   });
 });
+
+describe("voice stage circuit status and Retry-After fidelity", () => {
+  it("records the real 429 status and forwards Retry-After to openUntil", () => {
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    const admission = admitVoiceStage(circuits, "owner-ra", "tts");
+    assert.equal(admission.allowed, true);
+    if (admission.allowed) admission.finish({ ok: false, error: "Voice returned 429. Nothing was played.", status: 429, retryAfterHeader: "120" });
+    const snapshot = circuits.snapshot(voiceStageKey("owner-ra", "tts"));
+    assert.equal(snapshot?.state, "open");
+    assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
+  });
+
+  it("recovers a 503 status from the error text when the caller passes no status", () => {
+    const circuits = new CircuitRegistry({ now: () => 0, failureThreshold: 1, cooldownMs: 5_000 });
+    const admission = admitVoiceStage(circuits, "owner-text", "stt");
+    if (admission.allowed) admission.finish({ ok: false, error: "Speech-to-text returned 503. Nothing was transcribed." });
+    const snapshot = circuits.snapshot(voiceStageKey("owner-text", "stt"));
+    assert.equal(snapshot?.state, "open");
+    assert.notEqual(snapshot?.openUntil, null);
+  });
+
+  it("treats a rate_limited code without status as a 429 and ignores Retry-After for non-429", () => {
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    const first = admitVoiceStage(circuits, "owner-code", "stt");
+    if (first.allowed) first.finish({ ok: false, error: "upstream", code: "rate_limited", retryAfterHeader: "90" });
+    assert.equal(circuits.snapshot(voiceStageKey("owner-code", "stt"))?.openUntil, new Date(clock + 90_000).toISOString());
+    const other = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    const second = admitVoiceStage(other, "owner-503", "tts");
+    if (second.allowed) second.finish({ ok: false, error: "Voice returned 503. Nothing was played.", status: 503, retryAfterHeader: "90" });
+    assert.equal(other.snapshot(voiceStageKey("owner-503", "tts"))?.openUntil, new Date(clock + 5_000).toISOString());
+  });
+});

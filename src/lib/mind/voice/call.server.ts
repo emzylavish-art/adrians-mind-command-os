@@ -91,7 +91,7 @@ export async function handleVoiceCall(
     const speechStage = admitVoiceStage(circuits, userId, "tts");
     if (!speechStage.allowed) return { ok: false, dispatched: false, response: json({ ok: false, error: speechStage.error }, 200) };
     const caller = await speakWithFallback({ text: "Say only the word cedarline.", voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
-    speechStage.finish({ ok: caller.ok, error: caller.ok ? undefined : caller.error });
+    speechStage.finish({ ok: caller.ok, error: caller.ok ? undefined : caller.error, status: caller.ok ? undefined : caller.status ?? null, retryAfterHeader: caller.ok ? undefined : caller.retryAfterHeader ?? null });
     if (!caller.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || caller.error }, usage.error ? 503 : 502) };
     let audio: Uint8Array = Buffer.from(caller.audio, "base64");
     let mime = "audio/mpeg";
@@ -107,7 +107,7 @@ export async function handleVoiceCall(
     const transcriptionStage = admitVoiceStage(circuits, userId, "stt");
     if (!transcriptionStage.allowed) return { ok: false, dispatched, response: json({ ok: false, error: transcriptionStage.error }, 200) };
     const heard = await transcribeWithFallback({ bytes: audio, xaiKey: key, filename, mime, fetchImpl: trackedFetch("transcription") });
-    transcriptionStage.finish({ ok: heard.ok, error: heard.ok ? undefined : heard.error, code: heard.ok ? undefined : heard.code });
+    transcriptionStage.finish({ ok: heard.ok, error: heard.ok ? undefined : heard.error, code: heard.ok ? undefined : heard.code, status: heard.ok ? undefined : heard.status ?? null, retryAfterHeader: heard.ok ? undefined : heard.retryAfterHeader ?? null });
     if (!heard.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || heard.error }, usage.error ? 503 : 502) };
     const chatKey = resolveXaiInferenceApiKey() || key;
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
@@ -128,14 +128,17 @@ export async function handleVoiceCall(
       ],
     });
     if (chat.ok) providerCircuits.success(answerKey);
-    else if (/did not answer|returned 429|returned 5\d\d|could not be read|timed out|network/i.test(chat.error)) providerCircuits.failure(answerKey, { status: null });
+    else if (/did not answer|returned 429|returned 408|returned 5\d\d|could not be read|timed out|network/i.test(chat.error)) {
+      const chatStatus = chat.status ?? (/returned 429/.test(chat.error) ? 429 : null);
+      providerCircuits.failure(answerKey, { status: chatStatus, retryAfterHeader: chatStatus === 429 ? chat.retryAfterHeader ?? null : null });
+    }
     if (!chat.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || chat.error, heard: heard.text }, usage.error ? 503 : 502) };
     const reply = chat.text.replace(/[^A-Za-z0-9-]/g, "").slice(0, 40) || chat.text.slice(0, 40);
     if (await haltIsOn(userId)) return { ok: false, dispatched, response: stopped() };
     const replyStage = admitVoiceStage(circuits, userId, "tts");
     if (!replyStage.allowed) return { ok: false, dispatched, response: json({ ok: false, error: replyStage.error, heard: heard.text, reply }, 200) };
     const spoken = await speakWithFallback({ text: reply, voiceId: "eve", xaiKey: key, fetchImpl: trackedFetch("speech") });
-    replyStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error });
+    replyStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error, status: spoken.ok ? undefined : spoken.status ?? null, retryAfterHeader: spoken.ok ? undefined : spoken.retryAfterHeader ?? null });
     if (!spoken.ok) return { ok: false, dispatched, response: json({ ok: false, error: usage.error || spoken.error, heard: heard.text, reply }, usage.error ? 503 : 502) };
     await recordReceipt(userId, { state: "EXECUTED", action: "speak-call", detail: `Heard and spoke a reply. Provider ${spoken.provider}.` });
     return { ok: true, dispatched, response: json({ ok: true, heard: heard.text, reply, audio: spoken.audio, mime: spoken.mime, provider: spoken.provider }) };

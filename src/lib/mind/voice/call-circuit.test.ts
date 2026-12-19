@@ -18,7 +18,7 @@ describe("voice call route circuit gating", () => {
     assert.match(source, /const answerKey = "owner:" \+ userId \+ ":grok";/);
     assert.match(source, /providerCircuits\.admit\(answerKey\)/);
     assert.match(source, /providerCircuits\.success\(answerKey\)/);
-    assert.match(source, /providerCircuits\.failure\(answerKey, \{ status: null \}\)/);
+    assert.match(source, /providerCircuits\.failure\(answerKey, \{ status: chatStatus, retryAfterHeader: chatStatus === 429 \? chat\.retryAfterHeader \?\? null : null \}\)/);
   });
 
   it("production defaults to the shared registries and allows injected ones for tests", () => {
