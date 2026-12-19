@@ -95,6 +95,9 @@ export async function codingFileRequest(input: {
       if (!info?.isFile()) return { ...fail("File not found. This is different from an existing empty file."), ...(revision ? { readRevision: revision } : {}) };
       if (info.size > 1_000_000) return { ...fail("The file exceeds the supported read size. Use a bounded file reader."), ...(revision ? { readRevision: revision } : {}) };
       const content = readFileSync(target, "utf8");
+      if (revision && !revision.exists && revision.generation > 0) {
+        return { ...fail("The local file has no current account-store copy at this generation. Reconcile the deletion or rename before reading or editing it."), readRevision: revision };
+      }
       if (revision?.exists && revision.revision !== fileRevision(content)) {
         return { ...fail("The local file differs from the durable account revision. Reconcile the workspace before reading or editing it."), readRevision: revision };
       }
