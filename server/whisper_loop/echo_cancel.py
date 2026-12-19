@@ -61,6 +61,7 @@ class EchoCancelIn(FrameProcessor):
                  res_k: float | None = None, res_gain: float = 0.1, res_rho: float | None = None,
                  maxlag_ms: float = 200, hist_ms: float = 400,
                  level_k: float | None = None, level_tau_ms: float = 60.0, level_lag_ms: float = 60.0,
+                 level_jitter_ms: float = 60.0, level_jitter_rtt_ms: float = 100.0,
                  level_cold_erle_db: float | None = None, level_cold_frames: int = 3,
                  level_cold_total_db: float | None = None, res_gain_erl_ref: float | None = None,
                  level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
@@ -116,8 +117,11 @@ class EchoCancelIn(FrameProcessor):
         self.level_k = level_k
         self.level_tau_ms = level_tau_ms
         self.level_lag_ms = level_lag_ms
+        self.level_jitter_ms = level_jitter_ms
+        self.level_jitter_rtt_ms = level_jitter_rtt_ms
         self._level_tail = 0.0
         self._level_env = 0.0
+        self._level_gate_env = 0.0
         self._erl_hist: deque[float] = deque(maxlen=21)
         self._level_erl: float | None = None
         self.level_gated = 0
@@ -194,6 +198,7 @@ class EchoCancelIn(FrameProcessor):
                 self._level_erl = None
                 self._level_tail = 0.0
                 self._level_env = 0.0
+                self._level_gate_env = 0.0
             self.last_lag = lag
         rc = r[L - lag + H - n:L - lag + H]
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
@@ -201,14 +206,28 @@ class EchoCancelIn(FrameProcessor):
 
     def _level_echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
         n = len(mic)
-        lag_s = (self.last_lag / SR) if self.last_lag is not None else (self.level_lag_ms / 1000.0)
+        lag_ms = (self.last_lag * 1000.0 / SR) if self.last_lag is not None else self.level_lag_ms
+        lag_s = lag_ms / 1000.0
         r_del = self.ref.read(t_end - lag_s, n)
         r_e = float(r_del @ r_del)
         dec = float(np.exp(-(n / SR * 1000.0) / self.level_tau_ms))
         self._level_tail = self._level_tail * dec + (1.0 - dec) * r_e
         self._level_env = 0.5 * r_e + 0.5 * self._level_tail
+        gate_env = self._level_env
+        if self.last_lag is not None and self.level_jitter_ms > 0.0 and lag_ms > self.level_jitter_rtt_ms:
+            j_ms = min(self.level_jitter_ms, lag_ms - self.level_jitter_rtt_ms)
+            j_n = int(round(j_ms * SR / 1000.0))
+            if j_n > 0:
+                span = self.ref.read(t_end - max(0.0, lag_s - j_n / SR), n + 2 * j_n)
+                if len(span) >= n:
+                    cs = np.empty(len(span) + 1, dtype=np.float64)
+                    cs[0] = 0.0
+                    np.cumsum(span * span, out=cs[1:])
+                    r_e_jit = float(np.max(cs[n:] - cs[:-n]))
+                    gate_env = max(gate_env, 0.5 * r_e_jit + 0.5 * self._level_tail)
+        self._level_gate_env = gate_env
         m_e = float(mic @ mic)
-        active = self._level_env > (1e6 / 320.0 * 10.0) * (n / 320.0)
+        active = gate_env > (1e6 / 320.0 * 10.0) * (n / 320.0)
         self._level_active = active
         eff_ratio = (
             min(self.level_k * self._level_erl, self.level_max_ratio)
@@ -220,7 +239,7 @@ class EchoCancelIn(FrameProcessor):
             active
             and self._level_erl is not None
             and m_e > n * 100.0 ** 2
-            and m_e < eff_ratio * self._level_env
+            and m_e < eff_ratio * gate_env
         )
         if m_e > n * 100.0 ** 2 and r_e > 1e6 and self._level_env > 1e6:
             # Double-talk only adds energy to mic; never let speech exceeding 2x learned ERL poison _erl_hist.
@@ -332,8 +351,9 @@ class EchoCancelIn(FrameProcessor):
                     if self.level_soft_knee_erl_ref is not None and self._level_erl > self.level_soft_knee_erl_ref:
                         _floor = _floor * float(np.sqrt(self._level_erl / max(self.level_soft_knee_erl_ref, 1e-6)))
                         self.level_soft_erl_tightened += 1
-                    _lo = _floor * self._level_erl * self._level_env
-                    _hi = self._last_eff_ratio * self._level_env
+                    _gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
+                    _lo = _floor * self._level_erl * _gate_env
+                    _hi = self._last_eff_ratio * _gate_env
                     if self.level_soft_knee_max_ratio is not None and _lo > self.level_soft_knee_max_ratio * _hi:
                         _lo = self.level_soft_knee_max_ratio * _hi
                         self.level_soft_lo_capped += 1

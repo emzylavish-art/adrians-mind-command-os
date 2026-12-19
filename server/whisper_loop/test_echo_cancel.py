@@ -1122,3 +1122,51 @@ def test_high_rtt_lag_lock_prevents_pre_arrival_erl_poisoning():
     assert 200.0 <= lag_ms <= 240.0, f"expected ~220 ms lag lock, got {lag_ms} ms"
     assert ec._level_erl is not None and ec._level_erl >= 0.03, f"ERL poisoned: {ec._level_erl}"
     assert ec.level_gated >= 30, f"expected >=30 level_gated frames on 220 ms echo, got {ec.level_gated}"
+
+def test_high_rtt_jitter_window_gates_shifted_echo_without_blocking_double_talk():
+    """On high-RTT links (>100 ms), +/-60 ms jitter window prevents echo leaks during ref dips."""
+    rng = np.random.default_rng(153)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    # 1.2 s playback: loud speech everywhere except a 60 ms inter-syllable dip at [0.58s, 0.64s]
+    x = rng.normal(0, 5000, int(1.2 * 16000)).astype(np.float64)
+    x[int(0.58 * 16000):int(0.64 * 16000)] = rng.normal(0, 30, int(0.06 * 16000))
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), 16000, now=0.0)
+
+    def _make_ec(jitter_ms: float) -> EchoCancelIn:
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=480, maxlag_ms=360,
+            res_rho=0.6, res_gain=0.0, level_k=4.0, level_lag_ms=60.0, level_tau_ms=20.0,
+            level_jitter_ms=jitter_ms, level_jitter_rtt_ms=100.0,
+        )
+        ec.last_lag = int(0.220 * 16000)  # locked at 220 ms RTT
+        # Prime ERL & envelope on 15 steady frames before the dip (t_end = 0.50 .. 0.78 s)
+        for i in range(15):
+            t_end = 0.50 + i * 0.02
+            src_end = int(round((t_end - 0.220) * 16000))
+            mic = x[src_end - 320:src_end] * 0.25
+            ec._level_echo_dominated(mic, t_end)
+        return ec
+
+    ec_nojit = _make_ec(0.0)
+    ec_jit = _make_ec(60.0)
+
+    # Now step through t_end = 0.80, 0.82, 0.84, 0.86 s where (t_end - 0.220s) falls inside the dip
+    # [0.58s, 0.64s], while actual arriving echo is jittered +50 ms early (from loud speech at 0.53..0.57s).
+    leaked_nojit = 0
+    leaked_jit = 0
+    for t_end in (0.80, 0.82, 0.84, 0.86):
+        src_end = int(round((t_end - 0.270) * 16000))  # +50 ms jittered echo from loud syllable
+        mic_echo = x[src_end - 320:src_end] * 0.25
+        if not ec_nojit._level_echo_dominated(mic_echo, t_end):
+            leaked_nojit += 1
+        if not ec_jit._level_echo_dominated(mic_echo, t_end):
+            leaked_jit += 1
+
+    assert leaked_nojit >= 1, "expected single-slice gate to leak during ref dip under +50 ms jitter"
+    assert leaked_jit == 0, f"expected jitter-window gate to block all shifted echo frames, leaked {leaked_jit}"
+
+    # Strong near-end double-talk (RMS ~6000) on top of the jittered echo must still break through
+    t_dt = 0.88
+    src_end = int(round((t_dt - 0.270) * 16000))
+    mic_dt = x[src_end - 320:src_end] * 0.25 + rng.normal(0, 6000, 320)
+    assert ec_jit._level_echo_dominated(mic_dt, t_dt) is False
