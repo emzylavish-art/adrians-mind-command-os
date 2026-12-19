@@ -312,7 +312,7 @@ export async function renameWorkspaceFile(userId: string, from: string, to: stri
       if (changed.length !== 1) return false;
       await tx.query(
         "update mind_kimi_file_write_state set generation=$3,revision=null,updated_at=now() where user_id=$1 and path=$2",
-        [userId, source, (states.get(source) ?? 0) + 1],
+        [userId, source, Math.max(states.get(source) ?? 0, Number(current.generation ?? 0)) + 1],
       );
       await tx.query(
         "update mind_kimi_file_write_state set generation=$3,revision=$4,updated_at=now() where user_id=$1 and path=$2",
