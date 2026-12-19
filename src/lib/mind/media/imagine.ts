@@ -198,13 +198,13 @@ export async function generateImagineImages(
   const attempt = imagineUsageAttempt({ ownerId: options.meter?.ownerId, chatId: options.meter?.chatId,
     model, stage: "generation", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
-  catch { return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
+  catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
   const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
     ownerId: options.meter?.ownerId ?? "",
     model,
     n: n,
   }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-generate", args: { prompt: normalized.prompt, n, model, responseFormat }, textOnly: false }), options.reserveDispatch, options.settleDispatch);
-  if (reservation && !reservation.ok) return attempt.finish(reservation);
+  if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
   let response: Response | undefined;
@@ -239,6 +239,9 @@ export async function generateImagineImages(
   try {
     body = await response.json();
   } catch {
+    if (response.ok) circuits?.success(circuitKey);
+    else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else circuits?.success(circuitKey);
     return finish({
       ok: false,
       error: `Image generation returned a non-JSON response (HTTP ${response.status}).`,
@@ -275,13 +278,13 @@ export async function generateImagineImages(
     const row = item as Record<string, unknown>;
     if (typeof row.b64_json === "string" && row.b64_json) {
       const built = dataUrlFromB64(row.b64_json, typeof row.mime_type === "string" ? row.mime_type : undefined);
-      if (!built.ok) return finish({ ok: false, error: built.error, status: response.status });
+      if (!built.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: built.error, status: response.status }); }
       images.push({ dataUrl: built.dataUrl, mime: built.mime });
       continue;
     }
     if (typeof row.url === "string" && row.url) {
       const downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
-      if (!downloaded.ok) return finish({ ok: false, error: downloaded.error, status: response.status });
+      if (!downloaded.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: downloaded.error, status: response.status }); }
       images.push({ dataUrl: downloaded.dataUrl, mime: downloaded.mime, sourceUrl: row.url });
     }
   }
@@ -409,13 +412,13 @@ export async function editImagineImage(
   const attempt = imagineUsageAttempt({ ownerId: options.meter?.ownerId, chatId: options.meter?.chatId,
     model, stage: "edit", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
-  catch { return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
+  catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
   const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
     ownerId: options.meter?.ownerId ?? "",
     model,
     n: 1,
   }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-edit", args: requestBody, textOnly: false }), options.reserveDispatch, options.settleDispatch);
-  if (reservation && !reservation.ok) return attempt.finish(reservation);
+  if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
   let response: Response | undefined;
@@ -444,6 +447,9 @@ export async function editImagineImage(
   try {
     responseJson = await response.json();
   } catch {
+    if (response.ok) circuits?.success(circuitKey);
+    else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else circuits?.success(circuitKey);
     return finish({
       ok: false,
       error: `Image editing returned a non-JSON response (HTTP ${response.status}).`,
@@ -479,13 +485,13 @@ export async function editImagineImage(
     const row = item as Record<string, unknown>;
     if (typeof row.b64_json === "string" && row.b64_json) {
       const built = dataUrlFromB64(row.b64_json, typeof row.mime_type === "string" ? row.mime_type : undefined);
-      if (!built.ok) return finish({ ok: false, error: built.error, status: response.status });
+      if (!built.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: built.error, status: response.status }); }
       images.push({ dataUrl: built.dataUrl, mime: built.mime });
       continue;
     }
     if (typeof row.url === "string" && row.url) {
       const downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
-      if (!downloaded.ok) return finish({ ok: false, error: downloaded.error, status: response.status });
+      if (!downloaded.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: downloaded.error, status: response.status }); }
       images.push({ dataUrl: downloaded.dataUrl, mime: downloaded.mime, sourceUrl: row.url });
     }
   }

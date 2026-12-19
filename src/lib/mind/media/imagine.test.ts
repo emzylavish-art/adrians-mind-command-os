@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  editImagineImage,
   generateImagineImages,
   GROK_IMAGINE_MODEL,
   normalizeImaginePrompt,
@@ -244,5 +245,54 @@ describe("imagine circuit breaker", () => {
     });
     assert.equal(healthy.ok, true);
     assert.equal(circuits.snapshot("owner:img-owner:media:imagine")?.state, "closed");
+  });
+});
+
+describe("imagine trial resolution on non-outage answers", () => {
+  it("closes a half-open generate lease on an unreadable 2xx, an empty image list and a pre-dispatch reservation refusal", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:img-trial:media:imagine";
+    const opts = { skipSpendControls: true, apiKey: "k", circuits, circuitKey: key } as const;
+    const fail = () => generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch });
+    await fail();
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const unreadable = await generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: (async () => new Response("not json", { status: 200 })) as typeof fetch });
+    assert.equal(unreadable.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx body is not an outage");
+    await fail();
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const empty = await generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: (async () => Response.json({ data: [] })) as typeof fetch });
+    assert.equal(empty.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+    await fail();
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const refused = await generateImagineImages({ prompt: "a red circle", n: 1 }, {
+      apiKey: "k", circuits, circuitKey: key,
+      meter: { ownerId: "img-trial" },
+      reserveDispatch: async () => ({ ok: false as const, error: "budget exhausted", status: 429 }),
+      settleDispatch: async (_owner: string, _id: string | undefined, _receipt: unknown) => undefined,
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a pre-dispatch reservation guard released the lease");
+  });
+
+  it("closes a half-open edit lease on an unreadable 2xx body", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 9_500_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:img-edit-trial:media:imagine";
+    const opts = { skipSpendControls: true, apiKey: "k", circuits, circuitKey: key } as const;
+    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    await editImagineImage({ prompt: "edit", imageDataUrl: image }, { ...opts, fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const unreadable = await editImagineImage({ prompt: "edit", imageDataUrl: image }, { ...opts, fetchImpl: (async () => new Response("not json", { status: 200 })) as typeof fetch });
+    assert.equal(unreadable.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx edit body is not an outage");
   });
 });
