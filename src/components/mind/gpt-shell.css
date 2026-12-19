@@ -486,6 +486,11 @@ html[data-theme="light"] .gpt-rail nav a.nav-item {
   display: none;
 }
 
+.speak-stage video.screen-share-source {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .speak-orb {
   width: 7.5rem;
   height: 7.5rem;

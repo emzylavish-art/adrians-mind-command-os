@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Mic } from "lucide-react";
 import { ActionOverlay } from "@/components/mind/conversation-menu";
 import {
   HANDY_SOURCE,
@@ -29,7 +30,11 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
   const field = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const session = useRef<WhisperSession | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const [label, setLabel] = useState("");
+  const [fieldAvailable, setFieldAvailable] = useState(false);
+  const [hasInlineMic, setHasInlineMic] = useState(false);
   const [levels, setLevels] = useState<number[]>(handyLiveLevels(0));
   const [note, setNote] = useState("Mic types into the field. Translator translates. Speak is the call.");
   const [target, setTarget] = useState("en");
@@ -56,9 +61,16 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
 
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
-      if (!isTypingField(event.target)) return;
-      field.current = event.target;
-      setLabel(fieldLabel(event.target));
+      const target = event.target;
+      if (!isTypingField(target)) {
+        if (target instanceof Element && target.closest("[data-testid='handy-dictation'], form[data-mind-chat-composer], [data-has-dictation-control='true']")) return;
+        if (phaseRef.current === "idle") { setFieldAvailable(false); setHasInlineMic(false); }
+        return;
+      }
+      field.current = target;
+      setLabel(fieldLabel(target));
+      setFieldAvailable(true);
+      setHasInlineMic(Boolean(target.closest("form[data-mind-chat-composer], [data-has-dictation-control='true']")));
     };
     const onMic = () => { void start(); };
     document.addEventListener("focusin", onFocus);
@@ -70,7 +82,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
     };
   }, []);
 
-  useEffect(() => { session.current?.cancel(); session.current = null; destination.current = null; field.current = null; setInterim(""); setPhase("idle"); setEngine(""); }, [ownerId]);
+  useEffect(() => { session.current?.cancel(); session.current = null; destination.current = null; field.current = null; setInterim(""); setPhase("idle"); setFieldAvailable(false); setHasInlineMic(false); setEngine(""); }, [ownerId]);
   useEffect(() => {
     const changed = () => {
       const prefs = readVoicePreferences(storage);
@@ -220,7 +232,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
     return () => window.removeEventListener("adrian:open-translator", open);
   }, []);
 
-  if (phase === "idle" && !actionsOpen) return null;
+  if (phase === "idle" && !actionsOpen && (!fieldAvailable || hasInlineMic)) return null;
 
   return (
     <div
@@ -247,13 +259,18 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
       onPointerLeave={(event) => window.clearTimeout(Number(event.currentTarget.dataset.hold))}
       onPointerCancel={(event) => window.clearTimeout(Number(event.currentTarget.dataset.hold))}
     >
-      <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" data-testid="handy-cancel" onClick={() => { session.current?.cancel(); setPhase("idle"); setActionsOpen(false); setNote("Cancelled. The recording was discarded. Text already in the field was kept."); }}>
+      {phase !== "speak" && fieldAvailable && !hasInlineMic ? (
+        <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="handy-mic-start" aria-label={`Dictate into ${label || "the focused field"}`} title="Dictate into this field. Nothing is sent automatically." onClick={() => { void start(); }}>
+          <Mic className="size-4" /> Mic
+        </button>
+      ) : null}
+      {phase !== "idle" ? <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" data-testid="handy-cancel" onClick={() => { session.current?.cancel(); setPhase("idle"); setActionsOpen(false); setNote("Cancelled. The recording was discarded. Text already in the field was kept."); }}>
         Cancel
-      </button>
-      <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" data-testid="dictation-done" aria-label="Done" title="Finish transcription and insert the words at the cursor. The chat message is not sent." onClick={() => { void mark(); }}>
+      </button> : null}
+      {phase === "speak" ? <button type="button" className="min-h-11 rounded-full border border-line px-3 text-sm" data-testid="dictation-done" aria-label="Done" title="Finish transcription and insert the words at the cursor. Nothing is sent." onClick={() => { void mark(); }}>
         ✓
-      </button>
-      {phase === "speak" || phase === "saved" ? (
+      </button> : null}
+      {phase === "speak" ? (
         <span className="inline-flex items-end gap-1" data-testid="handy-wave" data-live="true" aria-label="Speech is live">
           {levels.map((level, index) => (
             <i
@@ -263,7 +280,7 @@ export function HandyDictation({ freeOnly = false, ownerId }: { freeOnly?: boole
           ))}
         </span>
       ) : null}
-      {phase === "speak" && <strong data-testid="handy-speak-sign">Listening</strong>}
+      {phase === "speak" && <strong data-testid="handy-speak-sign">Listening · {label}</strong>}
       {phase === "speak" && interim && <span role="status">{interim}</span>}
       <p className="min-w-0 flex-1 basis-full whitespace-normal text-xs leading-5 text-muted sm:basis-auto" data-testid="handy-note" title={note}>{note}</p>
       {translation ? <p className="text-sm" data-testid="voice-translation">{translation}</p> : null}

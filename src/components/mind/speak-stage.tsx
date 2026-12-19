@@ -326,7 +326,9 @@ export function SpeakStage(props: {
     }
     if (streamRef.current !== opened.stream) return;
     setSource(next);
-    setNotice("Preview is on. Attach a frame to include it in your next turn.");
+    setNotice(next === "screen"
+      ? "Screen capture is active on this device. Attach a frame to share it with your next turn."
+      : "Camera preview is on. Attach a frame to include it in your next turn.");
   }
 
   async function attachFrame() {
@@ -520,7 +522,7 @@ export function SpeakStage(props: {
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }}
     >
-      <video ref={videoRef} className={source === "none" ? "is-hidden" : source} playsInline muted autoPlay />
+      <video ref={videoRef} className={source === "screen" ? "screen-share-source" : source === "none" ? "is-hidden" : "camera"} playsInline muted autoPlay />
       {props.operatorControls}
       <div className="speak-call__top">
         <span>Adrian’s Mind <span className="speak-call__provider">/ {props.freeOnly ? "Free-only · cloud voice off" : props.live ? "xAI realtime" : "Selected speech providers"}</span></span>
@@ -544,7 +546,7 @@ export function SpeakStage(props: {
             <div className="grid min-w-0 gap-2 text-xs text-muted">
               <p>Speech input: <strong className="text-fg">{props.selectedInputProvider || "Not selected"}</strong></p>
               <p>Speech output: <strong className="text-fg">{props.selectedOutputProvider || "Not selected"}</strong></p>
-              <p>Change speech engines in Settings → Voice. The answer model can be changed here independently.</p>
+              <p>Speech engines are configured in Settings → Voice and shared by Speak and Read aloud across supported modules. The answer model can be changed here independently.</p>
             </div>
           </section>
         ) : null}
@@ -600,7 +602,7 @@ export function SpeakStage(props: {
             <strong>{voiceDisplayName(voice)}</strong>
           </button>
           <p>Personality</p>
-          <p className="text-xs text-muted">Personality changes how the reply is written. This voice choice applies to xAI output; OpenAI output uses Alloy.</p>
+          <p className="text-xs text-muted">Personality changes how the reply is written. This preset applies to xAI output; OpenAI, local, and browser output use the voice supported or configured for that engine. Choose the output engine in Settings → Voice.</p>
           <div className="speak-sheet__styles">
             {STYLES.map((item) => <button key={item} type="button" aria-pressed={style === item} onClick={() => chooseStyle(item)}>{item}</button>)}
           </div>

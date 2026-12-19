@@ -8581,7 +8581,7 @@ ${message.content}`;
                   Stop this run
                 </button>
               </div>
-              {agentNote ? <p className="mt-3 text-sm text-muted">{agentNote}</p> : null}
+              {agentNote ? <div className="mt-3 flex flex-wrap items-start gap-2"><p className="min-w-0 flex-1 text-sm text-muted">{agentNote}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { void speak(agentNote, "", undefined, undefined, false, researchFreeOnly); }}>Read aloud</button></div> : null}
               {agentModelReceipts.length ? <details className="mt-3 text-xs text-muted"><summary className="min-h-11 cursor-pointer">Model request receipts ({agentModelReceipts.length})</summary><ol className="space-y-2">{agentModelReceipts.map((receipt, index) => <li key={index}>{receipt}</li>)}</ol></details> : null}
               {agentImages.length > 0 && (
                 <div className="mt-3 space-y-2">
@@ -8787,6 +8787,7 @@ ${message.content}`;
               ) : (
               <Suspense fallback={<p role="status" className="p-4">Opening Build…</p>}>
               <BuildWorkspace planningCatalog={tierCatalog} sharedTier={modelTier} projectId={workTarget.projectId} runId={workTarget.runId}
+                onSpeak={(text) => { void speak(text, "", undefined, undefined, false, researchFreeOnly); }}
                 workProjects={ws.projects.filter(project => !project.archived && project.lifecycle !== "archived").map(project => ({ id: project.id, name: project.name }))}
                 onSelectProject={openWorkProject} onReturnResult={returnBuildResult} resolveWorkImages={resolveWorkImages} downloadWorkOriginal={downloadWorkOriginal} composer={{
                 staged, images: pendingImages, message: error || notice, browserActivity,
@@ -8861,7 +8862,7 @@ ${message.content}`;
                 {researchPending && <ResourceState phase="loading" title="Research in progress">Account storage is attempted for this dedicated research. Stopping the display does not assert that provider billing stopped.</ResourceState>}
                 {researchPending && <button type="button" className="ml-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { setNotice(researchRunGuard.current.cancel()); researchFlight.current = false; setResearchPending(false); }}>Stop waiting</button>}
                 {researchReportQuestion && <h3 className="mt-3 font-semibold">{researchReportQuestion}</h3>}
-                {researchNote ? <p className="mt-3 text-sm text-muted">{researchNote}</p> : null}
+                {researchNote ? <div className="mt-3 flex flex-wrap items-start gap-2"><p className="min-w-0 flex-1 text-sm text-muted">{researchNote}</p><button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => { void speak(researchNote, "", undefined, undefined, false, researchFreeOnly); }}>Read aloud</button></div> : null}
                 {researchCitations.length === 0 && !researchNote ? (
                   <ResourceState phase="empty" title="No research report open">Reports and their sources appear after a search. Saved reports remain in the archive.</ResourceState>
                 ) : null}

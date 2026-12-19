@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "objective": "Repair Adrian's Mind voice input/output and screen-sharing behavior across supported desktop and mobile browser surfaces, and add reusable dictation to relevant text-entry areas.",
+  "constraints": "Preserve the user's limited Manus credits; never auto-send dictated text; keep supported configured speech routes available without claiming unlimited providers; do not introduce unnecessary live speech-engine calls.",
+  "sourceOfTruth": "User's current task request and the existing Adrian's Mind voice, dictation, screen-capture, and provider configuration implementations in this repository.",
+  "scope": "Six existing Mind UI files covering Speak screen capture, shared text-field dictation, Build/Work read-aloud, and Intelligence summary playback. No other modules, speech providers, or deployment configuration are changed.",
+  "acceptanceCriteria": [
+    "Screen-share video remains available as a frame source without visually duplicating the Speak interface over the shared display.",
+    "Unsupported or cancelled browser screen capture produces clear user-facing feedback.",
+    "Reusable dictation appears on relevant focused text fields without duplicating controls in Chat or forms that already provide dictation; inserted transcripts are not sent automatically.",
+    "Build/Work result playback and Intelligence planner/research read-aloud use the shared configured speech route, with browser speech in free-only mode.",
+    "The application passes typecheck, production build, focused voice-related tests, repository APEX gate, and the full test suite before release."
+  ],
+  "implementation": {
+    "summary": "Hide the Speak capture source without removing it from snapshot capture, clarify capture failure/status messaging, provide focus-aware reusable insert-only dictation, and route Build/Work and Intelligence read-aloud through the shared speech callback.",
+    "files": [
+      "src/components/mind/build-workspace.tsx",
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/gpt-shell.css",
+      "src/components/mind/handy-dictation.tsx",
+      "src/components/mind/live-voice-bar/frame-capture.ts",
+      "src/components/mind/speak-stage.tsx"
+    ]
+  },
+  "verification": [
+    "npm run typecheck passed.",
+    "npm run build passed.",
+    "Focused voice, dictation, and provider tests passed: 26 passed and 1 intentionally skipped live Handy-engine test.",
+    "git diff --cached --check passed for the six code files.",
+    "The full npm test suite passed: 4,538 passed, 0 failed, and 6 skipped (4,544 tests across 693 suites).",
+    "npm run apex:guard passed and confirmed all six changed engineering files are covered by this task record.",
+    "The existing production deployment was confirmed READY before this patch; deploy the new commit and verify its production status and URL after push."
+  ],
+  "risks": "Physical microphone permissions and mobile Safari getDisplayMedia behavior cannot be exercised from this sandbox. Live Handy-engine behavior is intentionally skipped unless explicitly enabled. Mobile screen sharing depends on browser support for getDisplayMedia; unsupported browsers receive a clear message."
+}

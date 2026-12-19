@@ -118,6 +118,7 @@ type BuildWorkspaceProps = {
   workProjects?: { id: string; name: string }[];
   onSelectProject?: (id: string | null) => void;
   onReturnResult?: (result: BuildStoredResult) => string | undefined;
+  onSpeak?: (text: string) => void;
   resolveWorkImages?: (source: string, refs: WorkImageRef[]) => Promise<ImageAttachment[]>;
   downloadWorkOriginal?: (source: string, original: WorkOriginalRef) => Promise<void>;
   enabledSkills?: Record<string, boolean>;
@@ -1305,7 +1306,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   function speakResult() {
     const text = assistantText || job?.output || "";
-    if (!text || typeof window === "undefined" || !window.speechSynthesis) { setNotice("Speech output is not available in this browser."); return; }
+    if (!text) { setNotice("There is no Build result to read aloud yet."); return; }
+    if (props.onSpeak) { props.onSpeak(text.slice(0, 1_000)); return; }
+    if (typeof window === "undefined" || !window.speechSynthesis) { setNotice("Speech output is not available in this browser."); return; }
    window.speechSynthesis.cancel();
     window.dispatchEvent(new Event("adrian-one-voice"));
    const utterance = new SpeechSynthesisUtterance(text.slice(0, 1_000));
@@ -1423,7 +1426,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         <ul>{executionReceipt.files.map((file) => <li key={file.path}>{file.path} · {file.sha256}</li>)}</ul></details>}
       {props.composer?.browserActivity}
       <div className="build-task-and-reply">
-      <form className="min-w-0 space-y-3" onSubmit={submit}>
+      <form className="min-w-0 space-y-3" onSubmit={submit} data-has-dictation-control="true">
         <div className="flex items-center gap-2">
           <FolderOpen className="size-4 text-accent" aria-hidden="true" />
           <p className="font-semibold">Adrian Build</p>
@@ -1496,7 +1499,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               {props.planningCatalog?.map(row => <option key={row.id} value={row.id} disabled={row.availability === "unavailable"}>{row.id}{row.model ? " · " + row.model : ""}</option>)}
             </select>
           </label>}
-          <button type="button" className="min-h-11 rounded-panel border border-line px-3" title={dictationEnabled ? "Dictate into the task" : "Enable dictation in Voice settings"} disabled={props.halted || !dictationEnabled} onClick={() => { taskField.current?.focus(); window.dispatchEvent(new Event("adrian:handy-mic")); }}>Dictate task</button>
+          <button type="button" className="min-h-11 rounded-panel border border-line px-3" title={dictationEnabled ? "Dictate into the task" : "Click to see how to enable dictation in Voice settings"} disabled={props.halted} onClick={() => { taskField.current?.focus(); window.dispatchEvent(new Event("adrian:handy-mic")); }}>Dictate task</button>
           <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={props.halted} onClick={props.onOpenSpeak}>Speak and attach images</button>
           <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={props.halted || planning || !prompt.trim()} onClick={() => void planWithGrok()}>{planning ? "Working…" : /^\/github(?:\s|$)/i.test(prompt) ? "Run GitHub request" : "Plan with Grok"}</button>
           <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={props.halted || planning} onClick={() => void planWithGrok("/github repos", [], true)}>Check GitHub repos</button>
