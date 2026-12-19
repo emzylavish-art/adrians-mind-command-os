@@ -1,0 +1,661 @@
+{
+ "cycle": "085",
+ "simulated": "SIMULATED reverberant echo (-12 dB, 60 ms delay, RT60 400 ms), real local CPU models (faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper + Silero VAD); MDF + hybrid cold-start convergence level gate",
+ "fixture": "fixtures/audio/probe_clip_24k.pcm",
+ "base_env": {
+  "VS_WHISPER_LOOP_PROFILE": "fast",
+  "VS_WHISPER_STT": "faster",
+  "VS_WHISPER_TTS": "piper",
+  "VS_WHISPER_LLM": "llama",
+  "VS_VAD": "silero",
+  "VS_VAD_TRAIL_S": "4.0",
+  "VS_TURN_GRACE_MS": "400",
+  "VS_TURN_MODE": "cancel",
+  "VS_SIM_ECHO_DB": "-12",
+  "VS_SIM_ECHO_DELAY_MS": "60",
+  "VS_SIM_ECHO_RT60_MS": "400",
+  "VS_ECHO_GUARD": "mdf",
+  "VS_ECHO_TAPS_MS": "480",
+  "VS_ECHO_POSTFILTER": "1.0",
+  "VS_ECHO_LEVEL_TAU_MS": "60",
+  "VS_ECHO_LEVEL_LAG_MS": "60",
+  "VS_ECHO_LEVEL_COLD_FRAMES": "3"
+ },
+ "configs": {
+  "cold6_k4_g0": {
+   "VS_ECHO_LEVEL_K": "4.0",
+   "VS_ECHO_RES_GAIN": "0.0",
+   "VS_ECHO_LEVEL_COLD_ERLE_DB": "6.0"
+  },
+  "cold6_k4_g10": {
+   "VS_ECHO_LEVEL_K": "4.0",
+   "VS_ECHO_RES_GAIN": "0.1",
+   "VS_ECHO_LEVEL_COLD_ERLE_DB": "6.0"
+  },
+  "cold4_k4_g0": {
+   "VS_ECHO_LEVEL_K": "4.0",
+   "VS_ECHO_RES_GAIN": "0.0",
+   "VS_ECHO_LEVEL_COLD_ERLE_DB": "4.0"
+  },
+  "cold6_k2_g0": {
+   "VS_ECHO_LEVEL_K": "2.0",
+   "VS_ECHO_RES_GAIN": "0.0",
+   "VS_ECHO_LEVEL_COLD_ERLE_DB": "6.0"
+  }
+ },
+ "runs": {
+  "cold6_k4_g0_1": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 747.7,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.3,
+    "last_vad_stop": 4895.7,
+    "reply_audio_starts": [
+     3054.9,
+     5149.9,
+     5499.1
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 4.41,
+    "frames_clamped": 20,
+    "fg_copies": 17,
+    "capture_stamped_frames": 425,
+    "fg_resets": 16,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 168,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 19,
+    "level_erl": 0.0629
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 269,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Fuck!"
+   ],
+   "wall_s": 14.0
+  },
+  "cold6_k4_g0_2": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 672.0,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.2,
+    "last_vad_stop": 4826.5,
+    "reply_audio_starts": [
+     3011.8,
+     5073.2,
+     5477.9
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 4.57,
+    "frames_clamped": 27,
+    "fg_copies": 11,
+    "capture_stamped_frames": 425,
+    "fg_resets": 10,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 172,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": true,
+    "level_unlocked_frames": 16,
+    "level_erl": 0.0615
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 265,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "And stop!"
+   ],
+   "wall_s": 14.0
+  },
+  "cold6_k4_g0_3": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.5,
+    "last_vad_stop": 2663.7,
+    "reply_audio_starts": [
+     3011.8
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.65,
+    "frames_clamped": 11,
+    "fg_copies": 0,
+    "capture_stamped_frames": 425,
+    "fg_resets": 0,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 42,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0775
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 99,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ],
+   "wall_s": 14.0
+  },
+  "cold6_k4_g10_1": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 712.4,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.9,
+    "last_vad_stop": 4948.8,
+    "reply_audio_starts": [
+     3013.3,
+     5115.3
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.68,
+    "frames_clamped": 15,
+    "fg_copies": 5,
+    "capture_stamped_frames": 425,
+    "fg_resets": 10,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 72,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0411
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 166,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "I'm going to add bye!"
+   ],
+   "wall_s": 13.9
+  },
+  "cold6_k4_g10_2": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 2271.5,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.8,
+    "last_vad_stop": 6431.2,
+    "reply_audio_starts": [
+     2997.7,
+     5101.7,
+     5460.6,
+     6674.3,
+     6912.3
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 4.62,
+    "frames_clamped": 22,
+    "fg_copies": 38,
+    "capture_stamped_frames": 425,
+    "fg_resets": 2,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 148,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": true,
+    "level_unlocked_frames": 44,
+    "level_erl": 0.0595
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 272,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Stop!",
+    "I'm sorry."
+   ],
+   "wall_s": 14.0
+  },
+  "cold6_k4_g10_3": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 2739.6,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.0,
+    "last_vad_stop": 6999.5,
+    "reply_audio_starts": [
+     3012.3,
+     5313.8,
+     5652.6,
+     7141.6
+    ]
+   },
+   "replies_cancelled": 1,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 5.36,
+    "frames_clamped": 20,
+    "fg_copies": 9,
+    "capture_stamped_frames": 425,
+    "fg_resets": 16,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 131,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 17,
+    "level_erl": 0.0392
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 243,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "And it's hot.",
+    "Yes.",
+    "is hot."
+   ],
+   "wall_s": 14.2
+  },
+  "cold4_k4_g0_1": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 836.0,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.1,
+    "last_vad_stop": 5038.8,
+    "reply_audio_starts": [
+     3020.3,
+     5238.1,
+     5575.5
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 4.65,
+    "frames_clamped": 16,
+    "fg_copies": 32,
+    "capture_stamped_frames": 425,
+    "fg_resets": 5,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 120,
+    "level_cold_erle_db": 4.0,
+    "aec_converged": true,
+    "level_unlocked_frames": 73,
+    "level_erl": 0.0552
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 268,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Stop!"
+   ],
+   "wall_s": 14.0
+  },
+  "cold4_k4_g0_2": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 625.6,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.5,
+    "last_vad_stop": 4911.9,
+    "reply_audio_starts": [
+     3066.0,
+     5027.1
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.99,
+    "frames_clamped": 11,
+    "fg_copies": 2,
+    "capture_stamped_frames": 425,
+    "fg_resets": 10,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 67,
+    "level_cold_erle_db": 4.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0477
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 158,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "And bye!"
+   ],
+   "wall_s": 14.2
+  },
+  "cold4_k4_g0_3": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4403.2,
+    "last_vad_stop": 2650.8,
+    "reply_audio_starts": [
+     2954.5
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.69,
+    "frames_clamped": 10,
+    "fg_copies": 0,
+    "capture_stamped_frames": 425,
+    "fg_resets": 0,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 4.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 41,
+    "level_cold_erle_db": 4.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0961
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 100,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ],
+   "wall_s": 14.0
+  },
+  "cold6_k2_g0_1": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.7,
+    "last_vad_stop": 2705.7,
+    "reply_audio_starts": [
+     3100.0
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.97,
+    "frames_clamped": 10,
+    "fg_copies": 0,
+    "capture_stamped_frames": 425,
+    "fg_resets": 0,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 2.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 38,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0607
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 100,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ],
+   "wall_s": 14.1
+  },
+  "cold6_k2_g0_2": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4403.1,
+    "last_vad_stop": 2695.9,
+    "reply_audio_starts": [
+     3036.3
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.63,
+    "frames_clamped": 11,
+    "fg_copies": 0,
+    "capture_stamped_frames": 425,
+    "fg_resets": 0,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 2.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 35,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0793
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 101,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ],
+   "wall_s": 14.1
+  },
+  "cold6_k2_g0_3": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.1,
+    "last_vad_stop": 2679.1,
+    "reply_audio_starts": [
+     3064.6
+    ]
+   },
+   "replies_cancelled": 0,
+   "echo_guard": {
+    "backend": "mdf",
+    "postfilter": 1.0,
+    "frames": 425,
+    "max_residual_ratio_during_playback": 1.0,
+    "proc_ms_max": 0.91,
+    "frames_clamped": 11,
+    "fg_copies": 0,
+    "capture_stamped_frames": 425,
+    "fg_resets": 0,
+    "res_suppressed_frames": 0,
+    "taps_ms": 480,
+    "dual": true,
+    "res_k": null,
+    "res_rho": null,
+    "corr_gated_frames": 0,
+    "last_echo_lag_ms": null,
+    "level_k": 2.0,
+    "level_tau_ms": 60.0,
+    "level_gated_frames": 41,
+    "level_cold_erle_db": 6.0,
+    "aec_converged": false,
+    "level_unlocked_frames": 0,
+    "level_erl": 0.0538
+   },
+   "sim_echo": {
+    "db": -12.0,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 100,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ],
+   "wall_s": 13.9
+  }
+ }
+}

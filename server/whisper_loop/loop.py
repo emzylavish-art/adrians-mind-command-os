@@ -262,6 +262,8 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
                           level_k=float(_lk) if _lk else None,
                           level_tau_ms=float(os.environ.get("VS_ECHO_LEVEL_TAU_MS", "60")),
                           level_lag_ms=float(os.environ.get("VS_ECHO_LEVEL_LAG_MS", "60")),
+                          level_cold_erle_db=float(os.environ["VS_ECHO_LEVEL_COLD_ERLE_DB"]) if os.environ.get("VS_ECHO_LEVEL_COLD_ERLE_DB") else None,
+                          level_cold_frames=int(os.environ.get("VS_ECHO_LEVEL_COLD_FRAMES", "3")),
                           backend=_eg_mode,
                           postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")))
         on_out = playback_tap(ec.ref, on_out)
@@ -576,6 +578,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k,
                 "res_rho": echo_proc.res_rho, "corr_gated_frames": echo_proc.corr_gated, "last_echo_lag_ms": None if echo_proc.last_lag is None else echo_proc.last_lag / 16,
                 "level_k": echo_proc.level_k, "level_tau_ms": echo_proc.level_tau_ms, "level_gated_frames": echo_proc.level_gated,
+                "level_cold_erle_db": echo_proc.level_cold_erle_db, "aec_converged": echo_proc._aec_converged,
+                "level_unlocked_frames": echo_proc.level_unlocked_frames,
                 "level_erl": None if echo_proc._level_erl is None else round(echo_proc._level_erl, 4)},
             "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
             "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),

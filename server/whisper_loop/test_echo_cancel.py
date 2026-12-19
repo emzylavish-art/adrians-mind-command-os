@@ -219,3 +219,57 @@ def test_echo_cancel_mdf_backend_cancels_reverb_echo():
     orig = echo[50 * 320:100 * 320]
     erle = 10 * np.log10((np.mean(orig ** 2) + 1e-9) / (np.mean(res ** 2) + 1e-9))
     assert ec.backend == "mdf" and ec.guard.copies > 0 and erle > 12.0
+
+
+def test_cold_start_level_gate_releases_once_mdf_converges():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(41)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 4000, 16000 * 3)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    n_ir = int(16000 * 0.3)
+    t = np.arange(n_ir) / 16000.0
+    tail = np.random.default_rng(77).normal(0, 1, n_ir) * 10 ** (-3 * t / 0.3)
+    tail[0] = 0.0
+    tail *= 0.7 / np.sqrt((tail ** 2).sum())
+    tail[0] = 0.7
+    ir = tail / np.sqrt((tail ** 2).sum())
+    echo = 0.25 * np.convolve(np.concatenate([np.zeros(d), x[:-d]]), ir)[:len(x)]
+    # Moderate user speech after 1.6 s (well after MDF has converged)
+    user = np.zeros_like(echo)
+    user[80 * 320:110 * 320] = rng.normal(0, 1200, 30 * 320)
+    mic = echo + user
+
+    ec = EchoCancelIn(
+        ref, taps_ms=480, backend="mdf", postfilter=1.0,
+        level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0, res_gain=0.0,
+        level_cold_erle_db=6.0, level_cold_frames=3,
+    )
+    async def push(f, dd): pass
+    ec.push_frame = push
+
+    async def go():
+        gated_early = 0
+        gated_dt = 0
+        for n in range(110):
+            before = ec.level_gated
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+            if n < 30 and ec.level_gated > before:
+                gated_early += 1
+            if n >= 80 and ec.level_gated > before:
+                gated_dt += 1
+        return gated_early, gated_dt
+
+    gated_early, gated_dt = asyncio.run(go())
+    assert gated_early > 0, "cold-start gate should suppress early unconverged echo"
+    assert ec._aec_converged, "MDF should converge and unlock the cold-start gate"
+    assert ec.level_unlocked_frames > 0, "gate should release frames after convergence"
+    assert gated_dt == 0, f"converged double-talk should not be level-gated: {gated_dt}"

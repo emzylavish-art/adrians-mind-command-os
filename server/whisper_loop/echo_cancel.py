@@ -61,6 +61,7 @@ class EchoCancelIn(FrameProcessor):
                  res_k: float | None = None, res_gain: float = 0.1, res_rho: float | None = None,
                  maxlag_ms: float = 200, hist_ms: float = 400,
                  level_k: float | None = None, level_tau_ms: float = 60.0, level_lag_ms: float = 60.0,
+                 level_cold_erle_db: float | None = None, level_cold_frames: int = 3,
                  backend: str = "nlms", postfilter: float = 0.0, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
@@ -98,6 +99,18 @@ class EchoCancelIn(FrameProcessor):
         self._erl_hist: deque[float] = deque(maxlen=21)
         self._level_erl: float | None = None
         self.level_gated = 0
+        # hybrid cold-start convergence gate (opt-in, level_cold_erle_db): arm the level gate only
+        # while the adaptive filter is unconverged (cold start or after a foreground reset), and
+        # release it once the filter achieves >= level_cold_erle_db ERLE for level_cold_frames
+        # consecutive active-playback frames so converged double-talk passes untouched (cycle 085).
+        self.level_cold_erle_db = level_cold_erle_db
+        self.level_cold_frames = max(1, int(level_cold_frames))
+        self._unlock_ratio = (10.0 ** (-level_cold_erle_db / 10.0)) if level_cold_erle_db is not None else None
+        self._aec_converged = False
+        self._conv_streak = 0
+        self._last_resets = 0
+        self._reset_copies = 0
+        self.level_unlocked_frames = 0
 
         self.frames = 0
         self.max_ratio_during_playback = 0.0
@@ -164,6 +177,19 @@ class EchoCancelIn(FrameProcessor):
             self.frames += 1
             if np.any(r):
                 self.max_ratio_during_playback = max(self.max_ratio_during_playback, self.guard.residual_ratio())
+            if self._unlock_ratio is not None:
+                if self.guard.resets > self._last_resets:
+                    self._last_resets = self.guard.resets
+                    self._reset_copies = self.guard.copies
+                    self._aec_converged = False
+                    self._conv_streak = 0
+                elif not self._aec_converged and float(r @ r) > 1e6:
+                    if self.guard.copies > self._reset_copies and self.guard.residual_ratio() <= self._unlock_ratio:
+                        self._conv_streak += 1
+                        if self._conv_streak >= self.level_cold_frames:
+                            self._aec_converged = True
+                    else:
+                        self._conv_streak = 0
             # never add energy: a filter that adapted on double-talk would otherwise inject the bot's
             # own reply into the mic (measured cycle 069: STT transcribed it as a new user turn)
             if float(e @ e) > float(mic.astype(np.float64) @ mic.astype(np.float64)):
@@ -171,7 +197,12 @@ class EchoCancelIn(FrameProcessor):
             mic_f = mic.astype(np.float64)
             t_ref = t_cap if t_cap is not None else t
             corr_hit = self.res_rho is not None and self._echo_dominated(mic_f, t_ref)
-            level_hit = self.level_k is not None and self._level_echo_dominated(mic_f, t_ref)
+            raw_level_hit = self.level_k is not None and self._level_echo_dominated(mic_f, t_ref)
+            if raw_level_hit and self._unlock_ratio is not None and self._aec_converged:
+                self.level_unlocked_frames += 1
+                level_hit = False
+            else:
+                level_hit = raw_level_hit
             if corr_hit:
                 self.corr_gated += 1
             if level_hit:
