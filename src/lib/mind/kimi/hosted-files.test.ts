@@ -82,3 +82,22 @@ after(async () => {
   await globals.__pgBootstrapPromise__;
   if (globals.__pgliteInstance__) await (await globals.__pgliteInstance__).close();
 });
+
+test("unconfirmed hosted persistence is reported as unknown and requires reconciliation", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "c1-hosted-unknown-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const response = await runHostedFileOperation(
+    { operation: "write", path: "new.txt", content: "locally verified", expectedMissing: true },
+    "dev-user",
+    { root, save: async () => false },
+  );
+  assert.equal(response.status, 503);
+  const result = await response.json();
+  assert.equal(result.ok, false);
+  assert.equal(result.applied, "filesystem");
+  assert.equal(result.outcome, "unknown");
+  assert.equal(result.reconciliationRequired, true);
+  assert.equal(result.error.includes("was not saved"), false);
+  assert.equal(result.error.includes("not confirmed"), true);
+  assert.equal(readFileSync(join(root, "new.txt"), "utf8"), "locally verified");
+});
