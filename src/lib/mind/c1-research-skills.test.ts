@@ -181,3 +181,32 @@ test("bounded inspection respects the emergency boundary before each batch", asy
   assert.equal(result.evidence?.filter(item => item.status === "inspected").length, 2);
   assert.ok(result.report?.uncertainties.some(line => line.includes("emergency-stop boundary")));
 });
+
+test("research search half-open trials close on a 2xx empty result, an unreadable body, and a client refusal", async () => {
+  const { performSearch } = await import("./research.ts");
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 70_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-research:research:search";
+  const reply = (status: number, body: string) => (async () => new Response(body, { status })) as unknown as typeof fetch;
+  const run = (status: number, body: string) => performSearch({
+    query: "pier nine", endpoint: "https://search.invalid/query", key: "fixture-key",
+    fetchImpl: reply(status, body), circuits, circuitKey: key,
+  });
+  const opened = await run(503, "{}");
+  assert.equal(opened.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const empty = await run(200, JSON.stringify({ results: [] }));
+  assert.equal(empty.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  await run(503, "{}");
+  clock += 5_000;
+  const unreadable = await run(200, "not json");
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  await run(503, "{}");
+  clock += 5_000;
+  await run(400, "{}");
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});

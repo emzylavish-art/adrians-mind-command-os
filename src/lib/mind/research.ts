@@ -326,7 +326,12 @@ async function performSingleSearch(input: {
       body: JSON.stringify({ query: text }),
     });
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "ResearchDispatchBlocked") { bound.cleanup(); return { ok: false, configured: true, citations: [], error: caught.message }; }
+    if (caught instanceof Error && caught.name === "ResearchDispatchBlocked") {
+      // A blocked dispatch never reached the provider: release any trial lease.
+      circuits?.success(circuitKey);
+      bound.cleanup();
+      return { ok: false, configured: true, citations: [], error: caught.message };
+    }
     if (!input.signal?.aborted) circuits?.failure(circuitKey, { status: null });
     if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
       bound.cleanup();
@@ -338,6 +343,8 @@ async function performSingleSearch(input: {
   try {
     if (!response.ok) {
       if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+      // A non-retryable refusal still means the provider answered: release any trial lease.
+      else circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: `The search provider returned ${response.status}. No citations were created.` };
     }
     let raw: string;
@@ -350,12 +357,15 @@ async function performSingleSearch(input: {
       return { ok: false, configured: true, citations: [], error: "The search provider returned an unreadable result. No citations were created." };
     }
     if (Buffer.byteLength(raw, "utf8") > MAX_SEARCH_RESPONSE_BYTES) {
+      // The provider answered 2xx; an oversize body is not a transport outage.
+      circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: "The search provider returned a result that is too large. No citations were created." };
     }
     let payload: unknown;
     try {
       payload = JSON.parse(raw) as unknown;
     } catch {
+      circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: "The search provider returned an unreadable result. No citations were created." };
     }
     const hits =
@@ -364,6 +374,7 @@ async function performSingleSearch(input: {
         : [];
     const citations = normalizeCitations(hits, { query: text, retrievedAt: new Date().toISOString() });
     if (!citations.length) {
+      circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: "The search returned no usable sources. No citations were created." };
     }
     const record = payload as Record<string, unknown>;
