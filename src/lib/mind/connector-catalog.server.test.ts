@@ -146,3 +146,23 @@ test("NPM discovery bounds query and pagination and handles upstream rate limits
   assert.equal(limited.ok, false);
   if (!limited.ok) assert.match(limited.error, /HTTP 429/);
 });
+
+test("live catalog breakers resolve half-open trials on non-outage answers", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 5_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "pipedream-components";
+  const outage: typeof fetch = async () => Response.json({ message: "boom" }, { status: 503 });
+  const refused: typeof fetch = async () => Response.json({ message: "not found" }, { status: 404 });
+  const malformed: typeof fetch = async () => new Response("not json", { status: 200, headers: { "content-type": "application/json" } });
+  await readLiveComponentCatalog({ fetchImpl: outage, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const missing = await readLiveComponentCatalog({ fetchImpl: refused, circuits });
+  assert.equal(missing.ok, true, "falls back to the bundled snapshot");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 is a live catalog answer, not an outage");
+  await readLiveComponentCatalog({ fetchImpl: outage, circuits });
+  clock += 5_000;
+  await readLiveComponentCatalog({ fetchImpl: malformed, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx body is not an outage");
+});
