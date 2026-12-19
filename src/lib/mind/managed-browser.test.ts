@@ -287,10 +287,11 @@ test("a worker 403 refusal or a malformed frame resolves a half-open browser tri
   let clock = 4_000_000;
   const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
   const key = "owner:trial-owner:browser:worker";
-  let mode: "ok" | "outage" | "refused" | "malformed" = "ok";
+  let mode: "ok" | "outage" | "refused" | "malformed" | "broken" = "ok";
   const worker = async (_id: string, input: BrowserInput) => {
     if (mode === "outage") throw Object.assign(new Error("Worker action unconfirmed"), { status: 503 });
     if (mode === "refused") throw Object.assign(new Error("Worker action unconfirmed"), { status: 403 });
+    if (mode === "broken") throw Object.assign(new TypeError("body stream broke"), { answered: true });
     if (mode === "malformed") return { phase: "managed", frame: { image: "not-a-jpeg", path: "/" } } as const;
     const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
     return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
@@ -326,6 +327,20 @@ test("a worker 403 refusal or a malformed frame resolves a half-open browser tri
   const malformed = state(await request("takeover", { revision: backThird.revision }));
   assert.equal(malformed.phase, "uncertain");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed worker frame is not an outage");
+  // A broken 2xx body from the provider is marked answered where it was read.
+  mode = "ok";
+  const backThird2 = state(await request("recover", { revision: malformed.revision }));
+  mode = "outage";
+  const outageThird = state(await request("takeover", { revision: backThird2.revision }));
+  assert.equal(outageThird.phase, "uncertain");
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  mode = "ok";
+  const backFourth = state(await request("recover", { revision: outageThird.revision }));
+  mode = "broken";
+  const broken = state(await request("takeover", { revision: backFourth.revision }));
+  assert.equal(broken.phase, "uncertain");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a broken 2xx provider body is not an outage");
 });
 
 test("a post-admission session guard resolves a half-open browser trial without reaching the worker", async t => {
