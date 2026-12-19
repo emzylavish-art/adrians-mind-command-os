@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a local voice usage-ledger failure from counting as an upstream provider failure and opening the voice:session / voice:tts breakers.",
+  "constraints": "Behaviour on a tracker.error stays the same for the caller (ok:false, dispatched:false, HTTP 503); only the breaker failure record is removed. Genuine upstream failures still record status and Retry-After.",
+  "sourceOfTruth": "src/lib/mind/voice/http.server.ts, src/lib/mind/voice/http-budget.test.ts, docs/integrations/resilience.md.",
+  "scope": "Remove the circuits.failure call in both tracker.error branches of handleVoiceSession and handleVoiceTts, add a regression test, document it.",
+  "acceptanceCriteria": [
+    "A throwing recordUsage leaves the tts breaker closed and sends zero provider requests.",
+    "The existing voice HTTP budget/circuit tests still pass.",
+    "tsc passes."
+  ],
+  "implementation": {
+    "summary": "Dropped the breaker failure on tracker.error in the voice session and TTS routes; added a test asserting the breaker stays closed with no dispatch.",
+    "files": [
+      "src/lib/mind/voice/http.server.ts",
+      "src/lib/mind/voice/http-budget.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (http-budget, stage-circuit, call-circuit, client-secret) -> 25 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "If the usage ledger is down persistently, voice calls now fail closed per-request (503) without ever pausing the upstream breaker, which is the intended distinction."
+}

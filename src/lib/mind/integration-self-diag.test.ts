@@ -569,3 +569,181 @@ describe("github skill source circuit evidence", () => {
     assert.equal(elapsed.capabilities.some((item) => item.id === "github:skill-source"), false);
   });
 });
+
+describe("paperclip bridge circuit evidence", () => {
+  it("only claims a paused paperclip surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "paperclip:snapshot"), false);
+    const paused = report({ integrationCircuits: { "paperclip:snapshot": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "paperclip:snapshot")!;
+    assert.equal(cap.kind, "paperclip-bridge");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "paperclip:snapshot")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "paperclip:snapshot": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "paperclip:snapshot"), false);
+  });
+});
+
+describe("notification delivery circuit evidence", () => {
+  it("only claims a paused notification surface while delivery breakers are open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "notification:delivery"), false);
+    const paused = report({ integrationCircuits: { "notification:delivery": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "notification:delivery")!;
+    assert.equal(cap.kind, "notification");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "notification:delivery")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "notification:delivery": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "notification:delivery"), false);
+  });
+});
+
+describe("media generation circuit evidence", () => {
+  it("only claims a paused media-generation surface while an imagine or video breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "media:generation"), false);
+    const paused = report({ integrationCircuits: { "media:generation": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "media:generation")!;
+    assert.equal(cap.kind, "media-generation");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "media:generation")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "media:generation": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "media:generation"), false);
+  });
+});
+
+describe("notion turn circuit evidence", () => {
+  it("reports the built-in Notion turn as paused only while the owner breaker is open", async () => {
+    const now = NOW;
+    const openUntil = "2026-12-17T12:05:00Z";
+    const paused = report({
+      integrationCircuits: { "notion:turn": { state: "open", openUntil } },
+    });
+    const cap = paused.capabilities.find((entry) => entry.id === "notion:turn");
+    assert.ok(cap, "paused notion turn capability present");
+    assert.equal(cap?.usable, false);
+    assert.equal(cap?.blockedReason, "circuit_open");
+    assert.equal(paused.health.rows.some((row) => row.id === "notion:turn"), true, "catalogue carries the notion turn row");
+
+    const expired = report({
+      now,
+      integrationCircuits: { "notion:turn": { state: "open", openUntil: "2026-12-17T11:59:00Z" } },
+    });
+    assert.equal(expired.capabilities.some((entry) => entry.id === "notion:turn"), false, "an expired openUntil is not reported paused");
+
+    const closed = report({
+      now,
+      integrationCircuits: { "notion:turn": { state: "closed", openUntil: null } },
+    });
+    assert.equal(closed.capabilities.some((entry) => entry.id === "notion:turn"), false);
+  });
+});
+
+describe("cross-provider failover readiness", () => {
+  it("reports paused and usable chat providers honestly and never claims an automatic reroute", () => {
+    const grok = { id: "grok", label: "xAI", configured: true, inferenceVerified: false } as const;
+    const paused = report({
+      providers: [{ ...grok }],
+      providerCircuits: { grok: { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.deepEqual(paused.failover.pausedProviders, ["grok"]);
+    assert.deepEqual(paused.failover.usableProviders, []);
+    assert.equal(paused.failover.survivesOutage, false);
+    assert.match(paused.failover.note, /Every chat provider is paused/);
+    assert.match(paused.failover.note, /No automatic switch/);
+
+    const survived = report({
+      providers: [
+        { ...grok },
+        { id: "openrouter", label: "OpenRouter", configured: true, inferenceVerified: false } as const,
+      ],
+      providerCircuits: { grok: { state: "open", openUntil: "2026-12-17T12:05:00Z" } },
+    });
+    assert.deepEqual(survived.failover.pausedProviders, ["grok"]);
+    assert.equal(survived.failover.usableProviders.includes("openrouter"), true);
+    assert.equal(survived.failover.survivesOutage, true);
+    assert.match(survived.failover.note, /nothing is rerouted automatically/);
+
+    const calm = report({ providers: [{ ...grok }] });
+    assert.equal(calm.failover.survivesOutage, false);
+    assert.match(calm.failover.note, /failover was not needed/);
+    assert.doesNotMatch(selfDiagnosticSummary(calm), /paused/);
+    assert.match(selfDiagnosticSummary(survived), /Paused: grok/);
+  });
+});
+
+describe("diagnostics oauth loop covers every connector", () => {
+  it("iterates CONNECTOR_IDS instead of a fixed connector list so hyperbrowser is included", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /const \{ CONNECTOR_IDS \} = await import\("\.\/connectors\/store"\)/);
+    assert.match(source, /for \(const connector of CONNECTOR_IDS\) \{/);
+    assert.doesNotMatch(source, /for \(const connector of \["notion", "youtube"/);
+  });
+});
+
+describe("kimi catalogue circuit evidence", () => {
+  it("only claims a paused kimi catalogue surface while the breaker is open and unexpired", () => {
+    assert.equal(report().capabilities.some((item) => item.id === "kimi:catalog"), false);
+    const paused = report({ integrationCircuits: { "kimi:catalog": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "kimi:catalog")!;
+    assert.equal(cap.kind, "kimi-catalog");
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "kimi:catalog")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+    const elapsed = report({ integrationCircuits: { "kimi:catalog": { state: "open", openUntil: "2026-12-17T11:55:00Z" } } });
+    assert.equal(elapsed.capabilities.some((item) => item.id === "kimi:catalog"), false);
+  });
+
+  it("diagnostics snapshot the owner's kimi:plugins breaker into the kimi:catalog id", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /"owner:" \+ context\.userId \+ ":kimi:plugins"/);
+    assert.match(source, /integrationCircuits\["kimi:catalog"\]/);
+  });
+});
+
+describe("diagnostics reports unnamed owner-scoped breakers", () => {
+  it("enumerates open owner keys and skips ones already named", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /sharedIntegrationCircuits\.openKeys\(\)/);
+    assert.match(source, /key\.startsWith\(ownerPrefix\)/);
+    assert.match(source, /integrationCircuits\["owner:" \+ short\]/);
+    assert.match(source, /namedPrefixes\.some/);
+  });
+});
+
+describe("diagnostics sweeps open owner-scoped provider breakers", () => {
+  it("reads open provider keys so per-connection custom:<id> breakers surface", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /sharedProviderCircuits\.openKeys\(\)/);
+    assert.match(source, /providerOwnerPrefix/);
+  });
+});
+
+describe("diagnostics surface process-wide catalogue breakers", () => {
+  it("wires the process-wide catalogue collector into the diagnostics report", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /collectProcessWideCatalogCircuits\(sharedIntegrationCircuits\)/);
+  });
+});
+
+describe("custom-connection surface follows the process-wide catalogue breakers", () => {
+  it("pauses the custom-connection surface when a public catalogue breaker is open", () => {
+    const base = report();
+    assert.equal(base.capabilities.some((item) => item.id === "custom:connection"), false);
+    const paused = report({ integrationCircuits: { "catalog:apis-guru": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "custom:connection")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "custom:connection")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+  });
+});

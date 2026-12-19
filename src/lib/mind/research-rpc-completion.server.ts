@@ -17,7 +17,7 @@ export async function completeResearchRpc(input: Input, deps: Dependencies = {})
   const depth = input.deep ? "deep" as const : "quick" as const;
   let result = input.result;
   if (input.inspect) {
-    result = await (deps.enrich ?? enrichResearchResult)(result, input.query, result.ok ? depth : "quick", { beforeInspect: input.mayInspect });
+    result = await (deps.enrich ?? enrichResearchResult)(result, input.query, result.ok ? depth : "quick", { beforeInspect: input.mayInspect, circuitKey: "owner:" + input.owner + ":research:source" });
   }
   const evidenceSummary = result.summary || "";
   const answer = result.providerAnswer?.trim();

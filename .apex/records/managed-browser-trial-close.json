@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open managed-browser breaker leases when the worker answered or a guard stopped the action.",
+  "constraints": "408/429/5xx worker replies, transport throws and timeouts still record breaker failures with Retry-After on 429; the open-circuit refusal never records success; session shapes and refusal messages are unchanged.",
+  "sourceOfTruth": "src/lib/mind/managed-browser.server.ts, src/lib/mind/managed-browser.test.ts, docs/integrations/resilience.md.",
+  "scope": "Classify worker failures as answered vs outage in recordWorkerFailure; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 worker reply opens the per-owner browser breaker; a 403 refusal and a malformed worker frame each close it on the trial.",
+    "Existing managed browser tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Taught recordWorkerFailure to record breaker success for non-retryable statuses and post-2xx frame or halt defects, and added a regression test.",
+    "files": [
+      "src/lib/mind/managed-browser.server.ts",
+      "src/lib/mind/managed-browser.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test managed-browser.test.ts -> 9 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A permanently refusing worker keeps its per-owner breaker closed; real timeouts still pause it."
+}

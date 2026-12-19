@@ -206,3 +206,76 @@ test("a rate-limit reset time extends the breaker cooldown beyond the default", 
   assert.equal(snapshot.state, "open");
   assert.equal(Date.parse(snapshot.openUntil ?? "") > clock + 5_000, true, "reset window extends the cooldown");
 });
+
+test("a 503 with Retry-After records the real status and header on the watch breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const now = () => Date.parse("2026-12-10T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "owner-1" }, {
+    fetchImpl: (async () => new Response("{}", { status: 503, headers: { "retry-after": "120" } })) as unknown as typeof fetch,
+    save: async () => ({ reportId: "x", revision: 1 }) as never,
+    list: async () => ({ items: [], nextCursor: null }) as never,
+    now: () => new Date(now()),
+    circuits,
+    circuitKey: "owner:owner-1:github:watch",
+  });
+  assert.equal(result.ok, false);
+  const snap = circuits.snapshot("owner:owner-1:github:watch");
+  assert.equal(snap?.state, "open");
+  assert.equal(snap?.openUntil, new Date(now() + 120_000).toISOString(), "Retry-After: 120 extends the breaker pause");
+});
+
+test("a 404 repository is recorded as a 404 and does not trip the breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const now = () => Date.parse("2026-12-10T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const result = await inspectGithubRepository({ repository: "acme/missing", accountOwnerId: "owner-1" }, {
+    fetchImpl: (async () => new Response("{}", { status: 404 })) as unknown as typeof fetch,
+    save: async () => ({ reportId: "x", revision: 1 }) as never,
+    list: async () => ({ items: [], nextCursor: null }) as never,
+    now: () => new Date(now()),
+    circuits,
+    circuitKey: "owner:owner-1:github:watch",
+  });
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot("owner:owner-1:github:watch")?.state, "closed", "a 404 is a client error, not an outage");
+});
+
+
+test("a 404 answer during a half-open trial closes the watch breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = Date.parse("2026-12-10T12:00:00.000Z");
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const key = "owner:owner-trial:github:watch";
+  const deps = (status: number) => ({
+    fetchImpl: (async () => new Response("{}", { status })) as unknown as typeof fetch,
+    save: async () => ({ reportId: "x", revision: 1 }) as never,
+    list: async () => ({ items: [], nextCursor: null }) as never,
+    now: () => new Date(clock),
+    circuits,
+    circuitKey: key,
+  });
+  await inspectGithubRepository({ repository: "acme/trial", accountOwnerId: "owner-trial" }, deps(503));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const result = await inspectGithubRepository({ repository: "acme/trial", accountOwnerId: "owner-trial" }, deps(404));
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 is a live GitHub API answer, not an outage");
+});
+
+test("a malformed 2xx GitHub payload resolves a half-open watch trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-shape:github:watch";
+  const base = { fetchImpl: async () => Response.json({ message: "boom" }, { status: 503 }), now: () => new Date(clock), save: async () => ({ reportId: "r", revision: 1 }), list: async () => ({ items: [], nextCursor: null }), circuits, circuitKey: key };
+  await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-shape" }, base);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const malformed = await inspectGithubRepository({ repository: "acme/repo", accountOwnerId: "owner-shape" }, {
+    ...base,
+    fetchImpl: async () => new Response("not json", { status: 200, headers: { "content-type": "application/json" } }),
+  });
+  assert.equal(malformed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "malformed 2xx JSON from GitHub is an answer, not an outage");
+});

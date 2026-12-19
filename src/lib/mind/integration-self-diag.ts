@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification" | "media-generation" | "notion-turn" | "kimi-catalog";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -111,6 +111,15 @@ export type SelfDiagnosticInput = {
   now?: number;
 };
 
+/** Honest cross-provider failover read: which chat providers are usable right now, and whether an outage leaves a survivor. Nothing here reroutes a request on its own. */
+export type FailoverReadiness = {
+  usableProviders: string[];
+  pausedProviders: string[];
+  /** true only when at least one chat provider is usable while another is paused. */
+  survivesOutage: boolean;
+  note: string;
+};
+
 export type SelfDiagnosticReport = {
   generatedAt: string;
   health: IntegrationHealthRegister;
@@ -119,6 +128,8 @@ export type SelfDiagnosticReport = {
   blockers: Record<string, number>;
   /** True only when a bounded operation succeeded within the freshness window. */
   anyOperational: boolean;
+  /** Cross-provider failover readiness derived from provider capabilities; never triggers a reroute. */
+  failover: FailoverReadiness;
 };
 
 function connectorBlockedReason(status: ConnectorSelfDiagnostic["status"], configured: boolean, circuit?: { state: string; openUntil?: string | null }, now = Date.now()): string | null {
@@ -341,10 +352,25 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
 
   {
     const customCircuit = input.integrationCircuits?.["custom:connection"];
-    const customPaused = Boolean(customCircuit && customCircuit.state === "open"
-      && (!customCircuit.openUntil || !Number.isFinite(Date.parse(customCircuit.openUntil)) || Date.parse(customCircuit.openUntil) > now));
+    const customOpen = (circuit: { state?: string; openUntil?: string | null } | undefined) => Boolean(circuit && circuit.state === "open"
+      && (!circuit.openUntil || !Number.isFinite(Date.parse(circuit.openUntil)) || Date.parse(circuit.openUntil) > now));
+    // The custom-connection catalogue lookups are the process-wide public
+    // catalogue breakers (pipedream-components, apis-guru, npm-registry-search).
+    // An open one pauses that surface; the legacy custom:connection key is still
+    // honoured for callers that pass it directly.
+    const catalogCircuits = ["catalog:pipedream-components", "catalog:apis-guru", "catalog:npm-registry-search"]
+      .map((key) => input.integrationCircuits?.[key])
+      .filter((circuit): circuit is { state: string; openUntil?: string | null } =>
+        Boolean(circuit && customOpen(circuit)));
+    const catalogOpenUntil = catalogCircuits
+      .map((circuit) => circuit.openUntil)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+      .at(-1) ?? null;
+    const customPaused = customOpen(customCircuit) || catalogCircuits.length > 0;
+    const pausedUntil = customOpen(customCircuit) ? customCircuit?.openUntil ?? null : catalogOpenUntil;
     if (customPaused) {
-      evidence["custom:connection"] = { ...(evidence["custom:connection"] ?? { implemented: true, configured: null, authenticated: null, tested: null }), note: "Custom connection calls are paused after repeated upstream failures; next explicit attempt after " + String(customCircuit?.openUntil ?? "the cooldown") + "." };
+      evidence["custom:connection"] = { ...(evidence["custom:connection"] ?? { implemented: true, configured: null, authenticated: null, tested: null }), note: "Custom connection calls are paused after repeated upstream failures; next explicit attempt after " + String(pausedUntil ?? "the cooldown") + "." };
     }
     // No custom-connection inventory is read here, so the surface is claimed only
     // when a paused breaker proves calls are currently blocked.
@@ -368,7 +394,7 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     if (researchPaused) {
       evidence["research:search"] = {
         implemented: true, configured: null, authenticated: null, tested: null,
-        note: "Research web search is paused after repeated upstream failures; next explicit attempt after " + String(researchCircuit?.openUntil ?? "the cooldown") + ".",
+        note: "Research web search or source-page inspection is paused after repeated upstream failures; next explicit attempt after " + String(researchCircuit?.openUntil ?? "the cooldown") + ".",
       };
       capabilities.push({
         id: "research:search",
@@ -416,6 +442,111 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
         id: "github:repository-watch",
         label: "GitHub repository watch",
         kind: "github-watch",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const paperclipCircuit = input.integrationCircuits?.["paperclip:snapshot"];
+    const paperclipPaused = Boolean(paperclipCircuit && paperclipCircuit.state === "open"
+      && (!paperclipCircuit.openUntil || !Number.isFinite(Date.parse(paperclipCircuit.openUntil)) || Date.parse(paperclipCircuit.openUntil) > now));
+    if (paperclipPaused) {
+      evidence["paperclip:snapshot"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Paperclip status checks are paused after repeated upstream failures; next explicit attempt after " + String(paperclipCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "paperclip:snapshot",
+        label: "Paperclip bridge",
+        kind: "paperclip-bridge",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const mediaGenerationCircuit = input.integrationCircuits?.["media:generation"];
+    const mediaGenerationPaused = Boolean(mediaGenerationCircuit && mediaGenerationCircuit.state === "open"
+      && (!mediaGenerationCircuit.openUntil || !Number.isFinite(Date.parse(mediaGenerationCircuit.openUntil)) || Date.parse(mediaGenerationCircuit.openUntil) > now));
+    if (mediaGenerationPaused) {
+      evidence["media:generation"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "xAI image and video generation is paused after repeated upstream failures; next explicit attempt after " + String(mediaGenerationCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "media:generation",
+        label: "xAI media generation",
+        kind: "media-generation",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const notionTurnCircuit = input.integrationCircuits?.["notion:turn"];
+    const notionPaused = Boolean(notionTurnCircuit && notionTurnCircuit.state === "open"
+      && (!notionTurnCircuit.openUntil || !Number.isFinite(Date.parse(notionTurnCircuit.openUntil)) || Date.parse(notionTurnCircuit.openUntil) > now));
+    if (notionPaused) {
+      evidence["notion:turn"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Built-in Notion reads and appends are paused after repeated upstream failures; next explicit attempt after " + String(notionTurnCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "notion:turn",
+        label: "Built-in Notion read and append",
+        kind: "notion-turn",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const kimiCircuit = input.integrationCircuits?.["kimi:catalog"];
+    const kimiPaused = Boolean(kimiCircuit && kimiCircuit.state === "open"
+      && (!kimiCircuit.openUntil || !Number.isFinite(Date.parse(kimiCircuit.openUntil)) || Date.parse(kimiCircuit.openUntil) > now));
+    if (kimiPaused) {
+      evidence["kimi:catalog"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Kimi's plugin catalogue is paused after repeated upstream failures; next explicit attempt after " + String(kimiCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "kimi:catalog",
+        label: "Kimi plugin catalogue",
+        kind: "kimi-catalog",
+        usable: false,
+        blockedReason: "circuit_open",
+        health: null,
+        nextEvidence: null,
+      });
+    }
+  }
+
+  {
+    const notificationCircuit = input.integrationCircuits?.["notification:delivery"];
+    const notificationPaused = Boolean(notificationCircuit && notificationCircuit.state === "open"
+      && (!notificationCircuit.openUntil || !Number.isFinite(Date.parse(notificationCircuit.openUntil)) || Date.parse(notificationCircuit.openUntil) > now));
+    if (notificationPaused) {
+      evidence["notification:delivery"] = {
+        implemented: true, configured: null, authenticated: null, tested: null,
+        note: "Notification delivery is paused after repeated upstream failures; next explicit attempt after " + String(notificationCircuit?.openUntil ?? "the cooldown") + ".",
+      };
+      capabilities.push({
+        id: "notification:delivery",
+        label: "Workspace notifications",
+        kind: "notification",
         usable: false,
         blockedReason: "circuit_open",
         health: null,
@@ -562,12 +693,27 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
     if (capability.blockedReason) blockers[capability.blockedReason] = (blockers[capability.blockedReason] ?? 0) + 1;
   }
 
+  const providerCaps = capabilities.filter((capability) => capability.kind === "model-provider");
+  const usableProviders = providerCaps.filter((capability) => capability.usable).map((capability) => capability.id.replace(/^provider:/, ""));
+  const pausedProviders = providerCaps.filter((capability) => !capability.usable && capability.blockedReason === "circuit_open").map((capability) => capability.id.replace(/^provider:/, ""));
+  const failover: FailoverReadiness = {
+    usableProviders,
+    pausedProviders,
+    survivesOutage: pausedProviders.length > 0 && usableProviders.length > 0,
+    note: pausedProviders.length === 0
+      ? "No chat provider is paused; failover was not needed."
+      : usableProviders.length > 0
+        ? "Paused: " + pausedProviders.join(", ") + ". Usable now: " + usableProviders.join(", ") + ". The owner still chooses the provider; nothing is rerouted automatically."
+        : "Every chat provider is paused right now. No automatic switch happens; wait for the named retry time or configure another provider key.",
+  };
+
   return {
     generatedAt: health.generatedAt,
     health,
     capabilities,
     blockers,
     anyOperational: health.counts.operational > 0,
+    failover,
   };
 }
 
@@ -576,7 +722,8 @@ export function selfDiagnosticSummary(report: SelfDiagnosticReport): string {
   const usable = report.capabilities.filter((capability) => capability.usable).length;
   const total = report.capabilities.length;
   const blockerText = Object.entries(report.blockers).sort((a, b) => b[1] - a[1]).map(([reason, count]) => `${reason}=${count}`).join(", ") || "none";
-  return `${usable}/${total} integration capability surface(s) usable right now. Blockers: ${blockerText}. Operational evidence: ${report.anyOperational ? "present" : "none"}.`;
+  const failoverText = report.failover.pausedProviders.length > 0 ? ` ${report.failover.note}` : "";
+  return `${usable}/${total} integration capability surface(s) usable right now. Blockers: ${blockerText}. Operational evidence: ${report.anyOperational ? "present" : "none"}.${failoverText}`;
 }
 
 

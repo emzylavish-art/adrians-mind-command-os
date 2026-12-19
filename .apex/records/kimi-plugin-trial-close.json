@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release a half-open Kimi plugin-catalogue breaker lease when the path ends in a no-request return or a non-outage provider answer.",
+  "constraints": "429/408/5xx and transport failures still record failures with Retry-After on 429; catalogue result payloads and error texts are unchanged.",
+  "sourceOfTruth": "src/lib/mind/kimi/plugin-catalog.server.ts, src/lib/mind/kimi/plugin-catalog-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Record breaker success for no-token returns, non-retryable refusals, oversize/paginated/unreadable 2xx bodies; add a regression test.",
+  "acceptanceCriteria": [
+    "A stored-token-less call after an open breaker closes it and contacts nothing.",
+    "Existing Kimi circuit tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added breaker success records on the Kimi catalogue non-outage paths and a regression test for the no-token trial.",
+    "files": [
+      "src/lib/mind/kimi/plugin-catalog.server.ts",
+      "src/lib/mind/kimi/plugin-catalog-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test kimi/plugin-catalog-circuit.test.ts -> 2 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A catalogue that permanently returns unreadable 2xx bodies keeps its breaker closed; real outages still pause it."
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Carry the OpenAI fallback chat's HTTP status and Retry-After through directChatWithFallback so the answer-model breaker records a real status instead of null when the fallback is throttled.",
+  "constraints": "Only adds optional status/retryAfterHeader to openAiDirectChat and the fallback failure; the honest-both error message is unchanged; Retry-After is only forwarded for a 429.",
+  "sourceOfTruth": "src/lib/mind/voice/provider-fallback.ts, src/lib/mind/voice/provider-fallback.test.ts, docs/integrations/resilience.md.",
+  "scope": "Widen the openAiDirectChat return type, capture status/Retry-After on !res.ok, forward them from directChatWithFallback's fallback failure, add a test.",
+  "acceptanceCriteria": [
+    "A throttled OpenAI fallback chat yields status 429 and retryAfterHeader '45' from directChatWithFallback.",
+    "Existing fallback/call-circuit tests still pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Threaded status/retryAfterHeader from openAiDirectChat through directChatWithFallback's fallback failure branch and added a behavioural test.",
+    "files": [
+      "src/lib/mind/voice/provider-fallback.ts",
+      "src/lib/mind/voice/provider-fallback.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (provider-fallback, call-circuit) -> 9 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "call.server.ts's failure regex already matches 'returned 429'/'returned 5xx' in the honest-both message, so status is only attached when the fallback itself returned one."
+}

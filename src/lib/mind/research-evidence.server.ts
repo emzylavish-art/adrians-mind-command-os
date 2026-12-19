@@ -4,9 +4,16 @@ import https from "node:https";
 import { resolveAndPinMcpHostname, type DnsLookupFn } from "./mcp/http-dns-pin.ts";
 import { researchSummary, type ResearchDepth, type ResearchEvidenceReport, type ResearchResult, type ResearchSource } from "./research.ts";
 import { isInspectedSource, mergeSourceObservations } from "./research-evidence-merge.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+/** Process-wide fallback key; owner callers pass owner:<id>:research:source. */
+export const RESEARCH_SOURCE_CIRCUIT_KEY = "research:source";
+
+/** Domain refusals that say nothing about upstream health; never counted as breaker failures. */
+const NON_UPSTREAM_SOURCE_ERROR = /^(?:Source URL is not a public web page\.|Source address is not publicly accessible\.|This source format cannot be inspected\.|Source exceeds the inspection size limit\.|No readable supporting passage was found\.|Source redirected too many times\.)/;
 
 const MAX_SOURCE_BYTES = 128_000;
-type SourceResponse = { status: number; type: string; location: string | null; text: string };
+type SourceResponse = { status: number; type: string; location: string | null; text: string; retryAfter?: string | null };
 export type SourceFetcher = (url: URL, address: string, signal: AbortSignal) => Promise<SourceResponse>;
 
 /** No cookies, provider credentials, or automatic redirects are forwarded to source sites. */
@@ -27,7 +34,7 @@ const pinnedSourceFetch: SourceFetcher = (url, address, signal) => new Promise((
       chunks.push(part);
     });
     response.on("error", reject);
-    response.on("end", () => resolve({ status: response.statusCode ?? 0, type: String(response.headers["content-type"] ?? ""), location: typeof response.headers.location === "string" ? response.headers.location : null, text: Buffer.concat(chunks).toString("utf8") }));
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, type: String(response.headers["content-type"] ?? ""), location: typeof response.headers.location === "string" ? response.headers.location : null, text: Buffer.concat(chunks).toString("utf8"), retryAfter: typeof response.headers["retry-after"] === "string" ? response.headers["retry-after"] : null }));
   });
   const abort = () => request.destroy(new Error("Source inspection stopped."));
   signal.addEventListener("abort", abort, { once: true });
@@ -49,8 +56,23 @@ export function sourcePassage(html: string, query: string): string {
 
 export async function inspectResearchSource(source: ResearchSource, options: {
   signal?: AbortSignal; fetchSource?: SourceFetcher; lookup?: DnsLookupFn; now?: () => Date;
+  circuits?: CircuitRegistry | null; circuitKey?: string;
 } = {}): Promise<ResearchSource> {
   const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(6_000)]) : AbortSignal.timeout(6_000);
+  // Injected fetchSource without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchSource ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = options.circuitKey ?? RESEARCH_SOURCE_CIRCUIT_KEY;
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    const paused: ResearchSource = {
+      ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(),
+      error: "Source inspection is paused after repeated upstream failures. Nothing was fetched. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+      fetchedAt: null, contentHash: null, latestCheck: undefined,
+    };
+    return mergeSourceObservations([source], [paused])[0];
+  }
   try {
     let url = new URL(source.url);
     for (let redirects = 0; redirects <= 2; redirects++) {
@@ -60,17 +82,37 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       if (!pin.ok) throw new Error("Source address is not publicly accessible.");
       const response = await (options.fetchSource ?? pinnedSourceFetch)(url, pin.pinnedAddress, signal);
       if ([301, 302, 303, 307, 308].includes(response.status) && response.location) { url = new URL(response.location, url); continue; }
-      if (response.status < 200 || response.status >= 300) throw new Error(`Source returned HTTP ${response.status}.`);
+      if (response.status < 200 || response.status >= 300) {
+        const failure = new Error(`Source returned HTTP ${response.status}.`) as Error & { retryAfterHeader?: string | null };
+        failure.retryAfterHeader = response.status === 429 ? response.retryAfter ?? null : null;
+        throw failure;
+      }
       if (!/^text\/(?:html|plain)\b/i.test(response.type)) throw new Error("This source format cannot be inspected.");
       if (Buffer.byteLength(response.text) > MAX_SOURCE_BYTES) throw new Error("Source exceeds the inspection size limit.");
       const excerpt = sourcePassage(response.text, source.query);
       if (excerpt.length < 35) throw new Error("No readable supporting passage was found.");
       const at = (options.now?.() ?? new Date()).toISOString();
+      circuits?.success(circuitKey);
       return { ...source, status: "inspected", excerpt, at, fetchedAt: at, contentHash: createHash("sha256").update(response.text).digest("hex"), finalUrl: url.href, error: undefined, latestCheck: undefined };
     }
     throw new Error("Source redirected too many times.");
   } catch (error) {
-    const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: error instanceof Error ? error.message : "Source inspection failed.", fetchedAt: null, contentHash: null, latestCheck: undefined };
+    const message = error instanceof Error ? error.message : "Source inspection failed.";
+    // Upstream signals count: HTTP 429/5xx, transport/timeout; caller aborts and domain refusals do not.
+    const statusMatch = /^Source returned HTTP (\d{3})\./.exec(message);
+    const upstreamStatus = statusMatch ? Number(statusMatch[1]) : null;
+    const isUpstream = upstreamStatus !== null
+      ? (upstreamStatus === 429 || upstreamStatus === 408 || upstreamStatus >= 500)
+      : (!NON_UPSTREAM_SOURCE_ERROR.test(message) && !(message === "Source inspection stopped." && options.signal?.aborted === true));
+    const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
+    if (circuits) {
+      if (isUpstream) circuits.failure(circuitKey, { status: upstreamStatus, retryAfterHeader });
+      // Everything else here (a non-retryable 4xx refusal, 2xx format/size or
+      // excerpt defects, a caller abort, a policy refusal) means the source
+      // answered or the caller stopped: release any half-open trial lease.
+      else circuits.success(circuitKey);
+    }
+    const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: message, fetchedAt: null, contentHash: null, latestCheck: undefined };
     return mergeSourceObservations([source], [failed])[0];
   }
 }

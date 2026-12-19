@@ -170,3 +170,23 @@ test("a repeatedly failing Nuance session mint pauses before any new request", a
   assert.equal(recovered.ok, true);
   assert.equal(circuits.snapshot(key)?.state, "closed");
 });
+
+test("a Nuance trial closes on a 2xx without a session token and on a client refusal", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 6_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-nt:nuance:session";
+  const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  const input = (fetchImpl: typeof fetch) => ({ key: FAKE_KEY, endUserId: "owner-" + "b".repeat(32), camera: false, fetchImpl, circuits, circuitKey: key });
+  await mintNuanceSession(input(reply(503, {})));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  // Nuance answered 2xx but gave no session token: not a transport outage.
+  const unusable = await mintNuanceSession(input(reply(200, {})));
+  assert.equal(unusable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  await mintNuanceSession(input(reply(503, {})));
+  clock += 5_000;
+  await mintNuanceSession(input(reply(400, {})));
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});

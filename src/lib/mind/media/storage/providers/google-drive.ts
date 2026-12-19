@@ -1,4 +1,4 @@
-import { MEDIA_REMOTE_ROOT, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
+import { MEDIA_REMOTE_ROOT, storageHttpError, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
 import { sanitizeFolderSegments, sanitizeStorageFileName } from "../safe-name.ts";
 
 type FetchLike = typeof fetch;
@@ -48,7 +48,7 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
       if (!res.ok) {
-        throw new Error(`Google Drive quota returned ${res.status}`);
+        throw storageHttpError(`Google Drive quota`, res);
       }
       const body = (await res.json()) as {
         storageQuota?: { usage?: string; limit?: string };
@@ -95,7 +95,7 @@ export function createGoogleDriveProvider(fetchImpl: FetchLike = fetch): Storage
         body: asBody(body),
       });
       if (!res.ok) {
-        throw new Error(`Google Drive upload returned ${res.status}`);
+        throw storageHttpError(`Google Drive upload`, res);
       }
       const created = (await res.json()) as { id?: string; name?: string };
       if (!created.id) throw new Error("Google Drive upload returned no file id.");
@@ -125,7 +125,7 @@ async function ensureFolderPath(fetchImpl: FetchLike, token: string, segments: s
       signal: AbortSignal.timeout(15_000),
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
     });
-    if (!listed.ok) throw new Error(`Google Drive folder list returned ${listed.status}`);
+    if (!listed.ok) throw storageHttpError(`Google Drive folder list`, listed);
     const body = (await listed.json()) as { files?: { id?: string }[] };
     const existing = body.files?.[0]?.id;
     if (existing) {
@@ -147,7 +147,7 @@ async function ensureFolderPath(fetchImpl: FetchLike, token: string, segments: s
         parents: parent ? [parent] : undefined,
       }),
     });
-    if (!created.ok) throw new Error(`Google Drive folder create returned ${created.status}`);
+    if (!created.ok) throw storageHttpError(`Google Drive folder create`, created);
     const folder = (await created.json()) as { id?: string };
     if (!folder.id) throw new Error("Google Drive folder create returned no id.");
     parent = folder.id;

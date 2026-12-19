@@ -21,6 +21,10 @@ import { googleAccountIdentity, type GoogleIdentity } from "./google-account.ser
 import { tokenExpiresAt } from "./token-expiry.ts";
 import { readOAuthRecovery, saveOAuthRecovery, withOAuthRecovery } from "./recovery.ts";
 import { readLocalOAuthRecovery } from "./store.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+
+/** Process-wide key: an OAuth token endpoint is shared by every owner for that connector. */
+export const oauthExchangeCircuitKey = (connector: string) => "oauth-exchange:" + connector;
 
 function ownerIdsMatch(a: string, b: string): boolean {
   try {
@@ -46,6 +50,7 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<{
   status: number;
   json: () => Promise<unknown>;
   text: () => Promise<string>;
+  headers?: { get(name: string): string | null };
 }>;
 
 export type TokenAuthStyle = "basic" | "body" | "basic_and_body" | "public";
@@ -190,6 +195,7 @@ export async function exchangeAuthorizationCode(
     expectedOwnerId?: string;
     env?: OAuthProviderEnv;
     fetch?: FetchLike;
+    circuits?: CircuitRegistry | null;
   },
 ): Promise<{ ok: true; public: ConnectionPublic } | { ok: false; error: string }> {
   const env = input.env ?? provider.readEnv();
@@ -237,10 +243,18 @@ export async function exchangeAuthorizationCode(
     body.set("client_secret", env.clientSecret);
   }
   const fetchImpl = input.fetch ?? (globalThis.fetch as FetchLike);
+  // Injected fetch without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = input.circuits === undefined ? (input.fetch ? null : sharedIntegrationCircuits) : input.circuits;
+  const circuitKey = oauthExchangeCircuitKey(provider.id);
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: `${name} token endpoint is paused after repeated upstream failures. Nothing was stored. Try again explicitly after ${admitted.retryAt ?? "the cooldown"}.` };
+  }
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     response = await fetchImpl(env.tokenUrl, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers, body });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: `${name} token endpoint could not be reached. Nothing was stored.` };
   }
   let json = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -248,6 +262,18 @@ export async function exchangeAuthorizationCode(
     json = provider.normalizeTokenJson(json);
   }
   if (!response.ok || !json || typeof json.access_token !== "string") {
+    if (circuits) {
+      if (response.status === 429 || response.status >= 500 || response.status === 408) {
+        circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      } else if (response.ok) {
+        // A 2xx with a missing/unparseable token body is a malformed answer, not
+        // an outage; release any half-open trial lease instead of leaking it.
+        circuits.success(circuitKey);
+      } else {
+        // A non-retryable refusal (400/401/403/404) means the token endpoint answered.
+        circuits.success(circuitKey);
+      }
+    }
     return { ok: false, error: safeTokenExchangeError(response.status) };
   }
   const hints = provider.parseAccount(json);
@@ -279,6 +305,7 @@ export async function exchangeAuthorizationCode(
       expiresAt: tokenExpiresAt(json.expires_in),
       scopeEvidence: typeof json.scope === "string" ? "provider" : "requested",
     });
+    circuits?.success(circuitKey);
     return { ok: true, public: toPublic(provider.id, conn, true) };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Token could not be stored encrypted.";
@@ -362,7 +389,7 @@ export type DisconnectResult = ConnectionPublic & { revokeOk?: boolean; revokeDe
 
 export async function disconnectProvider(
   provider: OAuthProvider,
-  input: { ownerId: string; env?: OAuthProviderEnv; fetch?: FetchLike; expectedConnectedAt?: string; accountId?: string },
+  input: { ownerId: string; env?: OAuthProviderEnv; fetch?: FetchLike; expectedConnectedAt?: string; accountId?: string; circuits?: CircuitRegistry | null },
 ): Promise<DisconnectResult> {
   const env = input.env ?? provider.readEnv();
   const removed = hasDurableOAuthStore()
@@ -373,6 +400,16 @@ export async function disconnectProvider(
   let revokeDetail: string | undefined;
   if (token && env.revokeUrl && provider.revokeStyle !== "none") {
     const fetchImpl = input.fetch ?? (globalThis.fetch as FetchLike);
+    // Injected fetch without a registry (tests) stays exempt; production uses the shared breaker.
+    const circuits = input.circuits === undefined ? (input.fetch ? null : sharedIntegrationCircuits) : input.circuits;
+    const circuitKey = oauthExchangeCircuitKey(provider.id);
+    const admitted = circuits ? circuits.admit(circuitKey) : null;
+    if (admitted && !admitted.allowed) {
+      // Local token was already cleared; the provider revoke is skipped while paused and the
+      // normal revocation-unknown recovery record is still written below.
+      revokeOk = false;
+      revokeDetail = "Provider revoke is paused after repeated upstream failures; local token was cleared. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".";
+    } else {
     try {
       let response: Awaited<ReturnType<FetchLike>> | null = null;
       if (provider.revokeStyle === "notion_basic" && env.clientId && env.clientSecret) {
@@ -420,12 +457,23 @@ export async function disconnectProvider(
         });
       }
       revokeOk = await revocationSucceeded(provider.revokeStyle, response);
+      if (circuits) {
+        if (revokeOk) circuits.success(circuitKey);
+        else if (!response) circuits.failure(circuitKey, { status: null });
+        else if (response.status === 429 || response.status >= 500 || response.status === 408) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        // A non-retryable answer (e.g. 404 token already gone, 400/401) shows the
+        // provider endpoint is reachable: close a half-open trial instead of leaving
+        // it leased and blocking every later revoke after cooldown.
+        else circuits.success(circuitKey);
+      }
       revokeDetail = revokeOk
         ? "Provider revoke succeeded; local token cleared."
         : "Provider revoke failed or was unreachable; local token was still cleared.";
     } catch {
+      circuits?.failure(circuitKey, { status: null });
       revokeOk = false;
       revokeDetail = "Provider revoke failed or was unreachable; local token was still cleared.";
+    }
     }
   }
   if (removed && revokeOk === undefined) revokeDetail = "Local access was removed. Provider-side revocation was not confirmed.";

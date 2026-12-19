@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the voice stage circuit from collapsing every upstream failure to status:null — record the real HTTP status and forward Retry-After on a 429 so a voice throttle pauses for the provider's stated wait.",
+  "constraints": "Only adds optional status/retryAfterHeader fields to voice failure results and finish(); non-429 failures ignore Retry-After; refusals/validation/key-missing/auth rejections (non-429, non-5xx, non-408, no network text) still never count; the stage circuit test that asserted the literal providerCircuits.failure(answerKey, { status: null }) is updated to the new call.",
+  "sourceOfTruth": "src/lib/mind/voice/stage-circuit.ts, tts-call.ts, stt.ts, provider-fallback.ts, call.server.ts, src/lib/mind/server.ts, stage-circuit.test.ts, call-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add optional retryAfterHeader to TTS/STT/fallback failures on 429, propagate status/retryAfterHeader from call sites into admitVoiceStage.finish, resolve status from the error text when absent, and add three stage-circuit tests.",
+  "acceptanceCriteria": [
+    "A 429 voice failure with Retry-After: 120 opens the stage breaker until now+120s.",
+    "A 503 error text without an explicit status still opens the breaker.",
+    "Retry-After is ignored for non-429 failures; tsc and the voice suites pass."
+  ],
+  "implementation": {
+    "summary": "Threaded status and Retry-After through the voice TTS/STT/fallback results, the stage circuit finish() recorder, the call route and server function call sites; added tests for openUntil and status resolution.",
+    "files": [
+      "src/lib/mind/voice/stage-circuit.ts",
+      "src/lib/mind/voice/tts-call.ts",
+      "src/lib/mind/voice/stt.ts",
+      "src/lib/mind/voice/provider-fallback.ts",
+      "src/lib/mind/voice/call.server.ts",
+      "src/lib/mind/server.ts",
+      "src/lib/mind/voice/stage-circuit.test.ts",
+      "src/lib/mind/voice/call-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (stage-circuit, call-circuit, provider-fallback, stt, http-budget, tts-call.local-vps, client-secret) -> 34 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A caller that passes status:null and an error text without a 3-digit status keeps the prior null-status record; 429 detection relies on the status field, the rate_limited code, or 'returned 429' text."
+}

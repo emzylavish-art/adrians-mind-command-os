@@ -95,50 +95,6 @@ export function legacyProviderOption(id: string, grokConfigured: boolean | null)
   return { id, label: id, enabled: false, reason: "That provider is not known. Nothing was sent." };
 }
 
-export function providerBoardCards(input: {
-  grokConfigured: boolean | null;
-  logicRoutes: LogicRoutePublic[];
-  openAiKeyPresent?: boolean;
-}): { name: string; state: string; detail: string }[] {
-  const grok =
-    input.grokConfigured === true
-      ? { name: "Grok", state: "Configured", detail: "XAI_API_KEY is present. This is not a live authentication and not Connected." }
-      : input.grokConfigured === false
-        ? { name: "Grok", state: "Needs config", detail: "Needs XAI_API_KEY. Nothing is sent." }
-        : { name: "Grok", state: "Checking", detail: "Grok status has not finished." };
-  const openAiRoutes = input.logicRoutes.filter((item) => item.credentialFallback === "OPENAI_API_KEY" && item.ready);
-  const openAiKeyPresent = input.openAiKeyPresent === true;
-  const openai =
-    openAiRoutes.length > 0
-      ? {
-          name: "OpenAI",
-          state: "Configured",
-          detail: `OPENAI_API_KEY is the credential fallback for ${openAiRoutes.map((item) => item.label).join(", ")}. This is not a standalone OpenAI adapter and not Connected.`,
-        }
-      : openAiKeyPresent
-        ? {
-            name: "OpenAI",
-            state: "Configured",
-            detail: "OPENAI_API_KEY is present on this machine. The key is not displayed. A chat connection still requires the provider route to report ready.",
-          }
-      : {
-          name: "OpenAI",
-          state: "Needs config",
-          detail: "No adapter wired. Needs OPENAI_API_KEY as the Astra, Sol, or Luna fallback. Nothing is sent.",
-        };
-  const unwired = UNWIRED_PROVIDERS.map((id) => ({
-    name: id === "anthropic" ? "Claude" : id === "gemini" ? "Gemini" : id === "openrouter" ? "OpenRouter" : "Ollama",
-    state: "Needs config",
-    detail: unwiredProviderMessage(id),
-  }));
-  const logic = input.logicRoutes.map((item) => ({
-    name: item.label,
-    state: item.state === "needs-config" ? "Needs config" : item.state === "blocked" ? "Blocked" : item.state === "authenticated" ? "Authenticated" : "Configured",
-    detail: item.reason,
-  }));
-  return [grok, openai, ...unwired, ...logic];
-}
-
 export function resolveOpenAiFallback(routes: LogicRoutePublic[]): { ok: true; route: LogicRouteId; note: string } | { ok: false; error: string; state: "needs-config" } {
   const ready = routes.filter((item) => item.ready && item.credentialFallback === "OPENAI_API_KEY");
   if (ready.length === 1) {

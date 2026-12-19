@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "objective": "Name the cloud chat-attachment breakers (owner:<id>:cloud:<source>) as cloud:<source> in diagnostics instead of only the generic owner: fallback entry.",
+  "constraints": "Only open owner-scoped keys under owner:<id>:cloud:<source> are reported; source ids are bounded by a sanity regex; other owners are never read; the generic owner: fallback no longer duplicates cloud keys.",
+  "sourceOfTruth": "src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md.",
+  "scope": "Add an explicit cloud key sweep and add cloud: to the named-prefix list so the generic sweep skips it.",
+  "acceptanceCriteria": [
+    "An open owner:<id>:cloud:google_drive breaker appears as cloud:google_drive in diagnostic integrationCircuits.",
+    "Cloud keys are not duplicated by the generic owner: fallback; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added a cloud-prefixed open-key sweep producing cloud:<source> rows and added cloud: to namedPrefixes.",
+    "files": [
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (integration-self-diag, integration-resilience) -> 64 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Consumers that matched the generic owner:cloud:<source> id will now see cloud:<source>."
+}

@@ -248,3 +248,119 @@ test("pauses a failing browser worker after repeated failures while still allowi
   assert.equal(recoveredWorker.phase, "manual");
   assert.equal(circuits.snapshot("owner:circuit-owner:browser:worker")?.state, "closed");
 });
+
+test("the browser worker breaker records the worker's HTTP status and honours Retry-After on 429", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  const clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+  const worker = async (_id: string, input: BrowserInput) => {
+    if (input.action === "takeover") throw Object.assign(new Error("rate limited"), { status: 429, retryAfterHeader: "120" });
+    return { phase: "managed", frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "retry-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  const failed = state(await request("takeover", { revision: started.revision }));
+  assert.equal(failed.phase, "uncertain");
+  const snap = circuits.snapshot("owner:retry-owner:browser:worker");
+  assert.equal(snap?.state, "open");
+  assert.equal(snap?.openUntil, new Date(clock + 120_000).toISOString(), "the 429 Retry-After: 120 extends the pause");
+});
+
+test("a worker 403 refusal or a malformed frame resolves a half-open browser trial", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  let clock = 4_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:trial-owner:browser:worker";
+  let mode: "ok" | "outage" | "refused" | "malformed" = "ok";
+  const worker = async (_id: string, input: BrowserInput) => {
+    if (mode === "outage") throw Object.assign(new Error("Worker action unconfirmed"), { status: 503 });
+    if (mode === "refused") throw Object.assign(new Error("Worker action unconfirmed"), { status: 403 });
+    if (mode === "malformed") return { phase: "managed", frame: { image: "not-a-jpeg", path: "/" } } as const;
+    const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
+    return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "trial-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  mode = "outage";
+  const outage = state(await request("takeover", { revision: started.revision }));
+  assert.equal(outage.phase, "uncertain");
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  mode = "ok";
+  const backToManaged = state(await request("recover", { revision: outage.revision }));
+  assert.equal(backToManaged.phase, "managed");
+  mode = "refused";
+  const refused = state(await request("takeover", { revision: backToManaged.revision }));
+  assert.equal(refused.phase, "uncertain");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 403 worker refusal is an answer, not an outage");
+  mode = "ok";
+  const backAgain = state(await request("recover", { revision: refused.revision }));
+  mode = "outage";
+  const outageAgain = state(await request("takeover", { revision: backAgain.revision }));
+  assert.equal(outageAgain.phase, "uncertain");
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  mode = "ok";
+  const backThird = state(await request("recover", { revision: outageAgain.revision }));
+  mode = "malformed";
+  const malformed = state(await request("takeover", { revision: backThird.revision }));
+  assert.equal(malformed.phase, "uncertain");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed worker frame is not an outage");
+});
+
+test("a post-admission session guard resolves a half-open browser trial without reaching the worker", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  let clock = 4_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:guard-owner:browser:worker";
+  let mode: "ok" | "outage" = "ok";
+  let calls = 0;
+  const worker = async (_id: string, input: BrowserInput) => {
+    calls += 1;
+    if (mode === "outage") throw Object.assign(new Error("Worker action unconfirmed"), { status: 503 });
+    const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
+    return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "guard-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  mode = "outage";
+  await request("takeover", { revision: started.revision });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  mode = "ok";
+  const before = calls;
+  // A stale revision is denied before the worker is ever contacted.
+  const denied = await request("takeover", { revision: started.revision - 1 });
+  assert.equal(denied.status, 409);
+  assert.equal(calls, before, "the guard made no worker request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local session guard released the trial lease");
+});

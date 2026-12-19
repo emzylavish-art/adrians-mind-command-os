@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open notification breaker leases when the push or email service answered with a non-outage response.",
+  "constraints": "408/429/5xx and transport failures still record failures with Retry-After on 429; outcome strings and concealment text are unchanged; a receipt-less 2xx stays outcome unknown.",
+  "sourceOfTruth": "src/lib/mind/notification-transports.server.ts, src/lib/mind/notification-transports.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Record breaker success for non-retryable statuses and receipt-less 2xx email replies; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the email breaker; a 422 refusal and a receipt-less 2xx reply each close it on the trial.",
+    "Existing notification tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added breaker success settlement for non-retryable push/email answers and receipt-less 2xx replies; added a regression test.",
+    "files": [
+      "src/lib/mind/notification-transports.server.ts",
+      "src/lib/mind/notification-transports.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test notification-transports.server.test.ts -> 5 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A permanently refusing email endpoint keeps its breaker closed; real outages still pause it."
+}

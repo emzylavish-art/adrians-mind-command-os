@@ -1,11 +1,55 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { emailFromGoogleUserinfo } from "./google-account.server.ts";
+import { emailFromGoogleUserinfo, googleAccountIdentity, googleUserinfoCircuitKey } from "./google-account.server.ts";
+import { CircuitRegistry } from "../integration-resilience.ts";
 
 describe("google account email", () => {
   it("keeps a real mailbox and ignores a scope name", () => {
     assert.equal(emailFromGoogleUserinfo({ email: "emzylavish@gmail.com" }), "emzylavish@gmail.com");
     assert.equal(emailFromGoogleUserinfo({ email: "userinfo.email" }), null);
     assert.equal(emailFromGoogleUserinfo({}), null);
+  });
+});
+
+function stub(status: number, body: unknown, counter: { calls: number }): typeof fetch {
+  const fn = async () => { counter.calls += 1; return new Response(JSON.stringify(body), { status }); };
+  return fn as unknown as typeof fetch;
+}
+
+describe("google userinfo circuit breaker", () => {
+  it("refuses while open without calling Google, counts 5xx only, and closes on a real identity", async () => {
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const counter = { calls: 0 };
+    const lookup = (status: number, body: unknown) => googleAccountIdentity("synthetic-token", stub(status, body, counter), 1_000, circuits);
+    assert.deepEqual(await lookup(200, { email: "a@b.co", sub: "sub-1" }), { email: "a@b.co", subject: "sub-1" });
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed", "a valid identity does not open a breaker");
+    assert.equal(await lookup(401, {}), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.consecutiveFailures ?? 0, 0, "401 is not an upstream failure");
+    assert.equal(await lookup(503, {}), null);
+    assert.equal(await lookup(503, {}), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open");
+    const before = counter.calls;
+    assert.equal(await lookup(503, {}), null, "a paused lookup resolves null");
+    assert.equal(counter.calls, before, "no userinfo request while the breaker is open");
+    clock += 6_000;
+    assert.deepEqual(await lookup(200, { email: "a@b.co", sub: "sub-2" }), { email: "a@b.co", subject: "sub-2" });
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed");
+  });
+
+  it("resolves a half-open trial on a 401 refusal and on an identity-less 2xx body", async () => {
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const counter = { calls: 0 };
+    const lookup = (status: number, body: unknown) => googleAccountIdentity("synthetic-token", stub(status, body, counter), 1_000, circuits);
+    await lookup(503, {});
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open");
+    clock += 5_000;
+    assert.equal(await lookup(401, {}), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed", "a 401 refusal is a live Google answer");
+    await lookup(503, {});
+    clock += 5_000;
+    assert.equal(await lookup(200, {}), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed", "an identity-less 2xx body is not an outage");
   });
 });

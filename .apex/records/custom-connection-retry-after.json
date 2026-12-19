@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Forward the upstream Retry-After header on a 429 from a custom MCP connection into its discovery and tool-call breaker failure records.",
+  "constraints": "send's failure variant gains an optional retryAfterHeader filled only for 429; all existing CallStatus/error text and httpStatus semantics are unchanged; injected fetch stubs without headers yield null.",
+  "sourceOfTruth": "src/lib/mind/custom-connection.ts, src/lib/mind/custom-connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Carry retryAfterHeader out of send on 429 and pass it into the three circuits.failure calls (initialize, tools/list, tool call); add a docs bullet.",
+  "acceptanceCriteria": [
+    "A 429 custom MCP response records its Retry-After on owner:<id>:mcp:<rowId>.",
+    "Existing custom-connection tests pass unchanged.",
+    "tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Extended the send failure type and fail helper with retryAfterHeader, read the header on a 429 response, and forwarded it at all three breaker failure sites; documented the change.",
+    "files": [
+      "src/lib/mind/custom-connection.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test custom-connection.test.ts custom-connection-input.test.ts -> 22 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Non-fetch pinned-http response objects without headers fall back to null via optional chaining."
+}

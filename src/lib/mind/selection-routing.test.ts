@@ -8,7 +8,6 @@ import {
   feedbackAfterSelectionChange,
   gateTurn,
   legacyProviderOption,
-  providerBoardCards,
   resolveOpenAiFallback,
   selectionForRetry,
   selectionIdentity,
@@ -103,16 +102,6 @@ describe("unwired providers and OpenAI fallback", () => {
       assert.equal(body.logicRoute, undefined);
       assert.equal(body.provider, "openai");
     }
-  });
-
-  it("does not label provider cards Connected", () => {
-    const cards = providerBoardCards({
-      grokConfigured: true,
-      logicRoutes: [route({ id: "luna", state: "needs-config", missing: ["LUNA_API_KEY"], reason: "Luna needs config. Missing LUNA_API_KEY." })],
-    });
-    assert.equal(cards.some((card) => card.state === "Connected"), false);
-    assert.match(cards.find((card) => card.name === "Claude")?.detail ?? "", /ANTHROPIC_API_KEY/);
-    assert.match(cards.find((card) => card.name === "Ollama")?.detail ?? "", /OLLAMA_MODEL/);
   });
 });
 

@@ -37,12 +37,14 @@ export async function sendAccountMail(
           + "\n\n" + link.href + "\n\nIf you did not request this, you can ignore this email.",
       }),
     });
-    if (response.status === 429 || response.status >= 500) {
-      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status });
-    } else if (response.ok) {
+    if (response.status === 429 || response.status >= 500 || response.status === 408) {
+      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    } else {
+      // Any other answer (a non-retryable refusal or a 2xx receipt) means Resend
+      // responded, so release any half-open trial lease.
       circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
     }
-    const receipt = response.ok ? await response.json() : null;
+    const receipt = response.ok ? await response.json().catch(() => null) : null;
     return typeof receipt?.id === "string" && receipt.id.length > 0;
   } catch {
     circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: null });

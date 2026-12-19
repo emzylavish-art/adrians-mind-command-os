@@ -14,6 +14,9 @@ import {
   resolveAndPinMcpHostname,
   type ResolvePinResult,
 } from "./mcp/http-dns-pin.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+export const PAPERCLIP_CIRCUIT_KEY = "paperclip:snapshot";
 
 export type PaperclipAgentPublic = {
   id: string; name: string; role: string; status: string;
@@ -29,7 +32,7 @@ export type PaperclipSnapshot = {
   runs: PaperclipRunPublic[];
 };
 
-type SafeResponse = { ok: boolean; status: number; text: () => Promise<string> };
+type SafeResponse = { ok: boolean; status: number; text: () => Promise<string>; headers?: { get(name: string): string | null } };
 type RequestFn = (url: URL, ip: string, host: string, init: RequestInit & { signal?: AbortSignal }) => Promise<SafeResponse>;
 type PinFn = (host: string) => Promise<ResolvePinResult>;
 
@@ -67,18 +70,20 @@ async function getJson(
   ip: string,
   hostname: string,
   request: RequestFn,
-): Promise<{ ok: true; value: unknown } | { ok: false; status: number }> {
+): Promise<{ ok: true; value: unknown } | { ok: false; status: number; retryAfterHeader?: string | null; answered?: boolean }> {
   try {
     const result = await request(url, ip, hostname, {
       method: "GET", redirect: "error",
       headers: { accept: "application/json", authorization: "Bearer " + config.key },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!result.ok) return { ok: false, status: result.status };
+    if (!result.ok) return { ok: false, status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null };
     const raw = await result.text();
-    if (raw.length > 600_000) return { ok: false, status: 502 };
+    // A 2xx with an oversize or unparseable body is a malformed upstream reply,
+    // not an outage: tag it answered so the breaker does not stay half-open.
+    if (raw.length > 600_000) return { ok: false, status: 502, answered: true };
     try { return { ok: true, value: JSON.parse(raw) as unknown }; }
-    catch { return { ok: false, status: 502 }; }
+    catch { return { ok: false, status: 502, answered: true }; }
   } catch {
     return { ok: false, status: 502 };
   }
@@ -86,19 +91,41 @@ async function getJson(
 
 export async function getPaperclipSnapshot(
   env: Record<string, string | undefined> = process.env,
-  deps: { pin?: PinFn; request?: RequestFn } = {},
+  deps: { pin?: PinFn; request?: RequestFn; circuits?: CircuitRegistry | null } = {},
 ): Promise<PaperclipSnapshot> {
   const config = paperclipConfig(env);
   if (!config) return fail("not_configured", NO_AGENT_RUNTIME);
+  // Injected request without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = deps.circuits === undefined
+    ? (deps.request ? null : sharedIntegrationCircuits)
+    : deps.circuits;
+  const admitted = circuits ? circuits.admit(PAPERCLIP_CIRCUIT_KEY) : null;
+  if (admitted && !admitted.allowed) {
+    return fail("unavailable", "Paperclip status checks are paused after repeated upstream failures. No agents were queried. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
+  }
   const pinFn = deps.pin ?? resolveAndPinMcpHostname;
   const requestFn: RequestFn = deps.request ?? ((url, ip, host, init) => pinnedHttpFetch(url, ip, host, init));
   const pinned = await pinFn(config.base.hostname);
-  if (!pinned.ok) return fail("unavailable", "Paperclip server could not be reached through a permitted public HTTPS host.");
+  if (!pinned.ok) {
+    // This host is not a permitted public HTTPS target (a local policy refusal,
+    // not an upstream outage), so do not hold a half-open trial lease on it.
+    circuits?.success(PAPERCLIP_CIRCUIT_KEY);
+    return fail("unavailable", "Paperclip server could not be reached through a permitted public HTTPS host.");
+  }
 
   const root = config.base.origin;
   const health = await getJson(new URL("/api/health", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
   if (!health.ok || !health.value || typeof health.value !== "object" ||
       (health.value as { status?: unknown }).status !== "ok") {
+    const answered = !health.ok && health.answered === true;
+    const upstream = !health.ok && !answered ? health.status : 0;
+    if (circuits && (upstream === 429 || upstream >= 500 || upstream === 408)) {
+      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: upstream || null, retryAfterHeader: !health.ok ? health.retryAfterHeader ?? null : null });
+    } else {
+      // A non-retryable refusal (401/403/404) or a 2xx health body with the wrong
+      // shape means Paperclip answered; release any half-open trial lease.
+      circuits?.success(PAPERCLIP_CIRCUIT_KEY);
+    }
     return fail("unavailable", "Paperclip health check failed. No agents were marked as live.");
   }
   const company = encodeURIComponent(config.companyId);
@@ -106,6 +133,14 @@ export async function getPaperclipSnapshot(
   const runsResult = await getJson(new URL("/api/companies/" + company + "/heartbeat-runs?summary=true&limit=25", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
   if (!agentsResult.ok || !runsResult.ok ||
       !Array.isArray(agentsResult.value) || !Array.isArray(runsResult.value)) {
+    const answered = (!agentsResult.ok && agentsResult.answered === true) || (!runsResult.ok && runsResult.answered === true);
+    const bad = !answered ? (!agentsResult.ok ? agentsResult.status : (!runsResult.ok ? runsResult.status : 0)) : 0;
+    if (circuits && (bad === 429 || bad >= 500 || bad === 408)) {
+      const badHeader = !agentsResult.ok ? agentsResult.retryAfterHeader ?? null : (!runsResult.ok ? runsResult.retryAfterHeader ?? null : null);
+      circuits.failure(PAPERCLIP_CIRCUIT_KEY, { status: bad || null, retryAfterHeader: badHeader });
+    } else {
+      circuits?.success(PAPERCLIP_CIRCUIT_KEY);
+    }
     return fail("unavailable", "Paperclip agent or heartbeat access was refused or returned invalid data.");
   }
   const agents: PaperclipAgentPublic[] = agentsResult.value
@@ -129,6 +164,7 @@ export async function getPaperclipSnapshot(
       startedAt: typeof raw.startedAt === "string" ? raw.startedAt.slice(0, 40) : null,
       finishedAt: typeof raw.finishedAt === "string" ? raw.finishedAt.slice(0, 40) : null,
     }));
+  circuits?.success(PAPERCLIP_CIRCUIT_KEY);
   return {
     state: "connected",
     message: "Paperclip API verified. Agent and heartbeat records were retrieved from the configured company.",

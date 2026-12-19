@@ -319,3 +319,89 @@ describe("nonexistent model id fails closed", () => {
     assert.equal(label, "Heavy");
   });
 });
+
+describe("provider relay circuit breaker", () => {
+  it("refuses without calling the provider while the breaker is open, and closes on a healthy reply", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 4_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:relay-owner:grok";
+    let calls = 0;
+    const failing = (async () => { calls += 1; return new Response("down", { status: 503 }); }) as typeof fetch;
+    for (let i = 0; i < 2; i += 1) {
+      const raw = await readAll(relayModelStream({
+        apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+        requestSignal: new AbortController().signal, timeoutMs: 5_000, fetchImpl: failing,
+        circuits, circuitKey: key,
+      }));
+      assert.match(raw, /event: error/);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await readAll(relayModelStream({
+      apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+      requestSignal: new AbortController().signal, timeoutMs: 5_000, fetchImpl: failing,
+      circuits, circuitKey: key,
+    }));
+    assert.match(paused, /Grok is paused after repeated upstream failures/);
+    assert.equal(calls, before, "no provider request while the breaker is open");
+    clock += 6_000;
+    const healthy = await readAll(relayModelStream({
+      apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+      requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key,
+      fetchImpl: (async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n'));
+          controller.enqueue(encoder.encode("data: [DONE]\n"));
+          controller.close();
+        },
+      }), { status: 200 })) as typeof fetch,
+    }));
+    assert.match(healthy, /event: done/);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+
+  it("an empty reply and a 404 model refusal each resolve a half-open relay trial", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-trial:grok";
+    const base = { apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [], requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key };
+    const failing = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await readAll(relayModelStream({ ...base, fetchImpl: failing }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const missingModel = (async () => new Response("{}", { status: 404 })) as typeof fetch;
+    await readAll(relayModelStream({ ...base, fetchImpl: missingModel }));
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 model refusal is an answer, not an outage");
+    await readAll(relayModelStream({ ...base, fetchImpl: failing }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const empty = (async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode("data: [DONE]\n"));
+        controller.close();
+      },
+    }), { status: 200 })) as typeof fetch;
+    await readAll(relayModelStream({ ...base, fetchImpl: empty }));
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an empty 2xx reply is not an outage");
+
+    // A caller stop after dispatch is not an outage and must release a trial lease.
+    await readAll(relayModelStream({ ...base, fetchImpl: failing }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const controller = new AbortController();
+    const hanging = (async () => new Response(new ReadableStream({
+      start(streamController) {
+        streamController.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"par"}}]}\n'));
+      },
+    }), { status: 200 })) as typeof fetch;
+    const rawStream = relayModelStream({ ...base, requestSignal: controller.signal, fetchImpl: hanging });
+    const reader = rawStream.body!.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.notEqual(circuits.snapshot(key)?.state, "open", "a caller stop releases the trial lease");
+  });
+});

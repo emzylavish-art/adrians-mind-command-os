@@ -39,34 +39,64 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
   }
   const refreshed = deps.accessToken ? await deps.accessToken(owner, account) : null;
   const token = refreshed ? (refreshed.ok ? refreshed.token : null) : deps.decrypt(connection.accessTokenEnc);
-  if (!token) return { ok: false, error: refreshed && !refreshed.ok ? refreshed.error : "The Gmail credential cannot be read. Reconnect this account.", outcome: "not_sent" };
+  if (!token) {
+    // Nothing was sent: a local credential guard releases the admitted lease.
+    circuits?.success(circuitKey);
+    return { ok: false, error: refreshed && !refreshed.ok ? refreshed.error : "The Gmail credential cannot be read. Reconnect this account.", outcome: "not_sent" };
+  }
   const headers = { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" };
   const get = (path: string) => deps.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers, redirect: "error", signal: AbortSignal.timeout(20_000) });
+  let profile: Record<string, unknown>;
   try {
     const profileResponse = await get("profile");
     if (!profileResponse.ok) {
-      if (profileResponse.status === 429 || profileResponse.status >= 500) circuits?.failure(circuitKey, { status: profileResponse.status });
+      if (profileResponse.status === 429 || profileResponse.status >= 500 || profileResponse.status === 408) circuits?.failure(circuitKey, { status: profileResponse.status, retryAfterHeader: profileResponse.status === 429 ? profileResponse.headers?.get("retry-after") ?? null : null });
+      // A non-retryable refusal still means Gmail answered: release any trial lease.
+      else circuits?.success(circuitKey);
       return { ok: false, error: "Gmail could not verify this account. Check its connection and permissions; nothing was sent.", outcome: "not_sent" };
     }
-    const profile = await boundedJson(profileResponse);
-    if (typeof profile.emailAddress !== "string" || profile.emailAddress.toLowerCase() !== account.toLowerCase()) return { ok: false, error: "Gmail returned a different account. Nothing was read or sent.", outcome: "not_sent" };
+    try {
+      profile = await boundedJson(profileResponse);
+    } catch {
+      // A 2xx with an unreadable body is a malformed answer, not an outage.
+      circuits?.success(circuitKey);
+      return { ok: false, error: "Gmail returned an unreadable profile response. Nothing was read or sent.", outcome: "not_sent" };
+    }
   } catch { circuits?.failure(circuitKey, { status: null }); return { ok: false, error: "Gmail account verification was unavailable. No operation was dispatched.", outcome: "not_sent" }; }
+  if (typeof profile.emailAddress !== "string" || profile.emailAddress.toLowerCase() !== account.toLowerCase()) {
+    circuits?.success(circuitKey);
+    return { ok: false, error: "Gmail returned a different account. Nothing was read or sent.", outcome: "not_sent" };
+  }
   if (request.action === "gmail_read") {
     try {
       const response = await get(`messages?maxResults=10&q=${encodeURIComponent(request.goal)}`);
       if (!response.ok) {
-        if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+        if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+        else circuits?.success(circuitKey);
         return { ok: false, error: `Gmail rejected the read (HTTP ${response.status}). Check this account's permissions.`, outcome: "rejected" };
       }
-      const listing = await boundedJson(response);
+      let listing: Record<string, unknown>;
+      try {
+        listing = await boundedJson(response);
+      } catch {
+        circuits?.success(circuitKey);
+        return { ok: false, error: "Gmail returned an unreadable read response. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
+      }
       const rows = Array.isArray(listing.messages) ? listing.messages.slice(0, 10) : [];
       const excerpts: string[] = [];
       for (const item of rows) {
         const id = item && typeof item === "object" && "id" in item && typeof item.id === "string" ? item.id : "";
         if (!/^[a-zA-Z0-9_-]{1,200}$/.test(id)) continue;
         const detail = await get(`messages/${encodeURIComponent(id)}?format=full`);
-        if (!detail.ok) return { ok: false, error: "Gmail message access changed during retrieval. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
-        const message = await boundedJson(detail);
+        if (!detail.ok) {
+          circuits?.success(circuitKey);
+          return { ok: false, error: "Gmail message access changed during retrieval. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
+        }
+        let message: Record<string, unknown>;
+        try { message = await boundedJson(detail); } catch {
+          circuits?.success(circuitKey);
+          return { ok: false, error: "Gmail returned an unreadable message body. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
+        }
         excerpts.push(`${id}: ${typeof message.snippet === "string" ? message.snippet.slice(0, 2000) : "No text preview returned."}`);
       }
       circuits?.success(circuitKey);
@@ -84,11 +114,21 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     if (!response.ok) {
       // A 429 means nothing was accepted, so it counts; a 5xx after send has an
       // unknown outcome and must not be treated as proof the endpoint is down.
-      if (response.status === 429) circuits?.failure(circuitKey, { status: response.status });
+      if (response.status === 429) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
+      else if (response.status < 500) circuits?.success(circuitKey);
       return { ok: false, error: response.status >= 500 ? "Gmail returned a server error after send. The outcome is unknown; check Sent before any replacement." : `Gmail rejected the send (HTTP ${response.status}). Nothing was reported as sent.`, outcome: response.status >= 500 ? "unknown" : "rejected" };
     }
-    const receipt = await boundedJson(response);
-    if (typeof receipt.id !== "string" || !receipt.id) return { ok: false, error: "Gmail did not return a message ID. The send outcome is unknown; check Sent before any replacement.", outcome: "unknown" };
+    let receipt: Record<string, unknown>;
+    try {
+      receipt = await boundedJson(response);
+    } catch {
+      circuits?.success(circuitKey);
+      return { ok: false, error: "Gmail accepted the message but returned an unreadable receipt. The send outcome is unknown; check Sent before any replacement.", outcome: "unknown" };
+    }
+    if (typeof receipt.id !== "string" || !receipt.id) {
+      circuits?.success(circuitKey);
+      return { ok: false, error: "Gmail did not return a message ID. The send outcome is unknown; check Sent before any replacement.", outcome: "unknown" };
+    }
     circuits?.success(circuitKey);
     return { ok: true, accountId: account, operationId: receipt.id, text: `Gmail accepted message ${receipt.id} from ${account} to ${recipients.join(", ")}. This confirms provider acceptance, not recipient delivery.` };
   } catch { return { ok: false, error: "The Gmail send lost its response. Its outcome is unknown; check Sent before any replacement. This operation will not be replayed automatically.", outcome: "unknown" }; }

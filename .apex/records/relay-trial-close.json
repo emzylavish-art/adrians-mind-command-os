@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open provider relay breaker leases when Grok answered with a non-outage response or the caller stopped.",
+  "constraints": "408/429/5xx replies, upstream timeouts, dropped transports and the open-circuit refusal still record or keep breaker failures (Retry-After forwarded only on 429); a recorded outage is never overwritten as success; event streams and receipt envelopes are unchanged.",
+  "sourceOfTruth": "src/lib/mind/relay.ts, src/lib/mind/relay.test.ts, docs/integrations/resilience.md.",
+  "scope": "Classify relay responses as outage vs answered, settle caller stops and broken/empty 2xx streams as success, and add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the owner/grok relay breaker; a 404 model refusal, an empty 2xx stream and a caller stop each close it on the trial without overwriting a recorded outage.",
+    "Existing relay tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added an outageRecorded flag, recorded breaker success on non-retryable refusals, malformed/empty streams and caller aborts, and extended the relay circuit test.",
+    "files": [
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/relay.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test relay.test.ts -> 12 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A permanently refusing model endpoint keeps its breaker closed; real outages and timeouts still pause it."
+}

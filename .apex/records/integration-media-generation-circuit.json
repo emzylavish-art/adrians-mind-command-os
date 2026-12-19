@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate xAI media generation: Grok Imagine image generate/edit and video start/status contacted api.x.ai with no breaker.",
+  "constraints": "Owner-scoped keys owner:<id>:media:imagine and owner:<id>:media:video (process fallback without owner). Admission happens before any spend reservation, ledger attempt or provider call. 429/408/5xx and transport failures count; validation refusals do not; successful generation/start closes. Poll reads pass ownerId. Injected fetchImpl without a registry (tests) stays exempt. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/media/imagine.ts, src/lib/mind/media/video.ts, src/lib/mind/media/imagine-http.ts, src/lib/mind/media/imagine.test.ts, src/lib/mind/media/monetary-dispatch.test.ts, src/lib/mind/integration-health-register.ts, src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md, docs/integrations/health-register.md.",
+  "scope": "Admit in generateImagineImages, editImagineImage, startOwnerVideo and readOwnerVideo; record upstream failures only; close on success; pass ownerId from the video status route; add catalogue row/kind, paused capability, diagnostics aggregation, tests and docs.",
+  "acceptanceCriteria": [
+    "While owner:<id>:media:imagine or owner:<id>:media:video is open, the call returns 503 with paused wording and makes no xAI request and no spend reservation.",
+    "Two 503 replies open a threshold-2 registry; a healthy call after the cooldown closes it.",
+    "Polling video status uses the owner's video key (ownerId passed from imagine-http.ts).",
+    "media:generation is catalogued with evidence (34 rows) and its paused capability appears only while a generation breaker is open and unexpired."
+  ],
+  "implementation": {
+    "summary": "Added shared-registry admission and upstream-only failure/success recording to imagine generate/edit and video start/status; threaded ownerId into the video poll call; added health row, kind media-generation, paused capability, diagnostics aggregation, tests and docs.",
+    "files": [
+      "src/lib/mind/media/imagine.ts",
+      "src/lib/mind/media/video.ts",
+      "src/lib/mind/media/imagine-http.ts",
+      "src/lib/mind/media/imagine.test.ts",
+      "src/lib/mind/media/monetary-dispatch.test.ts",
+      "src/lib/mind/integration-health-register.ts",
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/imagine.test.ts src/lib/mind/media/imagine-harden-h4h7.test.ts -> 20 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/media/monetary-dispatch.test.ts -> 5 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/media/video-poll.test.ts src/lib/mind/media/video-capabilities.test.ts src/lib/mind/media/video-recovery.test.ts src/lib/mind/media/video-job-store.test.ts src/lib/mind/media/video-progress.test.ts src/lib/mind/media/imagine.test.ts src/lib/mind/media/imagine-harden-h4h7.test.ts -> 38 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts src/lib/mind/integration-health-register.test.ts -> 42 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A paused animation returns 503 before the spend ledger write, so a paused attempt is not recorded as a charged operation; existing dispatch reservations are unaffected. Images and video keep separate owner keys so an image outage does not pause video polling. The video status poll shares the video key, so repeated status 5xx pauses further polls until cooldown — the already-started provider job is unaffected and the saved-operation recovery metadata still records its state."
+}

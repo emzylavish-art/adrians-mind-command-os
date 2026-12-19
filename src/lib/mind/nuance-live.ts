@@ -179,7 +179,9 @@ export async function mintNuanceSession(input: {
   }
   const raw = await response.text();
   if (!response.ok) {
-    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
+    if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+    // A non-retryable refusal still means Nuance answered: release any trial lease.
+    else circuits?.success(circuitKey);
     return { ok: false, error: publicNuanceError(response.status, raw), status: response.status };
   }
   let token = "";
@@ -190,6 +192,8 @@ export async function mintNuanceSession(input: {
     token = "";
   }
   if (!isSessionToken(token)) {
+    // Nuance answered 2xx; a missing session token is not a transport outage.
+    circuits?.success(circuitKey);
     return { ok: false, error: "Nuance did not return a session. Nothing was started.", status: 502 };
   }
   circuits?.success(circuitKey);

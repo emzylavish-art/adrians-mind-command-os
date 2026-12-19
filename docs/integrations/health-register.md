@@ -88,3 +88,14 @@ The GitHub repository watch (`github-repository-watch.server.ts`) reads the `x-r
 - `vision:analysis` and `nuance:live` are surfaced as paused capabilities (`blockedReason: "circuit_open"`, kinds `vision` and `nuance`) only while their owner-scoped breakers are open and unexpired. Vision aggregates `vision:image` and `vision:screenshot`; nuance reads `nuance:session`. By default the register reports neither row.
 
 - `github:skill-source` is surfaced as a paused capability (`blockedReason: "circuit_open"`, kind `github-watch`) only while the process-wide GitHub skill-source breaker (`github:skill-source`) is open and unexpired; no row is reported by default.
+- `paperclip:snapshot` (kind `paperclip-bridge`) is catalogued as the owner-bound Paperclip read-only bridge; it is surfaced as a paused capability (`blockedReason: "circuit_open"`) only while its breaker is open and unexpired.
+- `notification:delivery` (kind `notification`) is catalogued as the workspace notification surface (Resend email + browser push, concealed text only); it is surfaced as a paused capability (`blockedReason: "circuit_open"`) only while `notification:email` or `notification:push` is open and unexpired.
+- `media:generation` (kind `media-generation`) is catalogued as the xAI Grok Imagine image/video surface; it is surfaced as a paused capability (`blockedReason: "circuit_open"`) only while the owner's `media:imagine` or `media:video` breaker is open and unexpired.
+
+## Notion turn breaker
+
+`notion:turn` is a catalogue row backed by the built-in Notion read/search/append breaker (`owner:<id>:notion`, or `notion:api` when a turn has no owner). `integration-diagnostics-fns.ts` feeds that owner snapshot into `integrationCircuits["notion:turn"]` and `integration-self-diag.ts` emits a paused capability (`blockedReason: "circuit_open"`) only while it is open and unexpired, with the retry time in the note.
+
+## Cross-provider failover readiness
+
+`buildSelfDiagnosticReport` returns a `failover` block (`pausedProviders`, `usableProviders`, `survivesOutage`, `note`) derived from the model-provider capabilities. It reports whether an outage leaves another chat provider usable; it never reroutes a request and never claims an automatic switch.

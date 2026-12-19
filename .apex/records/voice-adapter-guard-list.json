@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "objective": "Extend the Retry-After parity guard test so the newly-covered voice adapters (stage circuit, HTTP routes, transcription dispatch, call route) cannot regress to dropping the header.",
+  "constraints": "Test-only change; the guard still only requires the file to reference retryAfterHeader (the behavioural coverage is in stage-circuit.test.ts and whisper-flow/provider.test.ts).",
+  "sourceOfTruth": "src/lib/mind/integration-resilience.test.ts, src/lib/mind/voice/stage-circuit.ts, src/lib/mind/voice/http.server.ts, src/lib/mind/voice/transcription-dispatch.server.ts, src/lib/mind/voice/call.server.ts.",
+  "scope": "Add four voice adapter paths to the 429 Retry-After parity list (32 -> 36 files).",
+  "acceptanceCriteria": [
+    "voice/stage-circuit.ts, voice/http.server.ts, voice/transcription-dispatch.server.ts and voice/call.server.ts are checked by the Retry-After parity test.",
+    "integration-resilience tests pass."
+  ],
+  "implementation": {
+    "summary": "Added the four voice adapter files to the Retry-After guard list in integration-resilience.test.ts.",
+    "files": [
+      "src/lib/mind/integration-resilience.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test integration-resilience.test.ts -> 24 pass, 0 fail"
+  ],
+  "risks": "A future refactor that renames the retryAfterHeader field in only one observer would need this guard updated, same as the existing 32 entries."
+}

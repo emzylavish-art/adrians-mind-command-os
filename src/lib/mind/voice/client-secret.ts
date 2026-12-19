@@ -5,7 +5,7 @@ export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
-  | { ok: false; error: string };
+  | { ok: false; error: string; status?: number; retryAfterHeader?: string | null };
 
 export function formatClientSecretHttpError(status: number): string {
   if (status === 401 || status === 403) {
@@ -68,16 +68,23 @@ export async function mintRealtimeClientSecret(input: {
     return { ok: false, error: "Voice secret service did not answer in time." };
   }
   if (!response.ok) {
-    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
-    return { ok: false, error: formatClientSecretHttpError(response.status) };
+    if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+    // A non-retryable refusal still means the voice service answered: release any trial lease.
+    else circuits?.success(circuitKey);
+    return { ok: false, error: formatClientSecretHttpError(response.status), status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null };
   }
   let payload: { value?: string; expires_at?: number };
   try {
     payload = (await response.json()) as { value?: string; expires_at?: number };
   } catch {
+    // The service answered 2xx; an unreadable body is not a transport outage.
+    circuits?.success(circuitKey);
     return { ok: false, error: "Voice secret service returned a response that could not be read." };
   }
-  if (!payload.value) return { ok: false, error: "Voice secret service returned no token." };
+  if (!payload.value) {
+    circuits?.success(circuitKey);
+    return { ok: false, error: "Voice secret service returned no token." };
+  }
   circuits?.success(circuitKey);
   return { ok: true, value: payload.value, expiresAt: payload.expires_at ?? 0 };
 }

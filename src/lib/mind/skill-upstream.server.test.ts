@@ -168,3 +168,21 @@ test("skill source reads are circuit-gated: an open breaker refuses without cont
   assert.equal(healthy.ok, true);
   assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed");
 });
+
+test("a 404 and a licence-less repository resolve a half-open skill-source trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { SKILL_SOURCE_CIRCUIT_KEY } = await import("./skill-upstream.server.ts");
+  let clock = 3_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: fixture({ status: 503 }).request, circuits });
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "open");
+  clock += 5_000;
+  const missing = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: fixture({ status: 404 }).request, circuits });
+  assert.equal(missing.ok, false);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed", "a 404 is a live GitHub answer, not an outage");
+  await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: fixture({ status: 503 }).request, circuits });
+  clock += 5_000;
+  const unlicensed = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request: fixture({ license: "" }).request, circuits });
+  assert.equal(unlicensed.ok, false);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed", "a rejected licence is not a GitHub outage");
+});

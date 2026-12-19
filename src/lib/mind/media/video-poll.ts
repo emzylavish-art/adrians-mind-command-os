@@ -22,7 +22,7 @@ export async function pollSavedVideo(input: {
     try { response = await input.status(); }
     catch { response = { status: 503, body: { error: "The status connection was interrupted." } }; }
     if (!input.current()) return { kind: "stopped", error: "Status observation stopped." };
-    if (response.status === 429 || response.status >= 500) {
+    if (response.status === 429 || response.status >= 500 || response.status === 408) {
       if (++failures > 3) return { kind: "interrupted", error: "Video status could not be confirmed. Reopen this saved operation to check again; no new generation was started." };
       delay = Math.max(5000, Math.min(30_000, (response.retryAfter ?? failures * 5) * 1000));
       input.onRetry?.();

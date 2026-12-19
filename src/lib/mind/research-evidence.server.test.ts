@@ -64,3 +64,57 @@ test("inspectResearchSource extracts passage and buildEvidenceReport flags confl
   );
   assert.ok(stopped.report?.uncertainties.some((u) => /authorization or emergency-stop boundary/i.test(u)));
 });
+
+test("research source inspection is circuit-gated per owner and fails closed without fetching", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-a:research:source";
+  const source = { title: "Down", url: "https://down.example/page", query: "topic", status: "discovered" as const, excerpt: "", fetchedAt: null, contentHash: null };
+  let calls = 0;
+  const failing = async () => { calls += 1; return { status: 503, type: "text/html", location: null, text: "down" }; };
+  for (let i = 0; i < 2; i += 1) {
+    const failed = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+    assert.equal(failed.status, "inaccessible");
+  }
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const before = calls;
+  const paused = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  assert.equal(paused.status, "inaccessible");
+  assert.match(paused.error ?? "", /paused after repeated upstream failures/);
+  assert.equal(calls, before, "no page fetch while the breaker is open");
+  // Owner isolation: a different owner's key is unaffected.
+  assert.equal(circuits.snapshot("owner:owner-b:research:source"), undefined);
+  // Policy refusals never count as upstream failures.
+  const policy = await inspectResearchSource({ ...source, url: "http://user:pass@down.example/page" }, { circuits, circuitKey: "owner:owner-c:research:source", lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  assert.equal(policy.status, "inaccessible");
+  assert.equal(circuits.snapshot("owner:owner-c:research:source")?.state, "closed");
+  // After cooldown a healthy read closes the owner-a breaker.
+  clock += 6_000;
+  const healthy = await inspectResearchSource(source, {
+    circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], now: () => new Date("2026-12-17T00:00:00.000Z"),
+    fetchSource: async () => ({ status: 200, type: "text/html", location: null, text: "<p>Harbor expansion data is promising for the region and confirmed by two independent sources.</p>" }),
+  });
+  assert.equal(healthy.status, "inspected");
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});
+
+test("a 404 or unreadable page resolves a half-open research source trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 8_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-d:research:source";
+  const source = { title: "Page", url: "https://page.example/x", query: "topic", status: "discovered" as const, excerpt: "", fetchedAt: null, contentHash: null };
+  const failing = async () => ({ status: 503, type: "text/html", location: null, text: "down" });
+  await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const missing = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: async () => ({ status: 404, type: "text/html", location: null, text: "gone" }) });
+  assert.equal(missing.status, "inaccessible");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 page is an answer, not an outage");
+  await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  clock += 6_000;
+  const unreadable = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: async () => ({ status: 200, type: "application/pdf", location: null, text: "binary" }) });
+  assert.equal(unreadable.status, "inaccessible");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an uninspectable 2xx body is not an outage");
+});

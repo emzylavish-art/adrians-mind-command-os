@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open breaker leases in legacy-turn.server.ts and environment-model-catalog.server.ts when the provider answered with a non-outage response.",
+  "constraints": "408/429/5xx and transport failures still record failures with Retry-After on 429; discovery status classification (401/403/429 texts) and result shapes are unchanged.",
+  "sourceOfTruth": "src/lib/mind/legacy-turn.server.ts, src/lib/mind/environment-model-catalog.server.ts and their tests; docs/integrations/resilience.md.",
+  "scope": "Record breaker success on 2xx empty replies, non-retryable refusals and post-2xx shape defects; add regression tests for legacy replies and discovery.",
+  "acceptanceCriteria": [
+    "A 503 opens the legacy reply breaker; an empty 2xx reply and a 400 refusal each close it on the trial.",
+    "A 503 opens the discovery breaker; a 401 refusal and a 2xx unexpected-shape answer each close it; a transport throw still opens it.",
+    "Related test suites pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added breaker success records to non-outage paths in legacy-turn and environment model discovery, tracking whether a 2xx answer was received, plus regression tests.",
+    "files": [
+      "src/lib/mind/legacy-turn.server.ts",
+      "src/lib/mind/environment-model-catalog.server.ts",
+      "src/lib/mind/legacy-turn.server.test.ts",
+      "src/lib/mind/environment-model-catalog.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test legacy-turn.server.test.ts -> 4 pass, 0 fail",
+    "node --experimental-strip-types --test environment-model-catalog.test.ts -> 14 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider that permanently returns malformed 2xx bodies keeps its discovery breaker closed; genuine outages still pause it."
+}

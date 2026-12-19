@@ -36,3 +36,57 @@ describe("paperclip-bridge.server owner and SSRF boundaries", () => {
     assert.equal(snap.runs.length, 1);
   });
 });
+
+describe("paperclip snapshot circuit breaker", () => {
+  it("refuses without contacting Paperclip while the breaker is open, and recovers after cooldown", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { PAPERCLIP_CIRCUIT_KEY } = await import("./paperclip-bridge.server.ts");
+    let clock = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 4_000 });
+    const env = { PAPERCLIP_API_URL: "https://paperclip.example.com", PAPERCLIP_API_KEY: "k", PAPERCLIP_COMPANY_ID: "company_1" };
+    const pin = async () => ({ ok: true as const, hostname: "paperclip.example.com", pinnedAddress: "93.184.216.34", addresses: ["93.184.216.34"] });
+    let calls = 0;
+    const failing = async () => { calls += 1; return { ok: false, status: 503, text: async () => "" }; };
+    for (let i = 0; i < 2; i += 1) {
+      const snap = await getPaperclipSnapshot(env, { pin, request: failing, circuits });
+      assert.equal(snap.state, "unavailable");
+    }
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "open");
+    const before = calls;
+    const paused = await getPaperclipSnapshot(env, { pin, request: failing, circuits });
+    assert.equal(paused.state, "unavailable");
+    assert.match(paused.message, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no Paperclip request while open");
+    clock += 5_000;
+    const healthy = await getPaperclipSnapshot(env, {
+      pin, circuits,
+      request: async (url) => {
+        if (url.pathname === "/api/health") return { ok: true, status: 200, text: async () => JSON.stringify({ status: "ok" }) };
+        return { ok: true, status: 200, text: async () => "[]" };
+      },
+    });
+    assert.equal(healthy.state, "connected");
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "closed");
+  });
+
+  it("resolves a half-open trial when Paperclip refuses with 403 or returns a malformed health body", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { PAPERCLIP_CIRCUIT_KEY } = await import("./paperclip-bridge.server.ts");
+    let clock = 6_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 4_000 });
+    const env = { PAPERCLIP_API_URL: "https://paperclip.example.com", PAPERCLIP_API_KEY: "k", PAPERCLIP_COMPANY_ID: "company_1" };
+    const pin = async () => ({ ok: true as const, hostname: "paperclip.example.com", pinnedAddress: "93.184.216.34", addresses: ["93.184.216.34"] });
+    const failing = async () => ({ ok: false, status: 503, text: async () => "" });
+    await getPaperclipSnapshot(env, { pin, request: failing, circuits });
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "open");
+    clock += 5_000;
+    const refused = await getPaperclipSnapshot(env, { pin, circuits, request: async () => ({ ok: false, status: 403, text: async () => "" }) });
+    assert.equal(refused.state, "unavailable");
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "closed", "a 403 refusal is an answer, not an outage");
+    await getPaperclipSnapshot(env, { pin, request: failing, circuits });
+    clock += 5_000;
+    const malformed = await getPaperclipSnapshot(env, { pin, circuits, request: async () => ({ ok: true, status: 200, text: async () => "\"weird\"" }) });
+    assert.equal(malformed.state, "unavailable");
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "closed", "a malformed 2xx health body is not an outage");
+  });
+});

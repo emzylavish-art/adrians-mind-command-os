@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Name environment model-discovery breakers in diagnostics as discovery:<provider> instead of only the cryptic generic owner:discovery:<provider> fallback entry.",
+  "constraints": "Only open owner-scoped keys under owner:<id>:discovery:<provider> are reported; provider ids are bounded by a sanity regex; other owners are never read; the generic owner: fallback no longer duplicates discovery keys.",
+  "sourceOfTruth": "src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md.",
+  "scope": "Add an explicit discovery key sweep and add discovery: to the named-prefix list so the generic sweep skips it.",
+  "acceptanceCriteria": [
+    "An open owner:<id>:discovery:grok breaker appears as discovery:grok in the diagnostic integrationCircuits.",
+    "Discovery keys are not duplicated by the generic owner: fallback.",
+    "tsc and the diagnostics/resilience suites pass."
+  ],
+  "implementation": {
+    "summary": "Added a discovery-prefixed open-key sweep producing discovery:<provider> rows and added discovery: to namedPrefixes.",
+    "files": [
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (integration-resilience, integration-self-diag) -> 62 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Consumers that matched the generic owner:discovery:<provider> id will now see discovery:<provider>."
+}

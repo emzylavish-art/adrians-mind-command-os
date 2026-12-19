@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open Fleet Gmail breaker lease on every non-outage Gmail answer and local guard exit.",
+  "constraints": "408/429/5xx replies and transport throws still record breaker failures; a post-send 5xx with unknown outcome stays unresolved on purpose; the pause refusal never records success; outcomes and error text are unchanged.",
+  "sourceOfTruth": "src/lib/mind/fleet-gmail.ts, src/lib/mind/fleet-gmail.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle breaker success for missing-token guards, account mismatch, unreadable 2xx profile/list/message/send bodies, per-message read refusals and non-retryable send refusals; add a regression test.",
+  "acceptanceCriteria": [
+    "A profile 503 opens the owner gmail send breaker; a 2xx unreadable send receipt and a 404 send refusal each close it on the trial.",
+    "Existing fleet-gmail tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Split fetch and body parsing in the profile/read/send paths, settled non-outage answers as breaker success, and added a send-path regression test.",
+    "files": [
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/fleet-gmail.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test fleet-gmail.test.ts -> 10 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A send path that 5xxs after acceptance resolves neither way by design; other lease holders still time out on the trial cooldown."
+}

@@ -100,3 +100,34 @@ test("pauses native connector reads after repeated upstream failures and recover
   assert.equal(mismatch.ok, false);
   assert.equal(fresh.snapshot(key)?.consecutiveFailures, 0);
 });
+
+test("a client refusal or an account mismatch resolves a half-open native read trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 5_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-a:oauth:google_drive";
+  const grant = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");
+  const deps = (status: number, body: unknown = {}) => ({
+    stillAuthorized: async () => true,
+    fetch: (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch,
+    circuits,
+  });
+  const failed = await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", deps(503));
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  // A 401 refusal still means Google answered.
+  await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", deps(401));
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  // An account mismatch guard during a fresh trial also releases the lease.
+  const failing = deps(503);
+  await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", failing);
+  clock += 5_000;
+  const mismatch = await executeNativeRead(owner, { connector: "google_drive", query: "x" }, grant, "fixture-secret", {
+    stillAuthorized: async () => true,
+    fetch: (async () => Response.json({ sub: "different-subject" })) as unknown as typeof fetch,
+    circuits,
+  });
+  assert.equal(mismatch.ok, false);
+  assert.notEqual(circuits.snapshot(key)?.state, "half_open", "a local guard must not hold the trial lease");
+});

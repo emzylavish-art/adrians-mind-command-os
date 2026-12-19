@@ -188,14 +188,27 @@ export async function readScreenshotWithGrok(
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(45_000),
     });
-  } catch {
-    circuits?.failure(circuitKey, { status: null });
+  } catch (caught) {
+    const aborted = caught instanceof Error && caught.name === "AbortError";
+    if (circuits) {
+      // A caller abort says nothing about the destination: neither failure nor success.
+      if (aborted) circuits.success(circuitKey);
+      else circuits.failure(circuitKey, { status: null });
+    }
     return "The screen was captured. The connected vision model could not be reached. Nothing was invented.";
   }
   const raw = await response.text();
   if (!response.ok) {
-    if (response.status === 429 || response.status >= 500) circuits?.failure(circuitKey, { status: response.status });
-    if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
+    if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+    if (model === "grok-4.3" && /image|vision|unsupported|invalid/i.test(raw)) {
+      // A permanent model refusal (not 429/5xx/408) shows the endpoint answered;
+      // resolve the trial before retrying with the newer vision model.
+      if (circuits && response.status !== 429 && response.status !== 408 && response.status < 500) circuits.success(circuitKey);
+      return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
+    }
+    // A non-retryable refusal (401/403/404/422) that is not an outage means the
+    // endpoint answered: release a half-open trial lease instead of leaking it.
+    if (circuits && response.status !== 429 && response.status !== 408 && response.status < 500) circuits.success(circuitKey);
     return `The screen was captured. ${model} returned ${response.status}. Nothing was invented.`;
   }
   circuits?.success(circuitKey);

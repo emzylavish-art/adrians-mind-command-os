@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { generateImagineImages, editImagineImage } from "./imagine.ts";
-import { startOwnerVideo, VIDEO_MODEL } from "./video.ts";
+import { readOwnerVideo, startOwnerVideo, VIDEO_MODEL } from "./video.ts";
 import { startVideoJob, pollVideoJob, type VideoJob, type VideoJobStore } from "./video-jobs.ts";
 import { resetImagineRateLimitForTests } from "./harden.ts";
 import { resetImagineSpendLedgerForTests } from "./spend-ledger.ts";
@@ -68,4 +68,62 @@ test("known unsent video failures are final failed states and consume no generat
   const denied = await startOwnerVideo({ prompt: "Fixture" }, { ...options, apiKey: "synthetic", reserve: async () => ({ ok: false, status: 503, error: "Fixture ledger unavailable" }) });
   assert.equal(denied.ok, false); if (!denied.ok) assert.equal(denied.dispatched, false);
   assert.equal(sends, 0);
+});
+
+test("video generation circuit breaker: refuses while open and closes on a healthy start", async () => {
+      const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 6_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    let calls = 0;
+    const failing = (async () => { calls += 1; return new Response(JSON.stringify({ error: "down" }), { status: 503, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+    for (let i = 0; i < 2; i += 1) {
+      const failed = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-owner", apiKey: "k", fetchImpl: failing, circuits });
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot("owner:vid-owner:media:video")?.state, "open");
+    const before = calls;
+    const paused = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-owner", apiKey: "k", fetchImpl: failing, circuits });
+    assert.equal(paused.ok, false);
+    if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no xAI request while the breaker is open");
+    const statusPaused = await readOwnerVideo("req-12345678", { ownerId: "vid-owner", apiKey: "k", fetchImpl: failing, circuits });
+    assert.equal(statusPaused.ok, false);
+    if (!statusPaused.ok) assert.match(statusPaused.error, /paused after repeated upstream failures/);
+    clock += 6_000;
+    const healthy = await startOwnerVideo({ prompt: "Fixture video" }, {
+      ownerId: "vid-owner", apiKey: "k", circuits,
+      fetchImpl: (async () => new Response(JSON.stringify({ request_id: "req-abcdefgh" }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+    });
+    assert.equal(healthy.ok, true);
+    assert.equal(circuits.snapshot("owner:vid-owner:media:video")?.state, "closed");
+});
+
+test("a video status poll 2xx resolves a half-open video trial on pending, done, unreadable and refused answers", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 30_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:vid-trial:media:video";
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  const fail = () => readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", fetchImpl: failing, circuits });
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const pending = await readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", circuits,
+    fetchImpl: (async () => Response.json({ status: "pending" })) as typeof fetch });
+  assert.equal(pending.ok, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a pending poll is a live answer");
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const unreadable = await readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", circuits,
+    fetchImpl: (async () => new Response("not json", { status: 200 })) as typeof fetch });
+  assert.equal(unreadable.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx is not an outage");
+  await fail();
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const refused = await readOwnerVideo("req-12345678", { ownerId: "vid-trial", apiKey: "k", circuits,
+    fetchImpl: (async () => Response.json({ error: "not found" }, { status: 404 })) as typeof fetch });
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live answer");
 });

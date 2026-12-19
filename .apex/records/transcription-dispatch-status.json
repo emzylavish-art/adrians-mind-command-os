@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop dispatchTranscription from dropping the transcription provider's HTTP status and Retry-After, so the voice HTTP route's STT breaker records a real status and honours the header.",
+  "constraints": "Result failure variant gains optional status/retryAfterHeader; existing status codes and error strings are unchanged; fields are only added when present.",
+  "sourceOfTruth": "src/lib/mind/voice/transcription-dispatch.server.ts, src/lib/mind/voice/http.server.ts, src/lib/mind/whisper-flow/provider.test.ts, docs/integrations/resilience.md.",
+  "scope": "Widen the dispatch Result type and refuse() helper to carry status/retryAfterHeader from transcribeSelected, and add a test that a throttled provider yields 429 + Retry-After.",
+  "acceptanceCriteria": [
+    "A 429 from the transcription provider returns status 429 and retryAfterHeader '75' from dispatchTranscription.",
+    "tsc and the whisper-flow/voice suites pass."
+  ],
+  "implementation": {
+    "summary": "Threaded upstream status/retryAfterHeader through dispatchTranscription refuse() and added a behavioural test.",
+    "files": [
+      "src/lib/mind/voice/transcription-dispatch.server.ts",
+      "src/lib/mind/whisper-flow/provider.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test whisper-flow/provider.test.ts -> 14 pass, 0 fail",
+    "node --experimental-strip-types --test (transcription-dispatch, http-budget, stt) -> 10 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The handy (local whisper) path still returns no status; the route then falls back to the rate_limited code as 429."
+}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getProvider } from "./providers.ts";
+import { CircuitRegistry } from "../integration-resilience.ts";
 import {
   HYPERBROWSER_MCP_URL,
   HYPERBROWSER_OAUTH_ISSUER,
@@ -10,6 +11,7 @@ import {
   hyperbrowserConnectionPrerequisiteProblem,
   hyperbrowserOAuthSchemaReady,
   isHyperbrowserSafeAgentTool,
+  hyperbrowserRegistrationCircuitKey,
   registerHyperbrowserOAuthClient,
   safeHyperbrowserAgentArguments,
   safeHyperbrowserApprovedTaskArguments,
@@ -230,5 +232,97 @@ describe("Hyperbrowser automatic agent tool policy", () => {
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://192.168.1.10" }).ok, false);
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://router.localhost" }).ok, false);
     assert.equal(safeHyperbrowserAgentArguments("web_fetch", { url: "https://fake.test" }).ok, false);
+  });
+});
+
+describe("Hyperbrowser dynamic client registration circuit breaker", () => {
+  it("refuses while open without calling Hyperbrowser, counts 5xx only, and closes on registration", async () => {
+    let clock = 7_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const redirect = "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback";
+    const metadata = {
+      issuer: HYPERBROWSER_OAUTH_ISSUER,
+      authorization_endpoint: "https://app.hyperbrowser.ai/oauth/authorize",
+      token_endpoint: "https://app.hyperbrowser.ai/oauth/token",
+      registration_endpoint: "https://app.hyperbrowser.ai/oauth/reg",
+    };
+    const scope = { calls: 0 };
+    const mock = (metadataStatus: number, registrationStatus: number) => (async (input: URL | RequestInfo) => {
+      scope.calls += 1;
+      const url = String(input);
+      if (url.endsWith("/.well-known/oauth-authorization-server")) return response(metadataStatus === 200 ? metadata : {}, metadataStatus);
+      return response(registrationStatus === 201 ? { client_id: "registered-public-client", token_endpoint_auth_method: "none" } : {}, registrationStatus);
+    }) as typeof fetch;
+    // A rejected registration body (400) is not an upstream failure.
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, mock(200, 400), circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.consecutiveFailures ?? 0, 0);
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, mock(503, 201), circuits), /metadata is unavailable/i);
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, mock(200, 503), circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "open");
+    const before = scope.calls;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, mock(200, 201), circuits), /paused after repeated upstream failures/i);
+    assert.equal(scope.calls, before, "no Hyperbrowser request while the breaker is open");
+    clock += 6_000;
+    assert.equal(await registerHyperbrowserOAuthClient(redirect, mock(200, 201), circuits), "registered-public-client");
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "closed");
+  });
+});
+
+describe("Hyperbrowser registration breaker resolves half-open trials on non-outage answers", () => {
+  it("closes on a 400 registration refusal and a 2xx mismatched metadata document", async () => {
+    const redirect = "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback";
+    const goodMetadata = {
+      issuer: HYPERBROWSER_OAUTH_ISSUER,
+      authorization_endpoint: "https://app.hyperbrowser.ai/oauth/authorize",
+      token_endpoint: "https://app.hyperbrowser.ai/oauth/token",
+      registration_endpoint: "https://app.hyperbrowser.ai/oauth/reg",
+    };
+    let clock = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const outage = (async (input: URL | RequestInfo) =>
+      String(input).endsWith("/.well-known/oauth-authorization-server")
+        ? response(goodMetadata, 200)
+        : response({}, 503)) as typeof fetch;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, outage, circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "open");
+    clock += 6_000;
+    const refused = (async (input: URL | RequestInfo) =>
+      String(input).endsWith("/.well-known/oauth-authorization-server")
+        ? response(goodMetadata, 200)
+        : response({}, 400)) as typeof fetch;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, refused, circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "closed", "a 400 refusal is an answer, not an outage");
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, outage, circuits), /did not register a public OAuth client/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "open");
+    clock += 6_000;
+    const mismatched = (async () => response({ ...goodMetadata, issuer: "https://evil.example" }, 200)) as typeof fetch;
+    await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, mismatched, circuits), /did not match its trusted issuer/i);
+    assert.equal(circuits.snapshot(hyperbrowserRegistrationCircuitKey)?.state, "closed", "a mismatched 2xx metadata document is not an outage");
+  });
+});
+
+describe("hyperbrowser registration breaker ignores caller aborts but counts timeouts", () => {
+  it("does not record a failure for a caller AbortError and does for a TimeoutError", async () => {
+    const { isCallerAbort, registerHyperbrowserOAuthClient } = await import("./hyperbrowser-mcp.ts");
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    assert.equal(isCallerAbort(Object.assign(new Error("caller stopped"), { name: "AbortError" })), true);
+    assert.equal(isCallerAbort(Object.assign(new Error("timed out"), { name: "TimeoutError" })), false);
+
+    let now = 1_000_000;
+    const aborted = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    await assert.rejects(() => registerHyperbrowserOAuthClient(
+      "https://example.test/callback",
+      (async () => { throw Object.assign(new Error("caller stopped"), { name: "AbortError" }); }) as typeof fetch,
+      aborted,
+    ));
+    assert.equal(aborted.openKeys(now).length, 0, "a caller abort must not open the registration breaker");
+
+    const timedOut = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    await assert.rejects(() => registerHyperbrowserOAuthClient(
+      "https://example.test/callback",
+      (async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }) as typeof fetch,
+      timedOut,
+    ));
+    assert.equal(timedOut.openKeys(now).length, 1, "a real timeout still counts toward the registration breaker");
   });
 });

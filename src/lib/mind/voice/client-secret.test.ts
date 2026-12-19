@@ -88,3 +88,24 @@ describe("mintRealtimeClientSecret", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("client-secret half-open trial resolution", () => {
+  it("closes on an unusable 2xx body and on a client refusal", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 60_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-cs:voice:session";
+  const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  const input = (fetchImpl: typeof fetch) => ({ env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" }, fetchImpl, circuits, circuitKey: key });
+  await mintRealtimeClientSecret(input(reply(503, {})));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const noToken = await mintRealtimeClientSecret(input(reply(200, {})));
+  assert.equal(noToken.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  await mintRealtimeClientSecret(input(reply(503, {})));
+  clock += 5_000;
+  await mintRealtimeClientSecret(input(reply(400, {})));
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});

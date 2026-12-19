@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Fix the breaker core so HTTP 408 Timeout counts as an upstream failure (matching the 408 handling every gated adapter already passes).",
+  "constraints": "Only add 408 to circuitFailureStatus; 400/401/403/404 stay non-counting; all existing breaker behaviour unchanged.",
+  "sourceOfTruth": "src/lib/mind/integration-resilience.ts, src/lib/mind/integration-resilience.test.ts, docs/integrations/resilience.md.",
+  "scope": "Classify 408 as a failure in circuitFailureStatus; extend the existing classification assertion and add a behaviour test that two 408s open a threshold-2 registry.",
+  "acceptanceCriteria": [
+    "circuitFailureStatus(408) is true; 400/403 remain false.",
+    "Two 408 failures open a threshold-2 circuit and admit() refuses.",
+    "Existing resilience, provider-lifecycle, notification, mcp-list-state and research-evidence suites stay green.",
+    "tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Added status === 408 to circuitFailureStatus so an upstream timeout increments consecutiveFailures instead of resetting the count (previously every adapter passing a 408 mutated the breaker incorrectly); added assertions and a behavioural test.",
+    "files": [
+      "src/lib/mind/integration-resilience.ts",
+      "src/lib/mind/integration-resilience.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test integration-resilience.test.ts provider-lifecycle.test.ts notification-transports.server.test.ts mcp-list-state.test.ts research-evidence.server.test.ts -> 69 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Slightly more conservative breaker behaviour on repeated upstream timeouts (which is the intent). A 408 from a caller-shape error is still counted as an upstream timeout, aligned with the adapters already sending it."
+}

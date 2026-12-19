@@ -369,11 +369,12 @@ export const notionCommand = createServerFn({ method: "POST" })
         error: "The owner-only Notion integration is read-only. Connect a Notion workspace OAuth grant before preparing a page write. Nothing was written.",
         wrote: false, verified: false, recovery: "reconnect",
       } satisfies NotionTurn;
-      return runNotionTurn({ token: internalToken, disabled: false, text: data.text,
+      return runNotionTurn({ token: internalToken, disabled: false, text: data.text, ownerId: context.userId,
         confirmed: false, pageId: data.pageId, cursor: data.cursor, fetch: globalThis.fetch });
     }
     const generation = notionGrantGeneration(authorization.grant);
     const result = await runNotionTurn({
+      ownerId: context.userId,
       operationStore: sqlNotionOperationStore(sql, context.userId),
       operationId: data.operationId,
       grantGeneration: generation,
@@ -681,7 +682,8 @@ export const speakText = createServerFn({ method: "POST" })
     const voiceStage = admitVoiceStage(sharedIntegrationCircuits, context.userId, "tts");
     if (!voiceStage.allowed) return { ok: false as const, provider: null, error: voiceStage.error };
     const spoken = await runOwnerProviderRequest(context.userId, dispatch, () => speakSelected({ selected, text, voiceId: data.voiceId }));
-    voiceStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error });
+    const spokenFailure = spoken.ok ? null : spoken as { status?: number; retryAfterHeader?: string | null };
+    voiceStage.finish({ ok: spoken.ok, error: spoken.ok ? undefined : spoken.error, status: spokenFailure?.status ?? null, retryAfterHeader: spokenFailure?.retryAfterHeader ?? null });
     return spoken;
   });
 
@@ -730,7 +732,8 @@ export const transcribeDictation = createServerFn({ method: "POST" })
     if (!voiceStage.allowed) return { ok: false as const, dispatched: false as const, error: voiceStage.error };
     const { dispatchTranscription } = await import("./voice/transcription-dispatch.server");
     const { result } = await dispatchTranscription(context.userId, data, { ...parsed, bytes: decoded.bytes }, { allowHandy: true });
-    voiceStage.finish(result.ok ? { ok: true } : { ok: false, error: result.error, code: "code" in result ? result.code : undefined });
+    const heardFailure = result.ok ? null : result as { code?: string; status?: number; retryAfterHeader?: string | null };
+    voiceStage.finish(result.ok ? { ok: true } : { ok: false, error: result.error, code: heardFailure?.code, status: heardFailure?.status ?? null, retryAfterHeader: heardFailure?.retryAfterHeader ?? null });
     return result.ok ? { ...result, provider: result.provider.toLowerCase() } : result;
   });
 
@@ -762,7 +765,8 @@ export const refineDictationOptional = createServerFn({ method: "POST" })
     const { DEFAULT_XAI_MODEL } = await import("./xai-adapter");
     const { rpcOperationId, rpcDispatchContext, runOwnerProviderRequest } = await import("./rpc-provider-request.server");
     const dispatch = rpcDispatchContext({ operationId: rpcOperationId(data.operationId, "dictation-refine"), provider: "xai", model: DEFAULT_XAI_MODEL, textOnly: true }, { text });
-    const polished = await runOwnerProviderRequest(context.userId, dispatch, () => polishDictationWithXai({ text, apiKey: key.key }));
+    const { sharedProviderCircuits } = await import("./integration-resilience");
+    const polished = await runOwnerProviderRequest(context.userId, dispatch, () => polishDictationWithXai({ text, apiKey: key.key, circuits: sharedProviderCircuits, circuitKey: "owner:" + context.userId + ":grok" }));
     if (!polished.ok) return { ...polished, skipped: true as const };
     return { ...polished, skipped: false as const };
   });

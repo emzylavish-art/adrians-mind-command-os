@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Forward the upstream Retry-After header on a Paperclip 429 (health, agents, heartbeat-runs) into the paperclip:snapshot breaker failure record.",
+  "constraints": "SafeResponse gains an optional headers.get; existing stub responses without headers fall back to null; only 429 reads the header; 408/5xx/transport behaviour unchanged.",
+  "sourceOfTruth": "src/lib/mind/paperclip-bridge.server.ts, src/lib/mind/paperclip-bridge.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Return retryAfterHeader from getJson on 429, pass it to circuits.failure in both health and agents/runs branches, add a docs bullet.",
+  "acceptanceCriteria": [
+    "A 429 from the health or agents/runs endpoint passes its Retry-After to circuits.failure.",
+    "Existing Paperclip bridge tests (with header-less stubs) still pass.",
+    "tsc passes."
+  ],
+  "implementation": {
+    "summary": "Extended SafeResponse and getJson to propagate Retry-After on 429 and wired it into both paperclip:snapshot failure paths; documented the change.",
+    "files": [
+      "src/lib/mind/paperclip-bridge.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test paperclip-bridge.server.test.ts paperclip-bridge.test.ts -> 9 pass, 0 fail",
+    "node --experimental-strip-types --test (paperclip-bridge.server, integration-resilience) -> 24 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A past or zero Retry-After cannot shrink the breaker's cooldown because retryAfterDelayMs clamps at 0 and the existing adaptive cooldown sets the floor."
+}

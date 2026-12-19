@@ -48,3 +48,62 @@ test("completeLegacyModelReply refuses halted or unknown stop state before dispa
   assert.equal("dispatched" in unknown && unknown.dispatched, false);
   assert.equal(fetchCalls, 0);
 });
+
+test("completeLegacyModelReply refuses without calling xAI while the owner grok breaker is open, then recovers", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 1_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner-1:grok";
+  let calls = 0;
+  const failing = (async () => { calls += 1; return new Response("down", { status: 503 }); }) as typeof fetch;
+  const deps = (fetchImpl: typeof fetch) => ({
+    halt: async () => "off" as const,
+    memory: async () => ({ ok: true as const }),
+    catalogue: async () => ({ ok: true as const, availability: "unverified" as const, verifiedInference: false as const }),
+    credential: () => ({ ok: true as const, key: "synthetic-key" }),
+    finance: undefined,
+    fetchImpl,
+    circuits,
+  });
+  for (let i = 0; i < 2; i += 1) {
+    const failed = await completeLegacyModelReply(baseTurn(), deps(failing));
+    assert.equal(failed.ok, false);
+  }
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const before = calls;
+  const paused = await completeLegacyModelReply(baseTurn(), deps(failing));
+  assert.equal(paused.ok, false);
+  if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+  assert.equal(calls, before, "no xAI request while the breaker is open");
+  clock += 6_000;
+  const healthy = await completeLegacyModelReply(baseTurn(), deps((async () => Response.json({ choices: [{ message: { content: "ok" } }] })) as typeof fetch));
+  assert.equal(healthy.ok, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});
+
+test("legacy model reply half-open trials resolve on an empty 2xx reply and a client refusal", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 4_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-1:grok";
+  const deps = (fetchImpl: typeof fetch) => ({
+    halt: async () => "off" as const,
+    memory: async () => ({ ok: true as const }),
+    catalogue: async () => ({ ok: true as const, availability: "unverified" as const, verifiedInference: false as const }),
+    credential: () => ({ ok: true as const, key: "synthetic-key" }),
+    finance: undefined,
+    fetchImpl,
+    circuits,
+  });
+  await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 503 })) as typeof fetch));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const empty = await completeLegacyModelReply(baseTurn(), deps((async () => Response.json({ choices: [] })) as typeof fetch));
+  assert.equal(empty.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx empty reply is a live xAI answer");
+  await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 503 })) as typeof fetch));
+  clock += 5_000;
+  const refused = await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 400 })) as typeof fetch));
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});

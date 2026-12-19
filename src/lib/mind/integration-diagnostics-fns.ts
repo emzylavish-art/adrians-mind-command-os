@@ -57,7 +57,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       }),
     });
 
-    const { sharedProviderCircuits, sharedIntegrationCircuits } = await import("./integration-resilience");
+    const { sharedProviderCircuits, sharedIntegrationCircuits, collectProcessWideCatalogCircuits } = await import("./integration-resilience");
     // Feed this owner's circuit snapshots into the report. Keys are namespaced
     // "owner:<id>:<provider>", so another owner's outage never appears here.
     const providerCircuits: Record<string, { state: string; openUntil: string | null }> = {};
@@ -65,10 +65,21 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const snapshot = sharedProviderCircuits.snapshot("owner:" + context.userId + ":" + providerId);
       if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
+    // Per-connection provider breakers (custom:<rowId>) use the same owner
+    // namespace but were never in the fixed list above; sweep them too.
+    const providerOwnerPrefix = "owner:" + context.userId + ":";
+    for (const key of sharedProviderCircuits.openKeys()) {
+      if (!key.startsWith(providerOwnerPrefix)) continue;
+      const providerId = key.slice(providerOwnerPrefix.length);
+      if (providerId === "custom" || providerCircuits[providerId]) continue;
+      const snapshot = sharedProviderCircuits.snapshot(key);
+      if (snapshot) providerCircuits[providerId] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
     // OAuth renewal and MCP discovery/tool-call breakers use the shared
     // integration registry, keyed by the same owner namespace.
     const integrationCircuits: Record<string, { state: string; openUntil: string | null }> = {};
-    for (const connector of ["notion", "youtube", "gmail", "google_calendar", "google_drive", "slack", "github", "vercel"]) {
+    const { CONNECTOR_IDS } = await import("./connectors/store");
+    for (const connector of CONNECTOR_IDS) {
       const snapshot = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":oauth:" + connector);
       if (snapshot) integrationCircuits["oauth:" + connector] = { state: snapshot.state, openUntil: snapshot.openUntil };
     }
@@ -87,10 +98,12 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       const openUntil = gmailOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
       integrationCircuits["gmail:fleet-adapter"] = { state: "open", openUntil };
     }
-    // Research search keeps one breaker per route; either being open pauses search.
+    // Research search keeps one breaker per route; page-source reads use their own;
+    // any being open pauses the research surface.
     const researchOpen = [
       sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:configured"),
       sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:xai"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":research:source"),
     ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
     if (researchOpen.length) {
       const openUntil = researchOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
@@ -111,6 +124,37 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     const watchCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":github:watch");
     if (watchCircuit && watchCircuit.state === "open") {
       integrationCircuits["github:repository-watch"] = { state: "open", openUntil: watchCircuit.openUntil };
+    }
+
+    // xAI media generation keeps one owner key for images and one for video.
+    const mediaGenerationOpen = [
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":media:imagine"),
+      sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":media:video"),
+    ].filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (mediaGenerationOpen.length) {
+      const openUntil = mediaGenerationOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["media:generation"] = { state: "open", openUntil };
+    }
+
+    // The built-in Notion turn (read/search/append) keeps one owner breaker.
+    const notionTurn = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":notion");
+    if (notionTurn && notionTurn.state === "open") {
+      integrationCircuits["notion:turn"] = { state: "open", openUntil: notionTurn.openUntil };
+    }
+
+    // Notification email and push providers are shared; either open breaker pauses delivery.
+    const notificationOpen = ["notification:email", "notification:push"]
+      .map((key) => sharedIntegrationCircuits.snapshot(key))
+      .filter((snapshot): snapshot is NonNullable<typeof snapshot> => Boolean(snapshot && snapshot.state === "open"));
+    if (notificationOpen.length) {
+      const openUntil = notificationOpen.map((snapshot) => snapshot.openUntil).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+      integrationCircuits["notification:delivery"] = { state: "open", openUntil };
+    }
+
+    // Paperclip status uses a single owner-bound bridge with one process-wide breaker.
+    const paperclipCircuit = sharedIntegrationCircuits.snapshot("paperclip:snapshot");
+    if (paperclipCircuit && paperclipCircuit.state === "open") {
+      integrationCircuits["paperclip:snapshot"] = { state: "open", openUntil: paperclipCircuit.openUntil };
     }
 
     // GitHub skill-source checks use one process-wide breaker (no owner namespace).
@@ -143,6 +187,53 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       integrationCircuits["nuance:live"] = { state: "open", openUntil: nuanceCircuit.openUntil };
     }
 
+    const kimiCircuit = sharedIntegrationCircuits.snapshot("owner:" + context.userId + ":kimi:plugins");
+    if (kimiCircuit && kimiCircuit.state === "open") {
+      integrationCircuits["kimi:catalog"] = { state: "open", openUntil: kimiCircuit.openUntil };
+    }
+
+    // Cloud chat-attachment reads keep one breaker per service (owner:<id>:cloud:<source>);
+    // report each open one under cloud:<source> so a paused Drive read is named.
+    const cloudPrefix = "owner:" + context.userId + ":cloud:";
+    for (const key of sharedIntegrationCircuits.openKeys()) {
+      if (!key.startsWith(cloudPrefix)) continue;
+      const source = key.slice(cloudPrefix.length);
+      if (!/^[a-z0-9_]{1,40}$/.test(source)) continue;
+      const snapshot = sharedIntegrationCircuits.snapshot(key);
+      if (snapshot) integrationCircuits["cloud:" + source] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+
+    // Environment model-discovery breakers are keyed owner:<id>:discovery:<provider>;
+    // report each open one under discovery:<provider> so a paused discovery is named.
+    const discoveryPrefix = "owner:" + context.userId + ":discovery:";
+    for (const key of sharedIntegrationCircuits.openKeys()) {
+      if (!key.startsWith(discoveryPrefix)) continue;
+      const provider = key.slice(discoveryPrefix.length);
+      if (!/^[a-z0-9_-]{1,40}$/i.test(provider)) continue;
+      const snapshot = sharedIntegrationCircuits.snapshot(key);
+      if (snapshot) integrationCircuits["discovery:" + provider] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+
+    // Process-wide public catalogue breakers are shared by every owner and are
+    // keyed without an owner prefix (pipedream-components, apis-guru,
+    // npm-registry-search). Surface an open one so a paused catalogue lookup is
+    // never invisible just because the key is process-scoped.
+    Object.assign(integrationCircuits, await collectProcessWideCatalogCircuits(sharedIntegrationCircuits));
+
+    // Any owner-scoped breaker that is still open but not represented by a named
+    // row above (e.g. owner:<id>:custom:<providerId>) is reported under its own
+    // short key, so a pause can never be invisible. Process-wide keys (handled
+    // above) and other owners' keys never appear here.
+    const ownerPrefix = "owner:" + context.userId + ":";
+    const namedPrefixes = ["oauth:", "mcp:", "browser:worker", "gmail:send", "gmail:read", "research:", "voice:", "github:watch", "media:imagine", "media:video", "notion", "storage:", "vision:", "nuance:session", "kimi:plugins", "discovery:", "cloud:"];
+    for (const key of sharedIntegrationCircuits.openKeys()) {
+      if (!key.startsWith(ownerPrefix)) continue;
+      const short = key.slice(ownerPrefix.length);
+      if (namedPrefixes.some((prefix) => short.startsWith(prefix))) continue;
+      const snapshot = sharedIntegrationCircuits.snapshot(key);
+      if (snapshot) integrationCircuits["owner:" + short] = { state: snapshot.state, openUntil: snapshot.openUntil };
+    }
+
     const report = buildSelfDiagnosticReport({ ...input, providerCircuits, integrationCircuits });
     const circuitDetails = Object.entries(providerCircuits).map(([provider, snapshot]) => ({
       provider,
@@ -158,6 +249,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       blockers: report.blockers,
       anyOperational: report.anyOperational,
       counts: report.health.counts,
+      failover: report.failover,
       providerCircuits: circuitDetails,
       integrationCircuits: Object.entries(integrationCircuits).map(([id, snapshot]) => ({
         id,

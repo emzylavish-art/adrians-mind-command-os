@@ -2,6 +2,11 @@ import { createECDH } from "node:crypto";
 import webPush from "web-push";
 import { connectorTokenSecretStatus } from "./connectors/crypto.ts";
 import type { DeviceSubscription } from "./notification-delivery.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+
+/** Process-wide keys: the push and mail providers are shared by every owner. */
+export const NOTIFICATION_EMAIL_CIRCUIT_KEY = "notification:email";
+export const NOTIFICATION_PUSH_CIRCUIT_KEY = "notification:push";
 
 type Vapid = { publicKey: string; privateKey: string; subject: string };
 type EmailSender = { from: string; key: string };
@@ -58,7 +63,13 @@ function providerOutcome(status: number, push = false): DeliveryOutcome {
   return "unknown";
 }
 
-export function notificationTransports(env = process.env, fetchImpl = fetch): NotificationTransports {
+export function notificationTransports(
+  env = process.env,
+  fetchImpl = fetch,
+  circuits?: CircuitRegistry | null,
+): NotificationTransports {
+  // Injected fetch without a registry (tests) stays exempt; production uses the shared breaker.
+  const registry = circuits === undefined ? (fetchImpl === fetch ? sharedIntegrationCircuits : null) : circuits;
   const push = vapidConfig(env);
   const storage = connectorTokenSecretStatus(env.MIND_NOTIFICATION_STORAGE_SECRET ?? env.CONNECTOR_TOKEN_SECRET ?? "");
   const email = emailConfig(env);
@@ -66,6 +77,8 @@ export function notificationTransports(env = process.env, fetchImpl = fetch): No
     push: push && storage.ok ? { publicKey: push.publicKey, storageSecret: storage.secret, async send(destination, device, hash) {
       const subscription = parseDeviceSubscription(destination);
       if (!subscription) return "rejected";
+      const admitted = registry ? registry.admit(NOTIFICATION_PUSH_CIRCUIT_KEY) : null;
+      if (admitted && !admitted.allowed) return "unknown";
       try {
         const request = webPush.generateRequestDetails(subscription, JSON.stringify({ device, hash }), {
           vapidDetails: push, TTL: 300, topic: hash.slice(0, 32), contentEncoding: "aes128gcm",
@@ -74,20 +87,47 @@ export function notificationTransports(env = process.env, fetchImpl = fetch): No
           method: request.method, headers: request.headers as Record<string, string>,
           body: new Uint8Array(request.body), redirect: "error", signal: AbortSignal.timeout(5000),
         });
-        return providerOutcome(result.status, true);
-      } catch { return "unknown"; }
+        const outcome = providerOutcome(result.status, true);
+        if (registry) {
+          if (outcome === "accepted") registry.success(NOTIFICATION_PUSH_CIRCUIT_KEY);
+          else if (result.status === 429 || result.status >= 500 || result.status === 408) registry.failure(NOTIFICATION_PUSH_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
+          // A non-retryable refusal still means the push service answered: release any trial lease.
+          else registry.success(NOTIFICATION_PUSH_CIRCUIT_KEY);
+        }
+        return outcome;
+      } catch {
+        registry?.failure(NOTIFICATION_PUSH_CIRCUIT_KEY, { status: null });
+        return "unknown";
+      }
     } } : undefined,
     email: email && { async send(to, idempotencyKey) {
+      const admitted = registry ? registry.admit(NOTIFICATION_EMAIL_CIRCUIT_KEY) : null;
+      if (admitted && !admitted.allowed) return "unknown";
       try {
         const result = await fetchImpl("https://api.resend.com/emails", {
           method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
           headers: { authorization: `Bearer ${email.key}`, "content-type": "application/json", "idempotency-key": idempotencyKey },
           body: JSON.stringify({ from: email.from, to: [to], subject: "Adrian workspace update", text: concealmentText }),
         });
-        if (!result.ok) return providerOutcome(result.status);
-        const receipt: unknown = await result.json();
-        return receipt && typeof receipt === "object" && "id" in receipt && typeof receipt.id === "string" && receipt.id ? "accepted" : "unknown";
-      } catch { return "unknown"; }
+        if (!result.ok) {
+          if (registry) {
+            if (result.status === 429 || result.status >= 500 || result.status === 408) {
+              registry.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null });
+            } else {
+              registry.success(NOTIFICATION_EMAIL_CIRCUIT_KEY);
+            }
+          }
+          return providerOutcome(result.status);
+        }
+        const receipt: unknown = await result.json().catch(() => null);
+        const accepted = Boolean(receipt && typeof receipt === "object" && "id" in receipt && typeof receipt.id === "string" && receipt.id);
+        // The email service answered 2xx; a missing receipt id is not an outage.
+        if (registry) registry.success(NOTIFICATION_EMAIL_CIRCUIT_KEY);
+        return accepted ? "accepted" : "unknown";
+      } catch {
+        registry?.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: null });
+        return "unknown";
+      }
     } },
   };
 }

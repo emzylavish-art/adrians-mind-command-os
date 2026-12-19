@@ -242,4 +242,28 @@ describe("pc_run_shell allowlist cannot be smuggled past with shell metacharacte
     assert.equal(recovered.ok, true);
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
+
+  it("resolves a half-open Notion read trial on an unreadable 2xx body and on a client refusal", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-mt:oauth:notion";
+    const reply = (status: number, body: unknown) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    const input = (fetchImpl: typeof reply extends (s: number, b: unknown) => infer R ? R : never) => ({
+      pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", token: "synthetic-token", ownerId: "owner-mt",
+      fetch: fetchImpl as never, circuits, circuitKey: key,
+    });
+    await notionReadPage(input(reply(503, null)));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    // Notion answered 2xx with an unreadable body: not an outage.
+    const unreadable = await notionReadPage(input(reply(200, null)));
+    assert.equal(unreadable.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+    await notionReadPage(input(reply(503, null)));
+    clock += 5_000;
+    const refused = await notionReadPage(input(reply(404, { message: "not found" })));
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live Notion answer");
+  });
 });

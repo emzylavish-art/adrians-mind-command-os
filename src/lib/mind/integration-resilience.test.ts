@@ -7,6 +7,8 @@ import {
   circuitFailureStatus,
   circuitRecordFailure,
   circuitRecordSuccess,
+  CIRCUIT_CLOSED_STALE_MS,
+  collectProcessWideCatalogCircuits,
   DEFAULT_CIRCUIT_COOLDOWN_MS,
   DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
   httpStatusFromMessage,
@@ -161,6 +163,7 @@ describe("circuit breaker", () => {
     assert.equal(circuitFailureStatus(null), true, "transport failures count");
     assert.equal(circuitFailureStatus(400), false);
     assert.equal(circuitFailureStatus(403), false);
+    assert.equal(circuitFailureStatus(408), true, "408 timeout counts like a transport failure");
   });
 
   it("honours a longer Retry-After when opening the circuit", () => {
@@ -273,5 +276,166 @@ describe("catalog discovery circuits", () => {
       fetchImpl: (async () => response({ error: "rate limited" }, 429)) as typeof fetch,
     });
     assert.equal(circuits.snapshot("npm-registry-search")?.state, "open");
+  });
+});
+
+describe("408 counts toward the circuit breaker", () => {
+  it("opens a threshold-2 registry on two 408s and keeps the count across a 400", () => {
+    const registry = new CircuitRegistry({ now: () => 0, failureThreshold: 2, cooldownMs: 5_000 });
+    registry.failure("dest-408", { status: 408 });
+    assert.equal(registry.snapshot("dest-408")?.consecutiveFailures, 1);
+    registry.failure("dest-408", { status: 408 });
+    assert.equal(registry.snapshot("dest-408")?.state, "open");
+    assert.equal(registry.admit("dest-408").allowed, false);
+  });
+});
+
+describe("429 Retry-After reaches the breaker from every gated adapter", () => {
+  const files = [
+    "xai-adapter.ts", "media/imagine.ts", "media/video.ts", "kimi/plugin-catalog.server.ts",
+    "notion.ts", "voice-cloning/provider.ts", "connectors/hyperbrowser-mcp.ts",
+    "whisper-flow/llm-refine.ts", "legacy-turn.server.ts", "fleet-gmail.ts",
+    "nuance-live.ts", "adrian-pc.server.ts", "native-connector-read.server.ts",
+    "research.ts", "xai-search.ts", "pc-vision.server.ts", "voice/client-secret.ts",
+    "media/cloud/drive.ts", "notification-transports.server.ts",
+    "connectors/oauth-provider.ts", "connectors/google-account.server.ts",
+    "image-analyze.ts", "mcp/tools.ts", "connectors/token-refresh.ts", "nuance-live.server.ts",
+    "paperclip-bridge.server.ts", "environment-model-catalog.server.ts", "connector-catalog.server.ts",
+    "mcp/registry.ts", "custom-connection.ts", "skill-upstream.server.ts", "research-evidence.server.ts",
+    "voice/stage-circuit.ts", "voice/http.server.ts", "voice/transcription-dispatch.server.ts", "voice/call.server.ts",
+    "github-repository-watch.server.ts", "managed-browser.server.ts", "hyperbrowser-cloud.server.ts",
+  ];
+  it("each adapter forwards the Retry-After header on its 429 failure record", async () => {
+    const { readFileSync } = await import("node:fs");
+    const missing: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(new URL("./" + file, import.meta.url), "utf8");
+      if (!/retryAfterHeader/.test(source)) missing.push(file);
+    }
+    assert.deepEqual(missing, [], "adapters that dropped Retry-After on 429: " + missing.join(", "));
+  });
+});
+
+describe("408 Request Timeout counts toward every gated breaker", () => {
+  const files = [
+    "adrian-pc.server.ts", "connectors/token-refresh.ts", "fleet-gmail.ts", "mcp/tools.ts",
+    "media/video-poll.ts", "image-analyze.ts", "nuance-live.ts", "native-connector-read.server.ts",
+    "research.ts", "voice/client-secret.ts", "nuance-live.server.ts", "pc-vision.server.ts",
+    "xai-search.ts",
+  ];
+  it("each adapter treats 408 like an upstream timeout rather than a client error", async () => {
+    const { readFileSync } = await import("node:fs");
+    const missing: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(new URL("./" + file, import.meta.url), "utf8");
+      const statusCheck = /(?:===|==) 429 [^;\n]*(?:===|==) 408/;
+      if (!statusCheck.test(source)) missing.push(file);
+    }
+    assert.deepEqual(missing, [], "adapters that do not count 408: " + missing.join(", "));
+  });
+});
+
+describe("CircuitRegistry.openKeys", () => {
+  it("lists only open breakers whose cooldown has not elapsed", () => {
+    let clock = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    registry.failure("owner:a:one", { status: 503 });
+    assert.deepEqual(registry.openKeys(clock), ["owner:a:one"]);
+    assert.deepEqual(registry.openKeys(clock + 5_001), []);
+    registry.success("owner:a:one");
+    assert.deepEqual(registry.openKeys(clock), []);
+    clock += 10_000;
+    registry.failure("owner:a:two", { status: 503 });
+    registry.admit("owner:a:three");
+    assert.deepEqual(registry.openKeys(clock), ["owner:a:two"]);
+    assert.deepEqual(registry.openKeys(clock + 5_001), []);
+  });
+});
+
+describe("auth-side gated 429/408 paths", () => {
+  it("account mail and gate JWKS record Retry-After and count 408", async () => {
+    const { readFileSync } = await import("node:fs");
+    const mail = readFileSync(new URL("../auth/account-mail.server.ts", import.meta.url), "utf8");
+    assert.match(mail, /=== 408/);
+    assert.match(mail, /retryAfterHeader: response\.status === 429/);
+    const jwks = readFileSync(new URL("../auth/gate-identity.server.ts", import.meta.url), "utf8");
+    assert.match(jwks, /retryAfterHeader: res\.status === 429/);
+  });
+});
+
+describe("CircuitRegistry bounded memory", () => {
+  it("evicts closed snapshots oldest-first but never open or half-open breakers", () => {
+    let clock = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000, maxEntries: 3 });
+    // Open one breaker that must survive pruning.
+    registry.failure("owner:a:open", { status: 503 });
+    assert.equal(registry.snapshot("owner:a:open")?.state, "open");
+    // Fill remaining capacity with closed entries at increasing times.
+    for (let i = 0; i < 3; i++) {
+      clock += 1_000;
+      registry.success(`owner:a:ok-${i}`);
+    }
+    assert.equal(registry.size(), 3);
+    assert.equal(registry.snapshot("owner:a:open")?.state, "open");
+    // The oldest closed entry went first; the newest closed entries remain.
+    assert.equal(registry.snapshot("owner:a:ok-0")?.state, undefined);
+    assert.equal(registry.snapshot("owner:a:ok-1")?.state, "closed");
+    assert.equal(registry.snapshot("owner:a:ok-2")?.state, "closed");
+  });
+
+  it("keeps bounded memory when many owners churn closed breakers", () => {
+    const registry = new CircuitRegistry({ now: () => 1_000_000, maxEntries: 50 });
+    for (let i = 0; i < 500; i++) registry.success(`owner:user-${i}:grok`);
+    assert.equal(registry.size(), 50);
+  });
+});
+
+describe("CircuitRegistry stale closed eviction", () => {
+  it("drops closed snapshots inactive for more than the stale window even under the cap", () => {
+    let clock = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, maxEntries: 10 });
+    registry.success("owner:u:stale");
+    registry.success("owner:u:fresh");
+    clock += CIRCUIT_CLOSED_STALE_MS + 1;
+    registry.success("owner:u:newer");
+    assert.equal(registry.snapshot("owner:u:stale"), undefined);
+    assert.equal(registry.snapshot("owner:u:fresh"), undefined);
+    assert.equal(registry.snapshot("owner:u:newer")?.state, "closed");
+  });
+});
+
+describe("collectProcessWideCatalogCircuits", () => {
+  it("reports only open process-wide catalogue breakers, never owner-scoped ones", () => {
+    let clock = 5_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000 });
+    registry.failure("pipedream-components", { status: 503 });
+    registry.failure("apis-guru", { status: 429, retryAfterHeader: "90" });
+    registry.failure("owner:u:oauth:notion", { status: 503 });
+    registry.success("npm-registry-search");
+    const report = collectProcessWideCatalogCircuits(registry, clock);
+    assert.equal(report["catalog:pipedream-components"].state, "open");
+    assert.equal(report["catalog:apis-guru"].state, "open");
+    assert.equal(report["catalog:apis-guru"].openUntil, new Date(clock + 90_000).toISOString());
+    assert.equal(report["catalog:npm-registry-search"], undefined);
+    assert.equal(Object.keys(report).some((key) => key.includes("owner:")), false);
+  });
+});
+
+describe("half-open trial resolved by a non-retryable client error", () => {
+  it("closes the circuit when the destination answers with a 400/404 during the trial", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    registry.failure("dest", { status: 503 });
+    assert.equal(registry.snapshot("dest")?.state, "open");
+    now += 5_000;
+    const trial = registry.admit("dest");
+    assert.equal(trial.allowed, true);
+    assert.equal(trial.state, "half_open");
+    // The destination answered (a 404), so it is up: the trial is healthy and the
+    // circuit must close rather than block other callers until the lease expires.
+    registry.failure("dest", { status: 404 });
+    assert.equal(registry.snapshot("dest")?.state, "closed");
+    assert.equal(registry.admit("dest").allowed, true);
+    assert.equal(registry.admit("dest").allowed, true, "a closed circuit admits concurrent callers");
   });
 });

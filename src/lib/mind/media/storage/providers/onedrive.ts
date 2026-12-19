@@ -1,4 +1,4 @@
-import { MEDIA_REMOTE_ROOT, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
+import { MEDIA_REMOTE_ROOT, storageHttpError, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
 import { sanitizeFolderSegments, sanitizeStorageFileName } from "../safe-name.ts";
 
 type FetchLike = typeof fetch;
@@ -47,7 +47,7 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
         signal: AbortSignal.timeout(15_000),
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
-      if (!res.ok) throw new Error(`OneDrive quota returned ${res.status}`);
+      if (!res.ok) throw storageHttpError(`OneDrive quota`, res);
       const body = (await res.json()) as {
         quota?: { used?: number; total?: number };
       };
@@ -78,7 +78,7 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
           },
           body: asBody(input.bytes),
         });
-        if (!res.ok) throw new Error(`OneDrive upload returned ${res.status}`);
+        if (!res.ok) throw storageHttpError(`OneDrive upload`, res);
         const created = (await res.json()) as { id?: string; webUrl?: string; name?: string };
         if (!created.id) throw new Error("OneDrive upload returned no id.");
         return {
@@ -105,7 +105,7 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
           },
         }),
       });
-      if (!sessionRes.ok) throw new Error(`OneDrive upload session returned ${sessionRes.status}`);
+      if (!sessionRes.ok) throw storageHttpError(`OneDrive upload session`, sessionRes);
       const session = (await sessionRes.json()) as { uploadUrl?: string };
       if (!session.uploadUrl || !/^https:\/\//i.test(session.uploadUrl)) {
         throw new Error("OneDrive upload session missing https uploadUrl.");
@@ -129,7 +129,7 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
           body: asBody(chunk),
         });
         if (!(put.status === 202 || put.status === 201 || put.status === 200)) {
-          throw new Error(`OneDrive chunk upload returned ${put.status}`);
+          throw storageHttpError(`OneDrive chunk upload`, put);
         }
         if (put.status === 200 || put.status === 201) {
           last = (await put.json()) as { id?: string; webUrl?: string };

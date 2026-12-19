@@ -33,7 +33,7 @@ const HYPERBROWSER_DENY_OUT = [
 
 type SecretRow = { api_key_enc: string };
 type CloudSessionRow = { provider_session_id: string; ws_endpoint_enc: string; live_url_enc: string };
-type JsonReply = { status: number; ok: boolean; data: unknown };
+type JsonReply = { status: number; ok: boolean; data: unknown; retryAfter?: string | null };
 type JsonRequest = (method: string, url: URL, headers: Record<string, string>, body?: unknown) => Promise<JsonReply>;
 type ConnectBrowser = (endpoint: string) => Promise<Browser>;
 
@@ -158,7 +158,8 @@ async function defaultJsonRequest(method: string, url: URL, headers: Record<stri
     try { data = JSON.parse(text) as unknown; }
     catch { throw new Error("Hyperbrowser returned an invalid response."); }
   }
-  return { status: response.status, ok: response.ok, data };
+  return { status: response.status, ok: response.ok, data,
+    ...(response.ok ? {} : { retryAfter: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null }) };
 }
 
 function apiUrl(path: string): URL {
@@ -198,7 +199,7 @@ async function requestHyperbrowser(request: JsonRequest, method: string, path: s
     throw Object.assign(new Error(status === 401 || status === 403
       ? "Hyperbrowser rejected this API key or its permissions."
       : status === 402 ? "Hyperbrowser requires available account credits before starting a browser session."
-      : "Hyperbrowser could not complete the requested browser operation."), { status });
+      : "Hyperbrowser could not complete the requested browser operation."), { status, retryAfterHeader: reply.retryAfter ?? null });
   }
   return reply;
 }

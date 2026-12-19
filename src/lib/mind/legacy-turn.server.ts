@@ -10,6 +10,7 @@ import { resolveXaiInferenceApiKey } from "./xai-adapter.ts";
 import { rpcDispatchContext, rpcOperationId, runOwnerProviderRequest } from "./rpc-provider-request.server.ts";
 
 import { assertCurrentMemoryContext } from "./memory/dispatch-policy.server.ts";
+import { sharedProviderCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 import type { MemoryDispatchBody } from "./memory/dispatch-policy.ts";
 
 export type LegacyPreparedTurn = {
@@ -31,6 +32,7 @@ export type LegacyTurnDependencies = {
   credential?: () => { ok: true; key: string } | { ok: false; error: string };
   finance?: Parameters<typeof runOwnerProviderRequest>[3];
   fetchImpl?: typeof fetch;
+  circuits?: CircuitRegistry | null;
 };
 
 /** Legacy RPC uses the same owner policy as streaming chat; it is not a budget bypass. */
@@ -59,6 +61,14 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
   const dispatch = rpcDispatchContext({ operationId, taskId: rpcOperationId(prepared.taskId ?? operationId, "legacy-task"),
     projectId: typeof prepared.projectId === "string" && prepared.projectId.trim() ? prepared.projectId.trim() : null,
     provider: "xai", model: prepared.model, textOnly: images === 0 }, body);
+  // Uses the shared provider breaker on the owner grok key when production fetch is used;
+  // injected fetch without a registry (tests) stays exempt.
+  const circuits = deps.circuits === undefined ? (deps.fetchImpl ? null : sharedProviderCircuits) : deps.circuits;
+  const circuitKey = "owner:" + prepared.userId + ":grok";
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return refused("Grok is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
+  }
   return runOwnerProviderRequest(prepared.userId, dispatch, async () => {
     let response: Response;
     try {
@@ -66,10 +76,23 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
         method: "POST", signal: AbortSignal.timeout(25_000),
         headers: { "content-type": "application/json", authorization: `Bearer ${keyed.key}` }, body: JSON.stringify(body),
       });
-    } catch { return { ok: false as const, error: CHAT_TIMEOUT_REPLY }; }
-    if (!response.ok) return { ok: false as const, error: `Grok returned ${response.status}. Nothing was saved as a success.` };
+    } catch {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false as const, error: CHAT_TIMEOUT_REPLY };
+    }
+    if (!response.ok) {
+      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      // A non-retryable refusal still means Grok answered: release any trial lease.
+      else circuits?.success(circuitKey);
+      return { ok: false as const, error: `Grok returned ${response.status}. Nothing was saved as a success.` };
+    }
     const parsed = readModelPayload(await response.text());
-    if (!parsed.text) return { ok: false as const, error: "Grok returned an empty reply.", usage: parsed.usage, requestId: response.headers.get("x-request-id") };
+    if (!parsed.text) {
+      // Grok answered 2xx; an empty reply is not a transport outage.
+      circuits?.success(circuitKey);
+      return { ok: false as const, error: "Grok returned an empty reply.", usage: parsed.usage, requestId: response.headers.get("x-request-id") };
+    }
+    circuits?.success(circuitKey);
     return { ok: true as const, text: parsed.text, model: reportedModel(parsed.model), modelTier: prepared.modelTier.selected,
       resolvedTier: prepared.modelTier.resolved, tierReason: prepared.modelTier.reason, requestId: response.headers.get("x-request-id"), usage: parsed.usage,
       memory: prepared.memory, usedIds: prepared.assembled.usedIds, memorySaved: false as const, savedMemoryId: null as string | null };

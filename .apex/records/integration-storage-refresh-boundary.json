@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Pin the documented storage OAuth refresh boundary: only google_drive refreshes through the circuit-gated connector token path; Dropbox and OneDrive resolve locally and report encrypted_only honestly.",
+  "constraints": "No production code change; a boundary/regression test and a docs clarification only. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/media/storage/credentials.ts, src/lib/mind/media/storage/refresh-boundary.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add a test that asserts the refresh call is google_drive-only, env tokens resolve for all three services, and an unreadable encrypted record never reports connected; document the boundary.",
+  "acceptanceCriteria": [
+    "Test asserts resolveOAuthAccessToken is wired only for google_drive.",
+    "Env tokens resolve for google_drive, dropbox and onedrive as env-token.",
+    "Unreadable encrypted records report ok:false and encrypted_only, never connected.",
+    "Storage suites and tsc pass."
+  ],
+  "implementation": {
+    "summary": "New refresh-boundary.test.ts pins the google_drive-only refresh call plus env/encrypted resolution semantics; resilience.md documents the boundary.",
+    "files": [
+      "src/lib/mind/media/storage/refresh-boundary.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/storage/*.test.ts -> 21 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Read-only test; no runtime behaviour changed."
+}

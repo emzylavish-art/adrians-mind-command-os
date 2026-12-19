@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "objective": "Remove the duplicated voice circuit key builder so the HTTP routes and the stage circuit always derive the same breaker key from one place.",
+  "constraints": "The key format owner:<id>:voice:<stage> is unchanged; only the local builder delegates to voiceStageKey.",
+  "sourceOfTruth": "src/lib/mind/voice/http.server.ts, src/lib/mind/voice/stage-circuit.ts.",
+  "scope": "Import voiceStageKey/VoiceStage into http.server.ts and delegate voiceCircuitKey to it.",
+  "acceptanceCriteria": [
+    "HTTP route circuit keys and admitVoiceStage keys are produced by voiceStageKey.",
+    "Voice HTTP and stage-circuit tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Replaced the duplicated key string builder in http.server.ts with a delegation to voiceStageKey from stage-circuit.ts.",
+    "files": [
+      "src/lib/mind/voice/http.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (http-budget, stage-circuit) -> 17 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "None identified; the key format is identical."
+}

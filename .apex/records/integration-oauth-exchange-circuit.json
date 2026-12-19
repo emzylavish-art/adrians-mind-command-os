@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the OAuth authorization-code exchange and provider revoke fetches in oauth-provider.ts, which contacted provider token/revoke endpoints with no breaker.",
+  "constraints": "One process-wide key per connector oauth-exchange:<connector> (token endpoints are shared). Exchange: 429/408/5xx/transport count, 4xx state/code refusals do not, stored connection closes. Disconnect: local token always cleared first; while open the provider revoke fetch is skipped and the normal revocation-unknown recovery record/detail is written (never a fabricated success). Injected fetch without a registry (tests) stays exempt. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/connectors/oauth-provider.ts, src/lib/mind/connectors/providers-oauth.test.ts, docs/integrations/resilience.md.",
+  "scope": "Admit before the token exchange fetch and before the revoke fetch, record upstream failures only, close on success, add a behavioural breaker test, document the key.",
+  "acceptanceCriteria": [
+    "While oauth-exchange:<connector> is open, exchangeAuthorizationCode returns ok:false naming retryAt and makes no token endpoint request.",
+    "Two 503 exchanges open a threshold-2 registry; a healthy exchange after the cooldown closes it.",
+    "disconnectProvider still clears the local token while open and reports provider revoke as unconfirmed with the paused detail.",
+    "Existing oauth provider/notion/security/status/token-recovery tests stay green."
+  ],
+  "implementation": {
+    "summary": "exchangeAuthorizationCode accepts an optional CircuitRegistry (default shared unless a custom fetch is injected), admits on oauth-exchange:<connector>, records 429/408/5xx/transport failures and closes on a stored connection; disconnectProvider skips the provider revoke fetch while open and records failures/success around the revoke; exported oauthExchangeCircuitKey; added a behavioural test and resilience doc entry.",
+    "files": [
+      "src/lib/mind/connectors/oauth-provider.ts",
+      "src/lib/mind/connectors/providers-oauth.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/connectors/providers-oauth.test.ts -> 17 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/connectors/providers-oauth.test.ts src/lib/mind/connectors/notion-oauth.test.ts src/lib/mind/connectors/oauth-security.test.ts src/lib/mind/connectors/connection-status-evidence.test.ts src/lib/mind/connectors/gmail-oauth-status.test.ts src/lib/mind/connectors/token-recovery.test.ts -> 57 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A connector token endpoint outage pauses new connections for that connector for every owner until the cooldown (renewals use the separate owner-scoped oauth:<connector> renewal breaker). Revoke pause leaves provider-side tokens unrevoked until the user revokes them in the provider's settings; the recovery record says so. Exchange successes and revoke outcomes share one key, so a successful reconnect closes a breaker opened by failed revokes."
+}

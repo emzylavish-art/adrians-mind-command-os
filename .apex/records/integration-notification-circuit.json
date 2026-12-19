@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate workspace notification delivery: Resend email and browser push transports sent with no breaker despite a 48-event-per-target cap per pass.",
+  "constraints": "Two process-wide keys (notification:email, notification:push) because both providers are shared across owners. 429/408/5xx and transport failures count; 4xx validation refusals and push 404/410 expired subscriptions do not; accepted sends close the breaker. While open return unknown without calling the provider. Injected fetchImpl without a registry (tests) stays exempt. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/notification-transports.server.ts, src/lib/mind/notification-transports.server.test.ts, src/lib/mind/integration-health-register.ts, src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md, docs/integrations/health-register.md.",
+  "scope": "Admit per send on the two shared keys, record upstream failures only, close on accepted, add catalogue row + kind notification, add paused capability, aggregate both keys in diagnostics, extend tests and docs.",
+  "acceptanceCriteria": [
+    "While notification:email is open, email send returns unknown and makes no Resend request.",
+    "Two 503 sends open a threshold-2 registry for email; a healthy send after the cooldown closes it; push keeps its own key.",
+    "notification:delivery is catalogued with evidence (33 rows) and its paused capability appears only while a delivery breaker is open and unexpired.",
+    "Existing notification transport/delivery/marks tests stay green."
+  ],
+  "implementation": {
+    "summary": "notificationTransports accepts an optional CircuitRegistry (default shared unless a custom fetchImpl is injected), admits per send on notification:email and notification:push, records upstream failures only, closes on accepted, aggregates both keys into notification:delivery diagnostics with a paused self-diag capability, plus tests and docs.",
+    "files": [
+      "src/lib/mind/notification-transports.server.ts",
+      "src/lib/mind/notification-transports.server.test.ts",
+      "src/lib/mind/integration-health-register.ts",
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/notification-transports.server.test.ts -> 4 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/notification-transports.server.test.ts src/lib/mind/notification-delivery.test.ts src/lib/mind/notification-marks.server.test.ts src/lib/mind/notifications.test.ts -> 22 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts src/lib/mind/integration-health-register.test.ts -> 41 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "One Resend outage pauses email notifications for every owner until the cooldown; the ledger records unknown honestly and nothing is dropped silently. Push and email have independent breakers so one provider outage does not pause the other. Push 404/410 stays a non-counting expiry so stale subscriptions do not trip the breaker."
+}

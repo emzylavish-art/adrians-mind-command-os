@@ -92,3 +92,20 @@ describe("C5 explicit legacy Whisper Flow destinations", () => {
     assert.equal((await exports.transcribeDictation!({ ...input, provider: "openai" })).provider, "openai"); assert.equal(calls.length, 1); assert.match(calls[0], /api\.openai\.com/);
   });
 });
+
+describe("transcription dispatch carries upstream status and Retry-After", () => {
+  it("returns 429 with the provider Retry-After header on a throttled transcription", async () => {
+    const throttled = (async () => new Response("slow down", { status: 429, headers: { "retry-after": "75" } })) as unknown as typeof fetch;
+    const settled = await dispatchTranscription("fixture-owner", {
+      audioBase64: Buffer.from(bytes).toString("base64"), mime: "audio/webm",
+      provider: "openai", transcriptionPolicy: { provider: "openai", allowFallback: false },
+    }, { audioBase64: Buffer.from(bytes).toString("base64"), mime: "audio/webm", bytes }, {
+      allowHandy: false,
+      deps: { env, fetchImpl: throttled, halted: async () => false, reserve: async () => ({ ok: true }),
+        settle: async () => {}, recordUsage: async () => {}, authorize: async () => async () => {} },
+    });
+    assert.equal(settled.result.ok, false);
+    assert.equal((settled.result as { status?: number }).status, 429);
+    assert.equal((settled.result as { retryAfterHeader?: string | null }).retryAfterHeader, "75");
+  });
+});

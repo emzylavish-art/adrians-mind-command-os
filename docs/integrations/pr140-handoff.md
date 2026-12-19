@@ -35,20 +35,24 @@ provider path, plus honest diagnostics and a health-register surface for paused 
 | `owner:<id>:cloud:<source>` | Cloud Drive list/fetch/status | `media/cloud/http.ts`, `drive.ts` |
 | `owner:<id>:gmail:<send\|read>` | Fleet Gmail adapter (send 5xx not counted) | `fleet-gmail.ts`, `fleet-connected-adapters.server.ts` |
 | `owner:<id>:research:<configured\|xai>` | Research web search | `research.ts`, `xai-search.ts`, `research-service.server.ts`, `agent-research-tool.server.ts` |
+| `owner:<id>:research:source` | Public source-page inspection for research evidence | `research-evidence.server.ts` |
 | `owner:<id>:voice:<session\|tts\|stt>` | Voice HTTP routes, realtime secret fn, speakText/transcribeDictation fns | `voice/http.server.ts`, `voice/client-secret.ts`, `voice/stage-circuit.ts`, `server.ts` |
 | `owner:<id>:vision:<image\|screenshot>` | OpenAI image analysis, xAI screenshot vision | `image-analyze.ts`, `image-analysis-dispatch.server.ts`, `adrian-pc.server.ts`, `pc-vision.server.ts` |
 | `owner:<id>:nuance:session` | Nuance live session mint + status reads (end call exempt) | `nuance-live.ts`, `nuance-live.server.ts` |
+| `owner:<id>:media:<imagine\|video>` | xAI Grok Imagine image generate/edit and video start/status | `media/imagine.ts`, `media/video.ts`, `media/imagine-http.ts` |
 | `owner:<id>:github:watch` | GitHub repository watch | `github-repository-watch.server.ts`, `github-repository-watch.http.server.ts` |
+| `owner:<id>:notion` | Built-in Notion read/search/append (process fallback `notion:api`) | `notion.ts`, `server.ts` |
+| `owner:<id>:grok` | xAI chat: streaming, fleet Grok route, legacy RPC reply, dictation polish | `turn.server.ts`, `fleet-connected-adapters.server.ts`, `legacy-turn.server.ts`, `whisper-flow/llm-refine.ts` |
 
 ## Diagnostics and health register
 
-- `integration-health-register.ts` — 30 catalogue rows, `IntegrationKind` extended with
-  `research-search`, `media-storage`, `github-watch`, `voice`; rows added for
-  `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`.
+- `integration-health-register.ts` — 35 catalogue rows, `IntegrationKind` extended with
+  `research-search`, `media-storage`, `github-watch`, `voice`, `paperclip-bridge`, `notification`, `media-generation`, `notion-turn`; rows added for
+  `research:search`, `media:storage`, `github:repository-watch`, `voice:xai`, `github:skill-source`, `paperclip:snapshot`, `notification:delivery`, `media:generation`, `notion:turn`.
 - `integration-self-diag.ts` — emits a paused capability (`blockedReason: "circuit_open"`)
   **only while** the matching breaker is open and unexpired: `research:search`,
-  `voice:xai`, `media:storage`, `github:repository-watch`, `gmail:fleet-adapter`,
-  `custom:connection`. Never emitted by default.
+  `voice:xai`, `media:storage`, `github:repository-watch`, `gmail:fleet-adapter`, `github:skill-source`, `paperclip:snapshot`,
+  `custom:connection`, `notification:delivery`, `media:generation`, `notion:turn`. Never emitted by default.
 - `integration-diagnostics-fns.ts` — aggregates the per-stage owner snapshots into
   `integrationCircuits` with the latest `openUntil`.
 - Docs: `docs/integrations/resilience.md`, `docs/integrations/health-register.md`,
@@ -98,7 +102,7 @@ covering the entire PR diff. `.apex/records/integration-pr140-delivery.json` cov
 - Loopback / companion / same-origin fetches intentionally ungated (`kimi/hosted/*`,
   `voice/composed-browser.ts`, `chat-share-client.ts`).
 - `resolveStorageToken` refreshes OAuth only for `google_drive` (Dropbox/OneDrive refresh not wired).
-- Dead `providerBoardCards` / `UNWIRED_PROVIDERS` in `selection-routing.ts`; OpenClaw
-  evidence `configured: null`; no cross-provider failover.
+- `providerBoardCards` was removed from `selection-routing.ts` (it had no production caller; `UNWIRED_PROVIDERS` stays because `isUnwiredProvider`/`legacyProviderOption`/`gateTurn` use it).
+- OpenClaw evidence `configured: null` is intentional; cross-provider failover is reported as a read-only diagnostic (`failover` block), never an automatic reroute.
 - Circuit state is process-local and per owner; GitHub reset window capped by `maxCooldownMs`.
 - No parallel subagent tooling exists in the sandbox — work was sequential single-operator.

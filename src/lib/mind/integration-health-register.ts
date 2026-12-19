@@ -44,7 +44,12 @@ export type IntegrationKind =
   | "github-watch"
   | "voice"
   | "vision"
-  | "nuance";
+  | "nuance"
+  | "paperclip-bridge"
+  | "notification"
+  | "media-generation"
+  | "notion-turn"
+  | "kimi-catalog";
 
 export type IntegrationCatalogueEntry = {
   id: string;
@@ -89,11 +94,16 @@ export const INTEGRATION_CATALOGUE: readonly IntegrationCatalogueEntry[] = [
   { id: "openclaw:local-bridge", label: "OpenClaw local bridge", kind: "openclaw-bridge", surface: "Loopback bridge · local gateway", docs: "docs/integrations/openclaw-local.md", evidence: ["scripts/openclaw-local-bridge.mjs", "src/lib/mind/github-repository-watch.server.ts"] },
   { id: "research:search", label: "Research web search", kind: "research-search", surface: "Configured search or xAI web search · owner approved", evidence: ["src/lib/mind/research-service.server.ts", "src/lib/mind/research.ts", "src/lib/mind/xai-search.ts"] },
   { id: "media:storage", label: "Media storage rotation", kind: "media-storage", surface: "Google Drive · Dropbox · OneDrive (never deletes)", evidence: ["src/lib/mind/media/storage/rotation.ts", "src/lib/mind/media/storage/credentials.ts", "src/lib/mind/media/storage/providers/google-drive.ts", "src/lib/mind/media/storage/providers/dropbox.ts", "src/lib/mind/media/storage/providers/onedrive.ts"] },
+  { id: "media:generation", label: "xAI media generation", kind: "media-generation", surface: "xAI Grok Imagine images and video · owner spend-gated", evidence: ["src/lib/mind/media/imagine.ts", "src/lib/mind/media/video.ts"], docs: "docs/integrations/resilience.md" },
   { id: "github:repository-watch", label: "GitHub repository watch", kind: "github-watch", surface: "Public GitHub API · rate-limit aware", evidence: ["src/lib/mind/github-repository-watch.server.ts"] },
   { id: "github:skill-source", label: "GitHub skill sources", kind: "github-watch", surface: "Public GitHub API · pinned commit, license checked", evidence: ["src/lib/mind/skill-upstream.server.ts"] },
-  { id: "voice:xai", label: "xAI voice and speech", kind: "voice", surface: "Server-side speech · realtime client secret", evidence: ["src/lib/mind/speech.ts", "src/lib/mind/voice/realtime.ts", "src/lib/mind/voice/http.server.ts"] },
+  { id: "paperclip:snapshot", label: "Paperclip bridge", kind: "paperclip-bridge", surface: "Owner-bound Paperclip API · read-only health, agents, runs", evidence: ["src/lib/mind/paperclip-bridge.server.ts"], docs: "docs/integrations/resilience.md" },
+  { id: "notion:turn", label: "Built-in Notion read and append", kind: "notion-turn", surface: "Owner Notion API · read/search/confirmed append", evidence: ["src/lib/mind/notion.ts"], docs: "docs/integrations/resilience.md" },
+  { id: "notification:delivery", label: "Workspace notifications", kind: "notification", surface: "Resend email and browser push services · concealed text only", evidence: ["src/lib/mind/notification-transports.server.ts"], docs: "docs/integrations/resilience.md" },
+  { id: "voice:xai", label: "xAI voice and speech", kind: "voice", surface: "Server-side speech · realtime client secret", evidence: ["src/lib/mind/voice/client-secret.ts", "src/lib/mind/voice/http.server.ts", "src/lib/mind/voice/call.server.ts"] },
   { id: "vision:analysis", label: "Vision analysis", kind: "vision", surface: "OpenAI image analysis · xAI screenshot reader", evidence: ["src/lib/mind/image-analyze.ts", "src/lib/mind/image-analysis-dispatch.server.ts", "src/lib/mind/pc-vision.server.ts", "src/lib/mind/adrian-pc.server.ts"] },
   { id: "nuance:live", label: "Nuance live video", kind: "nuance", surface: "Nuance session mint · active-call and usage reads", evidence: ["src/lib/mind/nuance-live.ts", "src/lib/mind/nuance-live.server.ts"] },
+  { id: "kimi:catalog", label: "Kimi plugin catalogue", kind: "kimi-catalog", surface: "Kimi Code plugin marketplace · owner token only", evidence: ["src/lib/mind/kimi/plugin-catalog.server.ts"], docs: "docs/integrations/resilience.md" },
 ];
 
 export type IntegrationEvidenceInput = {

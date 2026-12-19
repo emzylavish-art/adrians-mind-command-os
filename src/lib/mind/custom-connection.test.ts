@@ -738,6 +738,61 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
       resetRegistryStoreForTests();
     }
   });
+
+  it("forwards the upstream status and Retry-After when MCP discovery first contact fails", async () => {
+    const db = memoryDb();
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let server: { close: () => void } | null = null;
+    try {
+      const listening = await listen((_req, res) => { res.writeHead(429, { "retry-after": "90" }); res.end(""); });
+      const url = listening.url;
+      server = listening.server;
+      db.rows.push({ user_id: "owner", id: "mcp-429", record: JSON.stringify({ id: "mcp-429", label: "Throttled", kind: "http", enabled: true, url, protocol: "mcp" }) });
+      const now = 1_000_000;
+      const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+      const failed = await refreshMcp(db, "owner", "mcp-429", {
+        circuits, now: () => now,
+        fetch: (async () => new Response("{}", { status: 429, headers: { "retry-after": "90" } })) as never,
+      });
+      assert.equal(failed.state, "failed");
+      const snap = circuits.snapshot("mcp:mcp-429");
+      assert.equal(snap?.state, "open");
+      assert.equal(snap?.openUntil, new Date(now + 90_000).toISOString(), "Retry-After: 90 extends the discovery pause");
+    } finally {
+      server?.close();
+      delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });
+  it("resolves a half-open MCP discovery trial when the server answers with a JSON-RPC error", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    db.rows.push({ user_id: "owner", id: "mcp-trial", record: JSON.stringify({ id: "mcp-trial", label: "Trial", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    let now = 2_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const unreachable = { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never };
+    const failed = await refreshMcp(db, "owner", "mcp-trial", unreachable);
+    assert.match(failed.error ?? "", /could not be reached/i);
+    assert.equal(circuits.snapshot("mcp:mcp-trial")?.state, "open");
+    now += 5_000;
+    const answered = await refreshMcp(db, "owner", "mcp-trial", {
+      circuits, now: () => now,
+      fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = String(init?.body ?? "");
+        const payload = body.includes("tools/list")
+          ? { jsonrpc: "2.0", id: 9, error: { code: -32000, message: "tool listing denied" } }
+          : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+      }) as never,
+    });
+    assert.notEqual(answered.state, "ready");
+    assert.equal(circuits.snapshot("mcp:mcp-trial")?.state, "closed", "a JSON-RPC error reply is a live server answer, not an outage");
+    assert.equal(circuits.admit("mcp:mcp-trial").allowed, true);
+  });
+
   it("pauses repeated failed custom-connection calls and recovers after the cooldown", async () => {
     resetRegistryStoreForTests();
     process.env.CONNECTOR_TOKEN_SECRET = SECRET;
@@ -781,3 +836,70 @@ describe("MCP discovery circuit breaker", { concurrency: false }, () => {
     }
   });
 });
+
+  it("resolves half-open MCP discovery and call trials on a non-retryable HTTP refusal", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp, callCustomConnection } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    db.rows.push({ user_id: "owner", id: "mcp-refused", record: JSON.stringify({ id: "mcp-refused", label: "Refused", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp" }) });
+    let now = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const unreachable = { circuits, now: () => now, fetch: (async () => { throw new Error("fixture down"); }) as never };
+    await refreshMcp(db, "owner", "mcp-refused", unreachable);
+    assert.equal(circuits.snapshot("mcp:mcp-refused")?.state, "open");
+    now += 5_000;
+    // The server answers 404: live, non-retryable refusal, not an outage.
+    const refused = await refreshMcp(db, "owner", "mcp-refused", {
+      circuits, now: () => now,
+      fetch: (async () => new Response("no such endpoint", { status: 404 })) as never,
+    });
+    assert.equal(refused.state, "failed");
+    assert.equal(circuits.snapshot("mcp:mcp-refused")?.state, "closed", "a 404 refusal is an answer, not an outage");
+
+    // Call path: open the owner call breaker with a transport failure, then answer 403.
+    const callKey = "owner:owner:mcp:mcp-refused";
+    db.rows.push({ user_id: "owner", id: "mcp-call", record: JSON.stringify({ id: "mcp-call", label: "Call", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, definitionFingerprint: "f".repeat(64) }] }) });
+    for (let attempt = 0; attempt < 1; attempt++) {
+      await callCustomConnection({ db, userId: "owner", id: "mcp-call", operation: "status", args: {}, confirmed: true, circuits, circuitKey: callKey, fetch: (async () => { throw new Error("fixture down"); }) as never });
+    }
+    assert.equal(circuits.snapshot(callKey)?.state, "open");
+    now += 5_000;
+    const refusedCall = await callCustomConnection({
+      db, userId: "owner", id: "mcp-call", operation: "status", args: {}, confirmed: true, circuits, circuitKey: callKey,
+      fetch: (async () => new Response("denied", { status: 403 })) as never,
+    });
+    assert.equal(refusedCall.ok, false);
+    assert.equal(circuits.snapshot(callKey)?.state, "closed", "a 403 refusal on a call is an answer, not an outage");
+  });
+
+  it("resolves a half-open MCP call trial on a catalogue shape defect and a halt guard after a live answer", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { callCustomConnection } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    const fingerprint = "a".repeat(64);
+    db.rows.push({ user_id: "owner", id: "mcp-shape", record: JSON.stringify({ id: "mcp-shape", label: "Shape", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, definitionFingerprint: fingerprint }] }) });
+    let now = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    const key = "owner:owner:mcp:mcp-shape";
+    const run = (fetchImpl: unknown) => callCustomConnection({ db, userId: "owner", id: "mcp-shape", operation: "status", args: {}, confirmed: true, circuits, circuitKey: key, fetch: fetchImpl as never });
+    const dead = async () => { throw new Error("fixture down"); };
+    await run(dead);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    now += 5_000;
+    // The server answers 2xx but tools/list has no tools array: a shape defect, not an outage.
+    const shape = await run(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      const payload = body.includes("tools/list")
+        ? { jsonrpc: "2.0", id: 9, result: { tools: "not-an-array" } }
+        : body.includes("tools/call")
+          ? { jsonrpc: "2.0", id: 3, result: { content: [{ type: "text", text: "ok" }] } }
+          : { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    assert.equal(shape.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx tools/list body is not an outage");
+  });

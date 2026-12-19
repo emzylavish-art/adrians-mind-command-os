@@ -276,3 +276,25 @@ describe("research provider circuit breaker", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("research search trial resolution after the status line arrived", () => {
+  it("settles a half-open configured search trial when the response body is unreadable", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 2_500_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-r2:research:configured";
+    const input = (fetchImpl: typeof fetch) => ({ query: "weather", endpoint: "https://search.example.test/query", key: "fixture-key", fetchImpl, circuits, circuitKey: key });
+    await performSearch(input((async () => new Response("", { status: 503 })) as unknown as typeof fetch));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    // 2xx status line with a body that breaks mid-read.
+    const broken = (async () => ({
+      ok: true, status: 200,
+      headers: new Headers(),
+      text: async () => { throw new TypeError("body stream terminated"); },
+    })) as unknown as typeof fetch;
+    const unreadable = await performSearch(input(broken));
+    assert.equal(unreadable.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is a shape defect, not an outage");
+  });
+});

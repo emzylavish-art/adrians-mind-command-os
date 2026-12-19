@@ -5,6 +5,10 @@ import {
   type JWTVerifyGetKey,
 } from "jose";
 import { env, isWorkspacePreview } from "../env.server.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../mind/integration-resilience.ts";
+
+/** Process-wide key: the gate JWKS endpoint is shared by every request on the origin. */
+export const GATE_JWKS_CIRCUIT_KEY = "gate-identity:jwks";
 
 export const GATE_IDENTITY_HEADER = "x-grok-identity";
 export const GATE_JWKS_PATH = "/__gate/identity-key";
@@ -35,17 +39,41 @@ export function gateTokenAudience(): string {
   return `app:${env("GROK_PROJECT_ID")}`;
 }
 
-async function defaultJwksFetch(url: string): Promise<GateJwks | null> {
+export async function defaultJwksFetch(
+  url: string,
+  circuits: CircuitRegistry | null = sharedIntegrationCircuits,
+): Promise<GateJwks | null> {
+  // When the breaker is open, fail closed immediately instead of stalling the
+  // request for the full 5 s timeout; cached keys (see below) still verify.
+  if (circuits) {
+    const admitted = circuits.admit(GATE_JWKS_CIRCUIT_KEY);
+    if (!admitted.allowed) return null;
+  }
   try {
     const res = await fetch(url, {
       headers: { accept: "application/json" },
       redirect: "manual",
       signal: AbortSignal.timeout(5_000),
     });
-    if (!res.ok) return null;
-    const body = (await res.json()) as GateJwks;
-    return Array.isArray(body?.keys) ? body : null;
+    if (!res.ok) {
+      if (circuits && (res.status === 429 || res.status >= 500 || res.status === 408)) {
+        circuits.failure(GATE_JWKS_CIRCUIT_KEY, { status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get("retry-after") ?? null : null });
+      } else {
+        // A non-retryable refusal (403/404) still means the JWKS host answered.
+        circuits?.success(GATE_JWKS_CIRCUIT_KEY);
+      }
+      return null;
+    }
+    const body = (await res.json().catch(() => null)) as GateJwks | null;
+    if (!Array.isArray(body?.keys)) {
+      // A 2xx reply with an unusable key set is a malformed answer, not an outage.
+      circuits?.success(GATE_JWKS_CIRCUIT_KEY);
+      return null;
+    }
+    circuits?.success(GATE_JWKS_CIRCUIT_KEY);
+    return body;
   } catch {
+    circuits?.failure(GATE_JWKS_CIRCUIT_KEY, { status: null });
     return null;
   }
 }
@@ -55,6 +83,7 @@ const jwksCache = new Map<string, { jwks: GateJwks; fetchedAt: number }>();
 export function gateKeyResolver(
   url: string,
   jwksFetch: JwksFetch = defaultJwksFetch,
+  now: () => number = Date.now,
 ): JWTVerifyGetKey {
   return async (protectedHeader) => {
     const kid =
@@ -66,19 +95,33 @@ export function gateKeyResolver(
       );
 
     let entry = jwksCache.get(url);
-    if (!entry || Date.now() - entry.fetchedAt > JWKS_CACHE_TTL_MS) {
+    let refreshAttempted = false;
+    if (!entry || now() - entry.fetchedAt > JWKS_CACHE_TTL_MS) {
+      refreshAttempted = true;
       const jwks = await jwksFetch(url);
       if (jwks) {
-        entry = { jwks, fetchedAt: Date.now() };
+        entry = { jwks, fetchedAt: now() };
         jwksCache.set(url, entry);
+      } else if (entry) {
+        // Never keep trusting a signing key beyond the cache's declared TTL.
+        // Another request may have refreshed this URL while our fetch was in
+        // flight; prefer that newer entry rather than deleting it on a stale
+        // request's failed refresh.
+        const latest = jwksCache.get(url);
+        if (latest && latest.fetchedAt > entry.fetchedAt) {
+          entry = latest;
+        } else {
+          entry = undefined;
+          jwksCache.delete(url);
+        }
       }
     }
 
     let key = entry ? findKey(entry.jwks) : undefined;
-    if (!key) {
+    if (!key && !refreshAttempted) {
       const jwks = await jwksFetch(url);
       if (jwks) {
-        entry = { jwks, fetchedAt: Date.now() };
+        entry = { jwks, fetchedAt: now() };
         jwksCache.set(url, entry);
         key = findKey(jwks);
       }

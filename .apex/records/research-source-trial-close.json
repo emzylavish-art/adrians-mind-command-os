@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open research-source breaker leases when the page host answered or the caller stopped.",
+  "constraints": "408/429/5xx, transport failures and timeouts still record breaker failures with Retry-After on 429; the open-circuit refusal never records success; source record shapes and messages are unchanged.",
+  "sourceOfTruth": "src/lib/mind/research-evidence.server.ts, src/lib/mind/research-evidence.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle breaker success for every non-upstream inspection outcome; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens a per-owner research source breaker; a 404 page and an uninspectable 2xx body each close it on the trial.",
+    "Existing research evidence tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added an else branch recording breaker success for non-upstream inspection outcomes and a regression test.",
+    "files": [
+      "src/lib/mind/research-evidence.server.ts",
+      "src/lib/mind/research-evidence.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test research-evidence.server.test.ts -> 5 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A permanently refusing page host keeps its breaker closed; real outages still pause it."
+}

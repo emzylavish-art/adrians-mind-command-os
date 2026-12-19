@@ -207,3 +207,108 @@ describe("C5 Notion recovery remains bound to the selected destination", () => {
     assert.equal(result.state, "disconnected");
   });
 });
+
+describe("notion turn circuit breaker", () => {
+  it("refuses without calling Notion while open, counts 5xx only, and closes on a successful read", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { notionTurnCircuitKey } = await import("./notion.ts");
+    let clock = 15_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = notionTurnCircuitKey("owner-a");
+    assert.equal(key, "owner:owner-a:notion");
+    let calls = 0;
+    const failing = (async () => { calls += 1; return { ok: false, status: 503, json: async () => ({ message: "down" }) }; }) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const healthy = (async () => { calls += 1; return { ok: true, status: 200, json: async () => ({ results: [{ object: "page", id: "page-1", url: "https://notion.so/page-1", properties: {} }] }) }; }) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const deps = (fetch: typeof failing) => ({ token: "fixture", disabled: false, text: "search Notion for Plans", confirmed: false, pageId: null, fetch, ownerId: "owner-a", breaker: { circuits, key } });
+    // A 400 is not an upstream failure.
+    const refused = await runNotionTurn(deps((async () => { calls += 1; return { ok: false, status: 400, json: async () => ({ message: "bad" }) }; }) as typeof failing));
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.consecutiveFailures ?? 0, 0);
+    assert.equal((await runNotionTurn(deps(failing))).ok, false);
+    assert.equal((await runNotionTurn(deps(failing))).ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await runNotionTurn(deps(healthy));
+    assert.equal(paused.ok, false);
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no Notion request while the breaker is open");
+    clock += 6_000;
+    const recovered = await runNotionTurn(deps(healthy));
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.action, "search");
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});
+
+describe("notion turn default breaker resolution", () => {
+  it("uses the shared registry on the owner key for the production fetch and stays exempt for an injected fetch", async () => {
+    const { readFileSync: readSource } = await import("node:fs");
+    const source = readSource(new URL("./notion.ts", import.meta.url), "utf8");
+    // Default breaker resolves production fetch to the shared registry; injected fetch stays exempt.
+    assert.match(source, /fetchImpl !== \(fetch as unknown as FetchLike\)/);
+    assert.match(source, /return \{ circuits: sharedIntegrationCircuits, key: notionTurnCircuitKey\(ownerId\) \};/);
+    assert.match(source, /return \{ circuits: null, key: notionTurnCircuitKey\(ownerId\) \};/);
+    // Every verifyAppend call passes the resolved breaker (not the raw optional input) so post-append
+    // verification reads are gated in production too.
+    assert.doesNotMatch(source, /breaker: input\.breaker/);
+    const verifyLines = source.split("\n").filter((line) => line.includes("return verifyAppend({"));
+    assert.equal(verifyLines.length, 3);
+    for (const line of verifyLines) assert.match(line, /breaker,/, "verifyAppend must receive the resolved breaker");
+  });
+});
+
+describe("notion append verification breaker", () => {
+  it("post-append verification read is refused without contacting Notion while the breaker is open", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { memoryStore } = await import("./notion-test-fixture.ts");
+    let clock = 18_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const key = "owner:owner-a:notion";
+    const { store } = memoryStore();
+    const { createHash } = await import("node:crypto");
+    const note = "new note";
+    const fingerprint = createHash("sha256").update(JSON.stringify(["ws-1", note, "p1"])).digest("hex");
+    await store.prepare({
+      id: "op-verify-1", workspaceId: "ws-1", fingerprint, state: "accepted",
+      page: { id: "p1", title: "Roadmap", url: "https://www.notion.so/p1", kind: "page" }, blockIds: ["blk-1"],
+    });
+    let calls = 0;
+    const fetchStub = (async () => { calls += 1; return { ok: false, status: 503, json: async () => ({}) }; }) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const run = () => runNotionTurn({
+      token: "fixture", disabled: false, text: "Append " + note + " to the Notion page about roadmap",
+      confirmed: false, pageId: "p1", fetch: fetchStub, operationStore: store,
+      operationId: "op-verify-1", workspaceId: "ws-1", ownerId: "owner-a", breaker: { circuits, key },
+    });
+    assert.equal((await run()).verified, false);
+    assert.equal((await run()).verified, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const before = calls;
+    const paused = await run();
+    assert.equal(paused.verified, false);
+    assert.match(paused.error, /paused after repeated upstream failures|did not return a write result|not found during the bounded check/i);
+    assert.equal(calls, before, "no verification read while the breaker is open");
+  });
+});
+
+describe("notion breaker half-open trial resolution", () => {
+  it("closes the breaker when a trial receives a client refusal from a reachable workspace", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { memoryStore } = await import("./notion-test-fixture.ts");
+    let clock = 21_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-t:notion";
+    const { store } = memoryStore();
+    const reply = (status: number) => (async () => ({ ok: status >= 200 && status < 300, status, json: async () => ({}) })) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const run = (status: number) => runNotionTurn({
+      token: "fixture", disabled: false, text: "Read the Notion page about roadmap",
+      confirmed: false, pageId: "p1", fetch: reply(status), operationStore: store,
+      operationId: "op-trial-1", workspaceId: "ws-1", ownerId: "owner-t", breaker: { circuits, key },
+    });
+    await run(503);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const refused = await run(404);
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live Notion answer, not an outage");
+  });
+});

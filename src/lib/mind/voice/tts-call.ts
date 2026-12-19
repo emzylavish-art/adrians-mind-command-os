@@ -37,7 +37,7 @@ export async function callXaiTts(input: {
   voiceId?: string;
   apiKey: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ ok: true; audio: string; mime: "audio/mpeg" } | { ok: false; error: string; status?: number }> {
+}): Promise<{ ok: true; audio: string; mime: "audio/mpeg" } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const voice_id = resolveXaiVoiceId(input.voiceId);
   let res: Response;
@@ -52,7 +52,7 @@ export async function callXaiTts(input: {
   } catch {
     return { ok: false, error: "Voice did not answer in time. Nothing was played." };
   }
-  if (!res.ok) return { ok: false, status: res.status, error: `Voice returned ${res.status}. Nothing was played.` };
+  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `Voice returned ${res.status}. Nothing was played.` };
   const bytes = await readCappedBytes(res, 2_000_000);
   if (!bytes || bytes.length < 32) return { ok: false, error: "Voice returned audio that could not be played." };
   return { ok: true, audio: bytes.toString("base64"), mime: "audio/mpeg" };
@@ -60,7 +60,7 @@ export async function callXaiTts(input: {
 
 
 /** Authenticated, self-hosted Qwen3-TTS/Kokoro speech endpoint. The VPS token stays server-side. */
-export async function callLocalVpsTts(input: { text: string; baseUrl: string; token: string; fetchImpl?: typeof fetch }): Promise<{ ok: true; audio: string; mime: "audio/wav"; engine: string | null } | { ok: false; error: string; status?: number }> {
+export async function callLocalVpsTts(input: { text: string; baseUrl: string; token: string; fetchImpl?: typeof fetch }): Promise<{ ok: true; audio: string; mime: "audio/wav"; engine: string | null } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
   if (!input.token || input.token.length < 32) return { ok: false, error: "Local speech service is not configured with an API token." };
   if (!input.text.trim() || input.text.length > 500) return { ok: false, error: "Local speech accepts 1–500 characters." };
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -71,7 +71,7 @@ export async function callLocalVpsTts(input: { text: string; baseUrl: string; to
   } catch {
     return { ok: false, error: "Local speech service did not answer in time. Nothing was played." };
   }
-  if (!res.ok) return { ok: false, status: res.status, error: "Local speech service returned " + res.status + ". Nothing was played." };
+  if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: "Local speech service returned " + res.status + ". Nothing was played." };
   const type = (res.headers.get("content-type") || "").toLowerCase();
   if (!type.includes("audio/wav") && !type.includes("audio/x-wav") && !type.includes("application/octet-stream")) return { ok: false, error: "Local speech service returned a non-WAV response." };
   const bytes = await readCappedBytes(res, 4_000_000);

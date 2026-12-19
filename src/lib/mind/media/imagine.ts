@@ -4,6 +4,10 @@ import { dispatchContext, reserveDispatchAttempt, settleDispatchResult, type Res
 import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { IMAGINE_MAX_N, checkImagineRateLimit, imagineRateLimitKey, mapImagineHttpError } from "./harden.ts";
 import { imagineUsage, reserveImagine } from "./spend-ledger.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+
+/** Process fallback key when no owner meter is supplied; HTTP/agent paths pass owner:<id>. */
+export const IMAGINE_CIRCUIT_KEY = "media:imagine";
 import { fetchPinnedUrl, resolveAndPinUrl, type LookupFn } from "./ssrf.ts";
 import { resolveImageApiKey } from "./xai-key.ts";
 import { MAX_DATA_URL_CHARS, MAX_IMAGES_PER_TURN } from "./types.ts";
@@ -157,6 +161,8 @@ export async function generateImagineImages(
     /** Server/test dependency; cannot be supplied by an HTTP caller. */
     reserveDispatch?: ReserveDispatch;
     settleDispatch?: SettleDispatch;
+    circuits?: CircuitRegistry | null;
+    circuitKey?: string;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -179,16 +185,26 @@ export async function generateImagineImages(
   const fetchImpl = options.fetchImpl ?? fetch;
   const endpoint = options.endpoint ?? XAI_IMAGES_GENERATIONS_URL;
 
+  // Injected fetchImpl without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchImpl ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = options.circuitKey ?? (options.meter?.ownerId ? "owner:" + options.meter.ownerId + ":media:imagine" : IMAGINE_CIRCUIT_KEY);
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "Image generation is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
+
   const attempt = imagineUsageAttempt({ ownerId: options.meter?.ownerId, chatId: options.meter?.chatId,
     model, stage: "generation", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
-  catch { return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
+  catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
   const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
     ownerId: options.meter?.ownerId ?? "",
     model,
     n: n,
   }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-generate", args: { prompt: normalized.prompt, n, model, responseFormat }, textOnly: false }), options.reserveDispatch, options.settleDispatch);
-  if (reservation && !reservation.ok) return attempt.finish(reservation);
+  if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
   let response: Response | undefined;
@@ -214,6 +230,7 @@ export async function generateImagineImages(
       }),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return finish({ ok: false, error: "Could not reach the xAI image generation endpoint.", status: 502 });
   }
 
@@ -222,6 +239,9 @@ export async function generateImagineImages(
   try {
     body = await response.json();
   } catch {
+    if (response.ok) circuits?.success(circuitKey);
+    else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else circuits?.success(circuitKey);
     return finish({
       ok: false,
       error: `Image generation returned a non-JSON response (HTTP ${response.status}).`,
@@ -239,11 +259,16 @@ export async function generateImagineImages(
         : err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string"
           ? String((err as { message: string }).message)
           : `Image generation failed (HTTP ${response.status}).`;
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    // A non-retryable refusal still means the image endpoint answered: resolve any trial lease.
+    else if (circuits) circuits.success(circuitKey);
     return finish({ ok: false, error: mapImagineHttpError(response.status, raw), status: response.status });
   }
 
   const rawData = Array.isArray(record.data) ? record.data : [];
   if (rawData.length === 0) {
+    // The endpoint answered 2xx; an empty image list is not a transport outage.
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image generation returned no images.", status: response.status });
   }
 
@@ -253,24 +278,26 @@ export async function generateImagineImages(
     const row = item as Record<string, unknown>;
     if (typeof row.b64_json === "string" && row.b64_json) {
       const built = dataUrlFromB64(row.b64_json, typeof row.mime_type === "string" ? row.mime_type : undefined);
-      if (!built.ok) return finish({ ok: false, error: built.error, status: response.status });
+      if (!built.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: built.error, status: response.status }); }
       images.push({ dataUrl: built.dataUrl, mime: built.mime });
       continue;
     }
     if (typeof row.url === "string" && row.url) {
       const downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
-      if (!downloaded.ok) return finish({ ok: false, error: downloaded.error, status: response.status });
+      if (!downloaded.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: downloaded.error, status: response.status }); }
       images.push({ dataUrl: downloaded.dataUrl, mime: downloaded.mime, sourceUrl: row.url });
     }
   }
 
   if (images.length === 0) {
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image generation returned no usable image payloads.", status: response.status });
   }
 
   const resolvedModel = typeof record.model === "string" && record.model ? record.model : model;
   await reservation?.confirm();
   monetaryCompleted = true;
+  circuits?.success(circuitKey);
   return finish({
     ok: true,
     model: resolvedModel,
@@ -324,6 +351,8 @@ export async function editImagineImage(
     skipSpendControls?: boolean;
     reserveDispatch?: ReserveDispatch;
     settleDispatch?: SettleDispatch;
+    circuits?: CircuitRegistry | null;
+    circuitKey?: string;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -357,6 +386,16 @@ export async function editImagineImage(
   const fetchImpl = options.fetchImpl ?? fetch;
   const endpoint = options.endpoint ?? XAI_IMAGES_EDITS_URL;
 
+  // Injected fetchImpl without a registry (tests) stays exempt; production uses the shared breaker.
+  const circuits = options.circuits === undefined
+    ? (options.fetchImpl ? null : sharedIntegrationCircuits)
+    : options.circuits;
+  const circuitKey = options.circuitKey ?? (options.meter?.ownerId ? "owner:" + options.meter.ownerId + ":media:imagine" : IMAGINE_CIRCUIT_KEY);
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return { ok: false, error: "Image editing is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
+  }
+
   const requestBody: Record<string, unknown> = {
     model,
     prompt: normalized.prompt,
@@ -373,13 +412,13 @@ export async function editImagineImage(
   const attempt = imagineUsageAttempt({ ownerId: options.meter?.ownerId, chatId: options.meter?.chatId,
     model, stage: "edit", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
-  catch { return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
+  catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
   const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
     ownerId: options.meter?.ownerId ?? "",
     model,
     n: 1,
   }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-edit", args: requestBody, textOnly: false }), options.reserveDispatch, options.settleDispatch);
-  if (reservation && !reservation.ok) return attempt.finish(reservation);
+  if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
   let response: Response | undefined;
@@ -399,6 +438,7 @@ export async function editImagineImage(
       body: JSON.stringify(requestBody),
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return finish({ ok: false, error: "Could not reach the xAI image edits endpoint.", status: 502 });
   }
 
@@ -407,6 +447,9 @@ export async function editImagineImage(
   try {
     responseJson = await response.json();
   } catch {
+    if (response.ok) circuits?.success(circuitKey);
+    else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    else circuits?.success(circuitKey);
     return finish({
       ok: false,
       error: `Image editing returned a non-JSON response (HTTP ${response.status}).`,
@@ -424,11 +467,15 @@ export async function editImagineImage(
         : err && typeof err === "object" && typeof (err as { message?: unknown }).message === "string"
           ? String((err as { message: string }).message)
           : `Image editing failed (HTTP ${response.status}).`;
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
+    // A non-retryable refusal still means the editing endpoint answered: resolve any trial lease.
+    else if (circuits) circuits.success(circuitKey);
     return finish({ ok: false, error: mapImagineHttpError(response.status, raw), status: response.status });
   }
 
   const rawData = Array.isArray(record.data) ? record.data : [];
   if (rawData.length === 0) {
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image editing returned no images.", status: response.status });
   }
 
@@ -438,24 +485,26 @@ export async function editImagineImage(
     const row = item as Record<string, unknown>;
     if (typeof row.b64_json === "string" && row.b64_json) {
       const built = dataUrlFromB64(row.b64_json, typeof row.mime_type === "string" ? row.mime_type : undefined);
-      if (!built.ok) return finish({ ok: false, error: built.error, status: response.status });
+      if (!built.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: built.error, status: response.status }); }
       images.push({ dataUrl: built.dataUrl, mime: built.mime });
       continue;
     }
     if (typeof row.url === "string" && row.url) {
       const downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
-      if (!downloaded.ok) return finish({ ok: false, error: downloaded.error, status: response.status });
+      if (!downloaded.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: downloaded.error, status: response.status }); }
       images.push({ dataUrl: downloaded.dataUrl, mime: downloaded.mime, sourceUrl: row.url });
     }
   }
 
   if (images.length === 0) {
+    circuits?.success(circuitKey);
     return finish({ ok: false, error: "Image editing returned no usable image payloads.", status: response.status });
   }
 
   const resolvedModel = typeof record.model === "string" && record.model ? record.model : model;
   await reservation?.confirm();
   monetaryCompleted = true;
+  circuits?.success(circuitKey);
   return finish({
     ok: true,
     model: resolvedModel,

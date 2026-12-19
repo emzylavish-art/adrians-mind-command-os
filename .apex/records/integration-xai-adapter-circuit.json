@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the xAI adapter chat and model-list calls (callXaiChat, listXaiModels), which contacted api.x.ai without any breaker — including the fleet grok route.",
+  "constraints": "Optional circuits/circuitKey so existing callers/tests are unchanged. The fleet grok route passes sharedProviderCircuits with owner:<id>:grok (same key as the primary Grok stream and voice answer chat). 429/408/5xx and transport/timeout failures count; invalid-key, missing-key, empty-reply and malformed-body refusals do not; success closes. While open return unavailable(rate_limited) naming retryAt with no request. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/xai-adapter.ts, src/lib/mind/xai-adapter.test.ts, src/lib/mind/fleet-connected-adapters.server.ts, docs/integrations/resilience.md.",
+  "scope": "Add optional circuit inputs to listXaiModels and callXaiChat, admit before the request, record upstream failures only, close on success, wire the fleet grok route to the shared provider registry on the owner grok key, add a behavioural test and doc entry.",
+  "acceptanceCriteria": [
+    "While owner:<id>:grok is open in a registry, callXaiChat and listXaiModels return ok:false naming retryAt and make no xAI request.",
+    "Two 503 replies open a threshold-2 registry; a healthy chat reply after the cooldown closes it.",
+    "The fleet grok route passes circuits: sharedProviderCircuits and circuitKey: owner:<id>:grok.",
+    "Adapters called without a registry (all existing tests) behave exactly as before."
+  ],
+  "implementation": {
+    "summary": "callXaiChat and listXaiModels accept optional circuits/circuitKey, admit before the fetch, record 429/408/5xx and transport/timeout failures only, and close on success; fleet-connected-adapters.server.ts passes the shared provider registry with the owner grok key; added a behavioural test covering open refusal for chat and models plus cooldown recovery; documented in resilience.md.",
+    "files": [
+      "src/lib/mind/xai-adapter.ts",
+      "src/lib/mind/xai-adapter.test.ts",
+      "src/lib/mind/fleet-connected-adapters.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/xai-adapter.test.ts src/lib/mind/fleet-connected-adapters.server.test.ts src/lib/mind/kimi/plugin-catalog-circuit.test.ts src/lib/mind/kimi/plugin-catalog.test.ts -> 10 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The fleet grok route and the primary Grok stream now share one owner breaker, so an xAI outage pauses both, intentionally. The adapter has no owner context in general (e.g. unit tests, other callers), so only the fleet caller supplies a key; callers that omit circuits remain ungated by design."
+}

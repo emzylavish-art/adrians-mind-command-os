@@ -3,6 +3,7 @@
  * Default: local-http (Zack's PC). xAI Custom Voices is optional and disabled by default
  * (xAI does not provide cloning for this team / product path).
  */
+import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
 import type { ProviderStatusReport } from "./types.ts";
 import type { VoiceCloneProvider } from "./provider-interface.ts";
 import { createLocalHttpVoiceProvider } from "./local-provider.ts";
@@ -26,6 +27,8 @@ function xaiDisabledBanner(): string {
 }
 
 /** Optional xAI adapter — only used when VOICE_CLONE_PROVIDER=xai. */
+export const voiceCloneXaiCircuitKey = "voice-clone:xai:list";
+
 export function createXaiCustomVoicesProvider(deps: {
   apiKey: string | undefined;
   fetchImpl?: FetchLike;
@@ -33,10 +36,13 @@ export function createXaiCustomVoicesProvider(deps: {
   now?: () => number;
   /** When false (default), status reports disabled even if a key exists. */
   enabled?: boolean;
+  circuits?: CircuitRegistry | null;
 }): VoiceCloneProvider {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? Date.now;
   const enabled = deps.enabled === true;
+  // Only the real fetch uses the shared registry; an injected fetchImpl (tests) stays exempt.
+  const circuits = deps.circuits === undefined ? (deps.fetchImpl ? null : sharedIntegrationCircuits) : deps.circuits;
 
   async function status(): Promise<ProviderStatusReport> {
     const probedAt = new Date(now()).toISOString();
@@ -86,6 +92,22 @@ export function createXaiCustomVoicesProvider(deps: {
       };
     }
     // Lightweight probe — never assume cloning works.
+    const admitted = circuits ? circuits.admit(voiceCloneXaiCircuitKey) : null;
+    if (admitted && !admitted.allowed) {
+      return {
+        provider: "xai-custom-voices",
+        endpoint: "",
+        voiceKeyPresent: true,
+        canList: false,
+        canClone: false,
+        reason: "xAI Custom Voices is paused after repeated upstream failures. Nothing was requested. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".",
+        banner: "Provider not configured: xAI Custom Voices is paused after repeated upstream failures.",
+        probedAt,
+        xaiOptionalEnabled: true,
+        watermark: null,
+        backend: null,
+      };
+    }
     try {
       const list = await fetchImpl(XAI_CUSTOM_VOICES_URL, {
         method: "GET",
@@ -94,6 +116,15 @@ export function createXaiCustomVoicesProvider(deps: {
         headers: { Authorization: `Bearer ${deps.apiKey}` },
       });
       if (!list.ok) {
+        if (circuits) {
+          if (list.status === 429 || list.status === 408 || list.status >= 500) {
+            circuits.failure(voiceCloneXaiCircuitKey, { status: list.status, retryAfterHeader: list.status === 429 ? list.headers?.get("retry-after") ?? null : null });
+          } else {
+            // A non-retryable refusal (e.g. 401/400) still means xAI answered:
+            // close a half-open trial instead of holding the lease after cooldown.
+            circuits.success(voiceCloneXaiCircuitKey);
+          }
+        }
         return {
           provider: "xai-custom-voices",
           endpoint: XAI_CUSTOM_VOICES_URL,
@@ -108,6 +139,7 @@ export function createXaiCustomVoicesProvider(deps: {
           backend: null,
         };
       }
+      circuits?.success(voiceCloneXaiCircuitKey);
       return {
         provider: "xai-custom-voices",
         endpoint: XAI_CUSTOM_VOICES_URL,
@@ -122,6 +154,7 @@ export function createXaiCustomVoicesProvider(deps: {
         backend: null,
       };
     } catch {
+      circuits?.failure(voiceCloneXaiCircuitKey, { status: null });
       return {
         provider: "xai-custom-voices",
         endpoint: "",

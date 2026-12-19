@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Add an honest read-only cross-provider failover readiness diagnostic derived from provider breaker state, so an operator can see whether an outage leaves a usable chat provider without any automatic reroute.",
+  "constraints": "No routing policy change; nothing is rerouted automatically. Derived only from model-provider capabilities (blockedReason circuit_open). Additive fields only; existing report shape untouched; no component edits.",
+  "sourceOfTruth": "src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-self-diag.test.ts, src/lib/mind/integration-diagnostics-fns.ts, docs/integrations/resilience.md, docs/integrations/health-register.md.",
+  "scope": "Add FailoverReadiness type and failover field to SelfDiagnosticReport, compute from provider capabilities, append the note to selfDiagnosticSummary only when a provider is paused, expose it from integration-diagnostics-fns, add a test and docs.",
+  "acceptanceCriteria": [
+    "failover.pausedProviders lists only providers blocked by circuit_open with an unexpired openUntil.",
+    "survivesOutage is true only when at least one provider is paused and at least one remains usable.",
+    "The note never implies an automatic reroute; summary appends it only when paused.",
+    "Existing self-diag tests pass and tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Added FailoverReadiness and a failover field to SelfDiagnosticReport computed from model-provider capabilities; summary appends the note only when paused; integration-diagnostics-fns returns report.failover; test covers paused-all, survived, and calm cases; documented in resilience.md and health-register.md.",
+    "files": [
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts -> 32 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Diagnostic-only. Because it is derived from capabilities it can only be as current as the circuit snapshots the caller passes; a caller that omits providerCircuits sees no paused providers."
+}

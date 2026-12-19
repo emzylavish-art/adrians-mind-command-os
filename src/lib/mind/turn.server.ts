@@ -1336,6 +1336,8 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
     return relayModelStream({
       onDispatch: markPrimaryDispatched,
       onSettled: settlePrimary,
+      circuits: sharedProviderCircuits,
+      circuitKey: "owner:" + userId + ":grok",
       apiKey,
       model: prepared.model,
       messages: prepared.assembled.messages,

@@ -115,7 +115,15 @@ export type CircuitOptions = {
   rng?: () => number;
   /** How long a half-open trial may stay unrecorded before another trial is admitted. */
   trialLeaseMs?: number;
+  /** Maximum retained breaker snapshots; closed entries are evicted oldest-first first. */
+  maxEntries?: number;
 };
+
+export const DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES = 2_048;
+/** Closed entries whose last activity is older than this may be evicted once the cap is hit. */
+export const CIRCUIT_CLOSED_STALE_MS = 6 * 60 * 60_000;
+/** Minimum spacing between under-cap stale sweeps so breaker writes stay cheap. */
+const PRUNE_MIN_INTERVAL_MS = 60_000;
 
 export const DEFAULT_CIRCUIT_FAILURE_THRESHOLD = 3;
 export const DEFAULT_CIRCUIT_COOLDOWN_MS = 30_000;
@@ -189,7 +197,34 @@ export function circuitRecordSuccess(snapshot: CircuitSnapshot | undefined, key:
 /** Classify whether an HTTP status counts as a destination failure for the circuit. */
 export function circuitFailureStatus(status: number | null | undefined): boolean {
   if (typeof status !== "number" || !Number.isFinite(status)) return true; // network/transport failure
-  return status === 429 || status >= 500;
+  // 0 is the "no HTTP response" sentinel used by transports that report a status
+  // field: a connection that never answered is a transport failure, not a client error.
+  if (status === 0) return true;
+  // 408 Request Timeout is an upstream timeout, not a bad request: it counts like a transport failure.
+  return status === 429 || status === 408 || status >= 500;
+}
+
+/**
+ * Settle a breaker after an upstream answer: record a failure when the answer is
+ * an outage (429/408/5xx or transport), otherwise record success. A non-retryable
+ * refusal (400/401/403/404) still means the destination answered, so a half-open
+ * trial lease is released instead of blocking other callers until it expires.
+ */
+export function settleCircuit(
+  registry: CircuitRegistry | null | undefined,
+  key: string,
+  outcome: { status?: number | null; retryAfterHeader?: string | null; failure?: boolean },
+): void {
+  if (!registry) return;
+  const hardFailure = outcome.failure ?? circuitFailureStatus(outcome.status);
+  if (hardFailure) {
+    registry.failure(key, {
+      status: outcome.status ?? null,
+      retryAfterHeader: outcome.status === 429 ? outcome.retryAfterHeader ?? null : null,
+    });
+  } else {
+    registry.success(key);
+  }
 }
 
 /**
@@ -211,7 +246,16 @@ export function circuitRecordFailure(
 
   // Non-retryable client errors (e.g. 400/404) are still recorded but should not
   // alone trip the circuit: they mean the request is wrong, not the destination down.
+  // When such an answer arrives during a half-open trial, the destination clearly
+  // answered, so the trial is treated as healthy and the circuit closes instead of
+  // staying half-open and blocking other callers until the trial lease expires.
   if (!circuitFailureStatus(options.status)) {
+    if (current.state !== "closed") {
+      return {
+        ...current, key, state: "closed", consecutiveFailures: 0, openedAt: null, openUntil: null,
+        cooldownMs: base, lastFailureAt: iso(now),
+      };
+    }
     return { ...current, key, consecutiveFailures: 0, lastFailureAt: iso(now) };
   }
 
@@ -228,33 +272,76 @@ export function circuitRecordFailure(
   };
 }
 
+function activityMs(snapshot: CircuitSnapshot): number {
+  const stamp = snapshot.lastFailureAt ?? snapshot.lastSuccessAt ?? snapshot.openedAt ?? null;
+  const parsed = stamp ? Date.parse(stamp) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /**
  * Process-local registry of circuit snapshots keyed by destination. Callers
  * may pass an isolated registry for tests or per-owner isolation.
  */
 export class CircuitRegistry {
   private snapshots = new Map<string, CircuitSnapshot>();
+  private lastPrunedAt = 0;
   private readonly options: CircuitOptions;
   constructor(options: CircuitOptions = {}) {
     this.options = options;
+  }
+
+  /**
+   * Bound retained memory: first drop closed breakers whose last activity is
+   * older than `CIRCUIT_CLOSED_STALE_MS`, then evict the oldest closed breakers
+   * until the map fits `maxEntries`. Open and half-open breakers are never
+   * evicted, so an active outage pause cannot be forgotten by pruning.
+   */
+  prune(maxEntries = this.options.maxEntries ?? DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES): void {
+    const now = this.options.now?.() ?? Date.now();
+    // Under the cap, the stale sweep only needs to run occasionally; the sort
+    // that feeds eviction must not happen on every single breaker write.
+    if (this.snapshots.size <= maxEntries && now - this.lastPrunedAt < PRUNE_MIN_INTERVAL_MS) return;
+    this.lastPrunedAt = now;
+    const closed = [...this.snapshots.entries()]
+      .filter(([, current]) => current.state === "closed")
+      .sort((a, b) => activityMs(a[1]) - activityMs(b[1]));
+    for (const [key, current] of closed) {
+      if (now - activityMs(current) > CIRCUIT_CLOSED_STALE_MS) this.snapshots.delete(key);
+    }
+    if (this.snapshots.size <= maxEntries) return;
+    let excess = this.snapshots.size - maxEntries;
+    for (const [key] of closed) {
+      if (excess <= 0) break;
+      if (!this.snapshots.has(key)) continue;
+      this.snapshots.delete(key);
+      excess -= 1;
+    }
+  }
+
+  /** Count of retained breaker snapshots after any pruning. */
+  size(): number {
+    return this.snapshots.size;
   }
 
   /** Reserve an attempt. Returns allowed=false with the retry time when open. */
   admit(key: string): { allowed: boolean; state: CircuitState; retryAt: string | null } {
     const decision = circuitDecision(this.snapshots.get(key), key, this.options);
     this.snapshots.set(key, decision.snapshot);
+    this.prune();
     return { allowed: decision.allowed, state: decision.state, retryAt: decision.retryAt };
   }
 
   success(key: string): CircuitSnapshot {
     const next = circuitRecordSuccess(this.snapshots.get(key), key, this.options);
     this.snapshots.set(key, next);
+    this.prune();
     return next;
   }
 
   failure(key: string, info: { status?: number | null; retryAfterHeader?: string | null } = {}): CircuitSnapshot {
     const next = circuitRecordFailure(this.snapshots.get(key), key, { ...this.options, ...info });
     this.snapshots.set(key, next);
+    this.prune();
     return next;
   }
 
@@ -272,7 +359,42 @@ export class CircuitRegistry {
     return current.consecutiveFailures ? `${current.consecutiveFailures} recent failure(s); circuit remains closed.` : null;
   }
 
+  /** Keys whose breaker is currently open (or half-open) at `now`, oldest expiry last. */
+  openKeys(now = Date.now()): string[] {
+    const keys: string[] = [];
+    for (const [key, current] of this.snapshots) {
+      if (current.state === "closed") continue;
+      if (current.state === "open" && current.openUntil) {
+        const until = Date.parse(current.openUntil);
+        if (Number.isFinite(until) && until <= now) continue;
+      }
+      keys.push(key);
+    }
+    return keys.sort();
+  }
+
   reset(): void { this.snapshots.clear(); }
+}
+
+/** Process-wide catalogue breakers keyed outside the owner namespace. */
+export const PROCESS_WIDE_CATALOG_KEYS: ReadonlySet<string> = new Set(["pipedream-components", "apis-guru", "npm-registry-search"]);
+
+/**
+ * Open (or half-open) process-wide catalogue breakers reported under
+ * `catalog:<key>`, so a paused public catalogue lookup is never invisible in
+ * diagnostics. Owner-scoped keys are never read here.
+ */
+export function collectProcessWideCatalogCircuits(
+  circuits: CircuitRegistry,
+  now = Date.now(),
+): Record<string, { state: string; openUntil: string | null }> {
+  const result: Record<string, { state: string; openUntil: string | null }> = {};
+  for (const key of circuits.openKeys(now)) {
+    if (!PROCESS_WIDE_CATALOG_KEYS.has(key)) continue;
+    const snapshot = circuits.snapshot(key);
+    if (snapshot) result["catalog:" + key] = { state: snapshot.state, openUntil: snapshot.openUntil };
+  }
+  return result;
 }
 
 /** Map an HTTP response status to the existing provider lifecycle restriction, if any. */

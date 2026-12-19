@@ -240,7 +240,7 @@ export const MCP_DISCOVERY_MAX_TOOLS=4096;
 export const MCP_DISCOVERY_MAX_PAGES=128;
 const MCP_DISCOVERY_DEADLINE_MS=25000;
 
-async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string }> {
+async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string; retryAfterHeader?: string | null }> {
   const checked = endpointProblem(url);
   if (!checked.ok) return { ok: false, status: "incompatible", httpStatus: 0, error: checked.error };
   const parsed = new URL(checked.url);
@@ -258,7 +258,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
   });
   const signal=deps.signal?AbortSignal.any([deps.signal,controller.signal]):controller.signal;
   const timed = { ...init, redirect: "manual" as const, signal };
-  const fail = (status: CallStatus, error: string, httpStatus = 0) => ({ ok: false as const, status, httpStatus, error });
+  const fail = (status: CallStatus, error: string, httpStatus = 0, retryAfterHeader: string | null = null) => ({ ok: false as const, status, httpStatus, error, retryAfterHeader });
   const operation = async () => {
     let response: Awaited<ReturnType<FetchLike>>;
     signal.throwIfAborted();
@@ -282,7 +282,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
     signal.throwIfAborted();
     if (response.status === 401 || response.status === 403) return fail("unauthorized", `The server returned ${response.status}. Nothing was accepted.`, response.status);
     if (response.status >= 300 && response.status < 400) return fail("error", "Redirects are not followed. Nothing was called.", response.status);
-    if (!response.ok) return fail("error", `The server returned ${response.status}. Nothing was called.`, response.status);
+    if (!response.ok) return fail("error", `The server returned ${response.status}. Nothing was called.`, response.status, response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null);
     const body = await readCappedBody(response, maxBytes);
     signal.throwIfAborted();
     if (!body.ok) {
@@ -534,10 +534,25 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
   const dispatchDeps = {...deps, authorizeDispatch: stillCurrent};
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
-  const fail = (state: ConnectionState, error: string, status?: CallStatus) => {
+  const fail = (state: ConnectionState, error: string, status?: CallStatus, upstream?: { httpStatus?: number; retryAfterHeader?: string | null }) => {
     // Only transport/server failures count toward the circuit; a schema
     // problem (incompatible) or auth refusal is not an upstream outage.
-    if (deps.circuits && state === "failed") deps.circuits.failure(circuitKey, { status: null });
+    // Forward the real upstream HTTP status and (on 429) Retry-After when the
+    // failing transport result carries them.
+    if (deps.circuits && state === "failed") {
+      // 0 means no HTTP response at all (transport failure), which must record
+      // status:null rather than status:0 so the breaker counts it as an outage.
+      const httpStatus = typeof upstream?.httpStatus === "number" && upstream.httpStatus > 0 ? upstream.httpStatus : null;
+      if (httpStatus === null || httpStatus === 429 || httpStatus === 408 || httpStatus >= 500) {
+        deps.circuits.failure(circuitKey, {
+          status: httpStatus,
+          retryAfterHeader: httpStatus === 429 ? upstream?.retryAfterHeader ?? null : null,
+        });
+      } else {
+        // A non-retryable refusal (401/403/404/422) means the server answered.
+        deps.circuits.success(circuitKey);
+      }
+    }
     return publish({ ...row, state, error }, status);
   };
   const credential = row.id.startsWith("oauth-hyperbrowser-")
@@ -553,10 +568,30 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) {
-    if (deps.circuits && opened.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: opened.httpStatus });
+    if (deps.circuits && opened.status !== "unauthorized") {
+      // httpStatus 0 means no HTTP answer (unreachable host, timeout or a local
+      // pin/authorization refusal); only a 3xx/5xx/429/408 reply is an outage.
+      const openedStatus = opened.httpStatus > 0 ? opened.httpStatus : null;
+      if (openedStatus === null || openedStatus === 429 || openedStatus === 408 || openedStatus >= 500) {
+        deps.circuits.failure(circuitKey, { status: openedStatus, retryAfterHeader: openedStatus === 429 ? opened.retryAfterHeader ?? null : null });
+      } else {
+        deps.circuits.success(circuitKey);
+      }
+    }
     return publish({ ...row, state: opened.status === "unauthorized" ? "unauthorized" : "failed", error: opened.error }, opened.status);
   }
-  if (!initialized(opened.text) && !opened.sessionId) return fail("failed", "The MCP initialize handshake failed. The connection is not connected.");
+  if (!initialized(opened.text) && !opened.sessionId) {
+    // The server answered HTTP with a JSON-RPC error reply: it is reachable, so
+    // close the breaker rather than recording a failure for a live server.
+    if (rpcEnvelope(opened.text).error) {
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return publish({ ...row, state: "failed", error: "The MCP initialize handshake failed. The connection is not connected." });
+    }
+    // The server answered HTTP 2xx without a usable initialize result: a shape
+    // defect, not an outage, so release the half-open lease before failing.
+    if (deps.circuits) deps.circuits.success(circuitKey);
+    return publish({ ...row, state: "failed", error: "The MCP initialize handshake failed. The connection is not connected." });
+  }
   const meta = rpcEnvelope(opened.text).result;
   const version = meta && typeof meta === "object" && typeof (meta as { protocolVersion?: unknown }).protocolVersion === "string"
     ? (meta as { protocolVersion: string }).protocolVersion : "2024-11-05";
@@ -571,7 +606,7 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       headers: { "content-type": "application/json", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
     }, dispatchDeps, token);
-    if (!notified.ok) return fail("failed", notified.error, notified.status);
+    if (!notified.ok) return fail("failed", notified.error, notified.status, { httpStatus: notified.httpStatus, retryAfterHeader: notified.retryAfterHeader ?? null });
   }
   const operations: PublicOperation[] = [];
   const names=new Set<string>();
@@ -584,19 +619,36 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
       body: JSON.stringify({ jsonrpc: "2.0", id: 2 + cursors.size, method: "tools/list", params: cursor ? { cursor } : {} }),
     }, dispatchDeps, token);
     if (!listed.ok) {
-      if (deps.circuits && listed.status !== "unauthorized") deps.circuits.failure(circuitKey, { status: listed.httpStatus });
+      if (deps.circuits && listed.status !== "unauthorized") {
+        const listedStatus = listed.httpStatus > 0 ? listed.httpStatus : null;
+        if (listedStatus === null || listedStatus === 429 || listedStatus === 408 || listedStatus >= 500) {
+          deps.circuits.failure(circuitKey, { status: listedStatus, retryAfterHeader: listedStatus === 429 ? listed.retryAfterHeader ?? null : null });
+        } else {
+          deps.circuits.success(circuitKey);
+        }
+      }
       return publish({ ...row, state: listed.status === "unauthorized" ? "unauthorized" : "failed", error: listed.error }, listed.status);
     }
-    const data = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
-    if (!Array.isArray(data?.tools)) return fail("failed", "Tool discovery returned an unreadable page.");
+    const envelope = rpcEnvelope(listed.text);
+    const data = envelope.result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
+    if (!Array.isArray(data?.tools)) {
+      // A JSON-RPC error reply is a live server answer, not an outage: close the
+      // breaker instead of recording a failure that would hold a half-open lease.
+      if (envelope.error) {
+        if (deps.circuits) deps.circuits.success(circuitKey);
+        return publish({ ...row, state: "failed", error: "Tool discovery returned an unreadable page." });
+      }
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return publish({ ...row, state: "failed", error: "Tool discovery returned an unreadable page." });
+    }
     for(const raw of data.tools){
       const hyperbrowser = row.id.startsWith("oauth-hyperbrowser-");
       const inputSchema = hyperbrowser
         ? (await import("./connectors/hyperbrowser-mcp.ts")).hyperbrowserAgentInputSchema(String(raw?.name ?? ""), raw?.inputSchema)
         : raw?.inputSchema;
-      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name))return fail("failed","Tool discovery returned duplicate tool names. Review the server before calling it.");names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS)return fail("failed","Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced.");}
+      const item=operationFromTool({ ...raw, inputSchema }, raw);if(!item)continue;if(names.has(item.name)){if(deps.circuits)deps.circuits.success(circuitKey);return publish({ ...row, state: "failed", error: "Tool discovery returned duplicate tool names. Review the server before calling it." });}names.add(item.name);operations.push(item);if(operations.length>MCP_DISCOVERY_MAX_TOOLS){if(deps.circuits)deps.circuits.success(circuitKey);return publish({ ...row, state: "failed", error: "Tool discovery exceeded the safe catalogue size. Existing definitions were not replaced." });}}
     cursor = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
-    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return fail("failed", "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced.");
+    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) { if (deps.circuits) deps.circuits.success(circuitKey); return publish({ ...row, state: "failed", error: "Tool discovery was incomplete or repeated a cursor. Existing definitions were not replaced." }); }
     if (cursor) cursors.add(cursor);
   } while (cursor);
   const state = operations.some(item => item.compatible) ? "ready" : "incompatible";
@@ -635,6 +687,8 @@ export async function callCustomConnection(input: {
   if (!row.enabled) return { ok: false, status: "error", text: "This connection is disabled.", connection, transport: null, rpc: null };
   const revision = connectionRevision(row);
   const stale = () => ({ ok: false, status: "incompatible" as const, text: "The connection or tool definition changed. Review the current connection and approve again. Nothing was called.", connection, transport: null, rpc: null });
+  // A local guard or a 2xx shape defect is not an outage: release any half-open trial lease.
+  const staleSettled = () => { if (circuits) circuits.success(circuitKey); return stale(); };
   if (input.expectedRevision && input.expectedRevision !== revision) return stale();
   async function stillReviewed() {
     try {
@@ -646,11 +700,13 @@ export async function callCustomConnection(input: {
 
   const dispatchDeps = {...input, authorizeDispatch: stillReviewed, isStopped: () => (input.isHalted ?? haltIsOn)(input.userId)};
   const withheld = (status: number) => ({ ok:false, status:"error" as const, text:"The request may have completed, but access changed before its result could be returned. No automatic retry was made.", connection:null, transport:{ok:true,status,ms:Date.now()-started}, rpc:null });
+  // The destination answered before the guard tripped: release a half-open trial lease.
+  const withheldSettled = (status: number) => { if (circuits) circuits.success(circuitKey); return withheld(status); };
   if (input.operation.toLowerCase() === "model.generate") {
     return { ok: false, status: "incompatible", text: "model.generate is not a connectivity check. Nothing was called.", connection, transport: null, rpc: null };
   }
   const operation = connection.operations.find((item) => item.name === input.operation);
-  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return stale();
+  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return staleSettled();
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
@@ -713,30 +769,40 @@ export async function callCustomConnection(input: {
   }
   async function reportTransportFailure(response: Extract<Awaited<ReturnType<typeof send>>, { ok: false }>) {
     if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
-    if (circuits && response.status !== "unauthorized" && response.status !== "incompatible") {
-      circuits.failure(circuitKey, { status: response.httpStatus > 0 ? response.httpStatus : null });
+    if (circuits) {
+      const httpStatus = response.httpStatus > 0 ? response.httpStatus : null;
+      // An HTTP answer below 500 (a redirect, 401/403, 400/404/422) or a local
+      // policy/authorization refusal means the destination is not down; release
+      // any half-open trial lease. Transport failures, timeouts and 408/429/5xx
+      // remain outages.
+      const answered = httpStatus !== null && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429;
+      if (answered || response.status === "incompatible") {
+        circuits.success(circuitKey);
+      } else {
+        circuits.failure(circuitKey, { status: httpStatus, retryAfterHeader: httpStatus === 429 ? response.retryAfterHeader ?? null : null });
+      }
     }
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http" && connection.method === "GET") {
-    if (!await stillReviewed()) return stale();
+    if (!await stillReviewed()) return staleSettled();
     const url = new URL(row.url ?? "");
     for (const [key, value] of Object.entries(checked.args)) url.searchParams.set(key, String(value));
     const sent = await send(url.toString(), { method: "GET", headers }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http") {
-    if (!await stillReviewed()) return stale();
+    if (!await stillReviewed()) return staleSettled();
     const sent = await send(row.url ?? "", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(checked.args) }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     await recordAccess("ready", "");
-    if (!await stillReviewed()) return withheld(sent.status);
+    if (!await stillReviewed()) return withheldSettled(sent.status);
     if (circuits) circuits.success(circuitKey);
     return { ok: true, status: "ok", text: sent.text.slice(0, 8000), connection, transport: { ok: true, status: sent.status, ms: Date.now() - started }, rpc: null };
   }
@@ -746,7 +812,12 @@ export async function callCustomConnection(input: {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "adrians-mind", version: "1" } } }),
   }, dispatchDeps, token);
   if (!opened.ok) return reportTransportFailure(opened);
-  if (!initialized(opened.text)) return { ok: false, status: "error", text: safeReason("error"), connection, transport: { ok: true, status: opened.status, ms: Date.now() - started }, rpc: { isError: true, content: [{ type: "text", text: safeReason("error") }], structuredContent: null } };
+  if (!initialized(opened.text)) {
+    // The server answered HTTP but not a usable MCP initialize result: it is
+    // reachable, so a half-open trial resolves rather than staying leased.
+    if (circuits) circuits.success(circuitKey);
+    return { ok: false, status: "error", text: safeReason("error"), connection, transport: { ok: true, status: opened.status, ms: Date.now() - started }, rpc: { isError: true, content: [{ type: "text", text: safeReason("error") }], structuredContent: null } };
+  }
   const reply = rpcEnvelope(opened.text).result;
   const version = reply && typeof reply === "object" && typeof (reply as { protocolVersion?: unknown }).protocolVersion === "string"
     ? (reply as { protocolVersion: string }).protocolVersion : "2024-11-05";
@@ -771,39 +842,42 @@ export async function callCustomConnection(input: {
     }, dispatchDeps, token);
     if (!listed.ok) return reportTransportFailure(listed);
     const catalogue = rpcEnvelope(listed.text).result as { tools?: Parameters<typeof operationFromTool>[0][]; nextCursor?: unknown } | undefined;
-    if (!Array.isArray(catalogue?.tools)) return stale();
+    if (!Array.isArray(catalogue?.tools)) return staleSettled();
     for (const tool of catalogue.tools) {
       const candidate = operationFromTool(tool);
       if (candidate) refreshed.push(candidate);
-      if (refreshed.length > MCP_DISCOVERY_MAX_TOOLS) return stale();
+      if (refreshed.length > MCP_DISCOVERY_MAX_TOOLS) return staleSettled();
       if (candidate?.name === operation.name) {
-        if (currentOperation) return stale(); // ambiguous duplicate names are not executable
+        if (currentOperation) return staleSettled(); // ambiguous duplicate names are not executable
         currentOperation = candidate;
       }
     }
     cursor = typeof catalogue.nextCursor === "string" ? catalogue.nextCursor : undefined;
-    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return stale();
+    if (cursor && (cursors.has(cursor) || cursors.size >= MCP_DISCOVERY_MAX_PAGES-1)) return staleSettled();
     if (cursor) cursors.add(cursor);
   } while (cursor);
   try {
-    if (await (input.isHalted ?? haltIsOn)(input.userId)) return { ...stale(), status: "error", text: "Emergency stop is on. No MCP tool was called." };
-  } catch { return { ...stale(), status: "error", text: "Emergency stop could not be verified. No MCP tool was called." }; }
+    if (await (input.isHalted ?? haltIsOn)(input.userId)) { if (circuits) circuits.success(circuitKey); return { ...stale(), status: "error", text: "Emergency stop is on. No MCP tool was called." }; }
+  } catch { if (circuits) circuits.success(circuitKey); return { ...stale(), status: "error", text: "Emergency stop could not be verified. No MCP tool was called." }; }
   // Legacy catalogues have no full-definition fingerprint and need rediscovery first.
   if (!operation.definitionFingerprint || currentOperation?.definitionFingerprint !== operation.definitionFingerprint) {
     const next = { ...row, operations: refreshed, state: refreshed.some(item => item.compatible) ? "ready" : "incompatible", error: "" };
     const published = await publishDiscovery(input.db, input.userId, row, next);
+    if (circuits) circuits.success(circuitKey);
     return { ...stale(), status: "definition_changed", connection: published ? toPublic(next) : null };
   }
-  if (!await stillReviewed()) return stale();
+  if (!await stillReviewed()) return staleSettled();
   const called = await send(row.url ?? "", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", ...protocolHeaders },
     body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: operation.name, arguments: dispatchArgs } }),
   }, dispatchDeps, token);
   if (!called.ok) return reportTransportFailure(called);
-  if (!await stillReviewed()) return withheld(called.status);
+  if (!await stillReviewed()) return withheldSettled(called.status);
   const parsed = rpcEnvelope(called.text);
   if (parsed.error) {
+    // A JSON-RPC error reply is still a live server answer, not an outage.
+    if (circuits) circuits.success(circuitKey);
     const reason = safeReason("error");
     return {
       ok: false,
@@ -816,7 +890,7 @@ export async function callCustomConnection(input: {
   }
   if (circuits) circuits.success(circuitKey);
   await recordAccess("ready", "");
-  if (!await stillReviewed()) return withheld(called.status);
+  if (!await stillReviewed()) return withheldSettled(called.status);
   const rpc = rpcFromResult(parsed.result, token);
   const text = rpc?.content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n") ?? "";
   const hasPayload = Boolean(text) || Boolean(rpc && (rpc.content.length > 0 || rpc.structuredContent != null));

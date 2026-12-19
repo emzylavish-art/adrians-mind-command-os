@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Forward the upstream Retry-After header on a 429 from a research page-source read into the research:source breaker failure record.",
+  "constraints": "SourceResponse gains an optional retryAfter; non-429 responses never set it; error classification and non-upstream refusals remain unchanged; header read on the node http response is defensive.",
+  "sourceOfTruth": "src/lib/mind/research-evidence.server.ts, docs/integrations/resilience.md.",
+  "scope": "Capture retry-after in the pinned source fetch, attach it to the thrown HTTP error on 429, and pass it to circuits.failure; add a docs bullet.",
+  "acceptanceCriteria": [
+    "A 429 source response records its Retry-After on the research:source breaker.",
+    "Non-upstream refusals still do not count and 408/5xx still count without Retry-After.",
+    "Research evidence tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Extended the pinnedSourceFetch response with retryAfter, attached retryAfterHeader to the 429 error, and forwarded it to circuits.failure in the inspectResearchSource catch block; documented it.",
+    "files": [
+      "src/lib/mind/research-evidence.server.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test research-evidence.server.test.ts research-audit-recovery.test.ts -> 9 pass, 0 fail",
+    "node --experimental-strip-types --test integration-resilience.test.ts -> 20 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Injected test fetchers that omit retryAfter yield null and the default cooldown; the node response header is a string when present and otherwise ignored."
+}

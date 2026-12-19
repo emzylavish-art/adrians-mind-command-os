@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Bring the 13 older gated adapters into parity with the shared circuitFailureStatus() rule by counting HTTP 408 Request Timeout as an upstream failure, and forward Retry-After on Gmail's send-circuit 429.",
+  "constraints": "408 only added to the existing boundary condition; no change to 400/401/403 handling, user messaging or retry loops; video-poll's retry backoff already derives delay from retryAfter.",
+  "sourceOfTruth": "src/lib/mind (adrian-pc.server, connectors/token-refresh, fleet-gmail, mcp/tools, media/video-poll, image-analyze, nuance-live, native-connector-read.server, research, voice/client-secret, nuance-live.server, pc-vision.server, xai-search), src/lib/mind/integration-resilience.ts circuitFailureStatus, docs/integrations/resilience.md.",
+  "scope": "Add `|| status === 408` to the 13 gated breaker conditions, add Retry-After forwarding on fleet-gmail's send 429, add a guard test asserting the 408 check across those 13 files.",
+  "acceptanceCriteria": [
+    "Every listed adapter records a 408 failure against its breaker.",
+    "fleet-gmail's send 429 forwards retryAfterHeader.",
+    "tsc and the 14 impacted suites pass, including the new 408 guard test."
+  ],
+  "implementation": {
+    "summary": "Added 408 to the status condition at 14 breaker sites across 13 adapters (fleet-gmail had two), forwarded Retry-After on fleet-gmail's send 429, documented the parity rule and added a guard test over the 13 files.",
+    "files": [
+      "src/lib/mind/adrian-pc.server.ts",
+      "src/lib/mind/connectors/token-refresh.ts",
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/mcp/tools.ts",
+      "src/lib/mind/media/video-poll.ts",
+      "src/lib/mind/image-analyze.ts",
+      "src/lib/mind/nuance-live.ts",
+      "src/lib/mind/native-connector-read.server.ts",
+      "src/lib/mind/research.ts",
+      "src/lib/mind/voice/client-secret.ts",
+      "src/lib/mind/nuance-live.server.ts",
+      "src/lib/mind/pc-vision.server.ts",
+      "src/lib/mind/xai-search.ts",
+      "src/lib/mind/integration-resilience.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (14 impacted suites incl. integration-resilience) -> 113 pass, 0 fail",
+    "node --experimental-strip-types --test integration-resilience.test.ts -> 18 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A misbehaving proxy returning 408 repeatedly now trips the breaker instead of being retried indefinitely; capped at maxCooldownMs like every other failure."
+}

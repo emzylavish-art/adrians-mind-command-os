@@ -18,6 +18,7 @@ import { readJsonObjectBody } from "../request-body.ts";
 import { mintRealtimeClientSecret } from "./client-secret.ts";
 import { resolveVoiceApiKey } from "./keys.ts";
 import { dispatchTranscription } from "./transcription-dispatch.server.ts";
+import { voiceStageKey, type VoiceStage } from "./stage-circuit.ts";
 import { resolveSelectedSpeechCredential, speakSelected } from "./provider-selection.server.ts";
 import type { SelectedSpeechCredential } from "./provider-selection.ts";
 import { decodeAudioBase64, validateSpeakTextInput, validateTranscribeAudioInput } from "./voice-input.ts";
@@ -105,8 +106,8 @@ async function voiceCircuits(deps: VoiceHttpDeps): Promise<CircuitRegistry | nul
   return (await import("../integration-resilience.ts")).sharedIntegrationCircuits;
 }
 
-function voiceCircuitKey(userId: string, stage: "session" | "tts" | "stt"): string {
-  return "owner:" + userId + ":voice:" + stage;
+function voiceCircuitKey(userId: string, stage: VoiceStage): string {
+  return voiceStageKey(userId, stage);
 }
 
 function pausedVoiceResponse(stage: string, retryAt: string | null): Response {
@@ -146,9 +147,20 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
     const reply = await mintRealtimeClientSecret({ env: deps.env, fetchImpl: tracker.fetch("realtime-session"), secretsPath: deps.secretsPath });
     return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
   }, deps.settle);
-  if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
+  // A failed usage journal means the provider was never contacted (or the
+  // bookkeeping failed locally); neither is an upstream outage, so the breaker
+  // must stay untouched instead of opening on a storage error.
+  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
   if (!minted.ok) {
-    if (/returned 429|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(minted.error)) circuits?.failure(circuitKey, { status: null });
+    const mintedFailure = minted as { status?: number; retryAfterHeader?: string | null };
+    const mintedStatus = typeof mintedFailure.status === "number" ? mintedFailure.status : null;
+    if (mintedStatus === 429 || (mintedStatus !== null && (mintedStatus >= 500 || mintedStatus === 408)) || /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(minted.error)) {
+      circuits?.failure(circuitKey, { status: mintedStatus, retryAfterHeader: mintedStatus === 429 ? mintedFailure.retryAfterHeader ?? null : null });
+    } else {
+      // A non-retryable refusal or malformed 2xx secret reply means the provider
+      // answered, so release any half-open trial lease.
+      circuits?.success(circuitKey);
+    }
     return providerOrNetwork(minted.error);
   }
   circuits?.success(circuitKey);
@@ -178,7 +190,15 @@ export async function handleVoiceStt(request: Request, deps: VoiceHttpDeps = {})
     { ...parsed, bytes: decoded.bytes }, { allowHandy: false, deps });
   if (circuits) {
     if (result.ok) circuits.success(circuitKey);
-    else if (result.code === "rate_limited" || result.code === "network_failure") circuits.failure(circuitKey, { status: null });
+    else if (result.code === "rate_limited" || result.code === "network_failure") {
+      const sttFailure = result as { status?: number; retryAfterHeader?: string | null };
+      const sttStatus = sttFailure.status ?? (result.code === "rate_limited" ? 429 : null);
+      circuits.failure(circuitKey, { status: sttStatus, retryAfterHeader: sttStatus === 429 ? sttFailure.retryAfterHeader ?? null : null });
+    } else {
+      // Any other transcription refusal (empty transcript, bad input) is not an
+      // upstream outage; release a half-open trial lease instead of leaking it.
+      circuits.success(circuitKey);
+    }
   }
   return json(result, status);
 }
@@ -211,9 +231,18 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
     const reply = await speakSelected({ selected, text: parsed.text, voiceId, fetchImpl: tracker.fetch("speech") });
     return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
   }, deps.settle);
-  if (tracker.error) { circuits?.failure(circuitKey, { status: null }); return json({ ok: false, error: tracker.error, dispatched: false }, 503); }
+  // A failed usage journal means the provider was never contacted (or the
+  // bookkeeping failed locally); neither is an upstream outage, so the breaker
+  // must stay untouched instead of opening on a storage error.
+  if (tracker.error) return json({ ok: false, error: tracker.error, dispatched: false }, 503);
   if (!spoken.ok) {
-    if (/returned 429|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(spoken.error)) circuits?.failure(circuitKey, { status: null });
+    const spokenFailure = spoken as { status?: number; retryAfterHeader?: string | null };
+    const spokenStatus = typeof spokenFailure.status === "number" ? spokenFailure.status : null;
+    if (spokenStatus === 429 || (spokenStatus !== null && (spokenStatus >= 500 || spokenStatus === 408)) || /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(spoken.error)) {
+      circuits?.failure(circuitKey, { status: spokenStatus, retryAfterHeader: spokenStatus === 429 ? spokenFailure.retryAfterHeader ?? null : null });
+    } else {
+      circuits?.success(circuitKey);
+    }
     return providerOrNetwork(spoken.error);
   }
   circuits?.success(circuitKey);

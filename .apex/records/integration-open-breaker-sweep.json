@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Ensure no owner-scoped circuit breaker can be missing from the owner diagnostics report by enumerating open, unexpired breaker keys and reporting any not already covered by a named row (e.g. owner:<id>:custom:<providerId>).",
+  "constraints": "Process-wide keys and other owners' breakers are filtered out by the owner:<id>: prefix; keys represented by named rows are skipped to avoid duplicates; no behaviour change to breaker admission/recording.",
+  "sourceOfTruth": "src/lib/mind/integration-resilience.ts (CircuitRegistry.openKeys), src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/integration-self-diag.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add openKeys(now) to CircuitRegistry with a unit test, sweep owner-prefixed open keys into integrationCircuits in the diagnostics handler for keys without a named row, add a source-level test, and document it.",
+  "acceptanceCriteria": [
+    "openKeys returns only open/half-open breakers whose cooldown is not elapsed.",
+    "An open owner:<id>:custom:<rowId> breaker appears in the diagnostics integrationCircuits as owner:custom:<rowId>.",
+    "Named keys (oauth:, mcp:, kimi:plugins, etc.) are not duplicated; tsc and diagnostics suites pass."
+  ],
+  "implementation": {
+    "summary": "Added CircuitRegistry.openKeys and a sweep loop in integration-diagnostics-fns.ts that maps uncovered owner keys into integrationCircuits; added tests for openKeys and for the sweep.",
+    "files": [
+      "src/lib/mind/integration-resilience.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-resilience.test.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (integration-self-diag, integration-health-register, integration-resilience) -> 67 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A breaker key added later with a new owner-prefixed namespace shows up under its raw short key rather than a friendly label until a named row is added; it is visible earlier than before rather than silent."
+}

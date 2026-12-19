@@ -11,6 +11,10 @@ import { createVoiceUsageTracker, type VoiceUsageWriter } from "./usage.server.t
 
 type Result = { ok: true; text: string; provider: string } | {
   ok: false; error: string; code?: string; dispatched?: false; approvalId?: string;
+  /** Upstream HTTP status from the transcription provider, when known. */
+  status?: number;
+  /** Provider Retry-After header, forwarded on a 429 so the caller's breaker honours it. */
+  retryAfterHeader?: string | null;
 };
 type Dependencies = {
   env?: Record<string, string | undefined>; secretsPath?: string; fetchImpl?: typeof fetch;
@@ -25,8 +29,10 @@ export async function dispatchTranscription(owner: string, body: Record<string, 
 }, options: { allowHandy: boolean; deps?: Dependencies }): Promise<{ result: Result; status: number }> {
   const deps = options.deps ?? {};
   let attempted = false;
-  const refuse = (error: string, status = 200, code?: string, approvalId?: string) => ({
-    status, result: { ok: false as const, error, code, approvalId, ...(!attempted ? { dispatched: false as const } : {}) },
+  const refuse = (error: string, status = 200, code?: string, approvalId?: string, upstream?: { status?: number; retryAfterHeader?: string | null }) => ({
+    status, result: { ok: false as const, error, code, approvalId, ...(!attempted ? { dispatched: false as const } : {}),
+      ...(upstream?.status !== undefined ? { status: upstream.status } : {}),
+      ...(upstream?.retryAfterHeader !== undefined ? { retryAfterHeader: upstream.retryAfterHeader } : {}) },
   });
   if (!owner?.trim()) return refuse("Sign in is required.", 401, "unauthenticated");
   const legacy = parseTranscriptionPolicy(body.transcriptionPolicy);
@@ -77,7 +83,8 @@ export async function dispatchTranscription(owner: string, body: Record<string, 
     if (result.ok) return { status: 200, result: { ok: true, text: result.text, provider } };
     const code = "code" in result ? result.code : undefined;
     if (choice === primary && alternate && (code === "provider_rejected" || code === "rate_limited")) continue;
-    return refuse(result.error, code === "record_unavailable" ? 503 : 200, code);
+    const upstream = { status: (result as { status?: number }).status, retryAfterHeader: (result as { retryAfterHeader?: string | null }).retryAfterHeader };
+    return refuse(result.error, code === "record_unavailable" ? 503 : 200, code, undefined, upstream);
   }
   return refuse("Transcription did not finish.");
 }

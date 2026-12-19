@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate public research source-page inspection (inspectResearchSource / enrichResearchResult), which fetched up to 8 arbitrary public pages per research run with no breaker.",
+  "constraints": "Owner-scoped key owner:<id>:research:source with a process-wide fallback when no owner key is given. Policy refusals (non-public URL, private DNS, unsupported format, size limit, no passage, redirect limit) and caller aborts never count; 429/408/5xx, timeout and transport failures count. Injected fetchSource without a registry (tests) stays exempt. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/research-evidence.server.ts, src/lib/mind/research-evidence.server.test.ts, src/lib/mind/research-service.server.ts, src/lib/mind/research-rpc-completion.server.ts, src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/integration-self-diag.ts, docs/integrations/resilience.md.",
+  "scope": "Admit per inspected source before the pinned fetch, record upstream failures only, close on an inspected passage, pass the owner key from both callers, aggregate into the research:search paused capability and diagnostics, update docs and tests.",
+  "acceptanceCriteria": [
+    "While owner:<id>:research:source is open, inspectResearchSource returns inaccessible naming retryAt and makes no page fetch.",
+    "Two 503 responses open a threshold-2 registry for that owner; a healthy read after the cooldown closes it; another owner's key is unaffected.",
+    "A policy refusal leaves the circuit closed.",
+    "research-service.server.ts and research-rpc-completion.server.ts pass the owner-scoped key; diagnostics aggregate it into research:search."
+  ],
+  "implementation": {
+    "summary": "Added admission, upstream-only failure recording and success closure to inspectResearchSource; exported RESEARCH_SOURCE_CIRCUIT_KEY; threaded the owner-scoped circuitKey from both research completion callers; aggregated into the research:search diagnostics and paused-capability note; added a behavioural test; documented in resilience.md and the handoff key table.",
+    "files": [
+      "src/lib/mind/research-evidence.server.ts",
+      "src/lib/mind/research-evidence.server.test.ts",
+      "src/lib/mind/research-service.server.ts",
+      "src/lib/mind/research-rpc-completion.server.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-self-diag.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/research-evidence.server.test.ts -> 4 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/research-rpc-completion.test.ts src/lib/mind/research-rpc-completion.server.test.ts src/lib/mind/research-service.server.test.ts -> 9 pass, 0 fail",
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts src/lib/mind/integration-health-register.test.ts -> 40 pass, 0 fail",
+    "npx tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A run that inspects several pages on different hosts shares one owner-scoped breaker: repeated failures on one flaky site pause inspection for the others until the cooldown. Each page that would be inspected while open is still marked inaccessible with its own paused error so evidence remains explicit. The research search itself stays governed by its own research:configured / research:xai keys."
+}

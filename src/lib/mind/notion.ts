@@ -5,6 +5,7 @@ import type { NotionOperation, NotionOperationStore } from "./notion-operation-s
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
+import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
 export const NOTION_SETUP =
   "Notion is not connected. Open Plugins, connect your Notion workspace and choose the pages to share. Nothing was searched or updated. The secret is not shown here.";
@@ -181,7 +182,31 @@ function empty(state: NotionTurn["state"], action: string, error: string): Notio
 
 type NotionCallFailure = { ok: false; error: string; errorCode: NonNullable<NotionTurn["errorCode"]>; httpStatus?: number; uncertain: boolean; body?: unknown };
 
-async function callNotion(fetchImpl: FetchLike, token: string, path: string, init: RequestInit): Promise<{ ok: true; body: unknown } | NotionCallFailure> {
+export const notionTurnCircuitKey = (ownerId?: string) => (ownerId ? "owner:" + ownerId + ":notion" : "notion:api");
+
+function defaultNotionBreaker(fetchImpl: FetchLike, ownerId?: string): NotionBreaker {
+  // An injected fetchImpl without an explicit registry (tests) stays exempt; the real fetch uses
+  // the shared registry on the owner Notion key so one outage pauses every Notion read/write for that owner.
+  if (fetchImpl !== (fetch as unknown as FetchLike)) return { circuits: null, key: notionTurnCircuitKey(ownerId) };
+  return { circuits: sharedIntegrationCircuits, key: notionTurnCircuitKey(ownerId) };
+}
+
+function notionBreaker(circuits: CircuitRegistry | null | undefined, key: string) {
+  const admitted = circuits ? circuits.admit(key) : null;
+  return admitted && !admitted.allowed ? admitted.retryAt ?? "the cooldown" : null;
+}
+
+function isUpstreamNotionStatus(status: number) {
+  return status === 429 || status === 408 || status >= 500;
+}
+
+async function callNotion(fetchImpl: FetchLike, token: string, path: string, init: RequestInit, breaker?: { circuits: CircuitRegistry | null; key: string }): Promise<{ ok: true; body: unknown } | NotionCallFailure> {
+  const circuits = breaker?.circuits ?? null;
+  const circuitKey = breaker?.key ?? "";
+  const pausedUntil = notionBreaker(circuits, circuitKey);
+  if (pausedUntil) {
+    return { ok: false, error: "Notion is paused after repeated upstream failures. Nothing was changed. Try again explicitly after " + pausedUntil + ".", errorCode: "rate_limited", uncertain: false };
+  }
   let response: NotionResponse;
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
@@ -191,12 +216,22 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
       headers: { Authorization: `Bearer ${token}`, "Notion-Version": "2022-06-28", "Content-Type": "application/json" },
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     const write = init.method === "PATCH";
     return { ok: false, error: write ? "Notion did not return a write result. Its outcome is unknown; check the existing operation before any new write." : "Notion could not be reached. Retry this read when the connection recovers.", errorCode: "unavailable", uncertain: write };
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const status = response.status;
+    if (circuits) {
+      if (isUpstreamNotionStatus(status)) {
+        circuits.failure(circuitKey, { status, retryAfterHeader: status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      } else {
+        // A non-retryable client refusal (401/403/404/400) still means Notion
+        // answered: close a half-open trial instead of holding its lease.
+        circuits.success(circuitKey);
+      }
+    }
     const errorCode = status === 401 ? "reconnect_required" : status === 403 ? "permission_required" : status === 404 ? "not_found" : status === 429 ? "rate_limited" : "unavailable";
     // Retry-After is advisory, never permission to automatically repeat a write.
     const rawRetry = status === 429 ? response.headers?.get("retry-after") : null;
@@ -209,6 +244,7 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
       : `Notion returned ${status}. Check the existing operation before retrying a write.`;
     return { ok: false, error, errorCode, body, httpStatus: status, uncertain: init.method === "PATCH" && (status === 408 || status === 0 || status >= 500) };
   }
+  circuits?.success(circuitKey);
   return { ok: true, body };
 }
 
@@ -225,14 +261,16 @@ function returnedBlockIds(body: unknown): string[] {
   return rows.map((row) => (row as { id: string }).id);
 }
 
-async function verifyAppend(input: { fetch: FetchLike; token: string; page: NotionPage; note: string; operation?: NotionOperation; store?: NotionOperationStore }): Promise<NotionTurn> {
+type NotionBreaker = { circuits: CircuitRegistry | null; key: string } | undefined;
+
+async function verifyAppend(input: { fetch: FetchLike; token: string; page: NotionPage; note: string; operation?: NotionOperation; store?: NotionOperationStore; breaker?: NotionBreaker }): Promise<NotionTurn> {
   let content = "";
   let verified = false;
   const ids = input.operation?.blockIds ?? [];
   let failure: NotionCallFailure | null = null;
   if (ids.length === 1 && /^[A-Za-z0-9-]{1,80}$/.test(ids[0])) {
     for (const id of ids) {
-      const result = await callNotion(input.fetch, input.token, `/blocks/${encodeURIComponent(id)}`, { method: "GET" });
+      const result = await callNotion(input.fetch, input.token, `/blocks/${encodeURIComponent(id)}`, { method: "GET" }, input.breaker);
       if (!result.ok) { failure = result; break; }
       const block = result.body as { id?: string; type?: string; archived?: boolean; in_trash?: boolean; parent?: { page_id?: string; block_id?: string } } | null;
       const parentId = block?.parent?.page_id ?? block?.parent?.block_id;
@@ -272,11 +310,14 @@ export async function runNotionTurn(input: {
   grantGeneration?: string;
   mayDispatch?: () => Promise<boolean>;
   recoverOnly?: boolean;
+  breaker?: NotionBreaker;
+  ownerId?: string;
 }): Promise<NotionTurn> {
   if (input.text.length > 8000) return empty("connected", "none", "Notion commands support up to 8,000 characters. Shorten this request before submitting it.");
   if (!input.token && input.workspaceId) return { ...empty("disconnected", "none", "The selected Notion workspace is unavailable. Reconnect the original workspace."), recovery: "workspace_removed" };
   const connection = notionConnection(input.token, input.disabled);
   if (connection.state !== "connected" || !input.token) return empty(connection.state, "none", connection.detail);
+  const breaker = input.breaker ?? defaultNotionBreaker(input.fetch, input.ownerId);
   const intent = parseNotionIntent(input.text);
   if (input.recoverOnly && (intent.action !== "append" || !input.operationId || !input.operationStore || !input.workspaceId || !input.pageId)) {
     return { ...empty("connected", "none", "The existing operation, workspace and exact page are required for this check."), errorCode: "selection_changed" };
@@ -295,7 +336,7 @@ export async function runNotionTurn(input: {
     const expected = createHash("sha256").update(JSON.stringify([input.workspaceId ?? "", intent.note, existing.page.id])).digest("hex");
     if (existing.fingerprint.split(":")[0] !== expected) return { ...empty("connected", "append", "The write text or destination changed. Start a fresh confirmation."), errorCode: "selection_changed" };
     if (["dispatched", "accepted", "verified", "uncertain"].includes(existing.state)) {
-      return verifyAppend({ fetch: input.fetch, token: input.token, page: existing.page, note: intent.note, operation: existing, store: input.operationStore });
+      return verifyAppend({ fetch: input.fetch, token: input.token, breaker, page: existing.page, note: intent.note, operation: existing, store: input.operationStore });
     }
     if (input.recoverOnly) return { ...empty("connected", "append", "The saved operation has no dispatch record. Review its approval in the original conversation."), pages: [existing.page], operationId: existing.id, outcome: "not_dispatched" };
   }
@@ -305,7 +346,7 @@ export async function runNotionTurn(input: {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(input.pageId)) return empty("connected", intent.action, "The selected Notion page ID is invalid. Nothing was changed.");
     // Selection is an exact destination. Search ordering and changed page grants
     // must never replace it or make it disappear from the first result page.
-    const selected = await callNotion(input.fetch, input.token, `/pages/${encodeURIComponent(input.pageId)}`, { method: "GET" });
+    const selected = await callNotion(input.fetch, input.token, `/pages/${encodeURIComponent(input.pageId)}`, { method: "GET" }, breaker);
     if (!selected.ok) return failureTurn(intent.action, selected);
     pages = pagesFromSearch({ results: [selected.body] });
     if (pages[0]?.id !== input.pageId) return { ...empty("connected", intent.action, "The selected Notion page is unavailable in this workspace. Check its shared pages."), recovery: "page_unavailable" };
@@ -313,7 +354,7 @@ export async function runNotionTurn(input: {
     const found = await callNotion(input.fetch, input.token, "/search", {
       method: "POST",
       body: JSON.stringify({ query: intent.query.slice(0, 200), page_size: 25, ...(input.cursor ? { start_cursor: input.cursor } : {}) }),
-    });
+    }, breaker);
     if (!found.ok) return failureTurn(intent.action, found);
     pages = pagesFromSearch(found.body);
     const body = found.body as { has_more?: boolean; next_cursor?: unknown } | null;
@@ -327,7 +368,7 @@ export async function runNotionTurn(input: {
     return { ok: false, state: "connected", action: intent.action, needsConfirmation: false, ambiguous: pages.length > 1 || Boolean(nextCursor) || Boolean(input.cursor), pages, nextCursor, content: "", error: pages.length ? "More than one Notion result matches. Pick one. Nothing was changed." : "Notion returned no matching page. Nothing was changed.", wrote: false, verified: false };
   }
   if (intent.action === "read") {
-    const blocks = await callNotion(input.fetch, input.token, `/blocks/${picked.id}/children?page_size=20`, { method: "GET" });
+    const blocks = await callNotion(input.fetch, input.token, `/blocks/${picked.id}/children?page_size=20`, { method: "GET" }, breaker);
     if (!blocks.ok) return failureTurn("read", blocks, [picked]);
     // This is a bounded, top-level text preview, not a complete page export.
     const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
@@ -363,7 +404,7 @@ export async function runNotionTurn(input: {
     catch { return { ...empty("connected", "append", "Write recovery storage is unavailable. Nothing new was sent."), errorCode: "storage_unavailable", operationId: operation.id }; }
     if (!claimed) {
       const current = await input.operationStore.read(operation.id);
-      return verifyAppend({ fetch: input.fetch, token: input.token, page: picked, note, operation: current ?? { ...operation, state: "uncertain" }, store: input.operationStore });
+      return verifyAppend({ fetch: input.fetch, token: input.token, breaker, page: picked, note, operation: current ?? { ...operation, state: "uncertain" }, store: input.operationStore });
     }
   }
   if (input.mayDispatch && !await input.mayDispatch()) {
@@ -375,7 +416,7 @@ export async function runNotionTurn(input: {
   const wrote = await callNotion(input.fetch, input.token, `/blocks/${picked.id}/children`, {
     method: "PATCH",
     body: JSON.stringify({ children: [{ object: "block", type: "paragraph", paragraph: { rich_text: spans.map((content) => ({ type: "text", text: { content } })) } }] }),
-  });
+  }, breaker);
   if (!wrote.ok) {
     if (operation && input.operationStore) await input.operationStore.finish(operation.id, wrote.uncertain ? "uncertain" : "rejected").catch(() => undefined);
     return { ...failureTurn("append", wrote, [picked]), operationId: operation?.id };
@@ -387,5 +428,5 @@ export async function runNotionTurn(input: {
       return { ...empty("connected", "append", "Notion accepted the write, but its receipt could not be saved. Check this existing operation; do not append it again."), pages: [picked], wrote: true, operationId: operation.id, outcome: "accepted", recovery: "verify_existing", errorCode: "storage_unavailable" };
     }
   }
-  return verifyAppend({ fetch: input.fetch, token: input.token, page: picked, note, operation: accepted, store: input.operationStore });
+  return verifyAppend({ fetch: input.fetch, token: input.token, breaker, page: picked, note, operation: accepted, store: input.operationStore });
 }

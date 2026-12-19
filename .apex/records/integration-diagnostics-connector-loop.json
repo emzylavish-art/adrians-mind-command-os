@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the diagnostics OAuth breaker loop from drifting: iterate CONNECTOR_IDS instead of a hardcoded 8-connector list that omitted hyperbrowser.",
+  "constraints": "Same output shape for existing connectors; hyperbrowser's owner:<id>:oauth:hyperbrowser snapshot now also appears when present; no behaviour change elsewhere.",
+  "sourceOfTruth": "src/lib/mind/integration-diagnostics-fns.ts, src/lib/mind/integration-self-diag.test.ts.",
+  "scope": "Replace the literal connector array with an await import of CONNECTOR_IDS and a loop over it; add a source assertion test.",
+  "acceptanceCriteria": [
+    "The OAuth loop iterates CONNECTOR_IDS so every connector (including hyperbrowser) is reported.",
+    "No hardcoded 8-connector array remains in integration-diagnostics-fns.ts.",
+    "Self-diag and health-register suites pass; tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "integration-diagnostics-fns.ts now imports CONNECTOR_IDS from connectors/store and loops over it for owner oauth snapshots; added a source assertion test.",
+    "files": [
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/integration-self-diag.test.ts src/lib/mind/integration-health-register.test.ts -> 45 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Adds one extra snapshot lookup per connector; purely additive in the report."
+}

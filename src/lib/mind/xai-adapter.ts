@@ -1,7 +1,7 @@
 /** Minimal xAI chat adapter. Never fabricates a model reply. Never logs key values. */
 
 import { existsSync, readFileSync } from "node:fs";
-import { adaptiveBackoffMs } from "./integration-resilience.ts";
+import { adaptiveBackoffMs, settleCircuit, type CircuitRegistry } from "./integration-resilience.ts";
 
 export const XAI_CHAT_URL = "https://api.x.ai/v1/chat/completions";
 export const XAI_MODELS_URL = "https://api.x.ai/v1/models";
@@ -278,12 +278,20 @@ export async function listXaiModels(input: {
   fetchImpl?: FetchLike;
   timeoutMs?: number;
   skipSecretsFile?: boolean;
+  circuits?: CircuitRegistry | null;
+  circuitKey?: string;
 }): Promise<{ ok: true; ids: string[] } | XaiUnavailable> {
   const env = input.env ?? process.env;
   const keyed = input.skipSecretsFile ? readXaiApiKey(env) : resolveXaiInferenceApiKey(env, input.secretsPath ?? XAI_INFERENCE_SECRETS_PATH);
   if (!keyed.ok) return keyed;
   const fetchImpl = input.fetchImpl ?? fetch;
   const started = Date.now();
+  const circuits = input.circuits ?? null;
+  const circuitKey = input.circuitKey ?? "xai:models";
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return unavailable("rate_limited", "xAI models are paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", { latencyMs: 0 });
+  }
   let res: Response;
   try {
     res = await fetchImpl(XAI_MODELS_URL, {
@@ -293,19 +301,23 @@ export async function listXaiModels(input: {
       headers: { authorization: `Bearer ${keyed.key}`, accept: "application/json" },
     });
   } catch {
+    circuits?.failure(circuitKey, { status: null });
     return unavailable("unreachable", "xAI models could not be reached. Nothing was sent.", {
       latencyMs: Date.now() - started,
     });
   }
   if (!res.ok) {
     const bodyText = await readBodySafe(res);
+    const upstreamModelsFailure = res.status === 429 || res.status === 408 || res.status >= 500;
     if (looksLikeInvalidKeyBody(res.status, bodyText)) {
+      if (circuits && !upstreamModelsFailure) circuits.success(circuitKey);
       return unavailable("invalid_key", "xAI rejected the API key. Nothing was sent and nothing was persisted as a model reply.", {
         status: res.status,
         requestId: res.headers.get("x-request-id"),
         latencyMs: Date.now() - started,
       });
     }
+    settleCircuit(circuits, circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
     return unavailable("api_error", redactSecretsFromText(`xAI models returned ${res.status}.`, [keyed.key, env.XAI_MANAGEMENT_KEY]), {
       status: res.status,
       requestId: res.headers.get("x-request-id"),
@@ -314,6 +326,7 @@ export async function listXaiModels(input: {
   }
   const payload = (await res.json()) as { data?: { id?: string }[] };
   const ids = Array.isArray(payload.data) ? payload.data.map((row) => row.id).filter((id): id is string => typeof id === "string" && id.length > 0) : [];
+  circuits?.success(circuitKey);
   return { ok: true, ids };
 }
 
@@ -334,6 +347,8 @@ export async function callXaiChat(input: {
   maxRetries?: number;
   /** Injectable RNG for jittered 429 backoff when no Retry-After header is usable. */
   rng?: () => number;
+  circuits?: CircuitRegistry | null;
+  circuitKey?: string;
 }): Promise<XaiResult> {
   const env = input.env ?? process.env;
   const keyed = input.skipSecretsFile ? readXaiApiKey(env) : resolveXaiInferenceApiKey(env, input.secretsPath ?? XAI_INFERENCE_SECRETS_PATH);
@@ -343,6 +358,12 @@ export async function callXaiChat(input: {
   const sleepFn = input.sleepFn ?? defaultSleep;
   const maxRetries = input.maxRetries ?? XAI_RATE_LIMIT_MAX_RETRIES;
   const started = Date.now();
+  const circuits = input.circuits ?? null;
+  const circuitKey = input.circuitKey ?? "xai:chat";
+  const admitted = circuits ? circuits.admit(circuitKey) : null;
+  if (admitted && !admitted.allowed) {
+    return unavailable("rate_limited", "xAI is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", { latencyMs: 0, model });
+  }
   let attempt = 0;
 
   while (true) {
@@ -366,6 +387,7 @@ export async function callXaiChat(input: {
       const name = err && typeof err === "object" && "name" in err ? String((err as { name?: string }).name) : "";
       const message = err instanceof Error ? err.message : "";
       const isTimeout = name === "TimeoutError" || name === "AbortError" || /timeout|aborted/i.test(message);
+      circuits?.failure(circuitKey, { status: null });
       return unavailable(
         "unreachable",
         isTimeout
@@ -385,6 +407,7 @@ export async function callXaiChat(input: {
         await sleepFn(delay);
         continue;
       }
+      circuits?.failure(circuitKey, { status: 429, retryAfterHeader: res.headers.get("retry-after") });
       return unavailable("rate_limited", "xAI rate limited the request. Nothing was persisted as a model reply.", {
         status: 429,
         requestId,
@@ -398,6 +421,7 @@ export async function callXaiChat(input: {
       // Consume/redact body so callers never see key material even if upstream echoed it.
       void redactSecretsFromText(bodyText, [keyed.key, env.XAI_MANAGEMENT_KEY]);
       if (looksLikeInvalidKeyBody(res.status, bodyText)) {
+        if (circuits && res.status !== 429 && res.status !== 408 && res.status < 500) circuits.success(circuitKey);
         return unavailable("invalid_key", "xAI rejected the API key. Nothing was persisted as a model reply.", {
           status: res.status,
           requestId,
@@ -405,6 +429,7 @@ export async function callXaiChat(input: {
           model,
         });
       }
+      settleCircuit(circuits, circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
       return unavailable("api_error", `xAI returned ${res.status}. Nothing was persisted as a model reply.`, {
         status: res.status,
         requestId,
@@ -421,6 +446,8 @@ export async function callXaiChat(input: {
     try {
       payload = (await res.json()) as typeof payload;
     } catch {
+      // A 2xx with an unreadable body is a malformed answer, not an outage.
+      circuits?.success(circuitKey);
       return unavailable("empty_reply", "xAI returned an unreadable body. Nothing was persisted as a model reply.", {
         status: res.status,
         requestId,
@@ -430,6 +457,7 @@ export async function callXaiChat(input: {
     }
     const text = payload.choices?.[0]?.message?.content ?? "";
     if (typeof text !== "string" || !text.trim()) {
+      circuits?.success(circuitKey);
       return unavailable("empty_reply", "xAI returned an empty reply. Nothing was persisted as a model reply.", {
         status: res.status,
         requestId,
@@ -437,6 +465,7 @@ export async function callXaiChat(input: {
         model,
       });
     }
+    circuits?.success(circuitKey);
     return {
       ok: true,
       state: "ok",

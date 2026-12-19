@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Circuit-gate the last two ungated OAuth-adjacent live fetches: Hyperbrowser dynamic OAuth client registration and Google userinfo identity lookups.",
+  "constraints": "Reuse sharedIntegrationCircuits with process-wide keys oauth-register:hyperbrowser and google:userinfo; admit before any request; count only 429/408/5xx and transport/timeout failures; untrusted metadata, invalid callbacks, rejected registration bodies, 401/403 and empty identities do not count; success closes. Injected fetch without a registry (tests) stays exempt. No new routes; no component edits.",
+  "sourceOfTruth": "src/lib/mind/connectors/hyperbrowser-mcp.ts, src/lib/mind/connectors/google-account.server.ts, their tests, docs/integrations/resilience.md.",
+  "scope": "Add optional circuits to registerHyperbrowserOAuthClient and googleAccountIdentity/googleAccountEmail, admit before each request, record upstream failures only, close on success, add behavioural breaker tests and doc entries.",
+  "acceptanceCriteria": [
+    "While oauth-register:hyperbrowser is open, registerHyperbrowserOAuthClient rejects naming retryAt and makes no Hyperbrowser request.",
+    "While google:userinfo is open, googleAccountIdentity resolves null and makes no userinfo request.",
+    "Non-upstream refusals (400 registration body, 401 userinfo, untrusted metadata) do not count; registration 201 and a verified identity close their breakers.",
+    "Existing suites stay green and tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "registerHyperbrowserOAuthClient gates both the metadata and registration fetches on oauth-register:hyperbrowser (explicit circuits, else sharedIntegrationCircuits when the production fetch is used); googleAccountIdentity/googleAccountEmail gate on google:userinfo with a status-optional FetchLike. Added breaker tests to both test files and documented the keys, counting rules and paused responses.",
+    "files": [
+      "src/lib/mind/connectors/hyperbrowser-mcp.ts",
+      "src/lib/mind/connectors/hyperbrowser-mcp.test.ts",
+      "src/lib/mind/connectors/google-account.server.ts",
+      "src/lib/mind/connectors/google-account.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test google-account.test.ts hyperbrowser-mcp.test.ts providers-oauth.test.ts token-recovery.test.ts native-connector-read.test.ts c1-identity-contract.test.ts -> 54 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Both paths are user-initiated connection setup; pausing them only delays a retry until the cooldown, with honest copy naming the retry time. Google lookup returning null while paused means connect proceeds with an unverified email, which is the existing degraded shape."
+}

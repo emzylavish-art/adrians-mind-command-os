@@ -137,3 +137,92 @@ describe("xai 429 backoff helper", () => {
     assert.ok(xaiRateLimitBackoffMs(null, 9, { rng: () => 0.999999 }) <= XAI_RATE_LIMIT_MAX_BACKOFF_MS);
   });
 });
+
+describe("xai adapter circuit breaker", () => {
+  it("pauses callXaiChat and listXaiModels while the owner grok breaker is open, then recovers after cooldown", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { listXaiModels } = await import("./xai-adapter.ts");
+    let clock = 10_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    let calls = 0;
+    const failing = (async () => { calls += 1; return new Response(JSON.stringify({ error: "down" }), { status: 503 }); }) as typeof fetch;
+    for (let i = 0; i < 2; i += 1) {
+      const failed = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: "owner:fleet-owner:grok" });
+      assert.equal(failed.ok, false);
+    }
+    assert.equal(circuits.snapshot("owner:fleet-owner:grok")?.state, "open");
+    const before = calls;
+    const paused = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: "owner:fleet-owner:grok" });
+    assert.equal(paused.ok, false);
+    if (!paused.ok) assert.match(paused.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no xAI request while the chat breaker is open");
+    const pausedModels = await listXaiModels({ env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: "owner:fleet-owner:grok" });
+    assert.equal(pausedModels.ok, false);
+    if (!pausedModels.ok) assert.match(pausedModels.error, /paused after repeated upstream failures/);
+    assert.equal(calls, before, "no xAI request while the models breaker is open");
+    clock += 6_000;
+    const healthy = await callXaiChat({
+      prompt: "hi", env, skipSecretsFile: true, circuits, circuitKey: "owner:fleet-owner:grok",
+      fetchImpl: (async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 })) as typeof fetch,
+    });
+    assert.equal(healthy.ok, true);
+    assert.equal(circuits.snapshot("owner:fleet-owner:grok")?.state, "closed");
+  });
+});
+
+describe("xai adapter forwards Retry-After to the breaker", () => {
+  it("resolves a half-open chat trial on an empty 2xx reply and a 403 refusal", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    const key = "owner:fleet-trial:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const empty = (async () => new Response(JSON.stringify({ choices: [] }), { status: 200 })) as typeof fetch;
+    const emptyReply = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: empty, circuits, circuitKey: key });
+    assert.equal(emptyReply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an empty 2xx reply is an answer, not an outage");
+    await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const refused = (async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 })) as typeof fetch;
+    const refusedReply = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: refused, circuits, circuitKey: key });
+    assert.equal(refusedReply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 403 refusal is an answer, not an outage");
+  });
+
+  it("extends the open cooldown to the server Retry-After on a 429", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 20_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE };
+    const limited = (async () => new Response(JSON.stringify({ error: "rate limited" }), { status: 429, headers: { "retry-after": "120" } })) as typeof fetch;
+    const result = await callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: limited, circuits, circuitKey: "xai:chat", maxRetries: 0 });
+    assert.equal(result.ok, false);
+    const snapshot = circuits.snapshot("xai:chat");
+    assert.equal(snapshot?.state, "open");
+    assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
+  });
+});
+
+describe("xAI adapter half-open trials resolve on client refusals", () => {
+  it("closes the chat breaker when a trial receives a client refusal", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 30_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const env = { XAI_API_KEY: FAKE_INFERENCE };
+  const stub = (status: number) => (async () => new Response(JSON.stringify({ error: "nope" }), { status, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  const run = (status: number) => callXaiChat({ prompt: "hi", env, skipSecretsFile: true, fetchImpl: stub(status), circuits, maxRetries: 0 });
+  const opened = await run(503);
+  assert.equal(opened.ok, false);
+  assert.equal(circuits.snapshot("xai:chat")?.state, "open");
+  clock += 5_000;
+  const refused = await run(400);
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot("xai:chat")?.state, "closed", "a 400 refusal is a live xAI answer, not an outage");
+  });
+});

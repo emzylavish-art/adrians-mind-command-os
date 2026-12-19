@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open breaker leases in image-analyze, xai-search and nuance-live when the provider answered with a non-retryable refusal or a 2xx whose body is unusable.",
+  "constraints": "429/408/5xx and transport failures still record failures with Retry-After on 429; all result payloads, error texts and retry/backoff logic are unchanged.",
+  "sourceOfTruth": "src/lib/mind/image-analyze.ts, src/lib/mind/xai-search.ts, src/lib/mind/nuance-live.ts and their tests; docs/integrations/resilience.md.",
+  "scope": "Record breaker success on non-retryable refusals and on 2xx unusable bodies in the three adapters; add regression tests.",
+  "acceptanceCriteria": [
+    "Empty 2xx vision text, no-citation 2xx search and token-less 2xx Nuance session each close an open trial breaker.",
+    "A client refusal during a trial also closes it; real 5xx still opens the breaker.",
+    "All listed suites pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added breaker success records for 2xx-unusable and non-retryable-refusal paths in image-analyze, xai-search and nuance-live, plus regression tests.",
+    "files": [
+      "src/lib/mind/image-analyze.ts",
+      "src/lib/mind/xai-search.ts",
+      "src/lib/mind/nuance-live.ts",
+      "src/lib/mind/image-analyze.test.ts",
+      "src/lib/mind/xai-search.test.ts",
+      "src/lib/mind/nuance-live.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (image-analyze, xai-search, nuance-live) -> 24 pass, 0 fail",
+    "node --experimental-strip-types --test (those + nuance-live.server, pc-vision.server, integration-resilience) -> 54 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider that permanently answers 2xx with unusable bodies keeps its breaker closed; real outages still pause it."
+}

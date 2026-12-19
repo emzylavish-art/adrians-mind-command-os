@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the voice:xai health-register row cite the live, circuit-gated voice modules (client-secret, http.server, call.server) instead of the test-only speech.ts/realtime.ts helpers.",
+  "constraints": "Evidence files must exist in the repo and be the real gated path; register row count and kinds unchanged; no behaviour change.",
+  "sourceOfTruth": "src/lib/mind/integration-health-register.ts, src/lib/mind/integration-health-register.test.ts, src/lib/mind/voice/client-secret.ts, src/lib/mind/voice/http.server.ts, src/lib/mind/voice/call.server.ts.",
+  "scope": "Swap the voice:xai evidence list to the live gated modules; verify the catalogue/health tests still pass.",
+  "acceptanceCriteria": [
+    "voice:xai evidence cites client-secret.ts, http.server.ts and call.server.ts, all of which exist.",
+    "Register row count is unchanged (35) and kinds unchanged.",
+    "integration-health-register and integration-self-diag suites pass; tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Updated the voice:xai evidence list to the live gated voice path; the previous entries pointed at legacy test-only helpers.",
+    "files": [
+      "src/lib/mind/integration-health-register.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test integration-health-register.test.ts integration-self-diag.test.ts -> 44 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Diagnostic evidence metadata only; no runtime effect."
+}
