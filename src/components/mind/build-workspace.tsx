@@ -1292,7 +1292,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     const voiceAgentId = runtimeChoice || ((companion.onlineAgentIds?.length === 1) ? companion.onlineAgentIds[0] : "");
     if (runtimeChoice === "hosted" || runtimeChoice === companion.hostedBuild?.id || (!runtimeChoice && !companion.onlineAgentIds?.length)) {
       if (prompt.trim()) { setNotice("Your current Coding task was kept. Copy the transcript into it when you are ready."); return; }
-      setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it and submit using the selected hosted project."); return;
+      setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it, select the intended project and runtime, then submit."); return;
     }
     if (!voiceAgentId) { setNotice("Choose a paired PC before submitting the voice task."); return; }
     const owner = props.ownerId;
