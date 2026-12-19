@@ -41,7 +41,7 @@ describe("hosted Kimi ACP client", () => {
     const first = await runCodingTurn({ prompt: "write", cwd: dir, mode: "auto", ownerId: "fixture-owner", persistFile: async (owner, path, content, intent) => {
       if (owner !== "fixture-owner") return { status: "rejected", error: "wrong owner" };
       const digest = createHash("sha256").update(content, "utf8").digest("hex");
-      return { status: "committed", current: true, receipt: { operationId: intent.operationId, path, contentSha256: digest, expectedRevision: intent.expectedRevision, resultRevision: digest, generation: 1 } };
+      return { status: "committed", current: true, receipt: { operationId: intent.operationId, path, contentSha256: digest, expectedRevision: intent.expectedRevision, expectedGeneration: intent.expectedGeneration, resultRevision: digest, generation: 1 } };
     } });
     assert.equal(first.ok, true);
     assert.equal(first.toolReceipts?.[0].status, "succeeded");
