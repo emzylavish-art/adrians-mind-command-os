@@ -124,8 +124,8 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
 
 test("Skill Forge harvest state persists crash-recovery lease fields", () => {
   const migration = readFileSync(join(projectRoot(), "migrations", "0044_skill_forge.sql"), "utf8");
-  assert.match(migration, /lease_token\\s+text/i);
-  assert.match(migration, /lease_until\\s+timestamptz/i);
+  assert.match(migration, /lease_token\s+text/i);
+  assert.match(migration, /lease_until\s+timestamptz/i);
   assert.match(migration, /add column if not exists lease_token/i);
   assert.match(migration, /add column if not exists lease_until/i);
 });
