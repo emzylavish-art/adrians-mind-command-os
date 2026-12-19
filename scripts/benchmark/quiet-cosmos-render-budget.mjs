@@ -194,6 +194,9 @@ async function inspectScene(page) {
       return { ratio: area > 0 ? (visibleWidth * visibleHeight) / area : 0, visibleWidth, visibleHeight };
     };
     let gl = canvas?.getContext("webgl2") ?? canvas?.getContext("webgl");
+    canvas?.addEventListener("webglcontextlost", () => {
+      canvas.dataset.benchmarkContextLost = "true";
+    }, { once: true });
     const debug = gl?.getExtension("WEBGL_debug_renderer_info");
     const renderer = debug
       ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)
@@ -217,6 +220,7 @@ async function inspectScene(page) {
       visibleStageRatio: intersection(stageRect).ratio,
       visibleNonCanvasSiblings: visibleSiblings,
       webglAvailable: Boolean(gl),
+      webglContextLost: Boolean(gl?.isContextLost()) || canvas?.dataset.benchmarkContextLost === "true",
       renderer,
       vendor,
       pageVisibility: document.visibilityState,
@@ -256,6 +260,21 @@ async function waitFrames(page, durationMs) {
   }), durationMs);
 }
 
+async function ensureWebGLContextAlive(page, phase) {
+  const context = await page.evaluate(() => {
+    const canvas = document.querySelector('[data-testid="nexus-canvas"] canvas');
+    const gl = canvas?.getContext("webgl2") ?? canvas?.getContext("webgl");
+    return {
+      available: Boolean(gl),
+      lost: Boolean(gl?.isContextLost()) || canvas?.dataset.benchmarkContextLost === "true",
+    };
+  });
+  if (!context.available || context.lost) {
+    throw new Error(`WebGL context ${context.lost ? "was lost" : "became unavailable"} during ${phase}`);
+  }
+  return context;
+}
+
 async function runOne({ browser, options, revision, url, runIndex, totalRuns }) {
   const context = await browser.newContext({
     viewport: { width: options.width, height: options.height },
@@ -283,6 +302,7 @@ async function runOne({ browser, options, revision, url, runIndex, totalRuns }) 
     if (!probe.webglAvailable || probe.canvasWidth < 1 || probe.canvasHeight < 1) {
       throw new Error("Canvas did not provide a nonzero WebGL drawing buffer");
     }
+    if (probe.webglContextLost) throw new Error("WebGL context was already lost before measurement");
     if (probe.visibleCanvasRatio < 0.98) {
       throw new Error(`Canvas is not sufficiently visible (${(probe.visibleCanvasRatio * 100).toFixed(1)}%); adjust the fixed viewport/scroll before benchmarking`);
     }
@@ -298,7 +318,9 @@ async function runOne({ browser, options, revision, url, runIndex, totalRuns }) 
     }
     if (errors.length) throw new Error(`Browser emitted errors before warm-up: ${errors.join(" | ")}`);
     await waitFrames(page, options.warmupMs);
+    await ensureWebGLContextAlive(page, "warm-up");
     const intervals = await waitFrames(page, options.sampleMs);
+    await ensureWebGLContextAlive(page, "sampling");
     if (errors.length) throw new Error(`Browser emitted errors during measurement: ${errors.join(" | ")}`);
     const sanitizedUrl = new URL(url);
     return {
