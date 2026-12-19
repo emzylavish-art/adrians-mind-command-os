@@ -934,3 +934,52 @@ def test_level_soft_knee_max_ratio_prevents_high_erl_collapse():
     assert ec_capped.level_soft_lo_capped > 0
     assert ec_capped.level_soft_frames > 0
     assert np.mean(rms_capped) > np.mean(rms_collapsed) * 5.0
+
+
+def test_dt_bypass_ratio_bypasses_unconverged_filter_during_double_talk():
+    """Opt-in dt_bypass_ratio bypasses unconverged filter output during strong double-talk when
+    residual energy >= dt_bypass_ratio * mic energy, without firing on echo-only or converged AEC."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run(ratio, converged, is_dt):
+        rng = np.random.default_rng(137)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 4000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        ec = EchoCancelIn(
+            ref, taps_ms=200, backend="mdf", level_k=4.0, res_gain=0.05,
+            dt_bypass_ratio=ratio,
+        )
+        ec._level_erl = 0.20
+        ec._level_env = float(320 * (4000.0 ** 2))
+        ec._aec_converged = converged
+        # Build mic frame: strong double-talk (m_e >> 2*erl*env) vs echo-only (m_e = 0.2*env)
+        mic = rng.normal(0, 8000 if is_dt else 1700, 320)
+        mic_i16 = np.clip(mic, -32768, 32767).astype(np.int16)
+        mic_f = mic_i16.astype(np.float64)
+        # Stub guard returns a distorted signal with 0.92x mic energy (below 1.0 clamp, above 0.85 bypass)
+        distorted = rng.normal(0, 1, 320)
+        distorted *= np.sqrt(0.92 * float(mic_f @ mic_f) / float(distorted @ distorted))
+        ec.guard.process = lambda m, r, **kw: distorted.copy()
+        outs = []
+        async def push(f, d): outs.append(np.frombuffer(f.audio, dtype=np.int16).astype(np.float64))
+        ec.push_frame = push
+        fr = InputAudioRawFrame(audio=mic_i16.tobytes(), sample_rate=16000, num_channels=1)
+        fr.metadata["capture_end_t"] = 0.12
+        await ec.process_frame(fr, FrameDirection.DOWNSTREAM)
+        return ec, outs[0], mic_f
+
+    ec_off, out_off, mic_dt = asyncio.run(run(None, False, True))
+    ec_on, out_on, mic_dt2 = asyncio.run(run(0.85, False, True))
+    ec_conv, out_conv, _ = asyncio.run(run(0.85, True, True))
+    ec_echo, _, _ = asyncio.run(run(0.85, False, False))
+
+    assert ec_off.dt_bypassed == 0
+    assert not np.allclose(out_off, mic_dt)
+    assert ec_on.dt_bypassed == 1
+    assert np.allclose(out_on, mic_dt2)
+    assert ec_conv.dt_bypassed == 0
+    assert not np.allclose(out_conv, mic_dt2)
+    assert ec_echo.dt_bypassed == 0

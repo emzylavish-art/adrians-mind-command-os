@@ -74,6 +74,7 @@ class EchoCancelIn(FrameProcessor):
                  copy_dt_guard: bool = False, copy_dt_k: float | None = None,
                  backend: str = "nlms", mu: float | None = None, psd_beta: float | None = None, floor_rms: float | None = None, postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
+                 dt_bypass_ratio: float | None = None,
                  postfilter_erl_ref: float | None = None,
                  postfilter_erl_max_scale: float = 1.5, **kwargs):
         super().__init__(**kwargs)
@@ -152,6 +153,8 @@ class EchoCancelIn(FrameProcessor):
         self.fg_copy_dt_blocked = 0
         self.postfilter_dt_scale = postfilter_dt_scale
         self.postfilter_dt_scaled = 0
+        self.dt_bypass_ratio = dt_bypass_ratio
+        self.dt_bypassed = 0
         self.postfilter_erl_ref = postfilter_erl_ref
         self.postfilter_erl_max_scale = max(1.0, float(postfilter_erl_max_scale))
         self.postfilter_erl_boosted = 0
@@ -234,7 +237,7 @@ class EchoCancelIn(FrameProcessor):
             r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
             dt_active = False
             _mic_e: float | None = None
-            if (self.fg_reset_dt_guard or self.copy_dt_guard or self.postfilter_dt_scale is not None) and self._level_erl is not None and self._level_env > 1e6:
+            if (self.fg_reset_dt_guard or self.copy_dt_guard or self.postfilter_dt_scale is not None or self.dt_bypass_ratio is not None) and self._level_erl is not None and self._level_env > 1e6:
                 _mic_f = mic.astype(np.float64)
                 _mic_e = float(_mic_f @ _mic_f)
                 if _mic_e >= min(self.level_k or 2.0, 2.0) * self._level_erl * self._level_env:
@@ -287,9 +290,13 @@ class EchoCancelIn(FrameProcessor):
                         self._conv_streak = 0
             # never add energy: a filter that adapted on double-talk would otherwise inject the bot's
             # own reply into the mic (measured cycle 069: STT transcribed it as a new user turn)
-            if float(e @ e) > float(mic.astype(np.float64) @ mic.astype(np.float64)):
-                e = mic.astype(np.float64); self.clamped += 1
             mic_f = mic.astype(np.float64)
+            _e_e = float(e @ e); _m_e = float(mic_f @ mic_f)
+            if _e_e > _m_e:
+                e = mic_f; self.clamped += 1
+            elif (self.dt_bypass_ratio is not None and dt_active and not self._aec_converged
+                  and _m_e > 0.0 and _e_e >= self.dt_bypass_ratio * _m_e):
+                e = mic_f; self.dt_bypassed += 1
             t_ref = t_cap if t_cap is not None else t
             corr_hit = self.res_rho is not None and self._echo_dominated(mic_f, t_ref)
             raw_level_hit = self.level_k is not None and self._level_echo_dominated(mic_f, t_ref)
