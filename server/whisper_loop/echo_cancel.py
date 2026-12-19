@@ -68,6 +68,7 @@ class EchoCancelIn(FrameProcessor):
                  level_soft_knee: bool = False, level_soft_knee_floor: float = 2.0,
                  level_soft_knee_release: float = 0.0,
                  level_soft_knee_erl_ref: float | None = None,
+                 level_soft_knee_max_ratio: float | None = None,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  copy_dt_guard: bool = False, copy_dt_k: float | None = None,
@@ -133,9 +134,14 @@ class EchoCancelIn(FrameProcessor):
         self.level_soft_knee_floor = float(level_soft_knee_floor)
         self.level_soft_knee_release = min(0.99, max(0.0, float(level_soft_knee_release)))
         self.level_soft_knee_erl_ref = float(level_soft_knee_erl_ref) if level_soft_knee_erl_ref is not None else None
+        self.level_soft_knee_max_ratio = (
+            min(0.99, max(0.05, float(level_soft_knee_max_ratio)))
+            if level_soft_knee_max_ratio is not None else None
+        )
         self.level_soft_frames = 0
         self.level_soft_release_frames = 0
         self.level_soft_erl_tightened = 0
+        self.level_soft_lo_capped = 0
         self._soft_knee_gain = 0.0
         self._level_active = False
         self._last_eff_ratio: float | None = None
@@ -310,6 +316,9 @@ class EchoCancelIn(FrameProcessor):
                         self.level_soft_erl_tightened += 1
                     _lo = _floor * self._level_erl * self._level_env
                     _hi = self._last_eff_ratio * self._level_env
+                    if self.level_soft_knee_max_ratio is not None and _lo > self.level_soft_knee_max_ratio * _hi:
+                        _lo = self.level_soft_knee_max_ratio * _hi
+                        self.level_soft_lo_capped += 1
                     _me = float(mic_f @ mic_f)
                     _raw_gain = _gain
                     if _hi > _lo and _me > _lo:

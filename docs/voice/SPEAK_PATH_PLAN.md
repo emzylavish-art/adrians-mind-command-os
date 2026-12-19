@@ -969,3 +969,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `reverb_800ms`: 4/4 `ok=True`, **4/4 sub-1s** (`450.7–744.8 ms`), 1/4 clean 2-turn + 3/4 merged splits, 3/4 `aec_converged=True`.
 - Verification: `pytest -q server` 106 passed; `scripts/voice/dry_construct_all.py` exit 0 (4/4 modes ok).
 - Next step: diagnose the pre-existing `louder_m6db` (`pace=False`) `fg_copies=3–9` Turn-2 drop by comparing Turn-1 `MdfEchoGuard` / `level_soft_knee` frame traces on passing vs failing `louder_m6db` runs.
+
+
+- **Cycle 132 — `louder_m6db` soft-knee high-ERL collapse diagnosis + opt-in `VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO` + 20-run real-model verification (`skmr60` vs `skmr65`)**:
+  - **Root-cause diagnosis** (6-rep per-frame `EchoCancelIn` trace on `louder_m6db`, `pace=False`, SIMULATED `-6 dB / 400 ms RT60` echo):
+    - Confirmed `fg_copies=3–9` is a consequence of Turn-2 dropping (Reply 2 never plays), and found a boundary collapse in `EchoCancelIn`'s ERL-tightened soft knee: when `level_max_ratio=0.75` caps `_hi = 0.75 * _level_env`, ERL tightening (`_floor = 1.8 * sqrt(erl / 0.12)`) pushes `_lo = _floor * erl * _level_env >= _hi` whenever `level_erl >= 0.275` (occurring on **21–56 of 61 frames** around Turn 2 in `louder_m6db`). That silently collapsed the soft-knee ramp to zero width (`_hi <= _lo`), brick-walling speech onset frames (`f=165..167`, `m_e/env = 0.533–0.724`) to `51–178 RMS` while echo-only frames sit at `p50=0.248, p95=0.461`.
+  - **Fix & unit test** (opt-in, default `None` = unchanged behavior):
+    - `server/whisper_loop/echo_cancel.py` & `server/whisper_loop/loop.py`: wired opt-in `level_soft_knee_max_ratio` (`VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO`) capping `_lo <= level_soft_knee_max_ratio * _hi`, plus `level_soft_knee_max_ratio` and `level_soft_lo_capped` telemetry.
+    - `server/whisper_loop/test_echo_cancel.py`: added `test_level_soft_knee_max_ratio_prevents_high_erl_collapse` (`pytest -q server` **107 passed**; `scripts/voice/dry_construct_all.py` exit 0, 4/4 modes ok).
+  - **20-run real-model verification** (`probe-results/whisper_loop_skmr_60_vs_65_20run_run_file.json`, `fixtures/audio/probe_clip_24k.pcm`, SIMULATED reverberant echo, 2 configs x 5 scenarios x 2 reps, `fallbacks: {}`, `elapsed_s=253.0`):
+    - `pf_erl_sk18_rel70_rg16_skerl12_cr95_skmr65` (`VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO=0.65`): **9/10 `ok=True`**, **8/10 sub-1s (`513.4–977.3 ms`)**, **9/10 clean 2-turn**, **0/10 Turn-2 drops** (`louder_m6db` 2/2 cleared Turn 2, `sk_cap=84/78`), **0/10 splits**, **4/4 instant barge-in `ok=True` sub-1s** (`559.3–977.3 ms`, `tts_stop=0.6–1.7 ms`, `heard=151.0–152.5 ms`, `0/4` barge-in phantoms), `max_late=3.4 ms`:
+      - `louder_m6db`: 2/2 `ok=True` (`[0]` Turn-3 phantom `2210.3 ms, fg=60, sk_cap=84`; `[1]` clean 2-turn sub-1s `630.3 ms, fg=41, sk_cap=78`).
+      - `reverb_400ms`: 1/2 `ok=True` (`[0]` clean 2-turn sub-1s `874.1 ms, conv=True`; `[1]` `ok=False` due to late empty-transcript VAD phantom at `6961 ms` after clean Turn-2 reply at `470.4 ms`, `sk_cap=1`).
+      - `reverb_800ms`: **2/2 clean 2-turn sub-1s** (`513.4 / 549.1 ms`, `[0]` merged 1).
+      - `bargein_150ms_m12db`: **2/2 clean 2-turn sub-1s** (`854.1 / 559.3 ms`, both `conv=True`, `tts_stop=0.6 / 0.7 ms`).
+      - `bargein_150ms_m6db`: **2/2 clean 2-turn sub-1s** (`977.3 / 725.4 ms`, `sk_cap=55 / 58`, `tts_stop=1.7 / 0.6 ms`, `0/2` phantoms).
+    - `pf_erl_sk18_rel70_rg16_skerl12_cr95_skmr60` (`VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO=0.60`): **8/10 `ok=True`**, **8/10 sub-1s (`362.9–914.8 ms`)**, **7/10 clean 2-turn**, 1/10 Turn-2 drop (`louder_m6db[0]`, `late=44.9 ms`), 1/10 split (`reverb_400ms[0]`), 1/10 phantom (`bargein_150ms_m12db[0]`, `sk_cap=1`), 3/4 barge-in `ok=True` (`tts_stop=0.7–3.5 ms`).
+  - Next step: run a 20-run repeatability stress test (5 scenarios x 4 reps) on `pf_erl_sk18_rel70_rg16_skerl12_cr95_skmr65` (`VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO=0.65`) to verify whether 0/2 `louder_m6db` Turn-2 drops and 4/4 sub-1s barge-in hold up at N=20 without increasing `-6 dB` phantom leaks.

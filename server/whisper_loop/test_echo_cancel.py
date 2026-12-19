@@ -882,3 +882,55 @@ def test_echo_floor_rms_opt_in_wiring():
     assert ec_mdf_100.guard.delta == ec_mdf_100.guard.N * (100.0 ** 2)
     assert ec_nlms_50.guard.floor_rms == 50.0
     assert ec_nlms_50.guard.delta == ec_nlms_50.guard.L * (50.0 ** 2)
+
+
+def test_level_soft_knee_max_ratio_prevents_high_erl_collapse():
+    """Opt-in level_soft_knee_max_ratio caps _lo relative to _hi so ERL tightening never collapses
+    the soft-knee ramp to zero width when level_max_ratio caps _hi (e.g. -6 dB louder echo)."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run(max_ratio):
+        rng = np.random.default_rng(132)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        x = rng.normal(0, 5000, 16000)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        ec = EchoCancelIn(
+            ref, taps_ms=200, backend="mdf", level_k=4.0, res_gain=0.05,
+            level_max_ratio=0.75, level_soft_knee=True, level_soft_knee_floor=1.8,
+            level_soft_knee_erl_ref=0.12, level_soft_knee_max_ratio=max_ratio,
+        )
+        ec.guard.adapt = False
+        outs = []
+        async def push(f, d): outs.append(np.frombuffer(f.audio, dtype=np.int16).astype(np.float64))
+        ec.push_frame = push
+        erl_val = 0.35
+        for n in range(4, 14):
+            t_cap = (n + 1) * 0.02
+            ec._level_erl = erl_val
+            ec._erl_hist.clear()
+            ec._erl_hist.extend([erl_val] * 5)
+            r_seg = ref.read(t_cap - 0.06, 320)
+            r_e = float(r_seg @ r_seg)
+            dec = float(np.exp(-20.0 / 60.0))
+            next_env = 0.5 * r_e + 0.5 * (ec._level_tail * dec + (1.0 - dec) * r_e)
+            # m_e = 0.68 * env: below _hi = 0.75 * env, above capped _lo = 0.65 * 0.75 * env = 0.4875 * env,
+            # but below uncapped _lo = 1.8 * sqrt(0.35/0.12) * 0.35 * env = 1.076 * env (> _hi -> collapsed)
+            m = rng.normal(0, 1, 320)
+            m *= np.sqrt(0.68 * next_env / float(m @ m))
+            fr = InputAudioRawFrame(audio=np.clip(m, -32768, 32767).astype(np.int16).tobytes(),
+                                    sample_rate=16000, num_channels=1)
+            fr.metadata["capture_end_t"] = t_cap
+            await ec.process_frame(fr, FrameDirection.DOWNSTREAM)
+        return ec, [float(np.sqrt(np.mean(o ** 2))) for o in outs]
+
+    ec_collapsed, rms_collapsed = asyncio.run(run(None))
+    ec_capped, rms_capped = asyncio.run(run(0.65))
+    assert ec_collapsed.level_soft_knee_max_ratio is None
+    assert ec_collapsed.level_soft_frames == 0
+    assert ec_collapsed.level_soft_lo_capped == 0
+    assert ec_capped.level_soft_knee_max_ratio == 0.65
+    assert ec_capped.level_soft_lo_capped > 0
+    assert ec_capped.level_soft_frames > 0
+    assert np.mean(rms_capped) > np.mean(rms_collapsed) * 5.0
