@@ -195,6 +195,23 @@ describe("xai adapter forwards Retry-After to the breaker", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 403 refusal is an answer, not an outage");
   });
 
+  it("resolves a half-open models trial on an unreadable 2xx model list", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { listXaiModels } = await import("./xai-adapter.ts");
+    let clock = 13_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE, XAI_MANAGEMENT_KEY: "xai-management-fixture" };
+    const key = "owner:fleet-models:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await listXaiModels({ env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const unreadable = (async () => new Response("not json", { status: 200 })) as typeof fetch;
+    const reply = await listXaiModels({ env, skipSecretsFile: true, fetchImpl: unreadable, circuits, circuitKey: key });
+    assert.equal(reply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx model list is not an outage");
+  });
+
   it("extends the open cooldown to the server Retry-After on a 429", async () => {
     const { CircuitRegistry } = await import("./integration-resilience.ts");
     let clock = 20_000_000;
