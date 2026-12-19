@@ -724,3 +724,20 @@ def test_level_soft_knee_erl_ref_tightens_floor_at_high_erl():
     assert rms_tight < rms_base * 0.5
     # At low ERL (0.05 <= 0.12), erl_ref does not tighten
     assert ec_low.level_soft_erl_tightened == 0
+
+def test_copy_ratio_and_copy_erle_passthrough():
+    """Opt-in copy_ratio/copy_erle wire cleanly into MdfEchoGuard and preserve no-echo protection."""
+    from echo_cancel import EchoCancelIn, PlaybackRef
+    import numpy as np
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ec_def = EchoCancelIn(ref, taps_ms=200, backend="mdf")
+    ec_loose = EchoCancelIn(ref, taps_ms=200, backend="mdf", copy_ratio=0.92, copy_erle=0.70)
+    assert ec_def.guard.copy_ratio == 0.85 and ec_def.guard.copy_erle == 0.5
+    assert ec_loose.guard.copy_ratio == 0.92 and ec_loose.guard.copy_erle == 0.70
+    # Pure user speech with uncorrelated ref must still not copy or leak
+    rng = np.random.default_rng(91)
+    r = rng.standard_normal(16000) * 3000.0
+    u = rng.standard_normal(16000) * 3000.0
+    out = np.concatenate([ec_loose.guard.process(u[i:i + 320], r[i:i + 320]) for i in range(0, 16000, 320)])
+    assert np.allclose(out, u)
+    assert ec_loose.guard.copies == 0

@@ -69,6 +69,7 @@ class EchoCancelIn(FrameProcessor):
                  level_soft_knee_release: float = 0.0,
                  level_soft_knee_erl_ref: float | None = None,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
+                 copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
                  postfilter_erl_ref: float | None = None,
@@ -79,9 +80,11 @@ class EchoCancelIn(FrameProcessor):
         self.postfilter = postfilter
         if backend == "mdf":
             self.guard = MdfEchoGuard(taps_ms=taps_ms, dual=dual, postfilter=postfilter,
+                                      copy_ratio=copy_ratio, copy_erle=copy_erle,
                                       fg_reset_ratio=fg_reset_ratio, fg_reset_frames=fg_reset_frames)
         else:
-            self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
+            self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual,
+                                       copy_ratio=copy_ratio, copy_erle=copy_erle)
         # residual echo suppression (opt-in, res_k): while the speaker plays, if what is left after the
         # filter is weaker than res_k x the echo it removed, the frame is mostly the bot: scale it by
         # res_gain. Offline on the cycle-072 dump (simulated echo): single 120 ms filter + res_k 2 gave
