@@ -46,8 +46,11 @@ export type KimiFileWriteReceipt = {
 };
 
 export type KimiFileWriteResult =
-  | { status: "committed" | "replayed"; receipt: KimiFileWriteReceipt; current: boolean }
-  | { status: "conflict" | "rejected" | "unknown"; error: string };
+  | { status: "committed"; receipt: KimiFileWriteReceipt; current: boolean }
+  | { status: "replayed"; receipt: KimiFileWriteReceipt; current: boolean }
+  | { status: "conflict"; error: string }
+  | { status: "rejected"; error: string }
+  | { status: "unknown"; error: string };
 
 export async function getWorkspaceFileRevision(userId: string, path: string, suppliedSql?: Sql): Promise<KimiFileRevisionSnapshot | null> {
   const clean = safePath(path);
@@ -123,15 +126,15 @@ export async function persistWorkspaceFileOperation(
           "select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2 for update",
           [userId, clean],
         );
-        const currentNow = Boolean(state && current && state.generation === prior.generation
-          && current.generation === prior.generation && fileRevision(current.text_copy) === prior.result_revision);
+        const currentNow = Boolean(state && current && Number(state.generation) === Number(prior.generation)
+          && Number(current.generation) === Number(prior.generation) && fileRevision(current.text_copy) === prior.result_revision);
         return {
           status: "replayed",
           current: currentNow,
           receipt: {
             operationId: intent.operationId, path: clean, contentSha256,
-            expectedRevision: prior.expected_revision, expectedGeneration: prior.expected_generation,
-            resultRevision: prior.result_revision, generation: prior.generation,
+            expectedRevision: prior.expected_revision, expectedGeneration: Number(prior.expected_generation),
+            resultRevision: prior.result_revision, generation: Number(prior.generation ?? 0),
           },
         } as const;
       }
