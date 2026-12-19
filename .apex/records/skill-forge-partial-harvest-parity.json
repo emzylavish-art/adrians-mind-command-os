@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Verify synthetic shared-catalog backfill preserves partial-harvest records and truthful per-source outcomes.",
+  "constraints": "No runtime reader/writer change, production/live database access, real backfill, deployment, merge, or execution authority change. Keep legacy JSONB and harvest history authoritative.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql shared harvest_state.catalog/source_results/revision; src/lib/mind/skills/harvester.ts independent source outcomes and stale verification behavior; migrations/0045_skill_forge_catalog_records.sql row representation.",
+  "scope": "Add a synthetic PGlite-only backfill regression with a successfully refreshed record, a previously verified record made stale by an independent source failure, and the persisted source_results array. Verify row materialization preserves complete records and does not rewrite or sanitize the truthful source outcome envelope.",
+  "acceptanceCriteria": [
+    "The fixture records at least one successful and one failed source outcome without claiming all-source success.",
+    "The shared snapshot includes both a healthy new result and a stale previously verified record, and backfill preserves each complete JSONB record exactly.",
+    "Partial batches remain hidden until checkpoint completion.",
+    "The legacy source_results array remains unchanged after the synthetic backfill and no production database is used.",
+    "Focused PGlite tests, full test suite, lint, typecheck and APEX pass; no runtime or operational backfill is introduced."
+  ],
+  "implementation": {
+    "summary": "Added a synthetic shared harvest snapshot with independent success/failure outcomes and healthy/stale records, then proved bounded row materialization keeps full record fields and the truthful legacy outcome array intact.",
+    "files": [
+      "scripts/skill-forge-catalog-backfill.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused backfill fixture: 5 passed, 0 failed; focused migration/backfill set: 15 passed, 0 failed.",
+    "Full npm test: 4,466 passed, 0 failed, 6 skipped (4,472 total); npm run typecheck and scoped ESLint passed.",
+    "Pending final staged/base APEX and hosted verification after this follow-up is committed and pushed."
+  ],
+  "risks": "This test exercises synthetic snapshots only, not real harvester scheduling, cross-source timing, database locking, or a production read/write contract.",
+  "nextAction": "Extend remaining owner edit/review/history/revision parity and then evaluate PostgreSQL locking semantics before any runtime row access."
+}

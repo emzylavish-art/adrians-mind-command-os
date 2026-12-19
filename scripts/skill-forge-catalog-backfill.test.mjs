@@ -26,7 +26,8 @@ const sourceHash = (catalog) => createHash("sha256")
 async function applyCatalogMigrations(db) {
   await db.exec(`
     create table mind_skill_forge_harvest_state (
-      id text primary key, revision integer not null, catalog jsonb not null
+      id text primary key, revision integer not null, catalog jsonb not null,
+      source_results jsonb not null default '[]'::jsonb
     );
     create table mind_skill_forge_catalog (
       owner_id text primary key, revision integer not null, catalog jsonb not null
@@ -283,6 +284,36 @@ test("shared harvest replacement removes stale shared rows only after the new ge
     const visible = await completedSharedRows(db);
     assert.deepEqual(visible.rows.map(({ record: persisted }) => persisted.id), ["a", "c"]);
     assert.equal((await db.query("select count(*)::int as count from mind_skill_forge_shared_record where skill_id='b'")).rows[0].count, 0);
+  } finally {
+    await db.close();
+  }
+});
+
+test("shared backfill preserves successful and stale records from a partial harvest with truthful source outcomes", async () => {
+  const db = await PGlite.create();
+  try {
+    await applyCatalogMigrations(db);
+    const successful = record("fresh-directory-entry", "Fresh result", { health: "healthy", reviewStatus: "pending", sourceUrls: ["https://success.example/catalog"] });
+    const staleAfterFailure = record("previously-verified-entry", "Prior verified result", {
+      health: "stale", reviewStatus: "accepted", enabled: true,
+      lastVerifiedAt: "2026-11-01T00:00:00.000Z", sourceUrls: ["https://failed.example/catalog"],
+    });
+    const partialCatalog = makeCatalog([successful, staleAfterFailure]);
+    const outcomes = [
+      { sourceId: "success-feed", ok: true, added: 1, errors: [] },
+      { sourceId: "failed-feed", ok: false, added: 0, errors: ["synthetic timeout"] },
+    ];
+    await db.query(
+      "insert into mind_skill_forge_harvest_state(id,revision,catalog,source_results) values ('global',11,$1::jsonb,$2::jsonb)",
+      [JSON.stringify(partialCatalog), JSON.stringify(outcomes)],
+    );
+
+    assert.deepEqual(await backfillBatch(db, { scope: "shared", sourceId: "global", limit: 1 }), { done: false, processed: 1 });
+    assert.equal((await completedSharedRows(db)).rows.length, 0);
+    assert.deepEqual(await backfillBatch(db, { scope: "shared", sourceId: "global", limit: 1 }), { done: true, processed: 1 });
+    const records = await completedSharedRows(db);
+    assert.deepEqual(records.rows.map(({ record: persisted }) => persisted), [successful, staleAfterFailure]);
+    assert.deepEqual((await db.query("select source_results from mind_skill_forge_harvest_state where id='global'")).rows[0].source_results, outcomes);
   } finally {
     await db.close();
   }

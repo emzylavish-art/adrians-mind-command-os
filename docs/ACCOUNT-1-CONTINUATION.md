@@ -42,7 +42,7 @@ Synthetic-only checkpoint/restart and history compatibility rehearsals shipped i
 
 ## Current follow-up (not yet committed)
 
-Extended the PGlite-only fixture for explicit owner and shared generation restarts after a legacy source revision changes. It verifies the stale completed generation is hidden, restart resets checkpoint cursor/hash/revision, partial replacement stays invisible, and removed rows are deleted only after full hash/count reconciliation and checkpoint completion. Focused backfill/migration tests pass (6); full suite passes (4,465 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, diff checks and staged APEX pass. This test-only follow-up is staged but not yet committed/pushed; no runtime reader/writer or operational job was added.
+Extended the PGlite-only fixture for explicit owner/shared generation restarts and partial-harvest compatibility. It proves stale completed generations are hidden, changed-source restart resets checkpoint cursor/hash/revision, partial replacement stays invisible, removed rows are deleted only after full reconciliation, and successful/stale records plus truthful source outcomes survive backfill. Focused backfill/migration tests pass (15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. Staged APEX/diff verification is pending final rerun. This test-only follow-up is not yet committed/pushed; no runtime reader/writer or operational job was added.
 
 ## In progress / next steps
 
