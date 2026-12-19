@@ -297,7 +297,7 @@ export async function renameWorkspaceFile(userId: string, from: string, to: stri
         const [state] = await tx.query<{ generation: number }>(
           "select generation from mind_kimi_file_write_state where user_id=$1 and path=$2 for update", [userId, path],
         );
-        states.set(path, state?.generation ?? 0);
+        states.set(path, Number(state?.generation ?? 0));
       }
       const [current] = await tx.query<{ text_copy: string; generation: number }>(
         "select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2 for update", [userId, source],
