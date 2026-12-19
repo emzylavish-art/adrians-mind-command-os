@@ -1,6 +1,6 @@
 # Capability registry scale implementation readiness
 
-**Status:** Stage 0 repository audit, completed from checked-in source; no schema change or live database inspection.
+**Status:** Stage 0 repository audit plus Stage 1 additive schema foundation. Migration rehearsal is synthetic PGLite only; no live database inspection, data movement, application cutover, or deployment.
 **Related design:** `docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md`. This report records the evidence that should shape an additive implementation.
 
 ## Confirmed SQL and migration support
@@ -39,10 +39,16 @@
 4. Keep JSONB source rows and full history readable through additive schema, bounded backfill and parity checks. A schema-only migration is not itself a scalability win; follow with tested repository methods, indexed lookup/page queries, and UI/API transition.
 5. Candidate lookup indexes should begin with keys needed by actual read paths (origin/scope, owner ID, stable skill ID, canonical name, category/status) and be validated with Postgres and PGLite migration/query tests. Search index choice requires backend verification; no extension is assumed.
 
-## Next implementation slice
+## Stage 1: additive row-schema foundation
 
-1. Add an additive row schema and a batch-checkpoint table only after documenting the exact field contract and validating Postgres/PGLite DDL.
-2. Build synthetic legacy JSONB fixtures with duplicate canonical names across seed/global/owner sources, owner edits, rejected review state, MCP binding, disabled proposal and distinct owner IDs. Verify hash/revision preservation and merge-order parity before running any real-data backfill.
-3. Implement a dual-read repository function and indexed exact-skill lookup first; keep current routes on the old full-catalog path until parity/ownership tests pass.
-4. Then implement cursor-paged server listing and per-record/overlay writes; keep full-catalog compatibility behind an explicit transition and record its request-byte bounds.
-5. Exercise row upserts under partial harvest, retry, stale lease and concurrent owner edits using synthetic PGLite fixtures; rehearse PostgreSQL migration separately. Do not run a production backfill or deployment without authorization.
+`migrations/0045_skill_forge_catalog_records.sql` adds separate shared-source and owner-scoped record tables, preserving each complete catalog record as JSONB while exposing stable lookup/facet columns and indexes. It adds no batch-checkpoint table yet: a checkpoint model depends on the exact future backfill operation and restart semantics, so it should be designed alongside that job rather than speculated into this schema slice. Both new tables have RLS enabled and no policies, so direct client access remains closed; application access must continue through authorized server-side paths. The migration does not copy or rewrite existing catalogs, histories, seed records, or owner snapshots. Current application readers/writers are unchanged and do not use these tables.
+
+`node --test scripts/skill-forge-catalog-migration.test.mjs` applies the exact checked-in SQL to synthetic PGLite legacy tables, verifies new row tables start empty, existing shared/owner JSONB bytes are logically unchanged, complete owner records remain representable, facet indexes and RLS are present, and replay is a no-op. This validates local DDL compatibility, not hosted PostgreSQL performance, RLS policy completeness for a future app path, catalog parity, or migration safety under production load.
+
+## Next implementation slices
+
+1. Expand synthetic parity fixtures for duplicate canonical names across seed/global/owner, owner edits, rejected review state, MCP binding, disabled proposals, and distinct owners. Verify merge order, field preservation, and source/owner isolation without any live data.
+2. Specify the bounded, idempotent backfill/checkpoint contract and deterministic seed reference, then rehearse it on synthetic data with interruption/restart and verify hashes/revisions before considering any real-data operation.
+3. Implement a dual-read repository function and indexed exact-skill lookup first; keep routes on the old full-catalog path until read parity and ownership tests pass.
+4. Then implement cursor-paged server listing and per-record/overlay writes; retain full-catalog compatibility behind an explicit transition and measure actual request-byte bounds.
+5. Exercise row upserts under partial harvest, retry, stale lease, and concurrent owner edits using synthetic PGLite fixtures; rehearse PostgreSQL DDL separately. Do not run a production backfill or deployment without authorization.

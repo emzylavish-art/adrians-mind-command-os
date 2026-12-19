@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Introduce a non-destructive relational row schema foundation for future scalable Skill Forge catalog access while preserving existing JSONB catalogs as the only active runtime source of truth.",
+  "constraints": "Work only on the active Arena branch. Do not merge, deploy, query or modify production, backfill live data, change current catalog routes/readers/writers, weaken owner isolation, change Skill Forge approval/execution boundaries, impose arbitrary catalog ceilings, or cross into Account 3 orchestration ownership. Preserve prior Skill Forge harvesting/recovery work and verification history.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql and src/lib/mind/skill-forge.server.ts establish current JSONB catalog/history and revision semantics; src/lib/mind/skills/registry.ts establishes complete skill record fields and canonical-name merge behavior; docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md records the repository-grounded storage and consumer audit.",
+  "scope": "Add only an additive top-level SQL schema for shared and owner-scoped catalog records, retaining full record JSONB and adding exact-name/facet indexes with RLS enabled. Add a synthetic PGLite test applying the checked-in migration, proving legacy JSONB is unchanged, row tables remain empty until explicit future backfill, full owner record preservation is representable, indexes/RLS exist, and replay is a no-op. Update Account 1 architecture/readiness/continuation docs. No runtime cutover, data backfill, history change, or production access.",
+  "acceptanceCriteria": [
+    "Migration is additive and does not alter or migrate existing owner/shared JSONB snapshots or history.",
+    "Shared and owner records are stored in separate tables; owner row primary key includes owner_id and skill_id.",
+    "Full source record is retained as JSONB and queryable name/facet columns have useful composite indexes.",
+    "RLS is enabled on both new tables without opening direct client access; future access remains server-mediated until explicit policy design.",
+    "The exact checked-in SQL passes synthetic PGLite apply and replay tests; fixture catalog documents remain unchanged and new rows remain empty absent explicit inserts.",
+    "Current production/runtime code remains on existing JSONB paths and no production database, backfill, deployment, merge, or release is performed.",
+    "APEX staged gate covers the migration and migration test; relevant migration tests, full suite, typecheck, scoped lint/build as appropriate, whitespace checks, and hosted checks are recorded accurately."
+  ],
+  "implementation": {
+    "summary": "Added migration 0045 with separate shared-source and owner-scoped skill record tables, complete-record JSONB, revision/status/category/name columns, name/facet indexes, and RLS enabled. Added a PGlite test of the exact checked-in DDL showing existing JSONB state is untouched, empty row tables are not implicitly backfilled, full owner row data remains representable, indexes and RLS are present, and reapplication is idempotent. Updated the architecture inventory and scale implementation readiness to call out this schema-only stage and its limits.",
+    "files": [
+      "migrations/0045_skill_forge_catalog_records.sql",
+      "scripts/skill-forge-catalog-migration.test.mjs",
+      "scripts/migration-plan.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused node --test for the new checked-in SQL migration, migration plan, and migration compatibility: 10 passed, 0 failed.",
+    "Scoped ESLint passed for the new migration test and updated migration-plan test.",
+    "Full npm test passed: 4,458 passed, 0 failed, 6 skipped (4,464 total).",
+    "npm run typecheck passed.",
+    "Scoped ESLint passed for scripts/skill-forge-catalog-migration.test.mjs and scripts/migration-plan.test.mjs.",
+    "npm run build passed; existing Node built-in externalization, chunk-size, direct-eval, and bundler directive warnings remain.",
+    "git diff --check and git diff --cached --check passed.",
+    "APEX staged gate passed with all 3 new/updated engineering files covered; APEX base gate passed for the 27-file combined change set.",
+    "Hosted CI checks will run after commit/push. PR #153 remains open/draft; no deployment or merge."
+  ],
+  "risks": "This is DDL only. RLS has no client policies and application code does not use the new tables. No Postgres hosting/version rehearsal, lock/performance measurement, backfill, read parity, merge semantics implementation, API pagination, or scale benchmark is established. Legacy owner JSONB documents may contain snapshots rather than pure overlays and must not be normalized destructively.",
+  "nextAction": "Design and test deterministic, resumable synthetic backfill/parity semantics before implementing any runtime dual-read or production data movement."
+}

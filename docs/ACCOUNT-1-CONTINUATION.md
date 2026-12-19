@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest remote head verified before this local settings-registry slice:** `1c24df57ac79cb072a7e1331138fa4e09442a104`
+**Latest pushed head:** `9fb909af25eddfe24935dbafd4fcd3f155f6dcad` (settings registry; hosted workflows completed successfully). Current catalog-row schema foundation is in progress locally.
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 checks on remote head `1c24df5` passed. The settings-registry slice described below has focused/full-suite/typecheck/lint/build and staged/base APEX validation; its hosted checks will be refreshed when the package is pushed.
+**Hosted verification:** all 29 check runs on remote head `9fb909a` passed. The local catalog-row schema slice has focused migration/full-suite/typecheck/lint/build validation; its staged/base APEX validation and hosted checks are pending final verification.
 
 ## Current responsibilities and ownership
 
@@ -32,14 +32,14 @@ See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository
 
 ## Current design work
 
-`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md` now records the actual DB/migration contract and all catalog consumers. The audit confirms Postgres via `pg`/Neon when a URL is configured and local PGLite otherwise; legacy owner docs are full snapshots, not clean overlays. No schema migration, production data change, or scale benchmark has been performed.
+`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md` records the actual DB/migration contract and consumers. The audit confirms Postgres via `pg`/Neon when a URL is configured and local PGLite otherwise; legacy owner docs are full snapshots, not clean overlays. New local Stage 1 work adds `migrations/0045_skill_forge_catalog_records.sql` with shared and owner row tables/indexes and RLS, but no data copy or runtime use. Its exact SQL is covered by a synthetic PGLite test. No live DB/data change, cutover, Postgres scale benchmark, or deployment has occurred.
 
-Implemented locally in `src/lib/mind/settings-definitions.ts`: the first descriptive settings registry slice for nine verified existing definitions. It separates owner-namespaced browser preferences from raw device localStorage, records cross-device sync as false, and links overlapping contrast/motion controls. Three contract tests pass. It does not change any settings UI, persistence writer, precedence, or synchronization. `npm test` passes 4,457, 0 failed, 6 skipped (4,463 total); focused tests, typecheck, scoped ESLint and production build pass. APEX and hosted checks for this new slice are next.
+Committed and pushed at `9fb909a`, `src/lib/mind/settings-definitions.ts` is the first descriptive registry slice for nine verified existing definitions. It separates owner-namespaced browser preferences from raw device localStorage, records cross-device sync as false, and links overlapping contrast/motion controls. It does not change settings UI, writers, precedence, or synchronization. Focused tests, typecheck, scoped ESLint, build, full suite (4,457 passed, 0 failed, 6 skipped), staged/base APEX gates, and all 29 hosted runs passed on that commit. A new catalog-schema-only slice follows; its validation is pending.
 
 ## In progress / next steps
 
-1. Continue evidence gathering for catalog consumer/data compatibility and actual DB driver/migration capabilities before adding schema. Review the scale design against tested SQL backends; no assumed extension.
-2. Before implementation, test the proposed normalized storage contract and migration/backfill against the repository's actual supported SQL backends and fixture data; preserve current write/revision semantics.
-3. Define settings ownership and precedence before changing any persistence: enumerate preference data, account-local vs browser-local scope, sync capability, theme and motion writers, runtime consumers, and reset/migration behavior. Keep dashboard and visual-surface implementations within their owning accounts.
-4. Add synthetic scale/compatibility tests only with explicit dataset sizes and do not claim unrun benchmark sizes.
-5. Maintain this checkpoint after significant verified work packages.
+1. Finish local validation of migration 0045 and its new synthetic PGlite test, then update its APEX record with actual command outcomes.
+2. Push the schema-only foundation on this branch, keep PR #153 open/draft, and verify hosted checks for the exact resulting head; do not deploy or merge.
+3. Next, build synthetic catalog parity fixtures and specify deterministic/resumable backfill semantics before adding any runtime reads/writes. Keep JSONB and current revision/history logic authoritative until parity is proven.
+4. Define settings ownership and precedence before changing persistence: enumerate preference data, account-local vs browser-local scope, sync capability, theme/motion writers, consumers, and reset/migration behavior. Keep dashboard and visual-surface implementations within their owning accounts.
+5. Add synthetic scale/compatibility tests with explicit dataset sizes; do not claim unrun benchmark sizes. Maintain this checkpoint after verified work packages.
