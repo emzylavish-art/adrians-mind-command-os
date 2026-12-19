@@ -7,6 +7,7 @@ import {
   circuitFailureStatus,
   circuitRecordFailure,
   circuitRecordSuccess,
+  CIRCUIT_CLOSED_STALE_MS,
   DEFAULT_CIRCUIT_COOLDOWN_MS,
   DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
   httpStatusFromMessage,
@@ -383,5 +384,19 @@ describe("CircuitRegistry bounded memory", () => {
     const registry = new CircuitRegistry({ now: () => 1_000_000, maxEntries: 50 });
     for (let i = 0; i < 500; i++) registry.success(`owner:user-${i}:grok`);
     assert.equal(registry.size(), 50);
+  });
+});
+
+describe("CircuitRegistry stale closed eviction", () => {
+  it("drops closed snapshots inactive for more than the stale window even under the cap", () => {
+    let clock = 1_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, maxEntries: 10 });
+    registry.success("owner:u:stale");
+    registry.success("owner:u:fresh");
+    clock += CIRCUIT_CLOSED_STALE_MS + 1;
+    registry.success("owner:u:newer");
+    assert.equal(registry.snapshot("owner:u:stale"), undefined);
+    assert.equal(registry.snapshot("owner:u:fresh"), undefined);
+    assert.equal(registry.snapshot("owner:u:newer")?.state, "closed");
   });
 });

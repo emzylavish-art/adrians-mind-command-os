@@ -253,18 +253,24 @@ export class CircuitRegistry {
   }
 
   /**
-   * Bound retained memory: drop closed breakers oldest-first until the map fits
-   * `maxEntries`. Open and half-open breakers are never evicted, so an active
-   * outage pause cannot be forgotten by pruning.
+   * Bound retained memory: first drop closed breakers whose last activity is
+   * older than `CIRCUIT_CLOSED_STALE_MS`, then evict the oldest closed breakers
+   * until the map fits `maxEntries`. Open and half-open breakers are never
+   * evicted, so an active outage pause cannot be forgotten by pruning.
    */
   prune(maxEntries = this.options.maxEntries ?? DEFAULT_CIRCUIT_REGISTRY_MAX_ENTRIES): void {
-    if (this.snapshots.size <= maxEntries) return;
+    const now = this.options.now?.() ?? Date.now();
     const closed = [...this.snapshots.entries()]
       .filter(([, current]) => current.state === "closed")
       .sort((a, b) => activityMs(a[1]) - activityMs(b[1]));
+    for (const [key, current] of closed) {
+      if (now - activityMs(current) > CIRCUIT_CLOSED_STALE_MS) this.snapshots.delete(key);
+    }
+    if (this.snapshots.size <= maxEntries) return;
     let excess = this.snapshots.size - maxEntries;
     for (const [key] of closed) {
       if (excess <= 0) break;
+      if (!this.snapshots.has(key)) continue;
       this.snapshots.delete(key);
       excess -= 1;
     }
