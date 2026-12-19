@@ -53,3 +53,18 @@ describe("google userinfo circuit breaker", () => {
     assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "closed", "an identity-less 2xx body is not an outage");
   });
 });
+
+describe("google userinfo timeout trial settlement", () => {
+  it("records a failure when our own deadline fires during a half-open trial", async () => {
+    let clock = 15_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    await googleAccountIdentity("synthetic-token", stub(503, {}, { calls: 0 }), 1_000, circuits);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open");
+    clock += 5_000;
+    const hanging = (() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+    const deadline = await googleAccountIdentity("synthetic-token", hanging, 5, circuits);
+    assert.equal(deadline, null);
+    // An upstream timeout is an outage: the breaker reopens instead of staying leased.
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open", "a timeout counts toward the breaker");
+  });
+});

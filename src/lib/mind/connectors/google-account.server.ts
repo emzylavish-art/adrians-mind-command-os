@@ -26,8 +26,15 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
   if (admitted && !admitted.allowed) return null;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  let timeoutReported = false;
+  const reportTimeout = () => {
+    if (!timedOut || timeoutReported) return;
+    timeoutReported = true;
+    registry?.failure(googleUserinfoCircuitKey, { status: null });
+  };
   const deadline = new Promise<null>((resolve) => {
-    timer = setTimeout(() => { controller.abort(); resolve(null); }, timeoutMs);
+    timer = setTimeout(() => { timedOut = true; controller.abort(); resolve(null); }, timeoutMs);
   });
   const lookup = async () => {
     try {
@@ -38,7 +45,11 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
       });
       if (!response.ok || controller.signal.aborted) {
         const status = response.status ?? null;
-        if (!controller.signal.aborted && registry) {
+        if (controller.signal.aborted) {
+          // Our own deadline fired: an upstream timeout is an outage, so record it
+          // instead of leaving the half-open trial lease held after cooldown.
+          reportTimeout();
+        } else if (registry) {
           if (status === 429 || (status !== null && status >= 500) || status === 408) registry.failure(googleUserinfoCircuitKey, { status, retryAfterHeader: status === 429 ? response.headers?.get("retry-after") ?? null : null });
           // A non-retryable refusal (401/403) still means Google answered: release any trial lease.
           else if (status !== null) registry.success(googleUserinfoCircuitKey);
@@ -46,7 +57,10 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
         return null;
       }
       const identity = identityFromGoogleUserinfo(await response.json().catch(() => null));
-      if (controller.signal.aborted) return null;
+      if (controller.signal.aborted) {
+        reportTimeout();
+        return null;
+      }
       if (!identity.email && !identity.subject) {
         // Google answered 2xx; an identity-less body is not a transport outage.
         registry?.success(googleUserinfoCircuitKey);
@@ -55,12 +69,18 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
       registry?.success(googleUserinfoCircuitKey);
       return identity;
     } catch {
-      if (!controller.signal.aborted) registry?.failure(googleUserinfoCircuitKey, { status: null });
+      if (controller.signal.aborted) reportTimeout();
+      else registry?.failure(googleUserinfoCircuitKey, { status: null });
       return null;
     }
   };
-  try { return await Promise.race([lookup(), deadline]); }
-  finally { clearTimeout(timer); }
+  try {
+    const result = await Promise.race([lookup(), deadline]);
+    // The deadline promise resolves first and the lookup may still be pending:
+    // record the timeout once here so the lease cannot stay held.
+    reportTimeout();
+    return result;
+  } finally { clearTimeout(timer); }
 }
 
 export async function googleAccountEmail(accessToken: string, fetchImpl: FetchLike = fetch, circuits?: CircuitRegistry | null): Promise<string | null> {
