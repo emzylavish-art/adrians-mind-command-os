@@ -114,10 +114,21 @@ test("owner schemas are globbed and the auth source stays in migrations/auth", (
       "0041_account_profile.sql",
       "0042_router_classifications.sql",
       "0043_frontier_intelligence_index.sql",
+      "0044_skill_forge.sql",
+      "0045_skill_forge_catalog_records.sql",
+      "0046_skill_forge_catalog_backfill_checkpoint.sql",
     ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
   assert.equal(readdirSync(migrationsDir).includes("0002_mind.sql"), true);
+});
+
+test("Skill Forge harvest state persists crash-recovery lease fields", () => {
+  const migration = readFileSync(join(projectRoot(), "migrations", "0044_skill_forge.sql"), "utf8");
+  assert.match(migration, /lease_token\s+text/i);
+  assert.match(migration, /lease_until\s+timestamptz/i);
+  assert.match(migration, /add column if not exists lease_token/i);
+  assert.match(migration, /add column if not exists lease_until/i);
 });
 
 test("this workspace's auth schema copy is byte-identical to its source", () => {

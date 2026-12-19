@@ -94,7 +94,7 @@ export function createBudgetedAgentModel(input: {
       const memory = await (deps.memory ?? (await import("./memory/policy.server.ts")).assertOwnerMemoryDispatch)(input.ownerId, usedSavedContext);
       if (!memory.ok) return memory;
       const images = messages.reduce((count, message) => count + (Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url").length : 0), 0);
-      const requirements = { images, outputTokens: input.options.max_tokens, tools: true };
+      const requirements = { images, outputTokens: input.options.max_tokens, tools: input.includeBuiltinTools !== false || (input.extraTools?.length ?? 0) > 0 };
       const catalogue = input.savedProviderSelection
         ? await validateCustomAgentProviderSelection(input.ownerId, input.savedProviderSelection, { freeOnly: input.freeOnly, options: { controls: { answerTokens: input.options.max_tokens } } })
         : deps.catalogue

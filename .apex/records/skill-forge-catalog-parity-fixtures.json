@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Strengthen synthetic compatibility evidence for current Skill Forge owner-first merge behavior and owner-scoped catalog-row representation without changing runtime behavior.",
+  "constraints": "Work only on the active Arena branch. Do not merge, deploy, query or modify production, add row-table runtime access or perform any backfill. Preserve Skill Forge review/permission/execution safeguards, existing snapshot semantics, and Account 3 ownership boundaries. Do not claim complete parity or scale readiness from a synthetic fixture.",
+  "sourceOfTruth": "src/lib/mind/skill-forge.server.ts readSkillForgeCatalog owner-first merge order; src/lib/mind/skills/registry.ts dedupeSkillRecords/canonicalSkillName; migrations/0045_skill_forge_catalog_records.sql owner_id + skill_id row key; docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md.",
+  "scope": "Add only focused synthetic regression cases to the existing migration and Skill Forge tests. Demonstrate two owners can hold same-skill-ID rows independently and preserve current owner-first merge semantics when an owner record and shared record have the same canonical name, including a rejected/disabled owner MCP binding, owner permission/credential/risk metadata, merged provenance, and a separate disabled pending proposal. No application runtime code change.",
+  "acceptanceCriteria": [
+    "The PGlite migration regression proves owner_id scoping permits same skill ID in two owners and owner reads return the matching complete record.",
+    "The merge regression proves owner-first canonical metadata and rejected/disabled status are not replaced by shared catalog metadata.",
+    "The merge regression preserves endpoint, permission scope, credential references and risk and combines source provenance without claiming shared and owner JSONB are normalized overlays.",
+    "A separate pending proposal remains disabled and distinct from the owner/shared canonical-name collision.",
+    "Focused regression tests, typecheck, ESLint, full test suite, diff check, and APEX gates pass; hosted verification is reported only for its exact commit.",
+    "No runtime path, production data, migration application outside synthetic PGlite, deployment, or merge is changed or claimed."
+  ],
+  "implementation": {
+    "summary": "Extended the synthetic PGlite migration test so two owner records with the same skill ID remain distinct and extended the existing Skill Forge regression to verify owner-first canonical-name merge behavior for a rejected, disabled MCP-bound owner record plus a separate disabled pending proposal. No runtime logic changed.",
+    "files": [
+      "scripts/skill-forge-catalog-migration.test.mjs",
+      "src/lib/mind/skills/skills-forge.test.ts"
+    ]
+  },
+  "verification": [
+    "Focused migration-plan, migration-compatibility, and exact migration PGlite tests: 10 passed, 0 failed.",
+    "Focused Skill Forge test file: 30 passed, 0 failed.",
+    "npm run typecheck passed after fixture changes.",
+    "Scoped ESLint and git diff --check passed.",
+    "Full npm test passed after fixture changes: 4,459 passed, 0 failed, 6 skipped (4,465 total).",
+    "Pending: run staged and base APEX gates after declaring this separate task record; hosted runs will follow push."
+  ],
+  "risks": "Synthetic assertions lock down behavior in existing merge helpers, not complete future relational read parity. The migration RLS has no direct-client policies, new tables are unused by application code, and this test does not exercise DB authorization policies or production PostgreSQL behavior.",
+  "nextAction": "Expand parity fixtures to cover seed/global/owner collision cases, source failures, history/revision semantics, and resumable backfill before designing any dual-read repository implementation."
+}

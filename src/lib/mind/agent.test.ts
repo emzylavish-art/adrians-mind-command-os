@@ -335,6 +335,12 @@ describe("bounded agent", () => {
     assert.equal(result.text, "I am Adrian's Mind OS.");
   });
 
+  it("disables tool choice when no local or connected tools are supplied", () => {
+    const body = buildAgentModelBody([{ role: "user", content: "Give a concise explanation." }], { model: "text-only-free-model" }, [], false);
+    assert.deepEqual(body.tools, []);
+    assert.equal(body.tool_choice, "none");
+  });
+
   it("never advertises local or model-vendor identity tools when chat allowlist mode is active", () => {
     const extra: AgentExtraTool = { name: "mcp_read_profile", description: "Read profile", parameters: { type: "object", properties: {} }, run: async () => ({ ok: true, text: "profile" }) };
     const body = buildAgentModelBody([{ role: "user", content: "Read my profile" }], { model: "meta/muse-ember-1.1:free" }, [extra], false);

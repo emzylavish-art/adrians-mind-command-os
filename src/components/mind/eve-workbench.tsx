@@ -113,7 +113,10 @@ export function EveWorkbench({
   const [serverNote, setServerNote] = useState<string | null>(null);
   const [serverBusy, setServerBusy] = useState(false);
   const [ask, setAsk] = useState("");
-  const [eveBand, setEveBand] = useState<"talk" | "video" | "status" | "pairing" | "tasks" | "figure" | "records">("talk");
+  const [eveBand, setEveBand] = useState<"talk" | "video" | "status" | "pairing" | "tasks" | "figure" | "records" | "skills">("talk");
+  const [skillEvents, setSkillEvents] = useState<Array<{ eventId: string; taskId: string; skillId: string; source: string; status: string; at: string; detail: Record<string, unknown> }>>([]);
+  const [skillEventsStatus, setSkillEventsStatus] = useState("Skill events have not been loaded.");
+  const [skillEventsRefresh, setSkillEventsRefresh] = useState(0);
   const [askBusy, setAskBusy] = useState(false);
   const [askReply, setAskReply] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<Array<{ id: string; state: string; action: string; detail: string }>>([]);
@@ -129,6 +132,22 @@ export function EveWorkbench({
   const roster = rosterAvailability();
   const style = CONVERSATIONAL_PERSONALITIES.find((item) => item.id === resolvePersonalityId(personalityId));
   const codeThreads = workspace.chats.filter((chat) => isIntelligenceThread(chat.customPersonality)).slice(0, 4);
+
+  useEffect(() => {
+    if (eveBand !== "skills") return;
+    if (!ownerId) { setSkillEvents([]); setSkillEventsStatus("Sign in to view owner-scoped Skill Forge events."); return; }
+    const controller = new AbortController();
+    setSkillEventsStatus("Loading recorded skill events…");
+    void fetch("/api/mind/skills?view=forge", { credentials: "include", cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        const body = await response.json() as { events?: unknown; error?: string };
+        if (!response.ok || !Array.isArray(body.events)) throw new Error(body.error || "Skill events are unavailable.");
+        setSkillEvents(body.events as typeof skillEvents);
+        setSkillEventsStatus(`${body.events.length} recorded events. Entries reflect server-side broker responses only.`);
+      })
+      .catch(error => { if (!controller.signal.aborted) setSkillEventsStatus(error instanceof Error ? error.message : "Skill events are unavailable."); });
+    return () => controller.abort();
+  }, [eveBand, ownerId, skillEventsRefresh]);
 
   useEffect(() => {
     if (!agentId && firstAgentId) setAgentId(firstAgentId);
@@ -275,10 +294,29 @@ export function EveWorkbench({
             ["tasks", "Tasks"],
             ["figure", "Figure"],
             ["records", "Records"],
+            ["skills", "Skills"],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" className={`min-h-11 rounded-panel border px-3 text-sm ${eveBand === id ? "border-accent bg-accent text-accent-ink" : "border-line"}`} aria-pressed={eveBand === id} onClick={() => setEveBand(id)}>{label}</button>
           ))}
         </nav>
+        <section className="rounded-panel border border-line bg-surface p-4" aria-label="Skill Forge event stream" data-testid="eve-skills" hidden={eveBand !== "skills"}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">Skills</h2>
+              <p className="mt-1 text-sm text-muted">Execution state comes from the authenticated server-side broker. No model-generated progress is shown here.</p>
+            </div>
+            <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setSkillEventsRefresh((value) => value + 1)}>Refresh events</button>
+          </div>
+          <p className="mt-3 text-sm text-muted" role="status">{skillEventsStatus}</p>
+          {skillEvents.length === 0 ? <p className="mt-2 rounded-panel border border-line p-3 text-sm text-muted">No Skill Forge execution events are recorded.</p> : <ol className="mt-3 space-y-2">
+            {skillEvents.map((event) => <li key={event.eventId} className="rounded-panel border border-line p-3" data-task-id={event.taskId} data-event-id={event.eventId}>
+              <div className="flex flex-wrap items-center justify-between gap-2"><strong>{event.skillId}</strong><span className="rounded-full border border-line px-2 py-0.5 text-xs">{event.status.replaceAll("_", " ")}</span></div>
+              <p className="mt-1 text-xs text-muted">{event.source} · Task {event.taskId} · {stamp(event.at)}</p>
+              <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-muted">{JSON.stringify(event.detail)}</pre>
+            </li>)}
+          </ol>}
+        </section>
+
         <div hidden={eveBand !== "video" && eveBand !== "figure" && eveBand !== "talk"}>
           <NuanceCallCard halted={workspace.halted === true} />
         </div>

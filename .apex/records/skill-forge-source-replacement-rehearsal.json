@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Rehearse changed-source restart and removed-record reconciliation with synthetic catalog generations before runtime row access.",
+  "constraints": "Do not change runtime readers/writers, access or modify production data, run an operational backfill, deploy, merge, or discard history. Preserve legacy JSONB as the source of truth and keep partial row generations invisible.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql legacy owner revision/catalog; migrations/0045_skill_forge_catalog_records.sql owner row key; migrations/0046_skill_forge_catalog_backfill_checkpoint.sql source revision/checkpoint; docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md.",
+  "scope": "Extend only the synthetic PGlite backfill fixture to model a completed generation becoming stale, explicit checkpoint restart at a new source hash/revision, bounded replacement batches, final reconciliation, and cleanup of removed records in the completion transaction.",
+  "acceptanceCriteria": [
+    "A stale checkpoint refuses a direct resume after the legacy source changes and the old completed generation becomes ineligible as soon as the source revision advances.",
+    "An explicit synthetic restart resets cursor/count/state to the new source hash and revision without reading or mutating production data.",
+    "Partially imported replacement rows remain hidden until all rows reconcile and checkpoint completion commits.",
+    "Owner and shared records absent from their respective new source are removed only at successful completion; the final visible row sets exactly match each legacy snapshot.",
+    "Focused PGlite fixture passes and no runtime row read/write or operational job is added."
+  ],
+  "implementation": {
+    "summary": "Extended the test-only PGlite harness with changed owner and shared source generation restart, source revision gating, transactional cleanup after hash/count reconciliation, and regressions proving removed records and partial generations do not leak across either replacement.",
+    "files": [
+      "scripts/skill-forge-catalog-backfill.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused migration and backfill test suites: 6 passed, 0 failed.",
+    "Full npm test: 4,465 passed, 0 failed, 6 skipped (4,471 total); npm run typecheck and scoped ESLint passed.",
+    "Staged APEX gate and git diff checks passed. This follow-up is not yet committed/pushed; hosted verification will be recorded for its exact pushed commit."
+  ],
+  "risks": "The behavior is simulated against synthetic PGlite tables; no source lock/concurrent writer race is exercised. A production runner still needs a source-row lock or commit-time revision fence and an explicitly authorized operational plan.",
+  "nextAction": "Add independent partial-harvest/source-failure fixture semantics and review owner edit/revision history parity before any runtime row repository implementation."
+}

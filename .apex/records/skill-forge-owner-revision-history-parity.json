@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Rehearse owner edit review-state, revision, and append-only history compatibility with a staged synthetic row generation.",
+  "constraints": "PGlite synthetic fixtures only. Do not change runtime readers/writers, query or modify production, run operational backfill, merge, deploy, or alter authority. Legacy JSONB and owner history remain authoritative.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql owner catalog revision/history; migrations/0045_skill_forge_catalog_records.sql owner row representation; migrations/0046_skill_forge_catalog_backfill_checkpoint.sql source revision/checkpoint; scripts/skill-forge-catalog-backfill.test.mjs.",
+  "scope": "Extend the synthetic owner source-replacement rehearsal to advance a legacy owner catalog under an optimistic revision predicate and append its matching history snapshot transactionally while an earlier row generation exists; prove stale visibility fencing, changed-generation import, and history preservation.",
+  "acceptanceCriteria": [
+    "The fixture models an owner edit that succeeds only against the expected legacy revision and appends a complete immutable history snapshot in the same synthetic transaction.",
+    "After the legacy owner revision changes, rows from the earlier completed generation are ineligible and direct checkpoint resumption refuses the changed source.",
+    "The restarted backfill imports the new full owner records, including accepted/enabled/last-verified review state, and removes absent entries only after completion and reconciliation.",
+    "The backfill does not mutate either the prior or new legacy history snapshot, including its revision and change summary.",
+    "Focused PGlite migration/backfill/plan tests, full test suite, typecheck, scoped lint, staged/base APEX, and diff checks pass; no runtime row reader/writer or operational backfill is introduced."
+  ],
+  "implementation": {
+    "summary": "Added a synthetic optimistic owner revision update plus append-only history write to the changed-source replacement fixture, then asserted both legacy snapshots remain intact through stale-generation hiding, restart, and row materialization.",
+    "files": [
+      "scripts/skill-forge-catalog-backfill.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused migration/backfill/plan test suites: 15 passed, 0 failed; full npm test: 4,466 passed, 0 failed, 6 skipped (4,472 total).",
+    "npm run typecheck and scoped ESLint passed; staged and protected-base APEX gates plus cached/worktree diff checks are pending final rerun after the review-state assertions.",
+    "The preceding pushed head 1805b4f3ef0e8350a344444d6e9e1a54383c4e86 had all 29 hosted checks pass; the final test extension remains local and requires exact-head hosted verification after push."
+  ],
+  "risks": "This only simulates optimistic revision and history behavior in PGlite. It does not invoke the application save method or establish production PostgreSQL locking, real concurrent edits, retry policy, RLS policy completeness, or backfill operational safety.",
+  "nextAction": "Continue synthetic review-state and conflict/retry parity, then review PostgreSQL locking and deterministic seed-reference semantics before any runtime row access or separately authorized production plan."
+}

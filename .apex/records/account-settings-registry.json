@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "objective": "Establish a typed, descriptive shared settings-definition contract over verified existing preference stores without changing persistence, UI behavior, or cross-account ownership.",
+  "constraints": "Work only on the active Arena branch. Do not merge, deploy, or change production. Do not create a second preference store, infer cross-device sync, silently merge overlapping theme/motion controls, or take ownership of other accounts' visual surfaces. Keep Notion AI out of scope.",
+  "sourceOfTruth": "Existing preference adapters and keys in src/lib/mind/account-preferences.ts, interface-preferences.ts, accessibility-preferences.ts, apple-motion.ts, settings-reset.ts, and OS shell preference functions in src/components/mind/os-shell-events.ts; Account 1 architecture inventory.",
+  "scope": "Add a starter declarative registry for the nine verified existing account-browser and browser-device preference definitions, with stable IDs, category, scope, persistence/key, schema version, no-sync declaration, sensitivity, owning module, runtime contract reference, overlap links and notes. Add tests and update the architecture inventory. No persistence, migration, UI, or runtime setting behavior changes.",
+  "acceptanceCriteria": [
+    "Registry definitions reference the existing logical keys and accurately distinguish owner-namespaced account preference storage from raw browser localStorage.",
+    "No entry claims cross-device synchronization; overlap between account/OS contrast and the two motion settings remains explicit.",
+    "Registry APIs are read-only at the TypeScript contract and expose lookup and category filtering without becoming a persistence adapter.",
+    "Tests cover unique stable IDs, valid overlap references, source-key alignment, account scope, and category/query behavior.",
+    "Architecture inventory describes the registry as an incomplete initial slice, not a complete settings ecosystem.",
+    "Focused tests, full suite, typecheck, scoped lint, whitespace check and APEX gate pass; PR #153 stays open/draft with no production change."
+  ],
+  "implementation": {
+    "summary": "Added a descriptive settings-definition registry for nine verified preference entries covering account interface/accessibility, browser-level application and OS palette/motion/contrast, selected appearance reset values, and speech-rate reset metadata. Explicitly marks all entries as not cross-device synced and links known overlapping contrast/motion contracts. Adds three contract tests and updates the architecture inventory. No writer, UI, storage behavior or migration changed.",
+    "files": [
+      "src/lib/mind/settings-definitions.ts",
+      "src/lib/mind/settings-definitions.test.ts"
+    ]
+  },
+  "verification": [
+    "Focused settings-definition tests: 3 passed, 0 failed; key references align with source constants, overlap targets exist, and account/browser scopes are explicit.",
+    "Full npm test: 4,457 passed, 0 failed, 6 skipped (4,463 total).",
+    "npm run typecheck passed after resolving the registry map and optional overlap typing.",
+    "Scoped ESLint passed for settings-definitions.ts and settings-definitions.test.ts.",
+    "npm run build passed; existing bundler warnings remain (node built-in externalization, large chunks, and direct eval in PGLite).",
+    "APEX staged gate passed with 2 engineering files covered; APEX base gate passes for the 25-file Skill Forge delivery."
+  ],
+  "risks": "This starter registry intentionally covers only nine definitions. Validator references are descriptive names, not executable validation hooks. Existing preference stores remain distributed and no cross-device synchronization or unified appearance precedence is introduced.",
+  "nextAction": "Inventory the remaining settings controls and adapters, then expand the same registry contract without creating duplicate storage or crossing ownership boundaries."
+}

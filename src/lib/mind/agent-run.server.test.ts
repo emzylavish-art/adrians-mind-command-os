@@ -77,4 +77,12 @@ test("handleAgentRun enforces POST, cross-site guard, 401, expectedOwnerId misma
     body: JSON.stringify({ goal: "hi", provider: "grok", freeOnly: true }),
   }));
   assert.equal(freeOnly.status, 403);
+
+  const conflictingSkillProvider = await handler(new Request("https://app.example/api/mind/agent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ goal: "Review this research task", skillId: "tavily-search", provider: "grok" }),
+  }));
+  assert.equal(conflictingSkillProvider.status, 400);
+  assert.equal((await conflictingSkillProvider.json() as { dispatched?: boolean }).dispatched, false);
 });

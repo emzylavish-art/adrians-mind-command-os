@@ -146,14 +146,15 @@ export function buildAgentModelBody(
   extraTools: readonly AgentExtraTool[] = [],
   includeBuiltinTools = true,
 ) {
+  const tools = [
+    ...(includeBuiltinTools ? AGENT_TOOLS.filter((tool) => !extraTools.some((extra) => extra.name === tool.name)).map((tool) => ({ type: "function" as const, function: tool })) : []),
+    ...extraTools.map((tool) => ({ type: "function" as const, function: { name: tool.name, description: tool.description, parameters: tool.parameters } })),
+  ];
   return {
     model: options.model ?? "grok-4.5",
     messages: toProviderMessages(messages),
-    tools: [
-      ...(includeBuiltinTools ? AGENT_TOOLS.filter((tool) => !extraTools.some((extra) => extra.name === tool.name)).map((tool) => ({ type: "function", function: tool })) : []),
-      ...extraTools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } })),
-    ],
-    tool_choice: "auto" as const,
+    tools,
+    tool_choice: tools.length ? "auto" as const : "none" as const,
     max_tokens: options.max_tokens ?? 500,
     temperature: options.temperature ?? 0.2,
     stream: false as const,
