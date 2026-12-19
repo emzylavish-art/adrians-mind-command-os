@@ -109,3 +109,24 @@ describe("image analysis half-open trial resolution", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("image analysis broken body trial resolution", () => {
+  it("releases a half-open trial when a 2xx body breaks mid-read", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 41_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-img:vision:body";
+    const open = (async () => new Response("", { status: 503 })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    const broken = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => { throw new TypeError("body stream broke"); },
+    })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    await analyzeImage({ name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: open, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const result = await analyzeImage({ name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: broken, circuits, circuitKey: key });
+    assert.equal(result.analyzed, false);
+    assert.match(result.error, /unreadable reply/);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+});
