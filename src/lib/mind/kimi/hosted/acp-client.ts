@@ -8,6 +8,7 @@ import { resolveXaiInferenceApiKey } from "../../media/xai-key.ts";
 import { installCodingExtensions } from "./coding-extensions.server.ts";
 import { codingSearchUrl } from "./coding-search-bridge.server.ts";
 import { builderInstructions, type BuilderInstructionReceipt } from "./builder-instructions.ts";
+import type { KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 import { localDataPath } from "../../../local-data.ts";
 
 export type KimiProbe = {
@@ -237,7 +238,8 @@ type LiveHandle = {
   changes: Map<string, CodingFileChange>;
   clientPending: Set<Promise<void>>;
   ownerId: string;
-  persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  sessionId: string;
+  persistFile?: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
   isHalted?: () => Promise<boolean>;
   onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
   pending: Map<number, (message: JsonObject) => void>;
@@ -361,8 +363,9 @@ function attachLive(handle: LiveHandle) {
               return;
             }
             const outcome = await codingFileRequest({
-              method: message.method as "fs/read_text_file" | "fs/write_text_file", cwd: handle.cwd, ownerId: handle.ownerId, allowWrite: allow && !halted, params,
-              persist: handle.persistFile || (async (ownerId, path, content) => (await import("../persist.ts")).saveWorkspaceFile(ownerId, path, content)),
+              method: message.method as "fs/read_text_file" | "fs/write_text_file", cwd: handle.cwd, ownerId: handle.ownerId,
+              operationId: `${handle.sessionId}:${String(message.id)}`, allowWrite: allow && !halted, params,
+              persist: handle.persistFile || (async (ownerId, path, content, intent) => (await import("../persist.ts")).persistWorkspaceFileOperation(ownerId, path, content, intent)),
             });
             handle.receipts.push(outcome.receipt);
             handle.onPermission?.({ action: actionKind, target: targetPath || outcome.receipt.path || "", allowed: outcome.ok, halted, detail: outcome.receipt.detail || (outcome.ok ? "File operation succeeded." : "File operation denied.") });
@@ -426,6 +429,7 @@ async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = 
     const text = isObject(created.error) && typeof created.error.message === "string" ? created.error.message : "The coding session was not accepted.";
     return { handle, sessionId: "", reused: false, error: publicError(text) };
   }
+  handle.sessionId = sessionId;
   liveSessions.set(sessionId, handle);
   touchLive(handle);
   return { handle, sessionId, reused: false };
@@ -471,7 +475,7 @@ export async function runCodingTurn(input: {
   fork?: boolean;
   ownerId?: string;
   hubRoute?: BuildEnvRoute;
-  persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  persistFile?: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
   isHalted?: () => Promise<boolean>;
   onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
 }): Promise<CodingTurn> {
