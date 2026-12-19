@@ -352,10 +352,25 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
 
   {
     const customCircuit = input.integrationCircuits?.["custom:connection"];
-    const customPaused = Boolean(customCircuit && customCircuit.state === "open"
-      && (!customCircuit.openUntil || !Number.isFinite(Date.parse(customCircuit.openUntil)) || Date.parse(customCircuit.openUntil) > now));
+    const customOpen = (circuit: { state?: string; openUntil?: string | null } | undefined) => Boolean(circuit && circuit.state === "open"
+      && (!circuit.openUntil || !Number.isFinite(Date.parse(circuit.openUntil)) || Date.parse(circuit.openUntil) > now));
+    // The custom-connection catalogue lookups are the process-wide public
+    // catalogue breakers (pipedream-components, apis-guru, npm-registry-search).
+    // An open one pauses that surface; the legacy custom:connection key is still
+    // honoured for callers that pass it directly.
+    const catalogCircuits = ["catalog:pipedream-components", "catalog:apis-guru", "catalog:npm-registry-search"]
+      .map((key) => input.integrationCircuits?.[key])
+      .filter((circuit): circuit is { state: string; openUntil?: string | null } =>
+        Boolean(circuit && customOpen(circuit)));
+    const catalogOpenUntil = catalogCircuits
+      .map((circuit) => circuit.openUntil)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+      .at(-1) ?? null;
+    const customPaused = customOpen(customCircuit) || catalogCircuits.length > 0;
+    const pausedUntil = customOpen(customCircuit) ? customCircuit?.openUntil ?? null : catalogOpenUntil;
     if (customPaused) {
-      evidence["custom:connection"] = { ...(evidence["custom:connection"] ?? { implemented: true, configured: null, authenticated: null, tested: null }), note: "Custom connection calls are paused after repeated upstream failures; next explicit attempt after " + String(customCircuit?.openUntil ?? "the cooldown") + "." };
+      evidence["custom:connection"] = { ...(evidence["custom:connection"] ?? { implemented: true, configured: null, authenticated: null, tested: null }), note: "Custom connection calls are paused after repeated upstream failures; next explicit attempt after " + String(pausedUntil ?? "the cooldown") + "." };
     }
     // No custom-connection inventory is read here, so the surface is claimed only
     // when a paused breaker proves calls are currently blocked.

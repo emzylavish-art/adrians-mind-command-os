@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the diagnostics custom:connection surface reflect the real process-wide catalogue breakers (catalog:pipedream-components, catalog:apis-guru, catalog:npm-registry-search) instead of a key no code writes.",
+  "constraints": "An explicit custom:connection entry is still honoured; the row/capability is still only claimed when a breaker proves calls are blocked; the latest openUntil among open circuits is reported.",
+  "sourceOfTruth": "src/lib/mind/integration-self-diag.ts, src/lib/mind/integration-self-diag.test.ts, docs/integrations/resilience.md.",
+  "scope": "Extend the custom:connection circuit check to the three catalog:* keys and add a test for the apis-guru case.",
+  "acceptanceCriteria": [
+    "An open catalog:apis-guru renders custom:connection as unusable with blockedReason circuit_open.",
+    "Existing custom:connection and diagnostics tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Wired the three catalogue breakers into the custom:connection surface check (with a safe type predicate) and added a regression test.",
+    "files": [
+      "src/lib/mind/integration-self-diag.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test integration-self-diag.test.ts -> 39 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The custom:connection surface now pauses whenever any public catalogue breaker is open, which mirrors the catalogue endpoints the surface depends on."
+}

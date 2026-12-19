@@ -734,3 +734,16 @@ describe("diagnostics surface process-wide catalogue breakers", () => {
     assert.match(source, /collectProcessWideCatalogCircuits\(sharedIntegrationCircuits\)/);
   });
 });
+
+describe("custom-connection surface follows the process-wide catalogue breakers", () => {
+  it("pauses the custom-connection surface when a public catalogue breaker is open", () => {
+    const base = report();
+    assert.equal(base.capabilities.some((item) => item.id === "custom:connection"), false);
+    const paused = report({ integrationCircuits: { "catalog:apis-guru": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = paused.capabilities.find((item) => item.id === "custom:connection")!;
+    assert.equal(cap.usable, false);
+    assert.equal(cap.blockedReason, "circuit_open");
+    const row = paused.health.rows.find((item) => item.id === "custom:connection")!;
+    assert.match(row.note ?? "", /paused after repeated upstream failures/);
+  });
+});
