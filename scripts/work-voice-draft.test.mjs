@@ -4,7 +4,7 @@ import test from "node:test";
 
 const source = readFileSync(new URL("../src/components/mind/build-workspace.tsx", import.meta.url), "utf8");
 test("a hosted voice transcript cannot silently replace an existing coding task", () => {
-  const start = source.indexOf('if (runtimeChoice && runtimeChoice === companion.hostedBuild?.id) {', source.indexOf('async function submitVoice()'));
+  const start = source.indexOf('if (runtimeChoice === "hosted"', source.indexOf('async function submitVoice()'));
   const end = source.indexOf('    const instructions =', start);
   assert.ok(start >= 0 && end > start);
   const hosted = source.slice(start, end);
@@ -56,4 +56,48 @@ test("Build read aloud reports empty, truncated, and failed playback states", as
   assert.match(notices.at(-1), /Starting browser speech for the Build result/);
   utterances[1].onerror();
   assert.match(notices.at(-1), /did not finish/);
+});
+
+test("voice submission prevents concurrent dispatch and reports ambiguous outcomes", async () => {
+  const ts = await import("typescript");
+  const file = ts.createSourceFile("build-workspace.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let node;
+  function visit(current) {
+    if (ts.isFunctionDeclaration(current) && current.name?.text === "submitVoice") node = current;
+    if (!node) ts.forEachChild(current, visit);
+  }
+  visit(file); assert.ok(node);
+  const code = ts.transpileModule(`const target = ${node.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let resolveRequest, rejectRequest, calls = 0;
+  let pendingRequest = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
+  const notices = [], jobs = [], busy = [];
+  const flight = { current: false }, owner = { current: "owner" }, scope = { current: "project" };
+  const context = { props: { freeOnly: false, halted: false, ownerId: "owner" }, branch: "", transcript: "my transcript", runtimeChoice: "paired", companion: {}, prompt: "existing", setPrompt: () => assert.fail("draft was replaced"), setNotice: (value) => notices.push(value), draftKey: "project", mounted: { current: true }, planOwner: owner, currentDraftKey: scope, voiceSubmitFlight: flight, setVoiceSubmitting: (value) => busy.push(value), projects: [], cwd: "", fetch: () => { calls++; return pendingRequest; }, pollSequence: { current: 0 }, setJob: (job) => jobs.push(job), setResultSource: () => {}, localStorage: { setItem() {} }, lastJobKey: "fixture" };
+  const submit = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
+  const first = submit(); await submit();
+  assert.equal(calls, 1);
+  assert.deepEqual(busy, [true]);
+  resolveRequest({ ok: true, json: async () => ({ ok: true }) });
+  await first;
+  assert.match(notices.at(-1), /Could not confirm/);
+  assert.equal(jobs.length, 0);
+  assert.deepEqual(busy, [true, false]);
+  pendingRequest = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
+  const second = submit(); rejectRequest(new Error("network lost")); await second;
+  assert.match(notices.at(-1), /Check Build history before retrying/);
+  pendingRequest = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
+  const third = submit(); owner.current = "another-owner";
+  resolveRequest({ ok: true, json: async () => ({ ok: true, jobId: "job-old" }) });
+  await third;
+  assert.equal(jobs.length, 0, "a late result must not enter another owner's workspace");
+  owner.current = "owner";
+  pendingRequest = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
+  const fourth = submit(); resolveRequest({ ok: true, json: async () => ({ ok: true, jobId: "job-new" }) });
+  await fourth;
+  assert.equal(jobs[0].id, "job-new");
+  assert.match(notices.at(-1), /queued/);
+  pendingRequest = new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; });
+  const fifth = submit(); resolveRequest({ ok: true, json: async () => ({ ok: true, executed: true, limitation: "hosted execution" }) });
+  await fifth;
+  assert.match(notices.at(-1), /Could not confirm/);
 });

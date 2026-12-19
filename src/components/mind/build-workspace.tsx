@@ -198,6 +198,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const apiPrefix = typeof window === "undefined" ? "" : previewPathPrefix(window.location.hostname, window.location.pathname) || "";
   const mounted = useRef(true);
   const buildSpeechGeneration = useRef(0);
+  const voiceSubmitFlight = useRef(false);
+  const [voiceSubmitting, setVoiceSubmitting] = useState(false);
+  const currentDraftKey = useRef(draftKey);
+  currentDraftKey.current = draftKey;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [companion, setCompanion] = useState<CompanionState>({});
@@ -1281,23 +1285,43 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function submitVoice() {
+    if (voiceSubmitFlight.current || props.halted) return;
     if (props.freeOnly) { setNotice("Free-only is selected. A free Build voice task route is unavailable."); return; }
     if (branch.trim()) { setNotice("Paste the transcript into the Coding task field to check the target Git branch before running."); return; }
     if (!transcript.trim()) return;
-    if (runtimeChoice && runtimeChoice === companion.hostedBuild?.id) {
+    const voiceAgentId = runtimeChoice || ((companion.onlineAgentIds?.length === 1) ? companion.onlineAgentIds[0] : "");
+    if (runtimeChoice === "hosted" || runtimeChoice === companion.hostedBuild?.id || (!runtimeChoice && !companion.onlineAgentIds?.length)) {
       if (prompt.trim()) { setNotice("Your current Coding task was kept. Copy the transcript into it when you are ready."); return; }
       setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it and submit using the selected hosted project."); return;
     }
-    const instructions = projects.find((project) => project.cwd === cwd)?.instructions || "";
-    const response = await fetch("/api/mind/build/voice", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ transcript, cwd, instructions, ...(runtimeChoice ? { agentId: runtimeChoice } : {}) }) });
-    const data = await response.json() as { ok?: boolean; jobId?: string; error?: string; limitation?: string };
-    if (data.jobId) {
-      ++pollSequence.current;
-      setJob({ id: data.jobId, status: "queued", output: "", error: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-      setResultSource(undefined);
-      try { localStorage.setItem(lastJobKey, data.jobId); } catch { /* The accepted job remains visible in this session. */ }
+    if (!voiceAgentId) { setNotice("Choose a paired PC before submitting the voice task."); return; }
+    const owner = props.ownerId;
+    const scope = draftKey;
+    const current = () => mounted.current && planOwner.current === owner && currentDraftKey.current === scope;
+    voiceSubmitFlight.current = true;
+    setVoiceSubmitting(true);
+    try {
+      const instructions = projects.find((project) => project.cwd === cwd)?.instructions || "";
+      const response = await fetch("/api/mind/build/voice", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ transcript, cwd, instructions, agentId: voiceAgentId }) });
+      const data = await response.json() as { ok?: boolean; jobId?: string; error?: string; limitation?: string; executed?: boolean };
+      if (!current()) return;
+      if (response.ok && data.ok === true && typeof data.jobId === "string" && data.jobId.trim()) {
+        ++pollSequence.current;
+        setJob({ id: data.jobId, status: "queued", output: "", error: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+        setResultSource(undefined);
+        try { localStorage.setItem(lastJobKey, data.jobId); } catch { /* The accepted job remains visible in this session. */ }
+        setNotice(data.limitation || "Voice transcript queued.");
+      } else if (data.ok === false && !data.jobId && data.executed === false) {
+        setNotice(data.error || "Voice transcript was not executed.");
+      } else {
+        setNotice("Could not confirm whether the voice transcript was queued. Check Build history before retrying; your transcript was kept.");
+      }
+    } catch {
+      if (current()) setNotice("Could not confirm whether the voice transcript was queued. Check Build history before retrying; your transcript was kept.");
+    } finally {
+      voiceSubmitFlight.current = false;
+      if (mounted.current) setVoiceSubmitting(false);
     }
-    setNotice(data.ok ? data.limitation || "Voice transcript queued." : data.error || "Voice transcript was not queued.");
   }
 
   async function saveProvider() {
@@ -1542,7 +1566,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
           <input value={transcript} onChange={(event) => setTranscript(event.target.value)} placeholder="Dictate or paste an Adrian Speak transcript" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Voice transcript" />
-          <button type="button" disabled={!transcript.trim()} onClick={() => void submitVoice()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Send transcript</button>
+          <button type="button" disabled={!transcript.trim() || voiceSubmitting || props.halted} onClick={() => void submitVoice()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{voiceSubmitting ? "Sending transcript…" : "Send transcript"}</button>
           <button type="button" onClick={speakResult} className="min-h-11 rounded-panel border border-line px-3 text-sm">Read result</button>
           <button type="button" disabled={!prompt.trim()} onClick={() => props.onDiscuss?.(prompt)} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discuss in Intelligence</button>
           <button type="button" onClick={() => props.onResult?.(buildResultHandoff(buildReceipt?.filesChanged?.length ? buildReceipt.filesChanged : lastDiff ? [lastDiff] : [], job?.output || notice || prompt || "Build has no result yet.", buildReceipt?.operationId, { completed: job?.status === "done", error: job?.error, outputComplete: buildReceipt?.outputComplete }))} className="min-h-11 rounded-panel border border-line px-3 text-sm">Save result in Intelligence</button>
