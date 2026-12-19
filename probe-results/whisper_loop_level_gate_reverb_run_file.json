@@ -1,0 +1,258 @@
+{
+ "cycle": "082",
+ "simulated": "speaker echo SIMULATED: -12 dB total, 60 ms delay, RT60 400 ms reverb tail (direct path + decaying noise, fixed seed). Not a real room. Models real on CPU.",
+ "fixture": "fixtures/audio/probe_clip_24k.pcm",
+ "configs": {
+  "g60_r400": {
+   "VS_ECHO_RES_RHO": "0.6"
+  },
+  "lvl4_r400": {
+   "VS_ECHO_LEVEL_K": "4",
+   "VS_ECHO_LEVEL_TAU_MS": "200"
+  },
+  "lvl4_corr60_r400": {
+   "VS_ECHO_LEVEL_K": "4",
+   "VS_ECHO_LEVEL_TAU_MS": "200",
+   "VS_ECHO_RES_RHO": "0.6"
+  },
+  "lvl2_r400": {
+   "VS_ECHO_LEVEL_K": "2",
+   "VS_ECHO_LEVEL_TAU_MS": "200"
+  }
+ },
+ "runs": {
+  "g60_r400_1": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 571.4,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.5,
+    "last_vad_stop": 4773,
+    "reply_audio_starts": [
+     2987.6,
+     4973.9,
+     5449
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 0,
+   "corr_gated_frames": 105,
+   "level_erl": null,
+   "echo_lag_ms": 60,
+   "proc_ms_max": 13.53,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 273,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "and it's not!"
+   ]
+  },
+  "g60_r400_2": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.2,
+    "last_vad_stop": 2639.3,
+    "reply_audio_starts": [
+     2977.9
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 0,
+   "corr_gated_frames": 22,
+   "level_erl": null,
+   "echo_lag_ms": 60,
+   "proc_ms_max": 11.31,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 99,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ]
+  },
+  "lvl4_r400_1": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 627.7,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.5,
+    "last_vad_stop": 4871.8,
+    "reply_audio_starts": [
+     3138.6,
+     5029.2
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 73,
+   "corr_gated_frames": 0,
+   "level_erl": 0.0268,
+   "echo_lag_ms": null,
+   "proc_ms_max": 12.27,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 160,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "And bye!"
+   ]
+  },
+  "lvl4_r400_2": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.6,
+    "last_vad_stop": 2650.9,
+    "reply_audio_starts": [
+     3020.4
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 39,
+   "corr_gated_frames": 0,
+   "level_erl": 0.0613,
+   "echo_lag_ms": null,
+   "proc_ms_max": 9.19,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 100,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ]
+  },
+  "lvl4_corr60_r400_1": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.8,
+    "last_vad_stop": 2650,
+    "reply_audio_starts": [
+     3073.8
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 68,
+   "corr_gated_frames": 20,
+   "level_erl": 0.1447,
+   "echo_lag_ms": 60,
+   "proc_ms_max": 12.47,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 103,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ]
+  },
+  "lvl4_corr60_r400_2": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402,
+    "last_vad_stop": 2655.8,
+    "reply_audio_starts": [
+     3114.2
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 37,
+   "corr_gated_frames": 13,
+   "level_erl": 0.0349,
+   "echo_lag_ms": 60,
+   "proc_ms_max": 13.49,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 98,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ]
+  },
+  "lvl2_r400_1": {
+   "ok": true,
+   "fallbacks": {},
+   "v2v_ms": 892.8,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4401.3,
+    "last_vad_stop": 5010.1,
+    "reply_audio_starts": [
+     3113.2,
+     5294.1,
+     5647.1
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 178,
+   "corr_gated_frames": 0,
+   "level_erl": 0.041,
+   "echo_lag_ms": null,
+   "proc_ms_max": 13.47,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 259,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans.",
+    "Stop!"
+   ]
+  },
+  "lvl2_r400_2": {
+   "ok": false,
+   "fallbacks": {},
+   "v2v_ms": null,
+   "v2v_timeline_ms": {
+    "real_end_of_speech": 4402.5,
+    "last_vad_stop": 2649.9,
+    "reply_audio_starts": [
+     3049.9
+    ]
+   },
+   "replies_cancelled": 0,
+   "level_gated_frames": 38,
+   "corr_gated_frames": 0,
+   "level_erl": 0.042,
+   "echo_lag_ms": null,
+   "proc_ms_max": 11.62,
+   "sim_echo": {
+    "db": -12,
+    "delay_ms": 60,
+    "rt60_ms": 400,
+    "frames_with_echo": 103,
+    "label": "SIMULATED echo of modeled playback, not a real room"
+   },
+   "transcripts": [
+    "And so my fellow Americans."
+   ]
+  }
+ },
+ "verdict": "SIMULATED RT60 400 ms echo (-12 dB, 60 ms delay), real models on CPU. Level gate (K=4 or K=2, tau=200 ms) eliminated self-barges and phantom bot-word turns (0 cancels across all 8 runs, vs 5 cancels / 5052.5 ms v2v unguarded and 3-4 cancels / 4772-4813 ms at rho=0.85 in cycle 077). However, hard-muting (res_gain=0) with the peak-hold envelope frequently killed user barge-in: 5 of 8 runs (including 2/2 lvl4+corr60, 1/2 lvl4, 1/2 lvl2, 1/2 g60) lost the second user utterance completely (v2v null, only 'And so my fellow Americans.' transcribed). In the 3 runs where user speech survived, v2v was under 1 s (g60: 571.4 ms; lvl4: 627.7 ms; lvl2: 892.8 ms) but transcripts were clipped/garbled. ERL also drifted up to 0.1447 (true G^2 = 0.0631). Keep VS_ECHO_LEVEL_K opt-in only; next step is a reverb-shaped energy envelope + soft gain (res_gain > 0) + clamped ERL."
+}

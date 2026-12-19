@@ -252,10 +252,14 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
         import os
         _rk = os.environ.get("VS_ECHO_RES_K")
+        _lk = os.environ.get("VS_ECHO_LEVEL_K")
         ec = EchoCancelIn(PlaybackRef(), taps_ms=float(os.environ.get("VS_ECHO_TAPS_MS", "400")),
                           dual=os.environ.get("VS_ECHO_DUAL", "1") != "0", res_k=float(_rk) if _rk else None,
                           res_rho=float(os.environ["VS_ECHO_RES_RHO"]) if os.environ.get("VS_ECHO_RES_RHO") else None,
-                          res_gain=float(os.environ.get("VS_ECHO_RES_GAIN", "0.1")))
+                          res_gain=float(os.environ.get("VS_ECHO_RES_GAIN", "0.1")),
+                          level_k=float(_lk) if _lk else None,
+                          level_tau_ms=float(os.environ.get("VS_ECHO_LEVEL_TAU_MS", "200")),
+                          level_lag_ms=float(os.environ.get("VS_ECHO_LEVEL_LAG_MS", "60")))
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),
@@ -562,7 +566,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 "fg_copies": echo_proc.guard.copies, "capture_stamped_frames": echo_proc.stamped, "fg_resets": echo_proc.guard.resets,
                 "res_suppressed_frames": echo_proc.suppressed, "taps_ms": echo_proc.guard.L * 1000 // 16000,
                 "dual": echo_proc.guard.dual, "res_k": echo_proc.res_k,
-                "res_rho": echo_proc.res_rho, "corr_gated_frames": echo_proc.corr_gated, "last_echo_lag_ms": None if echo_proc.last_lag is None else echo_proc.last_lag / 16},
+                "res_rho": echo_proc.res_rho, "corr_gated_frames": echo_proc.corr_gated, "last_echo_lag_ms": None if echo_proc.last_lag is None else echo_proc.last_lag / 16,
+                "level_k": echo_proc.level_k, "level_tau_ms": echo_proc.level_tau_ms, "level_gated_frames": echo_proc.level_gated,
+                "level_erl": None if echo_proc._level_erl is None else round(echo_proc._level_erl, 4)},
             "heard_ms_before_first_interrupt": seen.get("heard_ms_before_first_interrupt"),
             "queued_unplayed_ms_at_first_interrupt": seen.get("queued_unplayed_ms_at_first_interrupt"),
             "audio_ms_out_before_first_interrupt": seen.get("audio_ms_at_first_interrupt"),

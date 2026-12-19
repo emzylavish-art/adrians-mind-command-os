@@ -58,7 +58,8 @@ class PlaybackRef:
 class EchoCancelIn(FrameProcessor):
     def __init__(self, ref: PlaybackRef, taps_ms: float = 400, dual: bool = True,
                  res_k: float | None = None, res_gain: float = 0.1, res_rho: float | None = None,
-                 maxlag_ms: float = 200, hist_ms: float = 400, **kwargs):
+                 maxlag_ms: float = 200, hist_ms: float = 400,
+                 level_k: float | None = None, level_tau_ms: float = 200.0, level_lag_ms: float = 60.0, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
         self.guard = NlmsEchoGuard(taps_ms=taps_ms, dual=dual)
@@ -78,6 +79,16 @@ class EchoCancelIn(FrameProcessor):
         self.L, self.H = int(SR * maxlag_ms / 1000), int(SR * hist_ms / 1000)
         self.mic_hist = np.zeros(0)
         self.corr_gated = 0; self.last_lag = None
+        # level gate (opt-in, level_k): while reference envelope is active, treat a frame as echo unless
+        # its energy exceeds level_k x learned ERL x decaying peak-hold envelope of delayed reference energy.
+        # Offline on cycle-072 dump (simulated reverb): 91-100% echo-only gated, 100% OR-ed with corr gate,
+        # at the cost of gating 15-41% of user-dominated double-talk frames (cycle 081).
+        self.level_k = level_k
+        self.level_tau_ms = level_tau_ms
+        self.level_lag_ms = level_lag_ms
+        self._level_env = 0.0
+        self._level_erl: float | None = None
+        self.level_gated = 0
 
         self.frames = 0
         self.max_ratio_during_playback = 0.0
@@ -104,6 +115,28 @@ class EchoCancelIn(FrameProcessor):
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
         return rho > self.res_rho
 
+    def _level_echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
+        n = len(mic)
+        lag_s = (self.last_lag / SR) if self.last_lag is not None else (self.level_lag_ms / 1000.0)
+        r_del = self.ref.read(t_end - lag_s, n)
+        r_e = float(r_del @ r_del)
+        dec = float(np.exp(-(n / SR * 1000.0) / self.level_tau_ms))
+        self._level_env = max(r_e, self._level_env * dec)
+        m_e = float(mic @ mic)
+        active = self._level_env > (1e6 / 320.0 * 10.0) * (n / 320.0)
+        gated = bool(
+            active
+            and self._level_erl is not None
+            and m_e > n * 100.0 ** 2
+            and m_e < self.level_k * self._level_erl * self._level_env
+        )
+        if r_e > 1e6:
+            r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
+            if float(np.abs(mic).max()) < 0.5 * float(np.abs(r_win).max()):
+                ratio = m_e / self._level_env
+                self._level_erl = ratio if self._level_erl is None else 0.95 * self._level_erl + 0.05 * ratio
+        return gated
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if (isinstance(frame, InputAudioRawFrame) and direction == FrameDirection.DOWNSTREAM
@@ -124,10 +157,18 @@ class EchoCancelIn(FrameProcessor):
             # own reply into the mic (measured cycle 069: STT transcribed it as a new user turn)
             if float(e @ e) > float(mic.astype(np.float64) @ mic.astype(np.float64)):
                 e = mic.astype(np.float64); self.clamped += 1
-            if self.res_rho is not None and self._echo_dominated(mic.astype(np.float64), t_cap if t_cap is not None else t):
-                e = e * self.res_gain; self.corr_gated += 1
+            mic_f = mic.astype(np.float64)
+            t_ref = t_cap if t_cap is not None else t
+            corr_hit = self.res_rho is not None and self._echo_dominated(mic_f, t_ref)
+            level_hit = self.level_k is not None and self._level_echo_dominated(mic_f, t_ref)
+            if corr_hit:
+                self.corr_gated += 1
+            if level_hit:
+                self.level_gated += 1
+            if corr_hit or level_hit:
+                e = e * self.res_gain
             elif self.res_k is not None and float(r @ r) > 1e6:
-                y = mic.astype(np.float64) - e
+                y = mic_f - e
                 if float(e @ e) < self.res_k * float(y @ y):
                     e = e * self.res_gain; self.suppressed += 1
             md = dict(getattr(frame, "metadata", None) or {})

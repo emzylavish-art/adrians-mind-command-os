@@ -81,3 +81,72 @@ def test_corr_gate_hits_echo_not_user():
     e1 = feed(echo, 0, 60); e2 = feed(user + 0.05 * echo, 0, 60)
     assert e1.corr_gated >= 30 and e1.last_lag == d
     assert e2.corr_gated == 0
+
+
+def test_level_gate_hits_reverb_echo_not_loud_user():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(11)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 4000, 32000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960  # 60 ms echo delay
+    n_ir = int(16000 * 0.4)
+    t = np.arange(n_ir) / 16000.0
+    tail = np.random.default_rng(77).normal(0, 1, n_ir) * 10 ** (-3 * t / 0.4)
+    tail[0] = 0.0
+    tail *= 0.7 / np.sqrt((tail ** 2).sum())
+    tail[0] = 0.7
+    ir = tail / np.sqrt((tail ** 2).sum())
+    echo = 0.25 * np.convolve(np.concatenate([np.zeros(d), x[:-d]]), ir)[:len(x)]
+    loud_user = rng.normal(0, 8000, 32000)
+
+    ec = EchoCancelIn(ref, level_k=4.0, level_tau_ms=200.0, level_lag_ms=60.0, res_gain=0.0)
+    async def push(f, dd): pass
+    ec.push_frame = push
+
+    async def run_frames(sig, n0, n1):
+        before = ec.level_gated
+        for n in range(n0, n1):
+            f = InputAudioRawFrame(
+                audio=np.clip(sig[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec.level_gated - before
+
+    async def go():
+        gated_echo = await run_frames(echo, 0, 50)
+        gated_user = await run_frames(echo + loud_user, 50, 70)
+        return gated_echo, gated_user
+
+    gated_echo, gated_user = asyncio.run(go())
+    assert ec._level_erl is not None and gated_echo >= 35
+    assert gated_user == 0
+
+
+def test_level_and_corr_gate_compose():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(13)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 4000, 32000)
+    ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+    d = 960
+    echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25
+    ec = EchoCancelIn(ref, res_rho=0.6, level_k=4.0, level_tau_ms=200.0, res_gain=0.0)
+    async def push(f, dd): pass
+    ec.push_frame = push
+    async def go():
+        for n in range(50):
+            f = InputAudioRawFrame(
+                audio=np.clip(echo[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+    asyncio.run(go())
+    assert ec.corr_gated >= 20 and ec.level_gated >= 35
