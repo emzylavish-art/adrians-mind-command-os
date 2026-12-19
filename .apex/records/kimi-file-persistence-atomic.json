@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the hosted Kimi workspace artifact and runtime-health records atomic, and report ambiguous persistence acknowledgements honestly.",
+  "constraints": "No production changes, migration, deployment, live coding session, or credential access. Preserve owner scoping, path validation, reviewed file revisions, explicit reconciliation, and local evidence. Do not claim exactly-once persistence or cross-worker idempotency until a durable operation receipt is implemented and tested.",
+  "sourceOfTruth": "Current main source: src/lib/mind/kimi/persist.ts, src/lib/mind/kimi/hosted-files.server.ts, src/lib/mind/kimi/hosted/file-receipts.ts, and docs/audits/five-way/amos-r-mar-004 evidence. The reproduced baseline is synthetic SQL fault injection against actual saveWorkspaceFile logic, not a production incident.",
+  "scope": "Wrap the account file upsert and hosted runtime readiness upsert in one required database transaction; inject Sql for deterministic PGlite tests; change the direct hosted file-write response to outcome=unknown/reconciliationRequired when the local file was written but durable acknowledgement is not confirmed; add regression tests.",
+  "acceptanceCriteria": [
+    "If the account file upsert succeeds but the runtime readiness upsert fails, the transaction rolls back both changes.",
+    "A successful transaction leaves both the artifact and runtime readiness row committed.",
+    "If transaction support is unavailable, the operation fails closed without writing the account artifact.",
+    "A local file write followed by an unconfirmed account-store acknowledgement is reported as an unknown durability outcome, never as proof the artifact was not saved.",
+    "Existing explicit reconciliation and reviewed revision protections remain unchanged.",
+    "Tests use isolated PGlite schemas and deterministic failure injection; no production database is used."
+  ],
+  "implementation": {
+    "summary": "Pending implementation.",
+    "files": [
+      ".apex/records/kimi-file-persistence-atomic.json",
+      "src/lib/mind/kimi/persist.ts",
+      "src/lib/mind/kimi/persist.test.ts",
+      "src/lib/mind/kimi/hosted-files.server.ts",
+      "src/lib/mind/kimi/hosted-files.test.ts"
+    ]
+  },
+  "verification": [
+    "No tests run yet."
+  ],
+  "risks": "This closes the observed partial-commit false-failure path. It does not yet implement durable operation-ID receipts or a cross-worker generation fence for lost acknowledgements/out-of-order writes; those remain separate acceptance work and must not be represented as solved by this atomic transaction.",
+  "handoff": "Keep this PR non-production. Before any release, implement or explicitly defer the separate durable artifact acknowledgement contract (operation ID, owner/path/content binding, immutable generation receipt, safe replay and cross-worker ordering) and run its two-worker tests against an authorized disposable PostgreSQL database."
+}
