@@ -2,11 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest code-and-design commit with complete hosted verification:** `b86514f9dd4a1a74794e1badc850008eb42b6538`
+**Latest remote head verified before this local settings-registry slice:** `1c24df57ac79cb072a7e1331138fa4e09442a104`
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs on `b86514f` concluded success. A later documentation-only evidence refresh is pushed; its corresponding 29 checks were queued in the latest snapshot. No code changed after `b86514f`.
-**Scope since `b86514f`:** documentation-only evidence refresh; no code, migration, deployment, or production-data changes.
+**Hosted verification:** all 29 checks on remote head `1c24df5` passed. The settings-registry slice described below has focused/full-suite/typecheck/lint/build and staged/base APEX validation; its hosted checks will be refreshed when the package is pushed.
 
 ## Current responsibilities and ownership
 
@@ -34,7 +32,9 @@ See `docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md` for the evidence-based repository
 
 ## Current design work
 
-`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. It is a repository-grounded proposal only: no migration, production data change, or scale benchmark has been performed.
+`docs/CAPABILITY-REGISTRY-SCALE-DESIGN.md` proposes normalized shared metadata plus owner overlays, resumable backfill, server-side indexed cursor pagination, compatibility stages, security invariants and acceptance gates. `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md` now records the actual DB/migration contract and all catalog consumers. The audit confirms Postgres via `pg`/Neon when a URL is configured and local PGLite otherwise; legacy owner docs are full snapshots, not clean overlays. No schema migration, production data change, or scale benchmark has been performed.
+
+Implemented locally in `src/lib/mind/settings-definitions.ts`: the first descriptive settings registry slice for nine verified existing definitions. It separates owner-namespaced browser preferences from raw device localStorage, records cross-device sync as false, and links overlapping contrast/motion controls. Three contract tests pass. It does not change any settings UI, persistence writer, precedence, or synchronization. `npm test` passes 4,457, 0 failed, 6 skipped (4,463 total); focused tests, typecheck, scoped ESLint and production build pass. APEX and hosted checks for this new slice are next.
 
 ## In progress / next steps
 
