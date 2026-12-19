@@ -82,6 +82,9 @@ export async function persistWorkspaceFileOperation(
       if (!prior || prior.path !== clean || prior.content_sha256 !== contentSha256) {
         return { status: "conflict", error: "This operation ID was already used for a different file write. Nothing was changed." } as const;
       }
+      if (prior.status === "conflict") {
+        return { status: "conflict", error: "This operation was previously rejected. Read the current file and create a new operation ID after review." } as const;
+      }
       if (prior.status === "committed") {
         if (prior.result_revision === null || prior.generation === null) {
           return { status: "unknown", error: "The stored operation receipt is incomplete. Reconcile before retrying." } as const;
@@ -118,18 +121,24 @@ export async function persistWorkspaceFileOperation(
         "select generation,revision from mind_kimi_file_write_state where user_id=$1 and path=$2 for update",
         [userId, clean],
       );
-      if (!state) return { status: "unknown", error: "The file revision could not be locked. Inspect storage before retrying." } as const;
+      if (!state) {
+        await tx.query("update mind_kimi_file_write_receipt set status='conflict' where user_id=$1 and operation_id=$2 and status='pending'", [userId, intent.operationId]);
+        return { status: "conflict", error: "The file revision could not be locked. Create a new operation after inspection." } as const;
+      }
       const [current] = await tx.query<{ text_copy: string; generation: number }>(
         "select text_copy,generation from mind_kimi_file where user_id=$1 and path=$2 for update",
         [userId, clean],
       );
       if (intent.expectedMissing && current) {
+        await tx.query("update mind_kimi_file_write_receipt set status='conflict' where user_id=$1 and operation_id=$2 and status='pending'", [userId, intent.operationId]);
         return { status: "conflict", error: "The file now exists in account storage. Read and review it before retrying." } as const;
       }
       if (!intent.expectedMissing && current && fileRevision(current.text_copy) !== intent.expectedRevision) {
+        await tx.query("update mind_kimi_file_write_receipt set status='conflict' where user_id=$1 and operation_id=$2 and status='pending'", [userId, intent.operationId]);
         return { status: "conflict", error: "The account file changed after it was reviewed. Read the current copy before retrying." } as const;
       }
       if (!intent.expectedMissing && !current && state.generation > 0) {
+        await tx.query("update mind_kimi_file_write_receipt set status='conflict' where user_id=$1 and operation_id=$2 and status='pending'", [userId, intent.operationId]);
         return { status: "conflict", error: "The previously stored file is missing. Reconcile account storage before retrying." } as const;
       }
       const generation = Math.max(state.generation, current?.generation ?? 0) + 1;
