@@ -69,6 +69,7 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     const admitted = circuits.admit(circuitKey);
     if (!admitted.allowed) throw new ReadError(label + " is paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
   };
+  let recordedFailure = false;
   const get = async (url: URL, body?: Record<string, unknown>) => {
     if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
     const timeout = AbortSignal.timeout(10_000);
@@ -77,8 +78,14 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     const response = await deps.fetch(url.href, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store", signal,
       headers: { authorization: "Bearer " + token, accept: "application/json", ...(body ? { "content-type": "application/json", "Notion-Version": "2022-06-28" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) {
-      // An auth refusal or a client error is not an upstream outage.
-      if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      // An auth refusal or a client error is not an upstream outage, but the
+      // service did answer: release any half-open trial lease.
+      if (response.status === 429 || response.status >= 500 || response.status === 408) {
+        recordedFailure = true;
+        circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      } else {
+        circuits?.success(circuitKey);
+      }
       throw new ReadError(label + " refused the read (HTTP " + response.status + "). Check its authorization and quota.");
     }
     return limitedJson(response);
@@ -94,7 +101,12 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
       more = data.has_more === true;
     } else {
       const identity = identityFromGoogleUserinfo(await get(new URL("https://openidconnect.googleapis.com/v1/userinfo")));
-      if (!identity.subject || identity.subject !== grant.externalAccountId) return fail(label + " returned a different or unverifiable account. No resource read was made.");
+      if (!identity.subject || identity.subject !== grant.externalAccountId) {
+        // Google answered 2xx for userinfo; an account mismatch is a local guard,
+        // not an outage, so a half-open trial lease is released.
+        if (!recordedFailure) circuits?.success(circuitKey);
+        return fail(label + " returned a different or unverifiable account. No resource read was made.");
+      }
       if (request.connector === "google_drive") {
         const url = new URL("https://www.googleapis.com/drive/v3/files");
         const term = request.query.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
@@ -135,12 +147,26 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
         more = Boolean(data.nextPageToken);
       }
     }
-    if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) return fail("The authorization or cancellation state changed before the result could be returned.");
+    if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) {
+      if (!recordedFailure) circuits?.success(circuitKey);
+      return fail("The authorization or cancellation state changed before the result could be returned.");
+    }
     circuits?.success(circuitKey);
     return { ok: true, text: label + " · " + account + "\n" + (lines.length ? lines.length + " matching " + (request.connector === "gmail" ? "message previews" : "records") + ":\n" + lines.map(line => "- " + line).join("\n") : "No matching records on this read.") + (more ? "\nMore records are available; this is a bounded first page." : "") + "\nRead-only connector result; no external data was changed." };
   } catch (error) {
     // Only transport failures (not our own ReadError guards) count as an outage.
-    if (!(error instanceof ReadError)) circuits?.failure(circuitKey, { status: null });
+    // A ReadError guard or a shape defect after a 2xx answer is not an outage:
+    // release the trial lease so the next call is not blocked. A paused-stage
+    // refusal must never be treated as success (that would close an open breaker).
+    if (!(error instanceof ReadError)) {
+      recordedFailure = true;
+      circuits?.failure(circuitKey, { status: null });
+    } else if (!recordedFailure && !/is paused after repeated upstream failures/.test(error.message)) {
+      // A local guard (account mismatch, shape defect after a 2xx answer, stalled
+      // state) never recorded a failure, so release any half-open trial lease.
+      // Never do this after a recorded 5xx/429 or an open-circuit refusal.
+      circuits?.success(circuitKey);
+    }
     return fail(error instanceof ReadError ? error.message : label + " could not complete the read. No complete result was recorded.");
   }
 }
