@@ -346,7 +346,8 @@ export async function searchPublicNpmIntegrations(
     const entry = options.fetchImpl ? { checkedAt:new Date().toISOString() } : store(key, value, "live");
     return { ok:true, query:needle, ...value, status:"live", checkedAt:entry.checkedAt };
   } catch (error) {
-    circuits?.failure(circuitKey, { status: httpStatusFromMessage(error instanceof Error ? error.message : ""), retryAfterHeader: catalogRetryAfter(error) });
+    const warning = error instanceof Error ? error.message : "The public NPM package search is unavailable.";
+    recordCatalogFailure(circuits, circuitKey, error instanceof Error ? error : new Error(warning), warning);
     const previous = options.fetchImpl ? null : cache.get(key) as CacheEntry<{items:NpmIntegrationPackage[];total:number;offset:number;hasMore:boolean}> | undefined;
     if (previous) return { ok:true, query:needle, ...previous.value, status:"cached", checkedAt:previous.checkedAt, warning:error instanceof Error?error.message:"NPM search is unavailable." };
     return { ok:false, error:error instanceof Error?error.message:"The public NPM package search is unavailable." };

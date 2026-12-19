@@ -166,3 +166,22 @@ test("live catalog breakers resolve half-open trials on non-outage answers", asy
   await readLiveComponentCatalog({ fetchImpl: malformed, circuits });
   assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx body is not an outage");
 });
+
+test("NPM search resolves a half-open trial when the registry refuses or returns malformed JSON", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 6_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "npm-registry-search";
+  const outage: typeof fetch = async () => Response.json({ message: "boom" }, { status: 503 });
+  const refused: typeof fetch = async () => Response.json({ message: "bad query" }, { status: 400 });
+  const malformed: typeof fetch = async () => new Response("not json", { status: 200 });
+  await searchPublicNpmIntegrations("react", 0, { fetchImpl: outage, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  await searchPublicNpmIntegrations("react", 0, { fetchImpl: refused, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 400 refusal is an answer, not an outage");
+  await searchPublicNpmIntegrations("react", 0, { fetchImpl: outage, circuits });
+  clock += 5_000;
+  await searchPublicNpmIntegrations("react", 0, { fetchImpl: malformed, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "closed", "malformed 2xx JSON is not an outage");
+});
