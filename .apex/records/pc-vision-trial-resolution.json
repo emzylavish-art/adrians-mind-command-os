@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Resolve half-open PC vision breaker trials on permanent 4xx refusals and caller aborts instead of leaving the lease held or recording a false failure.",
+  "constraints": "408/429/5xx still record a failure with Retry-After on 429; transport errors (including TimeoutError) still record status:null; the fallback retry to grok-4.7 and all error texts are unchanged.",
+  "sourceOfTruth": "src/lib/mind/adrian-pc.server.ts, src/lib/mind/adrian-pc.test.ts, docs/integrations/resilience.md.",
+  "scope": "Close the vision breaker on a non-retryable refusal before the model fallback retry and record success on a caller AbortError; add a regression test.",
+  "acceptanceCriteria": [
+    "A 503 opens the breaker; a 400 image refusal during the trial closes it after retrying grok-4.7.",
+    "Existing vision breaker test still passes; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Treated non-retryable vision refusals as breaker success before the fallback retry and stopped counting caller aborts as failures; added a regression test.",
+    "files": [
+      "src/lib/mind/adrian-pc.server.ts",
+      "src/lib/mind/adrian-pc.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test adrian-pc.test.ts -> 15 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A persistently refusing 4xx vision endpoint keeps the breaker closed; real outages (5xx/timeouts) still open it."
+}

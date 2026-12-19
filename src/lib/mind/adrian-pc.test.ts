@@ -159,3 +159,37 @@ it("vision screenshot reading pauses after repeated upstream failures", async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+it("a permanent 4xx vision refusal resolves the trial and falls back to the newer model", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  let clock = 3_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-p:vision:trial";
+  const originalFetch = globalThis.fetch;
+  const seen: string[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+    seen.push(String(body.model));
+    return new Response(JSON.stringify({ error: "image input unsupported for this model" }), { status: 400 });
+  }) as unknown as typeof fetch;
+  try {
+    const png = Buffer.alloc(64);
+    // Open the breaker with a 503.
+    globalThis.fetch = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    await readScreenshotWithGrok(png, "test-key", "grok-4.3", circuits, key);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    // During the trial the 4.3 model refuses the image (400); the endpoint answered.
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+      seen.push(String(body.model));
+      return new Response(JSON.stringify({ error: "image input unsupported for this model" }), { status: 400 });
+    }) as unknown as typeof fetch;
+    await readScreenshotWithGrok(png, "test-key", "grok-4.3", circuits, key);
+    assert.deepEqual(seen, ["grok-4.3", "grok-4.7"]);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a client-error refusal is a live endpoint answer");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
