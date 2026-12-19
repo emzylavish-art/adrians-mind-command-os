@@ -98,5 +98,15 @@ describe("dictation refinement half-open trial resolution", () => {
     });
     assert.equal(rejected.ok, false);
     assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed");
+
+    // A non-retryable refusal (404) also releases the trial lease.
+    await fail();
+    clock += 5_000;
+    const refused = await polishDictationWithXai({
+      text: "hello there", apiKey: "synthetic-key", circuits,
+      fetchImpl: (async () => new Response("{}", { status: 404 })) as typeof fetch,
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed", "a 404 refusal is a live provider answer");
   });
 });

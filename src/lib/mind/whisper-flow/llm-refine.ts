@@ -102,7 +102,13 @@ export async function polishDictationWithXai(input: {
     };
   }
   if (!response.ok) {
-    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) {
+      circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    } else {
+      // A non-retryable refusal (400/401/403/404) is a live provider answer, so
+      // release any half-open trial lease instead of holding it.
+      circuits?.success(circuitKey);
+    }
     return {
       ok: false,
       error: `Optional LLM refinement returned ${response.status}. Local refinement was kept.`,
