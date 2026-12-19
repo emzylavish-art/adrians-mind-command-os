@@ -262,7 +262,18 @@ export async function exchangeAuthorizationCode(
     json = provider.normalizeTokenJson(json);
   }
   if (!response.ok || !json || typeof json.access_token !== "string") {
-    if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    if (circuits) {
+      if (response.status === 429 || response.status >= 500 || response.status === 408) {
+        circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      } else if (response.ok) {
+        // A 2xx with a missing/unparseable token body is a malformed answer, not
+        // an outage; release any half-open trial lease instead of leaking it.
+        circuits.success(circuitKey);
+      } else {
+        // A non-retryable refusal (400/401/403/404) means the token endpoint answered.
+        circuits.success(circuitKey);
+      }
+    }
     return { ok: false, error: safeTokenExchangeError(response.status) };
   }
   const hints = provider.parseAccount(json);

@@ -175,6 +175,41 @@ describe("Vercel OAuth client metadata defaults",()=>{
 });
 
 describe("oauth token exchange circuit breaker", () => {
+  it("resolves a half-open exchange trial on a non-retryable refusal or malformed 2xx body", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const { exchangeAuthorizationCode, buildAuthorizeUrl, oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+    setConnectorDirectory(mkdtempSync(join(tmpdir(), "mind-oauth-trial-")));
+    process.env.CONNECTOR_TOKEN_SECRET = "test-secret-for-unit";
+    const provider = getProvider("github");
+    const env = {
+      clientId: "client-id", clientSecret: "client-secret",
+      redirectUri: "http://127.0.0.1:8099/api/mind/oauth/github/callback",
+      authorizeUrl: provider.defaults.authorizeUrl, tokenUrl: "http://mock/token",
+      revokeUrl: provider.defaults.revokeUrl || "http://mock/revoke",
+    };
+    let clock = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = oauthExchangeCircuitKey("github");
+    const failing = async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => "" });
+    const stateFor = () => {
+      const started = buildAuthorizeUrl(provider, { ownerId: "trial-owner", env });
+      assert.equal(started.ok, true);
+      return started.ok ? started.state : "";
+    };
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: failing as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const refused = async () => ({ ok: false, status: 400, json: async () => ({ error: "invalid_grant" }), text: async () => "" });
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: refused as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 400 refusal is an answer, not an outage");
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: failing as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const malformed = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => "" });
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: malformed as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx body without a token is not an outage");
+  });
+
   it("pauses exchanges for a connector after repeated 5xx and recovers after cooldown", async () => {
     const { CircuitRegistry } = await import("../integration-resilience.ts");
     const { exchangeAuthorizationCode, buildAuthorizeUrl, oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
