@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Keep breaker writes cheap: the CircuitRegistry stale sweep and its sort must not run on every admit/success/failure while the map is under its capacity cap.",
+  "constraints": "Only under-cap stale sweeps are throttled (to at most once per 60s); over-cap pruning still runs immediately on every write so memory stays bounded; open/half-open entries are still never evicted.",
+  "sourceOfTruth": "src/lib/mind/integration-resilience.ts, src/lib/mind/integration-resilience.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add PRUNE_MIN_INTERVAL_MS and a lastPrunedAt guard at the top of CircuitRegistry.prune().",
+  "acceptanceCriteria": [
+    "CircuitRegistry.prune() returns early when the map is under cap and it swept within the last minute.",
+    "When over cap, pruning still evicts immediately (eviction-order and churn tests still pass).",
+    "tsc and the resilience/diagnostics suites pass."
+  ],
+  "implementation": {
+    "summary": "Added a 60s cadence guard (lastPrunedAt) for the under-cap stale sweep in CircuitRegistry.prune, leaving over-cap eviction immediate.",
+    "files": [
+      "src/lib/mind/integration-resilience.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test integration-resilience.test.ts -> 24 pass, 0 fail",
+    "node --experimental-strip-types --test (integration-resilience, integration-self-diag) -> 62 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A stale closed entry can linger for up to one extra minute under the cap; it has no effect on breaker decisions while closed."
+}
