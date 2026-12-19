@@ -78,7 +78,13 @@ async function getJson(
       signal: AbortSignal.timeout(10_000),
     });
     if (!result.ok) return { ok: false, status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null };
-    const raw = await result.text();
+    let raw = "";
+    try {
+      raw = await result.text();
+    } catch {
+      // The status line arrived: a broken body read is a malformed reply, not an outage.
+      return { ok: false, status: 502, answered: true };
+    }
     // A 2xx with an oversize or unparseable body is a malformed upstream reply,
     // not an outage: tag it answered so the breaker does not stay half-open.
     if (raw.length > 600_000) return { ok: false, status: 502, answered: true };

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release half-open custom-provider leases on post-admission local guards and on broken or oversize 2xx bodies from the saved provider endpoint.",
+  "constraints": "Transport throws before any response and 408/429/5xx still record failure; 422 refusals and unreadable 2xx bodies continue to release the trial.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-config.server.ts, src/lib/mind/ai-provider-lifecycle.test.ts, docs/integrations/resilience.md.",
+  "scope": "Settle the breaker on post-admission OpenRouter free-model and image guards in executeCustomChat, mark broken/oversize provider bodies as answered, and honor that marker in both executeCustomChat and executeCustomAgentRound catches; add regression tests.",
+  "acceptanceCriteria": [
+    "A 503 opens the breaker; a post-admission image guard closes the trial without dispatching.",
+    "An answered provider throw closes the trial in both chat and agent-round paths.",
+    "ai-provider tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Recorded success on post-admission local guards, wrapped the provider body read with an answered marker, and treated answered throws as non-outage in chat and agent-round catches.",
+    "files": [
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test ai-provider-lifecycle.test.ts ai-provider-config.server.test.ts -> 20 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider that always returns a broken 2xx body keeps its breaker closed; real outages still pause it."
+}

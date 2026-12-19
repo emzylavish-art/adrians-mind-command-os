@@ -215,3 +215,28 @@ it("a non-retryable 403 on the newer vision model releases a half-open trial", a
     globalThis.fetch = originalFetch;
   }
 });
+
+it("a vision 2xx whose body breaks mid-read releases a half-open trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  let clock = 6_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-p2:vision:body";
+  const originalFetch = globalThis.fetch;
+  try {
+    const png = Buffer.alloc(64);
+    globalThis.fetch = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => { throw new TypeError("body stream broke"); },
+    })) as unknown as typeof fetch;
+    const reading = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.match(reading, /unreadable response/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is not an outage");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

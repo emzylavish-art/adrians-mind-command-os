@@ -118,3 +118,20 @@ test("a 404 or unreadable page resolves a half-open research source trial", asyn
   assert.equal(unreadable.status, "inaccessible");
   assert.equal(circuits.snapshot(key)?.state, "closed", "an uninspectable 2xx body is not an outage");
 });
+
+test("a source body that breaks after its status line resolves a half-open trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-e:research:source";
+  const source = { title: "Page", url: "https://page.example/x", query: "topic", status: "discovered" as const, excerpt: "", fetchedAt: null, contentHash: null };
+  const failing = async () => ({ status: 503, type: "text/html", location: null, text: "down" });
+  await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // The status line arrived, so a broken stream is the source answering badly, not an outage.
+  const broken = async () => { throw Object.assign(new Error("stream cut"), { statusReceived: true }); };
+  const result = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: broken });
+  assert.equal(result.status, "inaccessible");
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+});

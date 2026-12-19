@@ -121,10 +121,16 @@ export async function listGoogleDriveFiles(input: {
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
   circuit?.success(input.circuitKey ?? "");
-  const body = (await res.json()) as {
+  let body: {
     nextPageToken?: string;
     files?: { id?: string; name?: string; mimeType?: string; modifiedTime?: string; size?: string }[];
   };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    // Drive answered 2xx; a broken body is a shape defect, not an outage.
+    return { ok: false, error: "Google Drive returned an unreadable listing. Nothing was listed." };
+  }
   const files: CloudFileItem[] = [];
   for (const row of body.files ?? []) {
     if (!row.id || !row.name) continue;
@@ -209,7 +215,13 @@ export async function fetchGoogleDriveFile(input: {
   }
   circuit?.success(input.circuitKey ?? "");
 
-  const buffer = await readDriveBytesCapped(res, maxBytes);
+  let buffer: Uint8Array | null;
+  try {
+    buffer = await readDriveBytesCapped(res, maxBytes);
+  } catch {
+    // Drive answered 2xx; a broken or mid-read stream is a shape defect, not an outage.
+    return { ok: false, error: "Google Drive returned an unreadable file body. Nothing was downloaded." };
+  }
   if (!buffer) {
     return { ok: false, error: `That Drive file is too large to attach (limit ${maxBytes} bytes).` };
   }

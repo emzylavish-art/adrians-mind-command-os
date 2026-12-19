@@ -61,4 +61,19 @@ describe("account mail circuit breaker", () => {
     assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-4", { fetch: receiptless, circuits }), false);
     assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a receipt-less 2xx still means Resend answered");
   });
+
+  it("a 2xx whose body breaks mid-read releases a half-open trial without recording an outage", async () => {
+    let clock = 3_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const failing = (async () => response(503)) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-a", { fetch: failing, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "open");
+    clock = Date.parse(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+    const broken = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw new TypeError("body stream broke"); },
+    })) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-b", { fetch: broken, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a broken 2xx body is not an outage");
+  });
 });

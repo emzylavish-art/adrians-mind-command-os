@@ -376,3 +376,56 @@ test("a 422 refusal and an unreadable 2xx reply each resolve a half-open custom-
   assert.equal(unreadable.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx unreadable body is not an outage");
 });
+
+test("a post-admission image guard and a provider-unreadable throw both resolve a half-open custom trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const image = { dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7x8AAAAASUVORK5CYII=" };
+  const f = fixture();
+  const failing = { ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }) };
+  const open = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  assert.equal(open.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // The image capability guard fires after admission without reaching the provider.
+  const guarded = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "image" }], undefined, {
+    ...f, circuits, now: () => now, options: { images: [image] },
+    request: async () => { throw new Error("must not dispatch"); },
+  });
+  assert.equal(guarded.ok, false);
+  assert.equal(guarded.dispatched, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a post-admission local guard releases the trial");
+  // A marked answered throw (a broken 2xx body read) is a shape defect, not an outage.
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const broken = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now,
+    request: async () => { throw Object.assign(new TypeError("body stream broke"), { answered: true }); },
+  });
+  assert.equal(broken.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an answered provider throw releases the trial");
+});
+
+test("an answered provider throw resolves a half-open custom agent-round trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 8_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const model = "fixture/tool-model:free";
+  const f = fixture({
+    base_url: "https://openrouter.ai/api/v1",
+    default_model: model,
+    models: [model],
+    model_profiles: { [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {}, required: [] } } };
+  const selection = { id, model };
+  const failing = { ...f, circuits, now: () => now, request: async () => { throw Object.assign(new TypeError("body stream broke"), { answered: true }); } };
+  const failed = await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, failing);
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an answered throw never opens the breaker");
+});

@@ -65,7 +65,15 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
     else circuits?.success(circuitKey);
     return { ok: false, analyzed: false, provider: "openai", text: "", error: `Vision returned ${response.status}. Nothing was invented.` };
   }
-  const text = parseProviderText("openai", await response.text()).slice(0, 2000);
+  let raw = "";
+  try {
+    raw = await response.text();
+  } catch {
+    // The status line arrived: a broken body read is a shape defect, not an outage.
+    circuits?.success(circuitKey);
+    return { ok: false, analyzed: false, provider: "openai", text: "", error: "Vision returned an unreadable reply. Nothing was invented." };
+  }
+  const text = parseProviderText("openai", raw).slice(0, 2000);
   if (!text.trim()) {
     // The provider answered 2xx; an empty reply is not an outage.
     circuits?.success(circuitKey);

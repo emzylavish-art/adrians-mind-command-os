@@ -103,6 +103,15 @@ test("legacy model reply half-open trials resolve on an empty 2xx reply and a cl
   assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx empty reply is a live xAI answer");
   await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 503 })) as typeof fetch));
   clock += 5_000;
+  // A 2xx reply whose body breaks mid-read is a shape defect: the lease must close.
+  await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 503 })) as typeof fetch));
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? new Date(clock).toISOString()) + 1;
+  const broken = (async () => ({ ok: true, status: 200, headers: new Headers(), text: async () => { throw new TypeError("body stream broke"); } })) as unknown as typeof fetch;
+  const brokenReply = await completeLegacyModelReply(baseTurn(), deps(broken));
+  assert.equal(brokenReply.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is not an outage");
+  await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 503 })) as typeof fetch));
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? new Date(clock).toISOString()) + 1;
   const refused = await completeLegacyModelReply(baseTurn(), deps((async () => new Response("{}", { status: 400 })) as typeof fetch));
   assert.equal(refused.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed");

@@ -151,12 +151,18 @@ async function defaultJsonRequest(method: string, url: URL, headers: Record<stri
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(12_000),
   });
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_JSON_BYTES) throw new Error("Hyperbrowser response exceeded the size limit.");
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    // The status line arrived: a broken body read is an answered malformed reply, not an outage.
+    throw Object.assign(new Error("Hyperbrowser returned an unreadable response."), { answered: true });
+  }
+  if (Buffer.byteLength(text, "utf8") > MAX_JSON_BYTES) throw Object.assign(new Error("Hyperbrowser response exceeded the size limit."), { answered: true });
   let data: unknown = {};
   if (text) {
     try { data = JSON.parse(text) as unknown; }
-    catch { throw new Error("Hyperbrowser returned an invalid response."); }
+    catch { throw Object.assign(new Error("Hyperbrowser returned an invalid response."), { answered: true }); }
   }
   return { status: response.status, ok: response.ok, data,
     ...(response.ok ? {} : { retryAfter: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null }) };
@@ -348,7 +354,7 @@ export function createHyperbrowserCloudWorker(input: {
         if (providerId && created.status === "active") {
           await requestHyperbrowser(request, "PUT", `/api/session/${encodeURIComponent(providerId)}/stop`, apiKey).catch(() => undefined);
         }
-        throw new Error("Hyperbrowser did not return a usable cloud session; an invalid or incomplete provider session was stopped where possible.");
+        throw Object.assign(new Error("Hyperbrowser did not return a usable cloud session; an invalid or incomplete provider session was stopped where possible."), { answered: true });
       }
       if (new URL(target).origin !== approvedOrigin) {
         await requestHyperbrowser(request, "PUT", `/api/session/${encodeURIComponent(providerId)}/stop`, apiKey).catch(() => undefined);

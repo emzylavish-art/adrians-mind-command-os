@@ -188,3 +188,27 @@ test("a non-retryable speech refusal and an empty transcription each release a h
   assert.equal(sttReply.ok, false, JSON.stringify(sttReply));
   assert.equal(circuits.snapshot(sttKey)?.state, "closed", "an empty transcript is not an outage");
 });
+
+test("a local usage-ledger failure after admission releases a half-open voice trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  resetMindRateLimitsForTests();
+  for (const kind of ["tts", "session"] as const) {
+    const key = `owner:voice-ledger-${kind}:voice:${kind === "tts" ? "tts" : "session"}`;
+    let clock = 8_000_000 + (kind === "tts" ? 0 : 100_000);
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    circuits.failure(key, { status: 503 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const deps: VoiceHttpDeps = {
+      recordUsage: async () => { throw new Error("ledger down"); },
+      authorize: async () => async () => {}, requireUser: async () => `voice-ledger-${kind}`, halted: async () => false,
+      env: { OPENAI_API_KEY: "synthetic-key", XAI_API_KEY: "synthetic-key" }, reserve: async () => ({ ok: true }), circuits,
+      fetchImpl: (async () => { throw new Error("provider must not be contacted"); }) as typeof fetch,
+    };
+    const body = kind === "tts" ? { provider: "openai", text: "Fixture reply" } : { freeOnly: false };
+    const handler = kind === "tts" ? handleVoiceTts : handleVoiceSession;
+    const reply = await (await handler(request(body), deps)).json();
+    assert.equal(reply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", `${kind}: a local ledger failure must release the trial lease`);
+  }
+});

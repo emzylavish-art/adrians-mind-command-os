@@ -24,7 +24,14 @@ export function ownerScreenshotReader(owner: string) {
         else sharedIntegrationCircuits.success(circuitKey);
         return { ok: false, error: `The selected vision model returned HTTP ${response.status}. No fallback model was called.` };
       }
-      const payload = await response.json() as { model?: string; output?: { content?: { text?: string }[] }[] };
+      let payload: { model?: string; output?: { content?: { text?: string }[] }[] };
+      try {
+        payload = await response.json() as { model?: string; output?: { content?: { text?: string }[] }[] };
+      } catch {
+        // The endpoint answered 2xx: a broken or malformed body is a shape defect, not an outage.
+        sharedIntegrationCircuits.success(circuitKey);
+        return { ok: false, error: "The vision model returned an unreadable response. Nothing was invented." };
+      }
       const text = (payload.output ?? []).flatMap((item) => item.content ?? []).map((item) => item.text ?? "").filter(Boolean).join(" ").slice(0, 2000);
       if (!text) {
         // The endpoint answered 2xx; no reading is not a transport outage.
@@ -36,7 +43,9 @@ export function ownerScreenshotReader(owner: string) {
     }).catch((error) => {
       // A blocked dispatch never reached the provider: resolve the trial rather than penalize it.
       if (error instanceof Error && error.name === "ResourceDispatchBlocked") sharedIntegrationCircuits.success(circuitKey);
-      else sharedIntegrationCircuits.failure(circuitKey, { status: null });
+      // A transport throw before any status line is an outage. If a status already arrived the
+      // request settled above; a late cancellation error must not re-open or wipe that result.
+      else if (!(error instanceof Error && error.name === "AbortError")) sharedIntegrationCircuits.failure(circuitKey, { status: null });
       return { ok: false, error: "The vision request did not complete. Its outcome is unknown; no fallback was attempted." };
     });
     return result.ok && "text" in result ? result.text! : "error" in result ? result.error : "Vision returned no usable reading.";

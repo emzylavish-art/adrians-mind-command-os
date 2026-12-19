@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop malformed 2xx skill metadata and broken 2xx bodies from being classified as GitHub outages on a half-open trial.",
+  "constraints": "403/429, 5xx statuses, size-limit breaches and transport throws keep their failure semantics; 404 and licence refusals still release the trial.",
+  "sourceOfTruth": "src/lib/mind/skill-upstream.server.ts, src/lib/mind/skill-upstream.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Tag answered malformed-reply errors in skill-upstream.server.ts so the outage classifier skips them, catch a broken body read, and add regression tests.",
+  "acceptanceCriteria": [
+    "A 503 opens the skill-source breaker; invalid 2xx JSON closes the trial.",
+    "A 2xx whose body breaks mid-read closes the trial.",
+    "skill-upstream tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added an answeredError marker for malformed 2xx replies and a broken body read, excluded answered errors from the outage classifier, plus regression tests.",
+    "files": [
+      "src/lib/mind/skill-upstream.server.ts",
+      "src/lib/mind/skill-upstream.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test skill-upstream.server.test.ts -> 11 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A GitHub 2xx with a permanently malformed or broken body keeps its breaker closed; rate limits and 5xx still pause it."
+}

@@ -283,6 +283,48 @@ describe("storage rotation policy", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable quota after an answer is not an outage");
   });
 
+  it("resolves a half-open storage trial when a malformed 2xx upload reply breaks mid-read", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const { StorageMalformedReplyError } = await import("./types.ts");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-body-"));
+    const audit = join(dir, "audit.md");
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 1_000_000, order: 1, enabled: true },
+    ]);
+    let clock = 10_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u-body:storage:google_drive";
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    let mode: "outage" | "malformed" = "outage";
+    providers.google_drive = {
+      ...drive,
+      async upload() {
+        if (mode === "outage") throw new Error("Google Drive upload returned 503");
+        throw new StorageMalformedReplyError("Google Drive upload returned an unreadable reply.");
+      },
+    };
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-body", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    mode = "malformed";
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx upload reply is an answer, not an outage");
+  });
+
   it("fails honestly with storage_full when every connected account is near cap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mind-full-"));
     const audit = join(dir, "audit.md");

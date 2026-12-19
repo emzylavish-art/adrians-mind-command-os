@@ -167,12 +167,26 @@ async function nuanceGet(userId: string, path: string, key: string): Promise<{ o
     return { ok: false, error: "Nuance is paused after repeated upstream failures. Nothing was started. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
   }
   try {
-    const response = await fetch(`${NUANCE_API_URL}${path}`, {
-      redirect: "error",
-      headers: { authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-    const text = await response.text();
+    let response: Response;
+    try {
+      response = await fetch(`${NUANCE_API_URL}${path}`, {
+        redirect: "error",
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      sharedIntegrationCircuits.failure(circuitKey, { status: null });
+      return { ok: false, error: "Nuance could not be reached. Nothing was started.", status: 502 };
+    }
+    let text = "";
+    try {
+      text = await response.text();
+    } catch {
+      // The status line arrived: a broken body read settles like any other answer.
+      if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) sharedIntegrationCircuits.success(circuitKey);
+      else sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+      return { ok: false, error: "Nuance returned an unreadable answer. Nothing was started.", status: 502 };
+    }
     if (!response.ok) {
       if (response.status === 429 || response.status >= 500 || response.status === 408) sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
       else sharedIntegrationCircuits.success(circuitKey);

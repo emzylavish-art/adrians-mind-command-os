@@ -128,3 +128,24 @@ export class StorageHttpError extends Error {
 export function storageHttpError(prefix: string, response: { status: number; headers?: { get(name: string): string | null } | null }): StorageHttpError {
   return new StorageHttpError(`${prefix} returned ${response.status}`, response.status, response.headers?.get?.("retry-after") ?? null);
 }
+
+/**
+ * A 2xx reply the provider sent but whose body could not be used: unparseable JSON
+ * or missing required metadata. That is the provider answering badly, not an outage,
+ * so the rotation breaker must not hold a half-open trial lease on it.
+ */
+export class StorageMalformedReplyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StorageMalformedReplyError";
+  }
+}
+
+/** Read JSON from a 2xx storage reply, classifying an unusable body as a malformed reply. */
+export async function readStorageJson<T>(prefix: string, response: { json(): Promise<unknown> }): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new StorageMalformedReplyError(`${prefix} returned an unreadable reply.`);
+  }
+}

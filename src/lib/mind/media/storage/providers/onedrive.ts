@@ -1,4 +1,4 @@
-import { MEDIA_REMOTE_ROOT, storageHttpError, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
+import { MEDIA_REMOTE_ROOT, readStorageJson, StorageMalformedReplyError, storageHttpError, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
 import { sanitizeFolderSegments, sanitizeStorageFileName } from "../safe-name.ts";
 
 type FetchLike = typeof fetch;
@@ -48,9 +48,7 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
       if (!res.ok) throw storageHttpError(`OneDrive quota`, res);
-      const body = (await res.json()) as {
-        quota?: { used?: number; total?: number };
-      };
+      const body = await readStorageJson<{ quota?: { used?: number; total?: number } }>(`OneDrive quota`, res);
       const used = Number(body.quota?.used ?? NaN);
       const total = Number(body.quota?.total ?? NaN);
       if (!Number.isFinite(used)) return { usedBytes: 0, totalBytes: 0, source: "unknown" };
@@ -79,8 +77,8 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
           body: asBody(input.bytes),
         });
         if (!res.ok) throw storageHttpError(`OneDrive upload`, res);
-        const created = (await res.json()) as { id?: string; webUrl?: string; name?: string };
-        if (!created.id) throw new Error("OneDrive upload returned no id.");
+        const created = await readStorageJson<{ id?: string; webUrl?: string; name?: string }>(`OneDrive upload`, res);
+        if (!created.id) throw new StorageMalformedReplyError("OneDrive upload returned no id.");
         return {
           remoteId: created.id,
           remotePath: created.webUrl || remotePath,
@@ -106,9 +104,9 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
         }),
       });
       if (!sessionRes.ok) throw storageHttpError(`OneDrive upload session`, sessionRes);
-      const session = (await sessionRes.json()) as { uploadUrl?: string };
+      const session = await readStorageJson<{ uploadUrl?: string }>(`OneDrive upload session`, sessionRes);
       if (!session.uploadUrl || !/^https:\/\//i.test(session.uploadUrl)) {
-        throw new Error("OneDrive upload session missing https uploadUrl.");
+        throw new StorageMalformedReplyError("OneDrive upload session missing https uploadUrl.");
       }
       // Only PUT to the Graph-provided uploadUrl (never a user-supplied URL — SSRF-safe).
       const total = input.bytes.byteLength;
@@ -132,11 +130,11 @@ export function createOneDriveProvider(fetchImpl: FetchLike = fetch): StoragePro
           throw storageHttpError(`OneDrive chunk upload`, put);
         }
         if (put.status === 200 || put.status === 201) {
-          last = (await put.json()) as { id?: string; webUrl?: string };
+          last = await readStorageJson<{ id?: string; webUrl?: string }>(`OneDrive chunk upload`, put);
         }
         offset = end;
       }
-      if (!last?.id) throw new Error("OneDrive upload session finished without an item id.");
+      if (!last?.id) throw new StorageMalformedReplyError("OneDrive upload session finished without an item id.");
       return {
         remoteId: last.id,
         remotePath: last.webUrl || remotePath,

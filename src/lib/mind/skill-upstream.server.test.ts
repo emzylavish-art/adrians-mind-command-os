@@ -186,3 +186,31 @@ test("a 404 and a licence-less repository resolve a half-open skill-source trial
   assert.equal(unlicensed.ok, false);
   assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed", "a rejected licence is not a GitHub outage");
 });
+
+test("malformed 2xx skill metadata and a broken 2xx body resolve a half-open trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { SKILL_SOURCE_CIRCUIT_KEY } = await import("./skill-upstream.server.ts");
+  let clock = 4_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const repo = { repository: "example/skills", path: "agent/SKILL.md" };
+  await inspectPublicGitHubSkillSource(repo, { request: fixture({ status: 503 }).request, circuits });
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "open");
+  clock = Date.parse(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+  // A 2xx whose JSON is wrong is GitHub answering badly, not an outage.
+  const invalid = await inspectPublicGitHubSkillSource(repo, {
+    request: async () => ({ ok: true, status: 200, text: async () => "not json" }),
+    circuits,
+  });
+  assert.equal(invalid.ok, false);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed", "invalid 2xx metadata is not an outage");
+  // A 2xx whose body breaks mid-read is the same class of shape defect.
+  await inspectPublicGitHubSkillSource(repo, { request: fixture({ status: 503 }).request, circuits });
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "open");
+  clock = Date.parse(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+  const broken = await inspectPublicGitHubSkillSource(repo, {
+    request: async () => ({ ok: true, status: 200, text: async () => { throw new TypeError("body stream broke"); } }),
+    circuits,
+  });
+  assert.equal(broken.ok, false);
+  assert.equal(circuits.snapshot(SKILL_SOURCE_CIRCUIT_KEY)?.state, "closed", "a 2xx whose body broke is not an outage");
+});

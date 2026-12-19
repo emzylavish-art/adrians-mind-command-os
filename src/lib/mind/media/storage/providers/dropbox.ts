@@ -1,4 +1,4 @@
-import { MEDIA_REMOTE_ROOT, storageHttpError, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
+import { MEDIA_REMOTE_ROOT, readStorageJson, StorageMalformedReplyError, storageHttpError, type StorageHealth, type StorageProvider, type StorageQuota, type StorageUploadInput, type StorageUploadResult } from "../types.ts";
 import { sanitizeFolderSegments, sanitizeStorageFileName } from "../safe-name.ts";
 
 type FetchLike = typeof fetch;
@@ -55,10 +55,7 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
       });
       if (!res.ok) throw storageHttpError(`Dropbox quota`, res);
-      const body = (await res.json()) as {
-        used?: number;
-        allocation?: { allocated?: number; ".tag"?: string };
-      };
+      const body = await readStorageJson<{ used?: number; allocation?: { allocated?: number; ".tag"?: string } }>(`Dropbox quota`, res);
       const used = Number(body.used ?? NaN);
       const total = Number(body.allocation?.allocated ?? NaN);
       if (!Number.isFinite(used)) return { usedBytes: 0, totalBytes: 0, source: "unknown" };
@@ -93,7 +90,7 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
           body: asBody(input.bytes),
         });
         if (!res.ok) throw storageHttpError(`Dropbox upload`, res);
-        const created = (await res.json()) as { id?: string; path_display?: string };
+        const created = await readStorageJson<{ id?: string; path_display?: string }>(`Dropbox upload`, res);
         return {
           remoteId: created.id || remotePath,
           remotePath: created.path_display || remotePath,
@@ -116,8 +113,8 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
         body: asBody(input.bytes.subarray(0, Math.min(SESSION_CHUNK, input.bytes.byteLength))),
       });
       if (!start.ok) throw storageHttpError(`Dropbox upload session start`, start);
-      const session = (await start.json()) as { session_id?: string };
-      if (!session.session_id) throw new Error("Dropbox upload session missing id.");
+      const session = await readStorageJson<{ session_id?: string }>(`Dropbox upload session start`, start);
+      if (!session.session_id) throw new StorageMalformedReplyError("Dropbox upload session missing id.");
       let offset = Math.min(SESSION_CHUNK, input.bytes.byteLength);
       while (offset < input.bytes.byteLength) {
         const end = Math.min(offset + SESSION_CHUNK, input.bytes.byteLength);
@@ -157,7 +154,7 @@ export function createDropboxProvider(fetchImpl: FetchLike = fetch): StorageProv
         body: asBody(finishBody),
       });
       if (!finish.ok) throw storageHttpError(`Dropbox upload session finish`, finish);
-      const created = (await finish.json()) as { id?: string; path_display?: string };
+      const created = await readStorageJson<{ id?: string; path_display?: string }>(`Dropbox upload session finish`, finish);
       return {
         remoteId: created.id || remotePath,
         remotePath: created.path_display || remotePath,

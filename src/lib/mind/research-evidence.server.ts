@@ -10,7 +10,7 @@ import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-r
 export const RESEARCH_SOURCE_CIRCUIT_KEY = "research:source";
 
 /** Domain refusals that say nothing about upstream health; never counted as breaker failures. */
-const NON_UPSTREAM_SOURCE_ERROR = /^(?:Source URL is not a public web page\.|Source address is not publicly accessible\.|This source format cannot be inspected\.|Source exceeds the inspection size limit\.|No readable supporting passage was found\.|Source redirected too many times\.)/;
+const NON_UPSTREAM_SOURCE_ERROR = /^(?:Source URL is not a public web page\.|Source address is not publicly accessible\.|This source format cannot be inspected\.|Source exceeds the inspection size limit\.|No readable supporting passage was found\.|Source redirected too many times\.|The source answered but its body could not be read\.)/;
 
 const MAX_SOURCE_BYTES = 128_000;
 type SourceResponse = { status: number; type: string; location: string | null; text: string; retryAfter?: string | null };
@@ -28,12 +28,13 @@ const pinnedSourceFetch: SourceFetcher = (url, address, signal) => new Promise((
   }, (response) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    const markAnswered = (error: Error) => Object.assign(error, { statusReceived: true });
     response.on("data", (part: Buffer) => {
       size += part.length;
       if (size > MAX_SOURCE_BYTES) { request.destroy(new Error("Source exceeds the inspection size limit.")); return; }
       chunks.push(part);
     });
-    response.on("error", reject);
+    response.on("error", (error) => reject(markAnswered(error)));
     response.on("end", () => resolve({ status: response.statusCode ?? 0, type: String(response.headers["content-type"] ?? ""), location: typeof response.headers.location === "string" ? response.headers.location : null, text: Buffer.concat(chunks).toString("utf8"), retryAfter: typeof response.headers["retry-after"] === "string" ? response.headers["retry-after"] : null }));
   });
   const abort = () => request.destroy(new Error("Source inspection stopped."));
@@ -80,7 +81,15 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || (url.port && !["80", "443"].includes(url.port))) throw new Error("Source URL is not a public web page.");
       const pin = await resolveAndPinMcpHostname(url.hostname, options.lookup);
       if (!pin.ok) throw new Error("Source address is not publicly accessible.");
-      const response = await (options.fetchSource ?? pinnedSourceFetch)(url, pin.pinnedAddress, signal);
+      let response: SourceResponse;
+      try {
+        response = await (options.fetchSource ?? pinnedSourceFetch)(url, pin.pinnedAddress, signal);
+      } catch (error) {
+        // A transport error before any status line is an outage. A body that
+        // breaks after the status line arrived is the source answering badly.
+        if (error instanceof Error && "statusReceived" in error) throw new Error("The source answered but its body could not be read.");
+        throw error;
+      }
       if ([301, 302, 303, 307, 308].includes(response.status) && response.location) { url = new URL(response.location, url); continue; }
       if (response.status < 200 || response.status >= 300) {
         const failure = new Error(`Source returned HTTP ${response.status}.`) as Error & { retryAfterHeader?: string | null };
