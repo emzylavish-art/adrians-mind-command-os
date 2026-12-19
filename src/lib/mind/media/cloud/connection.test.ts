@@ -392,3 +392,35 @@ describe("native Google Drive exports", () => {
     assert.equal(calls.length, 3, "a folder must not be fetched");
   });
 });
+
+it("a Drive 2xx listing with a broken body releases a half-open trial without throwing", async () => {
+  const { CircuitRegistry } = await import("../../integration-resilience.ts");
+  let clock = 10_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:u4:cloud:google_drive";
+  await listGoogleDriveFiles({ token: "t", fetchImpl: (async () => ({ ok: false, status: 503, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" })) as never, circuits, circuitKey: key });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const broken = (async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => { throw new TypeError("body stream broke"); }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" })) as never;
+  const result = await listGoogleDriveFiles({ token: "t", fetchImpl: broken, circuits, circuitKey: key });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /unreadable listing/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a broken 2xx listing is not an outage");
+});
+
+it("a Drive 2xx file body that breaks mid-read releases a half-open download trial", async () => {
+  const { CircuitRegistry } = await import("../../integration-resilience.ts");
+  let clock = 11_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:u5:cloud:google_drive";
+  const reply = (status: number) => (async () => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(1), text: async () => "" })) as never;
+  await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: reply(503), circuits, circuitKey: key });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const body = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("part")); controller.error(new TypeError("stream broke")); } });
+  const broken = (async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => { throw new TypeError("stream broke"); }, text: async () => "", body })) as never;
+  const result = await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: broken, circuits, circuitKey: key });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /unreadable file body/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a broken 2xx file body is not an outage");
+});
