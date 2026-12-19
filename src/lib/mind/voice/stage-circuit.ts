@@ -12,12 +12,12 @@ export function voiceStagePausedMessage(stage: VoiceStage, retryAt: string | nul
 }
 
 function upstreamFailureText(error: string | undefined): boolean {
-  return /returned 429|returned 408|returned 5\d\d|did not answer|could not be reached|timed out|network/i.test(error ?? "");
+  return /returned (?:HTTP )?(?:429|408|5\d\d)|did not answer|could not be reached|timed out|network/i.test(error ?? "");
 }
 
 /** Recover the HTTP status from an upstream error message when the caller did not pass one. */
 function statusFromErrorText(error: string | undefined): number | null {
-  const match = /returned (\d{3})/.exec(error ?? "");
+  const match = /(?:returned|HTTP)\s+(\d{3})/i.exec(error ?? "");
   return match ? Number(match[1]) : null;
 }
 

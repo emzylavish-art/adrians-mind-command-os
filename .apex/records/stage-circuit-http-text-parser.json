@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "objective": "Teach the voice stage circuit's error-text parser to recognise an 'HTTP 5xx'/'HTTP 429' wording as an upstream failure and recover the concrete status, without misclassifying auth/validation refusals.",
+  "constraints": "Only 'returned <3digits>' / 'HTTP <3digits>' forms (with optional 'HTTP ' word) count as upstream text; refusals, validation and missing-key messages still never count; statusFromErrorText only returns a 3-digit number when present.",
+  "sourceOfTruth": "src/lib/mind/voice/stage-circuit.ts, src/lib/mind/voice/stage-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Broaden upstreamFailureText and statusFromErrorText regexes, add a test for 'returned HTTP 503'.",
+  "acceptanceCriteria": [
+    "A stage finish with 'returned HTTP 503' opens the stage breaker and recovers status 503.",
+    "All existing voice stage tests still pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Broadened the stage-circuit error text regexes to accept the optional 'HTTP ' word and generalized status extraction, plus a regression test.",
+    "files": [
+      "src/lib/mind/voice/stage-circuit.ts",
+      "src/lib/mind/voice/stage-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test (stage-circuit, call-circuit, http-budget, client-secret, tts-call.local-vps, stt, provider-fallback) -> 39 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A non-upstream message that literally contains 'returned 503' would now count; no current message text does this outside genuine upstream failures."
+}

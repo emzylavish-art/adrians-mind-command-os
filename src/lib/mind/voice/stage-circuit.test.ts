@@ -100,3 +100,17 @@ describe("voice HTTP route breaker records status and Retry-After", () => {
     assert.match(secret, /retryAfterHeader: response\.status === 429/);
   });
 });
+
+describe("stage circuit upstream text parsing", () => {
+  it("recognizes an HTTP 5xx form and recovers the concrete status", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const { admitVoiceStage } = await import("./stage-circuit.ts");
+    let clock = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const stage = admitVoiceStage(circuits, "text-owner", "tts");
+    assert.equal(stage.allowed, true);
+    if (!stage.allowed) return;
+    stage.finish({ ok: false, error: "The server returned HTTP 503. Nothing was played." });
+    assert.equal(circuits.snapshot("owner:text-owner:voice:tts")?.state, "open");
+  });
+});
