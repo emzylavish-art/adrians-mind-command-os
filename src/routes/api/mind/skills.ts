@@ -9,7 +9,7 @@ import { allowSharedMindRequest } from "@/lib/mind/rate-limit.server";
 import { inspectPublicGitHubSkillSource } from "@/lib/mind/skill-upstream.server";
 
 import { listInstructionMetadata, readInstructionPreferences, saveInstructionPreferences, instructionHistory } from "@/lib/mind/skill-instructions.server";
-import { readSkillForgeCatalog, saveSkillForgeCatalog, readSkillForgeGrantedScopes, setSkillForgeScope, listSkillForgeEvents, skillForgeHarvestStatus, requestSkillForgeApproval, decideSkillForgeApproval, listPendingSkillForgeApprovals, consumeSkillForgeApproval, recordSkillForgeEvent } from "@/lib/mind/skill-forge.server";
+import { readSkillForgeCatalog, saveSkillForgeCatalog, readSkillForgeGrantedScopes, setSkillForgeScope, listSkillForgeEvents, skillForgeHarvestStatus, requestSkillForgeApproval, decideSkillForgeApproval, listPendingSkillForgeApprovals, consumeSkillForgeApproval, beginSkillForgeExecution, recordSkillForgeEvent } from "@/lib/mind/skill-forge.server";
 import { invokeSkillThroughBroker } from "@/lib/mind/skills/broker";
 import { callRegistryTool, listRegistryTools } from "@/lib/mind/mcp/registry";
 import { haltIsOn } from "@/lib/mind/halt.server";
@@ -137,6 +137,7 @@ export const Route = createFileRoute("/api/mind/skills")({
             grantedScopes: (ownerId, skillId) => readSkillForgeGrantedScopes(ownerId, skillId, sql),
             isHalted: haltIsOn,
             hasApproval: (approval) => consumeSkillForgeApproval(approval, sql),
+            beginExecution: ({ event, approval }) => beginSkillForgeExecution({ ownerId: owner, event, ...(approval ? { approval } : {}) }, sql),
             workerAvailable: async (skill) => {
               const endpoint = skill.endpoint;
               if (endpoint.kind === "native" && endpoint.adapterId === "managed-browser") return Boolean((await browserConfig()).worker && sql.transaction);

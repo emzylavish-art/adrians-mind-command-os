@@ -16,6 +16,8 @@ export type SkillBrokerDependencies = {
   grantedScopes: (ownerId: string, skillId: string) => Promise<ReadonlySet<string>>;
   isHalted: (ownerId: string) => Promise<boolean>;
   hasApproval: (input: { ownerId: string; skillId: string; approvalId?: string; actionHash: string }) => Promise<boolean>;
+  /** Atomically consumes a required approval and persists the running event. */
+  beginExecution?: (input: { event: SkillExecutionEvent; approval?: { ownerId: string; skillId: string; approvalId?: string; actionHash: string } }) => Promise<boolean>;
   workerAvailable: (skill: SkillRecord) => Promise<boolean>;
   execute: (input: { ownerId: string; skill: SkillRecord; args: Record<string, unknown>; taskId: string }) => Promise<{ ok: boolean; text: string; evidence?: Record<string, unknown>; data?: unknown }>;
   emitEvent: (event: SkillExecutionEvent) => Promise<void>;
@@ -95,12 +97,24 @@ export async function invokeSkillThroughBroker(input: { ownerId: string; skillId
     await emit(skill.id, browser ? "browser-worker" : "mcp-broker", "unavailable", { reason: browser ? "worker_unavailable" : "registered_tool_unavailable" });
     return { status: "unavailable", ok: false, taskId, eventIds, text: browser ? "The browser worker is not provisioned or reachable. No browser action was simulated." : "The exact enabled owner MCP tool is not currently available. Nothing ran." };
   }
-  if ((skill.risk === "high" || skill.risk === "critical") && !await deps.hasApproval({ ownerId: input.ownerId, skillId: skill.id, approvalId: input.approvalId, actionHash })) {
-    await emit(skill.id, "skill-broker", "awaiting_approval", { risk: skill.risk, actionHash });
-    return { status: "awaiting_approval", ok: false, taskId, eventIds, text: "This exact skill action requires a current owner approval. Nothing ran." };
-  }
+  const requiresApproval = skill.risk === "high" || skill.risk === "critical";
+  const approval = { ownerId: input.ownerId, skillId: skill.id, approvalId: input.approvalId, actionHash };
   const source = skill.category === "browser" || skill.endpoint.kind === "native" ? "browser-worker" : "mcp-broker";
-  await emit(skill.id, source, "running", { action: "dispatch" });
+  if (deps.beginExecution) {
+    const event: SkillExecutionEvent = { taskId, eventId: randomUUID(), skillId: skill.id, source, status: "running", at: now(), detail: { action: "dispatch" } };
+    const started = await deps.beginExecution({ event, ...(requiresApproval ? { approval } : {}) });
+    if (!started) {
+      await emit(skill.id, "skill-broker", "awaiting_approval", { risk: skill.risk, actionHash });
+      return { status: "awaiting_approval", ok: false, taskId, eventIds, text: "This exact skill action requires a current owner approval. Nothing ran." };
+    }
+    eventIds.push(event.eventId);
+  } else {
+    if (requiresApproval && !await deps.hasApproval(approval)) {
+      await emit(skill.id, "skill-broker", "awaiting_approval", { risk: skill.risk, actionHash });
+      return { status: "awaiting_approval", ok: false, taskId, eventIds, text: "This exact skill action requires a current owner approval. Nothing ran." };
+    }
+    await emit(skill.id, source, "running", { action: "dispatch" });
+  }
   let adapterResult: Awaited<ReturnType<SkillBrokerDependencies["execute"]>>;
   try {
     adapterResult = await deps.execute({ ownerId: input.ownerId, skill, args, taskId });

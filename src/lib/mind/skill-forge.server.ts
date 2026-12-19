@@ -108,6 +108,24 @@ export async function consumeSkillForgeApproval(input: { ownerId: string; skillI
   return Boolean(rows[0]);
 }
 
+/** Consume an exact one-use approval and persist its running event as one transaction. */
+export async function beginSkillForgeExecution(input: {
+  ownerId: string;
+  event: { taskId: string; eventId: string; skillId: string; source: string; at: string; detail: Record<string, unknown> };
+  approval?: { ownerId: string; skillId: string; approvalId?: string; actionHash: string };
+}, sql: Sql, now = new Date()) {
+  if (!sql.transaction) throw new Error("Atomic Skill Forge execution storage is unavailable.");
+  return sql.transaction(async (tx) => {
+    if (input.approval) {
+      if (!input.approval.approvalId || input.approval.ownerId !== input.ownerId || input.approval.skillId !== input.event.skillId) return false;
+      const consumed = await tx.query<{ approval_id: string }>("update mind_skill_forge_approvals set status='used',decided_at=$5 where approval_id=$1 and owner_id=$2 and skill_id=$3 and action_hash=$4 and status='approved' and expires_at>$5 returning approval_id", [input.approval.approvalId, input.ownerId, input.event.skillId, input.approval.actionHash, now.toISOString()]);
+      if (!consumed[0]) return false;
+    }
+    await recordSkillForgeEvent({ ownerId: input.ownerId, ...input.event, status: "running" }, tx);
+    return true;
+  });
+}
+
 export async function listPendingSkillForgeApprovals(ownerId: string, sql: Sql) {
   return sql.query("select approval_id as \"approvalId\",skill_id as \"skillId\",action_summary as \"actionSummary\",status,created_at as \"createdAt\",expires_at as \"expiresAt\" from mind_skill_forge_approvals where owner_id=$1 and status='pending' and expires_at>now() order by created_at desc limit 30", [ownerId]);
 }

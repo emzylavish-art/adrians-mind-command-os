@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { dedupeSkillRecords, skillCategoryForText, SKILL_CATEGORIES } from "./registry.ts";
 import { parseSkillCatalogText } from "./catalog-text.ts";
 import { catalogChanges, HARVEST_SOURCES, harvestSkillDirectories, normalizeDirectoryListing } from "./harvester.ts";
-import { invokeSkillThroughBroker, type SkillBrokerDependencies } from "./broker.ts";
+import { invokeSkillThroughBroker, skillActionHash, type SkillBrokerDependencies } from "./broker.ts";
 import { resolveSkillModelRoute } from "./model-routing.ts";
 import { NEMOTRON_FREE_MODEL } from "../provider-catalog.ts";
 import { resolveOwnerSkillModelRoute } from "./model-routing.server.ts";
-import { safeOwnerEdits } from "../skill-forge.server.ts";
+import { beginSkillForgeExecution, safeOwnerEdits } from "../skill-forge.server.ts";
+import type { Sql } from "../../db.ts";
 
 const seedText = readFileSync(new URL("./catalog.json", import.meta.url), "utf8");
 const seed = parseSkillCatalogText(seedText);
@@ -352,6 +353,59 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.deepEqual(events.map((event) => event.status), ["running", "completed"]);
     assert.deepEqual(events[1]?.detail, { pageTitle: "Example", outcome: "adapter_returned_ok" });
     assert.equal(result.eventIds.length, 2);
+  });
+
+  it("atomically starts high-risk dispatch with its one-use approval instead of consuming approval separately", async () => {
+    const skill = { ...seed.skills.find((entry) => entry.id === "tavily-search")!, endpoint: { kind: "mcp" as const, serverId: "research", toolName: "search" }, enabled: true, reviewStatus: "accepted" as const, risk: "high" as const };
+    const persisted: string[] = [];
+    let receivedApproval: { ownerId: string; skillId: string; approvalId?: string; actionHash: string } | undefined;
+    let executed = false;
+    const deps: SkillBrokerDependencies = {
+      loadSkill: async () => skill, grantedScopes: async () => new Set(skill.permissionScope), isHalted: async () => false,
+      hasApproval: async () => { throw new Error("separate consume path must not be used"); },
+      beginExecution: async ({ event, approval }) => { receivedApproval = approval; persisted.push(event.status); return true; },
+      workerAvailable: async () => true,
+      execute: async () => { executed = true; return { ok: true, text: "Search completed." }; },
+      emitEvent: async (event) => { persisted.push(event.status); }, taskId: "task-atomic-approval",
+    };
+    const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: skill.id, args: { query: "safe" }, approvalId: "owner-approved" }, deps);
+    assert.equal(result.status, "completed");
+    assert.equal(executed, true);
+    assert.deepEqual(receivedApproval, { ownerId: "owner", skillId: skill.id, approvalId: "owner-approved", actionHash: skillActionHash(skill.id, { query: "safe" }) });
+    assert.deepEqual(persisted, ["running", "completed"]);
+  });
+
+  it("rolls back approval consumption when the atomic running-event insert fails", async () => {
+    let approvalStatus = "approved";
+    let events = 0;
+    const sql = {
+      transaction: async <T>(fn: (tx: Sql) => Promise<T>): Promise<T> => {
+        const previous = approvalStatus;
+        try {
+          return await fn({
+            query: async <R>(text: string) => {
+              if (text.startsWith("update mind_skill_forge_approvals")) {
+                if (approvalStatus !== "approved") return [] as R[];
+                approvalStatus = "used";
+                return [{ approval_id: "approval-1" }] as R[];
+              }
+              if (text.startsWith("insert into mind_skill_forge_events")) { events += 1; throw new Error("audit database unavailable"); }
+              return [] as R[];
+            },
+          } as Sql);
+        } catch (error) {
+          approvalStatus = previous;
+          events = 0;
+          throw error;
+        }
+      },
+    } as unknown as Sql;
+    await assert.rejects(beginSkillForgeExecution({
+      ownerId: "owner", approval: { ownerId: "owner", skillId: "tavily-search", approvalId: "approval-1", actionHash: "exact-hash" },
+      event: { taskId: "task-atomic-fail", eventId: "event-atomic-fail", skillId: "tavily-search", source: "mcp-broker", at: new Date().toISOString(), detail: { action: "dispatch" } },
+    }, sql));
+    assert.equal(approvalStatus, "approved");
+    assert.equal(events, 0);
   });
 
   it("does not misreport a completed adapter action when final audit persistence fails", async () => {
