@@ -31,7 +31,7 @@ function ConnectionMark({ host, label }: { host?: string; label: string }) {
   const image = knownBrandLogo(host) || officialFaviconUrl(host);
   return image && !failed
     ? <img className="service-mark shrink-0 rounded-lg bg-white object-contain p-1" src={image} alt={`${label} logo`} width={36} height={36} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    : <span className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
+    : <span role="img" className="service-mark connector-brand-mark-missing shrink-0" aria-label={`${label} publisher logo unavailable`} />;
 }
 type Service = {
   name: string;

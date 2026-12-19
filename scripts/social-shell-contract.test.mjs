@@ -81,3 +81,11 @@ test("a signed-out Social save cannot authorize itself after a confirmed clear",
   const dispose = app.slice(app.indexOf("adrian-social:dispose"));
   assert.match(dispose, /activeRefresh\?\.abort\(\)/);
 });
+
+test("embedded Social names its workspace region without changing standalone main", () => {
+  assert.match(page, /<main id="workspace" tabindex="-1">/);
+  assert.match(shell, /querySelector<HTMLElement>\("main#workspace"\)/);
+  assert.match(shell, /workspace\?\.setAttribute\("role", "region"\)/);
+  assert.match(shell, /workspace\?\.setAttribute\("aria-label", "Adrian Social workspace"\)/);
+  assert.ok(shell.indexOf('workspace?.setAttribute("role", "region")') < shell.indexOf("shadow.append(style, ...panel.childNodes)"));
+});

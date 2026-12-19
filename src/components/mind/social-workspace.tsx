@@ -24,6 +24,9 @@ export default function SocialWorkspace({ onReturn, returnHref, ownerId = null }
       const panel = template.querySelector<HTMLElement>("[data-adrian-social]");
       if (!panel) throw new Error();
       panel.removeAttribute("data-standalone");
+      const workspace = panel.querySelector<HTMLElement>("main#workspace");
+      workspace?.setAttribute("role", "region");
+      workspace?.setAttribute("aria-label", "Adrian Social workspace");
       for (const asset of panel.querySelectorAll("img[src], a[href]")) {
         const attribute = asset instanceof HTMLImageElement ? "src" : "href";
         const value = asset.getAttribute(attribute);

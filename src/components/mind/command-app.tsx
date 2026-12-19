@@ -7573,8 +7573,8 @@ ${message.content}`;
           <p role="status" data-testid="share-notice" className="mx-3 mb-2 rounded-panel border border-line px-3 py-2 text-sm text-muted">{notice}</p>
         ) : null}
         <div ref={(node) => { pageScrollRef.current = node; pinPageScroller(node, view !== "dashboard"); }} onScroll={rememberPageScroll} className={`min-h-0 flex-1 ${view === "chat" || view === "dashboard" || view === "intelligence" ? "overflow-hidden" : "overflow-auto pb-24"}`}>
-          {view === "trading" && <Suspense fallback={<p role="status" className="p-5">Loading Trading…</p>}><TradingWorkspace /></Suspense>}
-          {view === "social" && <Suspense fallback={<p role="status" className="p-5">Loading Adrian Social…</p>}>
+          {view === "trading" && <Suspense fallback={<div role="status" className="p-5"><span className="sr-only">Loading Trading…</span><div className="skeleton h-6 w-40" aria-hidden="true" /><div className="skeleton mt-4 h-32 w-full" aria-hidden="true" /></div>}><TradingWorkspace /></Suspense>}
+          {view === "social" && <Suspense fallback={<div role="status" className="p-5"><span className="sr-only">Loading Adrian Social…</span><div className="skeleton h-6 w-40" aria-hidden="true" /><div className="skeleton mt-4 h-32 w-full" aria-hidden="true" /></div>}>
             <SocialWorkspace key={account?.id ?? "signed-out"} ownerId={account?.id ?? null}
               onReturn={() => setView(workspaceReturn?.surface === "social" ? workspaceReturn.origin : "command")}
               returnHref={workspaceReturn?.surface === "social" ? undefined : socialLegacyReturn(locationSearch)}
