@@ -66,6 +66,7 @@ class EchoCancelIn(FrameProcessor):
                  level_erl_cap: float = 0.25, level_erl_peak_ratio: float = 0.5,
                  level_max_ratio: float | None = None,
                  level_soft_knee: bool = False, level_soft_knee_floor: float = 2.0,
+                 level_soft_knee_release: float = 0.0,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  backend: str = "nlms", postfilter: float = 0.0,
                  postfilter_dt_scale: float | None = None,
@@ -121,7 +122,11 @@ class EchoCancelIn(FrameProcessor):
         self.level_max_ratio = level_max_ratio
         self.level_soft_knee = bool(level_soft_knee)
         self.level_soft_knee_floor = float(level_soft_knee_floor)
+        self.level_soft_knee_release = min(0.99, max(0.0, float(level_soft_knee_release)))
         self.level_soft_frames = 0
+        self.level_soft_release_frames = 0
+        self._soft_knee_gain = 0.0
+        self._level_active = False
         self._last_eff_ratio: float | None = None
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
@@ -173,6 +178,7 @@ class EchoCancelIn(FrameProcessor):
         self._level_env = 0.5 * r_e + 0.5 * self._level_tail
         m_e = float(mic @ mic)
         active = self._level_env > (1e6 / 320.0 * 10.0) * (n / 320.0)
+        self._level_active = active
         eff_ratio = (
             min(self.level_k * self._level_erl, self.level_max_ratio)
             if (self._level_erl is not None and self.level_max_ratio is not None)
@@ -272,20 +278,46 @@ class EchoCancelIn(FrameProcessor):
                 _gain = self.res_gain
                 if level_hit and self.res_gain_erl_ref is not None and self._level_erl is not None:
                     _gain = min(_gain, _gain * (self.res_gain_erl_ref / max(self._level_erl, 1e-6)))
-                if (level_hit and not corr_hit and self.level_soft_knee
+                if corr_hit:
+                    self._soft_knee_gain = 0.0
+                elif (level_hit and self.level_soft_knee
                         and self._level_erl is not None and self._last_eff_ratio is not None):
                     _lo = self.level_soft_knee_floor * self._level_erl * self._level_env
                     _hi = self._last_eff_ratio * self._level_env
                     _me = float(mic_f @ mic_f)
+                    _raw_gain = _gain
                     if _hi > _lo and _me > _lo:
                         _alpha = min(1.0, (_me - _lo) / (_hi - _lo))
-                        _gain = _gain + (1.0 - _gain) * (_alpha * _alpha)
+                        _raw_gain = _gain + (1.0 - _gain) * (_alpha * _alpha)
+                    if self.level_soft_knee_release > 0.0:
+                        _held = self._soft_knee_gain * self.level_soft_knee_release
+                        if _raw_gain > _gain:
+                            self._soft_knee_gain = max(_raw_gain, _held)
+                            _gain = self._soft_knee_gain
+                            self.level_soft_frames += 1
+                        elif _held > _gain:
+                            self._soft_knee_gain = _held
+                            _gain = _held
+                            self.level_soft_frames += 1
+                            self.level_soft_release_frames += 1
+                        else:
+                            self._soft_knee_gain = 0.0
+                    elif _raw_gain > _gain:
+                        _gain = _raw_gain
                         self.level_soft_frames += 1
                 e = e * _gain
-            elif self.res_k is not None and float(r @ r) > 1e6:
-                y = mic_f - e
-                if float(e @ e) < self.res_k * float(y @ y):
-                    e = e * self.res_gain; self.suppressed += 1
+            else:
+                if (self.level_soft_knee and self.level_soft_knee_release > 0.0
+                        and self._level_active and not raw_level_hit
+                        and self._level_erl is not None and self._last_eff_ratio is not None
+                        and float(mic_f @ mic_f) >= self._last_eff_ratio * self._level_env):
+                    self._soft_knee_gain = 1.0
+                else:
+                    self._soft_knee_gain = 0.0
+                if self.res_k is not None and float(r @ r) > 1e6:
+                    y = mic_f - e
+                    if float(e @ e) < self.res_k * float(y @ y):
+                        e = e * self.res_gain; self.suppressed += 1
             md = dict(getattr(frame, "metadata", None) or {})
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)

@@ -622,3 +622,53 @@ def test_postfilter_erl_ref_boosts_only_loud_coupling():
     assert ec_l_base.postfilter_erl_boosted == 0
     assert ec_l_erl.postfilter_erl_boosted > 0
     assert rms_l_erl <= rms_l_base
+
+def test_level_soft_knee_release_bridges_dip_without_opening_on_echo():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def drive(release: float):
+        rng = np.random.default_rng(71)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        n_frames = 45
+        x = rng.normal(0, 4000, n_frames * 320)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25  # -12 dB
+        user = np.zeros_like(echo)
+        # Double-talk burst frames 15..22, 2-frame inter-syllable dip frames 23..24, burst 25..28, then echo only
+        user[15 * 320:23 * 320] = rng.normal(0, 3200, 8 * 320)
+        user[25 * 320:29 * 320] = rng.normal(0, 3200, 4 * 320)
+        mic = echo + user
+
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120, level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            res_gain=0.05, level_erl_cap=0.5, level_erl_peak_ratio=0.75, level_max_ratio=0.75,
+            level_soft_knee=True, level_soft_knee_floor=2.0, level_soft_knee_release=release,
+        )
+        ec.guard.process = lambda m, r: m.astype(np.float64)
+        rms_out = []
+        async def push(f, dd):
+            if isinstance(f, InputAudioRawFrame):
+                arr = np.frombuffer(f.audio, dtype=np.int16).astype(np.float64)
+                rms_out.append(float(np.sqrt(np.mean(arr * arr))))
+        ec.push_frame = push
+        for n in range(n_frames):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return rms_out, ec
+
+    rms0, ec0 = asyncio.run(drive(0.0))
+    rms7, ec7 = asyncio.run(drive(0.7))
+    # Pure echo before speech (frames 6..14): identical suppression, release does not open on echo
+    assert np.mean(rms7[6:15]) <= np.mean(rms0[6:15]) * 1.05
+    # 2-frame dip (frames 23..24): release bridges the dip with significantly higher gain than instant drop
+    assert ec7.level_soft_release_frames >= 2
+    assert np.mean(rms7[23:25]) > np.mean(rms0[23:25]) * 3.0
+    # After speech ends (frames 40..44): decayed back to res_gain
+    assert np.mean(rms7[40:45]) <= np.mean(rms0[40:45]) * 1.05
