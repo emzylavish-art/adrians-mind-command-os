@@ -105,7 +105,13 @@ export async function inspectResearchSource(source: ResearchSource, options: {
       ? (upstreamStatus === 429 || upstreamStatus === 408 || upstreamStatus >= 500)
       : (!NON_UPSTREAM_SOURCE_ERROR.test(message) && !(message === "Source inspection stopped." && options.signal?.aborted === true));
     const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
-    if (circuits && isUpstream) circuits.failure(circuitKey, { status: upstreamStatus, retryAfterHeader });
+    if (circuits) {
+      if (isUpstream) circuits.failure(circuitKey, { status: upstreamStatus, retryAfterHeader });
+      // Everything else here (a non-retryable 4xx refusal, 2xx format/size or
+      // excerpt defects, a caller abort, a policy refusal) means the source
+      // answered or the caller stopped: release any half-open trial lease.
+      else circuits.success(circuitKey);
+    }
     const failed: ResearchSource = { ...source, status: "inaccessible", at: (options.now?.() ?? new Date()).toISOString(), error: message, fetchedAt: null, contentHash: null, latestCheck: undefined };
     return mergeSourceObservations([source], [failed])[0];
   }

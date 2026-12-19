@@ -98,3 +98,23 @@ test("research source inspection is circuit-gated per owner and fails closed wit
   assert.equal(healthy.status, "inspected");
   assert.equal(circuits.snapshot(key)?.state, "closed");
 });
+
+test("a 404 or unreadable page resolves a half-open research source trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 8_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-d:research:source";
+  const source = { title: "Page", url: "https://page.example/x", query: "topic", status: "discovered" as const, excerpt: "", fetchedAt: null, contentHash: null };
+  const failing = async () => ({ status: 503, type: "text/html", location: null, text: "down" });
+  await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const missing = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: async () => ({ status: 404, type: "text/html", location: null, text: "gone" }) });
+  assert.equal(missing.status, "inaccessible");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 page is an answer, not an outage");
+  await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: failing });
+  clock += 6_000;
+  const unreadable = await inspectResearchSource(source, { circuits, circuitKey: key, lookup: async () => ["93.184.216.34"], fetchSource: async () => ({ status: 200, type: "application/pdf", location: null, text: "binary" }) });
+  assert.equal(unreadable.status, "inaccessible");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "an uninspectable 2xx body is not an outage");
+});
