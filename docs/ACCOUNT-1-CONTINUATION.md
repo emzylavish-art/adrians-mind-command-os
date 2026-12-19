@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** `9a3522d10670d2cf1b376b9f9d12e2b7ef5411e0` (owner review-state parity).
+**Latest pushed head:** `5b9f5801990a5cda74f1a29a8874936e98245f40` (stale owner edit conflict fence).
 **PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** all 29 check runs passed on exact head `9a3522d10670d2cf1b376b9f9d12e2b7ef5411e0`; hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds succeeded. No merge or production deployment occurred.
+**Hosted verification:** all 29 check runs passed on exact head `5b9f5801990a5cda74f1a29a8874936e98245f40`; hosted APEX, migration rehearsal, full test shards, browser/accessibility/WebKit, typecheck/build, runtime and native builds succeeded. No merge or production deployment occurred.
 
 ## Current responsibilities and ownership
 
@@ -42,12 +42,12 @@ Synthetic-only checkpoint/restart and history compatibility rehearsals shipped i
 
 ## Current follow-up (local, not yet committed)
 
-Pushed changed-source replacement and partial-harvest parity in `ef4c3d2`, owner revision/history rehearsal in `1805b4f`, and review-state preservation in `9a3522d`; all 29 hosted checks passed on exact head `9a3522d`. The current local extension adds a competing stale owner edit after a revision-fenced winner and asserts that it updates zero rows, leaves the winning catalog revision untouched, and creates no extra history snapshot. Focused migration/backfill/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck and scoped ESLint pass. Final APEX and diff checks for the conflict fixture remain. All work remains synthetic-only; no runtime row access, production query, or operational job was added.
+Pushed changed-source replacement and partial-harvest parity in `ef4c3d2`, owner revision/history rehearsal in `1805b4f`, review-state preservation in `9a3522d`, and stale-writer conflict fencing in `5b9f580`; all 29 hosted checks passed on exact head `5b9f580`. The synthetic conflict fixture proves a losing stale revision update changes zero rows and does not append history. Focused migration/backfill/plan tests pass (15/15); full suite passes (4,466 passed, 0 failed, 6 skipped); typecheck, scoped ESLint, staged/base APEX and diff checks pass. A repository-only concurrency review is now being documented: the test harness does not model an update during an in-flight batch, and any future backfill needs a short source-row lock or equivalent atomic revision fence. That doc checkpoint is local; no runtime row access, production query, PostgreSQL lock test, or operational job was added.
 
 ## In progress / next steps
 
-1. Finish staged/base APEX and diff checks for the owner revision/history fixture, then commit/push and verify exact-head hosted checks.
-2. Continue parity fixtures for owner review-state/conflict/retry and source-generation concurrency; do not treat the synthetic optimistic edit as validation of the production writer or PostgreSQL locking.
-3. Review PostgreSQL transaction/locking implications and explicit seed-version semantics before any production runner; a real backfill would require owner authorization and a separately reviewed operational plan.
+1. Finish the source-locking documentation/APEX checkpoint and push it with exact-head hosted verification.
+2. Add a synthetic intra-batch source-change/interruption fixture for the selected locking/fence protocol; do not treat it as PostgreSQL concurrency validation.
+3. Define deterministic seed reference/versioning and rehearse row-lock behavior/isolation against PostgreSQL before any runtime row access or operational runner; a real-data runner would require owner authorization and a separately reviewed plan.
 4. Continue Account 1 shared-settings ownership/precedence inventory while keeping registries descriptive and leaving dashboard/visual/account-3 execution implementation to their owners.
 5. Keep JSONB and current revision/history logic authoritative until full parity is proven; PR #153 remains open/draft. Add synthetic scale claims only for sizes actually run; no merge/deployment authorized.

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Document source-row revision and locking constraints for any future Skill Forge catalog backfill.",
+  "constraints": "Repository evidence only. No live or production database access, lock experiment, runtime row reader/writer, operational backfill, merge, or deployment. Keep legacy JSONB/revision/history authoritative.",
+  "sourceOfTruth": "src/lib/mind/skill-forge.server.ts saveSkillForgeCatalog and runScheduledSkillForgeHarvest; migrations/0044_skill_forge.sql legacy owner/shared rows; migrations/0046_skill_forge_catalog_backfill_checkpoint.sql; docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md.",
+  "scope": "Review actual owner-save revision fencing and shared-harvest lease transaction boundaries, identify the source-change race not covered by current synthetic between-batch fixtures, and document a short-transaction lock/fence protocol plus explicit validation gaps.",
+  "acceptanceCriteria": [
+    "The owner write's out-of-transaction read and in-transaction expected-revision update/history behavior is recorded from source code without changing it.",
+    "The shared harvest claim lock and later revision-plus-lease-token commit fence are recorded from source code without weakening them.",
+    "Documentation states that current backfill tests do not exercise a source update during a batch and describes a short source-row lock or equivalent atomic revision fence requirement.",
+    "Documentation prohibits network work while holding a source lock and requires PostgreSQL lock/isolation rehearsal before runtime use.",
+    "No production database is queried, no runtime behavior changes, and no operational job is introduced."
+  ],
+  "implementation": {
+    "summary": "Added an evidence-based source locking review to the catalog readiness report, explicitly distinguishing current test coverage from the proposed future batch-lock contract and hosted/Postgres validation still required.",
+    "files": [
+      "docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md"
+    ]
+  },
+  "verification": [
+    "Manual repository audit of owner save and scheduled harvest SQL in src/lib/mind/skill-forge.server.ts; no live database or lock experiment performed.",
+    "Staged APEX integrity, protected-base APEX, and cached/worktree diff checks passed; exact prior code head 5b9f5801990a5cda74f1a29a8874936e98245f40 had 29/29 hosted checks pass. This documentation-only review adds no runtime behavior."
+  ],
+  "risks": "The lock mode, transaction isolation, and contention behavior are not validated against any deployed PostgreSQL version; FOR SHARE is only a candidate design and not an implemented guarantee.",
+  "nextAction": "Add a synthetic intra-batch source-change test for the selected fence model and separately rehearse row-lock behavior on PostgreSQL before considering runtime rows or a real-data runner."
+}
