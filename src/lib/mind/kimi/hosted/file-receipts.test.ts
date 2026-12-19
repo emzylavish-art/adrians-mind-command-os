@@ -69,7 +69,9 @@ test("durable commit precedes local materialization; unknown persistence never w
   };
   const unknown = await codingFileRequest({ ...input, persist: async () => ({ status: "unknown", error: "acknowledgement lost" }) });
   assert.equal(unknown.ok, false); assert.equal(unknown.receipt.status, "unknown");
-  assert.equal(readCodingFileSnapshot(cwd, "file").ok && readCodingFileSnapshot(cwd, "file").exists, false);
+  const missingAfterUnknown = readCodingFileSnapshot(cwd, "file");
+  assert.equal(missingAfterUnknown.ok, true);
+  if (missingAfterUnknown.ok) assert.equal(missingAfterUnknown.exists, false);
 
   const saved = await codingFileRequest({ ...input, persist: async (_owner, path, content, intent) => committed(path, content, intent) });
   assert.equal(saved.ok, true); assert.equal(saved.receipt.durable, true); assert.equal(saved.receipt.generation, 1);
