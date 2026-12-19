@@ -144,10 +144,10 @@ export async function codingFileRequest(input: {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, params.content);
       if (readFileSync(target, "utf8") !== params.content) {
-        return fail("The account copy committed, but local materialization could not be verified. Restore from account storage before retrying.", "succeeded", true, generation);
+        return fail("The account copy committed, but local materialization could not be verified. Restore from account storage before retrying.", "failed", true, generation);
       }
     } catch {
-      return fail("The account copy committed, but the local file could not be materialized. Restore from account storage before retrying.", "succeeded", true, generation);
+      return fail("The account copy committed, but the local file could not be materialized. Restore from account storage before retrying.", "failed", true, generation);
     }
     const change: CodingFileChange = { path: receipt.path!, before, after: params.content, beforeExists: Boolean(previous) };
     const replayed = persisted.status === "replayed";
