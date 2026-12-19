@@ -325,4 +325,24 @@ ${Array.from({ length: 21 }, (_, index) => `alias${index}: *base`).join("\n")}
     assert.deepEqual(events[1]?.detail, { pageTitle: "Example", outcome: "adapter_returned_ok" });
     assert.equal(result.eventIds.length, 2);
   });
+
+  it("does not misreport a completed adapter action when final audit persistence fails", async () => {
+    const skill = { ...seed.skills.find((entry) => entry.id === "hyperbrowser")!, endpoint: { kind: "mcp" as const, serverId: "browser", toolName: "screenshot" }, enabled: true, reviewStatus: "accepted" as const };
+    let executed = false;
+    const persistedStatuses: string[] = [];
+    const deps: SkillBrokerDependencies = {
+      loadSkill: async () => skill, grantedScopes: async () => new Set(skill.permissionScope), isHalted: async () => false,
+      hasApproval: async () => true, workerAvailable: async () => true,
+      execute: async () => { executed = true; return { ok: true, text: "Screenshot captured." }; },
+      emitEvent: async (event) => { if (event.status === "completed") throw new Error("audit database unavailable"); persistedStatuses.push(event.status); },
+      taskId: "task-audit-write-fails",
+    };
+    const result = await invokeSkillThroughBroker({ ownerId: "owner", skillId: skill.id, args: { action: "observe" }, approvalId: "owner-approved" }, deps);
+    assert.equal(executed, true);
+    assert.equal(result.status, "completed");
+    assert.equal(result.ok, true);
+    assert.match(result.text, /adapter completed, but its completion event could not be saved/i);
+    assert.deepEqual(persistedStatuses, ["running"]);
+    assert.equal(result.eventIds.length, 1);
+  });
 });

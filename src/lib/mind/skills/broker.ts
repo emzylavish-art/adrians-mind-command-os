@@ -43,8 +43,8 @@ export async function invokeSkillThroughBroker(input: { ownerId: string; skillId
   const now = () => (deps.now?.() ?? new Date()).toISOString();
   const emit = async (skillId: string, source: string, status: SkillForgeEventStatus, detail: Record<string, unknown> = {}) => {
     const event = { taskId, eventId: randomUUID(), skillId, source, status, at: now(), detail };
-    eventIds.push(event.eventId);
     await deps.emitEvent(event);
+    eventIds.push(event.eventId);
   };
   const args = input.args ?? {};
   if (!input.ownerId || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(input.skillId) || !args || typeof args !== "object" || Array.isArray(args)) {
@@ -95,13 +95,22 @@ export async function invokeSkillThroughBroker(input: { ownerId: string; skillId
   }
   const source = skill.category === "browser" || skill.endpoint.kind === "native" ? "browser-worker" : "mcp-broker";
   await emit(skill.id, source, "running", { action: "dispatch" });
+  let adapterResult: Awaited<ReturnType<SkillBrokerDependencies["execute"]>>;
   try {
-    const result = await deps.execute({ ownerId: input.ownerId, skill, args, taskId });
-    const status = result.ok ? "completed" : "failed";
-    await emit(skill.id, source, status, { ...(result.evidence ?? {}), outcome: result.ok ? "adapter_returned_ok" : "adapter_returned_error" });
-    return { status: result.ok ? "completed" : "failed", ok: result.ok, taskId, eventIds, text: result.text, result: result.data ?? result.evidence };
+    adapterResult = await deps.execute({ ownerId: input.ownerId, skill, args, taskId });
   } catch (error) {
-    await emit(skill.id, source, "failed", { reason: error instanceof Error ? error.name : "adapter_error" });
+    try { await emit(skill.id, source, "failed", { reason: error instanceof Error ? error.name : "adapter_error" }); } catch { /* keep adapter outcome truthful if audit storage is unavailable */ }
     return { status: "failed", ok: false, taskId, eventIds, text: "The registered adapter returned an error. Nothing was reported as successful." };
   }
+
+  const status = adapterResult.ok ? "completed" : "failed";
+  let text = adapterResult.text;
+  try {
+    await emit(skill.id, source, status, { ...(adapterResult.evidence ?? {}), outcome: adapterResult.ok ? "adapter_returned_ok" : "adapter_returned_error" });
+  } catch {
+    text += adapterResult.ok
+      ? " The adapter completed, but its completion event could not be saved."
+      : " The adapter failed, and its failure event could not be saved.";
+  }
+  return { status, ok: adapterResult.ok, taskId, eventIds, text, result: adapterResult.data ?? adapterResult.evidence };
 }
