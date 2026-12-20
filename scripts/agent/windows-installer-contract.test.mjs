@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -209,6 +209,19 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_WORKFLOW, /windows-installer-smoke\.ps1/);
   assert.match(WINDOWS_WORKFLOW, /permissions:\s+contents: read/);
   assert.doesNotMatch(WINDOWS_WORKFLOW, /secrets\.|deploy|publish/i);
+});
+
+test("Windows PowerShell 5.1 payloads remain ASCII when saved without a UTF-8 BOM", () => {
+  const paths = readdirSync(join(ROOT, "agent/windows"))
+    .filter((name) => name.endsWith(".ps1"))
+    .map((name) => `agent/windows/${name}`);
+  paths.push("scripts/agent/windows-installer-smoke.ps1");
+
+  for (const path of paths) {
+    const source = read(path);
+    const hasUtf8Bom = source.charCodeAt(0) === 0xfeff;
+    assert.ok(hasUtf8Bom || !/[^\x00-\x7F]/.test(source), `${path} must remain ASCII or use a UTF-8 BOM`);
+  }
 });
 
 test("generated serverless agent text exactly matches the Windows source files", () => {

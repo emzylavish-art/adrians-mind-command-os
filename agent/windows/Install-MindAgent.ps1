@@ -88,7 +88,7 @@ foreach ($name in $manifestNames) {
   $localHashes[$name] = Get-Sha256 (Join-Path $PSScriptRoot $name)
   $expected = $remote.manifest.files.$name
   if (-not $expected -or $localHashes[$name] -ne $expected.ToLowerInvariant()) {
-    throw "Agent file hash mismatch for $name — refusing to install (tamper/hijack)."
+    throw "Agent file hash mismatch for $name -- refusing to install (tamper/hijack)."
   }
 }
 $verifyUri = $dashboardOrigin + "/api/mind/pairing/manifest?op=verify"
@@ -179,7 +179,7 @@ foreach ($name in @("MindAgent.ps1", "Emergency-Stop.ps1", "KimiAcpClient.mjs"))
   $installedPath = Join-Path $AgentRoot $name
   Set-UserOnlyAcl $installedPath "M"
   if ((Get-Sha256 $installedPath) -ne $localHashes[$name]) {
-    throw "Installed agent file hash mismatch for $name — refusing to pair."
+    throw "Installed agent file hash mismatch for $name -- refusing to pair."
   }
 }
 $AgentManifestPath = Join-Path $AgentRoot "agent.manifest.json"
@@ -299,7 +299,7 @@ if (Test-Path -LiteralPath $FlagPath) {
   Remove-Item -LiteralPath $FlagPath -Force -ErrorAction Stop
 }
 
-# User-visible Startup entry (CurrentUser Run key) — uninstall removes it
+# User-visible Startup entry (CurrentUser Run key) - uninstall removes it
 Set-ItemProperty -Path $runKey -Name $StartupName -Value $cmd
 
 Write-Host "Installed Mind Command Local Agent under $AgentRoot"

@@ -31,7 +31,7 @@ function Test-AgentIntegrity {
     $expected = $manifest.files.$name
     if (-not $expected) { throw "Manifest missing $name" }
     $actual = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLowerInvariant()
-    if ($actual -ne $expected.ToLowerInvariant()) { throw "Integrity failure on $name — refusing to run." }
+    if ($actual -ne $expected.ToLowerInvariant()) { throw "Integrity failure on $name -- refusing to run." }
   }
 }
 
