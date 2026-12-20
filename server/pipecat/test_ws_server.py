@@ -2176,3 +2176,85 @@ def test_ws_live_runtime_mode_switch_xai_realtime_roundtrip_and_reconnect():
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_run_ws_server_preloads_and_warms_real_local_before_runner_starts(monkeypatch):
+    """Verify run_ws_server(..., use_real_local=True) preloads and warms local models
+    before constructing/running the WebSocket worker, and skips preload when disabled."""
+    import ws_server
+
+    order: list[tuple] = []
+
+    def _fake_preload(*, parallel: bool = True, warmup: bool = True):
+        order.append(("preload", parallel, warmup))
+        return {"parallel": parallel, "warmup": warmup, "load_ms": {}, "warmup_ms": {}, "errors": {}, "wall_ms": 0.1}
+
+    def _fake_build_ws_worker(**kwargs):
+        order.append(("build", kwargs["use_real_local"]))
+        return (None, None, "dummy-worker")
+
+    class _FakeRunner:
+        def __init__(self, handle_sigint: bool = True):
+            self.handle_sigint = handle_sigint
+
+        async def add_workers(self, worker):
+            order.append(("add_workers", worker))
+
+        async def run(self):
+            order.append(("run",))
+
+    monkeypatch.setattr(ws_server, "preload_ws_local_models", _fake_preload)
+    monkeypatch.setattr(ws_server, "build_ws_worker", _fake_build_ws_worker)
+    monkeypatch.setattr(ws_server, "WorkerRunner", _FakeRunner)
+
+    # 1) Real-local with defaults: preload(parallel=True, warmup=True) runs before build/run
+    asyncio.run(ws_server.run_ws_server(use_real_local=True, handle_sigint=False))
+    assert order == [
+        ("preload", True, True),
+        ("build", True),
+        ("add_workers", "dummy-worker"),
+        ("run",),
+    ], f"unexpected call order: {order}"
+
+    # 2) Real-local with preload=False: skips preload
+    order.clear()
+    asyncio.run(ws_server.run_ws_server(use_real_local=True, preload=False, handle_sigint=False))
+    assert order == [
+        ("build", True),
+        ("add_workers", "dummy-worker"),
+        ("run",),
+    ], f"preload should be skipped when preload=False: {order}"
+
+    # 3) Stub mode (use_real_local=False): skips preload even when preload=True
+    order.clear()
+    asyncio.run(ws_server.run_ws_server(use_real_local=False, preload=True, handle_sigint=False))
+    assert order == [
+        ("build", False),
+        ("add_workers", "dummy-worker"),
+        ("run",),
+    ], f"preload should be skipped in stub mode: {order}"
+
+
+def test_ws_server_cli_forwards_preload_and_warmup_flags(monkeypatch):
+    """Verify ws_server.main() forwards --no-preload and --no-warmup to run_ws_server."""
+    import ws_server
+
+    captured: list[dict] = []
+
+    async def _fake_run(**kwargs):
+        captured.append(kwargs)
+
+    monkeypatch.setattr(ws_server, "run_ws_server", _fake_run)
+
+    assert ws_server.main(["--real-local"]) == 0
+    assert captured[-1]["use_real_local"] is True
+    assert captured[-1]["preload"] is True
+    assert captured[-1]["warmup"] is True
+
+    assert ws_server.main(["--real-local", "--no-warmup"]) == 0
+    assert captured[-1]["preload"] is True
+    assert captured[-1]["warmup"] is False
+
+    assert ws_server.main(["--real-local", "--no-preload"]) == 0
+    assert captured[-1]["preload"] is False
+    assert captured[-1]["warmup"] is True

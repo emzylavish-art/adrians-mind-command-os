@@ -2000,3 +2000,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - **Verification**:
     - Full unit test suite, dry-construct gate, and secret scan run after edit (recorded in Cycle 201 outbox).
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 4G/3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 202 (2026-12-20) — Post-Cycle-200 regression pass on mode-switch + whisper-loop hands-free WS probes & startup model preload/warmup in `ws_server.py` (`server/pipecat/ws_server.py`, `server/pipecat/test_ws_server.py`, `probe-results/pipecat_ws_mode_switch_probe.json`, `probe-results/whisper_loop_ws_hands_free_probe.json`)**:
+  - **What was built & verified**:
+    - Re-ran `scripts/voice/probes/pipecat_ws_mode_switch_probe.py` (**3/3 PASS**, `all_pass: true`) and `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py` (**2/2 PASS**, `all_passed: true`) after Cycles 199–200's `vs_turn_src_id` and superseded-STT-turn guards, confirming zero regressions across wideband 16 kHz and 3G 8 kHz reverberant hands-free profiles.
+    - Closed the live-server cold-start gap in `server/pipecat/ws_server.py`: added `preload_ws_local_models(parallel=True, warmup=True)`, wired `run_ws_server(..., use_real_local=True, preload=True, warmup=True)` to preload and warm local STT/LLM/TTS models off the event loop via `asyncio.to_thread` before starting `WorkerRunner.run()`, and added `--no-preload` / `--no-warmup` CLI flags to `main()`.
+    - Added 2 unit tests in `server/pipecat/test_ws_server.py` (`test_run_ws_server_preloads_and_warms_real_local_before_runner_starts` and `test_ws_server_cli_forwards_preload_and_warmup_flags`) verifying preload ordering, skip behavior when `preload=False` or stub mode, and CLI flag forwarding.
+  - **Measured probe results**:
+    - `probe-results/pipecat_ws_mode_switch_probe.json` (**3/3 PASS**, `all_pass: true`, preload `1638.25 ms` wall):
+      - `mode_switch_hf_16k_reverb`: Turn-1 `473.43 ms`, switch RTT `9.00 ms` / `9.02 ms` (`0` post-interrupted frames), Turn-2 `300.52 ms` (`327` frames / `13.08 s`, `0` false barge-ins), reconnect `0 B` stale audio.
+      - `mode_switch_hf_3g_8k_reverb`: Turn-1 `454.58 ms`, switch RTT `5.06 ms` / `5.09 ms` (`0` post-interrupted frames), Turn-2 `269.10 ms` (`317` frames / `12.68 s`, `52` dropped, `649` echo chunks mixed, `0` false barge-ins), reconnect `0 B` stale audio.
+      - `mode_switch_hf_3g_8k_reverb_mid_pre_tts_llm`: Turn-1 `llm_cancelled=1` (`0 B` audio, `0` `tts.start`), switch RTT `2.47 ms` / `2.49 ms` (`0` post-interrupted frames), Turn-2 `434.80 ms` (`320` frames / `12.80 s`, `48` dropped, `640` echo chunks mixed, `0` false barge-ins), reconnect `0 B` stale audio.
+    - `probe-results/whisper_loop_ws_hands_free_probe.json` (**2/2 PASS**, `all_passed: true`, preload `889.1 ms` wall):
+      - `whisper_loop_hf_16k_reverb`: Turn-1 `374.69 ms`, acoustic barge-in `164.25 ms` (`0` post-interrupted frames), Turn-2 `254.43 ms` (`321` frames / `12.84 s`, `666` echo chunks mixed, `0` post-Turn-2 false triggers).
+      - `whisper_loop_hf_3g_8k_reverb`: Turn-1 `313.61 ms`, acoustic barge-in `202.92 ms` (`0` post-interrupted frames), Turn-2 `318.03 ms` (`313` frames / `12.52 s`, `57` dropped, `652` echo chunks mixed, `0` post-Turn-2 false triggers).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **213 passed, 12 warnings in 38.46 s**.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 435.5 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 56.9 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

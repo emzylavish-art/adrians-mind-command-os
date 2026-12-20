@@ -827,6 +827,16 @@ def dry_construct(
     }
 
 
+def preload_ws_local_models(parallel: bool = True, warmup: bool = True) -> dict[str, Any]:
+    """Preload (and optionally warm up) env-selected local STT/LLM/TTS models before
+    accepting WebSocket clients so Turn 1 stays under the 1 s voice-to-voice target."""
+    if str(_WHISPER_LOOP_DIR) not in sys.path:
+        sys.path.insert(0, str(_WHISPER_LOOP_DIR))
+    import loop as wl  # noqa: E402
+
+    return wl.preload_models(parallel=parallel, warmup=warmup)
+
+
 async def run_ws_server(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -835,7 +845,11 @@ async def run_ws_server(
     use_real_local: bool = False,
     hands_free: bool = False,
     handle_sigint: bool = True,
+    preload: bool = True,
+    warmup: bool = True,
 ) -> None:
+    if use_real_local and preload:
+        await asyncio.to_thread(preload_ws_local_models, parallel=True, warmup=warmup)
     _transport, _pipeline, worker = build_ws_worker(
         host=host,
         port=port,
@@ -858,6 +872,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wire-sample-rate", type=int, default=16000, help="Wire PCM16 rate (e.g. 8000 or 16000)")
     parser.add_argument("--real-local", action="store_true", help="Wire local VAD/STT/LLM/TTS")
     parser.add_argument("--hands-free", action="store_true", help="Apply verified MDF EchoCancelIn defaults for hands-free acoustic barge-in")
+    parser.add_argument("--no-preload", action="store_true", help="Skip startup model preloading when --real-local is enabled")
+    parser.add_argument("--no-warmup", action="store_true", help="Skip faster-whisper first-inference warmup during startup preloading")
     parser.add_argument("--dry-construct", action="store_true", help="Build only; no socket")
     args = parser.parse_args(argv)
     if args.dry_construct:
@@ -881,6 +897,8 @@ def main(argv: list[str] | None = None) -> int:
             wire_sample_rate=args.wire_sample_rate,
             use_real_local=args.real_local,
             hands_free=args.hands_free,
+            preload=not args.no_preload,
+            warmup=not args.no_warmup,
         )
     )
     return 0
