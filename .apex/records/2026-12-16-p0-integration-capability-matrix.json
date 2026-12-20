@@ -13,7 +13,7 @@
     "Validate inventory names/counts, JSON inputs, relative links and documentation formatting; run applicable documentation checks and the APEX gate, review the final diff, then commit and push without force and verify exact local/remote branch heads."
   ],
   "implementation": {
-    "summary": "Drafted the 39-identity catalog-union matrix (17 activation-catalog rows, 29 tool-registry rows, 25 team-catalog rows), linked evidence, distinguished implementation/configuration/discovery from live verification, and added reviewed first-party OAuth/provider/runtime/browser-device/MCP/search/knowledge/persistence/media/notification coverage. Reconciled Supabase/Better Auth login identity providers, configured search, official MCP Registry discovery, Nuance Live, and Moonshot saved Build metadata whose runtimeUse is not_injected. Local documentation and inventory validation passed; the staged APEX gate passed (no engineering code/config changes detected); final commit/push remains pending.",
+    "summary": "Completed the 39-identity catalog-union matrix (17 activation-catalog rows, 29 tool-registry rows, 25 team-catalog rows), linked evidence, separated implementation/configuration/discovery from verified live connectivity, and added first-party OAuth/provider/runtime/browser-device/MCP/search/knowledge/persistence/media/notification coverage. Reconciled Supabase/Better Auth login identity providers, configured search, official MCP Registry discovery, Nuance Live, and Moonshot saved Build metadata whose runtimeUse is not_injected. Documentation checks and the staged APEX gate passed; commit fe5d443c34cd470544acb3cf36b0f995c811d694 was pushed and the remote head verified.",
     "files": [
       "docs/INTEGRATIONS.md",
       "docs/IMPLEMENTATION_BACKLOG.md"
@@ -35,14 +35,17 @@
     "python tools/bootstrap/validate_bootstrap.py passed; python team/validate_manifest.py reported ready and validated 17 agents, 17 callable tool declarations, 29 registry entries, and 17 upstream source checkouts.",
     "npm run apex:skill:check passed, verifying 11 repository/host discovery entry points, including V3.",
     "npm run apex:guard passed; it reported no engineering code/config/instruction/workflow changes and verified APEX contract integrity. Final diff review, commit, push, and exact remote-head verification remain pending.",
-    "Staged diff review confirmed exactly three intended paths (the matrix, one P0 backlog checkbox, and this task record); git ls-remote origin refs/heads/dashboard/evolution-5h returned 59b54cdb357e33c620482bcae6f0dfcdb110002a, matching local HEAD before the commit."
+    "Staged diff review confirmed exactly three intended paths (the matrix, one P0 backlog checkbox, and this task record); git ls-remote origin refs/heads/dashboard/evolution-5h returned 59b54cdb357e33c620482bcae6f0dfcdb110002a, matching local HEAD before the commit.",
+    "git commit created fe5d443c34cd470544acb3cf36b0f995c811d694 (docs(integrations): add evidence-backed capability matrix); it contains only the two documentation files and this APEX task record.",
+    "Normal push to origin dashboard/evolution-5h succeeded, advancing the branch from 59b54cdb357e33c620482bcae6f0dfcdb110002a to fe5d443c34cd470544acb3cf36b0f995c811d694.",
+    "Post-push verification: local HEAD and git ls-remote origin refs/heads/dashboard/evolution-5h both equaled fe5d443c34cd470544acb3cf36b0f995c811d694; git status was clean."
   ],
-  "risks": "No external account/provider connectivity was tested, no credentials were inspected, and no third-party service or protected Supabase project was contacted. Several integrations remain source-only, restricted, unresolved, user-configured, or unverified. Functional roles do not provide named human accountability; the source catalogs disagree about some upstream install status.",
+  "risks": "No external account/provider connectivity was tested, no credentials were inspected, and no third-party service or protected Supabase project was contacted. Several integrations remain source-only, restricted, unresolved, user-configured, or unverified. Functional roles do not provide named human accountability; the source catalogs disagree about some upstream install status. The GitHub push printed a default-branch Dependabot notice reporting 45 vulnerabilities (12 high, 24 moderate, 9 low); this documentation-only task did not investigate or change dependencies.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "validated-awaiting-commit-push",
-    "lastSuccessfulAction": "Exact 39-name catalog and owner reconciliation, first-party connector/auth and search/MCP/Nuance/notification/Build coverage, relative links, repository paths, Markdown table shape and Prettier all passed; bootstrap and team metadata validators passed; the staged APEX gate passed and reported no engineering code/config changes.",
-    "lastFailedAction": "The first Prettier check flagged compact Markdown table alignment. Adding prettier-ignore directives kept the wide tables readable, and the subsequent formatting check passed.",
-    "nextAction": "Commit the reviewed staged changes, push dashboard/evolution-5h without force, and verify the remote branch head; stop if the normal push rejects a remote divergence."
+    "state": "COMPLETE",
+    "phase": "committed-pushed-and-verified",
+    "lastSuccessfulAction": "The P0 matrix/backlog/task-record commit fe5d443c34cd470544acb3cf36b0f995c811d694 was pushed without force; git ls-remote confirmed the remote dashboard/evolution-5h head matched local HEAD, and the working tree was clean.",
+    "lastFailedAction": "The initial Prettier check flagged compact Markdown table alignment; prettier-ignore directives preserved compact tables and the final formatting check passed.",
+    "nextAction": "None — the P0 capability-matrix acceptance criteria, documentation checks, APEX gate, commit, push, and remote-head verification are complete."
   }
 }
