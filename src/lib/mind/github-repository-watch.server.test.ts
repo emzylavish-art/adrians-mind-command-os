@@ -298,3 +298,29 @@ test("a caller abort releases a half-open GitHub watch trial", async () => {
   });
   assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort is not an upstream outage");
 });
+
+test("a local Research Library listing failure after the GitHub reads does not re-open the watch breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 1_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-local-list:github:watch";
+  const f = fixtures();
+  let fail = true;
+  const fetchImpl = async (url: string) => {
+    if (fail) return fakeResponse({ message: "boom" }, 503);
+    return f.fetchImpl(url);
+  };
+  const base = { fetchImpl, now: () => new Date(clock), save: f.save as never, list: f.list as never, circuits, circuitKey: key };
+  const opened = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "owner-local-list" }, base);
+  assert.equal(opened.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  fail = false;
+  const listed = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "owner-local-list" }, {
+    ...base,
+    list: async () => { throw new Error("Research Library listing unavailable"); },
+  });
+  assert.equal(listed.ok, false);
+  assert.match(listed.error ?? "", /Research Library listing unavailable/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "the GitHub API answered; a local listing failure is not an outage");
+});

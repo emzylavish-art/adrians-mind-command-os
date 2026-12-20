@@ -194,6 +194,7 @@ export async function inspectGithubRepository(
       };
     }
   }
+  let upstreamAnswered = false;
   try {
     const [metadata, commits, pulls, issues] = await Promise.all([
       readApi<RepoMeta>(apiRoot, signal, fetchImpl, nowMs),
@@ -204,6 +205,10 @@ export async function inspectGithubRepository(
     if (!Array.isArray(commits) || !Array.isArray(pulls) || !Array.isArray(issues)) {
       throw new Error("GitHub returned an unexpected repository listing. No report was saved.");
     }
+    // Every GitHub read answered: settle the breaker now so a later local
+    // report/library failure cannot be recorded as an upstream outage.
+    upstreamAnswered = true;
+    circuits?.success(circuitKey);
     const fullName = safeText(metadata.full_name, 160) || label;
     const htmlRepo = safeGithubUrl(metadata.html_url, `/${owner}/${repo}`, `https://github.com/${owner}/${repo}`);
     const defaultBranch = safeText(metadata.default_branch, 120) || "unknown";
@@ -348,6 +353,12 @@ export async function inspectGithubRepository(
     circuits?.success(circuitKey);
     return { ok: true, owner, repo, report: result };
   } catch (error) {
+    if (upstreamAnswered) {
+      // The GitHub reads already succeeded; a local report/library failure is
+      // not an outage and must not re-open the breaker for a live API.
+      circuits?.success(circuitKey);
+      return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };
+    }
     if (error instanceof RateLimitError) {
       // Honour GitHub's exact reset window when it is known so the breaker does
       // not re-probe while the API is still rate limited.
