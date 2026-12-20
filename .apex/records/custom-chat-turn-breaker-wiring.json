@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Engage the owner-scoped custom provider breaker on interactive custom-chat turns and helper consultations, matching grok and other providers.",
+  "constraints": "Only pass circuits/circuitKey at the two turn.server.ts executeCustomChat call sites; no behavior change to the single-provider chat path; existing source-slice tests must keep passing.",
+  "sourceOfTruth": "src/lib/mind/turn.server.ts, src/lib/mind/provider-http.test.ts, docs/integrations/resilience.md.",
+  "scope": "Pass sharedProviderCircuits with circuitKey owner:<userId>:custom:<connectionId> to both interactive executeCustomChat calls in turn.server.ts.",
+  "acceptanceCriteria": [
+    "Every executeCustomChat call in turn.server.ts passes the shared provider breaker and an owner-scoped custom key.",
+    "Existing provider/turn contract tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added circuits/circuitKey to the direct custom chat and helper custom chat executeCustomChat calls and a regression test scanning all calls.",
+    "files": [
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/provider-http.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test provider-http.test.ts -> 7 pass, 0 fail",
+    "Pre-fix proof: stash turn.server.ts -> new wiring test fails (6 pass, 1 fail)",
+    "Related suites c2-model-provider-contract/consultation-failure/excellence-cycle3/c1-research-skills -> 40 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "An owner whose custom connection has repeated upstream failures will now see the paused-provider refusal for up to the breaker cooldown instead of another failing dispatch."
+}

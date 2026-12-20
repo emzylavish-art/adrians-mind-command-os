@@ -889,7 +889,7 @@ async function dispatchMindTurn(request: Request, userId: string, data: Record<s
 
       const blocked = await preflight();
       if (blocked) return blocked;
-      return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls } })), (result) => result.ok ? { text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
+      return providerResponse((onDelta, signal) => runSettledDispatch(userId, primaryReservationId, () => executeCustomChat(userId, chosen, formatted.messages, signal, { onDelta, onDispatch: markPrimaryDispatched, freeOnly: body.freeOnly === true, options: { controls: controls.controls }, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":custom:" + chosen.id })), (result) => result.ok ? { text: "text" in result ? result.text : "", model: result.model, provider: result.provider, requestedModel: chosen.model, usedIds: assembled.usedIds, contextReceipt: assembled.contextReceipt, skillReceipts: assembled.skillReceipts, consultation, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency, delivery: result.delivery } : {}, request.signal);
     }
     const pendingImages = sanitizeAttachments(body.images);
     const requestedProvider = body.provider == null || body.provider === "" ? "grok" : body.provider;
@@ -1457,7 +1457,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     const result = await executeCustomChat(userId, chosen, [
       { role: "system", content: ADRIAN_MIND_IDENTITY },
       { role: "user", content: requestText },
-    ], signal, { onDispatch, freeOnly: options.freeOnly });
+    ], signal, { onDispatch, freeOnly: options.freeOnly, circuits: sharedProviderCircuits, circuitKey: "owner:" + userId + ":custom:" + chosen.id });
     return { ok: result.ok, text: result.ok ? result.text : "", ...(!result.ok ? { error: result.error } : {}), model: result.model, provider: result.provider, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency };
   }
   if (id === "grok") {
