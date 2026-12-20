@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Settle the shared MCP call breaker before local access bookkeeping on transport failures, and release the half-open lease if a saved HTTP GET URL cannot be parsed before dispatch.",
+  "constraints": "Outage classification unchanged; auth refusals and local guards still release the half-open lease; paused refusals never settle.",
+  "sourceOfTruth": "src/lib/mind/custom-connection.ts, src/lib/mind/custom-connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Reorder reportTransportFailure so circuit settlement precedes recordAccess, and guard the new URL() parse in the GET path with a lease-releasing incompatible refusal.",
+  "acceptanceCriteria": [
+    "A recordAccess throw after a 401 refusal no longer leaves the half-open lease held.",
+    "An unparseable saved URL in the HTTP GET path releases the half-open lease without throwing.",
+    "custom-connection and audit-connection-integrity tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Moved circuit settlement ahead of the access write in reportTransportFailure and wrapped the GET URL parse in a lease-releasing incompatible refusal; added a regression test for a bookkeeping throw after a 401.",
+    "files": [
+      "src/lib/mind/custom-connection.ts",
+      "src/lib/mind/custom-connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test custom-connection.test.ts audit-connection-integrity.test.ts -> 35 pass, 0 fail (new test brings custom-connection to 28)",
+    "Pre-fix proof: stash custom-connection.ts -> new 401 throw test fails (27 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A bookkeeping throw after a transport failure no longer masks the settled breaker state; no behavior change for dispatched outcomes."
+}

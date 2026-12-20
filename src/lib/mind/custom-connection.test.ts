@@ -1022,3 +1022,31 @@ it("a reviewed-revision mismatch before admission refuses without touching an un
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+it("a local access-record throw after a 401 refusal still releases the half-open trial", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  // A kind=mcp row whose initialize replies 401 without a session id (no handshake round trip).
+  db.rows.push({ user_id: "owner", id: "mcp-401-throw", record: JSON.stringify({ id: "mcp-401-throw", label: "U", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, definitionFingerprint: "c".repeat(64) }] }) });
+  let now = 14_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:mcp:mcp-401-throw";
+  await callCustomConnection({ db, userId: "owner", id: "mcp-401-throw", operation: "status", args: {}, confirmed: true, circuits, circuitKey: key, fetch: (async () => { throw new Error("fixture down"); }) as never });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const originalQuery = db.query.bind(db);
+  db.query = (async (sql: string, params?: unknown[]) => {
+    if (/^\s*UPDATE mind_mcp_registry/i.test(String(sql))) throw new Error("bookkeeping outage");
+    return originalQuery(sql as never, params as never);
+  }) as typeof db.query;
+  let threw = false;
+  try {
+    await callCustomConnection({ db, userId: "owner", id: "mcp-401-throw", operation: "status", args: {}, confirmed: true, circuits, circuitKey: key, fetch: (async () => new Response("denied", { status: 401 })) as never });
+  } catch { threw = true; }
+  assert.equal(threw, true, "the local bookkeeping throw still surfaces");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "the 401 already resolved the trial before the bookkeeping throw");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
