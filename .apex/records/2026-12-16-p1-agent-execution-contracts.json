@@ -30,14 +30,14 @@
     "The same 26-file attempt including workspace-loader.test.ts had 251 passes and one environment-only failure: that test expected a real isolated Worker but Node 20.20.2's fallback returned yielded-main-thread. The final 244-test set excluded only that worker-runtime test; its code was not changed.",
     "The repository test command uses --experimental-strip-types, which this Node 20.20.2 runtime rejects as a bad option; used the temporary loader for the focused TypeScript suites rather than claiming the standard test command passed.",
     "Full repository typecheck and targeted ESLint both reached the 180-second tool timeout without output. The scoped TypeScript check and regression tests above passed; full typecheck/lint remain unverified in this environment.",
-    "Final git diff --cached --check and jq empty for the APEX record passed. npm run apex:guard passed for exactly three engineering files, 6 acceptance criteria, and this record. Commit, push, and exact remote verification remain pending."
+    "Final git diff --cached --check and jq empty for the APEX record passed; npm run apex:guard passed for exactly three engineering files, 6 acceptance criteria, and this record. Implementation commit 6df586cf1de49d492f89fc6490ec3b7098c74355 was pushed without force, and local HEAD matched origin/dashboard/evolution-5h immediately after that push. This final record-only closeout will be pushed separately."
   ],
   "risks": "This is shape and size validation, not authentication, approval, runtime readiness or factual-accuracy proof. Agent permission-tier/budget/concurrency registry fields and specialist claim validation remain open. Full repository typecheck/lint were not completed because their commands timed out in the current environment, and the regular TypeScript test runner is incompatible with Node 20.20.2. No hosted worker, provider, or external service was live-verified.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "focused-verification-and-apex-gate-complete",
-    "lastSuccessfulAction": "Final scoped TypeScript validation passed; focused Fleet/schedule/store/workspace regression tests passed 244/244 via the temporary loader; staged diff checks and npm run apex:guard passed.",
+    "state": "COMPLETE",
+    "phase": "committed-pushed-and-remote-verified",
+    "lastSuccessfulAction": "Commit 6df586cf1de49d492f89fc6490ec3b7098c74355 was pushed without force; local HEAD and origin/dashboard/evolution-5h matched exactly after the push. Focused typecheck, 244/244 regression tests, diff checks, and the APEX gate passed.",
     "lastFailedAction": "A full-project typecheck and targeted ESLint each timed out after 180 seconds without output; standard --experimental-strip-types execution is unsupported by Node 20.20.2. The only failed regression was the separate Worker-runtime test, which selected yielded-main-thread instead of a real Worker in this environment.",
-    "nextAction": "Commit and push the staged change without force, verify the exact local and remote branch head, then close out this record and select the next open backlog item."
+    "nextAction": "Select the next open backlog item: create a capability matrix with evidence and an owner for every integration."
   }
 }
