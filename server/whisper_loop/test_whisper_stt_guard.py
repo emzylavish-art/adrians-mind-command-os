@@ -212,3 +212,42 @@ def test_trim_lead_silence_bounds_long_idle_buffer():
         assert len(tx) == 1 and tx[0].text == "Still here."
 
     asyncio.run(_run())
+
+def test_filter_segments_drops_high_compression_ratio_repetition_loop():
+    """High compression_ratio segments (Whisper repetition loops) are dropped while normal speech passes."""
+    stt = FasterWhisperSTT(max_compression_ratio=2.4)
+    segs = [
+        SimpleNamespace(text=" Thank you. Thank you. Thank you. Thank you. Thank you. Thank you.", no_speech_prob=0.1, avg_logprob=-0.4, compression_ratio=2.95),
+        SimpleNamespace(text=" And so my fellow Americans.", no_speech_prob=0.08, avg_logprob=-0.65, compression_ratio=0.77),
+    ]
+    out = stt._filter_segments(segs)
+    assert out == "And so my fellow Americans."
+    assert stt.filtered_segments == 1
+
+
+def test_whisper_temperature_forwarded_when_set():
+    """VS_WHISPER_TEMPERATURE=0 forwards temperature=0.0 (greedy single pass); unset omits temperature."""
+    captured: list[dict] = []
+
+    class _FakeModel:
+        def transcribe(self, audio, **kwargs):
+            captured.append(kwargs)
+            return ([SimpleNamespace(text=" Hello.", no_speech_prob=0.05, avg_logprob=-0.5, compression_ratio=0.8)], None)
+
+    audio = np.ones(1600, dtype=np.float32) * 0.1
+    with patch("whisper_stt.load_model", return_value=_FakeModel()):
+        with patch.dict(os.environ, {"VS_WHISPER_TEMPERATURE": "0"}, clear=False):
+            stt = FasterWhisperSTT()
+            assert stt.temperature == 0.0
+            assert stt._transcribe(audio) == "Hello."
+            assert captured[-1]["temperature"] == 0.0
+
+        env_backup = os.environ.pop("VS_WHISPER_TEMPERATURE", None)
+        try:
+            stt2 = FasterWhisperSTT()
+            assert stt2.temperature is None
+            assert stt2._transcribe(audio) == "Hello."
+            assert "temperature" not in captured[-1]
+        finally:
+            if env_backup is not None:
+                os.environ["VS_WHISPER_TEMPERATURE"] = env_backup

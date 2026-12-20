@@ -1295,3 +1295,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Full 14-profile regression across all three WS suites: **14/14 PASS (`ALL_OK=True`)** — `pipecat_ws_handoff_ambient_acoustic_bargein_probe.py` **4/4** (`preload_ms=789.67`), `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` **4/4** (`preload_ms=743.29`), `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py` **6/6**; 0 false STT hallucinations across all `echo_only` profiles, 0 B bleed, all V2V `130.08–350.77ms`.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
 
+### Cycle 162 — Greedy STT (`temperature=0`) & Compression-Ratio Repetition Guard
+- **Diagnosis**:
+  - Multi-seed 3G handoff sweeps (`seeds 161..163` on `handoff_wifi_to_3g_8k` and `handoff_3g_to_wifi_8k`) surfaced a stochastic repetition-loop hallucination and V2V latency spike on `wifi->3g seed=162` (`t3_v2v=507.43ms`, `t3_stt="It's a good one. It's a good one. It's a good one. It's a good one..."`).
+  - Root cause: `FasterWhisperSTT._transcribe` did not pass `temperature`, inheriting `faster-whisper`'s default `temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0]`. Whenever degraded 8 kHz 3G speech fell below `log_prob_threshold=-1.0`, `faster-whisper` ran up to 5 extra fallback decoder passes at elevated temperatures—multiplying STT latency by **1.7×–2.8×** (measured on degraded 8 kHz clips: `fallback 345.4–606.7 ms` vs `greedy_t0 202.2–215.3 ms`, saving **141.8–391.4 ms**) while introducing non-deterministic high-temperature hallucinations. In addition, `_filter_segments` did not check `compression_ratio` to drop remaining repetition loops.
+- **Implementation**:
+  - `server/whisper_loop/whisper_stt.py`: added opt-in `temperature` (`VS_WHISPER_TEMPERATURE`) forwarded to `model.transcribe(...)` when set, and opt-in `max_compression_ratio` (`VS_WHISPER_MAX_COMPRESSION_RATIO`) in `_filter_segments` to drop high-compression repetition loops.
+  - `server/pipecat/ws_server.py`: wired `VS_WHISPER_TEMPERATURE="0"` (single greedy pass, deterministic, zero temperature-fallback latency spikes) and `VS_WHISPER_MAX_COMPRESSION_RATIO="2.4"` into `HANDS_FREE_ECHO_DEFAULTS`.
+  - `server/pipecat/test_ws_server.py` & `server/whisper_loop/test_whisper_stt_guard.py`: added unit tests for `max_compression_ratio` filtering, `VS_WHISPER_TEMPERATURE` forwarding, and `HANDS_FREE_ECHO_DEFAULTS` wiring (**65 passed** across all 4 unit suites).
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - Unit tests: **65 passed** in 8.67 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 402.6 ms, `pipecat_ws` 10.2 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 48.7 ms).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)** — `pipecat_ws_handoff_ambient_acoustic_bargein_probe.py` **4/4** (`preload_ms=694.27`), `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` **4/4** (`preload_ms=676.31`), `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py` **6/6**; all V2V `163.63–377.78 ms`, 0 B bleed, 0 false barge-ins, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+

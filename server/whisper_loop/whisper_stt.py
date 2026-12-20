@@ -81,6 +81,8 @@ class FasterWhisperSTT(FrameProcessor):
                  min_avg_logprob: float | None = None,
                  logprob_min_no_speech: float | None = None,
                  min_audio_rms: float | None = None,
+                 max_compression_ratio: float | None = None,
+                 temperature: float | None = None,
                  trim_lead_silence: bool | None = None, **kwargs):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
@@ -146,6 +148,12 @@ class FasterWhisperSTT(FrameProcessor):
         self.min_audio_rms = self._parse_opt_float(
             min_audio_rms, "VS_WHISPER_MIN_RMS"
         )
+        self.max_compression_ratio = self._parse_opt_float(
+            max_compression_ratio, "VS_WHISPER_MAX_COMPRESSION_RATIO"
+        )
+        self.temperature = self._parse_opt_float(
+            temperature, "VS_WHISPER_TEMPERATURE"
+        )
         self.filtered_segments = 0
         self.filtered_silence_calls = 0
 
@@ -180,6 +188,10 @@ class FasterWhisperSTT(FrameProcessor):
                 if gate is None or nsp is None or nsp >= gate or alp < (self.min_avg_logprob - 0.8):
                     self.filtered_segments += 1
                     continue
+            cr = getattr(s, "compression_ratio", None)
+            if self.max_compression_ratio is not None and cr is not None and cr > self.max_compression_ratio:
+                self.filtered_segments += 1
+                continue
             kept.append(txt)
         return " ".join(kept).strip()
 
@@ -189,9 +201,14 @@ class FasterWhisperSTT(FrameProcessor):
             if rms < self.min_audio_rms:
                 self.filtered_silence_calls += 1
                 return ""
+        extra: dict = {}
+        if (w := self.window_for(audio)):
+            extra["chunk_length"] = w
+        if self.temperature is not None:
+            extra["temperature"] = self.temperature
         segs, _ = load_model(self.model_name).transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
-            **({"chunk_length": w} if (w := self.window_for(audio)) else {}))
+            **extra)
         return self._filter_segments(segs)
 
     def window_for(self, audio: np.ndarray) -> int | None:
