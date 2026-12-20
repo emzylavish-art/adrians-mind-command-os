@@ -61,6 +61,13 @@ class PiperTTS(FrameProcessor):
         self.first_audio_t: list[float] = []
         self.chunks_pushed = 0
 
+    def reset(self, cut_below_id: int = 0) -> None:
+        """Synchronously abort active synthesis and drop pre-disconnect turns."""
+        self.speaking = False
+        self._gen += 1
+        if cut_below_id > self.cut_below_id:
+            self.cut_below_id = cut_below_id
+
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
         voice = load_voice(self.voice_path)

@@ -598,6 +598,8 @@ def build_ws_processors(
         stt_ref: Any = None,
         turn_gate_ref: Any = None,
         llm_ref: Any = None,
+        tts_ref: Any = None,
+        bridge_ref: SpeakStateBridge | None = None,
     ) -> None:
         async def _on_disconnect() -> None:
             inter = InterruptionFrame()
@@ -619,6 +621,10 @@ def build_ws_processors(
                 turn_gate_ref.reset()
             if llm_ref is not None and hasattr(llm_ref, "reset"):
                 llm_ref.reset()
+            if tts_ref is not None and hasattr(tts_ref, "reset"):
+                tts_ref.reset(cut_below_id=inter.id)
+            if bridge_ref is not None and hasattr(bridge_ref, "reset"):
+                bridge_ref.reset()
             if fwd is not None:
                 fwd.drop_pending()
             if isinstance(ser, RawPcmSpeakSerializer):
@@ -682,6 +688,8 @@ def build_ws_processors(
         stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
         turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)
         llm_proc = next((p for p in middle if type(p).__name__ == "LocalLLM"), None)
+        tts_proc = next((p for p in middle if type(p).__name__ in ("PiperTTS", "StubTTS")), None)
+        bridge_proc = next((p for p in middle if isinstance(p, SpeakStateBridge)), None)
         _attach_disconnect_handler(
             monitor_ref=monitor,
             bargein_ref=bargein_proc,
@@ -690,6 +698,8 @@ def build_ws_processors(
             stt_ref=stt_proc,
             turn_gate_ref=turn_gate_proc,
             llm_ref=llm_proc,
+            tts_ref=tts_proc,
+            bridge_ref=bridge_proc,
         )
         return [
             transport.input(),
@@ -698,13 +708,15 @@ def build_ws_processors(
             transport.output(),
         ]
 
-    _attach_disconnect_handler()
+    stub_tts = StubTTS()
+    bridge_proc = SpeakStateBridge(emit=bridge_emit, mode=mode)
+    _attach_disconnect_handler(tts_ref=stub_tts, bridge_ref=bridge_proc)
     return [
         transport.input(),
         StubSTT(),
         StubLLM(),
-        StubTTS(),
-        SpeakStateBridge(emit=bridge_emit, mode=mode),
+        stub_tts,
+        bridge_proc,
         *([fwd] if fwd is not None else []),
         transport.output(),
     ]

@@ -179,6 +179,12 @@ class StubTTS(FrameProcessor):
         self.cut_below_id = 0
         self.dropped_replies = 0
 
+    def reset(self, cut_below_id: int = 0) -> None:
+        """Synchronously clear speaking state and drop pre-disconnect turns."""
+        self.speaking = False
+        if cut_below_id > self.cut_below_id:
+            self.cut_below_id = cut_below_id
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):

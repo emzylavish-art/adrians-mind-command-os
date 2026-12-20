@@ -1430,3 +1430,109 @@ def test_ws_disconnect_resets_turn_gate_and_local_llm_no_phantom_reply(monkeypat
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_ws_disconnect_resets_piper_tts_and_speak_state_bridge(monkeypatch):
+    """Live loopback WS test with real LocalLLM + PiperTTS + SpeakStateBridge:
+    1) Disconnecting mid-PiperTTS synchronously resets PiperTTS and SpeakStateBridge
+       (utterance_id=None, speech_end_t=None, tts.speaking=False).
+    2) A late bus bargein targeting Client 1's utterance_id is ignored as stale.
+    3) Fast-reconnecting Client 2 gets a clean monotonic utterance_id ('utt-2'),
+       zero pre-turn audio bleed, and stt.final latency_ms=0 (no stale Client 1 clock)."""
+    import time
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.setenv("VS_WHISPER_LLM", "llama")
+    monkeypatch.setenv("VS_WHISPER_TTS", "piper")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    port = _free_port()
+
+    async def _run():
+        transport, pipeline, worker = build_ws_worker(
+            host="127.0.0.1", port=port, mode="pipecat", use_real_local=True
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            bridge = next(p for p in pipeline._processors if type(p).__name__ == "SpeakStateBridge")
+            tts = next(p for p in pipeline._processors if type(p).__name__ == "PiperTTS")
+            url = f"ws://127.0.0.1:{port}"
+
+            # 1) Client 1 starts TTS, has vad.speech_end set, disconnects mid-TTS
+            utt1_id = None
+            async with websockets.connect(url) as ws1:
+                await asyncio.wait_for(ws1.recv(), timeout=2.0)  # pipeline.mode
+                bridge.state.on_speak_event({"type": "vad.speech_end"})
+                await ws1.send(json.dumps({"type": "text", "text": "Count slowly from one to twenty."}))
+                while True:
+                    m = await asyncio.wait_for(ws1.recv(), timeout=4.0)
+                    if isinstance(m, str):
+                        ev = json.loads(m)
+                        if ev.get("type") == "tts.start":
+                            utt1_id = ev.get("utterance_id")
+                    elif isinstance(m, bytes):
+                        break
+            await asyncio.sleep(0.2)
+            assert utt1_id == "utt-1", f"unexpected Client 1 utterance_id: {utt1_id!r}"
+            assert bridge.state.utterance_id is None, f"stale utterance_id after disconnect: {bridge.state.utterance_id!r}"
+            assert bridge.state.speech_end_t is None, f"stale speech_end_t after disconnect: {bridge.state.speech_end_t!r}"
+            assert tts.speaking is False, "PiperTTS.speaking remained True after disconnect"
+
+            # 2) Late bus bargein for Client 1's utterance must be ignored as stale
+            assert await bridge.handle_speak_event({"type": "bargein", "tts_utterance_id": utt1_id}) is False
+            assert bridge.state.stale_bargeins == 1
+
+            # 3) Client 2 reconnects: 0 pre-turn bleed, monotonic utterance_id ('utt-2'), stt latency_ms=0
+            pre_t2_audio = 0
+            t2_audio = 0
+            t2_utt_id = None
+            t2_stt_latency = None
+            async with websockets.connect(url) as ws2:
+                t_end = time.perf_counter() + 0.25
+                while time.perf_counter() < t_end:
+                    try:
+                        m = await asyncio.wait_for(ws2.recv(), timeout=0.05)
+                        if isinstance(m, bytes):
+                            pre_t2_audio += len(m)
+                    except asyncio.TimeoutError:
+                        pass
+                await ws2.send(json.dumps({"type": "text", "text": "Say hello."}))
+                t_end2 = time.perf_counter() + 4.0
+                while time.perf_counter() < t_end2:
+                    try:
+                        m = await asyncio.wait_for(ws2.recv(), timeout=0.2)
+                        if isinstance(m, bytes):
+                            t2_audio += len(m)
+                        else:
+                            ev = json.loads(m)
+                            if ev.get("type") == "stt.final":
+                                t2_stt_latency = ev.get("latency_ms")
+                            elif ev.get("type") == "tts.start":
+                                t2_utt_id = ev.get("utterance_id")
+                            elif ev.get("type") == "tts.end":
+                                break
+                    except asyncio.TimeoutError:
+                        pass
+            assert pre_t2_audio == 0, f"Client 1 audio leaked into Client 2: {pre_t2_audio} B"
+            assert t2_audio > 0, "Client 2 did not receive TTS audio"
+            assert t2_utt_id == "utt-2", f"expected monotonic utt-2, got {t2_utt_id!r}"
+            assert t2_stt_latency == 0, f"expected stt.final latency_ms=0 after disconnect reset, got {t2_stt_latency}"
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())

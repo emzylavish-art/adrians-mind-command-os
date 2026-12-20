@@ -4,12 +4,12 @@
   "preload": {
     "parallel": true,
     "load_ms": {
-      "stt": 727.8,
-      "tts": 491.7,
-      "llm": 829.5
+      "stt": 753.0,
+      "tts": 490.5,
+      "llm": 804.9
     },
     "errors": {},
-    "wall_ms": 831.2
+    "wall_ms": 806.8
   },
   "all_ok": true,
   "passed": 6,
@@ -28,9 +28,9 @@
       "loss_pct": 0.0,
       "dl_drops": 0,
       "ul_drops": 0,
-      "ul_sent": 325,
+      "ul_sent": 324,
       "turn1_stt_text": "And so my fellow Americans.",
-      "turn1_audio_bytes": 76800,
+      "turn1_audio_bytes": 75520,
       "acoustic_interrupted_count": 0,
       "turn2_clip_leading_silence_ms": null,
       "acoustic_bargein_detect_ms": null,
@@ -41,10 +41,10 @@
       "turn2_audio_bytes": 0,
       "turn2_audio_frames": 0,
       "echo_cancel": {
-        "frames": 325,
+        "frames": 324,
         "gated": 0,
         "level_gated": 100,
-        "corr_gated": 34,
+        "corr_gated": 37,
         "last_lag_ms": null,
         "lag_jumps_blocked": 0
       }
@@ -62,25 +62,25 @@
       "loss_pct": 0.0,
       "dl_drops": 0,
       "ul_drops": 0,
-      "ul_sent": 331,
+      "ul_sent": 332,
       "turn1_stt_text": "And so my fellow Americans.",
       "turn1_audio_bytes": 30720,
       "acoustic_interrupted_count": 1,
       "turn2_clip_leading_silence_ms": 340.0,
-      "acoustic_bargein_detect_ms": 483.85,
-      "acoustic_bargein_from_speech_onset_ms": 143.85,
+      "acoustic_bargein_detect_ms": 483.83,
+      "acoustic_bargein_from_speech_onset_ms": 143.83,
       "turn1_bleed_after_ack_bytes": 0,
       "turn2_stt_text": "What is the weather like in Lagos?",
-      "turn2_stt_final_to_first_ws_audio_ms": 288.72,
-      "turn2_audio_bytes": 32000,
-      "turn2_audio_frames": 25,
+      "turn2_stt_final_to_first_ws_audio_ms": 353.39,
+      "turn2_audio_bytes": 30720,
+      "turn2_audio_frames": 24,
       "echo_cancel": {
-        "frames": 331,
+        "frames": 332,
         "gated": 0,
-        "level_gated": 31,
+        "level_gated": 29,
         "corr_gated": 12,
         "last_lag_ms": null,
-        "lag_jumps_blocked": 11
+        "lag_jumps_blocked": 6
       }
     },
     {
@@ -96,9 +96,9 @@
       "loss_pct": 0.0,
       "dl_drops": 0,
       "ul_drops": 0,
-      "ul_sent": 305,
+      "ul_sent": 301,
       "turn1_stt_text": "And so my fellow American!",
-      "turn1_audio_bytes": 34560,
+      "turn1_audio_bytes": 33280,
       "acoustic_interrupted_count": 0,
       "turn2_clip_leading_silence_ms": null,
       "acoustic_bargein_detect_ms": null,
@@ -109,10 +109,10 @@
       "turn2_audio_bytes": 0,
       "turn2_audio_frames": 0,
       "echo_cancel": {
-        "frames": 305,
+        "frames": 301,
         "gated": 0,
-        "level_gated": 102,
-        "corr_gated": 46,
+        "level_gated": 94,
+        "corr_gated": 43,
         "last_lag_ms": null,
         "lag_jumps_blocked": 0
       }
@@ -130,25 +130,25 @@
       "loss_pct": 0.0,
       "dl_drops": 0,
       "ul_drops": 0,
-      "ul_sent": 337,
-      "turn1_stt_text": "And so am I fellow America.",
+      "ul_sent": 332,
+      "turn1_stt_text": "And so my fellow American.",
       "turn1_audio_bytes": 15360,
       "acoustic_interrupted_count": 1,
       "turn2_clip_leading_silence_ms": 340.0,
-      "acoustic_bargein_detect_ms": 483.29,
-      "acoustic_bargein_from_speech_onset_ms": 143.29,
+      "acoustic_bargein_detect_ms": 484.34,
+      "acoustic_bargein_from_speech_onset_ms": 144.34,
       "turn1_bleed_after_ack_bytes": 0,
       "turn2_stt_text": "What is the weather like in Lagos?",
-      "turn2_stt_final_to_first_ws_audio_ms": 224.56,
-      "turn2_audio_bytes": 19840,
-      "turn2_audio_frames": 31,
+      "turn2_stt_final_to_first_ws_audio_ms": 321.66,
+      "turn2_audio_bytes": 17280,
+      "turn2_audio_frames": 27,
       "echo_cancel": {
-        "frames": 337,
+        "frames": 332,
         "gated": 0,
-        "level_gated": 34,
-        "corr_gated": 12,
+        "level_gated": 31,
+        "corr_gated": 16,
         "last_lag_ms": null,
-        "lag_jumps_blocked": 10
+        "lag_jumps_blocked": 5
       }
     },
     {
@@ -162,11 +162,11 @@
       "one_way_ms": 40.0,
       "jitter_ms": 15.0,
       "loss_pct": 2.0,
-      "dl_drops": 3,
-      "ul_drops": 11,
-      "ul_sent": 687,
-      "turn1_stt_text": "And so my fellow Americans.",
-      "turn1_audio_bytes": 36480,
+      "dl_drops": 1,
+      "ul_drops": 13,
+      "ul_sent": 684,
+      "turn1_stt_text": "And so my fellow America!",
+      "turn1_audio_bytes": 39040,
       "acoustic_interrupted_count": 0,
       "turn2_clip_leading_silence_ms": null,
       "acoustic_bargein_detect_ms": null,
@@ -177,12 +177,12 @@
       "turn2_audio_bytes": 0,
       "turn2_audio_frames": 0,
       "echo_cancel": {
-        "frames": 687,
+        "frames": 684,
         "gated": 0,
-        "level_gated": 98,
-        "corr_gated": 26,
+        "level_gated": 110,
+        "corr_gated": 36,
         "last_lag_ms": null,
-        "lag_jumps_blocked": 8
+        "lag_jumps_blocked": 4
       }
     },
     {
@@ -198,25 +198,25 @@
       "loss_pct": 2.0,
       "dl_drops": 1,
       "ul_drops": 13,
-      "ul_sent": 785,
-      "turn1_stt_text": "And so my fellow America!",
+      "ul_sent": 784,
+      "turn1_stt_text": "And so my fellow Americans.",
       "turn1_audio_bytes": 16000,
       "acoustic_interrupted_count": 1,
       "turn2_clip_leading_silence_ms": 340.0,
-      "acoustic_bargein_detect_ms": 525.16,
-      "acoustic_bargein_from_speech_onset_ms": 185.16,
+      "acoustic_bargein_detect_ms": 526.93,
+      "acoustic_bargein_from_speech_onset_ms": 186.93,
       "turn1_bleed_after_ack_bytes": 0,
       "turn2_stt_text": "What is the weather like in Lagos?",
-      "turn2_stt_final_to_first_ws_audio_ms": 386.9,
+      "turn2_stt_final_to_first_ws_audio_ms": 357.11,
       "turn2_audio_bytes": 160640,
       "turn2_audio_frames": 251,
       "echo_cancel": {
-        "frames": 785,
+        "frames": 784,
         "gated": 0,
-        "level_gated": 31,
-        "corr_gated": 16,
+        "level_gated": 35,
+        "corr_gated": 15,
         "last_lag_ms": null,
-        "lag_jumps_blocked": 1
+        "lag_jumps_blocked": 9
       }
     }
   ]

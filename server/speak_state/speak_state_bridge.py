@@ -56,12 +56,23 @@ class BridgeState:
     def mark_speech_end(self) -> None:
         self.speech_end_t = self.clock()
 
+    def reset(self) -> None:
+        """Clear per-session utterance and STT timing state on client disconnect."""
+        self.utterance_id = None
+        self.speech_end_t = None
+
     def _stt_latency_ms(self) -> int:
         if self.speech_end_t is None:
             return 0
         return max(0, int((self.clock() - self.speech_end_t) * 1000))
 
     def frame_to_inbound(self, frame: Frame) -> Optional[dict[str, Any]]:
+        if isinstance(frame, InterruptionFrame):
+            if (getattr(frame, "metadata", None) or {}).get("source") == "disconnect":
+                self.reset()
+            else:
+                self.utterance_id = None
+            return None
         if isinstance(frame, TTSStartedFrame):
             self.utterance_seq += 1
             self.utterance_id = frame.context_id or f"utt-{self.utterance_seq}"
@@ -109,6 +120,10 @@ class SpeakStateBridge(FrameProcessor):
     def announce_mode(self) -> None:
         self.emit(mode_event(self.mode))
         self._announced = True
+
+    def reset(self) -> None:
+        """Clear per-session BridgeState on WebSocket client disconnect."""
+        self.state.reset()
 
     async def handle_speak_event(self, event: dict[str, Any]) -> bool:
         """Speak State bus -> running pipeline. A live bargein broadcasts an

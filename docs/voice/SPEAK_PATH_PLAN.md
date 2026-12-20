@@ -1703,3 +1703,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
       - `multiturn_3g`: **4/4 PASS** (`preload_ms=835.51`).
       - `4g_louder_reverb`: **6/6 PASS** (`louder_16k_-6db` `echo_only inter=0`, `bargein onset=144.02ms, t2_v2v=338.68ms, bleed=0B`; `louder_phone_8k_-6db` `echo_only inter=0`, `bargein onset=145.0ms, t2_v2v=251.5ms, bleed=0B`; `phone_4g_8k` `echo_only inter=0`, `bargein onset=184.97ms, t2_v2v=242.5ms, bleed=0B`).
     - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+- **Cycle 182 (2026-12-20) — Reset `PiperTTS`, `StubTTS`, and `SpeakStateBridge` (`BridgeState`) session state on WebSocket client disconnect**:
+  - **Root cause reproduced (unit + live loopback WS with real `Silero VAD` + `faster-whisper tiny.en` + `LocalLLM Qwen2.5-0.5B` + `Piper`)**:
+    - `BridgeState.frame_to_inbound()` did not clear `utterance_id` or `speech_end_t` on `InterruptionFrame` (including disconnect `InterruptionFrame`), and `SpeakStateBridge` / `PiperTTS` / `StubTTS` had no `reset()` wired into `ws_server.py`'s `_on_disconnect` callback.
+    - **Mid-TTS disconnect (unit + live loopback WS)**: Disconnecting after receiving the first `PiperTTS` audio chunk left `BridgeState.utterance_id == "utt-1"` (because interrupted `PiperTTS` returns without emitting `TTSStoppedFrame`), allowing a late `bargein` event for `"utt-1"` to fire a spurious `InterruptionFrame` (`late_bargein_fired=True`).
+    - **Stale STT latency clock across reconnect (unit)**: `BridgeState.speech_end_t` survived disconnect, causing a reconnecting client's `TranscriptionFrame` 10 s later without a fresh `vad.speech_end` to report `latency_ms=10000`.
+    - `PiperTTS` / `StubTTS` were not aborted synchronously inside `_on_disconnect()`, leaving a window before `InterruptionFrame` traversed upstream processors.
+  - **Fix (`server/speak_state/speak_state_bridge.py`, `server/whisper_loop/piper_tts.py`, `server/whisper_loop/loop.py`, `server/pipecat/ws_server.py`)**:
+    - Added `BridgeState.reset()` and `SpeakStateBridge.reset()` (clearing `utterance_id` and `speech_end_t` while keeping `utterance_seq` monotonic and preserving `stale_bargeins` telemetry).
+    - Handled `InterruptionFrame` in `BridgeState.frame_to_inbound()`: clears `utterance_id` on normal barge-in interruptions (preserving `speech_end_t`) and calls `reset()` on `metadata.source == "disconnect"`.
+    - Added `PiperTTS.reset(cut_below_id=...)` and `StubTTS.reset(cut_below_id=...)` to synchronously clear `speaking`, bump `_gen` (for `PiperTTS`), and raise `cut_below_id`.
+    - Wired `tts_ref` and `bridge_ref` into `_attach_disconnect_handler()` in both `use_real_local=True` and `use_real_local=False` branches of `build_ws_processors()`.
+  - **Verification**:
+    - Added 3 unit/loopback tests (`test_disconnect_and_interruption_reset_bridge_state`, `test_piper_reset_aborts_inflight_synthesis_and_drops_stale_turn`, `test_ws_disconnect_resets_piper_tts_and_speak_state_bridge`).
+    - Full unit test suite (`pytest -q`): **183 passed** in 35.62 s.
+    - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 424.4 ms, `pipecat_ws` 11.3 ms, `whisper_loop` 2.0 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 53.6 ms).
+    - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+      - `handoff_ambient`: **4/4 PASS** (`preload_ms=866.56`, `handoff_wifi_to_3g_8k` `b1=144.16ms, b2=405.84ms, bleed=0/0B, ul_drops=29`; `handoff_3g_to_wifi_8k` `b1=225.47ms, b2=324.93ms, bleed=0/0B, ul_drops=20`; `ambient_bursts__echo_only` `inter=0`; `ambient_bursts__acoustic_bargein` `b1=145.42ms, b2=325.86ms, bleed=0/0B`).
+      - `multiturn_3g`: **4/4 PASS** (`preload_ms=953.9`).
+      - `4g_louder_reverb`: **6/6 PASS** (`louder_16k_-6db` `echo_only inter=0`, `bargein onset=143.83ms, t2_v2v=353.39ms, bleed=0B`; `louder_phone_8k_-6db` `echo_only inter=0`, `bargein onset=144.34ms, t2_v2v=321.66ms, bleed=0B`; `phone_4g_8k` `echo_only inter=0`, `bargein onset=186.93ms, t2_v2v=357.11ms, bleed=0B, ul_drops=13`).
+    - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

@@ -57,6 +57,43 @@ def test_stale_bargein_is_ignored():
     assert isinstance(s.on_speak_event({"type": "bargein", "tts_utterance_id": "u2"}), InterruptionFrame)
 
 
+def test_disconnect_and_interruption_reset_bridge_state():
+    t = [100.0]
+    s = BridgeState(clock=lambda: t[0])
+    s.on_speak_event({"type": "vad.speech_end"})
+    ev1 = s.frame_to_inbound(TTSStartedFrame())
+    assert ev1 == {"type": "tts.start", "utterance_id": "utt-1"}
+
+    # Normal InterruptionFrame (e.g. acoustic barge-in) clears utterance_id while preserving speech_end_t
+    assert s.frame_to_inbound(InterruptionFrame()) is None
+    assert s.utterance_id is None
+    assert s.speech_end_t == 100.0
+    assert s.on_speak_event({"type": "bargein", "tts_utterance_id": "utt-1"}) is None
+    assert s.stale_bargeins == 1
+    assert s.frame_to_inbound(TTSAudioRawFrame(audio=b"\0\0", sample_rate=16000, num_channels=1)) is None
+
+    # Disconnect InterruptionFrame clears both utterance_id and speech_end_t, keeping utterance_seq monotonic
+    ev2 = s.frame_to_inbound(TTSStartedFrame())
+    assert ev2 == {"type": "tts.start", "utterance_id": "utt-2"}
+    disc = InterruptionFrame()
+    disc.metadata["source"] = "disconnect"
+    assert s.frame_to_inbound(disc) is None
+    assert s.utterance_id is None
+    assert s.speech_end_t is None
+    assert s.on_speak_event({"type": "bargein", "tts_utterance_id": "utt-2"}) is None
+    assert s.stale_bargeins == 2
+    t[0] = 110.0
+    stt = s.frame_to_inbound(TranscriptionFrame(text="hi", user_id="u2", timestamp="0"))
+    assert stt == {"type": "stt.final", "text": "hi", "latency_ms": 0}
+    ev3 = s.frame_to_inbound(TTSStartedFrame())
+    assert ev3 == {"type": "tts.start", "utterance_id": "utt-3"}
+
+    # Explicit reset() also clears utterance_id and speech_end_t
+    s.on_speak_event({"type": "vad.speech_end"})
+    s.reset()
+    assert s.utterance_id is None and s.speech_end_t is None
+
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -87,3 +87,44 @@ def test_piper_paced_chunks_contiguous_in_playback_ref():
     audio_s = sum(len(x) for _, x in ref.segs) / 16000.0
     assert max(gaps_ms) <= 0.01, f"unexpected PlaybackRef micro-gap: max={max(gaps_ms):.3f} ms"
     assert elapsed >= audio_s * 0.9, f"paced TTS burst-dumped: elapsed={elapsed:.3f}s < audio={audio_s:.3f}s"
+
+
+def test_piper_reset_aborts_inflight_synthesis_and_drops_stale_turn():
+    from piper_tts import TURN_SRC_KEY
+
+    async def go():
+        tts = PiperTTS(pace=True)
+
+        async def trigger_reset():
+            for _ in range(3000):
+                if tts.chunks_pushed > 2:
+                    break
+                await asyncio.sleep(0.001)
+            tts.reset(cut_below_id=500)
+
+        stale = TextFrame(text="Stale pre-disconnect reply should be dropped.")
+        stale.metadata[TURN_SRC_KEY] = 100
+        fresh = TextFrame(text="Fresh reply after reconnect.")
+        fresh.metadata[TURN_SRC_KEY] = 900
+
+        down, _ = (await asyncio.gather(
+            run_test(
+                Pipeline([tts]),
+                frames_to_send=[
+                    TextFrame(text="This first sentence is long enough to be aborted mid-synthesis."),
+                    SleepFrame(sleep=0.15),
+                    stale,
+                    fresh,
+                    SleepFrame(sleep=0.1),
+                ],
+            ),
+            trigger_reset(),
+        ))[0]
+        return tts, down
+
+    tts, down = asyncio.run(go())
+    audio = [f for f in down if isinstance(f, TTSAudioRawFrame)]
+    assert tts.speaking is False
+    assert tts.dropped_replies == 1
+    assert any(f.metadata.get(TURN_SRC_KEY) == 900 for f in audio), "post-reset reply did not synthesize"
+    assert not any(f.metadata.get(TURN_SRC_KEY) == 100 for f in audio), "stale pre-cut reply leaked"
