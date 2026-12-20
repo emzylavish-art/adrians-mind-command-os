@@ -1824,3 +1824,83 @@ def test_vs_dt_rms_respects_level_max_ratio_cap_on_loud_echo():
 
     dt_stamped = asyncio.run(run())
     assert dt_stamped >= 4, f"expected >=4/5 capped double-talk frames to stamp vs_dt_rms, got {dt_stamped}"
+
+
+def test_vs_dt_rms_stamps_upper_soft_knee_and_omits_lower_soft_knee():
+    """Verify upper soft-knee double-talk (_alpha >= 0.5, instantaneous _raw_gain >= 0.25) stamps
+    vs_dt_rms with the soft-knee-attenuated residual RMS, while lower soft-knee (_alpha < 0.5)
+    and echo-only omit vs_dt_rms."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(1730)
+    t_now = [0.0]
+    ref = PlaybackRef(clock=lambda: t_now[0])
+    x = rng.normal(0, 12000.0, int(1.2 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    d = int(0.040 * SR)
+    pushed: list[InputAudioRawFrame] = []
+
+    async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+        if isinstance(frame, InputAudioRawFrame):
+            pushed.append(frame)
+
+    ec.push_frame = capture
+
+    def _make_dt_frame(t_end: float, target_mult: float) -> InputAudioRawFrame:
+        src_end = int(round(t_end * SR)) - d
+        echo = x[src_end - 320 : src_end] * 0.25  # -12 dB -> ERL ~0.0625
+        gate_env = ec._level_gate_env if ec._level_gate_env > 0.0 else ec._level_env
+        target_mic_e = target_mult * ec._level_erl * gate_env
+        user = rng.normal(0, 1.0, 320)
+        user = user - (float(user @ echo) / (float(echo @ echo) + 1e-9)) * echo
+        need_e = max(target_mic_e - float(echo @ echo), 1.0)
+        user = user * float(np.sqrt(need_e / (float(user @ user) + 1e-9)))
+        mic_dt = np.clip(echo + user, -32768, 32767).astype(np.int16)
+        f = InputAudioRawFrame(audio=mic_dt.tobytes(), sample_rate=SR, num_channels=1)
+        f.metadata["capture_end_t"] = t_end
+        return f
+
+    async def run():
+        # Prime 15 frames of -12 dB echo so lag & _level_erl (~0.0625) lock cleanly
+        for i in range(15):
+            t_end = 0.12 + i * 0.02
+            t_now[0] = t_end
+            src_end = int(round(t_end * SR)) - d
+            mic_eo = np.clip(x[src_end - 320 : src_end] * 0.25, -32768, 32767).astype(np.int16)
+            f = InputAudioRawFrame(audio=mic_eo.tobytes(), sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        assert ec._level_erl is not None and 0.04 <= ec._level_erl <= 0.10
+        assert all("vs_dt_rms" not in (fr.metadata or {}) for fr in pushed[-5:])
+
+        # Lower soft-knee (~2.4x ERL, _alpha=0.2, _raw_gain=0.04 < 0.25): must NOT stamp vs_dt_rms
+        lower_stamped = 0
+        for i in range(4):
+            t_end = 0.42 + i * 0.02
+            t_now[0] = t_end
+            await ec.process_frame(_make_dt_frame(t_end, 2.4), FrameDirection.DOWNSTREAM)
+            if "vs_dt_rms" in (pushed[-1].metadata or {}):
+                lower_stamped += 1
+
+        # Upper soft-knee (~3.5x ERL, _alpha=0.75, _raw_gain=0.5625 >= 0.25): MUST stamp vs_dt_rms
+        upper_stamped = 0
+        upper_rms_vals: list[float] = []
+        for i in range(4):
+            t_end = 0.50 + i * 0.02
+            t_now[0] = t_end
+            await ec.process_frame(_make_dt_frame(t_end, 3.5), FrameDirection.DOWNSTREAM)
+            md = pushed[-1].metadata or {}
+            if "vs_dt_rms" in md:
+                upper_stamped += 1
+                upper_rms_vals.append(float(md["vs_dt_rms"]))
+
+        return lower_stamped, upper_stamped, upper_rms_vals
+
+    lower_stamped, upper_stamped, upper_rms_vals = asyncio.run(run())
+    assert lower_stamped == 0, f"expected lower soft-knee to omit vs_dt_rms, got {lower_stamped}/4"
+    assert upper_stamped >= 3, f"expected >=3/4 upper soft-knee frames to stamp vs_dt_rms, got {upper_stamped}/4"
+    assert all(v >= 1000.0 for v in upper_rms_vals) and max(upper_rms_vals) >= 2500.0, f"unexpected upper soft-knee vs_dt_rms: {upper_rms_vals}"

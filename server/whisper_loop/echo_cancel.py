@@ -468,6 +468,7 @@ class EchoCancelIn(FrameProcessor):
                 self.corr_gated += 1
             if level_hit:
                 self.level_gated += 1
+            _soft_knee_raw_gain = 0.0
             if corr_hit or level_hit:
                 _gain = self.res_gain
                 if level_hit and self.res_gain_erl_ref is not None and self._level_erl is not None:
@@ -491,6 +492,7 @@ class EchoCancelIn(FrameProcessor):
                     if _hi > _lo and _me > _lo:
                         _alpha = min(1.0, (_me - _lo) / (_hi - _lo))
                         _raw_gain = _gain + (1.0 - _gain) * (_alpha * _alpha)
+                        _soft_knee_raw_gain = _raw_gain
                     if self.level_soft_knee_release > 0.0:
                         _held = self._soft_knee_gain * self.level_soft_knee_release
                         if _raw_gain > _gain:
@@ -523,13 +525,19 @@ class EchoCancelIn(FrameProcessor):
                         e = e * self.res_gain; self.suppressed += 1
             md = dict(getattr(frame, "metadata", None) or {})
             _dt_gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
-            if (not corr_hit and not level_hit
+            if (not corr_hit
                     and self._level_erl is not None and _dt_gate_env > 1e6
                     and (self.res_rho is None or self.last_lag is not None or len(self.mic_hist) < self.H)):
-                _dt_eff_ratio = max(self.level_k or 4.0, 4.0) * self._level_erl
-                if self.level_max_ratio is not None:
-                    _dt_eff_ratio = min(_dt_eff_ratio, self.level_max_ratio)
-                if _m_e >= _dt_eff_ratio * _dt_gate_env:
+                if not level_hit:
+                    _dt_eff_ratio = max(self.level_k or 4.0, 4.0) * self._level_erl
+                    if self.level_max_ratio is not None:
+                        _dt_eff_ratio = min(_dt_eff_ratio, self.level_max_ratio)
+                    if _m_e >= _dt_eff_ratio * _dt_gate_env:
+                        md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
+                elif self.level_soft_knee and _soft_knee_raw_gain >= 0.25:
+                    # Upper half of soft-knee (instantaneous _alpha >= 0.5, not release decay):
+                    # stamp the already soft-knee-attenuated residual RMS so strong barge-in
+                    # onset frames right below level_k * erl * gate_env still count toward dt_fast.
                     md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
