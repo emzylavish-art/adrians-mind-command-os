@@ -104,11 +104,11 @@ Section "Companion"
       Delete "$INSTDIR\pair-request.txt"
       DetailPrint "Pairing script exit code: $PairResult"
       ${If} $PairResult != "0"
-        MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but pairing did not finish. Mint a new code and run Start menu, Adrian's Mind, Pair this PC."
+        MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but pairing did not finish. Mint a new code and run Start menu, Adrian's Mind, Pair this PC." /SD IDOK
       ${EndIf}
     ${Else}
       Delete "$INSTDIR\pair-request.txt"
-      MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but signed agent bundle verification failed. The pairing code was not stored or sent. Check the dashboard URL and retry from Start menu, Adrian's Mind, Pair this PC."
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The files are installed, but signed agent bundle verification failed. The pairing code was not stored or sent. Check the dashboard URL and retry from Start menu, Adrian's Mind, Pair this PC." /SD IDOK
     ${EndIf}
   ${Else}
     DetailPrint "Files installed. Pairing was left for Start menu, Adrian's Mind, Pair this PC."
@@ -117,31 +117,31 @@ Section "Companion"
 
 verify_request_open_failed:
   Delete "$INSTDIR\pair-request.txt"
-  MessageBox MB_OK|MB_ICONSTOP "Could not create the temporary dashboard URL request. No pairing code was stored."
+  MessageBox MB_OK|MB_ICONSTOP "Could not create the temporary dashboard URL request. No pairing code was stored." /SD IDOK
   Abort
 verify_request_write_failed:
   ClearErrors
   FileClose $0
   Delete "$INSTDIR\pair-request.txt"
-  MessageBox MB_OK|MB_ICONSTOP "Could not write the temporary dashboard URL request. No pairing code was stored."
+  MessageBox MB_OK|MB_ICONSTOP "Could not write the temporary dashboard URL request. No pairing code was stored." /SD IDOK
   Abort
 verify_request_close_failed:
   Delete "$INSTDIR\pair-request.txt"
-  MessageBox MB_OK|MB_ICONSTOP "Could not close the temporary dashboard URL request. No pairing code was stored."
+  MessageBox MB_OK|MB_ICONSTOP "Could not close the temporary dashboard URL request. No pairing code was stored." /SD IDOK
   Abort
 pair_request_open_failed:
   Delete "$INSTDIR\pair-request.txt"
-  MessageBox MB_OK|MB_ICONSTOP "Could not create the pairing request file. The pairing code was not sent."
+  MessageBox MB_OK|MB_ICONSTOP "Could not create the pairing request file. The pairing code was not sent." /SD IDOK
   Abort
 pair_request_write_failed:
   ClearErrors
   FileClose $0
   Delete "$INSTDIR\pair-request.txt"
-  MessageBox MB_OK|MB_ICONSTOP "Could not write the pairing request file. The pairing code was not sent."
+  MessageBox MB_OK|MB_ICONSTOP "Could not write the pairing request file. The pairing code was not sent." /SD IDOK
   Abort
 pair_request_close_failed:
   Delete "$INSTDIR\pair-request.txt"
-  MessageBox MB_OK|MB_ICONSTOP "Could not close the pairing request file. The pairing code was not sent."
+  MessageBox MB_OK|MB_ICONSTOP "Could not close the pairing request file. The pairing code was not sent." /SD IDOK
   Abort
 companion_section_done:
 SectionEnd
@@ -154,7 +154,7 @@ Section "Uninstall"
   DetailPrint "Per-user cleanup exit code: $PairResult"
   ${If} $PairResult != "0"
     SetErrorLevel 2
-    MessageBox MB_OK|MB_ICONSTOP "The per-user agent could not be fully stopped or removed (exit: $PairResult). The installer files were left in place so you can retry cleanup."
+    MessageBox MB_OK|MB_ICONSTOP "The per-user agent could not be fully stopped or removed (exit: $PairResult). The installer files were left in place so you can retry cleanup." /SD IDOK
     Abort
   ${EndIf}
 

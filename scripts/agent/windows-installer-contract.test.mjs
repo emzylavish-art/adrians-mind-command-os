@@ -125,6 +125,16 @@ test("NSIS runs cleanup and checks its exit status before deleting bundled helpe
   assert.match(section, /MessageBox MB_OK\|MB_ICONSTOP/);
 });
 
+test("every NSIS message box has a default response for silent execution", () => {
+  const messages = NSIS.match(/^\s*MessageBox\b[^\r\n]*$/gm) ?? [];
+  assert.ok(messages.length > 0, "installer and uninstaller should retain their user-facing failure messages");
+  for (const message of messages) {
+    assert.match(message, /\/SD IDOK(?:\s|$)/, `silent NSIS MessageBox must not block: ${message}`);
+  }
+  assert.match(NSIS, /SetErrorLevel 2\s+MessageBox MB_OK\|MB_ICONSTOP [^\r\n]*\/SD IDOK\s+Abort/);
+  assert.doesNotMatch(WINDOWS_SMOKE, /["']\/SD=IDOK["']/, "MessageBox /SD is script syntax, not a silent process argument");
+});
+
 test("PowerShell uninstall stops first and fails visibly on incomplete local cleanup", () => {
   const stop = indexOfOrFail(UNINSTALL, "& $stopScript");
   const removeStartup = indexOfOrFail(UNINSTALL, "Remove-ItemProperty -LiteralPath $runKey");

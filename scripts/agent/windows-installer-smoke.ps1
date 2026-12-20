@@ -124,7 +124,7 @@ function Invoke-StagedUninstall {
   try {
     # NSIS uninstallers normally self-copy and return before the copied process
     # exits. Run a staged copy with _?= so this process owns the real exit code.
-    return Invoke-WaitedProcess -FilePath $stagedUninstaller -ArgumentList @("/S", "/SD=IDOK", "_?=$InstallDirectory") -Operation $Operation
+    return Invoke-WaitedProcess -FilePath $stagedUninstaller -ArgumentList @("/S", "_?=$InstallDirectory") -Operation $Operation
   } finally {
     if (Test-Path -LiteralPath $stagingDirectory) {
       Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
@@ -221,7 +221,7 @@ try {
   # produced by makensis in the workflow before this script is called.
   $nsisInstallPath = Join-Path $TestRoot "nsis-install"
   Assert-True (-not $nsisInstallPath.Contains(" ")) "NSIS /D test path must not contain spaces"
-  $installExitCode = Invoke-WaitedProcess -FilePath $CompiledInstallerPath -ArgumentList @("/S", "/SD=IDOK", "/D=$nsisInstallPath") -Operation "NSIS silent install"
+  $installExitCode = Invoke-WaitedProcess -FilePath $CompiledInstallerPath -ArgumentList @("/S", "/D=$nsisInstallPath") -Operation "NSIS silent install"
   Assert-True ($installExitCode -eq 0) "NSIS silent install exited with $installExitCode"
   foreach ($name in @("Install-MindAgent.ps1", "Uninstall-MindAgent.ps1", "Emergency-Stop.ps1", "MindAgent.ps1", "Pair-Now.ps1", "Uninstall.exe")) {
     Assert-True (Test-Path -LiteralPath (Join-Path $nsisInstallPath $name) -PathType Leaf) "NSIS did not install $name"
