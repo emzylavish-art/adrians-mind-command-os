@@ -857,3 +857,230 @@ def test_ws_client_receives_pipeline_mode_on_connect_and_reconnect():
         mode_emits = [e for e in observed if e.get("type") == "pipeline.mode"]
         assert len(mode_emits) == 1
         assert mode_emits[0]["mode"] == mode
+
+
+def test_disconnect_interruption_cleanup_unit():
+    """Verify disconnect InterruptionFrame cuts PlaybackRef without wire 'interrupted' JSON,
+    drops stale pending SpeakStateForwarder events while keeping pipeline.mode, and BotSpeechTap
+    drops stale in-flight TTS frames."""
+    from pipecat.frames.frames import (
+        ClientConnectedFrame,
+        Frame,
+        InterruptionFrame,
+        OutputTransportMessageUrgentFrame,
+        TTSAudioRawFrame,
+        TTSStartedFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import (
+        AcousticBargeIn,
+        BotSpeechMonitor,
+        BotSpeechTap,
+        RawPcmSpeakSerializer,
+        SpeakStateForwarder,
+    )
+
+    async def _run():
+        # 1. RawPcmSpeakSerializer suppresses wire JSON for source="disconnect" while firing on_interruption
+        ser = RawPcmSpeakSerializer()
+        cut_count = 0
+
+        def _on_cut():
+            nonlocal cut_count
+            cut_count += 1
+
+        ser.on_interruption = _on_cut
+        ser._pending_bargein_ids.append("stale-bid-1")
+        ser.reset_session()
+        assert ser._pending_bargein_ids == []
+
+        disc = InterruptionFrame()
+        disc.metadata["source"] = "disconnect"
+        assert await ser.serialize(disc) is None
+        assert cut_count == 1
+
+        # Normal client/acoustic interruption still serializes JSON
+        norm = InterruptionFrame()
+        norm.metadata["source"] = "acoustic"
+        assert json.loads(await ser.serialize(norm)) == {"type": "interrupted", "source": "acoustic"}
+        assert cut_count == 2
+
+        # 2. SpeakStateForwarder drops stale Turn-1 pending events on disconnect but keeps pipeline.mode
+        fwd = SpeakStateForwarder()
+        fwd_out: list[Frame] = []
+
+        async def _fwd_cap(frame, direction=FrameDirection.DOWNSTREAM):
+            fwd_out.append(frame)
+
+        fwd.push_frame = _fwd_cap  # type: ignore[method-assign]
+        fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+        fwd.record({"type": "tts.chunk_played", "bytes": 640})
+        await fwd.process_frame(disc, FrameDirection.DOWNSTREAM)
+        # Only the InterruptionFrame itself should have been pushed (no stale tts.chunk_played)
+        assert fwd._pending == []
+        assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f in fwd_out)
+        assert any(isinstance(f, InterruptionFrame) for f in fwd_out)
+
+        # Next ClientConnectedFrame still receives pipeline.mode
+        fwd_out.clear()
+        await fwd.process_frame(ClientConnectedFrame(), FrameDirection.DOWNSTREAM)
+        msgs = [f.message for f in fwd_out if isinstance(f, OutputTransportMessageUrgentFrame)]
+        assert msgs == [{"type": "pipeline.mode", "mode": "pipecat"}]
+
+        # 3. BotSpeechTap drops stale in-flight TTS frames after mark_interrupted + AcousticBargeIn.reset()
+        mon = BotSpeechMonitor()
+        bi = AcousticBargeIn(mon, fast_dt_frames=4, fast_dt_min_rms=3500.0)
+        bi._dt_streak = 3
+        bi._dt_consec_hits = 2
+        bi._dt_misses = 1
+        bi._dt_onset_grace_used = True
+        bi.reset()
+        assert (bi._dt_streak, bi._dt_consec_hits, bi._dt_misses, bi._dt_onset_grace_used) == (0, 0, 0, False)
+
+        tap = BotSpeechTap(mon)
+        tap_out: list[Frame] = []
+
+        async def _tap_cap(frame, direction=FrameDirection.DOWNSTREAM):
+            tap_out.append(frame)
+
+        tap.push_frame = _tap_cap  # type: ignore[method-assign]
+        t1_start = TTSStartedFrame()
+        t1_start.metadata["vs_turn_src_id"] = 10
+        await tap.process_frame(t1_start, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is True
+
+        stale_audio = TTSAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1)
+        stale_audio.metadata["vs_turn_src_id"] = 10
+        inter = InterruptionFrame()
+        inter.metadata["source"] = "disconnect"
+        mon.mark_interrupted(inter.id)
+        assert mon.speaking is False
+
+        tap_out.clear()
+        await tap.process_frame(stale_audio, FrameDirection.DOWNSTREAM)
+        assert tap_out == []
+        assert mon.stale_frames_ignored == 1
+
+    asyncio.run(_run())
+
+
+def test_ws_mid_speech_disconnect_and_fast_reconnect_zero_stale_audio():
+    """Live loopback WS test via build_ws_processors: disconnecting mid-TTS must fire
+    build_ws_processors' on_client_disconnected handler, cut queued playback, and leave
+    a fast-reconnecting client with 0B of stale Turn-1 audio and only pipeline.mode."""
+    from pipecat.frames.frames import (
+        Frame,
+        TTSAudioRawFrame,
+        TTSStartedFrame,
+        TTSStoppedFrame,
+        TranscriptionFrame,
+    )
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+    from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+    from ws_server import build_ws_processors, build_ws_transport
+
+    class _LongStubTTS(FrameProcessor):
+        """Emits 60 x 20ms PCM chunks (1.2s) on TranscriptionFrame so ws1 can disconnect mid-stream."""
+
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self._task: asyncio.Task | None = None
+            self.interrupted_by_disconnect: bool = False
+
+        async def _stream_audio(self, src_id: int) -> None:
+            start = TTSStartedFrame()
+            start.metadata["vs_turn_src_id"] = src_id
+            await self.push_frame(start, FrameDirection.DOWNSTREAM)
+            chunk = b"\x10\x00" * 320
+            for _ in range(60):
+                af = TTSAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1)
+                af.metadata["vs_turn_src_id"] = src_id
+                await self.push_frame(af, FrameDirection.DOWNSTREAM)
+                await asyncio.sleep(0.015)
+            stop = TTSStoppedFrame()
+            stop.metadata["vs_turn_src_id"] = src_id
+            await self.push_frame(stop, FrameDirection.DOWNSTREAM)
+
+        async def process_frame(self, frame: Frame, direction: FrameDirection):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, InterruptionFrame):
+                if (getattr(frame, "metadata", None) or {}).get("source") == "disconnect":
+                    self.interrupted_by_disconnect = True
+                if self._task is not None and not self._task.done():
+                    self._task.cancel()
+                    try:
+                        await self._task
+                    except asyncio.CancelledError:
+                        pass
+                await self.push_frame(frame, direction)
+                return
+            await self.push_frame(frame, direction)
+            if isinstance(frame, TranscriptionFrame):
+                if self._task is not None and not self._task.done():
+                    self._task.cancel()
+                self._task = asyncio.create_task(self._stream_audio(frame.id))
+
+    port = _free_port()
+
+    async def _run():
+        transport = build_ws_transport(host="127.0.0.1", port=port)
+        procs = build_ws_processors(
+            transport=transport,
+            mode="pipecat",
+            use_real_local=False,
+            forward_speak_events=True,
+        )
+        long_tts = _LongStubTTS()
+        procs = [long_tts if type(p).__name__ == "StubTTS" else p for p in procs]
+        pipeline = Pipeline(procs)
+        worker = PipelineWorker(
+            pipeline,
+            params=PipelineParams(audio_in_sample_rate=16000, audio_out_sample_rate=16000),
+            enable_rtvi=False,
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            c1_audio = 0
+            async with websockets.connect(f"ws://127.0.0.1:{port}") as ws1:
+                await ws1.send(json.dumps({"type": "text", "text": "long turn one"}))
+                deadline = asyncio.get_running_loop().time() + 3.0
+                while asyncio.get_running_loop().time() < deadline:
+                    msg = await asyncio.wait_for(ws1.recv(), timeout=1.0)
+                    if isinstance(msg, bytes):
+                        c1_audio += len(msg)
+                        if c1_audio >= 640:
+                            break
+            assert c1_audio >= 640
+            await asyncio.sleep(0.02)
+            assert long_tts.interrupted_by_disconnect is True
+
+            c2_audio = 0
+            c2_json: list[dict] = []
+            async with websockets.connect(f"ws://127.0.0.1:{port}") as ws2:
+                deadline = asyncio.get_running_loop().time() + 0.5
+                while asyncio.get_running_loop().time() < deadline:
+                    try:
+                        msg = await asyncio.wait_for(ws2.recv(), timeout=0.15)
+                    except asyncio.TimeoutError:
+                        break
+                    if isinstance(msg, bytes):
+                        c2_audio += len(msg)
+                    else:
+                        c2_json.append(json.loads(msg))
+            assert c2_audio == 0, f"expected 0B stale Turn-1 audio on reconnect, got {c2_audio}B"
+            assert [m.get("type") for m in c2_json] == ["pipeline.mode"], f"unexpected reconnect events: {c2_json}"
+        finally:
+            await worker.cancel()
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())

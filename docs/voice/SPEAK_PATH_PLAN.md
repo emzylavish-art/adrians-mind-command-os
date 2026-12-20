@@ -1616,3 +1616,26 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g`: 4/4 PASS (`multiturn_16k` `b1=143.97ms, b2=304.12ms`, `multiturn_phone_8k` `b1=144.34ms, b2=304.62ms`, `phone_3g_8k` `echo_only inter=0`, `acoustic_bargein onset=231.29ms, t2_v2v=387.68ms`).
     - `4g_louder_reverb`: 6/6 PASS (`phone_4g_8k` `onset=188.68ms, t2_v2v=392.14ms`).
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+### Cycle 178 (2026-12-20): Cut Active TTS & Reset Pipeline State on Mid-Speech WebSocket Client Disconnect
+
+- **Root cause**:
+  - Live loopback WebSocket reproduction with real local CPU models (`hands_free=True`, 4-sentence Turn-1 reply) showed that disconnecting a client mid-TTS left `LocalLLM` / `PiperTTS` synthesizing and `SingleClientWebsocketServerOutputTransport` holding queued Turn-1 audio:
+    - `SingleClientWebsocketServerTransport._on_client_disconnected` detached `_output._websocket = None` without injecting an `InterruptionFrame`.
+    - On a 5 ms reconnect (`ws2`), the reconnecting client inherited **48,640 B (~1.52 s) of stale Turn-1 audio** and hundreds of stale `tts.chunk_played` / `tts.start` / `tts.end` events, while `BotSpeechMonitor.speaking` remained `True` and `PlaybackRef` retained Turn-1 echo reference.
+- **Implementation**:
+  - `server/pipecat/ws_server.py`:
+    - Attached a single replaceable `on_client_disconnected` cleanup hook in `build_ws_processors()` that creates `InterruptionFrame(metadata={"source": "disconnect"})`, synchronously cuts `BotSpeechMonitor` (`mark_interrupted(inter.id)`), `AcousticBargeIn` (`reset()`), `EchoCancelIn.ref` (`cut()`), `SpeakStateForwarder` (`drop_pending()`), and `RawPcmSpeakSerializer` (`reset_session()`), and pushes the `InterruptionFrame` downstream from `transport.input()` to cancel active LLM/TTS synthesis and flush queued output audio.
+    - Updated `RawPcmSpeakSerializer.serialize()` to fire `on_interruption()` while returning `None` for `source="disconnect"` so a fast-reconnecting client never receives a spurious `{"type": "interrupted"}` control frame.
+    - Updated `SpeakStateForwarder.process_frame()` to clear `_pending` on `source="disconnect"` interruptions while retaining `_last_mode_event` for the next `ClientConnectedFrame`.
+    - Updated `BotSpeechMonitor.on_frame()` / `BotSpeechTap.process_frame()` to drop stale in-flight TTS frames whose frame/turn ID predates `_cut_below_id`.
+  - `server/pipecat/test_ws_server.py`: added `test_disconnect_interruption_cleanup_unit` and live loopback `test_ws_mid_speech_disconnect_and_fast_reconnect_zero_stale_audio`.
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - Live real-local mid-TTS disconnect + 5 ms reconnect repro: **48,640 B -> 0 B** stale Turn-1 audio, reconnect JSON = `["pipeline.mode"]` only, `mon.speaking=False`, `ref.cut_active=True`, followed by clean Turn-2 (`t2_audio=2,560 B`, `stt.final` received).
+  - Full unit test suite (`pytest -q`): **171 passed** in 22.96 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 412.5 ms, `pipecat_ws` 10.3 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 53.3 ms).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle178.json`): **4/4 PASS** (`preload_ms=659.31`, `handoff_wifi_to_3g_8k` `b1=144.53ms, b2=416.56ms, bleed=0/0B, post_t3_false=0`, `handoff_3g_to_wifi_8k` `b1=244.75ms, b2=324.03ms, bleed=0/0B, post_t3_false=0`, `ambient_bursts_reverb_16k__echo_only` `inter=0`, `ambient_bursts_reverb_16k__acoustic_bargein` `b1=144.49ms, b2=305.62ms, bleed=0/0B, post_t3_false=0`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle178.json`): **4/4 PASS** (`preload_ms=771.16`, `multiturn_16k` `b1=123.92ms, b2=304.83ms, bleed=0/0B, post_t3_false=0`, `multiturn_phone_8k` `b1=144.53ms, b2=304.02ms, bleed=0/0B, post_t3_false=0`, `phone_3g_8k__echo_only` `inter=0, bleed=0B`, `phone_3g_8k__acoustic_bargein` `onset=248.88ms, t2_v2v=223.49ms, bleed=0B, ul_drops=41`).
+    - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)** (`louder_16k_-6db` `echo_only inter=0`, `bargein onset=143.29ms, t2_v2v=209.13ms, bleed=0B`; `louder_phone_8k_-6db` `echo_only inter=0`, `bargein onset=144.07ms, t2_v2v=259.26ms, bleed=0B`; `phone_4g_8k` `echo_only inter=0`, `bargein onset=183.79ms, t2_v2v=228.96ms, bleed=0B`).
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

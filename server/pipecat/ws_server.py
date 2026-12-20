@@ -120,6 +120,9 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self.on_audio_out: Callable[[bytes, int], None] | None = None
         self.on_interruption: Callable[[], None] | None = None
 
+    def reset_session(self) -> None:
+        self._pending_bargein_ids.clear()
+
     async def serialize(self, frame: Frame) -> str | bytes | None:
         if self.should_ignore_frame(frame):
             return None
@@ -151,8 +154,10 @@ class RawPcmSpeakSerializer(FrameSerializer):
         if isinstance(frame, InterruptionFrame):
             if self.on_interruption is not None:
                 self.on_interruption()
-            payload: dict[str, Any] = {"type": "interrupted"}
             src = (getattr(frame, "metadata", None) or {}).get("source")
+            if src == "disconnect":
+                return None
+            payload: dict[str, Any] = {"type": "interrupted"}
             if src:
                 payload["source"] = str(src)
             elif self._pending_bargein_ids:
@@ -225,6 +230,9 @@ class SpeakStateForwarder(FrameProcessor):
             self._last_mode_event = dict(event)
         self._pending.append(event)
 
+    def drop_pending(self) -> None:
+        self._pending.clear()
+
     async def _flush(self) -> None:
         while self._pending:
             ev = self._pending.pop(0)
@@ -235,6 +243,13 @@ class SpeakStateForwarder(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if (
+            isinstance(frame, InterruptionFrame)
+            and (getattr(frame, "metadata", None) or {}).get("source") == "disconnect"
+        ):
+            self._pending.clear()
+            await self.push_frame(frame, direction)
+            return
         if (
             isinstance(frame, ClientConnectedFrame)
             and self._last_mode_event is not None
@@ -292,15 +307,15 @@ class BotSpeechMonitor:
         fid = getattr(frame, "id", None)
         return fid is not None and int(fid) < self._cut_below_id
 
-    def on_frame(self, frame: Frame) -> None:
+    def on_frame(self, frame: Frame) -> bool:
         now = self._clock()
         if isinstance(frame, InterruptionFrame):
             self.mark_interrupted(getattr(frame, "id", 0) or 0)
-            return
+            return True
         if isinstance(frame, (TTSStartedFrame, TTSAudioRawFrame, OutputAudioRawFrame, TTSStoppedFrame)):
             if self._is_stale(frame):
                 self.stale_frames_ignored += 1
-                return
+                return False
         if isinstance(frame, TTSStartedFrame):
             self._synthesizing = True
             self._play_end = max(self._play_end, now)
@@ -311,10 +326,15 @@ class BotSpeechMonitor:
             self._play_end = max(self._play_end, now) + dur_s
         elif isinstance(frame, TTSStoppedFrame):
             self._synthesizing = False
+        return True
 
 
 class BotSpeechTap(FrameProcessor):
-    """Pass-through tap updating BotSpeechMonitor on TTS start/audio/stop and interruptions."""
+    """Pass-through tap updating BotSpeechMonitor on TTS start/audio/stop and interruptions.
+
+    Drops stale in-flight TTS frames whose frame/turn ID predates the latest InterruptionFrame
+    so neither barge-in nor mid-speech disconnect can leak stale audio to the output transport.
+    """
 
     def __init__(self, monitor: BotSpeechMonitor, **kwargs):
         super().__init__(**kwargs)
@@ -323,7 +343,8 @@ class BotSpeechTap(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if direction == FrameDirection.DOWNSTREAM:
-            self.monitor.on_frame(frame)
+            if not self.monitor.on_frame(frame):
+                return
         await self.push_frame(frame, direction)
 
 
@@ -359,14 +380,17 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_consec_hits: int = 0
         self._dt_onset_grace_used: bool = False
 
+    def reset(self) -> None:
+        self._dt_streak = 0
+        self._dt_misses = 0
+        self._dt_consec_hits = 0
+        self._dt_onset_grace_used = False
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
-            self._dt_streak = 0
-            self._dt_misses = 0
-            self._dt_consec_hits = 0
-            self._dt_onset_grace_used = False
+            self.reset()
             await self.push_frame(frame, direction)
             return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
@@ -516,6 +540,36 @@ def build_ws_processors(
 
     fwd = SpeakStateForwarder(emit=emit) if forward_speak_events else None
     bridge_emit = fwd.record if fwd is not None else (emit or (lambda ev: None))
+    ser = getattr(getattr(transport, "_params", None), "serializer", None)
+
+    def _attach_disconnect_handler(
+        monitor_ref: BotSpeechMonitor | None = None,
+        bargein_ref: AcousticBargeIn | None = None,
+        ec_ref: Any = None,
+    ) -> None:
+        async def _on_disconnect() -> None:
+            inter = InterruptionFrame()
+            inter.metadata["source"] = "disconnect"
+            if monitor_ref is not None:
+                monitor_ref.mark_interrupted(inter.id)
+            if bargein_ref is not None:
+                bargein_ref.reset()
+            if ec_ref is not None:
+                ec_ref.ref.cut()
+            if fwd is not None:
+                fwd.drop_pending()
+            if isinstance(ser, RawPcmSpeakSerializer):
+                ser.reset_session()
+            await transport.input().push_frame(inter, FrameDirection.DOWNSTREAM)
+
+        already_hooked = hasattr(transport, "_vs_disconnect_cb")
+        transport._vs_disconnect_cb = _on_disconnect  # type: ignore[attr-defined]
+        if not already_hooked:
+            @transport.event_handler("on_client_disconnected")
+            async def _vs_on_client_disconnected(_transport, _websocket):
+                cb = getattr(_transport, "_vs_disconnect_cb", None)
+                if cb is not None:
+                    await cb()
 
     if use_real_local:
         if hands_free:
@@ -535,8 +589,8 @@ def build_ws_processors(
             for p in wl_procs[1:]
         ]
         ec_proc = next((p for p in middle if type(p).__name__ == "EchoCancelIn"), None)
-        ser = getattr(getattr(transport, "_params", None), "serializer", None)
         monitor: BotSpeechMonitor | None = None
+        bargein_proc: AcousticBargeIn | None = None
         if acoustic_bargein:
             vad_idx = next(
                 (i for i, p in enumerate(middle) if type(p).__name__ == "VADProcessor"),
@@ -544,7 +598,8 @@ def build_ws_processors(
             )
             if vad_idx is not None:
                 monitor = BotSpeechMonitor()
-                middle.insert(vad_idx + 1, AcousticBargeIn(monitor))
+                bargein_proc = AcousticBargeIn(monitor)
+                middle.insert(vad_idx + 1, bargein_proc)
                 bridge_idx = next(
                     (i for i, p in enumerate(middle) if isinstance(p, SpeakStateBridge)),
                     len(middle) - 1,
@@ -560,6 +615,7 @@ def build_ws_processors(
                     )
             ser.on_audio_out = ec_proc.ref.write
             ser.on_interruption = ec_proc.ref.cut
+        _attach_disconnect_handler(monitor_ref=monitor, bargein_ref=bargein_proc, ec_ref=ec_proc)
         return [
             transport.input(),
             *middle,
@@ -567,6 +623,7 @@ def build_ws_processors(
             transport.output(),
         ]
 
+    _attach_disconnect_handler()
     return [
         transport.input(),
         StubSTT(),
