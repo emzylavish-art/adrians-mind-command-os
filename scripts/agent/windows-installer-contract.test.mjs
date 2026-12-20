@@ -221,10 +221,11 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_SMOKE, /-ReturnToCaller -LocalOnly/);
   assert.match(WINDOWS_SMOKE, /Set-Content -LiteralPath '\$workerReadyLiteral' -Value 'ready'/);
   assert.ok(WINDOWS_SMOKE.includes("while (`$true) { Start-Sleep -Seconds 1 }"), "the native stop test must use a harmless non-network fixture process");
-  const workerStart = indexOfOrFail(WINDOWS_SMOKE, '$StopTestWorkerProcess = Start-Process -FilePath $WorkerPowerShell');
-  const workerStop = indexOfOrFail(WINDOWS_SMOKE, '& $EmergencyStopScript -ReturnToCaller -LocalOnly');
-  const workerExitCheck = indexOfOrFail(WINDOWS_SMOKE, '$StopTestWorkerProcess.WaitForExit(10000)');
-  const workerMocks = WINDOWS_SMOKE.indexOf("\n  Install-TestMocks\n", workerStop);
+  const smokeForOrdering = WINDOWS_SMOKE.replace(/\r\n/g, "\n");
+  const workerStart = indexOfOrFail(smokeForOrdering, '$StopTestWorkerProcess = Start-Process -FilePath $WorkerPowerShell');
+  const workerStop = indexOfOrFail(smokeForOrdering, '& $EmergencyStopScript -ReturnToCaller -LocalOnly');
+  const workerExitCheck = indexOfOrFail(smokeForOrdering, '$StopTestWorkerProcess.WaitForExit(10000)');
+  const workerMocks = smokeForOrdering.indexOf("\n  Install-TestMocks\n", workerStop);
   assert.ok(workerMocks !== -1 && workerStart < workerStop && workerStop < workerExitCheck && workerExitCheck < workerMocks, "the live fixture worker must be stopped before rollback mocks are installed");
   assert.match(WINDOWS_SMOKE, /emergency stop did not terminate the disposable matching PowerShell worker/);
   assert.match(WINDOWS_WORKFLOW, /"on":/);
