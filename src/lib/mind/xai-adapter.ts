@@ -38,6 +38,8 @@ export type XaiUnavailable = {
   text: "";
   model: string | null;
   usage: null;
+  /** True when a request reached the xAI endpoint; false when nothing was sent. */
+  dispatched?: boolean;
 };
 
 export type XaiOk = {
@@ -56,7 +58,7 @@ export type XaiResult = XaiOk | XaiUnavailable;
 function unavailable(
   reason: XaiUnavailableReason,
   error: string,
-  extra: Partial<Pick<XaiUnavailable, "status" | "requestId" | "latencyMs" | "model">> = {},
+  extra: Partial<Pick<XaiUnavailable, "status" | "requestId" | "latencyMs" | "model" | "dispatched">> = {},
 ): XaiUnavailable {
   return {
     ok: false,
@@ -69,6 +71,7 @@ function unavailable(
     text: "",
     model: extra.model ?? null,
     usage: null,
+    ...(extra.dispatched === undefined ? {} : { dispatched: extra.dispatched }),
   };
 }
 
@@ -76,6 +79,7 @@ function missingKey(): XaiUnavailable {
   return unavailable(
     "missing_key",
     "XAI_API_KEY is missing. Grok is unavailable. Nothing was sent and nothing was persisted as a model reply.",
+    { dispatched: false },
   );
 }
 
@@ -83,6 +87,7 @@ function malformedKey(): XaiUnavailable {
   return unavailable(
     "malformed_key",
     "XAI_API_KEY is malformed. Grok is unavailable. Nothing was sent and nothing was persisted as a model reply.",
+    { dispatched: false },
   );
 }
 
@@ -90,6 +95,7 @@ function managementKeyMisconfigured(): XaiUnavailable {
   return unavailable(
     "misconfigured_management_key",
     "misconfigured: management key. XAI_API_KEY matches XAI_MANAGEMENT_KEY and cannot be used for inference. Nothing was sent and nothing was persisted as a model reply.",
+    { dispatched: false },
   );
 }
 
@@ -374,7 +380,7 @@ export async function callXaiChat(input: {
   const circuitKey = input.circuitKey ?? "xai:chat";
   const admitted = circuits ? circuits.admit(circuitKey) : null;
   if (admitted && !admitted.allowed) {
-    return unavailable("rate_limited", "xAI is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", { latencyMs: 0, model });
+    return unavailable("rate_limited", "xAI is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", { latencyMs: 0, model, dispatched: false });
   }
   let attempt = 0;
 
@@ -405,7 +411,7 @@ export async function callXaiChat(input: {
         isTimeout
           ? "xAI request timed out. Nothing was persisted as a model reply."
           : "xAI could not be reached. Nothing was persisted as a model reply.",
-        { latencyMs: Date.now() - started, model },
+        { latencyMs: Date.now() - started, model, dispatched: true },
       );
     }
 
@@ -425,6 +431,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
 
@@ -439,6 +446,7 @@ export async function callXaiChat(input: {
           requestId,
           latencyMs,
           model,
+          dispatched: true,
         });
       }
       settleCircuit(circuits, circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
@@ -447,6 +455,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
 
@@ -465,6 +474,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
     const text = payload.choices?.[0]?.message?.content ?? "";
@@ -475,6 +485,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
     circuits?.success(circuitKey);

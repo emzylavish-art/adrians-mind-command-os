@@ -69,3 +69,28 @@ test("a connected fleet model call uses an owner-scoped provider breaker, not a 
   assert.equal(calls >= 0, true);
   assert.doesNotMatch(result.ok ? "" : result.error, /openai is paused after repeated upstream failures/);
 });
+
+test("a paused grok breaker records the fleet step as not_sent, not unknown money", async (t) => {
+  const { sharedProviderCircuits } = await import("./integration-resilience.ts");
+  const origFetch = globalThis.fetch;
+  const origKey = process.env.XAI_API_KEY;
+  process.env.XAI_API_KEY = "xai-" + "a".repeat(40);
+  let fetches = 0;
+  globalThis.fetch = (async () => { fetches += 1; return new Response("{}", { status: 503 }); }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (origKey === undefined) delete process.env.XAI_API_KEY; else process.env.XAI_API_KEY = origKey;
+    sharedProviderCircuits.reset();
+  });
+  const key = "owner:owner-paused:grok";
+  for (let i = 0; i < 10; i += 1) sharedProviderCircuits.failure(key, { status: 503 });
+  assert.equal(sharedProviderCircuits.snapshot(key)?.state, "open");
+  const out = await executeConnectedFleetStep("owner-paused", {
+    action: "model", runId: "run-paused", stepId: "step-1",
+    goal: "Summarize", instructions: "Be concise.", results: [], provider: "grok",
+  } as unknown as Parameters<typeof executeConnectedFleetStep>[1]);
+  assert.equal(out.ok, false);
+  assert.match(out.ok ? "" : out.error, /paused after repeated upstream failures/);
+  assert.equal(fetches, 0, "the open breaker sent nothing");
+  assert.equal(out.outcome, "not_sent", "nothing reached xAI: the paid reservation must not be marked unknown");
+});
