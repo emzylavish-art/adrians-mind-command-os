@@ -509,13 +509,13 @@ def test_hands_free_fast_dt_defaults_wired():
     from unittest.mock import patch
     from ws_server import AcousticBargeIn, BotSpeechMonitor, HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
 
-    assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_FRAMES"] == "5"
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_FRAMES"] == "4"
     assert HANDS_FREE_ECHO_DEFAULTS["VS_ACOUSTIC_FAST_DT_MIN_RMS"] == "3500"
     env: dict[str, str] = {}
     apply_hands_free_echo_defaults(env)
     with patch.dict(os.environ, env, clear=False):
         bi = AcousticBargeIn(BotSpeechMonitor())
-        assert bi.fast_dt_frames == 5
+        assert bi.fast_dt_frames == 4
         assert bi.fast_dt_min_rms == 3500.0
 
 
@@ -741,5 +741,64 @@ def test_piper_tts_stamps_turn_src_id_on_tts_frames():
         tts_frames = [f for f in pushed if isinstance(f, (TTSStartedFrame, TTSAudioRawFrame, TTSStoppedFrame))]
         assert len(tts_frames) == 3
         assert all(f.metadata.get("vs_turn_src_id") == 42 for f in tts_frames)
+
+    asyncio.run(_run())
+
+
+def test_acoustic_bargein_fast_dt_4frame_3g_ul_drop_and_burst_rejection():
+    """With fast_dt_frames=4 (80 ms), a short first word losing 1 of 5 frames to 3G UL drop still
+    triggers dt_fast on word 1 (avoiding 740-826 ms word-2 fallback), while 2-frame (40 ms) and
+    3-frame (60 ms) ambient bursts and alternating 1-frame spikes never false-trigger."""
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor
+
+    async def _run():
+        silence = b"\x00\x00" * 320
+
+        # 1. 4 strong frames across a single 3G UL drop (seed=171 pattern) fires on word 1
+        mon1 = BotSpeechMonitor()
+        mon1.speaking = True
+        bi1 = AcousticBargeIn(mon1, fast_dt_frames=4, fast_dt_min_rms=3500.0)
+        pushed1 = []
+        async def _cap1(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed1.append(frame)
+        bi1.push_frame = _cap1  # type: ignore[method-assign]
+        for rms in (5444.0, 7950.0, 8859.0, None, 8939.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            if rms is not None:
+                f.metadata["vs_dt_rms"] = rms
+            await bi1.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi1.bargeins == 1
+        assert bi1.fast_dt_bargeins == 1
+        assert any(isinstance(fr, InterruptionFrame) and fr.metadata.get("trigger") == "dt_fast" for fr in pushed1)
+
+        # 2. Periodic 3-frame (60 ms) ambient bursts separated by 3 silences never trigger
+        mon2 = BotSpeechMonitor()
+        mon2.speaking = True
+        bi2 = AcousticBargeIn(mon2, fast_dt_frames=4, fast_dt_min_rms=3500.0)
+        bi2.push_frame = lambda *_a, **_kw: asyncio.sleep(0)  # type: ignore[method-assign]
+        for _ in range(6):
+            for rms in (6000.0, 5800.0, 5200.0, None, None, None):
+                f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+                if rms is not None:
+                    f.metadata["vs_dt_rms"] = rms
+                await bi2.process_frame(f, FrameDirection.DOWNSTREAM)
+            assert bi2._dt_streak == 0
+        assert bi2.bargeins == 0
+
+        # 3. Alternating 1-frame spikes stay capped <=2 and never trigger
+        mon3 = BotSpeechMonitor()
+        mon3.speaking = True
+        bi3 = AcousticBargeIn(mon3, fast_dt_frames=4, fast_dt_min_rms=3500.0)
+        bi3.push_frame = lambda *_a, **_kw: asyncio.sleep(0)  # type: ignore[method-assign]
+        for _ in range(10):
+            for rms in (9000.0, None):
+                f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+                if rms is not None:
+                    f.metadata["vs_dt_rms"] = rms
+                await bi3.process_frame(f, FrameDirection.DOWNSTREAM)
+            assert bi3._dt_streak <= 2
+        assert bi3.bargeins == 0
 
     asyncio.run(_run())
