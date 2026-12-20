@@ -51,12 +51,32 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   }
   const read = await readJsonObjectBody(request, MAX_BODY);
   if (!read.ok) return json({ ok: false, error: read.error, log: [] }, read.status);
-  const body: { goal?: unknown; projects?: unknown; chats?: unknown; notes?: unknown; modelTier?: unknown; images?: unknown; operationId?: unknown; projectId?: unknown; taskId?: unknown; provider?: unknown; freeOnly?: unknown } = read.body;
+  const body: { goal?: unknown; projects?: unknown; chats?: unknown; notes?: unknown; modelTier?: unknown; images?: unknown; operationId?: unknown; projectId?: unknown; taskId?: unknown; provider?: unknown; freeOnly?: unknown; skillId?: unknown } = read.body;
   if (body.operationId !== undefined && (typeof body.operationId !== "string" || !/^[A-Za-z0-9:_-]{1,180}$/.test(body.operationId))) return json({ ok: false, dispatched: false, error: "The agent operation identity is invalid. Nothing was sent.", log: [] }, 400);
   if ([['projectId', 160], ['taskId', 240]].some(([key, max]) => { const value = read.body[String(key)]; return value != null && (typeof value !== "string" || !value.trim() || value.length > Number(max) || /\p{Cc}/u.test(value)); })) return json({ ok: false, dispatched: false, error: "The agent project or task scope is invalid. Nothing was sent.", log: [] }, 400);
   if (read.body.expectedOwnerId !== undefined && read.body.expectedOwnerId !== userId) return json({ ok: false, error: "The signed-in account changed. Nothing was called.", log: [], dispatched: false, retryable: false }, 409);
   const goal = typeof body.goal === "string" ? body.goal : "";
-  const rawProvider = typeof body.provider === "string" ? body.provider.trim() : "";
+  const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
+  const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
+  if (body.skillId !== undefined && (native || savedRead)) return json({ ok: false, dispatched: false, error: "Connector commands use their authorized direct-read route, not a Skill Forge model route. Nothing was sent.", log: [] }, 400);
+  if (body.skillId !== undefined && !goal.trim()) return json({ ok: false, dispatched: false, error: "A goal is required for a Skill Forge model route. Nothing was sent.", log: [] }, 400);
+  const requestedProvider = typeof body.provider === "string" ? body.provider.trim() : "";
+  let skillModelRoute: { skillId: string; model: string; recovered: boolean; source: "preferred" | "free_fallback" } | null = null;
+  if (body.skillId !== undefined) {
+    if (typeof body.skillId !== "string" || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(body.skillId)) return json({ ok: false, dispatched: false, error: "The Skill Forge model route identity is invalid. Nothing was sent.", log: [] }, 400);
+    if (requestedProvider && !["openrouter", "nemotron"].includes(requestedProvider.toLowerCase())) return json({ ok: false, dispatched: false, error: "A Skill Forge model route is free-only OpenRouter and cannot be combined with another provider selection.", log: [] }, 400);
+    if (Array.isArray(body.images) && body.images.length > 0) return json({ ok: false, dispatched: false, error: "Skill Forge model routes are text-only. Remove attachments; no model request was sent.", log: [] }, 400);
+    try {
+      const [{ resolveOwnerSkillModelRoute }, { getSql }] = await Promise.all([import("./skills/model-routing.server.ts"), import("../db.ts")]);
+      const resolved = await resolveOwnerSkillModelRoute(userId, body.skillId, await getSql());
+      if (!resolved.ok) return json({ ok: false, dispatched: false, error: resolved.error, log: [] }, resolved.status);
+      skillModelRoute = resolved.route;
+    } catch {
+      return json({ ok: false, dispatched: false, error: "Owner Skill Forge or model-catalogue state could not be verified. No model request was sent.", log: [] }, 503);
+    }
+  }
+  const rawProvider = skillModelRoute ? "openrouter" : requestedProvider;
+  const freeOnly = skillModelRoute !== null || read.body.freeOnly === true;
   const customSelection = rawProvider.startsWith("custom:") ? parseCustomProviderChoice(rawProvider) : null;
   if (customSelection && !customSelection.ok) return json({ ok: false, error: customSelection.error, log: [] }, 400);
   if (rawProvider && !["grok", "groq", "openai", "nemotron", "openrouter"].includes(rawProvider.toLowerCase()) && !rawProvider.startsWith("custom:")) return json({ ok: false, error: "That agent provider is not available. Nothing was sent.", log: [] }, 400);
@@ -65,9 +85,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     : ["nemotron", "openrouter"].includes(rawProvider.toLowerCase()) ? "openrouter" as const
     : rawProvider.toLowerCase() === "openai" ? "openai" as const : rawProvider.toLowerCase() === "groq" ? "groq" as const : "xai" as const;
   if (agentProvider === "groq" && !savedProviderSelection) return json({ ok: false, dispatched: false, error: "Groq agent runs require the signed-in owner’s encrypted API connection. Select the saved Groq model; server-wide keys are not used for interactive accounts.", log: [] }, 403);
-  const native = (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? nativeReadRequest(goal) : null;
-  const savedRead = !native && (body.images == null || (Array.isArray(body.images) && body.images.length === 0)) ? savedReadIntent(goal) : null;
-  if (read.body.freeOnly === true && !native && !savedRead && !savedProviderSelection && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires an explicit OpenRouter free model. Nothing was sent.", log: [] }, 403);
+  if (freeOnly && !native && !savedRead && !savedProviderSelection && agentProvider !== "openrouter") return json({ ok: false, error: "Free-only mode requires an explicit OpenRouter free model. Nothing was sent.", log: [] }, 403);
   const tierField = parseModelTierField(body.modelTier);
   if (!tierField.ok) return json({ ok: false, error: tierField.error, log: [] }, 400);
   const { haltIsOn } = await import("./halt.server");
@@ -110,7 +128,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   const ws = currentContext.workspace;
   const tier = resolveModelTier(tierField.tier, goal || (Array.isArray(body.images) && body.images.length ? "image" : ""), process.env);
   if (agentProvider === "openrouter" || savedProviderSelection) {
-    tier.model = savedProviderSelection?.model ?? NEMOTRON_MODEL;
+    tier.model = skillModelRoute?.model ?? savedProviderSelection?.model ?? NEMOTRON_MODEL;
     tier.params = { ...tier.params, temperature: 0.2, max_tokens: 500 };
   } else if (agentProvider === "openai") {
     const selectedProvider = selectProvider(agentProvider, process.env);
@@ -125,7 +143,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
   let savedProviderRoute: { providerId: string; openRouterFree: boolean } | undefined;
   if (savedProviderSelection) {
     if (images.length) return json({ ok: false, error: "The selected connected provider's tool workflow is text-only. Remove attachments; no other model was substituted.", log: [] }, 400);
-    const selected = await validateCustomAgentProviderSelection(userId, savedProviderSelection, { freeOnly: read.body.freeOnly === true });
+    const selected = await validateCustomAgentProviderSelection(userId, savedProviderSelection, { freeOnly });
     if (!selected.ok) return json({ ok: false, error: selected.error, log: [] }, 409);
     savedProviderRoute = selected;
   }
@@ -133,7 +151,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     const pricing = await refreshVerifiedFreePricing(userId);
     if (!pricing.ok) return json({ ok: false, error: "OpenRouter free pricing could not be verified right now. No model request was sent.", log: [] }, 503);
   }
-  const workspaceTools = createAgentWorkspaceReadTools(ws, {
+  const workspaceTools = skillModelRoute ? [] : createAgentWorkspaceReadTools(ws, {
     refresh: async () => {
       const current = await readAuthorizedAgentContext(userId, read.body);
       if (!current.ok) throw new Error(current.error);
@@ -141,17 +159,19 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     },
     isHalted: () => haltIsOn(userId),
   });
-  const researchTools = createAgentResearchTools(userId, { enabled: ws.toolPermissions?.research_web !== false, freeOnly: read.body.freeOnly === true });
-  const accountTools = createAgentAccountReadTools(userId);
+  const researchTools = skillModelRoute ? [] : createAgentResearchTools(userId, { enabled: ws.toolPermissions?.research_web !== false, freeOnly });
+  const accountTools = skillModelRoute ? [] : createAgentAccountReadTools(userId);
   let connectedTools: Awaited<ReturnType<typeof createAgentReadOnlyTools>> = [];
-  try {
-    const { databaseConfigured } = await import("./mcp/registry-store.ts");
-    const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
-    connectedTools = await createAgentReadOnlyTools(userId, db, { isHalted: haltIsOn, signal: request.signal });
-  } catch {
-    // Owner-authorized local reads remain available; no unverified connector tools are advertised.
+  if (!skillModelRoute) {
+    try {
+      const { databaseConfigured } = await import("./mcp/registry-store.ts");
+      const db = databaseConfigured() ? await (await import("../db.ts")).getSql() : null;
+      connectedTools = await createAgentReadOnlyTools(userId, db, { isHalted: haltIsOn, signal: request.signal });
+    } catch {
+      // Owner-authorized local reads remain available; no unverified connector tools are advertised.
+    }
   }
-  const extraTools = selectRelevantConnectedTools([...workspaceTools, ...researchTools, ...accountTools, ...connectedTools], goal);
+  const extraTools = skillModelRoute ? [] : selectRelevantConnectedTools([...workspaceTools, ...researchTools, ...accountTools, ...connectedTools], goal);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
   const budgetProvider = savedProviderRoute ? agentProviderForConnection(savedProviderRoute.providerId) : agentProvider;
   const budgeted = createBudgetedAgentModel({
@@ -160,7 +180,8 @@ export async function handleAgentRun(request: Request): Promise<Response> {
     operationId: body.operationId, projectId: body.projectId, taskId: body.taskId,
     options: { model: tier.model, temperature: tier.params.temperature, max_tokens: tier.params.max_tokens, reasoning_effort: tier.params.reasoning_effort },
     extraTools,
-    freeOnly: read.body.freeOnly === true,
+    includeBuiltinTools: !skillModelRoute,
+    freeOnly,
     ...(savedProviderSelection ? { savedProviderSelection, savedProviderFinancialProviderId: savedProviderRoute?.providerId } : {}),
   });
   try {
@@ -180,6 +201,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
       approved: true,
       images,
       extraTools,
+      includeBuiltinTools: !skillModelRoute,
     }));
     if (!result.ok && isTimeoutAbort(bound.signal, bound.signal.reason)) {
       return json({
@@ -192,6 +214,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
         modelTier: tier.selected,
         resolvedTier: tier.resolved,
         tierReason: tier.reason,
+        ...(skillModelRoute ? { skillModelRoute } : {}),
       });
     }
     return json({
@@ -205,6 +228,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
       resolvedTier: tier.resolved,
       tierReason: tier.reason,
       images: result.images?.map((image) => ({ dataUrl: image.dataUrl, name: image.name, mime: image.mime })) ?? [],
+      ...(skillModelRoute ? { skillModelRoute } : {}),
     });
   } catch (caught) {
     if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
@@ -218,6 +242,7 @@ export async function handleAgentRun(request: Request): Promise<Response> {
         modelTier: tier.selected,
         resolvedTier: tier.resolved,
         tierReason: tier.reason,
+        ...(skillModelRoute ? { skillModelRoute } : {}),
       });
     }
     throw caught;

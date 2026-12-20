@@ -279,6 +279,9 @@ export function ConnectorDirectory({ query, choose, openProvider, oauthAction }:
         <span>Publisher directory</span><span>MCP Registry</span><span>OpenAPI catalog</span><span>Pipedream components</span><span>NPM packages</span>
       </div>
     </header>
+    <section className="rounded-panel border border-line bg-surface p-3" aria-label="Skill Forge tools">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="font-semibold">Skill Forge</h4><p className="mt-1 text-sm text-muted">Browse Adrian’s categorized skills, review harvested tools, and manage owner permissions separately from connector discovery.</p></div><a className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm font-semibold text-accent" href="/?section=skills">Open Skills control center</a></div>
+    </section>
     <div className="integration-source-tabs flex min-w-0 flex-wrap items-center gap-2 pb-1" role="group" aria-label="Browse connector sources">
       {(["All", "Featured", "MCP servers", "New & updated", "API directory", "Component library", "Public packages"] as const).map(source => <button key={source} type="button" aria-pressed={mode === source}
         className={`min-w-0 min-h-11 whitespace-normal rounded-full border border-line px-3 py-2 text-center text-sm ${mode === source ? "bg-accent font-semibold text-accent-ink" : ""}`} onClick={() => setMode(source)}>{source}</button>)}

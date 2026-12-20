@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objective": "Rehearse owner review-state, optimistic conflict, revision, and append-only history compatibility with a staged synthetic row generation.",
+  "constraints": "PGlite synthetic fixtures only. Do not change runtime readers/writers, query or modify production, run operational backfill, merge, deploy, or alter authority. Legacy JSONB and owner history remain authoritative.",
+  "sourceOfTruth": "migrations/0044_skill_forge.sql owner catalog revision/history; migrations/0045_skill_forge_catalog_records.sql owner row representation; migrations/0046_skill_forge_catalog_backfill_checkpoint.sql source revision/checkpoint; scripts/skill-forge-catalog-backfill.test.mjs.",
+  "scope": "Extend the synthetic owner source-replacement rehearsal to advance a legacy owner catalog under an optimistic revision predicate and append its matching history snapshot transactionally while an earlier row generation exists; prove stale visibility fencing, changed-generation import, and history preservation.",
+  "acceptanceCriteria": [
+    "The fixture models an owner edit that succeeds only against the expected legacy revision and appends a complete immutable history snapshot in the same synthetic transaction; a competing edit with the stale revision affects zero rows and creates no extra history entry.",
+    "After the legacy owner revision changes, rows from the earlier completed generation are ineligible and direct checkpoint resumption refuses the changed source.",
+    "The restarted backfill imports the new full owner records, including accepted/enabled/last-verified review state, and removes absent entries only after completion and reconciliation.",
+    "The backfill does not mutate either the prior or new legacy history snapshot, including its revision and change summary.",
+    "A deterministic synthetic lock scheduler queues a competing expected-revision owner edit behind an in-flight batch, injects interruption after a row write, and proves the batch rolls back to its prior committed cursor before the winner advances the source revision and appends history.",
+    "The fixture explicitly does not claim to exercise PostgreSQL row-lock implementation or isolation; no runtime row reader/writer or operational backfill is introduced."
+  ],
+  "implementation": {
+    "summary": "Added synthetic optimistic owner revision/history parity and a deterministic lock-scheduler race: a competing edit waits behind an in-flight batch, the batch interruption rolls back row/cursor writes, then the owner edit wins its expected-revision predicate and the changed source forces stale checkpoint rejection and a clean full-generation restart.",
+    "files": [
+      "scripts/skill-forge-catalog-backfill.test.mjs"
+    ]
+  },
+  "verification": [
+    "Focused migration/backfill/plan suites: 16 passed, 0 failed; the full npm test suite: 4,467 passed, 0 failed, 6 skipped (4,473 total).",
+    "npm run typecheck and scoped ESLint on scripts/skill-forge-catalog-backfill.test.mjs passed; final staged/base APEX and cached/worktree diff checks are required before push.",
+    "The source lock scheduler is a synthetic in-process model only; hosted PostgreSQL lock semantics/isolation have not been tested. Exact-head hosted checks remain required after push."
+  ],
+  "risks": "This only simulates optimistic revision and history behavior in PGlite. It does not invoke the application save method or establish production PostgreSQL locking, real concurrent edits, retry policy, RLS policy completeness, or backfill operational safety.",
+  "nextAction": "Continue synthetic review-state and conflict/retry parity, then review PostgreSQL locking and deterministic seed-reference semantics before any runtime row access or separately authorized production plan."
+}

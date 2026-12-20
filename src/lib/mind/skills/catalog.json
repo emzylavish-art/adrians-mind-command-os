@@ -1,0 +1,789 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-15T00:00:00.000Z",
+  "skills": [
+    {
+      "id": "owasp-zap",
+      "name": "OWASP ZAP",
+      "category": "cybersecurity",
+      "secondaryCategories": [],
+      "subcategory": "vulnerability scanning",
+      "description": "I want a defensive scan of systems I own, with findings I can review before action.",
+      "platform": "OWASP ZAP",
+      "sourceUrls": [
+        "https://www.zaproxy.org/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://www.zaproxy.org/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "security:scan"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "virustotal",
+      "name": "VirusTotal",
+      "category": "cybersecurity",
+      "secondaryCategories": [],
+      "subcategory": "threat intelligence",
+      "description": "I want reputation and threat context for a file or URL, with the source visible.",
+      "platform": "VirusTotal",
+      "sourceUrls": [
+        "https://www.virustotal.com/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://www.virustotal.com/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "security:reputation"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "hubspot",
+      "name": "HubSpot",
+      "category": "sales",
+      "secondaryCategories": [],
+      "subcategory": "pipeline tracking",
+      "description": "I want qualified leads and deal activity kept in the CRM only after I approve the change.",
+      "platform": "HubSpot",
+      "sourceUrls": [
+        "https://developers.hubspot.com/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://developers.hubspot.com/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "crm:read"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "apollo",
+      "name": "Apollo",
+      "category": "sales",
+      "secondaryCategories": [],
+      "subcategory": "prospect research",
+      "description": "I want prospect research and lead scoring, with outreach left as a draft until I approve it.",
+      "platform": "Apollo",
+      "sourceUrls": [
+        "https://apolloio.github.io/apollo-api-docs/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://apolloio.github.io/apollo-api-docs/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "sales:research"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "canva",
+      "name": "Canva",
+      "category": "video-image",
+      "secondaryCategories": [],
+      "subcategory": "ad creative",
+      "description": "I want ad creative drafts and visual QA; generated assets must be real and clearly identified.",
+      "platform": "Canva",
+      "sourceUrls": [
+        "https://www.canva.dev/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://www.canva.dev/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "media:create"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "remove-bg",
+      "name": "remove.bg",
+      "category": "video-image",
+      "secondaryCategories": [],
+      "subcategory": "background removal",
+      "description": "I want background removal for product images, and I want the source and result kept together.",
+      "platform": "remove.bg",
+      "sourceUrls": [
+        "https://www.remove.bg/api"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://www.remove.bg/api"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "media:edit"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "openai-transcription",
+      "name": "OpenAI transcription",
+      "category": "audio-speech",
+      "secondaryCategories": [],
+      "subcategory": "speech-to-text",
+      "description": "I want calls and research audio transcribed accurately; music tools are out of scope.",
+      "platform": "OpenAI",
+      "sourceUrls": [
+        "https://platform.openai.com/docs/guides/speech-to-text"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://platform.openai.com/docs/guides/speech-to-text"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "audio:transcribe"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "deepgram-speech",
+      "name": "Deepgram Speech",
+      "category": "audio-speech",
+      "secondaryCategories": [],
+      "subcategory": "speech-to-text",
+      "description": "I want meeting speech transcribed with timestamps and an honest confidence signal.",
+      "platform": "Deepgram",
+      "sourceUrls": [
+        "https://developers.deepgram.com/docs"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://developers.deepgram.com/docs"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "audio:transcribe"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "hyperbrowser",
+      "name": "Hyperbrowser",
+      "category": "browser",
+      "secondaryCategories": [],
+      "subcategory": "cloud sessions",
+      "description": "I want a real cloud browser session with owner-approved destinations and evidence from the actual worker.",
+      "platform": "Hyperbrowser",
+      "sourceUrls": [
+        "https://docs.hyperbrowser.ai/"
+      ],
+      "endpoint": {
+        "kind": "native",
+        "adapterId": "managed-browser",
+        "documentationUrl": "https://docs.hyperbrowser.ai/"
+      },
+      "requiredCredentials": [
+        "HYPERBROWSER_API_KEY"
+      ],
+      "permissionScope": [
+        "browser:control"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "browserless",
+      "name": "Browserless",
+      "category": "browser",
+      "secondaryCategories": [],
+      "subcategory": "proof capture",
+      "description": "I want real browser automation and screenshots from a provisioned worker, never simulated clicks.",
+      "platform": "Browserless",
+      "sourceUrls": [
+        "https://docs.browserless.io/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://docs.browserless.io/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "browser:control"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "tavily-search",
+      "name": "Tavily Search",
+      "category": "research",
+      "secondaryCategories": [],
+      "subcategory": "web browsing",
+      "description": "I want web research with source URLs I can verify before relying on a claim.",
+      "platform": "Tavily",
+      "sourceUrls": [
+        "https://docs.tavily.com/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://docs.tavily.com/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "research:search"
+      ],
+      "risk": "low",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "brave-search",
+      "name": "Brave Search",
+      "category": "research",
+      "secondaryCategories": [],
+      "subcategory": "fact checking",
+      "description": "I want independent search results for verification, with citations preserved.",
+      "platform": "Brave Search",
+      "sourceUrls": [
+        "https://api.search.brave.com/app/documentation"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://api.search.brave.com/app/documentation"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "research:search"
+      ],
+      "risk": "low",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "category": "code-build",
+      "secondaryCategories": [],
+      "subcategory": "GitHub",
+      "description": "I want repository actions to use the existing authenticated GitHub controls and exact owner approval.",
+      "platform": "GitHub",
+      "sourceUrls": [
+        "https://docs.github.com/en/rest"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://docs.github.com/en/rest"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "code:github"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel",
+      "category": "code-build",
+      "secondaryCategories": [],
+      "subcategory": "Vercel",
+      "description": "I want build and deployment status checked; production deployment stays owner-controlled.",
+      "platform": "Vercel",
+      "sourceUrls": [
+        "https://vercel.com/docs/rest-api"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://vercel.com/docs/rest-api"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "code:build"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "category": "personal-ops",
+      "secondaryCategories": [],
+      "subcategory": "Notion",
+      "description": "I want Notion pages read through the connected MCP workflow; writes must stay explicitly reviewed.",
+      "platform": "Notion",
+      "sourceUrls": [
+        "https://developers.notion.com/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://developers.notion.com/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "personal:notes:read"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail API",
+      "category": "personal-ops",
+      "secondaryCategories": [],
+      "subcategory": "email",
+      "description": "I want inbox triage to prepare a summary; sending stays behind its existing approval workflow.",
+      "platform": "Google",
+      "sourceUrls": [
+        "https://developers.google.com/gmail/api"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://developers.google.com/gmail/api"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "personal:email:read"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "tiktok-business",
+      "name": "TikTok Business API",
+      "category": "social",
+      "secondaryCategories": [],
+      "subcategory": "TikTok intake",
+      "description": "I want social leads captured through official API access, not guessed from private page content.",
+      "platform": "TikTok",
+      "sourceUrls": [
+        "https://business-api.tiktok.com/portal/docs"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://business-api.tiktok.com/portal/docs"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "social:intake"
+      ],
+      "risk": "moderate",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "instagram-graph",
+      "name": "Instagram Graph API",
+      "category": "social",
+      "secondaryCategories": [],
+      "subcategory": "Instagram intake",
+      "description": "I want Instagram intake and scheduled content to use approved Meta permissions only.",
+      "platform": "Meta",
+      "sourceUrls": [
+        "https://developers.facebook.com/docs/instagram-api/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://developers.facebook.com/docs/instagram-api/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "social:intake"
+      ],
+      "risk": "high",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "alpaca-markets",
+      "name": "Alpaca Markets",
+      "category": "finance",
+      "secondaryCategories": [],
+      "subcategory": "market data",
+      "description": "I want portfolio and market data read before any order is considered; trades need separate approval.",
+      "platform": "Alpaca",
+      "sourceUrls": [
+        "https://docs.alpaca.markets/"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://docs.alpaca.markets/"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "finance:market-data:read"
+      ],
+      "risk": "critical",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    },
+    {
+      "id": "coinbase-advanced",
+      "name": "Coinbase Advanced Trade",
+      "category": "finance",
+      "secondaryCategories": [],
+      "subcategory": "portfolio monitoring",
+      "description": "I want balances and deposits tracked; no transfer or trade should happen without a separate owner approval.",
+      "platform": "Coinbase",
+      "sourceUrls": [
+        "https://docs.cdp.coinbase.com/advanced-trade/docs/welcome"
+      ],
+      "endpoint": {
+        "kind": "link",
+        "url": "https://docs.cdp.coinbase.com/advanced-trade/docs/welcome"
+      },
+      "requiredCredentials": [],
+      "permissionScope": [
+        "finance:portfolio:read"
+      ],
+      "risk": "critical",
+      "costPerCall": {
+        "currency": "USD",
+        "amount": null,
+        "basis": "Unknown; verify current pricing before connecting or dispatching."
+      },
+      "rateLimit": {
+        "requestsPerMinute": null,
+        "notes": "Not verified; check official API terms before use."
+      },
+      "health": "link_only",
+      "lastVerifiedAt": null,
+      "fallbackChain": [],
+      "enabled": false,
+      "modelRoute": {
+        "preferredModel": null,
+        "useRecoveredFreeModelFallback": true
+      },
+      "reviewStatus": "accepted"
+    }
+  ]
+}

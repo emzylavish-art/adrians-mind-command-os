@@ -9,6 +9,7 @@ import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
 import { modelAssistScheduleDiscovery, scheduleModelInputFingerprint, type ScheduleModelAssistResult } from "./schedule-intelligence-model.server.ts";
 import { refreshSkillSourceWatches, skillSourceDue } from "./skill-upstream.server.ts";
+import { runScheduledSkillForgeHarvest } from "./skill-forge.server.ts";
 import type { SkillSourceWatch, ScheduleDiscoveryState, AuditEntry } from "./types.ts";
 
 export type WorkerPass = {
@@ -20,6 +21,7 @@ export type WorkerPass = {
   admission?: Record<ScheduleAdmissionOutcome, number>;
   skillSourcesChecked?: number;
   modelReviewsAttempted?: number;
+  skillForgeHarvest?: { skipped: boolean; version?: number; sourceCount?: number; sourceFailures?: number };
 };
 
 export type Claim = { jobs: ScheduleJob[]; claimed: string[]; skipped: string[]; recovered: string[] };
@@ -304,6 +306,19 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
     summary.ran += result.ran;
     summary.failed += result.failed;
     for (const outcome of Object.keys(admission) as ScheduleAdmissionOutcome[]) admission[outcome] += result.admission[outcome];
+  }
+  if (environment === "hosted-worker") {
+    try {
+      const harvested = await runScheduledSkillForgeHarvest(sql, now);
+      const sourceResults = harvested.sources ?? [];
+      summary.skillForgeHarvest = harvested.skipped
+        ? { skipped: true }
+        : { skipped: false, version: harvested.version, sourceCount: sourceResults.length, sourceFailures: sourceResults.filter(source => !source.ok).length };
+    } catch {
+      // Catalog harvesting is independent of schedules. Its failure must not
+      // suppress the worker's other completed work or claim a catalog update.
+      summary.skillForgeHarvest = { skipped: true };
+    }
   }
   return summary;
 }
