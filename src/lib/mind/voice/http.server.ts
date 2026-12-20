@@ -143,10 +143,17 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
     if (!admitted.allowed) return pausedVoiceResponse("realtime session", admitted.retryAt);
   }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
-  const minted = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
-    const reply = await mintRealtimeClientSecret({ env: deps.env, fetchImpl: tracker.fetch("realtime-session"), secretsPath: deps.secretsPath });
-    return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
-  }, deps.settle);
+  let minted: Awaited<ReturnType<typeof mintRealtimeClientSecret>>;
+  try {
+    minted = await runSettledDispatch(opened.userId, reserved.reservationId, async () => {
+      const reply = await mintRealtimeClientSecret({ env: deps.env, fetchImpl: tracker.fetch("realtime-session"), secretsPath: deps.secretsPath });
+      return tracker.error ? { ok: false as const, dispatched: false, error: tracker.error } : reply;
+    }, deps.settle);
+  } catch (error) {
+    // A local throw after admission never reports an upstream answer: release the lease.
+    circuits?.success(circuitKey);
+    throw error;
+  }
   // A failed usage journal means the provider was never contacted (or the
   // bookkeeping failed locally); neither is an upstream outage, so the breaker
   // must stay untouched instead of opening on a storage error.

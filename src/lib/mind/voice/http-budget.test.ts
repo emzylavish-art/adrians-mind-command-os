@@ -212,3 +212,36 @@ test("a local usage-ledger failure after admission releases a half-open voice tr
     assert.equal(circuits.snapshot(key)?.state, "closed", `${kind}: a local ledger failure must release the trial lease`);
   }
 });
+
+test("a local throw after the realtime session admission releases the half-open trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  resetMindRateLimitsForTests();
+  let clock = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:voice-session-throw:voice:session";
+  circuits.failure(key, { status: 503 });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  let okReads = 0;
+  const deps: VoiceHttpDeps = {
+    recordUsage: async () => {}, authorize: async () => async () => {}, requireUser: async () => "voice-session-throw", halted: async () => false,
+    env: { XAI_VOICE_API_KEY: "synthetic-key" }, reserve: async () => ({ ok: true }), circuits, secretsPath: "/dev/null",
+    // A local fault while reading the transport result (after the response is
+    // returned, before any status is classified) propagates out of the admitted
+    // section.
+    fetchImpl: (async () => ({
+      status: 200,
+      headers: { get: () => null },
+      get ok(): boolean { okReads += 1; if (okReads === 1) return true; throw new Error("local transport result failure"); },
+      json: async () => ({ value: "v", expires_at: 1 }),
+    })) as unknown as typeof fetch,
+  };
+  let threw = false;
+  try {
+    await handleVoiceSession(request({ freeOnly: false }), deps);
+  } catch {
+    threw = true;
+  }
+  assert.equal(threw, true, "the local throw is still surfaced");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local throw after admission must release the trial lease");
+});

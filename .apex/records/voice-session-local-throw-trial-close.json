@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the realtime session half-open trial lease when a local throw happens after admission in handleVoiceSession before any upstream answer is classified.",
+  "constraints": "Upstream status classification unchanged; paused-session refusals never settle; STT/TTS handlers unchanged.",
+  "sourceOfTruth": "src/lib/mind/voice/http.server.ts, src/lib/mind/voice/http-budget.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap the admitted runSettledDispatch mint call in try/catch so a local throw settles the session breaker as success before rethrowing.",
+  "acceptanceCriteria": [
+    "A local throw after admission in handleVoiceSession releases the session breaker lease.",
+    "Voice HTTP tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added try/catch settlement around the admitted realtime session mint dispatch and a regression test using a transport result whose ok read throws after the response is returned.",
+    "files": [
+      "src/lib/mind/voice/http.server.ts",
+      "src/lib/mind/voice/http-budget.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test voice/http-budget.test.ts -> 11 pass, 0 fail",
+    "Pre-fix proof: stash http.server.ts -> new test fails (10 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local fault after admission now closes a half-open session trial instead of holding it; real timeouts and 429/5xx still record failures."
+}
