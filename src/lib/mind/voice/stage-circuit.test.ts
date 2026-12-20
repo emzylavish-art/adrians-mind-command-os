@@ -193,3 +193,59 @@ describe("xai voice body-read trial resolution", () => {
     assert.equal(circuits.snapshot(voiceStageKey("owner-s2", "stt"))?.state, "closed", "a broken 2xx STT body is not an outage");
   });
 });
+
+describe("legacy serverFn stage leases release on local throws", () => {
+  it("releases half-open TTS and STT stage leases when the admitted work throws locally", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { runInNewContext } = await import("node:vm");
+    const ts = (await import("typescript")).default;
+    const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+    const ttsFragment = source.slice(source.indexOf("export const speakText ="), source.indexOf("export const createVoiceClientSecret ="));
+    const sttFragment = source.slice(source.indexOf("export const transcribeDictation ="), source.indexOf("/**\n * MCP server list"));
+    const voiceInput = await import("./voice-input.ts");
+
+    let clock = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const ttsKey = voiceStageKey("fix-owner", "tts");
+    const sttKey = voiceStageKey("fix-owner", "stt");
+    for (const [key, stage] of [[ttsKey, "tts"], [sttKey, "stt"]] as const) {
+      const opener = admitVoiceStage(circuits, "fix-owner", stage);
+      assert.equal(opener.allowed, true);
+      if (opener.allowed) opener.finish({ ok: false, error: "Voice returned 503. Nothing was played." });
+      assert.equal(circuits.snapshot(key)?.state, "open");
+    }
+    clock += 5_000;
+
+    type Chain = { middleware: () => Chain; validator: () => Chain; handler: (fn: (input: unknown) => unknown) => (data: unknown) => unknown };
+    const chain: Chain = { middleware: () => chain, validator: () => chain, handler: (fn) => (data) => fn({ data, context: { userId: "fix-owner" } }) };
+    const run = (fragment: string, modules: Record<string, unknown>) => {
+      const exports: Record<string, (data: unknown) => Promise<unknown>> = {};
+      runInNewContext(ts.transpileModule(fragment, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, {
+        exports, createServerFn: () => chain, authMiddleware: {}, allowMindRequest: async () => true, Uint8Array, require: (name: string) => modules[name],
+      });
+      return exports;
+    };
+
+    const ttsExports = run(ttsFragment, {
+      "./voice/voice-input": voiceInput,
+      "./halt.server": { haltIsOn: async () => false },
+      "./voice/provider-selection.server": { resolveSelectedSpeechCredential: async () => ({ ok: true, provider: "openai" }), speakSelected: async () => { throw new Error("local speech fault"); } },
+      "./voice/provider-fallback": { OPENAI_TTS_MODEL: "gpt-4o-mini-tts" },
+      "./rpc-provider-request.server": { rpcOperationId: () => "op-1", rpcDispatchContext: () => ({}), runOwnerProviderRequest: async (_owner: string, _context: unknown, work: () => Promise<unknown>) => work() },
+      "./integration-resilience": { sharedIntegrationCircuits: circuits },
+      "./voice/stage-circuit": await import("./stage-circuit.ts"),
+    });
+    await assert.rejects(() => ttsExports.speakText!({ text: "hello there" }), /speech stage failed locally/i);
+    assert.equal(circuits.snapshot(ttsKey)?.state, "closed", "a local throw after admission must release the half-open TTS lease");
+
+    const sttExports = run(sttFragment, {
+      "./voice/voice-input": voiceInput,
+      "./halt.server": { haltIsOn: async () => false },
+      "./integration-resilience": { sharedIntegrationCircuits: circuits },
+      "./voice/stage-circuit": await import("./stage-circuit.ts"),
+      "./voice/transcription-dispatch.server": { dispatchTranscription: async () => { throw new Error("local transcription fault"); } },
+    });
+    await assert.rejects(() => sttExports.transcribeDictation!({ audioBase64: Buffer.from(new Uint8Array(32).fill(5)).toString("base64"), mime: "audio/webm", provider: "openai" }), /transcription stage failed locally/i);
+    assert.equal(circuits.snapshot(sttKey)?.state, "closed", "a local throw after admission must release the half-open STT lease");
+  });
+});
