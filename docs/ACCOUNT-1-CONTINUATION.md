@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Working branch:** `arena/a104e426-adrians-mind-command-os`; inspect `git log` for the exact current head. This continuation was refreshed with the verified voice-registry follow-up described below; its APEX record is `.apex/records/account-settings-voice-registry.json`.
+**Working branch:** `arena/a104e426-adrians-mind-command-os`; voice-registry commit `ebf62a169b89c8dbbdd64a6ff365b44868ec714c` is pushed in open PR #165. Its exact-head GitHub checks all reported success. This continuation and the APEX record `.apex/records/account-settings-voice-registry.json` capture the follow-up; no merge or production action occurred.
 **Merged PRs:** #153 (`63783988a106da9747c46de8fe82dd88ccec654e`) and #163 (`4262cd52279bbfdf95a530385eb290138387a85b`) merged to main; the PR #155 Kimi changes were integrated through #164 (`79d926609b0f90e4bfc55f328913bc08d70a78b9`). These code merges did not authorize or perform a production deployment.
 **Hosted verification:** historical 29-check exact-head verification remains specific to its recorded heads. For the Kimi integration, GitHub reported successful `test`, `python-contract`, and Vercel deployment checks on PR #164. Local real-PostgreSQL concurrency validation was skipped without `KIMI_TEST_DATABASE_URL`; do not claim it was exercised by that local run.
 

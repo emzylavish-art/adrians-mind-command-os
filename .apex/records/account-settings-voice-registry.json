@@ -27,6 +27,7 @@
     "npm run build passed; existing warnings include externalized Node built-ins, oversized chunks, and direct eval in PGlite dependency code.",
     "APEX staged gate passed with both changed engineering files covered by this task record; APEX base gate and git diff --cached --check passed.",
     "The first APEX attempt rejected the task record's self-reference and documentation paths as outside the engineering change set; the record now lists only the two changed engineering files and the gate passes.",
+    "GitHub exact-head check suite passed on ebf62a169b89c8dbbdd64a6ff365b44868ec714c in PR #165: APEX, migration rehearsal, repo gates, script/unit tests, build, typecheck, lint report, browser transitions/accessibility/zoom, WebKit, interface inventory, desktop relay, dependency diagnostic, and Vercel status.",
     "The initial transcript-history assertion was too strict about 'opt in' versus 'opts in'; updated the test to match the implementation wording, then reran focused tests successfully."
   ],
   "risks": "This remains a descriptive registry only. Browser-local namespacing does not imply cross-device synchronization. Transcript history contains sensitive content despite being bounded and opt-in. Additional settings surfaces such as providers, notifications, cloud-browser permissions, model routing, account security, and server-backed resource settings remain outside this slice.",
