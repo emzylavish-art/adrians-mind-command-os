@@ -565,6 +565,64 @@ def test_acoustic_bargein_fast_dt_tolerates_syllable_dip_and_single_drop_but_rej
     asyncio.run(_run())
 
 
+def test_acoustic_bargein_fast_dt_single_3g_drop_grace_and_tap_rejection():
+    """Single 20 ms UL drop after >=2 strong frames holds streak so 5 strong frames fire without
+    stalling on 3G; 2nd consecutive miss decays by 2 so tight 2-frame taps never accumulate."""
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor
+
+    async def _run():
+        silence = b"\x00\x00" * 320
+
+        # 1. Exact 5 strong frames with 1 UL drop after frame 2 fires immediately on frame 6 (3G speech onset)
+        mon1 = BotSpeechMonitor()
+        mon1.speaking = True
+        bi1 = AcousticBargeIn(mon1, fast_dt_frames=5, fast_dt_min_rms=3500.0)
+        pushed1 = []
+        async def _cap1(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed1.append(frame)
+        bi1.push_frame = _cap1  # type: ignore[method-assign]
+        for rms in (14000.0, 12000.0, None, 13000.0, 8000.0, 5900.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            if rms is not None:
+                f.metadata["vs_dt_rms"] = rms
+            await bi1.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi1.bargeins == 1
+        assert bi1.fast_dt_bargeins == 1
+        assert any(isinstance(fr, InterruptionFrame) and fr.metadata.get("trigger") == "dt_fast" for fr in pushed1)
+
+        # 2. Tight periodic 2-frame taps separated by only 2 silences still reset to 0 and never trigger
+        mon2 = BotSpeechMonitor()
+        mon2.speaking = True
+        bi2 = AcousticBargeIn(mon2, fast_dt_frames=5, fast_dt_min_rms=3500.0)
+        bi2.push_frame = lambda *_a, **_kw: asyncio.sleep(0)  # type: ignore[method-assign]
+        for _ in range(6):
+            for rms in (6000.0, 5500.0, None, None):
+                f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+                if rms is not None:
+                    f.metadata["vs_dt_rms"] = rms
+                await bi2.process_frame(f, FrameDirection.DOWNSTREAM)
+            assert bi2._dt_streak == 0
+        assert bi2.bargeins == 0
+
+        # 3. Isolated 1-frame spikes separated by 1 silence get NO grace and never accumulate
+        mon3 = BotSpeechMonitor()
+        mon3.speaking = True
+        bi3 = AcousticBargeIn(mon3, fast_dt_frames=5, fast_dt_min_rms=3500.0)
+        bi3.push_frame = lambda *_a, **_kw: asyncio.sleep(0)  # type: ignore[method-assign]
+        for _ in range(10):
+            for rms in (9000.0, None):
+                f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+                if rms is not None:
+                    f.metadata["vs_dt_rms"] = rms
+                await bi3.process_frame(f, FrameDirection.DOWNSTREAM)
+            assert bi3._dt_streak == 0
+        assert bi3.bargeins == 0
+
+    asyncio.run(_run())
+
+
 def test_bot_speech_monitor_ignores_stale_inflight_tts_after_dt_fast_bargein():
     """Verify in-flight Turn-1 TTS frames cannot re-arm BotSpeechMonitor after dt_fast barge-in
     and cause a duplicate InterruptionFrame when VADUserStartedSpeakingFrame arrives."""
