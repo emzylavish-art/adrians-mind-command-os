@@ -281,7 +281,7 @@ try {
   $config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ConfigTempPath -Encoding utf8 -ErrorAction Stop
   Set-UserOnlyAcl $ConfigTempPath "M"
   if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
-    [System.IO.File]::Replace($ConfigTempPath, $ConfigPath, $null)
+    [System.IO.File]::Replace($ConfigTempPath, $ConfigPath, [System.Management.Automation.Language.NullString]::Value)
   } else {
     [System.IO.File]::Move($ConfigTempPath, $ConfigPath)
   }
@@ -386,7 +386,7 @@ $rollbackJobToken = $null
           [System.IO.File]::WriteAllText($ConfigTempPath, $originalConfigContent, [System.Text.Encoding]::UTF8)
           Set-UserOnlyAcl $ConfigTempPath "M"
           if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
-            [System.IO.File]::Replace($ConfigTempPath, $ConfigPath, $null)
+            [System.IO.File]::Replace($ConfigTempPath, $ConfigPath, [System.Management.Automation.Language.NullString]::Value)
           } else {
             [System.IO.File]::Move($ConfigTempPath, $ConfigPath)
           }

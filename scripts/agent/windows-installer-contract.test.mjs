@@ -43,7 +43,7 @@ test("signed bundle verification precedes key generation, pairing, config, and s
   const handshake = indexOfOrFail(INSTALL, "Invoke-RestMethod -Method Post -Uri $HandshakeUri");
   const responseValidation = indexOfOrFail(INSTALL, "[string]::IsNullOrWhiteSpace([string]$resp.deviceId)");
   const configWrite = indexOfOrFail(INSTALL, "Set-Content -LiteralPath $ConfigTempPath");
-  const configReplace = indexOfOrFail(INSTALL, "[System.IO.File]::Replace($ConfigTempPath, $ConfigPath, $null)");
+  const configReplace = indexOfOrFail(INSTALL, "[System.IO.File]::Replace($ConfigTempPath, $ConfigPath, [System.Management.Automation.Language.NullString]::Value)");
   const configCommit = indexOfOrFail(INSTALL, "$configCommitted = $true");
   const configAcl = INSTALL.indexOf("Set-UserOnlyAcl $ConfigPath", configCommit);
   assert.notEqual(configAcl, -1, "config ACL hardening must follow the committed write");
@@ -86,7 +86,8 @@ test("signed bundle verification precedes key generation, pairing, config, and s
   assert.ok(INSTALL.includes("if ($rollbackJobToken -and -not [string]::Equals([string]$rollbackJobToken, [string]$originalConfigJobToken, [StringComparison]::Ordinal)) {"));
   assert.ok(INSTALL.includes("$restorePreviousConfig = [string]::Equals([string]$savedConfig.tokenId, [string]$resp.tokenId, [StringComparison]::Ordinal)"));
   assert.match(INSTALL, /ConvertTo-Json -Depth 8 \| Set-Content -LiteralPath \$ConfigTempPath/);
-  assert.match(INSTALL, /\[System\.IO\.File\]::Replace\(\$ConfigTempPath, \$ConfigPath, \$null\)/);
+  assert.equal((INSTALL.match(/\[System\.IO\.File\]::Replace\(\$ConfigTempPath, \$ConfigPath, \[System\.Management\.Automation\.Language\.NullString\]::Value\)/g) ?? []).length, 2, "both config commit and rollback must pass a true CLR null backup path under PowerShell 5.1");
+  assert.doesNotMatch(INSTALL, /\[System\.IO\.File\]::Replace\(\$ConfigTempPath, \$ConfigPath, \$null\)/);
   assert.match(INSTALL, /\[System\.Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name/);
   assert.ok(indexOfOrFail(INSTALL, "Read-Host \"Enter the separate Build agent token") < keyGeneration);
 });
