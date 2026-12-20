@@ -1314,10 +1314,11 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       } else if (data.ok === false && !data.jobId && data.executed === false) {
         setNotice(data.error || "Voice transcript was not executed.");
       } else {
-        setNotice("Could not confirm whether the voice transcript was queued. Check Build history before retrying; your transcript was kept.");
+        const detail = data.ok === false && typeof data.error === "string" && data.error.trim() ? `${data.error.trim()} ` : "";
+        setNotice(`${detail}Could not confirm the voice task outcome. Check Build history before retrying; your transcript was kept.`);
       }
     } catch {
-      if (current()) setNotice("Could not confirm whether the voice transcript was queued. Check Build history before retrying; your transcript was kept.");
+      if (current()) setNotice("Could not confirm the voice task outcome. Check Build history before retrying; your transcript was kept.");
     } finally {
       voiceSubmitFlight.current = false;
       if (mounted.current) setVoiceSubmitting(false);

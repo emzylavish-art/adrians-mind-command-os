@@ -109,6 +109,10 @@ test("voice submission prevents concurrent dispatch and reports ambiguous outcom
   pendingRequest = Promise.resolve({ ok: false, json: async () => { throw new Error("invalid response"); } });
   await submit();
   assert.match(notices.at(-1), /Check Build history before retrying/);
+  pendingRequest = Promise.resolve({ ok: false, json: async () => ({ ok: false, error: "The selected computer is unavailable." }) });
+  await submit();
+  assert.match(notices.at(-1), /The selected computer is unavailable/);
+  assert.match(notices.at(-1), /Could not confirm the voice task outcome/);
 });
 
 test("hosted and unavailable-default voice routes preserve or stage the task without dispatch", async () => {
