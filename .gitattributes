@@ -1,0 +1,4 @@
+# Bundle hashes and generated serverless text cover these files byte-for-byte.
+# Keep Windows checkouts on LF so NSIS payloads match the embedded manifest hashes.
+agent/windows/*.ps1 text eol=lf
+agent/windows/*.mjs text eol=lf

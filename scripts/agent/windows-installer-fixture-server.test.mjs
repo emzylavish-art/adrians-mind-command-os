@@ -47,6 +47,7 @@ test("fixture signs current Windows files and verifies local hashes without prod
 
   const localFiles = Object.fromEntries(Object.entries(manifest.files).map(([name]) => {
     const content = readFileSync(join(ROOT, "agent", "windows", name));
+    assert.equal(content.includes(Buffer.from([0x0d, 0x0a])), false, `${name} must keep its signed LF bytes on every checkout`);
     return [name, createHash("sha256").update(content).digest("hex")];
   }));
   const verified = await postJson("/api/mind/pairing/manifest?op=verify", { manifest, localFiles });
@@ -92,6 +93,7 @@ test("fixture rejects a bad manifest signature before accepting local verificati
   const { manifest } = await manifestResponse.json();
   const localFiles = Object.fromEntries(Object.entries(manifest.files).map(([name]) => {
     const content = readFileSync(join(ROOT, "agent", "windows", name));
+    assert.equal(content.includes(Buffer.from([0x0d, 0x0a])), false, `${name} must keep its signed LF bytes on every checkout`);
     return [name, createHash("sha256").update(content).digest("hex")];
   }));
   const verify = await postJson("/api/mind/pairing/manifest?op=verify", { manifest, localFiles });

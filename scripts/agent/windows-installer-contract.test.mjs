@@ -21,6 +21,7 @@ const PAIR_NOW = read("agent/windows/Pair-Now.ps1");
 const WINDOWS_FIXTURE = read("scripts/agent/windows-installer-fixture-server.mjs");
 const WINDOWS_SMOKE = read("scripts/agent/windows-installer-smoke.ps1");
 const WINDOWS_WORKFLOW = read(".github/workflows/windows-installer-validation.yml");
+const GITATTRIBUTES = read(".gitattributes");
 
 function indexOfOrFail(text, fragment, label = fragment) {
   const index = text.indexOf(fragment);
@@ -179,6 +180,8 @@ test("post-handshake rollback calls the pairing stop and Build self-unregister c
 test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback fixture and injected failures", () => {
   assert.match(WINDOWS_FIXTURE, /server\.listen\(0, "127\.0\.0\.1"/);
   assert.match(WINDOWS_FIXTURE, /const TEST_PAIRING_CODE = "TEST-2345"/);
+  assert.match(GITATTRIBUTES, /agent\/windows\/\*\.ps1 text eol=lf/);
+  assert.match(GITATTRIBUTES, /agent\/windows\/\*\.mjs text eol=lf/);
   assert.ok(INTEGRITY.includes('return `mind-agent-manifest|v=${manifest.version}|${lines.join("|")}`;'));
   assert.match(PAIR_NOW, /\^\[ABCDEFGHJKLMNPQRSTUVWXYZ23456789\]\{4\}-\[ABCDEFGHJKLMNPQRSTUVWXYZ23456789\]\{4\}\$/);
   assert.match("TEST-2345", /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/);
@@ -192,7 +195,11 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_SMOKE, /handshake-response-lost/);
   assert.match(WINDOWS_SMOKE, /-ReturnToCaller -LocalOnly/);
   assert.match(WINDOWS_WORKFLOW, /"on":/);
+  assert.match(WINDOWS_WORKFLOW, /"\.gitattributes"/);
+  assert.match(WINDOWS_WORKFLOW, /actions\/checkout@v7/);
+  assert.match(WINDOWS_WORKFLOW, /actions\/setup-node@v7/);
   assert.match(WINDOWS_WORKFLOW, /pull_request:/);
+  assert.match(WINDOWS_WORKFLOW, /cancel-in-progress: false/);
   assert.match(WINDOWS_WORKFLOW, /runs-on: windows-latest/);
   assert.match(WINDOWS_WORKFLOW, /makensis/);
   assert.match(WINDOWS_WORKFLOW, /windows-installer-smoke\.ps1/);

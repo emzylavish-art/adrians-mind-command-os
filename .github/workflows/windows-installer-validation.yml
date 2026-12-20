@@ -3,6 +3,7 @@ name: Windows installer lifecycle validation
 "on":
   pull_request:
     paths:
+      - ".gitattributes"
       - "agent/windows/**"
       - "scripts/agent/windows-installer-*.mjs"
       - "scripts/agent/windows-installer-smoke.ps1"
@@ -11,6 +12,7 @@ name: Windows installer lifecycle validation
   push:
     branches: ["dashboard/evolution-5h"]
     paths:
+      - ".gitattributes"
       - "agent/windows/**"
       - "scripts/agent/windows-installer-*.mjs"
       - "scripts/agent/windows-installer-smoke.ps1"
@@ -23,7 +25,7 @@ permissions:
 
 concurrency:
   group: windows-installer-validation-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   lifecycle:
@@ -32,14 +34,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout candidate revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set up Node for the loopback fixture dashboard
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
