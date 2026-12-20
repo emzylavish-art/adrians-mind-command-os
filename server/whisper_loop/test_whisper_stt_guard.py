@@ -101,21 +101,23 @@ def test_faster_whisper_stt_preserves_bargein_audio_across_interruption_frame():
 
 
 def test_filter_segments_joint_logprob_no_speech_preserves_degraded_3g_speech():
-    """Low no_speech_prob degraded 8 kHz 3G speech is kept while reverb hallucinations and extreme gibberish drop."""
+    """Degraded 8 kHz 3G speech (including heavy-UL-drop nsp~0.37, alp~-1.03) is kept while reverb hallucinations and extreme gibberish drop."""
     stt = FasterWhisperSTT(
         max_no_speech_prob=0.6,
         min_avg_logprob=-1.0,
-        logprob_min_no_speech=0.35,
+        logprob_min_no_speech=0.45,
     )
     segs = [
         SimpleNamespace(text=" Hello my fellow man.", no_speech_prob=0.17, avg_logprob=-1.321),
+        SimpleNamespace(text=" And so my fellow Americans.", no_speech_prob=0.372, avg_logprob=-1.03),
         SimpleNamespace(text=" Thank you.", no_speech_prob=0.52, avg_logprob=-1.26),
         SimpleNamespace(text=" Thanks for watching.", no_speech_prob=0.78, avg_logprob=-0.40),
+        SimpleNamespace(text=" I think it's not", no_speech_prob=0.414, avg_logprob=-1.915),
         SimpleNamespace(text=" gibberish", no_speech_prob=0.12, avg_logprob=-2.10),
     ]
     out = stt._filter_segments(segs)
-    assert out == "Hello my fellow man."
-    assert stt.filtered_segments == 3
+    assert out == "Hello my fellow man. And so my fellow Americans."
+    assert stt.filtered_segments == 4
 
 
 def test_trim_lead_silence_drops_gated_echo_and_preserves_preroll():

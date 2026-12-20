@@ -437,7 +437,7 @@ def test_hands_free_whisper_hallucination_guard_wired():
     from ws_server import HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
     assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_MAX_NO_SPEECH"] == "0.6"
     assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_MIN_LOGPROB"] == "-1.0"
-    assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_LOGPROB_MIN_NO_SPEECH"] == "0.35"
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_LOGPROB_MIN_NO_SPEECH"] == "0.45"
     assert HANDS_FREE_ECHO_DEFAULTS["VS_WHISPER_TRIM_LEAD"] == "1"
     env: dict[str, str] = {}
     apply_hands_free_echo_defaults(env)
@@ -451,7 +451,7 @@ def test_hands_free_whisper_hallucination_guard_wired():
         stt = FasterWhisperSTT()
         assert stt.max_no_speech_prob == 0.6
         assert stt.min_avg_logprob == -1.0
-        assert stt.logprob_min_no_speech == 0.35
+        assert stt.logprob_min_no_speech == 0.45
         assert stt.trim_lead_silence is True
 
 
