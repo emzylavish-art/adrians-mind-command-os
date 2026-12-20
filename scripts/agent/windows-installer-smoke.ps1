@@ -178,8 +178,8 @@ try {
   # produced by makensis in the workflow before this script is called.
   $nsisInstallPath = Join-Path $TestRoot "nsis-install"
   Assert-True (-not $nsisInstallPath.Contains(" ")) "NSIS /D test path must not contain spaces"
-  & $CompiledInstallerPath /S /SD=IDOK "/D=$nsisInstallPath"
-  $installExitCode = $LASTEXITCODE
+  $installerProcess = Start-Process -FilePath $CompiledInstallerPath -ArgumentList @("/S", "/SD=IDOK", "/D=$nsisInstallPath") -Wait -PassThru
+  $installExitCode = $installerProcess.ExitCode
   Assert-True ($installExitCode -eq 0) "NSIS silent install exited with $installExitCode"
   foreach ($name in @("Install-MindAgent.ps1", "Uninstall-MindAgent.ps1", "Emergency-Stop.ps1", "MindAgent.ps1", "Pair-Now.ps1", "Uninstall.exe")) {
     Assert-True (Test-Path -LiteralPath (Join-Path $nsisInstallPath $name) -PathType Leaf) "NSIS did not install $name"
@@ -193,13 +193,14 @@ try {
   $uninstallHelper = Join-Path $nsisInstallPath "Uninstall-MindAgent.ps1"
   $realHelperText = Get-Content -Raw -LiteralPath $uninstallHelper
   [System.IO.File]::WriteAllText($uninstallHelper, "exit 1`r`n", [System.Text.Encoding]::UTF8)
-  & (Join-Path $nsisInstallPath "Uninstall.exe") /S /SD=IDOK
-  $failedUninstallExit = $LASTEXITCODE
+  $uninstallerPath = Join-Path $nsisInstallPath "Uninstall.exe"
+  $failedUninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Wait -PassThru
+  $failedUninstallExit = $failedUninstallerProcess.ExitCode
   Assert-True ($failedUninstallExit -ne 0) "NSIS did not propagate the injected cleanup failure"
   Assert-True (Test-Path -LiteralPath (Join-Path $nsisInstallPath "Install-MindAgent.ps1") -PathType Leaf) "NSIS deleted files after cleanup failure"
   [System.IO.File]::WriteAllText($uninstallHelper, $realHelperText, [System.Text.Encoding]::UTF8)
-  & (Join-Path $nsisInstallPath "Uninstall.exe") /S /SD=IDOK
-  $uninstallExitCode = $LASTEXITCODE
+  $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Wait -PassThru
+  $uninstallExitCode = $uninstallerProcess.ExitCode
   Assert-True ($uninstallExitCode -eq 0) "NSIS silent uninstall exited with $uninstallExitCode"
   Assert-True (-not (Test-Path -LiteralPath $nsisInstallPath)) "NSIS left its install directory after successful uninstall"
   Assert-True (-not (Test-Path -LiteralPath $agentRoot)) "NSIS uninstall left the per-user agent root"

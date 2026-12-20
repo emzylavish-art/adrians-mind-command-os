@@ -190,6 +190,10 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_FIXTURE, /handshake-response-lost/);
   assert.doesNotMatch(WINDOWS_FIXTURE, /adrians-mind\.vercel\.app/i);
   assert.match(WINDOWS_SMOKE, /function global:Start-Process/);
+  assert.match(WINDOWS_SMOKE, /\$installerProcess = Start-Process -FilePath \$CompiledInstallerPath[\s\S]*?-Wait -PassThru/);
+  assert.match(WINDOWS_SMOKE, /\$failedUninstallerProcess = Start-Process[\s\S]*?-Wait -PassThru/);
+  assert.match(WINDOWS_SMOKE, /\$uninstallerProcess = Start-Process[\s\S]*?-Wait -PassThru/);
+  assert.doesNotMatch(WINDOWS_SMOKE, /& \$CompiledInstallerPath \/S/);
   assert.match(WINDOWS_SMOKE, /function global:Get-CimInstance/);
   assert.match(WINDOWS_SMOKE, /both-revokes-fail/);
   assert.match(WINDOWS_SMOKE, /handshake-response-lost/);
