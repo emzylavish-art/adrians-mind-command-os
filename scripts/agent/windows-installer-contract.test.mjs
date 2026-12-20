@@ -140,6 +140,8 @@ test("emergency stop writes its local flag and kills the matching process before
   const localFlag = indexOfOrFail(STOP, "Set-Content -LiteralPath $FlagPath");
   const processQuery = indexOfOrFail(STOP, "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\"");
   const kill = indexOfOrFail(STOP, "taskkill.exe /PID");
+  const boundedCimQueries = STOP.match(/Get-CimInstance Win32_Process[^\n]*-OperationTimeoutSec 15/g) ?? [];
+  assert.equal(boundedCimQueries.length, 3, "every local process query must have a bounded CIM timeout");
   const localOnlyGate = indexOfOrFail(STOP, "if (-not $LocalOnly -and (Test-Path -LiteralPath $ConfigPath");
   const remoteCall = indexOfOrFail(STOP, "Invoke-RestMethod");
   assert.ok(localFlag < processQuery);
@@ -190,9 +192,12 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_FIXTURE, /handshake-response-lost/);
   assert.doesNotMatch(WINDOWS_FIXTURE, /adrians-mind\.vercel\.app/i);
   assert.match(WINDOWS_SMOKE, /function global:Start-Process/);
-  assert.match(WINDOWS_SMOKE, /\$installerProcess = Start-Process -FilePath \$CompiledInstallerPath[\s\S]*?-Wait -PassThru/);
-  assert.match(WINDOWS_SMOKE, /\$failedUninstallerProcess = Start-Process[\s\S]*?-Wait -PassThru/);
-  assert.match(WINDOWS_SMOKE, /\$uninstallerProcess = Start-Process[\s\S]*?-Wait -PassThru/);
+  assert.match(WINDOWS_SMOKE, /function Invoke-WaitedProcess[\s\S]*?Start-Process -FilePath \$FilePath[\s\S]*?-PassThru[\s\S]*?WaitForExit\(\$TimeoutSeconds \* 1000\)[\s\S]*?\$process\.ExitCode/);
+  assert.match(WINDOWS_SMOKE, /TimeoutSeconds = 120/);
+  assert.match(WINDOWS_SMOKE, /taskkill\.exe \/PID \$processId \/T \/F/);
+  assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$CompiledInstallerPath[\s\S]*?-Operation "NSIS silent install"/);
+  assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$uninstallerPath[\s\S]*?-Operation "NSIS cleanup-failure uninstall"/);
+  assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$uninstallerPath[\s\S]*?-Operation "NSIS successful uninstall"/);
   assert.doesNotMatch(WINDOWS_SMOKE, /& \$CompiledInstallerPath \/S/);
   assert.match(WINDOWS_SMOKE, /function global:Get-CimInstance/);
   assert.match(WINDOWS_SMOKE, /both-revokes-fail/);

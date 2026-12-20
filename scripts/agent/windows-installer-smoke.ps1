@@ -89,6 +89,27 @@ function New-InstallerArguments([bool]$EnableBuildJobs) {
   return $arguments
 }
 
+function Invoke-WaitedProcess {
+  param(
+    [Parameter(Mandatory = $true)] [string]$FilePath,
+    [Parameter(Mandatory = $true)] [string[]]$ArgumentList,
+    [Parameter(Mandatory = $true)] [string]$Operation,
+    [ValidateRange(1, 600)] [int]$TimeoutSeconds = 120
+  )
+  Write-Host "[smoke] Starting $Operation."
+  $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -PassThru
+  if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+    $processId = $process.Id
+    try { & taskkill.exe /PID $processId /T /F | Out-Null } catch { }
+    try { if (-not $process.HasExited) { $process.Kill() } } catch { }
+    throw "$Operation did not exit within $TimeoutSeconds seconds (PID $processId)."
+  }
+  $process.Refresh()
+  $exitCode = [int]$process.ExitCode
+  Write-Host "[smoke] $Operation exited with code $exitCode."
+  return $exitCode
+}
+
 function Invoke-ExpectedInstallFailure([hashtable]$Parameters) {
   $failed = $false
   try {
@@ -178,8 +199,7 @@ try {
   # produced by makensis in the workflow before this script is called.
   $nsisInstallPath = Join-Path $TestRoot "nsis-install"
   Assert-True (-not $nsisInstallPath.Contains(" ")) "NSIS /D test path must not contain spaces"
-  $installerProcess = Start-Process -FilePath $CompiledInstallerPath -ArgumentList @("/S", "/SD=IDOK", "/D=$nsisInstallPath") -Wait -PassThru
-  $installExitCode = $installerProcess.ExitCode
+  $installExitCode = Invoke-WaitedProcess -FilePath $CompiledInstallerPath -ArgumentList @("/S", "/SD=IDOK", "/D=$nsisInstallPath") -Operation "NSIS silent install"
   Assert-True ($installExitCode -eq 0) "NSIS silent install exited with $installExitCode"
   foreach ($name in @("Install-MindAgent.ps1", "Uninstall-MindAgent.ps1", "Emergency-Stop.ps1", "MindAgent.ps1", "Pair-Now.ps1", "Uninstall.exe")) {
     Assert-True (Test-Path -LiteralPath (Join-Path $nsisInstallPath $name) -PathType Leaf) "NSIS did not install $name"
@@ -194,13 +214,11 @@ try {
   $realHelperText = Get-Content -Raw -LiteralPath $uninstallHelper
   [System.IO.File]::WriteAllText($uninstallHelper, "exit 1`r`n", [System.Text.Encoding]::UTF8)
   $uninstallerPath = Join-Path $nsisInstallPath "Uninstall.exe"
-  $failedUninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Wait -PassThru
-  $failedUninstallExit = $failedUninstallerProcess.ExitCode
+  $failedUninstallExit = Invoke-WaitedProcess -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Operation "NSIS cleanup-failure uninstall"
   Assert-True ($failedUninstallExit -ne 0) "NSIS did not propagate the injected cleanup failure"
   Assert-True (Test-Path -LiteralPath (Join-Path $nsisInstallPath "Install-MindAgent.ps1") -PathType Leaf) "NSIS deleted files after cleanup failure"
   [System.IO.File]::WriteAllText($uninstallHelper, $realHelperText, [System.Text.Encoding]::UTF8)
-  $uninstallerProcess = Start-Process -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Wait -PassThru
-  $uninstallExitCode = $uninstallerProcess.ExitCode
+  $uninstallExitCode = Invoke-WaitedProcess -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Operation "NSIS successful uninstall"
   Assert-True ($uninstallExitCode -eq 0) "NSIS silent uninstall exited with $uninstallExitCode"
   Assert-True (-not (Test-Path -LiteralPath $nsisInstallPath)) "NSIS left its install directory after successful uninstall"
   Assert-True (-not (Test-Path -LiteralPath $agentRoot)) "NSIS uninstall left the per-user agent root"

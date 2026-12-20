@@ -24,17 +24,17 @@ try {
   Set-Content -LiteralPath $FlagPath -Value ((Get-Date).ToString("o")) -Encoding ascii -ErrorAction Stop
 
   # Kill only the agent launched from this per-user install, including child work.
-  $processes = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop | Where-Object {
+  $processes = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -OperationTimeoutSec 15 -ErrorAction Stop | Where-Object {
     $_.CommandLine -and $_.CommandLine.IndexOf($AgentScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.ProcessId -ne $PID
   })
   foreach ($process in $processes) {
     & taskkill.exe /PID $process.ProcessId /T /F | Out-Null
     if ($LASTEXITCODE -ne 0) {
-      $stillRunning = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)" -ErrorAction Stop
+      $stillRunning = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)" -OperationTimeoutSec 15 -ErrorAction Stop
       if ($stillRunning) { throw "Could not terminate the local agent process tree (PID $($process.ProcessId))." }
     }
   }
-  $remaining = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop | Where-Object {
+  $remaining = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -OperationTimeoutSec 15 -ErrorAction Stop | Where-Object {
     $_.CommandLine -and $_.CommandLine.IndexOf($AgentScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.ProcessId -ne $PID
   })
   if ($remaining.Count -gt 0) { throw "The local agent process is still running after emergency stop." }
