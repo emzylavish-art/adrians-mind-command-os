@@ -5,12 +5,12 @@
   "preload_ms": {
     "parallel": true,
     "load_ms": {
-      "stt": 772.5,
-      "tts": 499.2,
-      "llm": 829.0
+      "stt": 714.3,
+      "tts": 510.1,
+      "llm": 806.0
     },
     "errors": {},
-    "wall_ms": 830.7
+    "wall_ms": 807.7
   },
   "profiles": {
     "wideband_16k_pre_tts_resumption": {
@@ -45,10 +45,10 @@
       },
       "turn2": {
         "transcript": "What is the weather like in Lagos?",
-        "stt_final_to_first_ws_audio_ms": 274.73,
-        "audio_bytes": 421120,
-        "audio_frames": 329,
-        "audio_duration_ms": 13160.0,
+        "stt_final_to_first_ws_audio_ms": 300.13,
+        "audio_bytes": 408320,
+        "audio_frames": 319,
+        "audio_duration_ms": 12760.0,
         "tts_start_count": 2
       },
       "stt_final_count": 2,
@@ -70,7 +70,7 @@
         "seed": 188
       },
       "turn1": {
-        "transcript": "And so my fellow Americans.",
+        "transcript": "And so my fellow America!",
         "audio_bytes_on_wire": 0,
         "audio_frames_on_wire": 0,
         "tts_start_count": 0
@@ -86,10 +86,10 @@
       },
       "turn2": {
         "transcript": "What is the weather like in Lagos?",
-        "stt_final_to_first_ws_audio_ms": 368.07,
-        "audio_bytes": 206720,
-        "audio_frames": 323,
-        "audio_duration_ms": 12920.0,
+        "stt_final_to_first_ws_audio_ms": 280.6,
+        "audio_bytes": 204800,
+        "audio_frames": 320,
+        "audio_duration_ms": 12800.0,
         "tts_start_count": 2
       },
       "stt_final_count": 2,
@@ -107,7 +107,7 @@
         "jitter_ms": 30.0,
         "loss_pct": 5.0,
         "pause_ms": 420.0,
-        "chunks_dropped": 56,
+        "chunks_dropped": 27,
         "seed": 189
       },
       "turn1": {
@@ -126,11 +126,11 @@
         "acoustic_bargein_triggers": 0
       },
       "turn2": {
-        "transcript": "What is the what are like in Lagos?",
-        "stt_final_to_first_ws_audio_ms": 353.12,
-        "audio_bytes": 144640,
-        "audio_frames": 226,
-        "audio_duration_ms": 9040.0,
+        "transcript": "I like it. I like it.",
+        "stt_final_to_first_ws_audio_ms": 172.14,
+        "audio_bytes": 42240,
+        "audio_frames": 66,
+        "audio_duration_ms": 2640.0,
         "tts_start_count": 2
       },
       "stt_final_count": 2,
@@ -139,7 +139,7 @@
         "echo_db": -12.0,
         "echo_delay_ms": 40.0,
         "rt60_ms": 400.0,
-        "echo_chunks_mixed": 452
+        "echo_chunks_mixed": 132
       }
     }
   }

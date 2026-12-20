@@ -1901,3 +1901,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 387.0 ms, `pipecat_ws` 9.9 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.5 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 196 (2026-12-20) — Audit & fix local speaker/room-echo advancement before simulated 3G uplink packet drops across 5 reverberant WS loopback probes**:
+  - **What was audited and fixed**:
+    - Audited all 10 reverberant/echo-coupled WebSocket probes under `scripts/voice/probes/`. Confirmed 5 already advanced local room echo before uplink packet drop (`pipecat_ws_mode_switch_probe.py`, `whisper_loop_ws_hands_free_probe.py`, `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py`, `pipecat_ws_handoff_ambient_acoustic_bargein_probe.py`, `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py`), and found 5 where simulated uplink packet drops skipped `_mix_echo(...)` / `self.mix_fn(...)` (stalling local speaker playback and room-echo time by 20 ms per dropped uplink packet):
+      - `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`
+      - `scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py`
+      - `scripts/voice/probes/pipecat_ws_reconnect_probe.py` (`_PacedSender.send`)
+      - `scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py`
+      - `scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py`
+    - Fixed all 5 so local speaker playback and synthetic RIR echo mixing always advance before simulated uplink packet drops, then re-ran all 5 probes and refreshed their measured JSON artifacts under `probe-results/`.
+  - **Measured results (all 5 probes PASS, `all_passed: true`, 3G 8 kHz phone-width + `-12 dB / 40 ms / RT60=400 ms` RIR highlights)**:
+    - `pipecat_ws_pre_tts_resumption_probe.json` (**3/3 PASS**): `hands_free_3g_8k_reverb_pre_tts_resumption` (`27` dropped, `132` echo chunks mixed) -> Turn 1 `0 B` on wire, `llm_vad_cancelled=1`, Turn 2 `stt_final_to_first_ws_audio_ms=172.14 ms`, `0` false acoustic barge-ins.
+    - `pipecat_ws_bargein_to_resumption_probe.json` (**2/2 PASS**): `hands_free_3g_8k_reverb_bargein_to_resumption` (`49` dropped, `676` echo chunks mixed) -> Turn-1 acoustic barge-in `394.44 ms` (`0` post-interrupted frames), Turn-2 pre-TTS `llm_vad_cancelled=1` (`0 B` on wire), Turn-3 resumption `243.41 ms`, `0` post-barge-in false triggers.
+    - `pipecat_ws_reconnect_probe.json` (**2/2 PASS**): `hands_free_3g_8k_disconnect_mid_pre_tts_llm_reconnect` (`8/43` dropped, `0/630` echo chunks mixed) -> reconnect gap `53.28 ms`, `llm_cancelled=1`, `0 B` leaked audio, Turn-2 `stt_final_to_first_ws_audio_ms=282.39 ms`, `0` false barge-ins.
+    - `pipecat_ws_rapid_multi_bargein_probe.json` (**2/2 PASS**): `hands_free_3g_8k_reverb_rapid_multi_bargein` (`59` dropped, `698` echo chunks mixed) -> Turn-1 `251.55 ms` / barge-in #1 `419.82 ms`, Turn-2 `210.38 ms` / barge-in #2 `188.40 ms`, Turn-3 `255.07 ms` (`0` post-interrupted frames, `0` false triggers after Turn 3).
+    - `pipecat_ws_hybrid_bargein_probe.json` (**2/2 PASS**): `hands_free_3g_8k_reverb_hybrid_bargein` (`47` dropped, `674` echo chunks mixed) -> Turn-1 explicit barge-in RTT `4.96 ms`, Turn-2 acoustic `136.34 ms` + overlap explicit RTT `1.66 ms`, Turn-3 clean recovery `269.94 ms` (`0` post-interrupted frames, `0` false triggers after Turn 3).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **204 passed** in 36.81 s.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 460.0 ms, `pipecat_ws` 11.0 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 64.0 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

@@ -275,13 +275,15 @@ async def run_rapid_multi_bargein_profile(
                     dt = target - time.perf_counter()
                     if dt > 0:
                         await asyncio.sleep(dt)
+                    # Advance local speaker playback and room echo before simulated uplink packet drop
+                    mixed_chunk = _mix_echo(raw_chunk)
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         return True
                     if one_way_ms > 0 and idx == 1:
                         await asyncio.sleep(one_way_ms / 1000.0)
                     try:
-                        await ws.send(_mix_echo(raw_chunk))
+                        await ws.send(mixed_chunk)
                         return True
                     except websockets.exceptions.ConnectionClosed:
                         return False

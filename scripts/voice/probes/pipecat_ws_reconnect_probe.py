@@ -137,13 +137,15 @@ class _PacedSender:
         dt = target - time.perf_counter()
         if dt > 0.0:
             await asyncio.sleep(dt)
+        # Advance local speaker playback and room echo before simulated uplink packet drop
+        mixed_chunk = self.mix_fn(raw_chunk)
         if self.loss_pct > 0.0 and self.rng.random() < (self.loss_pct / 100.0):
             self.dropped += 1
             return True
         if self.one_way_ms > 0.0 and self.idx == 1:
             await asyncio.sleep(self.one_way_ms / 1000.0)
         try:
-            await self.ws.send(self.mix_fn(raw_chunk))
+            await self.ws.send(mixed_chunk)
             return True
         except websockets.exceptions.ConnectionClosed:
             return False

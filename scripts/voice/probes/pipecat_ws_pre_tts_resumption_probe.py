@@ -258,12 +258,14 @@ async def run_pre_tts_resumption_profile(
                     dt = target - time.perf_counter()
                     if dt > 0:
                         await asyncio.sleep(dt)
+                    # Advance local speaker playback and room echo before simulated uplink packet drop
+                    mixed_chunk = _mix_echo(chunk)
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         continue
                     if one_way_ms > 0 and idx == 1:
                         await asyncio.sleep(one_way_ms / 1000.0)
-                    await ws.send(_mix_echo(chunk))
+                    await ws.send(mixed_chunk)
                 stream_done.set()
 
                 # In hands-free echo mode, keep streaming mic frames (carrying reverberant
@@ -279,11 +281,13 @@ async def run_pre_tts_resumption_profile(
                         dt = target - time.perf_counter()
                         if dt > 0:
                             await asyncio.sleep(dt)
+                        # Advance local speaker playback and room echo before simulated uplink packet drop
+                        mixed_chunk = _mix_echo(zero_chunk)
                         if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                             chunks_dropped += 1
                             continue
                         try:
-                            await ws.send(_mix_echo(zero_chunk))
+                            await ws.send(mixed_chunk)
                         except websockets.exceptions.ConnectionClosed:
                             break
 
