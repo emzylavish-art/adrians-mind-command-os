@@ -20,10 +20,13 @@ Silero VAD + faster-whisper tiny.en + llama.cpp Qwen2.5-0.5B + Piper en_US-lessa
      a reconnecting Client 2 immediately receives {"type": "pipeline.mode", "mode": "pipecat"}
      as its first message with 0 stale bytes.
 
-Runs two profiles:
-  - mode_switch_hf_16k_reverb: 16 kHz wideband wire, 0 ms RTT, 0% drop, -12 dB / 40 ms / RT60=400 ms
+Runs three profiles:
+  - mode_switch_hf_16k_reverb: 16 kHz wideband wire, 0 ms RTT, 0% drop, -12 dB / 40 ms / RT60=400 ms (mid-TTS switch)
   - mode_switch_hf_3g_8k_reverb: 8 kHz phone-width wire, simulated 3G uplink
-    90 +/- 30 ms jitter, 5% drop, -12 dB / 40 ms / RT60=400 ms
+    90 +/- 30 ms jitter, 5% drop, -12 dB / 40 ms / RT60=400 ms (mid-TTS switch)
+  - mode_switch_hf_3g_8k_reverb_mid_pre_tts_llm: 8 kHz phone-width wire, simulated 3G uplink
+    90 +/- 30 ms jitter, 5% drop, -12 dB / 40 ms / RT60=400 ms (mid-pre-TTS-LLM switch right
+    after Turn-1 stt.final, verifying LocalLLM cancellation and 0B Turn-1 wire audio leak)
 
 Scope honesty: loopback 127.0.0.1 WebSocket with real local CPU models; 3G network
 RTT/jitter/loss and reverberant room echo coupling are deterministically simulated
@@ -134,6 +137,7 @@ async def run_mode_switch_profile(
     jitter_ms: float,
     loss_pct: float,
     switch_after_ms: float = 300.0,
+    switch_trigger: str = "tts",
     seed: int = 195,
     echo_db: float = -12.0,
     echo_delay_ms: float = 40.0,
@@ -185,6 +189,7 @@ async def run_mode_switch_profile(
     t1_first_audio_t: float | None = None
     t1_audio_bytes = 0
     t1_audio_frames = 0
+    t1_tts_start_count = 0
 
     switch1_sent_t: float | None = None
     switch1_interrupted_t: float | None = None
@@ -270,8 +275,10 @@ async def run_mode_switch_profile(
                     except websockets.exceptions.ConnectionClosed:
                         return False
 
-                async def _stream_pcm(pcm: bytes) -> bool:
+                async def _stream_pcm(pcm: bytes, stop_on: asyncio.Event | None = None) -> bool:
                     for off in range(0, len(pcm), chunk_bytes):
+                        if stop_on is not None and stop_on.is_set():
+                            return True
                         chunk = pcm[off : off + chunk_bytes]
                         if len(chunk) < chunk_bytes:
                             chunk = chunk + bytes(chunk_bytes - len(chunk))
@@ -279,8 +286,8 @@ async def run_mode_switch_profile(
                             return False
                     return True
 
-                # 1. Stream Turn 1 speech
-                if not await _stream_pcm(t1_pcm):
+                # 1. Stream Turn 1 speech (break early if pre_tts_llm trigger fires during trailing silence)
+                if not await _stream_pcm(t1_pcm, stop_on=switch1_ready if switch_trigger == "pre_tts_llm" else None):
                     return
 
                 # 2. Keep streaming echo-coupled silence until >= 300 ms Turn-1 audio received
@@ -330,7 +337,7 @@ async def run_mode_switch_profile(
 
             async def _receiver():
                 nonlocal first_ws_json
-                nonlocal t1_stt_final_t, t1_first_audio_t, t1_audio_bytes, t1_audio_frames
+                nonlocal t1_stt_final_t, t1_first_audio_t, t1_audio_bytes, t1_audio_frames, t1_tts_start_count
                 nonlocal switch1_interrupted_t, switch1_mode_t, switch1_interrupted_msg, switch1_mode_msg
                 nonlocal post_switch1_t1_frames, post_switch1_t1_bytes
                 nonlocal t2_stt_final_t, t2_first_audio_t, t2_last_audio_t, t2_audio_bytes, t2_audio_frames
@@ -359,7 +366,7 @@ async def run_mode_switch_profile(
                                 t1_audio_bytes += len(msg)
                                 t1_audio_frames += 1
                                 speaker_q.extend(msg)
-                                if t1_audio_bytes >= switch_trigger_bytes and not switch1_ready.is_set():
+                                if switch_trigger == "tts" and t1_audio_bytes >= switch_trigger_bytes and not switch1_ready.is_set():
                                     switch1_ready.set()
                             elif phase == "switching1":
                                 if switch1_interrupted_t is not None:
@@ -385,8 +392,13 @@ async def run_mode_switch_profile(
                             if etype == "stt.final":
                                 if t1_stt_final_t is None:
                                     t1_stt_final_t = now
+                                    if switch_trigger == "pre_tts_llm" and not switch1_ready.is_set():
+                                        switch1_ready.set()
                                 else:
                                     t2_stt_final_t = now
+                            elif etype == "tts.start":
+                                if phase in ("turn1", "switching1"):
+                                    t1_tts_start_count += 1
                             elif etype == "interrupted":
                                 speaker_q.clear()
                                 if phase == "switching1" and switch1_interrupted_t is None:
@@ -470,12 +482,17 @@ async def run_mode_switch_profile(
             and switch1_interrupted_t <= switch1_mode_t
         )
 
+        llm_cancelled = int(getattr(llm_proc, "cancelled", 0)) if llm_proc else 0
+        t1_ok = (
+            (t1_audio_bytes == 0 and t1_audio_frames == 0 and t1_tts_start_count == 0 and llm_cancelled >= 1)
+            if switch_trigger == "pre_tts_llm"
+            else (t1_stt_to_audio_ms is not None and t1_stt_to_audio_ms < 1000.0)
+        )
         passed = (
             first_ws_json == {"type": "pipeline.mode", "mode": "pipecat"}
             and ws_modes == ["pipecat", "whisper_loop", "pipecat"]
             and emitted_modes == ["pipecat", "whisper_loop", "pipecat"]
-            and t1_stt_to_audio_ms is not None
-            and t1_stt_to_audio_ms < 1000.0
+            and t1_ok
             and switch1_interrupted_msg == {"type": "interrupted", "source": "mode_switch"}
             and switch1_mode_msg == {"type": "pipeline.mode", "mode": "whisper_loop"}
             and sw1_order_ok
@@ -494,6 +511,7 @@ async def run_mode_switch_profile(
 
         return {
             "profile": name,
+            "switch_trigger": switch_trigger,
             "wire_sr": wire_sr,
             "one_way_ms": one_way_ms,
             "jitter_ms": jitter_ms,
@@ -511,6 +529,8 @@ async def run_mode_switch_profile(
                 "stt_final_to_first_ws_audio_ms": t1_stt_to_audio_ms,
                 "audio_frames": t1_audio_frames,
                 "audio_bytes": t1_audio_bytes,
+                "tts_start_count": t1_tts_start_count,
+                "llm_cancelled": llm_cancelled,
             },
             "mode_switch_to_whisper_loop": {
                 "send_to_interrupted_ms": sw1_inter_ms,
@@ -573,6 +593,15 @@ def main() -> int:
             jitter_ms=30.0,
             loss_pct=5.0,
             seed=195,
+        ),
+        dict(
+            name="mode_switch_hf_3g_8k_reverb_mid_pre_tts_llm",
+            wire_sr=8000,
+            one_way_ms=90.0,
+            jitter_ms=30.0,
+            loss_pct=5.0,
+            switch_trigger="pre_tts_llm",
+            seed=197,
         ),
     ]
 

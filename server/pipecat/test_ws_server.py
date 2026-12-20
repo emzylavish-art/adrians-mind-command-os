@@ -1919,3 +1919,132 @@ def test_ws_live_runtime_mode_switch_cuts_tts_and_persists_on_reconnect():
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+def test_ws_live_runtime_mode_switch_mid_pre_tts_llm_cancels_and_leaks_zero_audio():
+    """Live loopback WS test (stub mode):
+    Connect in pipecat mode -> trigger Turn 1 stt.final -> while LLM is still generating
+    (pre-TTS window, before any TTS audio or tts.start), send
+    {"type": "pipeline.mode", "mode": "whisper_loop"} -> receives
+    {"type": "interrupted", "source": "mode_switch"} before
+    {"type": "pipeline.mode", "mode": "whisper_loop"}, 0B of Turn-1 TTS audio and 0 Turn-1
+    tts.start events leak onto the wire, and Turn 2 completes cleanly in whisper_loop mode."""
+    import time
+    import websockets
+    from pipecat.frames.frames import EndFrame, InterruptionFrame, TextFrame, TranscriptionFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    port = _free_port()
+    observed: list[dict] = []
+    llm_started = asyncio.Event()
+    llm_cancelled = 0
+
+    async def _run():
+        nonlocal llm_cancelled
+        transport, pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode="pipecat",
+            use_real_local=False,
+            emit=observed.append,
+        )
+        # Delay Turn-1 LLM reply so the mode_switch deterministically lands mid-pre-TTS-LLM.
+        stub_llm = next(p for p in pipeline._processors if type(p).__name__ == "StubLLM")
+        orig_process = stub_llm.process_frame
+        turn1_task: asyncio.Task | None = None
+
+        async def _slow_llm(frame, direction):
+            nonlocal turn1_task, llm_cancelled
+            if isinstance(frame, InterruptionFrame):
+                if turn1_task is not None and not turn1_task.done():
+                    turn1_task.cancel()
+                    llm_cancelled += 1
+                await orig_process(frame, direction)
+                return
+            if isinstance(frame, TranscriptionFrame) and frame.text == "slow turn one":
+                await stub_llm.push_frame(frame, direction)
+                llm_started.set()
+
+                async def _delayed():
+                    await asyncio.sleep(0.35)
+                    reply = TextFrame(text="stub reply should be cancelled")
+                    reply.metadata["vs_turn_src_id"] = frame.id
+                    await stub_llm.push_frame(reply, direction)
+
+                turn1_task = asyncio.create_task(_delayed())
+                return
+            await orig_process(frame, direction)
+
+        stub_llm.process_frame = _slow_llm  # type: ignore[method-assign]
+
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            url = f"ws://127.0.0.1:{port}"
+            async with websockets.connect(url) as ws:
+                m0 = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+                assert m0 == {"type": "pipeline.mode", "mode": "pipecat"}
+
+                # Turn 1: wait for stt.final and confirm LLM is in-flight in pre-TTS window
+                await ws.send(json.dumps({"type": "text", "text": "slow turn one"}))
+                m1 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+                assert m1.get("type") == "stt.final" and m1.get("text") == "slow turn one"
+                await asyncio.wait_for(llm_started.wait(), timeout=2.0)
+
+                # Switch mode mid-pre-TTS-LLM
+                await ws.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                seq: list[dict] = []
+                t1_audio_bytes = 0
+                t1_tts_starts = 0
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and len(seq) < 2:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=1.5)
+                    if isinstance(msg, (bytes, bytearray)):
+                        t1_audio_bytes += len(msg)
+                    else:
+                        ev = json.loads(msg)
+                        if ev.get("type") == "tts.start":
+                            t1_tts_starts += 1
+                        elif ev.get("type") in ("interrupted", "pipeline.mode"):
+                            seq.append(ev)
+
+                assert seq == [
+                    {"type": "interrupted", "source": "mode_switch"},
+                    {"type": "pipeline.mode", "mode": "whisper_loop"},
+                ], f"unexpected seq: {seq}"
+
+                # Drain past the original 0.35s delayed LLM window: zero Turn-1 audio/tts.start
+                drain_end = time.monotonic() + 0.45
+                while time.monotonic() < drain_end:
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=max(0.02, drain_end - time.monotonic()))
+                        if isinstance(msg, (bytes, bytearray)):
+                            t1_audio_bytes += len(msg)
+                        else:
+                            ev = json.loads(msg)
+                            if ev.get("type") == "tts.start":
+                                t1_tts_starts += 1
+                    except asyncio.TimeoutError:
+                        break
+
+                assert llm_cancelled >= 1
+                assert t1_audio_bytes == 0, f"leaked {t1_audio_bytes}B of Turn-1 audio"
+                assert t1_tts_starts == 0, f"leaked {t1_tts_starts} Turn-1 tts.start events"
+
+                # Turn 2 in whisper_loop mode succeeds cleanly
+                await ws.send(json.dumps({"type": "text", "text": "clean turn two"}))
+                m2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+                assert m2.get("type") == "stt.final" and m2.get("text") == "clean turn two"
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())
