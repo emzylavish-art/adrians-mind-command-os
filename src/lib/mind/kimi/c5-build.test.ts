@@ -12,7 +12,8 @@ const resetBody = source.slice(source.indexOf("    toolAttempt.current?.abort();
 function mountedHandlers(fetcher: typeof fetch) {
   const body = ts.transpileModule(`
     let props = { selectedId: "A", selected: "A.ts", text: "alpha", busy: false };
-    const toolAttempt = { current: null }, selection = { current: { id: "A", text: "alpha" } };
+    let cursor = 5;
+    const toolAttempt = { current: null }, selection = { current: { id: "A", text: "alpha", cursor } };
     let debugAllowed = true; const breakLine = 1;
     const state = { completions: [], notice: "", debug: "", busy: false };
     const setToolBusy = value => { state.busy = value; };
@@ -21,7 +22,8 @@ function mountedHandlers(fetcher: typeof fetch) {
     const setDebugText = value => { state.debug = value; };
     ${toolBody}
     return { complete: () => runTool("complete"), debug: () => runTool("debug"), state,
-      select(id, text) { ${resetBody} props = { ...props, selectedId: id, selected: id + ".ts", text }; selection.current = { id, text }; },
+      select(id, text) { ${resetBody} cursor = text.length; props = { ...props, selectedId: id, selected: id + ".ts", text }; selection.current = { id, text, cursor }; },
+      move(position) { cursor = position; selection.current.cursor = position; },
       disableDebug() { debugAllowed = false; }
     };
   `, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
@@ -38,6 +40,19 @@ test("C5 actual Complete handler rejects an old file response after a new select
   pending[0](Response.json({ ok: true, completions: ["alpha"] })); await first;
   assert.deepEqual(h.state.completions, ["beta"]);
 });
+test("C5 completion uses the cursor position and ignores a late response after it moves", async () => {
+  let finish!: (response: Response) => void;
+  let sent: { line: number; column: number } | undefined;
+  const h = mountedHandlers(((_url, init) => { sent = JSON.parse(String(init?.body)); return new Promise((resolve) => { finish = resolve; }); }) as typeof fetch);
+  h.select("B", "alpha\nbeta"); h.move(2);
+  const pending = h.complete();
+  assert.deepEqual([sent?.line, sent?.column], [1, 2]);
+  h.move(8);
+  finish(Response.json({ ok: true, completions: ["alpha"] })); await pending;
+  assert.deepEqual(h.state.completions, []);
+  assert.match(h.state.notice, /cursor changed/);
+});
+
 test("C5 completion handler clears old results and reports empty or malformed responses", async () => {
   const replies = [
     Response.json({ ok: true, completions: ["alpha"] }),

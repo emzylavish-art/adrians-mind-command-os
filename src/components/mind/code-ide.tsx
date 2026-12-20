@@ -186,8 +186,9 @@ export function CodeIde(props: {
   const [debugCapability, setDebugCapability] = useState<{ debug: boolean; reason: string }>({ debug: false, reason: "Checking debugger availability…" });
   const [toolBusy, setToolBusy] = useState(false);
   const toolAttempt = useRef<AbortController | null>(null);
-  const selection = useRef({ id: props.selectedId, text: props.text });
-  selection.current = { id: props.selectedId, text: props.text };
+  const cursor = normalizeBuildSelection(props.selection, props.text.length)?.head ?? 0;
+  const selection = useRef({ id: props.selectedId, text: props.text, cursor });
+  selection.current = { id: props.selectedId, text: props.text, cursor };
   useEffect(() => {
     const controller = new AbortController();
     setDebugCapability({ debug: false, reason: "Checking debugger availability…" });
@@ -210,7 +211,7 @@ export function CodeIde(props: {
     return () => { toolAttempt.current?.abort(); toolAttempt.current = null; };
   }, [props.selectedId, props.ownerId]);
   // Results describe the buffer submitted to the tool, not subsequent edits.
-  useEffect(() => { setCompletions([]); setDebugText(""); }, [props.text]);
+  useEffect(() => { setCompletions([]); setDebugText(""); }, [props.text, cursor]);
   const debugAllowed = canDebugFile({
     capability: debugCapability.debug, selected: Boolean(props.selected),
     hosted: props.tabs.find((tab) => tab.id === props.selectedId)?.workspace === "hosted",
@@ -220,13 +221,13 @@ export function CodeIde(props: {
     if (toolAttempt.current || !props.selected || props.busy || (action === "debug" && !debugAllowed)) return;
     const controller = new AbortController();
     toolAttempt.current = controller;
-    const selected = { id: props.selectedId, text: props.text };
-    const isCurrent = () => toolAttempt.current === controller && !controller.signal.aborted && selection.current.id === selected.id && selection.current.text === selected.text;
+    const selected = { id: props.selectedId, text: props.text, cursor };
+    const isCurrent = () => toolAttempt.current === controller && !controller.signal.aborted && selection.current.id === selected.id && selection.current.text === selected.text && (action !== "complete" || selection.current.cursor === selected.cursor);
     setToolBusy(true);
     setToolNotice(action === "debug" ? "Debugging the saved file…" : "Loading completions…");
     setCompletions([]);
     setDebugText("");
-    const lines = props.text.split("\n");
+    const lines = props.text.slice(0, cursor).split("\n");
     try {
       const response = await fetch("/api/mind/build/ide", {
         method: "POST", credentials: "include", signal: controller.signal,
@@ -254,7 +255,7 @@ export function CodeIde(props: {
       if (toolAttempt.current === controller) {
         toolAttempt.current = null;
         setToolBusy(false);
-        if (selection.current.id === selected.id && selection.current.text !== selected.text) setToolNotice("The buffer changed. Run the tool again for the current text.");
+        if (selection.current.id === selected.id && (selection.current.text !== selected.text || (action === "complete" && selection.current.cursor !== selected.cursor))) setToolNotice("The buffer or cursor changed. Run the tool again for the current position.");
       }
     }
   }
