@@ -520,6 +520,54 @@ def apply_hands_free_echo_defaults(env: dict[str, str] | None = None) -> dict[st
     return applied
 
 
+async def reset_vad_processor(vad_proc: Any) -> None:
+    """Reset Pipecat VADProcessor/VADController/SileroVADAnalyzer session state on disconnect.
+
+    Runs the analyzer/ONNX model reset on the analyzer's single-worker executor so it
+    serializes cleanly behind any in-flight analyze_audio() call, preventing stale SPEAKING
+    state from suppressing vad.start on fast reconnect or firing phantom idle speech stops.
+    """
+    ctrl = getattr(vad_proc, "_vad_controller", None)
+    if ctrl is None:
+        return
+    from pipecat.audio.vad.vad_analyzer import VADState
+
+    ana = getattr(ctrl, "_vad_analyzer", None)
+
+    def _reset_analyzer() -> None:
+        if ana is None:
+            return
+        ana._vad_buffer = b""
+        ana._vad_state = VADState.QUIET
+        ana._vad_starting_count = 0
+        ana._vad_stopping_count = 0
+        ana._prev_volume = 0.0
+        vt = getattr(ana, "_volume_tracker", None)
+        if vt is not None and hasattr(vt, "reset"):
+            vt.reset()
+        model = getattr(ana, "_model", None)
+        if model is not None and hasattr(model, "reset_states"):
+            model.reset_states()
+        if hasattr(ana, "_windows_since_reset"):
+            ana._windows_since_reset = 0
+        if hasattr(ana, "_low_confidence_windows"):
+            ana._low_confidence_windows = 0
+
+    executor = getattr(ana, "_executor", None) if ana is not None else None
+    if executor is not None:
+        try:
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(executor, _reset_analyzer)
+        except RuntimeError:
+            _reset_analyzer()
+    else:
+        _reset_analyzer()
+
+    ctrl._vad_state = VADState.QUIET
+    ctrl._speech_activity_time = 0
+    ctrl._last_audio_time = time.monotonic()
+
+
 def build_ws_processors(
     transport: SingleClientWebsocketServerTransport,
     emit: Callable[[dict[str, Any]], None] | None = None,
@@ -546,6 +594,8 @@ def build_ws_processors(
         monitor_ref: BotSpeechMonitor | None = None,
         bargein_ref: AcousticBargeIn | None = None,
         ec_ref: Any = None,
+        vad_ref: Any = None,
+        stt_ref: Any = None,
     ) -> None:
         async def _on_disconnect() -> None:
             inter = InterruptionFrame()
@@ -559,6 +609,10 @@ def build_ws_processors(
                     ec_ref.reset(clear_ref=True)
                 else:
                     ec_ref.ref.cut()
+            if vad_ref is not None:
+                await reset_vad_processor(vad_ref)
+            if stt_ref is not None and hasattr(stt_ref, "reset"):
+                stt_ref.reset()
             if fwd is not None:
                 fwd.drop_pending()
             if isinstance(ser, RawPcmSpeakSerializer):
@@ -618,7 +672,15 @@ def build_ws_processors(
                     )
             ser.on_audio_out = ec_proc.ref.write
             ser.on_interruption = ec_proc.ref.cut
-        _attach_disconnect_handler(monitor_ref=monitor, bargein_ref=bargein_proc, ec_ref=ec_proc)
+        vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
+        stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
+        _attach_disconnect_handler(
+            monitor_ref=monitor,
+            bargein_ref=bargein_proc,
+            ec_ref=ec_proc,
+            vad_ref=vad_proc,
+            stt_ref=stt_proc,
+        )
         return [
             transport.input(),
             *middle,

@@ -105,3 +105,66 @@ def test_vad_idle_gates_prefix_commit_and_bounds_preroll():
         await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
         assert stt._jobs == []
     asyncio.run(run())
+
+
+def test_faster_whisper_stt_reset_and_disconnect_interruption():
+    """FasterWhisperSTT.reset() and disconnect InterruptionFrame drop partial audio,
+    speech state, and in-flight prefix/spec jobs without affecting normal acoustic barge-in."""
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        InterruptionFrame,
+        VADUserStartedSpeakingFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from whisper_stt import FasterWhisperSTT
+
+    async def run():
+        stt = FasterWhisperSTT(prefix=True, pause_ms=200.0, silence_rms=400.0, min_prefix_voiced_ms=120.0)
+        stt.spec_ms = 120.0
+        stt._transcribe = lambda a: "partial"
+        pushed = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = fake_push
+
+        # Start speaking and trigger a prefix commit + trailing audio
+        await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        for loud in [True] * 10 + [False] * 12 + [True] * 8:
+            await stt.process_frame(
+                InputAudioRawFrame(audio=_frame(loud), sample_rate=16000, num_channels=1),
+                FrameDirection.DOWNSTREAM,
+            )
+        assert len(stt._buf) > 0
+        assert stt._in_speech is True
+        assert len(stt._jobs) == 1
+
+        # Normal acoustic barge-in InterruptionFrame MUST NOT clear buffered user speech
+        acoustic = InterruptionFrame()
+        acoustic.metadata["source"] = "acoustic"
+        await stt.process_frame(acoustic, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) > 0
+        assert stt._in_speech is True
+        assert len(stt._jobs) == 1
+
+        # Disconnect InterruptionFrame MUST clear buffer, jobs, spec, and speech state
+        disc = InterruptionFrame()
+        disc.metadata["source"] = "disconnect"
+        await stt.process_frame(disc, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == 0
+        assert stt._commit == 0
+        assert stt._silent_ms == 0.0
+        assert stt._voiced is False
+        assert stt._voiced_ms == 0.0
+        assert stt._in_speech is False
+        assert stt._jobs == []
+        assert stt._spec is None
+        assert stt._vad_seen is True
+
+        # A stray VADUserStoppedSpeakingFrame after reset must NOT transcribe anything
+        await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert stt.transcripts == []
+
+    asyncio.run(run())

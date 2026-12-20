@@ -21,6 +21,7 @@ from faster_whisper import WhisperModel
 from pipecat.frames.frames import (
     Frame,
     InputAudioRawFrame,
+    InterruptionFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
@@ -359,8 +360,36 @@ class FasterWhisperSTT(FrameProcessor):
             self.prefix_commits += 1
             self._jobs.append(job)
 
+    def reset(self) -> None:
+        """Clear partial utterance audio, VAD speech tracking, and in-flight prefix/spec jobs.
+
+        Used on WebSocket client disconnect so abandoned partial speech cannot fuse into a
+        reconnecting client's first utterance or fire a phantom turn after idle timeout.
+        Preserves static config and cumulative telemetry counters.
+        """
+        if self._spec is not None:
+            self._retire(self._spec[2])
+            self._spec = None
+        for job in self._jobs:
+            self._retire(job)
+        self._jobs = []
+        self._buf.clear()
+        self._commit = 0
+        self._silent_ms = 0.0
+        self._voiced = False
+        self._voiced_ms = 0.0
+        self._in_speech = False
+        self._skip_noted = False
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if (
+            isinstance(frame, InterruptionFrame)
+            and (getattr(frame, "metadata", None) or {}).get("source") == "disconnect"
+        ):
+            self.reset()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame)):
             self._vad_seen = True
             self._in_speech = True

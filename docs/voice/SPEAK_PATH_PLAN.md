@@ -1660,3 +1660,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g`: **4/4 PASS** (`preload_ms=737.72`, `multiturn_16k` `b1=143.75ms, b2=304.32ms, bleed=0/0B`, `multiturn_phone_8k` `b1=142.85ms, b2=305.58ms, bleed=0/0B`, `phone_3g_8k__echo_only` `inter=0, bleed=0B`, `phone_3g_8k__acoustic_bargein` `onset=226.77ms, t2_v2v=249.06ms, bleed=0B`).
     - `4g_louder_reverb`: **6/6 PASS** (`louder_16k_-6db` `echo_only inter=0`, `bargein onset=143.8ms, t2_v2v=347.27ms, bleed=0B`; `louder_phone_8k_-6db` `echo_only inter=0`, `bargein onset=124.05ms, t2_v2v=286.82ms, bleed=0B`; `phone_4g_8k` `echo_only inter=0`, `bargein onset=187.63ms, t2_v2v=275.55ms, bleed=0B`).
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+
+- **Cycle 180 (2026-12-20) — Reset `VADProcessor` and `FasterWhisperSTT` session state on WebSocket client disconnect**:
+  - **Root cause reproduced (live loopback WS, real `Silero VAD` + `faster-whisper tiny.en` + `Piper`)**:
+    - Disconnecting mid-utterance (1.4 s of speech, no trailing silence) left `VADController._vad_state=VADState.SPEAKING`, `SileroVADAnalyzer._vad_state=VADState.SPEAKING`, `FasterWhisperSTT._buf=44800 B`, and `_in_speech=True`.
+    - **Fast reconnect (60 ms)**: Session 2's `"Hello world."` fused with Session 1's abandoned partial audio into `['Please schedule an urgent Mihalo world.']`.
+    - **No reconnect (1.6 s wait)**: `VADController._audio_idle_handler` fired `on_speech_stopped` at the 1.0 s idle timeout, emitting a phantom transcript `['Please schedule an urgent meeting.']` for the disconnected client.
+  - **Fix (`server/whisper_loop/whisper_stt.py`, `server/pipecat/ws_server.py`)**:
+    - Added `FasterWhisperSTT.reset()` to retire in-flight `_spec`/`_jobs` tasks and clear `_buf`, `_commit`, `_silent_ms`, `_voiced`, `_voiced_ms`, `_in_speech`, and `_skip_noted` while preserving static config and cumulative telemetry. Also wired `InterruptionFrame` with `metadata.source == "disconnect"` in `FasterWhisperSTT.process_frame()` (leaving normal `acoustic` barge-in interruptions untouched so buffered barge-in speech is preserved).
+    - Added `async reset_vad_processor(vad_proc)` in `server/pipecat/ws_server.py`, serializing `SileroVADAnalyzer` buffer/state/volume-tracker/ONNX `_model.reset_states()` cleanup on the analyzer's single-worker executor and resetting `VADController` to `VADState.QUIET`.
+    - Wired `vad_ref` and `stt_ref` into `build_ws_processors()`'s `_on_disconnect` callback.
+  - **Verification**:
+    - Re-ran the exact live loopback repro: after disconnect `vad_ctrl=VADState.QUIET`, `vad_ana=VADState.QUIET`, `stt_buf_bytes=0`, `stt_in_speech=False`, `stt_jobs=0`; Session 2 transcribed cleanly as `['Hello world.']` (0 bleed); Case 2 produced `[]` phantom transcripts and 0 idle-timeout warnings.
+    - Added 3 unit/loopback tests (`test_faster_whisper_stt_reset_and_disconnect_interruption`, `test_reset_vad_processor_and_ws_disconnect_resets_vad_and_stt`, `test_ws_mid_utterance_disconnect_fast_reconnect_no_bleed`).
+    - Full unit test suite (`pytest -q`): **177 passed** in 30.13 s.
+    - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 567.9 ms, `pipecat_ws` 14.1 ms, `whisper_loop` 2.6 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 74.8 ms).
+    - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+      - `handoff_ambient`: **4/4 PASS** (`preload_ms=777.63`, `handoff_wifi_to_3g_8k` `b1=145.89ms, t2_v2v=294.8ms, b2=390.15ms, t3_v2v=372.04ms, bleed=0/0B, last_lag_ms=242.0`; `handoff_3g_to_wifi_8k` `b1=225.08ms, t2_v2v=286.98ms, b2=303.72ms, t3_v2v=189.31ms, bleed=0/0B, last_lag_ms=20.0`; `ambient_bursts__echo_only` `inter=0`; `ambient_bursts__acoustic_bargein` `b1=143.36ms, t2_v2v=210.36ms, b2=325.36ms, t3_v2v=267.76ms, bleed=0/0B`). Note: an earlier first run of `handoff_wifi_to_3g_8k` hit 1 transient 3G UL-drop word split on Turn 3 (`And so...` / `my fellow Americans.`); clean re-run passed 4/4.
+      - `multiturn_3g`: **4/4 PASS** (`preload_ms=789.33`, `multiturn_16k` `b1=144.12ms, t2_v2v=255.22ms, b2=323.07ms, t3_v2v=170.87ms, bleed=0/0B`; `multiturn_phone_8k` `b1=145.42ms, t2_v2v=205.57ms, b2=323.88ms, t3_v2v=116.34ms, bleed=0/0B`; `phone_3g_8k__echo_only` `inter=0, bleed=0B`; `phone_3g_8k__acoustic_bargein` `onset=245.46ms, t2_v2v=398.67ms, bleed=0B`).
+      - `4g_louder_reverb`: **6/6 PASS** (`ALL_OK=True`).
+    - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

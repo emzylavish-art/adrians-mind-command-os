@@ -1163,3 +1163,179 @@ def test_ws_disconnect_handler_resets_echo_cancel_state():
                     os.environ[k] = v
 
     asyncio.run(_run())
+
+
+def test_reset_vad_processor_and_ws_disconnect_resets_vad_and_stt(monkeypatch):
+    """Verify reset_vad_processor zeroes VADController/VADAnalyzer/Silero states and
+    build_ws_processors' disconnect callback resets both VADProcessor and FasterWhisperSTT."""
+    from types import SimpleNamespace
+    from pipecat.audio.vad.vad_analyzer import VADState
+    from ws_server import build_ws_processors, build_ws_transport, reset_vad_processor
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    async def _run():
+        transport = build_ws_transport(host="127.0.0.1", port=_free_port())
+        procs = build_ws_processors(transport=transport, mode="pipecat", use_real_local=True)
+        vad = next(p for p in procs if type(p).__name__ == "VADProcessor")
+        stt = next(p for p in procs if type(p).__name__ == "FasterWhisperSTT")
+
+        # Mutate VAD and STT into mid-utterance state
+        ctrl = vad._vad_controller
+        ana = ctrl._vad_analyzer
+        ctrl._vad_state = VADState.SPEAKING
+        ctrl._speech_activity_time = 123.0
+        ana._vad_buffer = b"\x01\x02" * 100
+        ana._vad_state = VADState.SPEAKING
+        ana._vad_starting_count = 3
+        ana._vad_stopping_count = 2
+        ana._prev_volume = 0.85
+        ana._windows_since_reset = 42
+        ana._low_confidence_windows = 5
+        model_resets = 0
+        orig_reset = ana._model.reset_states
+
+        def _count_reset():
+            nonlocal model_resets
+            model_resets += 1
+            orig_reset()
+
+        ana._model.reset_states = _count_reset
+
+        stt._buf.extend(b"\x10\x00" * 640)
+        stt._commit = 320
+        stt._in_speech = True
+        stt._voiced = True
+        stt._voiced_ms = 200.0
+        stt._silent_ms = 100.0
+
+        pushed = []
+
+        async def _fake_push(frame, direction=None):
+            pushed.append(frame)
+
+        transport.input().push_frame = _fake_push  # type: ignore[method-assign]
+
+        cb = getattr(transport, "_vs_disconnect_cb", None)
+        assert cb is not None
+        await cb()
+
+        assert ctrl._vad_state == VADState.QUIET
+        assert ctrl._speech_activity_time == 0
+        assert ana._vad_buffer == b""
+        assert ana._vad_state == VADState.QUIET
+        assert ana._vad_starting_count == 0
+        assert ana._vad_stopping_count == 0
+        assert ana._prev_volume == 0.0
+        assert ana._windows_since_reset == 0
+        assert ana._low_confidence_windows == 0
+        assert model_resets == 1
+
+        assert len(stt._buf) == 0
+        assert stt._commit == 0
+        assert stt._in_speech is False
+        assert stt._voiced is False
+        assert stt._voiced_ms == 0.0
+        assert stt._silent_ms == 0.0
+        assert any(isinstance(f, InterruptionFrame) and f.metadata.get("source") == "disconnect" for f in pushed)
+
+        # Also verify reset_vad_processor handles minimal/stub VAD cleanly
+        stub_vad = SimpleNamespace(_vad_controller=None)
+        await reset_vad_processor(stub_vad)
+
+    asyncio.run(_run())
+
+
+def test_ws_mid_utterance_disconnect_fast_reconnect_no_bleed(monkeypatch):
+    """Live loopback WS test with real Silero VAD + faster-whisper STT:
+    disconnecting mid-utterance must not fuse Session 1's partial speech into Session 2's
+    fast-reconnecting utterance and must not fire a phantom transcript after idle timeout."""
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker, resample_pcm16_mono
+
+    wl_dir = str(Path(__file__).resolve().parents[1] / "whisper_loop")
+    if wl_dir not in sys.path:
+        sys.path.insert(0, wl_dir)
+    from piper_tts import load_voice
+    from whisper_stt import load_model
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    monkeypatch.setenv("VS_WHISPER_PREFIX", "1")
+    monkeypatch.setenv("VS_WHISPER_TRIM_LEAD", "1")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    load_model("tiny.en")
+    voice = load_voice()
+
+    def _synth_16k(text: str) -> bytes:
+        chunks = list(voice.synthesize(text))
+        sr = chunks[0].sample_rate
+        raw = b"".join(c.audio_int16_bytes for c in chunks)
+        return resample_pcm16_mono(raw, sr, 16000)
+
+    clip1 = _synth_16k("Please schedule an urgent meeting with the engineering team tomorrow morning.")
+    clip2 = _synth_16k("Hello world.")
+    mid1 = clip1[: int(16000 * 1.3) * 2]
+    sil_1000 = b"\x00\x00" * int(16000 * 1.0)
+
+    port = _free_port()
+
+    async def _run():
+        transport, pipeline, worker = build_ws_worker(
+            host="127.0.0.1", port=port, mode="pipecat", use_real_local=True
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            stt = next(p for p in pipeline._processors if type(p).__name__ == "FasterWhisperSTT")
+            url = f"ws://127.0.0.1:{port}"
+
+            # Session 1 disconnects mid-utterance
+            async with websockets.connect(url) as ws1:
+                for i in range(0, len(mid1), 640):
+                    await ws1.send(mid1[i : i + 640])
+                    await asyncio.sleep(0.015)
+            await asyncio.sleep(0.06)
+
+            # Session 2 fast-reconnects and speaks "Hello world."
+            async with websockets.connect(url) as ws2:
+                payload = clip2 + sil_1000
+                for i in range(0, len(payload), 640):
+                    await ws2.send(payload[i : i + 640])
+                    await asyncio.sleep(0.015)
+                await asyncio.sleep(0.7)
+
+            assert len(stt.transcripts) == 1, f"expected 1 clean transcript, got {stt.transcripts}"
+            t_lower = stt.transcripts[0].lower()
+            assert "hello" in t_lower and "world" in t_lower, f"unexpected transcript: {stt.transcripts}"
+            assert "schedule" not in t_lower and "urgent" not in t_lower, f"Session 1 bleed: {stt.transcripts}"
+
+            # Session 3 disconnects mid-utterance with no reconnect; wait past 1.0s audio_idle_timeout
+            async with websockets.connect(url) as ws3:
+                for i in range(0, len(mid1), 640):
+                    await ws3.send(mid1[i : i + 640])
+                    await asyncio.sleep(0.015)
+            await asyncio.sleep(1.3)
+            assert len(stt.transcripts) == 1, f"phantom transcript after disconnect: {stt.transcripts}"
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())
