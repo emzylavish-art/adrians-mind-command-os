@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Gate agent model rounds on the owner-scoped provider breaker so a paused provider is refused before dispatch instead of being retried every round.",
+  "constraints": "Injected fetchImpl transports stay exempt unless a registry is passed; the saved-BYOK custom round shares its owner custom:<id> key with chat; a not-sent refusal must settle the reservation as released.",
+  "sourceOfTruth": "src/lib/mind/agent-model-dispatch.server.ts, src/lib/mind/agent-model-dispatch.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add an optional circuits/now dependency to createBudgetedAgentModel, pass the owner custom breaker into executeCustomAgentRound, and admit/settle the direct provider fetch against owner:<id>:<provider> (xai -> grok).",
+  "acceptanceCriteria": [
+    "An open breaker refuses the agent round with zero fetches, state not_sent, and releases the reservation.",
+    "A 503 opens the owner breaker and a 422 refusal closes it; the saved BYOK round passes the owner custom breaker key.",
+    "Existing agent dispatch tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wired sharedProviderCircuits (or an injected registry) into the agent model dispatch, adding breaker admission and settlement around the direct fetch and passing the owner custom key to executeCustomAgentRound; added three regression tests.",
+    "files": [
+      "src/lib/mind/agent-model-dispatch.server.ts",
+      "src/lib/mind/agent-model-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test agent-model-dispatch.test.ts -> 40 pass, 0 fail",
+    "Pre-fix proof: stash agent-model-dispatch.server.ts -> 3 new tests fail (37 pass, 3 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider paused by chat traffic now also pauses agent rounds for the same owner and cooldown; agent runs with an injected fetch transport are unchanged."
+}

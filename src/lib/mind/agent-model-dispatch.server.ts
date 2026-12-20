@@ -4,6 +4,7 @@ import { rpcOperationId } from "./rpc-provider-request.server.ts";
 import { readProviderReceipt, type ProviderReceipt } from "./provider-usage.ts";
 import { resolveXaiInferenceApiKey } from "./xai-adapter.ts";
 import { executeCustomAgentRound, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
+import { circuitDecision, circuitFailureStatus, sharedProviderCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
@@ -39,6 +40,9 @@ export type AgentDispatchDependencies = {
   catalogue?: (ownerId: string, model: string, requirements: { images: number; outputTokens: number; tools: boolean }) => Promise<GuardResult>;
   resolveKey?: () => { ok: true; key: string } | { ok: false; error: string };
   onDispatch?: () => void;
+  /** Optional per-owner provider breaker registry; injected fetchImpl transports stay exempt by default. */
+  circuits?: CircuitRegistry | null;
+  now?: () => number;
 };
 
 export type BudgetedAgentResult = AgentRunResult & {
@@ -71,6 +75,9 @@ export function createBudgetedAgentModel(input: {
   const dispatchProviderId = input.savedProviderFinancialProviderId
     ?? (provider === "openrouter" ? "openrouter" : provider === "openai" ? "openai" : provider === "groq" ? "groq" : provider === "custom" ? "custom" : "xai");
   const modelRounds: AgentModelRoundReceipt[] = [];
+  // Production calls share the owner-scoped provider breakers; an injected
+  // transport (tests) is exempt unless a registry is passed explicitly.
+  const circuits = deps.circuits === undefined ? (deps.fetchImpl ? null : sharedProviderCircuits) : deps.circuits;
   let dispatches = 0;
   let failure: { error: string; approvalId?: string; retryable: boolean } | null = null;
   const readKey = deps.resolveKey ?? (() => input.savedProviderSelection
@@ -154,7 +161,13 @@ export function createBudgetedAgentModel(input: {
             messages,
             body.tools as Array<{ type: "function"; function: { name: string; description: string; parameters: object } }>,
             linked,
-            { freeOnly: input.freeOnly, options: { controls: { answerTokens: input.options.max_tokens } }, onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); } },
+            {
+              freeOnly: input.freeOnly,
+              options: { controls: { answerTokens: input.options.max_tokens } },
+              onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); },
+              ...(circuits ? { circuits, circuitKey: "owner:" + input.ownerId + ":custom:" + input.savedProviderSelection.id } : {}),
+              ...(deps.now ? { now: deps.now } : {}),
+            },
           );
           receipt.requestId = response.ok ? response.requestId : null;
           if (!response.ok) {
@@ -166,14 +179,38 @@ export function createBudgetedAgentModel(input: {
           receipt.state = "responded";
           return { ok: true, dispatched: true, text: response.text, toolCalls: response.toolCalls, requestId: response.requestId };
         }
+        const circuitKey = "owner:" + input.ownerId + ":" + (provider === "xai" ? "grok" : provider);
+        if (circuits) {
+          const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+          if (!decision.allowed) {
+            receipt.state = "not_sent";
+            return { ok: false as const, dispatched: false as const, error: "The provider is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + "." };
+          }
+          circuits.admit(circuitKey);
+        }
         dispatches++;
         receipt.state = "unknown";
         deps.onDispatch?.();
-        const response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : provider === "openai" ? "https://api.openai.com/v1/chat/completions" : provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
-          method: "POST", signal: linked, redirect: "error",
-          headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
-          body: JSON.stringify(body),
-        });
+        let response: Response;
+        try {
+          response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : provider === "openai" ? "https://api.openai.com/v1/chat/completions" : provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {
+            method: "POST", signal: linked, redirect: "error",
+            headers: { "content-type": "application/json", authorization: "Bearer " + input.apiKey },
+            body: JSON.stringify(body),
+          });
+        } catch (caught) {
+          if (circuits) {
+            // A caller stop is not an outage; a timeout or failed transport is.
+            if (linked.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits.success(circuitKey);
+            else circuits.failure(circuitKey, { status: null });
+          }
+          throw caught;
+        }
+        if (circuits) {
+          if (response.ok) circuits.success(circuitKey);
+          else if (circuitFailureStatus(response.status)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+          else circuits.success(circuitKey);
+        }
         receipt.requestId = readProviderReceipt("openai", null, response.headers).requestId;
         if (!response.ok) { receipt.state = "failed"; throw new Error("The agent model request failed (HTTP " + response.status + "). No substitute model was called."); }
         const payload: unknown = await response.json();
@@ -189,7 +226,7 @@ export function createBudgetedAgentModel(input: {
       }, deps.settle);
       if (!result.ok) {
         receipt.state = result.dispatched ? "failed" : "not_sent";
-        return refuse(result.dispatched ? "The saved provider request failed. No substitute model was called." : "The saved provider could not be used. Nothing was sent.");
+        return refuse(result.dispatched ? "The saved provider request failed. No substitute model was called." : (result.error || "The saved provider could not be used. Nothing was sent."));
       }
       return { text: result.text, toolCalls: result.toolCalls };
     } catch {

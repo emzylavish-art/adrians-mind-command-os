@@ -542,3 +542,49 @@ for (const target of [1, 2] as const) {
     assert.equal(snapshot.totals.dayMicros, (permitted ? target : target - 1) * 250_000);
   });
 }
+
+test("an open provider breaker refuses the agent round before any fetch and settles it as not_sent", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  circuits.failure(circuitKey, { status: 503 });
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open");
+  let calls = 0;
+  const result = await run(adapter(id, {
+    circuits, now: () => now,
+    fetchImpl: async () => { calls++; return reply(); },
+  }));
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0, "the open breaker must refuse before any provider fetch");
+  assert.equal(result.modelRounds[0]!.state, "not_sent");
+  assert.equal(result.dispatched, false);
+  assert.match(result.error || "", /paused after repeated upstream failures/);
+  const snapshot = await readFinancialSnapshot(id, sql, NOW);
+  assert.equal(snapshot.ledger[0]!.state, "released", "a not-sent refusal must release the reservation");
+  assert.equal(snapshot.totals.dayMicros, 0);
+});
+
+test("an agent provider outage opens the owner breaker and a non-retryable refusal resolves it", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  let status = 503;
+  const controller = adapter(id, { circuits, now: () => now, fetchImpl: async () => new Response("{}", { status }) });
+  const failed = await run(controller);
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open", "a 503 records a breaker failure");
+  now += 6_000;
+  status = 422;
+  const refused = await run(controller);
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "closed", "a 422 refusal means the provider answered");
+});
+
+test("saved-BYOK agent rounds share the owner custom breaker with chat", () => {
+  const source = readFileSync(new URL("./agent-model-dispatch.server.ts", import.meta.url), "utf8");
+  assert.match(source, /circuits, circuitKey: "owner:" \+ input\.ownerId \+ ":custom:" \+ input\.savedProviderSelection\.id/);
+});
