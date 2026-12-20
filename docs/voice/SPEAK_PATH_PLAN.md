@@ -1326,3 +1326,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 427.1 ms, `pipecat_ws` 10.8 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.8 ms, `whisper_loop_fast` 56.1 ms).
   - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)** — `handoff_ambient` 4/4 (`preload_ms=800.5`), `multiturn_3g` 4/4 (`preload_ms=770.76`, `phone_3g_8k_reverb_400ms__acoustic_bargein` onset improved to `286.08 ms`), `4g_louder_reverb` 6/6; 0 B bleed, 0 false barge-ins, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+
+### Cycle 164 — 3G Cold-Start / Lag-Jump ERL Poisoning & Deadlock Fix
+- **Diagnosis**:
+  - Instrumented `handoff_3g_to_wifi_8k` sweeps caught the exact mechanism behind the rare Turn-1 3G cold-start pre-speech false barge-in (e.g. `seed=161`: `b1=-49.17 ms`):
+    1. `EchoCancelIn._echo_dominated` initially locked `last_lag` early at `2400` samples (`150 ms`, ~90 ms short of the true `240 ms` 3G echo lag).
+    2. A subsequent 3G UL drop/jitter quiet frame (`in_rms=246.7`, `raw_ratio=0.00031`) bypassed the `raw_ratio >= 0.005` floor because `self.last_lag is not None`, poisoning `_erl_hist` from `[0.0552]` down to median `_level_erl=0.0074` (~8.5× below the true `-12 dB` ERL of `~0.0625`).
+    3. Once `_level_erl` collapsed to `0.0074`, `dt_guard` (`m_e >= 2 * _level_erl * env`) locked out `_erl_hist` updates on every real echo frame AND `_lag_jump_echo_consistent` (`m_e <= 1.8 * _level_erl * r_e`) deadlocked re-locking to the true `240 ms` lag; even when `last_lag` later jumped `+121 ms` (`2560 -> 4496 -> 3872`), stale `_erl_hist` and `_level_tail` were never cleared, letting ~350 ms of un-gated 1100–3959 RMS echo trip Silero VAD before Turn-2 speech onset.
+- **Implementation**:
+  - `server/whisper_loop/echo_cancel.py`:
+    - Applied the `raw_ratio >= 0.005` (-23 dB) floor unconditionally whenever `res_rho` correlation lag tracking is enabled (preventing post-lock 3G UL drop/jitter dips from poisoning `_erl_hist`).
+    - Reset `_erl_hist`, `_level_erl`, `_level_tail`, `_level_env`, and `_level_gate_env` whenever `last_lag` commits a `> 40 ms` lag jump (`_lag_cand_streak >= 2`), so ERL and the reference tail are immediately re-measured cleanly at the new lag.
+    - Added a poisoned-ERL deadlock breaker in `_lag_jump_echo_consistent(..., best=best)`: allow re-lock when strong 400 ms cross-correlation (`best >= 0.45`) and physical coupling cap (`m_e <= level_erl_cap * r_e`) prove the signal at the candidate lag is genuine echo rather than near-end double-talk.
+  - `server/whisper_loop/test_echo_cancel.py`: added deterministic unit tests `test_subfloor_raw_ratio_after_lag_lock_does_not_poison_erl` and `test_large_lag_jump_resets_poisoned_erl_and_tail` (**69 passed** across all 4 unit suites).
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - 15-seed `handoff_3g_to_wifi_8k` stability sweep (`seeds 160..174`): **15/15 PASS** (up from 14/15 baseline), **0/15 cold-start pre-speech `b1` failures**, `inter=2`, `post_t3_false=0` across all 15/15; `t2_v2v=166.10–410.13 ms`, `t3_v2v=125.92–223.61 ms`.
+  - Unit tests: **69 passed** in 8.75 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 402.7 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 54.3 ms).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)** — `handoff_ambient` **4/4** (`preload_ms=779.36`), `multiturn_3g` **4/4** (`preload_ms=690.47`), `4g_louder_reverb` **6/6**; 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

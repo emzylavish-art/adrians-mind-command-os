@@ -226,7 +226,7 @@ class EchoCancelIn(FrameProcessor):
                     self.last_lag = lag
                     self._lag_cand = None
                     self._lag_cand_streak = 0
-                elif (not dt_active or self._lag_jump_echo_consistent(mic, t_end, lag)) and best >= 0.30:
+                elif (not dt_active or self._lag_jump_echo_consistent(mic, t_end, lag, best=best)) and best >= 0.30:
                     if self._lag_cand is not None and abs(lag - self._lag_cand) <= int(round(0.030 * SR)):
                         self._lag_cand_streak += 1
                     else:
@@ -236,6 +236,13 @@ class EchoCancelIn(FrameProcessor):
                         self.last_lag = lag
                         self._lag_cand = None
                         self._lag_cand_streak = 0
+                        # Re-measure ERL and reference tail at the new lag so a wrong initial
+                        # lag (or stale pre-handoff tail) cannot leave _level_erl poisoned.
+                        self._erl_hist.clear()
+                        self._level_erl = None
+                        self._level_tail = 0.0
+                        self._level_env = 0.0
+                        self._level_gate_env = 0.0
                     else:
                         use_lag = self.last_lag
                         self.lag_jumps_blocked += 1
@@ -252,13 +259,14 @@ class EchoCancelIn(FrameProcessor):
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
         return rho > self.res_rho
 
-    def _lag_jump_echo_consistent(self, mic: np.ndarray, t_end: float, lag: int) -> bool:
+    def _lag_jump_echo_consistent(self, mic: np.ndarray, t_end: float, lag: int, best: float = 0.0) -> bool:
         """Mid-call RTT step: the double-talk flag is judged against the OLD lag's reference
         envelope, which can be stale/silent after the echo path delay jumps, so genuine echo
         arriving at the new lag looks like double-talk and re-locking is blocked. Treat the
         jump as echo (not double-talk) when the mic energy is consistent with the learned ERL
-        times the reference energy at the candidate lag; near-end double-talk adds energy and
-        stays well above that level."""
+        times the reference energy at the candidate lag, or when strong 400 ms correlation
+        (best >= 0.45) and physical ERL cap (m_e <= level_erl_cap * r_e) prove a poisoned low
+        _level_erl was deadlocking re-lock; near-end double-talk adds energy and breaks correlation."""
         if self._level_erl is None or self._level_erl <= 0.0:
             return False
         rr = self.ref.read(t_end - lag / SR, len(mic))
@@ -266,7 +274,9 @@ class EchoCancelIn(FrameProcessor):
         if r_e <= 1e6:
             return False
         m_e = float(mic @ mic)
-        return m_e <= 1.8 * self._level_erl * r_e
+        if m_e <= 1.8 * self._level_erl * r_e:
+            return True
+        return best >= 0.45 and m_e <= self.level_erl_cap * r_e
 
     def _level_echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
         n = len(mic)
@@ -311,9 +321,10 @@ class EchoCancelIn(FrameProcessor):
             r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
             if not dt_guard and float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
                 raw_ratio = m_e / self._level_env
-                # Before lag locks on high-RTT links, ignore <-23 dB pre-arrival mic noise so it
-                # cannot poison _level_erl down to ~0.0005 and trigger false double-talk on echo onset.
-                if self.res_rho is None or self.last_lag is not None or raw_ratio >= 0.005:
+                # Ignore <-23 dB frames (pre-arrival mic noise, 3G UL drop/jitter dips, or
+                # wrong-lag mismatches) when correlation lag tracking is enabled so they cannot
+                # poison _level_erl down to ~0.0003-0.007 and trigger false double-talk on echo.
+                if self.res_rho is None or raw_ratio >= 0.005:
                     ratio = min(max(raw_ratio, 1e-4), self.level_erl_cap)
                     self._erl_hist.append(ratio)
                     self._level_erl = float(np.median(self._erl_hist))

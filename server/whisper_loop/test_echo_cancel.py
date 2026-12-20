@@ -1583,3 +1583,83 @@ def test_level_cut_release_prevents_post_bargein_speech_dropout_and_rearms():
     # After new TTS write, level gate re-arms and gates echo-level frames again
     assert ec_on.level_gated > 0
     assert min(rearm_on) < 50.0
+
+
+def test_subfloor_raw_ratio_after_lag_lock_does_not_poison_erl():
+    """Once last_lag is locked, a 3G UL drop/jitter quiet frame (<-23 dB raw_ratio) must not
+    poison _erl_hist down toward 1e-4 and cause subsequent real echo to look like double-talk."""
+    rng = np.random.default_rng(1640)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 8000.0, int(1.0 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    ec.last_lag = int(0.150 * SR)
+    # Seed 1 legitimate -12 dB echo frame (ERL ~0.0625)
+    t_end = 0.40
+    r_del = ref.read(t_end - 0.150, 320)
+    ec._level_echo_dominated(r_del * 0.25, t_end)
+    assert ec._level_erl is not None and 0.04 <= ec._level_erl <= 0.10
+    n_before = len(ec._erl_hist)
+
+    # Feed 4 quiet 3G drop/jitter frames (~250 RMS vs 8000 RMS ref -> raw_ratio ~0.001 < 0.005)
+    for i in range(1, 5):
+        quiet = rng.normal(0, 250.0, 320)
+        ec._level_echo_dominated(quiet, t_end + i * 0.02)
+
+    assert len(ec._erl_hist) == n_before
+    assert ec._level_erl is not None and 0.04 <= ec._level_erl <= 0.10
+
+
+def test_large_lag_jump_resets_poisoned_erl_and_tail():
+    """When last_lag commits a >40 ms lag jump (e.g. wrong 150 ms initial 3G lag re-locking onto
+    true 240 ms lag), stale/poisoned _erl_hist and _level_tail must reset so real echo at the
+    new lag is immediately re-measured and gated instead of tripping false VAD barge-in."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(1641)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 8000.0, int(1.5 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    # Simulate premature wrong initial lag (150 ms) with poisoned low ERL (0.0074)
+    ec.last_lag = int(0.150 * SR)
+    ec._erl_hist.extend([0.055, 0.007, 0.0074, 0.0076])
+    ec._level_erl = 0.0074
+    ec._level_tail = 6.5e10
+
+    pushed: list[InputAudioRawFrame] = []
+
+    async def push(f, d):
+        if isinstance(f, InputAudioRawFrame):
+            pushed.append(f)
+
+    ec.push_frame = push
+
+    async def drive():
+        d = int(0.240 * SR)  # true 240 ms 3G lag
+        for i in range(30):
+            t_end = 0.40 + i * 0.02
+            src_end = int(round(t_end * SR)) - d
+            mic = x[src_end - 320:src_end] * 0.25  # true -12 dB echo (ERL ~0.0625)
+            f = InputAudioRawFrame(
+                audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=SR, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+    asyncio.run(drive())
+
+    # Lag jumped cleanly from 150 ms -> 240 ms and ERL recovered from 0.0074 -> ~0.0625
+    assert ec.last_lag is not None and abs(ec.last_lag * 1000.0 / SR - 240.0) <= 5.0
+    assert ec._level_erl is not None and 0.04 <= ec._level_erl <= 0.10
+    # Steady-state frames after re-lock are gated (no loud un-gated echo leaking into VAD)
+    tail_rms = [
+        float(np.sqrt(np.mean(np.frombuffer(fr.audio, dtype=np.int16).astype(np.float64) ** 2)))
+        for fr in pushed[-10:]
+    ]
+    assert max(tail_rms) < 100.0
