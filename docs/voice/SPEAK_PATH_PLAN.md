@@ -1800,3 +1800,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 503.5 ms, `pipecat_ws` 13.6 ms, `whisper_loop` 2.1 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 84.0 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Pure in-process unit and dry-construct verification; no live audio, room acoustics, or xAI Realtime socket tested (live xAI socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 188 (2026-12-20) — Real-audio loopback WS probe for pre-TTS `LocalLLM` speech resumption (`scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`, `probe-results/pipecat_ws_pre_tts_resumption_probe.json`)**:
+  - **What was built**:
+    - Added `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py` exercising the live loopback WebSocket (`SingleClientWebsocketServerTransport` + `RawPcmSpeakSerializer`) with real local CPU models (Silero VAD, `faster-whisper` `tiny.en`, `llama.cpp` Qwen2.5-0.5B, Piper `en_US-lessac-low`) under a continuous hands-free speaker stream with **no explicit client JSON `bargein` control message**:
+      - Turn 1 speech (`probe_clip_24k.pcm` `[0.00s..2.15s]`) -> 300 ms mid-thought pause (trips Silero VAD `stop_secs=0.2` -> Turn-1 `stt.final` -> `LocalLLM` starts generating Turn 1 pre-TTS) -> immediate Turn-2 speech resumption (`synth_pause_clip_24k.pcm` `[0.32s..2.40s]`, leading silence trimmed) + 1.0 s trailing silence.
+  - **Measured results (2/2 profiles PASS, `all_passed: true`, preload `866.7 ms` parallel)**:
+    - `wideband_16k_pre_tts_resumption` (16 kHz PCM16, 0 ms RTT, 0% drop): Turn-1 transcript `"And so am I fellow American."`, **0 bytes** Turn-1 audio on wire (`0` frames, `0` `tts.start`), `explicit_bargein_sent=false`, `llm_vad_cancelled=1`, `llm_cancelled=1`, `interrupted_ws_msgs=0`, Turn-2 `"What is the weather like in Lagos?"`, **`stt_final_to_first_ws_audio_ms=258.72 ms`**, `412,160 B` (`322` frames, `12.88 s` audio).
+    - `phone_4g_8k_pre_tts_resumption` (8 kHz PCM16, simulated 40 +/- 15 ms jitter, 2% drop, 7 chunks dropped): Turn-1 transcript `"And so my fellow Americans."`, **0 bytes** Turn-1 audio on wire (`0` frames, `0` `tts.start`), `explicit_bargein_sent=false`, `llm_vad_cancelled=1`, `llm_cancelled=1`, `interrupted_ws_msgs=0`, Turn-2 `"What is the weather like in Lagos?"`, **`stt_final_to_first_ws_audio_ms=275.43 ms`**, `200,960 B` (`314` frames, `12.56 s` audio).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **201 passed** in 36.44 s.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 410.8 ms, `pipecat_ws` 12.4 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 53.6 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 4G RTT/jitter/loss; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

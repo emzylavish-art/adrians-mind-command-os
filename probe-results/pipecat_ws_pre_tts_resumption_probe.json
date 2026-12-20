@@ -1,0 +1,93 @@
+{
+  "probe": "pipecat_ws_pre_tts_resumption",
+  "scope_honesty": "Loopback 127.0.0.1 WebSocket with real local CPU models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low); 4G network RTT/jitter/loss simulated client-side.",
+  "all_passed": true,
+  "preload_ms": {
+    "parallel": true,
+    "load_ms": {
+      "stt": 831.9,
+      "tts": 519.3,
+      "llm": 864.8
+    },
+    "errors": {},
+    "wall_ms": 866.7
+  },
+  "profiles": {
+    "wideband_16k_pre_tts_resumption": {
+      "profile": "wideband_16k_pre_tts_resumption",
+      "passed": true,
+      "resampler_backend": "soxr",
+      "network_sim": {
+        "wire_sample_rate_hz": 16000,
+        "one_way_ms": 0.0,
+        "jitter_ms": 0.0,
+        "loss_pct": 0.0,
+        "pause_ms": 300.0,
+        "chunks_dropped": 0,
+        "seed": 188
+      },
+      "turn1": {
+        "transcript": "And so am I fellow American.",
+        "audio_bytes_on_wire": 0,
+        "audio_frames_on_wire": 0,
+        "tts_start_count": 0
+      },
+      "pre_tts_resumption": {
+        "explicit_bargein_sent": false,
+        "llm_vad_cancelled": 1,
+        "llm_cancelled": 1,
+        "tts_dropped_replies": 0,
+        "tts_vad_dropped": 0,
+        "interrupted_ws_msgs": 0
+      },
+      "turn2": {
+        "transcript": "What is the weather like in Lagos?",
+        "stt_final_to_first_ws_audio_ms": 258.72,
+        "audio_bytes": 412160,
+        "audio_frames": 322,
+        "audio_duration_ms": 12880.0,
+        "tts_start_count": 2
+      },
+      "stt_final_count": 2,
+      "fallbacks": {}
+    },
+    "phone_4g_8k_pre_tts_resumption": {
+      "profile": "phone_4g_8k_pre_tts_resumption",
+      "passed": true,
+      "resampler_backend": "soxr",
+      "network_sim": {
+        "wire_sample_rate_hz": 8000,
+        "one_way_ms": 40.0,
+        "jitter_ms": 15.0,
+        "loss_pct": 2.0,
+        "pause_ms": 300.0,
+        "chunks_dropped": 7,
+        "seed": 188
+      },
+      "turn1": {
+        "transcript": "And so my fellow Americans.",
+        "audio_bytes_on_wire": 0,
+        "audio_frames_on_wire": 0,
+        "tts_start_count": 0
+      },
+      "pre_tts_resumption": {
+        "explicit_bargein_sent": false,
+        "llm_vad_cancelled": 1,
+        "llm_cancelled": 1,
+        "tts_dropped_replies": 0,
+        "tts_vad_dropped": 0,
+        "interrupted_ws_msgs": 0
+      },
+      "turn2": {
+        "transcript": "What is the weather like in Lagos?",
+        "stt_final_to_first_ws_audio_ms": 275.43,
+        "audio_bytes": 200960,
+        "audio_frames": 314,
+        "audio_duration_ms": 12560.0,
+        "tts_start_count": 2
+      },
+      "stt_final_count": 2,
+      "fallbacks": {}
+    }
+  }
+}
