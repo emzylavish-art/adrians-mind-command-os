@@ -2108,3 +2108,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 403.4 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 51.4 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` CLI subprocess with `--real-local` (Silero VAD + FasterWhisper + LocalLLM + Piper) and real recorded speech fixture, `VS_ECHO_GUARD=off`, JSON barge-in; not a real room, speaker, microphone, acoustic barge-in, cellular WAN, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 213 (2026-12-20) — CLI `--real-local --hands-free` subprocess acoustic barge-in e2e smoke test**:
+  - Added `test_ws_server_cli_subprocess_real_local_hands_free_acoustic_bargein` in `server/pipecat/test_ws_server.py`:
+    - Launches `server/pipecat/ws_server.py --host 127.0.0.1 --port <ephemeral> --mode pipecat --real-local --hands-free` as a real subprocess with zero `VS_ECHO_*` env overrides so `--hands-free` applies `HANDS_FREE_ECHO_DEFAULTS` (MDF `EchoCancelIn`, Silero VAD, FasterWhisper, LocalLLM, PiperTTS) on its own.
+    - Triggers a long Turn-1 Piper TTS reply and runs a full-duplex 20 ms mic-simulation loop feeding 400 ms of pure delayed+attenuated acoustic echo (40 ms delay, 0.35 gain), verifying **0 false-positive acoustic barge-ins** during the echo-only window.
+    - Mixes 2.2 s of real recorded human speech (`fixtures/audio/probe_clip_24k.pcm`, JFK inaugural address resampled 24 kHz -> 16 kHz PCM16) + 0.9 s trailing silence over the live speaker echo with **no JSON `bargein` message sent**, verifying live acoustic interruption (`{"type": "interrupted", "source": "acoustic"}`), clean Turn-1 TTS halt, FasterWhisper `stt.final` transcription through live MDF AEC, fresh Turn-2 Piper TTS PCM16 audio return, and clean `SIGTERM` shutdown (exit `0`, no traceback).
+  - **Measured CLI `--real-local --hands-free` subprocess results**:
+    - Startup ready (preload + warmup): `1817.0 ms`.
+    - Echo-only window (400 ms @ 40 ms delay, 0.35 gain): `false_positive_before_speech = 0`, `t1_audio_bytes = 23,040 B`.
+    - Acoustic barge-in: `acoustic_inter_count = 1`, `acoustic_detect_ms = 408.0 ms`, `t1_bleed_after_ack = 0 B`.
+    - Turn 2 recovery through live MDF AEC: `t2_transcript = "And so am I fellow American."`, `t2_stt_to_first_audio_ms = 285.3 ms`, `t2_audio_bytes = 10,240 B`.
+    - SIGTERM shutdown: exit rc `0`, `sigterm_shutdown_ms = 415.1 ms`.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q -r w`): **218 passed, 7 warnings in 62.90s** (**0 warnings** from repo code; all 7 are upstream `websockets.legacy` / `WebSocketServerProtocol` deprecations in `.venv`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 410.1 ms, `pipecat_ws` 11.1 ms, `whisper_loop` 2.0 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 58.5 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+  - **Honest scope note**: Loopback `127.0.0.1` CLI subprocess with `--real-local --hands-free` (synthetic linear 40 ms / 0.35-gain speaker-to-mic delay line + real recorded JFK speech fixture); not a physical room, speaker, microphone, cellular WAN, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

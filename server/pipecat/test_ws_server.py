@@ -2685,3 +2685,282 @@ def test_ws_server_cli_subprocess_real_local_speech_and_bargein():
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+def test_ws_server_cli_subprocess_real_local_hands_free_acoustic_bargein():
+    """Real subprocess CLI --real-local --hands-free acoustic barge-in e2e smoke test:
+    launch ws_server.py --real-local --hands-free (applying verified MDF EchoCancelIn
+    defaults with zero VS_ECHO_* env overrides), trigger a long Turn-1 Piper TTS reply,
+    feed 400 ms of pure delayed+attenuated acoustic echo (verifying 0 false-positive
+    barge-ins), then mix real recorded human speech (fixtures/audio/probe_clip_24k.pcm)
+    over the live echo and verify:
+      - acoustic barge-in fires ({"type": "interrupted", "source": "acoustic"}) with NO
+        JSON bargein message sent,
+      - Turn-1 TTS audio halts cleanly after acoustic interruption,
+      - human barge-in speech is transcribed via FasterWhisper (stt.final) and produces
+        fresh Turn-2 Piper TTS PCM16 audio,
+      - clean SIGTERM shutdown (exit 0, no traceback)."""
+    import collections
+    import os
+    import signal
+    import subprocess
+    import time
+    import numpy as np
+
+    from ws_server import resample_pcm16_mono
+
+    repo_root = Path(__file__).resolve().parents[2]
+    server_script = str(Path(__file__).with_name("ws_server.py"))
+    fixture_path = repo_root / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    raw_24k = fixture_path.read_bytes()
+    speech_16k_bytes = resample_pcm16_mono(raw_24k, 24000, 16000)
+    # 2.2 s of JFK speech + 0.9 s trailing silence for Silero VAD end-of-speech
+    speech_16k = np.frombuffer(speech_16k_bytes[: int(16000 * 2.2) * 2], dtype=np.int16).astype(np.float32)
+    bargein_clip = np.concatenate([speech_16k, np.zeros(int(16000 * 0.9), dtype=np.float32)])
+
+    sr = 16000
+    chunk_ms = 20
+    chunk_samples = sr * chunk_ms // 1000  # 320 samples (640 bytes)
+    echo_delay_ms = 40
+    echo_gain = 0.35
+    bargein_after_ms = 400.0
+    delay_samples = sr * echo_delay_ms // 1000
+
+    port = _free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VS_ECHO_")}
+    env.update(
+        {
+            "VS_VAD": "silero",
+            "VS_WHISPER_STT": "faster",
+            "VS_WHISPER_LLM": "llama",
+            "VS_WHISPER_TTS": "piper",
+        }
+    )
+
+    t_launch = time.monotonic()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            server_script,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--mode",
+            "pipecat",
+            "--real-local",
+            "--hands-free",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+
+    async def _client_session() -> dict:
+        ws = None
+        connect_deadline = time.monotonic() + 60.0
+        while ws is None:
+            assert proc.poll() is None, f"ws_server.py --real-local --hands-free exited early rc={proc.returncode}"
+            try:
+                ws = await websockets.connect(f"ws://127.0.0.1:{port}", max_size=None)
+            except OSError:
+                if time.monotonic() > connect_deadline:
+                    raise
+                await asyncio.sleep(0.1)
+        ready_ms = (time.monotonic() - t_launch) * 1000.0
+
+        t1_first_audio_t: float | None = None
+        t2_speech_start_t: float | None = None
+        acoustic_inter_t: float | None = None
+        false_positive_before_speech = 0
+        acoustic_inter_count = 0
+        speaker_muted = False
+
+        t1_audio_bytes = 0
+        t1_bleed_after_ack = 0
+
+        t2_stt_final_t: float | None = None
+        t2_stt_text: str | None = None
+        t2_first_audio_t: float | None = None
+        t2_audio_bytes = 0
+        in_turn2_phase = False
+        t2_done = asyncio.Event()
+
+        echo_buf = collections.deque([0.0] * delay_samples)
+        echo_pending = collections.deque()
+
+        async with ws:
+            first = await asyncio.wait_for(ws.recv(), timeout=5.0)
+            assert isinstance(first, str), f"expected pipeline.mode JSON handshake, got {type(first)}"
+            assert json.loads(first) == {"type": "pipeline.mode", "mode": "pipecat"}
+
+            async def _receiver():
+                nonlocal t1_first_audio_t, acoustic_inter_t, acoustic_inter_count
+                nonlocal false_positive_before_speech, speaker_muted
+                nonlocal t1_audio_bytes, t1_bleed_after_ack
+                nonlocal t2_stt_final_t, t2_stt_text, t2_first_audio_t, t2_audio_bytes
+                nonlocal in_turn2_phase
+                try:
+                    async for msg in ws:
+                        now = time.perf_counter()
+                        if isinstance(msg, bytes):
+                            if not in_turn2_phase:
+                                if not speaker_muted:
+                                    samples = np.frombuffer(msg, dtype=np.int16).astype(np.float32)
+                                    echo_pending.extend(samples.tolist())
+                                if t1_first_audio_t is None:
+                                    t1_first_audio_t = now
+                                if acoustic_inter_t is not None:
+                                    t1_bleed_after_ack += len(msg)
+                                else:
+                                    t1_audio_bytes += len(msg)
+                            else:
+                                if t2_stt_final_t is not None:
+                                    if t2_first_audio_t is None:
+                                        t2_first_audio_t = now
+                                    t2_audio_bytes += len(msg)
+                        else:
+                            data = json.loads(msg)
+                            mtype = data.get("type")
+                            if mtype == "interrupted" and data.get("source") == "acoustic":
+                                acoustic_inter_count += 1
+                                if t2_speech_start_t is None:
+                                    false_positive_before_speech += 1
+                                if acoustic_inter_t is None:
+                                    acoustic_inter_t = now
+                                    speaker_muted = True
+                                    echo_pending.clear()
+                            elif mtype == "stt.final":
+                                if acoustic_inter_t is not None and t2_stt_final_t is None:
+                                    t2_stt_final_t = now
+                                    t2_stt_text = data.get("text")
+                                    in_turn2_phase = True
+                            elif mtype == "tts.end" and in_turn2_phase and t2_audio_bytes > 0:
+                                t2_done.set()
+                except websockets.ConnectionClosed:
+                    pass
+
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                # Turn 1: trigger a long Piper TTS reply
+                await ws.send(json.dumps({"type": "text", "text": "Count slowly from one to fifteen in words."}))
+
+                # Wait for first Turn-1 TTS audio frame
+                wait_t1 = time.perf_counter() + 20.0
+                while t1_first_audio_t is None and time.perf_counter() < wait_t1:
+                    await asyncio.sleep(0.01)
+                assert t1_first_audio_t is not None, "expected Turn-1 Piper TTS audio"
+
+                # Full-duplex 20 ms echo + acoustic barge-in loop
+                t_base = time.perf_counter()
+                tick = 0
+                c2_pos = 0
+                c2_active = False
+
+                while True:
+                    now = time.perf_counter()
+                    if (
+                        not c2_active
+                        and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                    ):
+                        c2_active = True
+                        t2_speech_start_t = now
+
+                    # Pull 20 ms of speaker echo through the acoustic delay line
+                    echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    for i in range(chunk_samples):
+                        spk = echo_pending.popleft() if echo_pending else 0.0
+                        echo_buf.append(spk)
+                        echo_chunk[i] = echo_buf.popleft() * echo_gain
+
+                    if c2_active and c2_pos < len(bargein_clip):
+                        end = min(c2_pos + chunk_samples, len(bargein_clip))
+                        seg = bargein_clip[c2_pos:end]
+                        c2_pos = end
+                        if len(seg) < chunk_samples:
+                            seg = np.pad(seg, (0, chunk_samples - len(seg)))
+                        mic = np.clip(seg + echo_chunk, -32768.0, 32767.0).astype(np.int16)
+                    else:
+                        mic = np.clip(echo_chunk, -32768.0, 32767.0).astype(np.int16)
+
+                    await ws.send(mic.tobytes())
+                    tick += 1
+                    target = t_base + tick * (chunk_ms / 1000.0)
+                    sleep_s = target - time.perf_counter()
+                    if sleep_s > 0:
+                        await asyncio.sleep(sleep_s)
+
+                    if c2_active and c2_pos >= len(bargein_clip):
+                        try:
+                            await asyncio.wait_for(t2_done.wait(), timeout=15.0)
+                        except asyncio.TimeoutError:
+                            pass
+                        await asyncio.sleep(0.25)
+                        break
+                    if tick * chunk_ms >= 15000:
+                        break
+            finally:
+                recv_task.cancel()
+                try:
+                    await recv_task
+                except asyncio.CancelledError:
+                    pass
+
+        assert false_positive_before_speech == 0, (
+            f"false-positive acoustic barge-in during echo-only window: {false_positive_before_speech}"
+        )
+        assert acoustic_inter_t is not None and t2_speech_start_t is not None, (
+            f"expected acoustic barge-in during Turn-1 TTS; t1_audio_bytes={t1_audio_bytes}"
+        )
+        assert t1_bleed_after_ack <= 4096, (
+            f"Turn-1 TTS audio bled past acoustic barge-in ack: {t1_bleed_after_ack} B"
+        )
+        assert t2_stt_text and t2_stt_text.strip(), f"expected Turn-2 stt.final transcript, got {t2_stt_text!r}"
+        assert t2_audio_bytes > 1600, f"expected Turn-2 Piper TTS PCM audio, got {t2_audio_bytes} B"
+
+        detect_ms = round((acoustic_inter_t - t2_speech_start_t) * 1000.0, 1)
+        t2_stt_to_first_audio_ms = (
+            round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 1)
+            if (t2_first_audio_t is not None and t2_stt_final_t is not None)
+            else None
+        )
+
+        return {
+            "ready_ms": round(ready_ms, 1),
+            "t1_audio_bytes": t1_audio_bytes,
+            "false_positive_before_speech": false_positive_before_speech,
+            "acoustic_inter_count": acoustic_inter_count,
+            "acoustic_detect_ms": detect_ms,
+            "t1_bleed_after_ack": t1_bleed_after_ack,
+            "t2_transcript": t2_stt_text,
+            "t2_stt_to_first_audio_ms": t2_stt_to_first_audio_ms,
+            "t2_audio_bytes": t2_audio_bytes,
+        }
+
+    try:
+        metrics = asyncio.run(_client_session())
+        t_sig = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        try:
+            rc = proc.wait(timeout=15.0)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("ws_server.py --real-local --hands-free did not exit within 15 s of SIGTERM")
+        shutdown_ms = round((time.monotonic() - t_sig) * 1000.0, 1)
+        _out, err = proc.communicate(timeout=5.0)
+        assert rc == 0, f"ws_server.py --real-local --hands-free exited rc={rc}; stderr tail: {err[-1500:]}"
+        assert "Traceback" not in err, f"traceback on SIGTERM shutdown: {err[-1500:]}"
+        metrics["sigterm_rc"] = rc
+        metrics["sigterm_shutdown_ms"] = shutdown_ms
+        print(f"cli_subprocess_real_local_hands_free_e2e metrics: {metrics}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
