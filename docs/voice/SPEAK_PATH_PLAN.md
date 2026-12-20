@@ -1223,3 +1223,34 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
       - **`-6 dB` 8 kHz `acoustic_bargein`**: 1/3 full pass (`onset=505.39 ms`, `v2v=259.18 ms`); Runs 1 & 3 triggered cleanly (`inter=1`, `bleed=0 B`, `v2v=249.93–353.84 ms`) at `onset=984.17–984.67 ms` (Run 1 showed `last_lag_ms=278 ms`, indicating a spurious high-lag jump on 8 kHz `-6 dB` echo during double-talk).
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G delay/jitter/loss (not a real room, speaker, microphone, or cellular link).
 - **Next step (Cycle 155)**: Guard `EchoCancelIn._echo_dominated` against spurious high-lag jumps during double-talk (observed `last_lag_ms=278 ms` on 30 ms local `-6 dB` 8 kHz `acoustic_bargein`, which prematurely enabled the `>100 ms` jitter window and slowed onset to ~984 ms) and investigate why `-6 dB` 8 kHz barge-in occasionally waits ~984 ms.
+
+
+### Cycle 155 — Guard `EchoCancelIn._echo_dominated` Against Spurious Double-Talk Lag Jumps
+- **Diagnosis & design**:
+  - In Cycle 154, `EchoCancelIn._echo_dominated` scanned `[0, 360 ms]` on every frame and unconditionally overwrote `self.last_lag = lag` whenever `best >= 0.25`. During double-talk (especially `-6 dB` 8 kHz reverb and 3G/4G), near-end speech could produce a weak spurious correlation peak (`>= 0.25`) at a distant lag (e.g., `278 ms` on a `30 ms` local link, prematurely activating the `>100 ms` high-RTT jitter window and delaying barge-in onset to `~984 ms`; or pulling 4G/3G `last_lag` off true RTT).
+  - Added a double-talk & large-jump guard in `EchoCancelIn._echo_dominated(..., dt_active: bool = False)`:
+    - Initial lock (`self.last_lag is None`): unchanged (`best >= 0.25`, preserving high-RTT pre-arrival ERL reset).
+    - Once locked: normal jitter tracking within `±40 ms` updates only when `not dt_active`.
+    - Large lag jumps (`> 40 ms`): blocked completely during double-talk (`dt_active`); during echo-only (`not dt_active`), require `best >= 0.30` sustained across 2 consecutive frames agreeing within `±30 ms` before re-locking (first prototype using `>= 0.45` for 3 frames blocked 1/2 3G `echo_only` re-locks where 8 kHz reverb+loss echo correlation sits around `0.30–0.44`; tuning to `>= 0.30` / 2 frames restored 100% 3G `echo_only` while blocking all spurious DT jumps).
+    - Rejected jumps also keep `rc` aligned to `self.last_lag` instead of the rejected lag.
+    - `process_frame` passes `_lag_dt = dt_active or (self._level_erl is not None and _dt_env > 1e6 and _m_e >= min(self.level_k or 2.0, 2.0) * self._level_erl * _dt_env)` so the guard works even when optional DT guards are disabled.
+- **Implementation**:
+  - `server/whisper_loop/echo_cancel.py`: added `_lag_cand`, `_lag_cand_streak`, `lag_jumps_blocked`, and guarded lag updates in `_echo_dominated` / `process_frame`.
+  - `server/whisper_loop/test_echo_cancel.py`: added `test_echo_dominated_blocks_spurious_high_lag_jump_during_double_talk`.
+- **Measured verification (real local CPU models: Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low)**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server`: **133 passed** (up from 132).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: exit 0 (**5/5 modes ok**: `pipecat` 388.2 ms, `pipecat_ws` 9.9 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 49.1 ms).
+  - **6/6 full probe runs — 30/30 cases — 100% `ALL_OK=True`**:
+    - `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py` (3 runs, **3/3 `ALL_OK=True`**, **18/18 cases**):
+      - `-6 dB` 16 kHz `echo_only`: **3/3** (`inter=0`, `lag=26–32 ms`, `level_gated=98–109`).
+      - `-6 dB` 16 kHz `acoustic_bargein`: **3/3** (`onset=144.49–224.28 ms`, `v2v=261.31–400.89 ms`, `lag=21–34 ms`, `bleed=0 B`).
+      - `-6 dB` 8 kHz `echo_only`: **3/3** (`inter=0`, `lag=22–34 ms`, `level_gated=94–105`).
+      - `-6 dB` 8 kHz `acoustic_bargein`: **3/3** (`onset=224.29–624.74 ms`, `v2v=228.98–303.98 ms`, `lag=30–55 ms`, `bleed=0 B`; up from 1/3 with `984 ms` onset in Cycle 154).
+      - 4G `echo_only`: **3/3** (`inter=0`, `lag=78–152 ms`, `level_gated=64–99`).
+      - 4G `acoustic_bargein`: **3/3** (`onset=242.87–585.05 ms`, `v2v=219.83–366.75 ms`, `lag=133–159 ms`, `bleed=0 B`).
+    - `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py` (3 runs, **3/3 `ALL_OK=True`**, **12/12 cases**):
+      - Multiturn 16 kHz + 8 kHz (3 turns each): **6/6** (`b1=224.31–225.76 ms`, `b2=324.84–347.73 ms`, `t2_v2v=237.77–376.08 ms`, `t3_v2v=149.17–308.88 ms`, `post_t3_false=0`, `bleed=0 B`).
+      - 3G `echo_only`: **3/3** (`inter=0`, `lag=192–252 ms`, `level_gated=66–108`, up to `dl:7` drops).
+      - 3G `acoustic_bargein`: **3/3** (`onset=244.38–288.09 ms`, `t2_v2v=299.29–369.30 ms`, `lag=187–246 ms`, `bleed=0 B`, `ul:40–41` drops; down from `506–873 ms` in Cycle 154).
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with synthetic RIR echo coupling and deterministically simulated 3G/4G delay/jitter/loss (not a real room, speaker, microphone, or cellular link).
+- **Next step (Cycle 156)**: Expose `lag_jumps_blocked` in `EchoCancelIn` telemetry/probe summaries and stress-test sustained multi-turn hands-free sessions under dynamic RTT step transitions (e.g. Wi-Fi <-> 4G/3G handoff mid-call) and non-stationary ambient noise to verify lag re-lock and barge-in stay sub-1s with zero false triggers.

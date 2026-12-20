@@ -177,8 +177,11 @@ class EchoCancelIn(FrameProcessor):
         self.proc_ms_max = 0.0
         self.clamped = 0
         self.stamped = 0
+        self._lag_cand: int | None = None
+        self._lag_cand_streak = 0
+        self.lag_jumps_blocked = 0
 
-    def _echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
+    def _echo_dominated(self, mic: np.ndarray, t_end: float, dt_active: bool = False) -> bool:
         n = len(mic); L, H = self.L, self.H
         self.mic_hist = np.concatenate([self.mic_hist, mic])[-H:]
         if float(mic @ mic) <= n * 100.0 ** 2 or len(self.mic_hist) < H:
@@ -192,15 +195,48 @@ class EchoCancelIn(FrameProcessor):
             c = abs(float(mh @ rr)) / den
             if c > best:
                 best, lag = c, k
+        use_lag = lag
         if best >= 0.25:
-            if self.last_lag is None and (lag * 1000.0 / SR) > self.level_lag_ms + 40.0:
-                self._erl_hist.clear()
-                self._level_erl = None
-                self._level_tail = 0.0
-                self._level_env = 0.0
-                self._level_gate_env = 0.0
-            self.last_lag = lag
-        rc = r[L - lag + H - n:L - lag + H]
+            if self.last_lag is None:
+                if (lag * 1000.0 / SR) > self.level_lag_ms + 40.0:
+                    self._erl_hist.clear()
+                    self._level_erl = None
+                    self._level_tail = 0.0
+                    self._level_env = 0.0
+                    self._level_gate_env = 0.0
+                self.last_lag = lag
+                self._lag_cand = None
+                self._lag_cand_streak = 0
+            else:
+                max_step = int(round(0.040 * SR))  # +/-40 ms normal jitter tracking
+                if abs(lag - self.last_lag) <= max_step:
+                    if not dt_active:
+                        self.last_lag = lag
+                    self._lag_cand = None
+                    self._lag_cand_streak = 0
+                elif not dt_active and best >= 0.30:
+                    if self._lag_cand is not None and abs(lag - self._lag_cand) <= int(round(0.030 * SR)):
+                        self._lag_cand_streak += 1
+                    else:
+                        self._lag_cand = lag
+                        self._lag_cand_streak = 1
+                    if self._lag_cand_streak >= 2:
+                        self.last_lag = lag
+                        self._lag_cand = None
+                        self._lag_cand_streak = 0
+                    else:
+                        use_lag = self.last_lag
+                        self.lag_jumps_blocked += 1
+                else:
+                    self._lag_cand = None
+                    self._lag_cand_streak = 0
+                    use_lag = self.last_lag
+                    self.lag_jumps_blocked += 1
+        elif self.last_lag is not None:
+            self._lag_cand = None
+            self._lag_cand_streak = 0
+            use_lag = self.last_lag
+        rc = r[L - use_lag + H - n:L - use_lag + H]
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
         return rho > self.res_rho
 
@@ -323,7 +359,11 @@ class EchoCancelIn(FrameProcessor):
             if _e_e > _m_e:
                 e = mic_f; self.clamped += 1
             t_ref = t_cap if t_cap is not None else t
-            corr_hit = self.res_rho is not None and self._echo_dominated(mic_f, t_ref)
+            _lag_dt = dt_active or (
+                self._level_erl is not None and _dt_env > 1e6
+                and _m_e >= min(self.level_k or 2.0, 2.0) * self._level_erl * _dt_env
+            )
+            corr_hit = self.res_rho is not None and self._echo_dominated(mic_f, t_ref, dt_active=_lag_dt)
             raw_level_hit = self.level_k is not None and self._level_echo_dominated(mic_f, t_ref)
             if (self.dt_bypass_ratio is not None and dt_active and not self._aec_converged
                     and not raw_level_hit and not corr_hit

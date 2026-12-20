@@ -1250,3 +1250,49 @@ def test_high_rtt_jitter_gate_env_prevents_false_dt_active_and_vs_dt_rms():
     assert jit_vs == 0, f"expected jitter gate_env to prevent false vs_dt_rms, got {jit_vs}"
     assert jit_blk == 0 and jit_pf == 0, f"expected jitter gate_env to prevent false dt_active, got blk={jit_blk} pf={jit_pf}"
     assert jit_dt_rms is True, "expected real strong double-talk to still set vs_dt_rms"
+
+
+def test_echo_dominated_blocks_spurious_high_lag_jump_during_double_talk():
+    """Once locked at local lag (~30 ms), double-talk or weak distant correlation must not jump
+    last_lag to >100 ms (which would prematurely activate the high-RTT jitter window), while a
+    genuine sustained echo-only RTT shift (>=0.30 corr for 2 frames) still re-locks."""
+    rng = np.random.default_rng(155)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 5000, int(2.0 * 16000)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), 16000, now=0.0)
+
+    ec = EchoCancelIn(
+        ref, backend="mdf", taps_ms=480, maxlag_ms=360,
+        res_rho=0.6, res_gain=0.05, level_k=4.0, level_lag_ms=60.0, level_tau_ms=60.0,
+        level_jitter_ms=60.0, level_jitter_rtt_ms=100.0,
+    )
+    # 1. Lock at 30 ms (480 samples) on 25 echo-only frames
+    d_local = int(0.030 * 16000)
+    for i in range(25):
+        t_end = 0.50 + i * 0.02
+        src_end = int(round(t_end * 16000)) - d_local
+        mic = x[src_end - 320:src_end] * 0.5  # -6 dB echo
+        ec._echo_dominated(mic, t_end, dt_active=False)
+        ec._level_echo_dominated(mic, t_end)
+    assert ec.last_lag is not None
+    assert abs(ec.last_lag * 1000.0 / 16000.0 - 30.0) <= 5.0
+
+    # 2. Inject double-talk that correlates strongly with a bogus 280 ms lag
+    d_bogus = int(0.280 * 16000)
+    for i in range(15):
+        t_end = 1.00 + i * 0.02
+        src_end = int(round(t_end * 16000)) - d_bogus
+        mic_dt = x[src_end - 320:src_end] * 0.8 + rng.normal(0, 1500, 320)
+        ec._echo_dominated(mic_dt, t_end, dt_active=True)
+    # last_lag must remain locked near 30 ms (NOT jumped to 280 ms)
+    assert abs(ec.last_lag * 1000.0 / 16000.0 - 30.0) <= 5.0, f"spurious DT lag jump: {ec.last_lag * 1000.0 / 16000.0} ms"
+    assert ec.lag_jumps_blocked >= 1
+
+    # 3. Genuine sustained echo-only RTT shift to 220 ms (strong correlation, dt_active=False) must re-lock
+    d_3g = int(0.220 * 16000)
+    for i in range(25):
+        t_end = 1.30 + i * 0.02
+        src_end = int(round(t_end * 16000)) - d_3g
+        mic_3g = x[src_end - 320:src_end] * 0.35
+        ec._echo_dominated(mic_3g, t_end, dt_active=False)
+    assert abs(ec.last_lag * 1000.0 / 16000.0 - 220.0) <= 5.0, f"failed to re-lock on genuine shift: {ec.last_lag * 1000.0 / 16000.0} ms"
