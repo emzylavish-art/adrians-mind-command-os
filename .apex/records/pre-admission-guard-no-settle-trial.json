@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop pre-admission guard paths from settling the shared breaker: a reviewed-revision refusal in callCustomConnection must not throw or touch the breaker, and a relay caller abort before breaker admission must not close an open breaker.",
+  "constraints": "Admitted trials still settle as before; outages still record failure; open-circuit paused refusals never settle.",
+  "sourceOfTruth": "src/lib/mind/custom-connection.ts, src/lib/mind/relay.ts, relay.test.ts, custom-connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Remove the temporal-dead-zone success settle on the pre-admission reviewedRevision guard and gate relay stop/timeout settlement on whether the attempt was actually admitted.",
+  "acceptanceCriteria": [
+    "A reviewedRevision mismatch returns an incompatible refusal instead of throwing ReferenceError and leaves the breaker untouched.",
+    "A caller abort or timeout before breaker admission in relayModelStream leaves an open breaker open.",
+    "Focused relay, custom-connection and audit-connection-integrity tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Restored plain stale() on the pre-admission reviewedRevision guard; added an admittedTrial flag in relayModelStream so canceled/stopped only settle an admitted attempt; added regression tests for both.",
+    "files": [
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/relay.test.ts",
+      "src/lib/mind/custom-connection.ts",
+      "src/lib/mind/custom-connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test relay.test.ts custom-connection.test.ts audit-connection-integrity.test.ts -> 48 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "An attempt canceled before admission no longer settles a half-open trial, which is correct because no trial was admitted; admitted abort handling is unchanged."
+}

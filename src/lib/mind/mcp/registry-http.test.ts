@@ -421,4 +421,36 @@ describe("MCP registry breaker trial resolution", () => {
     assert.equal(refused.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 model/tool refusal is an answer, not an outage");
   });
+
+  it("records a breaker failure when a half-open trial times out, and closes a trial on a 401 refusal", async () => {
+    let mode: "fail" | "hang" | "unauth" = "fail";
+    const url = await listen((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const msg = JSON.parse(raw) as { id?: number; method: string };
+        if (msg.method === "initialize") return res.end(rpcReply(msg.id, { protocolVersion: "2024-11-05", capabilities: {} }));
+        if (mode === "fail") { res.statusCode = 503; return res.end("down"); }
+        if (mode === "unauth") { res.statusCode = 401; return res.end("nope"); }
+        // hang: never answer until the deadline aborts the request.
+      });
+    });
+    const server = await freshOwner(url, "deadline-owner");
+    let clock = 6_000_000;
+    const circuits = new resilience.CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:deadline-owner:mcp:" + server.id;
+    const failed = await callRegistryTool({ userId: "deadline-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(failed.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    mode = "hang";
+    const timedOut = await callRegistryTool({ userId: "deadline-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key, http: { timeoutMs: 150 } });
+    assert.equal(timedOut.status, "timeout");
+    assert.equal(circuits.snapshot(key)?.state, "open", "a timed-out trial is an outage, not an answer");
+    clock += 20_000;
+    mode = "unauth";
+    const refused = await callRegistryTool({ userId: "deadline-owner", serverId: server.id, tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 401 refusal resolves a half-open trial");
+  });
 });

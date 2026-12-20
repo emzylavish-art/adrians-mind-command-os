@@ -742,7 +742,8 @@ export async function callCustomConnection(input: {
     return { ok: false, status: "incompatible", text: "model.generate is not a connectivity check. Nothing was called.", connection, transport: null, rpc: null };
   }
   const operation = connection.operations.find((item) => item.name === input.operation);
-  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return staleSettled();
+  // Pre-admission guard: the circuit has not been admitted yet, so never settle here.
+  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return stale();
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
@@ -804,13 +805,13 @@ export async function callCustomConnection(input: {
     }
   }
   async function reportTransportFailure(response: Extract<Awaited<ReturnType<typeof send>>, { ok: false }>) {
-    if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
     if (circuits) {
       const httpStatus = response.httpStatus > 0 ? response.httpStatus : null;
       // An HTTP answer below 500 (a redirect, 401/403, 400/404/422) or a local
       // policy/authorization refusal means the destination is not down; release
       // any half-open trial lease. Transport failures, timeouts and 408/429/5xx
-      // remain outages.
+      // remain outages. Settle before the local access write so a bookkeeping
+      // throw cannot leave the lease held.
       const answered = httpStatus !== null && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429;
       if (answered || response.status === "incompatible") {
         circuits.success(circuitKey);
@@ -818,11 +819,20 @@ export async function callCustomConnection(input: {
         circuits.failure(circuitKey, { status: httpStatus, retryAfterHeader: httpStatus === 429 ? response.retryAfterHeader ?? null : null });
       }
     }
+    if (response.status === "unauthorized") await recordAccess("unauthorized", response.error);
     return { ok: false, status: response.status, text: response.error, connection, transport: { ok: false, status: response.httpStatus, ms: Date.now() - started }, rpc: null };
   }
   if (connection.kind === "http" && connection.method === "GET") {
     if (!await stillReviewed()) return staleSettled();
-    const url = new URL(row.url ?? "");
+    let url: URL;
+    try {
+      url = new URL(row.url ?? "");
+    } catch {
+      // A saved URL that cannot be parsed is a local guard, not an outage: the
+      // request was never dispatched, so release the half-open lease.
+      if (circuits) circuits.success(circuitKey);
+      return { ok: false, status: "incompatible", text: "That connection URL is not valid. Nothing was called.", connection, transport: null, rpc: null };
+    }
     for (const [key, value] of Object.entries(checked.args)) url.searchParams.set(key, String(value));
     const sent = await send(url.toString(), { method: "GET", headers }, dispatchDeps, token);
     if (!sent.ok) return reportTransportFailure(sent);

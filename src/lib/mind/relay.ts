@@ -91,6 +91,9 @@ export function relayModelStream(input: {
   // True once this relay attempt recorded a real outage (5xx/429/408/timeout or a
   // dropped transport). A caller abort or breaker stop must not overwrite it.
   let outageRecorded = false;
+  // True only when this attempt was admitted through the breaker; a stop before
+  // admission must never settle an open breaker.
+  let admittedTrial = false;
   const settle = async (ok: boolean) => {
     if (settled) return;
     settled = true;
@@ -126,8 +129,9 @@ export function relayModelStream(input: {
           /* the provider reader is already closed */
         }
         // A caller stop is not an outage; release a half-open trial lease unless
-        // this attempt already recorded a real upstream failure.
-        if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
+        // this attempt already recorded a real upstream failure or was never
+        // admitted (an open breaker must stay open).
+        if (admittedTrial && !outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
         send("canceled", { error: STOPPED_REPLY, code: "user_stopped" });
         await finish();
       };
@@ -138,8 +142,10 @@ export function relayModelStream(input: {
           } catch {
             /* the provider reader is already closed */
           }
-          // An upstream timeout counts toward the provider breaker; a caller abort does not.
-          if (input.circuits && input.circuitKey) { outageRecorded = true; input.circuits.failure(input.circuitKey, { status: null }); }
+          // An upstream timeout counts toward the provider breaker only for an
+          // admitted attempt; a timeout before admission must not add a failure to
+          // an already-open breaker. A caller abort does not count.
+          if (admittedTrial && input.circuits && input.circuitKey) { outageRecorded = true; input.circuits.failure(input.circuitKey, { status: null }); }
           send("error", { error: CHAT_TIMEOUT_REPLY, code: "chat_timeout" });
           await finish();
           return;
@@ -153,7 +159,6 @@ export function relayModelStream(input: {
       try {
         if (linked.signal.aborted) {
           await stopped();
-          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         const fetchImpl = input.fetchImpl ?? fetch;
@@ -161,6 +166,7 @@ export function relayModelStream(input: {
         const circuitKey = input.circuitKey;
         if (circuits && circuitKey) {
           const admitted = circuits.admit(circuitKey);
+          admittedTrial = admitted.allowed;
           if (!admitted.allowed) {
             send("error", {
               error: "Grok is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + String(admitted.retryAt ?? "the cooldown") + ".",
@@ -183,7 +189,6 @@ export function relayModelStream(input: {
         if (linked.signal.aborted) {
           await res.body?.cancel().catch(() => undefined);
           await stopped();
-          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         if (!res.ok || !res.body) {
@@ -228,7 +233,6 @@ export function relayModelStream(input: {
         reader = res.body.getReader();
         if (linked.signal.aborted) {
           await stopped();
-          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         const decoder = new TextDecoder();
@@ -255,7 +259,6 @@ export function relayModelStream(input: {
         }
         if (linked.signal.aborted) {
           await stopped();
-          if (!outageRecorded && input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
           return;
         }
         const tail = pushSse(feed, "\n");
