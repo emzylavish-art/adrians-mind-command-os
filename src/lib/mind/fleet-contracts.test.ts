@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  AgentDefinitionSchema,
+  AgentRunEvidenceSchema,
+  AgentTaskRecordSchema,
+  AgentTaskRequestSchema,
+  FleetStepResultSchema,
+  FleetToolCallSchema,
+  RunApprovalSchema,
+  RunCompletionSchema,
+} from "./fleet-contracts.ts";
+import { addAgentFromTemplate, enqueueRun, hasUnresolvedRunOutcome, readFleet } from "./fleet.ts";
+import { emptyWorkspace } from "./workspace.ts";
+
+const NOW = "2026-12-16T12:00:00.000Z";
+const APPROVAL = {
+  id: "approval-1",
+  tool: "browser",
+  stepId: "step-1",
+  binding: "{\"run\":\"run-1\"}",
+  destination: "https://example.test/",
+  requestedAt: NOW,
+  expiresAt: "2026-12-16T12:05:00.000Z",
+  state: "requested",
+  updatedAt: NOW,
+};
+const RESULT = {
+  output: "A bounded observation.",
+  recordIds: ["project-1"],
+  id: "run-1:step-1",
+  stepId: "step-1",
+  tool: "list_projects",
+  at: NOW,
+  status: "success",
+  text: "A bounded observation.",
+  originalLength: 23,
+  truncated: false,
+  sources: [{ id: "project-1", title: "Project", url: "local://project/project-1" }],
+};
+
+describe("fleet execution contracts", () => {
+  it("bounds task requests and requires an explicit one-level parent binding", () => {
+    assert.equal(AgentTaskRequestSchema.safeParse({ agentId: "agent-1", goal: "  Review the project  ", parentId: null, depth: 0 }).success, true);
+    assert.equal(AgentTaskRequestSchema.safeParse({ agentId: "agent-1", goal: "child", parentId: "run-parent", depth: 1 }).success, true);
+    assert.equal(AgentTaskRequestSchema.safeParse({ agentId: "agent-1", goal: "child", parentId: null, depth: 1 }).success, false);
+    assert.equal(AgentTaskRequestSchema.safeParse({ agentId: "agent-1", goal: "root", parentId: "run-parent", depth: 0 }).success, false);
+    assert.equal(AgentTaskRequestSchema.safeParse({ agentId: "agent-1", goal: "x".repeat(2_001), parentId: null, depth: 0 }).success, false);
+  });
+
+  it("accepts only registered agent definitions and tool calls within bounded schemas", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", NOW);
+    assert.equal(made.ok, true);
+    if (!made.ok) return;
+    assert.equal(AgentDefinitionSchema.safeParse(made.agent).success, true);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, tools: ["shell_exec"] }).success, false);
+
+    const call = { id: "step-1", title: "Open one reviewed page", tool: "browser", dependsOn: [], need: "browser", input: { url: "https://example.test/" }, selection: "goal" };
+    assert.equal(FleetToolCallSchema.safeParse(call).success, true);
+    assert.equal(FleetToolCallSchema.safeParse({ ...call, tool: "shell_exec" }).success, false);
+    assert.equal(FleetToolCallSchema.safeParse({ ...call, input: { ...call.input, url: "x".repeat(2_001) } }).success, false);
+    assert.equal(FleetToolCallSchema.safeParse({ ...call, unreviewedAuthority: true }).success, false);
+  });
+
+  it("validates one-use approvals, typed results, and unverified completion evidence", () => {
+    assert.equal(RunApprovalSchema.safeParse(APPROVAL).success, true);
+    assert.equal(RunApprovalSchema.safeParse({ ...APPROVAL, expiresAt: "not-a-date" }).success, false);
+    assert.equal(RunApprovalSchema.safeParse({ ...APPROVAL, requestedAt: "not-a-date" }).success, false);
+    assert.equal(RunApprovalSchema.safeParse({ ...APPROVAL, tool: "shell_exec" }).success, false);
+    assert.equal(FleetStepResultSchema.safeParse(RESULT).success, true);
+    assert.equal(FleetStepResultSchema.safeParse({ ...RESULT, text: "x".repeat(20_001) }).success, false);
+    assert.equal(RunCompletionSchema.safeParse({ execution: "finished", objective: "unverified", evidence: ["step-1"] }).success, true);
+    assert.equal(RunCompletionSchema.safeParse({ execution: "finished", objective: "verified", evidence: ["step-1"] }).success, false);
+    assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [RESULT], verification: { state: "unverified", detail: "Provider output is not objective verification." } }).success, true);
+    assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [{ ...RESULT, tool: "shell_exec" }] }).success, false);
+  });
+
+  it("enforces the task schema at enqueue and on persisted fleet reads", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", NOW);
+    assert.equal(made.ok, true);
+    if (!made.ok) return;
+    const tooDeep = enqueueRun(made.ws, made.agent.id, "Child without a parent", NOW, null, 2);
+    assert.equal(tooDeep.ok, false);
+    if (tooDeep.ok) return;
+    const queued = enqueueRun(made.ws, made.agent.id, "List my projects", NOW);
+    assert.equal(queued.ok, true);
+    if (!queued.ok) return;
+    assert.equal(AgentTaskRecordSchema.safeParse(queued.run).success, true);
+
+    const raw = {
+      agents: [made.agent, { ...made.agent, id: "bad-agent", tools: ["shell_exec"] }],
+      runs: [{
+        ...queued.run,
+        pendingApproval: { ...APPROVAL, expiresAt: "not-a-date", state: "granted" },
+        externalOperation: { id: "operation-1", stepId: "step-1", state: "claimed-by-unknown", startedAt: "" },
+        plan: queued.run.plan.map((step, index) => index === 0 ? { ...step, unknownAuthority: true } : step),
+        stepResults: [RESULT, { ...RESULT, id: "bad-result", status: "claimed" }],
+        completion: { execution: "finished", objective: "verified", evidence: ["step-1"] },
+      }],
+    };
+    const loaded = readFleet(raw);
+    assert.equal(loaded.agents.length, 1);
+    assert.equal(loaded.runs.length, 1);
+    assert.equal(loaded.runs[0]?.pendingApproval, undefined);
+    assert.equal(loaded.runs[0]?.externalOperation?.state, "unknown");
+    assert.equal(hasUnresolvedRunOutcome(loaded.runs[0]!), true);
+    assert.equal(loaded.runs[0]?.plan.length, 0);
+    assert.equal(loaded.runs[0]?.stepResults?.length, 1);
+    assert.equal(loaded.runs[0]?.stepResults?.[0]?.text, RESULT.text);
+    assert.equal(loaded.runs[0]?.completion?.objective, "unverified");
+  });
+});

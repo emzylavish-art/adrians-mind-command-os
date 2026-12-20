@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "objective": "Implement bounded runtime schemas for Fleet task requests/records, agent definitions, tool calls, approvals, results, and run evidence; enforce them at enqueue and persisted-read boundaries without broadening tool authority.",
+  "constraints": "Keep the existing Fleet tool allowlist and execution/approval policy; do not add providers, external actions, credentials, database services, or hosted-runtime claims. Reject malformed or unsupported data fail-closed. Preserve unresolved external operations as unknown so schema cleanup cannot authorize replay. Keep objective completion unverified. Do not alter the completed Windows lifecycle audit or touch protected external projects.",
+  "sourceOfTruth": "Starting branch dashboard/evolution-5h at 01c770aa3250eb74d4e1e793501062b6de3e2ada; local and origin branch matched. Queue item is P1 in docs/IMPLEMENTATION_BACKLOG.md. Existing fleet contracts and execution authority are in src/lib/mind/fleet.ts, src/lib/mind/store.ts, and adjacent Fleet tests.",
+  "scope": "P1 typed execution contracts only. Agent registry permission tiers, spend/concurrency budgets, specialist dispatch/result-claim validation, hosted worker readiness, and provider live connectivity remain separate open backlog items.",
+  "acceptanceCriteria": [
+    "Runtime Zod schemas define bounded task request and record, agent definition, planned tool-call, one-use approval, step result, completion, and versioned run-evidence shapes.",
+    "enqueueRun validates task/delegation identity and its constructed record before adding it; readFleet validates agent/task records and nested plans, approvals and evidence before exposing them to Fleet execution.",
+    "Invalid approvals are not retained as grants; malformed or unknown external-operation receipts remain unresolved; objective completion is normalized to unverified.",
+    "Automated contracts cover accepted/rejected shapes and regression tests cover Fleet, approvals, scheduling, storage and workspace behavior without deleting or weakening existing tests.",
+    "Document schema limits, enforcement boundaries, and what remains open; update the backlog checkbox only for this completed typed-schema item.",
+    "Commit and push without force, then verify the exact local and remote branch head. Record any checks that the available Node 20.20.2 environment cannot run honestly."
+  ],
+  "implementation": {
+    "summary": "Added the canonical Fleet runtime schemas in fleet-contracts.ts and made FLEET_TOOL_IDS the shared Fleet allowlist. Integrated validation into enqueueRun, readFleet, readPlan, readApproval, result normalization and the evidence envelope. Invalid agent definitions/tasks/plans are not exposed as runnable; approvals that fail schema checks are discarded; malformed external-operation records are marked unknown so they remain unresolved; completion evidence cannot claim objective verification. Added contract coverage and documented trust boundaries, bounds, and open work; checked the P1 typed-schema backlog item only.",
+    "files": [
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/fleet-contracts.ts",
+      "src/lib/mind/fleet-contracts.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "Scoped TypeScript check passed for fleet.ts, fleet-contracts.ts and fleet-contracts.test.ts using a temporary focused tsconfig; the temporary config was removed.",
+    "Focused Fleet, schedule, store and workspace regression run passed 244/244 tests across 25 files using a temporary TypeScript transpile-only loader; the loader was removed and is not part of the product change.",
+    "The same 26-file attempt including workspace-loader.test.ts had 251 passes and one environment-only failure: that test expected a real isolated Worker but Node 20.20.2's fallback returned yielded-main-thread. The final 244-test set excluded only that worker-runtime test; its code was not changed.",
+    "The repository test command uses --experimental-strip-types, which this Node 20.20.2 runtime rejects as a bad option; used the temporary loader for the focused TypeScript suites rather than claiming the standard test command passed.",
+    "Full repository typecheck and targeted ESLint both reached the 180-second tool timeout without output. The scoped TypeScript check and regression tests above passed; full typecheck/lint remain unverified in this environment.",
+    "Final git diff --cached --check and jq empty for the APEX record passed. npm run apex:guard passed for exactly three engineering files, 6 acceptance criteria, and this record. Commit, push, and exact remote verification remain pending."
+  ],
+  "risks": "This is shape and size validation, not authentication, approval, runtime readiness or factual-accuracy proof. Agent permission-tier/budget/concurrency registry fields and specialist claim validation remain open. Full repository typecheck/lint were not completed because their commands timed out in the current environment, and the regular TypeScript test runner is incompatible with Node 20.20.2. No hosted worker, provider, or external service was live-verified.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "focused-verification-and-apex-gate-complete",
+    "lastSuccessfulAction": "Final scoped TypeScript validation passed; focused Fleet/schedule/store/workspace regression tests passed 244/244 via the temporary loader; staged diff checks and npm run apex:guard passed.",
+    "lastFailedAction": "A full-project typecheck and targeted ESLint each timed out after 180 seconds without output; standard --experimental-strip-types execution is unsupported by Node 20.20.2. The only failed regression was the separate Worker-runtime test, which selected yielded-main-thread instead of a real Worker in this environment.",
+    "nextAction": "Commit and push the staged change without force, verify the exact local and remote branch head, then close out this record and select the next open backlog item."
+  }
+}

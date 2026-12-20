@@ -13,7 +13,7 @@ This backlog converts the intended system into verifiable engineering work. It i
 
 ## P1 — Reliable agent execution core
 
-- [ ] Define typed task, agent, tool-call, approval, result, and evidence schemas.
+- [x] Define typed task, agent, tool-call, approval, result, and evidence schemas — [runtime contracts, enforced Fleet boundaries, limits, and open trust boundaries](AGENT_EXECUTION_CONTRACTS.md); focused contract tests pass.
 - [ ] Implement durable job storage and a worker that actually polls/claims jobs with leases.
 - [x] Add bounded retry/backoff, enqueue idempotency keys, and expired-lease restart recovery.
 - [x] Add a configurable hard task deadline with graceful termination and forced kill fallback.
@@ -77,6 +77,7 @@ A capability is done only when implementation is present, a relevant automated t
 - [x] Durable SQLite job storage, worker polling/claiming, renewable fenced leases, bounded retry/backoff, and restart recovery through expired-lease reclamation.
 - [x] Idempotent enqueue retries: a unique optional key returns the original job for the same task/payload and rejects key reuse with different content; additive migration preserves existing rows.
 - [x] Durable cancellation intent, worker heartbeat checks, child-process termination, cancellation fencing, hard task deadlines, and forced-kill fallback are implemented. Exhausted failures enter a separate dead-letter table; operators can list and explicitly replay them. External side effects still require reconciliation before replay.
-- [ ] Typed task/approval/evidence schemas and enforceable delegation/concurrency budgets remain open. Queue trace IDs and structured lifecycle events are implemented.
+- [x] Typed task, agent, tool-call, approval, result, and evidence contracts are enforced at Fleet enqueue/persistence boundaries and covered by tests — see [Agent Execution Contracts](AGENT_EXECUTION_CONTRACTS.md).
+- [ ] Enforceable per-agent delegation/concurrency budgets remain open. Queue trace IDs and structured lifecycle events are implemented.
 
 These checkboxes describe repository implementation only. Hosted worker availability and live provider connectivity require separate runtime receipts.

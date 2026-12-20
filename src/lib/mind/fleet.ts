@@ -5,18 +5,21 @@ import { normalizeBotModel } from "./bot-model.ts";
 import { normalizeBotKnowledge } from "./bot-model.ts";
 import type { ModelTier } from "./model-tiers.ts";
 import type { Workspace } from "./types.ts";
+import {
+  AgentDefinitionSchema,
+  AgentRunEvidenceSchema,
+  AgentTaskRecordSchema,
+  AgentTaskRequestSchema,
+  ExternalOperationEvidenceSchema,
+  FleetStepResultSchema,
+  FleetToolCallSchema,
+  FLEET_TOOL_IDS,
+  RunApprovalSchema,
+  RunCompletionSchema,
+  RunVerificationSchema,
+} from "./fleet-contracts.ts";
 
-export const FLEET_TOOLS = [
-  "list_projects",
-  "list_chats",
-  "search_notes",
-  "web_search",
-  "browser",
-  "gmail_read",
-  "gmail_send",
-  "model",
-  "delegate",
-] as const;
+export const FLEET_TOOLS = FLEET_TOOL_IDS;
 
 export type FleetTool = (typeof FLEET_TOOLS)[number];
 
@@ -417,41 +420,92 @@ function readConfiguration(value: unknown): RunConfiguration | undefined {
 
 function readApproval(value: unknown): RunApproval | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.tool !== "string" || !FLEET_TOOLS.includes(value.tool as FleetTool)
-    || typeof value.stepId !== "string" || typeof value.binding !== "string" || value.binding.length > 140_000
-    || typeof value.requestedAt !== "string" || typeof value.expiresAt !== "string" || !Number.isFinite(Date.parse(value.expiresAt))) return undefined;
-  return {
+    || typeof value.stepId !== "string" || typeof value.binding !== "string" || typeof value.requestedAt !== "string" || typeof value.expiresAt !== "string") return undefined;
+  const candidate = {
     id: value.id, tool: value.tool as FleetTool, stepId: value.stepId, binding: value.binding,
     destination: typeof value.destination === "string" ? value.destination.slice(0, 2000) : "",
     requestedAt: value.requestedAt, expiresAt: value.expiresAt,
-    state: ["granted", "consumed", "expired", "revoked", "superseded"].includes(String(value.state)) ? value.state as RunApproval["state"] : "requested",
+    state: ["granted", "consumed", "expired", "revoked", "superseded"].includes(String(value.state)) ? value.state : "requested",
     updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : value.requestedAt,
-    batchId: typeof value.batchId === "string" ? value.batchId : undefined,
+    ...(typeof value.batchId === "string" ? { batchId: value.batchId } : {}),
   };
+  const parsed = RunApprovalSchema.safeParse(candidate);
+  return parsed.success ? parsed.data as RunApproval : undefined;
 }
 
 function readStepResults(value: unknown): FleetStepResult[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(isRecord).filter(row => typeof row.stepId === "string" && (typeof row.id === "string" || typeof row.output === "string") && FLEET_TOOLS.includes(row.tool as FleetTool)).slice(0, 20).map(row => {
-    const text = typeof row.text === "string" ? row.text : typeof row.output === "string" ? row.output : "";
-    return {
-      output: text.slice(0, 4000), recordIds: Array.isArray(row.recordIds) ? row.recordIds.filter((id): id is string => typeof id === "string").slice(0, 100) : [],
-      id: String(row.id ?? row.stepId), stepId: String(row.stepId), tool: row.tool as FleetTool,
-      at: typeof row.at === "string" ? row.at : "", status: row.status === "empty" ? "empty" : "success",
-      text: text.slice(0, RUN_EVIDENCE_MAX_CHARS), originalLength: typeof row.originalLength === "number" ? row.originalLength : text.length,
-      truncated: row.truncated === true || text.length > RUN_EVIDENCE_MAX_CHARS,
-      receipt: isRecord(row.receipt) ? {
-        ...(typeof row.receipt.provider === "string" ? { provider: row.receipt.provider.slice(0, 300) } : {}),
-        ...(typeof row.receipt.model === "string" ? { model: row.receipt.model.slice(0, 200) } : {}),
-        ...(typeof row.receipt.accountId === "string" ? { accountId: row.receipt.accountId.slice(0, 200) } : {}),
-        ...(typeof row.receipt.operationId === "string" ? { operationId: row.receipt.operationId.slice(0, 300) } : {}),
+  return value.slice(0, 20).flatMap((item): FleetStepResult[] => {
+    if (!isRecord(item) || typeof item.stepId !== "string" || (typeof item.id !== "string" && typeof item.output !== "string") || !FLEET_TOOLS.includes(item.tool as FleetTool)) return [];
+    const text = typeof item.text === "string" ? item.text : typeof item.output === "string" ? item.output : "";
+    const status = item.status === undefined ? "success" : item.status === "empty" || item.status === "success" ? item.status : undefined;
+    if (!status) return [];
+    const candidate = {
+      output: text.slice(0, 4000),
+      recordIds: Array.isArray(item.recordIds) ? item.recordIds.filter((id): id is string => typeof id === "string").slice(0, 100).map(id => id.slice(0, 200)) : [],
+      id: String(item.id ?? item.stepId).slice(0, 300), stepId: item.stepId.slice(0, 40), tool: item.tool as FleetTool,
+      at: typeof item.at === "string" ? item.at : "", status,
+      text: text.slice(0, RUN_EVIDENCE_MAX_CHARS),
+      originalLength: typeof item.originalLength === "number" && Number.isSafeInteger(item.originalLength) && item.originalLength >= 0 ? Math.min(item.originalLength, 1_000_000_000) : text.length,
+      truncated: item.truncated === true || text.length > RUN_EVIDENCE_MAX_CHARS,
+      receipt: isRecord(item.receipt) ? {
+        ...(typeof item.receipt.provider === "string" ? { provider: item.receipt.provider.slice(0, 300) } : {}),
+        ...(typeof item.receipt.model === "string" ? { model: item.receipt.model.slice(0, 200) } : {}),
+        ...(typeof item.receipt.accountId === "string" ? { accountId: item.receipt.accountId.slice(0, 200) } : {}),
+        ...(typeof item.receipt.operationId === "string" ? { operationId: item.receipt.operationId.slice(0, 300) } : {}),
       } : undefined,
-      sources: Array.isArray(row.sources) ? row.sources.filter(isRecord).slice(0, 30).map(source => ({
-        id: typeof source.id === "string" ? source.id : "", title: typeof source.title === "string" ? source.title.slice(0, 300) : "",
+      sources: Array.isArray(item.sources) ? item.sources.filter(isRecord).slice(0, 30).map(source => ({
+        id: typeof source.id === "string" ? source.id.slice(0, 300) : "", title: typeof source.title === "string" ? source.title.slice(0, 300) : "",
         url: typeof source.url === "string" ? source.url.slice(0, 2000) : "",
         ...(typeof source.excerpt === "string" ? { excerpt: source.excerpt.slice(0, 2000) } : {}),
       })) : [],
     };
+    const parsed = FleetStepResultSchema.safeParse(candidate);
+    return parsed.success ? [parsed.data as FleetStepResult] : [];
   });
+}
+
+function readVerification(value: unknown): AgentRun["verification"] {
+  if (!isRecord(value)) return undefined;
+  const parsed = RunVerificationSchema.safeParse({
+    state: value.state === "verified" ? "verified" : value.state === "not_met" ? "not_met" : "unverified",
+    detail: typeof value.detail === "string" ? value.detail.slice(0, 500) : "",
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+function readExternalOperation(value: unknown): AgentRun["externalOperation"] {
+  if (value == null) return undefined;
+  const record = isRecord(value) ? value : {};
+  const id = typeof record.id === "string" ? record.id.slice(0, 200) : "";
+  const stepId = typeof record.stepId === "string" ? record.stepId.slice(0, 40) : "";
+  const startedAt = typeof record.startedAt === "string" ? record.startedAt.slice(0, 80) : "";
+  const knownState = record.state === "dispatching" || record.state === "succeeded" || record.state === "failed" || record.state === "unknown" || record.state === "not_sent";
+  const identityValid = typeof record.id === "string" && !!record.id.trim() && record.id.length <= 200
+    && typeof record.stepId === "string" && !!record.stepId.trim() && record.stepId.length <= 40;
+  const state = knownState && identityValid && !!startedAt ? record.state : "unknown";
+  const parsed = ExternalOperationEvidenceSchema.safeParse({
+    id, stepId, state,
+    startedAt,
+    ...(typeof record.finishedAt === "string" ? { finishedAt: record.finishedAt.slice(0, 80) } : {}),
+  });
+  return parsed.success ? parsed.data : { id, stepId, state: "unknown", startedAt };
+}
+
+function readAgentRunEvidence(runId: string, row: Record<string, unknown>) {
+  const verification = readVerification(row.verification);
+  const completion = readCompletion(row.completion);
+  const externalOperation = readExternalOperation(row.externalOperation);
+  const candidate = {
+    version: 1 as const,
+    runId,
+    stepResults: readStepResults(row.stepResults),
+    ...(verification ? { verification } : {}),
+    ...(completion ? { completion } : {}),
+    ...(externalOperation ? { externalOperation } : {}),
+  };
+  const parsed = AgentRunEvidenceSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : { version: 1 as const, runId, stepResults: [] };
 }
 
 function toolList(value: unknown): FleetTool[] {
@@ -485,27 +539,29 @@ export function readFleet(input: unknown): FleetShape {
   if (Array.isArray(input.agents)) {
     for (const row of input.agents) {
       if (!isRecord(row) || typeof row.id !== "string" || typeof row.name !== "string" || !row.name.trim()) continue;
-      fleet.agents.push({
+      const candidate = {
         ...(typeof row.templateId === "string" && AGENT_TEMPLATES.some(template => template.templateId === row.templateId) ? { templateId: row.templateId } : {}),
         id: row.id,
         name: row.name.slice(0, 80),
         description: typeof row.description === "string" ? row.description.slice(0, 400) : "",
-        role: typeof row.role === "string" ? row.role.slice(0, 40) : "agent",
+        role: typeof row.role === "string" && row.role.trim() ? row.role.slice(0, 40) : "agent",
         instructions: typeof row.instructions === "string" ? row.instructions.slice(0, 2000) : "",
-        version: typeof row.version === "number" ? row.version : 1,
+        version: typeof row.version === "number" && Number.isSafeInteger(row.version) && row.version >= 1 ? Math.min(1_000_000, row.version) : 1,
         tools: toolList(row.tools),
-        projectId: typeof row.projectId === "string" ? row.projectId : null,
+        projectId: typeof row.projectId === "string" && row.projectId.trim() ? row.projectId.slice(0, 160) : null,
         memory: row.memory === "on" ? "on" : "off",
-        maxSteps: typeof row.maxSteps === "number" ? Math.min(20, Math.max(1, row.maxSteps)) : 4,
+        maxSteps: typeof row.maxSteps === "number" && Number.isFinite(row.maxSteps) ? Math.min(20, Math.max(1, Math.floor(row.maxSteps))) : 4,
         approval: row.approval === "ask" ? "ask" : "automatic",
         archived: row.archived === true,
-        createdAt: typeof row.createdAt === "string" ? row.createdAt : stamp(),
-        updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : stamp(),
+        createdAt: typeof row.createdAt === "string" && row.createdAt ? row.createdAt.slice(0, 80) : stamp(),
+        updatedAt: typeof row.updatedAt === "string" && row.updatedAt ? row.updatedAt.slice(0, 80) : stamp(),
         ...normalizeBotModel(row),
         telegramUsername: telegramBotUsername(row.telegramUsername),
         knowledge: normalizeBotKnowledge(row.knowledge).knowledge,
-        ...(Array.isArray(row.knowledgeDocumentIds) ? { knowledgeDocumentIds: [...new Set(row.knowledgeDocumentIds.filter((id): id is string => typeof id === "string" && id.length <= 200))].slice(0, 100) } : {}),
-      });
+        ...(Array.isArray(row.knowledgeDocumentIds) ? { knowledgeDocumentIds: [...new Set(row.knowledgeDocumentIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0 && id.length <= 200))].slice(0, 100) } : {}),
+      };
+      const parsed = AgentDefinitionSchema.safeParse(candidate);
+      if (parsed.success) fleet.agents.push(parsed.data as AgentDefinition);
     }
   }
   if (Array.isArray(input.deployments)) {
@@ -525,19 +581,20 @@ export function readFleet(input: unknown): FleetShape {
   }
   if (Array.isArray(input.runs)) {
     for (const row of input.runs) {
-      if (!isRecord(row) || typeof row.id !== "string" || typeof row.agentId !== "string") continue;
+      if (!isRecord(row) || typeof row.id !== "string" || !row.id.trim() || typeof row.agentId !== "string" || !row.agentId.trim()) continue;
       const state = typeof row.state === "string" && ["queued", "running", "waiting_approval", "waiting_external", "paused", "completed", "failed", "canceled", "cancel_requested"].includes(row.state)
         ? (row.state as RunState)
         : "failed";
-      fleet.runs.push({
+      const evidence = readAgentRunEvidence(row.id, row);
+      const run: AgentRun = {
         id: row.id,
         agentId: row.agentId,
         parentId: typeof row.parentId === "string" ? row.parentId : null,
         depth: row.depth === 1 ? 1 : 0,
-        goal: typeof row.goal === "string" ? row.goal.slice(0, 2000) : "",
+        goal: typeof row.goal === "string" ? row.goal.slice(0, 2_000) : "",
         state,
-        step: typeof row.step === "number" ? row.step : 0,
-        maxSteps: typeof row.maxSteps === "number" ? row.maxSteps : 4,
+        step: typeof row.step === "number" && Number.isSafeInteger(row.step) ? Math.min(20, Math.max(0, row.step)) : 0,
+        maxSteps: typeof row.maxSteps === "number" && Number.isFinite(row.maxSteps) ? Math.min(20, Math.max(1, Math.floor(row.maxSteps))) : 4,
         workerId: typeof row.workerId === "string" ? row.workerId : null,
         leaseUntil: typeof row.leaseUntil === "string" ? row.leaseUntil : null,
         approvedActions: Array.isArray(row.approvedActions) ? row.approvedActions.filter((item): item is string => typeof item === "string").slice(0, 12) : [],
@@ -559,18 +616,13 @@ export function readFleet(input: unknown): FleetShape {
         modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined, approvalId: typeof row.modelOperation.approvalId === "string" ? row.modelOperation.approvalId : undefined } : undefined,
         approvals: readApprovals(row.approvals),
         configuration: readConfiguration(row.configuration),
-        stepResults: readStepResults(row.stepResults),
-        verification: isRecord(row.verification) ? { state: row.verification.state === "verified" ? "verified" : row.verification.state === "not_met" ? "not_met" : "unverified", detail: typeof row.verification.detail === "string" ? row.verification.detail.slice(0, 500) : "" } : undefined,
-        externalOperation: isRecord(row.externalOperation) && typeof row.externalOperation.id === "string" && typeof row.externalOperation.stepId === "string" ? {
-          id: row.externalOperation.id, stepId: row.externalOperation.stepId,
-          state: row.externalOperation.state === "succeeded" || row.externalOperation.state === "failed" || row.externalOperation.state === "unknown" || row.externalOperation.state === "not_sent" ? row.externalOperation.state : "dispatching",
-          startedAt: typeof row.externalOperation.startedAt === "string" ? row.externalOperation.startedAt : "",
-          ...(typeof row.externalOperation.finishedAt === "string" ? { finishedAt: row.externalOperation.finishedAt } : {}),
-        } : undefined,
+        stepResults: evidence.stepResults,
+        verification: evidence.verification,
+        externalOperation: evidence.externalOperation,
         delegationScope: isRecord(row.delegationScope) ? { tools: toolList(row.delegationScope.tools), projectId: typeof row.delegationScope.projectId === "string" ? row.delegationScope.projectId : null, memory: row.delegationScope.memory === "on" ? "on" : "off" } : undefined,
         plan: readPlan(row.plan),
         definition: readRunDefinition(row.definition),
-        completion: readCompletion(row.completion),
+        completion: evidence.completion,
         executionRuntime: row.executionRuntime === "scheduled-local" || row.executionRuntime === "server-local" ? row.executionRuntime : "browser-local",
         executionTarget: row.executionTarget === "hosted-worker" || row.executionTarget === "local-worker" ? row.executionTarget : "browser",
         persistent: isRecord(row.persistent) && row.persistent.enabled === true && typeof row.persistent.startedAt === "string" && typeof row.persistent.deadlineAt === "string" && typeof row.persistent.nextCheckInAt === "string" && typeof row.persistent.lastCheckpointAt === "string"
@@ -586,9 +638,10 @@ export function readFleet(input: unknown): FleetShape {
         cancellation: isRecord(row.cancellation) && typeof row.cancellation.requestedAt === "string" ? { requestedAt: row.cancellation.requestedAt, acknowledgedAt: typeof row.cancellation.acknowledgedAt === "string" ? row.cancellation.acknowledgedAt : null, scope: "local-worker" } : undefined,
         result: typeof row.result === "string" ? row.result.slice(0, 4000) : "",
         error: typeof row.error === "string" ? row.error.slice(0, 500) : "",
-        createdAt: typeof row.createdAt === "string" ? row.createdAt : stamp(),
-        updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : stamp(),
-      });
+        createdAt: typeof row.createdAt === "string" && row.createdAt ? row.createdAt.slice(0, 80) : stamp(),
+        updatedAt: typeof row.updatedAt === "string" && row.updatedAt ? row.updatedAt.slice(0, 80) : stamp(),
+      };
+      if (AgentTaskRecordSchema.safeParse(run).success) fleet.runs.push(run);
     }
   }
   if (Array.isArray(input.runEvents)) {
@@ -713,7 +766,12 @@ function readRunDefinition(value: unknown): RunDefinition | undefined {
 }
 function readCompletion(value: unknown): RunCompletion | undefined {
   if (!isRecord(value) || !["finished", "budget_exhausted", "no_results"].includes(String(value.execution))) return undefined;
-  return { execution: value.execution as RunCompletion["execution"], objective: "unverified", evidence: Array.isArray(value.evidence) ? value.evidence.filter((v): v is string => typeof v === "string").slice(0, 20) : [] };
+  const parsed = RunCompletionSchema.safeParse({
+    execution: value.execution,
+    objective: "unverified",
+    evidence: Array.isArray(value.evidence) ? value.evidence.filter((item): item is string => typeof item === "string").slice(0, 20).map(item => item.slice(0, 2_000)) : [],
+  });
+  return parsed.success ? parsed.data as RunCompletion : undefined;
 }
 function readOccurrences(value: unknown): ScheduleOccurrence[] {
   if (!Array.isArray(value)) return [];
@@ -738,32 +796,38 @@ function snapshotDefinition(agent: AgentDefinition): RunDefinition {
 }
 
 function readPlan(value: unknown): PlanStep[] {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value) || value.length > 8) return [];
   const steps: PlanStep[] = [];
+  const allowedKeys = new Set(["id", "title", "tool", "dependsOn", "need", "input", "selection", "inputFrom"]);
   for (const row of value) {
-    if (!isRecord(row) || typeof row.id !== "string" || typeof row.tool !== "string") return [];
+    if (!isRecord(row) || Object.keys(row).some(key => !allowedKeys.has(key)) || typeof row.id !== "string" || typeof row.tool !== "string") return [];
     if (!(FLEET_TOOLS as readonly string[]).includes(row.tool)) return [];
-    const dependsOn = Array.isArray(row.dependsOn) ? row.dependsOn.filter((item): item is string => typeof item === "string").slice(0, 8) : [];
-    steps.push({
-      id: row.id.slice(0, 40),
-      title: typeof row.title === "string" ? row.title.slice(0, 160) : "",
+    if (row.title !== undefined && typeof row.title !== "string") return [];
+    if (row.selection !== undefined && row.selection !== "goal" && row.selection !== "template") return [];
+    if (row.need !== undefined && !["none", "search", "browser", "gmail", "model"].includes(String(row.need))) return [];
+    const dependsOn = row.dependsOn === undefined ? [] : row.dependsOn;
+    if (!Array.isArray(dependsOn) || dependsOn.length > 8 || dependsOn.some(item => typeof item !== "string")) return [];
+    let inputFrom: PlanStep["inputFrom"];
+    if (row.inputFrom !== undefined) {
+      if (!isRecord(row.inputFrom) || typeof row.inputFrom.stepId !== "string" || (row.inputFrom.field !== "output" && row.inputFrom.field !== "recordIds")) return [];
+      inputFrom = { stepId: row.inputFrom.stepId, field: row.inputFrom.field };
+    }
+    if (row.input !== undefined && !isRecord(row.input)) return [];
+    const candidate = {
+      id: row.id,
+      title: typeof row.title === "string" ? row.title : "",
       tool: row.tool as FleetTool,
       ...(row.selection === "goal" || row.selection === "template" ? { selection: row.selection } : {}),
       dependsOn,
-      ...(isRecord(row.inputFrom) && typeof row.inputFrom.stepId === "string" && (row.inputFrom.field === "output" || row.inputFrom.field === "recordIds")
-        ? { inputFrom: { stepId: row.inputFrom.stepId, field: row.inputFrom.field } } : {}),
+      ...(inputFrom ? { inputFrom } : {}),
       need: row.need === "search" || row.need === "browser" || row.need === "gmail" || row.need === "model" ? row.need : "none",
-      ...(isRecord(row.input) ? { input: {
-        ...(typeof row.input.url === "string" ? { url: row.input.url.slice(0, 2000) } : {}),
-        ...(typeof row.input.accountId === "string" ? { accountId: row.input.accountId.slice(0, 200) } : {}),
-        ...(typeof row.input.connectionVersion === "string" ? { connectionVersion: row.input.connectionVersion.slice(0, 100) } : {}),
-        ...(Array.isArray(row.input.recipients) ? { recipients: row.input.recipients.filter((value): value is string => typeof value === "string").slice(0, 50) } : {}),
-        ...(typeof row.input.subject === "string" ? { subject: row.input.subject.slice(0, 1000) } : {}),
-        ...(typeof row.input.body === "string" ? { body: row.input.body.slice(0, 8000) } : {}),
-      } } : {}),
-    });
+      ...(isRecord(row.input) ? { input: row.input } : {}),
+    };
+    const parsed = FleetToolCallSchema.safeParse(candidate);
+    if (!parsed.success) return [];
+    steps.push(parsed.data as PlanStep);
   }
-  return steps.slice(0, 8);
+  return steps;
 }
 
 function withFleet(ws: Workspace, fleet: FleetShape): Workspace {
@@ -973,11 +1037,18 @@ export function deployAgent(ws: Workspace, agentId: string, target: "local-worke
 
 export function enqueueRun(ws: Workspace, agentId: string, goal: string, now?: string, parentId: string | null = null, depth = 0, runId = nid("run")): { ok: true; ws: Workspace; run: AgentRun } | { ok: false; error: string } {
   if (ws.halted) return { ok: false, error: "Emergency stop is on. No new action can run." };
+  const taskInput = AgentTaskRequestSchema.safeParse({ agentId, goal, parentId, depth });
+  if (!taskInput.success) {
+    if (typeof goal === "string" && goal.trim().length > 2_000) return { ok: false, error: "The task exceeds 2,000 characters. Shorten it before queueing; nothing was truncated or queued." };
+    if (typeof goal === "string" && !goal.trim()) return { ok: false, error: "Write what the agent should do." };
+    return { ok: false, error: "The task identity or delegation scope is invalid. Nothing was queued." };
+  }
+  agentId = taskInput.data.agentId;
+  const text = taskInput.data.goal;
+  parentId = taskInput.data.parentId;
+  depth = taskInput.data.depth;
   const agent = ws.agents.find((item) => item.id === agentId && !item.archived);
   if (!agent) return { ok: false, error: "That agent is not on this device." };
-  if (goal.trim().length > 2000) return { ok: false, error: "The task exceeds 2,000 characters. Shorten it before queueing; nothing was truncated or queued." };
-  const text = goal.trim();
-  if (!text) return { ok: false, error: "Write what the agent should do." };
   if (ws.runs.length >= 200) return { ok: false, error: "Too many runs are stored on this device." };
   const unavailable = explicitGoalTools(text).filter(tool => !agent.tools.includes(tool));
   if (unavailable.length) return { ok: false, error: `This goal requires ${unavailable.join(", ")}. Choose a bot with the required permission. The bot has no substitute workflow for this request.` };
@@ -1008,6 +1079,7 @@ export function enqueueRun(ws: Workspace, agentId: string, goal: string, now?: s
     createdAt: at,
     updatedAt: at,
   };
+  if (!AgentTaskRecordSchema.safeParse(run).success) return { ok: false, error: "The task could not be saved against the execution contract. Nothing was queued." };
   const fleet = readFleet(ws);
   event(fleet, run.id, at, "task_created", `Queued ${agent.name}.`);
   return { ok: true, run, ws: withFleet(ws, { ...fleet, runs: [run, ...fleet.runs] }) };
