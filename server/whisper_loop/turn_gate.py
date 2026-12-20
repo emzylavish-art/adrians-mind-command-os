@@ -42,6 +42,15 @@ class TurnGate(FrameProcessor):
             self._timer.cancel()
         self._timer = None
 
+    def reset(self) -> None:
+        """Clear per-session held/revocable turns, cancel grace timer, and reset speaking state."""
+        self._cancel_timer()
+        self._held = []
+        self._sent = []
+        self._sent_t = 0.0
+        self._user_id = ""
+        self._speaking = False
+
     async def _release_after(self, direction: FrameDirection) -> None:
         try:
             await asyncio.sleep(self.grace_ms / 1000.0)
@@ -63,6 +72,11 @@ class TurnGate(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, InterruptionFrame):
+            if (getattr(frame, "metadata", None) or {}).get("source") == "disconnect":
+                self.reset()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, (TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)):
             self.events.append((asyncio.get_running_loop().time(),
                                 f"{type(frame).__name__}:{direction.name}:{getattr(frame, 'text', '')}"))

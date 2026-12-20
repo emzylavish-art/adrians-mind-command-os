@@ -195,6 +195,7 @@ def test_resample_antialiasing_and_bargein_id():
 def test_ws_multiturn_bargein_and_turn2_recovery():
     """Verify Turn 1 -> bargein(id) -> interrupted(id) -> immediate Turn 2 over same WS."""
     import socket
+    import time
     import websockets
     from pipecat.frames.frames import EndFrame
     from pipecat.pipeline.runner import WorkerRunner
@@ -1334,6 +1335,96 @@ def test_ws_mid_utterance_disconnect_fast_reconnect_no_bleed(monkeypatch):
                     await asyncio.sleep(0.015)
             await asyncio.sleep(1.3)
             assert len(stt.transcripts) == 1, f"phantom transcript after disconnect: {stt.transcripts}"
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())
+
+
+def test_ws_disconnect_resets_turn_gate_and_local_llm_no_phantom_reply(monkeypatch):
+    """Live loopback WS test with real LocalLLM + PiperTTS + TurnGate(VS_TURN_GRACE_MS=150):
+    1) Disconnecting inside TurnGate's grace window must cancel the pending release (0 phantom
+       LLM/TTS replies after disconnect).
+    2) Disconnecting mid-LocalLLM generation and fast-reconnecting must not leak Client 1 audio
+       or tokens into Client 2 and must deliver a clean Turn 2 reply."""
+    import time
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.setenv("VS_WHISPER_LLM", "llama")
+    monkeypatch.setenv("VS_WHISPER_TTS", "piper")
+    monkeypatch.setenv("VS_TURN_GRACE_MS", "150")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    port = _free_port()
+
+    async def _run():
+        transport, pipeline, worker = build_ws_worker(
+            host="127.0.0.1", port=port, mode="pipecat", use_real_local=True
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            tg = next(p for p in pipeline._processors if type(p).__name__ == "TurnGate")
+            llm = next(p for p in pipeline._processors if type(p).__name__ == "LocalLLM")
+            tts = next(p for p in pipeline._processors if type(p).__name__ == "PiperTTS")
+            url = f"ws://127.0.0.1:{port}"
+
+            # 1) Disconnect inside 150 ms TurnGate grace window -> 0 phantom release / LLM / TTS
+            async with websockets.connect(url) as ws1:
+                await asyncio.wait_for(ws1.recv(), timeout=2.0)  # pipeline.mode
+                await ws1.send(json.dumps({"type": "text", "text": "Count from one to ten."}))
+                await asyncio.sleep(0.04)
+            await asyncio.sleep(0.45)
+            assert tg.released == 0, f"phantom TurnGate release after disconnect: {tg.released}"
+            assert llm.replies == [], f"phantom LLM reply after disconnect: {llm.replies}"
+            assert tts.chunks_pushed == 0, f"phantom TTS chunks after disconnect: {tts.chunks_pushed}"
+
+            # 2) Disconnect mid-LLM generation + fast reconnect -> 0 pre-T2 audio bleed, clean T2 reply
+            async with websockets.connect(url) as ws2:
+                await asyncio.wait_for(ws2.recv(), timeout=2.0)  # pipeline.mode
+                await ws2.send(json.dumps({"type": "text", "text": "Explain the solar system in detail."}))
+                await asyncio.sleep(0.28)
+            pre_t2_audio = 0
+            t2_audio = 0
+            async with websockets.connect(url) as ws3:
+                t_end = time.perf_counter() + 0.35
+                while time.perf_counter() < t_end:
+                    try:
+                        m = await asyncio.wait_for(ws3.recv(), timeout=0.05)
+                        if isinstance(m, bytes):
+                            pre_t2_audio += len(m)
+                    except asyncio.TimeoutError:
+                        pass
+                await ws3.send(json.dumps({"type": "text", "text": "Say hello."}))
+                t_end2 = time.perf_counter() + 4.0
+                while time.perf_counter() < t_end2:
+                    try:
+                        m = await asyncio.wait_for(ws3.recv(), timeout=0.2)
+                        if isinstance(m, bytes):
+                            t2_audio += len(m)
+                        else:
+                            ev = json.loads(m)
+                            if ev.get("type") == "tts.end":
+                                break
+                    except asyncio.TimeoutError:
+                        pass
+            assert pre_t2_audio == 0, f"Client 1 audio leaked into Client 2: {pre_t2_audio} B"
+            assert t2_audio > 0, "Client 2 did not receive TTS audio after reconnect"
+            assert llm.errors == 0
         finally:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=5.0)

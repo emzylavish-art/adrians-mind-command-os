@@ -1681,3 +1681,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
       - `multiturn_3g`: **4/4 PASS** (`preload_ms=789.33`, `multiturn_16k` `b1=144.12ms, t2_v2v=255.22ms, b2=323.07ms, t3_v2v=170.87ms, bleed=0/0B`; `multiturn_phone_8k` `b1=145.42ms, t2_v2v=205.57ms, b2=323.88ms, t3_v2v=116.34ms, bleed=0/0B`; `phone_3g_8k__echo_only` `inter=0, bleed=0B`; `phone_3g_8k__acoustic_bargein` `onset=245.46ms, t2_v2v=398.67ms, bleed=0B`).
       - `4g_louder_reverb`: **6/6 PASS** (`ALL_OK=True`).
     - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+
+- **Cycle 181 (2026-12-20) — Reset `TurnGate` and `LocalLLM` session state on WebSocket client disconnect**:
+  - **Root cause reproduced (unit + live loopback WS with real `Silero VAD` + `faster-whisper tiny.en` + `LocalLLM Qwen2.5-0.5B` + `Piper`, `VS_TURN_GRACE_MS=150`)**:
+    - `TurnGate` had no `reset()` method, ignored `InterruptionFrame(source="disconnect")`, and was not wired into `ws_server.py`'s `_on_disconnect` callback.
+    - **Hold mode, no reconnect (live loopback WS)**: Disconnecting 40 ms after a turn (inside the 150 ms grace window) let `TurnGate._timer` fire after disconnect, emitting a fresh `TranscriptionFrame` with `frame.id > inter.id` -> `tg.released=1`, phantom `LocalLLM` reply (`"I'm ready to count from one to ten. How can I assist you today?"`), and `197` phantom `PiperTTS` chunks pushed for the disconnected client.
+    - **Hold mode, fast reconnect**: Session 2's `VADUserStartedSpeakingFrame` cancelled the pending timer and merged Session 1's held text into Session 2 (`['Client one secret. Hello world.']`).
+    - **Cancel mode, fast reconnect**: Session 2's `VADUserStartedSpeakingFrame` within `revoke_ms` revoked and merged Session 1's `_sent` into Session 2 (`['Client one secret. Hello world.']`, `cancelled_replies=1`).
+    - `LocalLLM` had no `reset()` method to stop its `llama.cpp` worker thread synchronously at disconnect, and `cleanup()` only awaited the last `_task` rather than all active tasks.
+  - **Fix (`server/whisper_loop/turn_gate.py`, `server/whisper_loop/local_llm.py`, `server/pipecat/ws_server.py`)**:
+    - Added `TurnGate.reset()` (cancels `_timer`, clears `_held`, `_sent`, `_sent_t`, `_user_id`, `_speaking`, preserving config and telemetry) and handled `InterruptionFrame` with `metadata.source == "disconnect"` in `TurnGate.process_frame()` (preserving held text on normal barge-in interruptions).
+    - Added `LocalLLM.reset()` (sets `_stop`, bumps `_gen`, preserving telemetry) and tracked all active `_generate` tasks in `_tasks` so `cleanup()` awaits every live task.
+    - Wired `turn_gate_ref` and `llm_ref` into `build_ws_processors()`'s `_on_disconnect` callback in `server/pipecat/ws_server.py`.
+  - **Verification**:
+    - Added 3 unit/loopback tests (`test_turn_gate_reset_and_disconnect_interruption`, `test_local_llm_reset_stops_inflight_generation_and_recovers`, `test_ws_disconnect_resets_turn_gate_and_local_llm_no_phantom_reply`).
+    - Full unit test suite (`pytest -q`): **180 passed** in 32.04 s.
+    - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 429.6 ms, `pipecat_ws` 10.4 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 60.2 ms).
+    - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+      - `handoff_ambient`: **4/4 PASS** (`preload_ms=791.28`, `handoff_wifi_to_3g_8k` `b1=144.27ms, b2=413.26ms, bleed=0/0B, ul_drops=28`; `handoff_3g_to_wifi_8k` `b1=244.69ms, b2=303.95ms, bleed=0/0B, ul_drops=21`; `ambient_bursts__echo_only` `inter=0`; `ambient_bursts__acoustic_bargein` `b1=145.75ms, b2=305.6ms, bleed=0/0B`).
+      - `multiturn_3g`: **4/4 PASS** (`preload_ms=835.51`).
+      - `4g_louder_reverb`: **6/6 PASS** (`louder_16k_-6db` `echo_only inter=0`, `bargein onset=144.02ms, t2_v2v=338.68ms, bleed=0B`; `louder_phone_8k_-6db` `echo_only inter=0`, `bargein onset=145.0ms, t2_v2v=251.5ms, bleed=0B`; `phone_4g_8k` `echo_only inter=0`, `bargein onset=184.97ms, t2_v2v=242.5ms, bleed=0B`).
+    - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

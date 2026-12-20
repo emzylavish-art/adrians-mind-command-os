@@ -64,3 +64,47 @@ def test_local_llm_bargein_overlapping_turns_serialized():
     assert llm.cancelled >= 1
     assert t2_replies, f"Turn 2 reply dropped after barge-in; got replies={replies}"
     assert any(f.text.strip() for f in t2_replies)
+
+
+def test_local_llm_reset_stops_inflight_generation_and_recovers():
+    """Calling LocalLLM.reset() mid-generation must stop the worker cleanly (0 errors,
+    cancelled >= 1) and allow a subsequent turn to generate a clean reply."""
+    async def run():
+        llm = LocalLLM(max_tokens=32)
+        out = []
+
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _push
+        t1 = TranscriptionFrame(text="Count slowly from one to twenty.", user_id="c1", timestamp="0")
+        await llm.process_frame(t1, FrameDirection.DOWNSTREAM)
+        await asyncio.sleep(0.06)
+        llm.reset()
+        await asyncio.sleep(0.2)
+        out.clear()
+
+        t2 = TranscriptionFrame(text="Say hello in three words.", user_id="c2", timestamp="1")
+        await llm.process_frame(t2, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        t2_replies = [
+            f for f in out
+            if isinstance(f, TextFrame)
+            and not isinstance(f, TranscriptionFrame)
+            and f.metadata.get(TURN_SRC_KEY) == t2.id
+        ]
+        stale_t1 = [
+            f for f in out
+            if isinstance(f, TextFrame)
+            and not isinstance(f, TranscriptionFrame)
+            and f.metadata.get(TURN_SRC_KEY) == t1.id
+        ]
+        assert llm.errors == 0
+        assert llm.cancelled >= 1
+        assert stale_t1 == []
+        assert t2_replies and any(f.text.strip() for f in t2_replies)
+        await llm.cleanup()
+
+    from pipecat.processors.frame_processor import FrameDirection
+    asyncio.run(run())

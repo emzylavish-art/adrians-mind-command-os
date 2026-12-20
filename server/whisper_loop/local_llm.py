@@ -92,7 +92,15 @@ class LocalLLM(FrameProcessor):
         self.cancelled = 0
         self.errors = 0
         self._task: asyncio.Task | None = None
+        self._tasks: set[asyncio.Task] = set()
         self._stop: threading.Event | None = None
+
+    def reset(self) -> None:
+        """Immediately stop any in-flight generation on disconnect while preserving telemetry."""
+        if self._stop is not None:
+            self._stop.set()
+            self._stop = None
+        self._gen += 1
 
     def _reply(self, text: str, src_id: int) -> TextFrame:
         f = TextFrame(text=PREFIX + text)
@@ -173,14 +181,16 @@ class LocalLLM(FrameProcessor):
                 stop = threading.Event()
                 self._stop = stop
                 text = normalize_end(frame.text) if setting("VS_LLM_STRIP_END") == "1" else frame.text
-                self._task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction, stop))
+                task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction, stop))
+                self._task = task
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
             return
         await self.push_frame(frame, direction)
 
     async def cleanup(self):
-        if self._stop is not None:
-            self._stop.set()
-        self._gen += 1
-        if self._task:
-            await asyncio.gather(self._task, return_exceptions=True)
+        self.reset()
+        tasks = list(self._tasks)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         await super().cleanup()

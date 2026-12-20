@@ -121,3 +121,52 @@ def test_cancel_mode_revoke_window_independent_of_grace(monkeypatch):
             assert g.cancelled_replies == expect
             assert any(isinstance(f, InterruptionFrame) for f in out) == bool(expect)
     asyncio.run(run())
+
+
+def test_turn_gate_reset_and_disconnect_interruption(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame, VADUserStoppedSpeakingFrame
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        disc = InterruptionFrame()
+        disc.metadata["source"] = "disconnect"
+
+        # Hold mode: disconnect cancels pending timer -> 0 phantom release and 0 fast-reconnect bleed
+        g_hold, out_hold = _gate(60)
+        await g_hold.process_frame(_tf("session one secret."), D)
+        await g_hold.process_frame(disc, D)
+        await asyncio.sleep(0.11)
+        assert not any(isinstance(f, TranscriptionFrame) for f in out_hold)
+        assert g_hold.released == 0 and g_hold._held == [] and g_hold._speaking is False
+
+        await g_hold.process_frame(VADUserStartedSpeakingFrame(), D)
+        await g_hold.process_frame(VADUserStoppedSpeakingFrame(), D)
+        await g_hold.process_frame(_tf("hello world."), D)
+        await asyncio.sleep(0.11)
+        assert [f.text for f in out_hold if isinstance(f, TranscriptionFrame)] == ["hello world."]
+
+        # Cancel mode: disconnect clears _sent so fast reconnect within revoke_ms cannot merge Session 1
+        g_cancel = TurnGate(grace_ms=250, mode="cancel")
+        out_cancel = []
+
+        async def push_c(frame, direction=D):
+            out_cancel.append(frame)
+
+        g_cancel.push_frame = push_c
+        await g_cancel.process_frame(_tf("session one secret."), D)
+        out_cancel.clear()
+        await g_cancel.process_frame(disc, D)
+        await g_cancel.process_frame(VADUserStartedSpeakingFrame(), D)
+        await g_cancel.process_frame(VADUserStoppedSpeakingFrame(), D)
+        await g_cancel.process_frame(_tf("hello world."), D)
+        assert [f.text for f in out_cancel if isinstance(f, TranscriptionFrame)] == ["hello world."]
+        assert g_cancel.cancelled_replies == 0
+
+        # Non-disconnect InterruptionFrame preserves held text (normal barge-in)
+        g_barge, out_barge = _gate(60)
+        await g_barge.process_frame(_tf("keep me"), D)
+        await g_barge.process_frame(InterruptionFrame(), D)
+        await asyncio.sleep(0.11)
+        assert [f.text for f in out_barge if isinstance(f, TranscriptionFrame)] == ["keep me"]
+
+    asyncio.run(run())

@@ -596,6 +596,8 @@ def build_ws_processors(
         ec_ref: Any = None,
         vad_ref: Any = None,
         stt_ref: Any = None,
+        turn_gate_ref: Any = None,
+        llm_ref: Any = None,
     ) -> None:
         async def _on_disconnect() -> None:
             inter = InterruptionFrame()
@@ -613,6 +615,10 @@ def build_ws_processors(
                 await reset_vad_processor(vad_ref)
             if stt_ref is not None and hasattr(stt_ref, "reset"):
                 stt_ref.reset()
+            if turn_gate_ref is not None and hasattr(turn_gate_ref, "reset"):
+                turn_gate_ref.reset()
+            if llm_ref is not None and hasattr(llm_ref, "reset"):
+                llm_ref.reset()
             if fwd is not None:
                 fwd.drop_pending()
             if isinstance(ser, RawPcmSpeakSerializer):
@@ -674,12 +680,16 @@ def build_ws_processors(
             ser.on_interruption = ec_proc.ref.cut
         vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
         stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
+        turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)
+        llm_proc = next((p for p in middle if type(p).__name__ == "LocalLLM"), None)
         _attach_disconnect_handler(
             monitor_ref=monitor,
             bargein_ref=bargein_proc,
             ec_ref=ec_proc,
             vad_ref=vad_proc,
             stt_ref=stt_proc,
+            turn_gate_ref=turn_gate_proc,
+            llm_ref=llm_proc,
         )
         return [
             transport.input(),
