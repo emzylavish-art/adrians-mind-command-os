@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for p in (_HERE, _HERE.parent / "pipecat"):
+for p in (_HERE, _HERE.parent / "pipecat", _HERE.parent / "xai_realtime"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -16,7 +16,9 @@ from pipecat.frames.frames import TranscriptionFrame  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.tests.utils import SleepFrame, run_test  # noqa: E402
 
+from adapter import XaiRealtimeAdapter  # noqa: E402
 from bus_feeder import SpeakStateBusFeeder  # noqa: E402
+from mode_router import SpeakModeRouter  # noqa: E402
 from pipeline import StubLLM, StubTTS  # noqa: E402
 from speak_state_bridge import SpeakStateBridge  # noqa: E402
 
@@ -79,3 +81,47 @@ def test_feeder_ignores_stale_and_unknown_events():
     asyncio.run(main())
     assert feeder.handled == 2 and feeder.interrupts == 0
     assert bridge.state.stale_bargeins == 1 and bridge.state.utterance_id == "u2"
+
+
+def test_feeder_reset_drains_stale_events_and_resets_router_preserving_stop():
+    pc = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+    xai = XaiRealtimeAdapter(emit=lambda e: None)
+    pc.state.utterance_id = "utt-stale"
+    pc.state.mark_speech_end()
+    xai.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
+    router = SpeakModeRouter({"pipecat": pc, "xai_realtime": xai}, "pipecat")
+    feeder = SpeakStateBusFeeder(router)
+
+    async def main():
+        feeder.publish({"type": "bargein", "source": "vad"})
+        feeder.publish({"type": "vad.speech_end"})
+        feeder.close()
+        dropped = feeder.reset()
+        assert dropped == 2
+        assert feeder.dropped_on_reset == 2
+        assert pc.state.utterance_id is None and pc.state.speech_end_t is None
+        assert xai.utterance_id is None
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+
+    asyncio.run(main())
+    assert feeder.handled == 0 and feeder.interrupts == 0
+
+
+def test_feeder_run_honors_until_event():
+    bridge = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+    feeder = SpeakStateBusFeeder(bridge)
+
+    async def main():
+        until = asyncio.Event()
+
+        async def trigger_stop():
+            await asyncio.sleep(0.01)
+            until.set()
+
+        await asyncio.wait_for(
+            asyncio.gather(feeder.run(until=until), trigger_stop()),
+            timeout=1.0,
+        )
+
+    asyncio.run(main())
+    assert feeder.handled == 0

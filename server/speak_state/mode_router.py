@@ -5,10 +5,11 @@ Targets are duck-typed so this module needs no pipecat import:
 - xai_realtime: an XaiRealtimeAdapter (sync on_speak_event(event) -> list of client
   messages, e.g. response.cancel), whose messages go to `send` (the live socket).
 
-set_mode() announces pipeline.mode through `emit` and, if the outgoing mode was
-speaking, cuts it first with a synthetic bargein so no reply keeps playing across
-the switch. Events are handled one at a time in arrival order, so a bargein that
-arrives right after a switch reaches the new active mode. Pure routing, no network.
+set_mode() announces pipeline.mode through `emit`, cuts the outgoing mode with a
+synthetic bargein if it was speaking, and resets the outgoing target's per-session
+state so stale STT/utterance clocks cannot leak across mode switches. reset() clears
+per-session state across all targets on client disconnect/reconnect. Pure routing,
+no network.
 """
 
 from __future__ import annotations
@@ -36,6 +37,22 @@ class SpeakModeRouter:
         self.switches = 0
         self.emit(mode_event(mode))
 
+    def announce_mode(self) -> None:
+        """Emit the current pipeline.mode (e.g. on client connect/reconnect)."""
+        self.emit(mode_event(self.mode))
+
+    def reset(self, *, reannounce: bool = False) -> None:
+        """Clear per-session state on every target on client disconnect/reconnect.
+
+        Preserves the active mode and cumulative counters (routed, switches).
+        """
+        for target in self.targets.values():
+            reset_fn = getattr(target, "reset", None)
+            if callable(reset_fn):
+                reset_fn()
+        if reannounce:
+            self.announce_mode()
+
     async def _deliver(self, mode: str, event: dict[str, Any]) -> bool:
         target = self.targets[mode]
         self.routed[mode] += 1
@@ -50,7 +67,7 @@ class SpeakModeRouter:
     async def handle(self, event: dict[str, Any]) -> bool:
         """Route one bus event to the active mode. Returns True if it interrupted."""
         if event.get("type") == "pipeline.mode":
-            await self.set_mode(event["mode"])
+            await self.set_mode(event.get("mode"))  # type: ignore[arg-type]
             return False
         return await self._deliver(self.mode, event)
 
@@ -62,7 +79,11 @@ class SpeakModeRouter:
             raise ValueError(f"no target for mode {mode!r}")
         if mode == self.mode:
             return None
+        old_target = self.targets[self.mode]
         cut = await self._deliver(self.mode, {"type": "bargein", "source": "mode_switch"})
+        reset_fn = getattr(old_target, "reset", None)
+        if callable(reset_fn):
+            reset_fn()
         self.mode = mode
         self.switches += 1
         self.emit(mode_event(mode))

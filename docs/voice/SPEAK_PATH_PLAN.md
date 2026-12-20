@@ -1742,3 +1742,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
       - `multiturn_3g`: **4/4 PASS** (`preload_ms=763.66`).
       - `4g_louder_reverb`: **6/6 PASS** (`ALL_OK=True`).
     - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+- **Cycle 184 (2026-12-20) — Add session reset/reconnect & mode-switch hygiene to `SpeakModeRouter` and `SpeakStateBusFeeder` (`server/speak_state/mode_router.py`, `server/speak_state/bus_feeder.py`)**:
+  - **Root causes found during Speak State routing/feeder audit**:
+    - `SpeakModeRouter.set_mode()` cut the outgoing mode with a synthetic `bargein`, which cleared `utterance_id`, but did **not** call `reset()` on the outgoing target — leaving stale `speech_end_t` (`SpeakStateBridge`) or `speech_end_ms` / `_await_first_audio` / `speaking_started_at_ms` (`XaiRealtimeAdapter`) able to poison latency/v2v telemetry if the session switched back to that mode.
+    - `SpeakModeRouter` had no `reset()` or `announce_mode()` method for WebSocket disconnect/reconnect, and `handle({"type": "pipeline.mode"})` raised raw `KeyError` instead of `ValueError` when `"mode"` was omitted.
+    - `SpeakStateBusFeeder` had no `reset()` method to drain stale queued Speak State events on client disconnect (allowing pre-disconnect `bargein` / `vad.speech_end` events to fire against a newly reconnected session), and its `run(until=...)` parameter was accepted but never checked or awaited (hanging forever if stopped via `until` instead of `close()`).
+  - **Fix (`server/speak_state/mode_router.py`, `server/speak_state/bus_feeder.py`)**:
+    - `SpeakModeRouter.set_mode()` now calls `old_target.reset()` (when callable) after delivering the `mode_switch` barge-in.
+    - Added `SpeakModeRouter.announce_mode()` and `SpeakModeRouter.reset(reannounce=False)` (calling `reset()` on all registered targets while preserving `mode`, `routed`, and `switches`), and switched `handle()` to `event.get("mode")` so missing mode raises `ValueError`.
+    - Added `SpeakStateBusFeeder.reset(reset_bridge=True) -> int` to drain non-STOP queued events (preserving any already-queued `STOP` sentinel, recording `dropped_on_reset`, and optionally calling `bridge.reset()`).
+    - Implemented `until: asyncio.Event` handling in `SpeakStateBusFeeder.run()` by racing `queue.get()` against `until.wait()` with clean task cancellation.
+  - **Verification**:
+    - Added 5 unit tests (`test_set_mode_resets_outgoing_target_session_state`, `test_reset_clears_all_targets_and_reannounces_on_reconnect`, `test_pipeline_mode_event_missing_mode_raises_value_error`, `test_feeder_reset_drains_stale_events_and_resets_router_preserving_stop`, `test_feeder_run_honors_until_event`).
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **191 passed** in 35.08 s.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 511.0 ms, `pipecat_ws` 11.5 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 57.7 ms).
+    - **Honest scope note**: Pure in-process unit and dry-construct verification; no live network, room acoustics, or xAI Realtime socket tested (live xAI socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
