@@ -877,18 +877,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-construct", action="store_true", help="Build only; no socket")
     args = parser.parse_args(argv)
     if args.dry_construct:
-        print(
-            json.dumps(
-                dry_construct(
-                    mode=args.mode,
-                    use_real_local=args.real_local,
-                    wire_sample_rate=args.wire_sample_rate,
-                    hands_free=args.hands_free,
-                ),
-                indent=2,
-            )
+        result = dry_construct(
+            mode=args.mode,
+            use_real_local=args.real_local,
+            wire_sample_rate=args.wire_sample_rate,
+            hands_free=args.hands_free,
         )
-        return 0
+        print(json.dumps(result, indent=2))
+        return 0 if result.get("ok") else 1
     asyncio.run(
         run_ws_server(
             host=args.host,
@@ -903,3 +899,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     return 0
 
+
+if __name__ == "__main__":
+    raise SystemExit(main())

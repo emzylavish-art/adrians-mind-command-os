@@ -2065,3 +2065,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 392.0 ms, `pipecat_ws` 10.9 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 55.9 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Local PCM file-fed pipeline with real local CPU models (`FasterWhisperSTT`, `LocalLLM`, `PiperTTS`); not a real room, speaker, microphone, cellular WAN link, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 210 (2026-12-20 UTC)**: Audited all server CLI entrypoints (`server/pipecat/ws_server.py`, `server/pipecat/pipeline.py`, `server/whisper_loop/loop.py`, `server/xai_realtime/adapter.py`) and restored the missing `__main__` entrypoint in `server/pipecat/ws_server.py` (accidentally dropped in cycle 149 / `c618e28`):
+  - **What changed**:
+    - `server/pipecat/ws_server.py`: Restored `if __name__ == "__main__": raise SystemExit(main())` (missing since commit `c618e28`, which caused `python server/pipecat/ws_server.py --dry-construct` / `--help` / server launches to exit `0` silently without executing), and updated `--dry-construct` to return `0 if result.get("ok") else 1` for parity with `pipeline.py`, `loop.py`, and `adapter.py`.
+    - `server/pipecat/test_ws_server.py`: Added `test_ws_server_cli_dry_construct_and_main` covering `ws_server.main(["--dry-construct"])`, `--mode whisper_loop --wire-sample-rate 8000 --hands-free`, and subprocess execution of `ws_server.py --dry-construct` and `--help`.
+  - **Subprocess CLI audit (`-W default`)**: Verified all 4 server CLI entrypoints (`server/pipecat/ws_server.py`, `server/pipecat/pipeline.py`, `server/whisper_loop/loop.py`, `server/xai_realtime/adapter.py`) exit `0` with valid `{"ok": true, ...}` JSON and zero repo warnings.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q -r w`): **215 passed, 7 warnings in 39.16s** (**0 warnings** from repo code; all 7 are upstream `websockets.legacy` / `WebSocketServerProtocol` deprecations in `.venv`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 381.7 ms, `pipecat_ws` 12.1 ms, `whisper_loop` 2.1 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 70.9 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: CLI entrypoint restoration, unit test, and dry-construct verification only; no live room, speaker, microphone, cellular WAN, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

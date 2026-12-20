@@ -2278,3 +2278,52 @@ def test_ws_server_cli_forwards_preload_and_warmup_flags(monkeypatch):
     assert ws_server.main(["--real-local", "--no-preload"]) == 0
     assert captured[-1]["preload"] is False
     assert captured[-1]["warmup"] is True
+
+
+def test_ws_server_cli_dry_construct_and_main(capsys):
+    """Regression test: ws_server.py CLI must handle --dry-construct and __main__ entrypoint."""
+    import subprocess
+    import ws_server
+
+    rc = ws_server.main(["--dry-construct"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is True
+    assert out["mode"] == "pipecat"
+
+    rc2 = ws_server.main([
+        "--dry-construct",
+        "--mode",
+        "whisper_loop",
+        "--wire-sample-rate",
+        "8000",
+        "--hands-free",
+    ])
+    assert rc2 == 0
+    out2 = json.loads(capsys.readouterr().out)
+    assert out2["ok"] is True
+    assert out2["mode"] == "whisper_loop"
+    assert out2["hands_free"] is True
+    assert out2["wire_sample_rate"] == 8000
+
+    # Verify __main__ entrypoint actually runs when invoked as a script (regression for c618e28)
+    proc = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("ws_server.py")), "--dry-construct"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip(), "ws_server.py --dry-construct produced no output (missing __main__ guard?)"
+    sub_out = json.loads(proc.stdout)
+    assert sub_out["ok"] is True
+    assert sub_out["mode"] == "pipecat"
+
+    help_proc = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("ws_server.py")), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert help_proc.returncode == 0, help_proc.stderr
+    assert "Voice Stream Pipecat WebSocket audio server" in help_proc.stdout
