@@ -2453,3 +2453,235 @@ def test_ws_server_cli_subprocess_e2e_audio_and_bargein():
 
     assert set(results) == {"SIGINT", "SIGTERM"}
     print(f"cli_subprocess_e2e results: {results}")
+
+
+def test_ws_server_cli_subprocess_real_local_speech_and_bargein():
+    """Real subprocess CLI --real-local e2e smoke test: launch ws_server.py --real-local
+    (default startup preload+warmup) on an ephemeral 127.0.0.1 port, stream real recorded
+    human speech (fixtures/audio/probe_clip_24k.pcm resampled to 16 kHz PCM16), verify
+    FasterWhisper STT + LocalLLM + Piper TTS PCM16 audio return, verify JSON barge-in
+    cancels live Piper TTS audio mid-reply with correlation id, verify Turn-2 recovery
+    with fresh Piper TTS audio, and verify clean SIGTERM shutdown (exit 0)."""
+    import os
+    import signal
+    import subprocess
+    import time
+
+    from ws_server import RESAMPLER_BACKEND, resample_pcm16_mono
+
+    repo_root = Path(__file__).resolve().parents[2]
+    server_script = str(Path(__file__).with_name("ws_server.py"))
+    fixture_path = repo_root / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    raw_24k = fixture_path.read_bytes()
+    speech_16k = resample_pcm16_mono(raw_24k, 24000, 16000)
+    # First 2.5 s of JFK speech + 0.9 s trailing silence for Silero VAD end-of-speech
+    speech_part = speech_16k[: int(16000 * 2.5) * 2]
+    silence_part = b"\x00\x00" * int(16000 * 0.9)
+
+    port = _free_port()
+    env = os.environ.copy()
+    env.update(
+        {
+            "VS_VAD": "silero",
+            "VS_WHISPER_STT": "faster",
+            "VS_WHISPER_LLM": "llama",
+            "VS_WHISPER_TTS": "piper",
+            "VS_ECHO_GUARD": "off",
+        }
+    )
+
+    t_launch = time.monotonic()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            server_script,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--mode",
+            "pipecat",
+            "--real-local",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+
+    async def _client_session() -> dict:
+        ws = None
+        connect_deadline = time.monotonic() + 60.0
+        while ws is None:
+            assert proc.poll() is None, f"ws_server.py --real-local exited early rc={proc.returncode}"
+            try:
+                ws = await websockets.connect(f"ws://127.0.0.1:{port}", max_size=None)
+            except OSError:
+                if time.monotonic() > connect_deadline:
+                    raise
+                await asyncio.sleep(0.1)
+        ready_ms = (time.monotonic() - t_launch) * 1000.0
+
+        async with ws:
+            first = await asyncio.wait_for(ws.recv(), timeout=5.0)
+            assert isinstance(first, str), f"expected pipeline.mode JSON handshake, got {type(first)}"
+            assert json.loads(first) == {"type": "pipeline.mode", "mode": "pipecat"}
+
+            # Turn 1: stream real recorded human speech PCM16 at real-time 20 ms cadence
+            # while receiving concurrently so voice-to-voice timestamps are measured live.
+            turn1_events: list[dict] = []
+            turn1_audio_bytes = 0
+            t_first_audio: float | None = None
+            t_stt_final: float | None = None
+            t_speech_end: float | None = None
+
+            async def _recv_turn1():
+                nonlocal turn1_audio_bytes, t_first_audio, t_stt_final
+                deadline = time.monotonic() + 25.0
+                quiet_after_audio_deadline: float | None = None
+                while time.monotonic() < deadline:
+                    timeout = 0.25 if quiet_after_audio_deadline is not None else 0.5
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=timeout)
+                    except asyncio.TimeoutError:
+                        if quiet_after_audio_deadline is not None and time.monotonic() >= quiet_after_audio_deadline:
+                            break
+                        continue
+                    if isinstance(msg, bytes):
+                        if t_first_audio is None:
+                            t_first_audio = time.monotonic()
+                        turn1_audio_bytes += len(msg)
+                        quiet_after_audio_deadline = time.monotonic() + 0.5
+                    else:
+                        ev = json.loads(msg)
+                        turn1_events.append(ev)
+                        if ev.get("type") == "stt.final" and t_stt_final is None:
+                            t_stt_final = time.monotonic()
+
+            recv_task = asyncio.create_task(_recv_turn1())
+            for i in range(0, len(speech_part), 640):
+                await ws.send(speech_part[i : i + 640])
+                await asyncio.sleep(0.020)
+            t_speech_end = time.monotonic()
+            for i in range(0, len(silence_part), 640):
+                await ws.send(silence_part[i : i + 640])
+                await asyncio.sleep(0.020)
+            await recv_task
+
+            stt_finals = [e.get("text", "") for e in turn1_events if e.get("type") == "stt.final"]
+            assert stt_finals and any(str(t).strip() for t in stt_finals), (
+                f"expected non-empty stt.final from real speech, got {turn1_events}"
+            )
+            assert turn1_audio_bytes > 3200, (
+                f"expected real Piper TTS PCM audio (>3200 B) for Turn 1, got {turn1_audio_bytes} B; events={turn1_events}"
+            )
+            assert t_first_audio is not None and t_speech_end is not None
+            stt_to_first_audio_ms = (
+                round((t_first_audio - t_stt_final) * 1000.0, 1) if t_stt_final is not None else None
+            )
+            speech_end_to_first_audio_ms = round((t_first_audio - t_speech_end) * 1000.0, 1)
+
+            # Turn 2: trigger a longer reply and barge in right after first TTS audio chunk arrives
+            await ws.send(json.dumps({"type": "text", "text": "Count slowly from one to fifteen in words."}))
+            pre_bi_audio_bytes = 0
+            bi_deadline = time.monotonic() + 20.0
+            while time.monotonic() < bi_deadline:
+                msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                if isinstance(msg, bytes):
+                    pre_bi_audio_bytes += len(msg)
+                    break
+
+            assert pre_bi_audio_bytes > 0, "expected Piper TTS audio before sending barge-in"
+            t_bi = time.monotonic()
+            await ws.send(json.dumps({"type": "bargein", "id": "cli-real-bi-1"}))
+
+            bargein_ack_ms: float | None = None
+            post_bi_audio_before_ack = 0
+            ack_deadline = time.monotonic() + 5.0
+            while time.monotonic() < ack_deadline:
+                msg = await asyncio.wait_for(ws.recv(), timeout=2.0)
+                if isinstance(msg, bytes):
+                    post_bi_audio_before_ack += len(msg)
+                else:
+                    ev = json.loads(msg)
+                    if ev == {"type": "interrupted", "id": "cli-real-bi-1"}:
+                        bargein_ack_ms = round((time.monotonic() - t_bi) * 1000.0, 1)
+                        break
+
+            assert bargein_ack_ms is not None, "missing interrupted ack with id cli-real-bi-1"
+
+            # Drain briefly to ensure TTS audio stopped after barge-in ack
+            post_ack_audio = 0
+            drain_until = time.monotonic() + 0.4
+            while time.monotonic() < drain_until:
+                try:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=0.1)
+                except asyncio.TimeoutError:
+                    continue
+                if isinstance(msg, bytes):
+                    post_ack_audio += len(msg)
+            # Allow at most one in-flight transport frame already queued before cancellation
+            assert post_ack_audio <= 4096, f"TTS audio did not stop after barge-in ack: {post_ack_audio} B"
+
+            # Turn 3: verify clean recovery on the same live connection with fresh Piper TTS audio
+            await ws.send(json.dumps({"type": "text", "text": "Say hello."}))
+            t3_audio_bytes = 0
+            t3_events: list[dict] = []
+            t3_deadline = time.monotonic() + 15.0
+            t3_quiet: float | None = None
+            while time.monotonic() < t3_deadline:
+                try:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    if t3_quiet is not None and time.monotonic() >= t3_quiet:
+                        break
+                    continue
+                if isinstance(msg, bytes):
+                    t3_audio_bytes += len(msg)
+                    t3_quiet = time.monotonic() + 0.4
+                else:
+                    t3_events.append(json.loads(msg))
+
+            assert t3_audio_bytes > 1600, (
+                f"expected fresh Piper TTS audio after barge-in recovery, got {t3_audio_bytes} B; events={t3_events}"
+            )
+
+        return {
+            "ready_ms": round(ready_ms, 1),
+            "turn1_transcript": stt_finals[0],
+            "turn1_audio_bytes": turn1_audio_bytes,
+            "stt_to_first_audio_ms": stt_to_first_audio_ms,
+            "speech_end_to_first_audio_ms": speech_end_to_first_audio_ms,
+            "pre_bi_audio_bytes": pre_bi_audio_bytes,
+            "bargein_ack_ms": bargein_ack_ms,
+            "post_bi_audio_before_ack": post_bi_audio_before_ack,
+            "post_ack_audio": post_ack_audio,
+            "turn3_audio_bytes": t3_audio_bytes,
+        }
+
+    try:
+        metrics = asyncio.run(_client_session())
+        t_sig = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        try:
+            rc = proc.wait(timeout=15.0)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("ws_server.py --real-local did not exit within 15 s of SIGTERM")
+        shutdown_ms = round((time.monotonic() - t_sig) * 1000.0, 1)
+        _out, err = proc.communicate(timeout=5.0)
+        assert rc == 0, f"ws_server.py --real-local exited rc={rc} after SIGTERM; stderr tail: {err[-1500:]}"
+        assert "Traceback" not in err, f"traceback on SIGTERM shutdown: {err[-1500:]}"
+        metrics["sigterm_rc"] = rc
+        metrics["sigterm_shutdown_ms"] = shutdown_ms
+        print(f"cli_subprocess_real_local_e2e metrics: {metrics}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
