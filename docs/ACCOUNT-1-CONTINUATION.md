@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-15 (UTC; date supplied by the active engineering environment)
 **Branch:** `arena/a104e426-adrians-mind-command-os`
-**Latest pushed head:** current head of PR #153 on `arena/a104e426-adrians-mind-command-os`; query the PR for the exact OID.
-**PR:** #153, open and draft. No merge or production deployment authorized.
-**Hosted verification:** the last fully verified head before the current synthetic lock-scheduler fixture was `4a86622aa031512a9c9bb7bc1de9124aa982b0bc` (30/30 check runs passed). Run exact-head workflows after the current fixture is pushed; no merge or production deployment occurred.
+**Working branch:** `arena/a104e426-adrians-mind-command-os`; inspect `git log` for the exact current head. This continuation was refreshed with the verified voice-registry follow-up described below; its APEX record is `.apex/records/account-settings-voice-registry.json`.
+**Merged PRs:** #153 (`63783988a106da9747c46de8fe82dd88ccec654e`) and #163 (`4262cd52279bbfdf95a530385eb290138387a85b`) merged to main; the PR #155 Kimi changes were integrated through #164 (`79d926609b0f90e4bfc55f328913bc08d70a78b9`). These code merges did not authorize or perform a production deployment.
+**Hosted verification:** historical 29-check exact-head verification remains specific to its recorded heads. For the Kimi integration, GitHub reported successful `test`, `python-contract`, and Vercel deployment checks on PR #164. Local real-PostgreSQL concurrency validation was skipped without `KIMI_TEST_DATABASE_URL`; do not claim it was exercised by that local run.
 
 ## Current responsibilities and ownership
 
@@ -44,10 +44,11 @@ Synthetic-only checkpoint/restart and history compatibility rehearsals shipped i
 
 The source-locking review is documented in `docs/CAPABILITY-REGISTRY-SCALE-IMPLEMENTATION-READINESS.md`. `scripts/skill-forge-catalog-backfill.test.mjs` now has a deterministic in-process lock scheduler: a second batch pauses after reading the owner source, a competing expected-revision owner edit queues behind it, the batch fails after a row write, and the assertions prove the failed batch leaves the prior cursor/rows intact before the winner advances revision and appends history. Stale checkpoint resume is rejected; the stale generation is hidden, then restart imports the winner and removes absent rows only after completion. This models protocol ordering only; it does not validate real PostgreSQL locks or isolation. Focused migration/backfill/plan suites passed 16/16; full suite passed (4,467 passed, 0 failed, 6 skipped); typecheck and scoped ESLint passed. Final staged/base APEX and diff checks, push, and exact-head hosted workflows remain. No runtime row access, production query, database lock test, or operational job was added.
 
-## In progress / next steps
+## Current continuation queue
 
-1. Finish local focused/full verification and APEX/diff checks, push the synthetic fixture, then verify exact-head hosted workflows.
-2. Define deterministic seed reference/versioning and rehearse row-lock behavior/isolation against PostgreSQL before runtime row reads/writes; a real-data runner would require owner authorization and a separately reviewed plan.
-3. Keep JSONB and current revision/history logic authoritative; no merge, deployment, or runtime storage cutover is authorized.
-4. Continue Account 1 shared-settings ownership/precedence inventory while keeping registries descriptive and leaving dashboard/visual/account-3 execution implementation to their owners.
-5. Keep JSONB and current revision/history logic authoritative until full parity is proven; PR #153 remains open/draft. Add synthetic scale claims only for sizes actually run; no merge/deployment authorized.
+1. The Skill Forge parser, catalog schema/backfill rehearsal, and parity work recorded above are merged through PR #153. Keep the JSONB source/revision/history contract authoritative until a separately reviewed parity and cutover plan is complete; real PostgreSQL lock/isolation evidence is still required before runtime row access.
+2. Kimi durable receipts were integrated through #164; the receipt migration is 0047 after Skill Forge 0045/0046. The local real-PostgreSQL harness was skipped without `KIMI_TEST_DATABASE_URL`; do not equate synthetic fixtures or the local skip with hosted PostgreSQL validation.
+3. Settings registry follow-up in this branch expands the descriptive catalog from 9 to 14 verified entries, including voice stages, owner-keyed dictation routing, dictation preferences/history, and voice behavior/device settings. It does not alter UI, storage, provider dispatch, or synchronization. Transcript history is sensitive; new writes are truncated and previous rows are not length-normalized.
+4. Next settings slice: build the remaining settings lifecycle matrix from each actual control to persistence, owner scope, runtime consumer, validation/error path, and test evidence. Prioritize model/provider routing, notifications, cloud-browser permissions, resource/security controls, and server-backed settings; defer appearance precedence/migration until the consumer map is complete.
+5. Continue Account 1 capability metadata/catalog foundations with deterministic seed versioning and a real PostgreSQL lock/isolation rehearsal before runtime row reads/writes. Any live-data runner needs an independently reviewed plan and owner authorization.
+6. Preserve ownership boundaries: Account 2 dashboard, Account 3 adapters/orchestration, and Account 4 visual implementation stay with their owners. No production database change, backfill, storage cutover, or production deployment is authorized or performed.
