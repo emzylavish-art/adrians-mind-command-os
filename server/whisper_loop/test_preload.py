@@ -30,3 +30,26 @@ def test_preload_failure_recorded(monkeypatch, tmp_path):
     out = loop.preload_models()
     assert "llm" in out["errors"]
     assert "preload failed" in loop.FALLBACKS["llm"]
+
+
+def test_preload_warmup_calls_stt_warmup(monkeypatch):
+    import whisper_stt
+
+    loop.FALLBACKS.clear()
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.delenv("VS_WHISPER_TTS", raising=False)
+    monkeypatch.delenv("VS_WHISPER_LLM", raising=False)
+
+    calls = {"load": [], "warmup": []}
+    monkeypatch.setattr(whisper_stt, "load_model", lambda name="tiny.en": calls["load"].append(name))
+    monkeypatch.setattr(whisper_stt, "warmup_model", lambda name="tiny.en": (calls["warmup"].append(name), 12.3)[1])
+
+    out_no = loop.preload_models(warmup=False)
+    assert out_no["warmup"] is False
+    assert out_no["warmup_ms"] == {}
+    assert calls["load"] == ["tiny.en"] and calls["warmup"] == []
+
+    out_yes = loop.preload_models(warmup=True)
+    assert out_yes["warmup"] is True
+    assert out_yes["warmup_ms"] == {"stt": 12.3}
+    assert calls["warmup"] == ["tiny.en"]

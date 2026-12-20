@@ -310,3 +310,117 @@ def test_whisper_greedy_repetition_loop_skips_high_no_speech_silence():
         assert out == ""
         assert stt.repetition_retries == 0
         assert len(captured) == 1
+
+
+def test_faster_whisper_stt_drops_superseded_inflight_turn_on_vad_resume():
+    """If VADUserStartedSpeakingFrame arrives while Turn-1 STT is still in-flight,
+    Turn-1's late TranscriptionFrame and stale VADUserStoppedSpeakingFrame must be dropped
+    so Turn 2 is never corrupted or talked over."""
+    import asyncio
+    import threading
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStartedSpeakingFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT()
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        t1_entered = threading.Event()
+        t1_release = threading.Event()
+        call_n = {"n": 0}
+
+        def _fake_transcribe(audio: np.ndarray) -> str:
+            call_n["n"] += 1
+            if call_n["n"] == 1:
+                t1_entered.set()
+                t1_release.wait(timeout=5.0)
+                return "stale turn one"
+            return "clean turn two"
+
+        chunk = (np.ones(320, dtype=np.int16) * 2000).tobytes()
+        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+            await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            await stt.process_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+            stop_task = asyncio.create_task(
+                stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            )
+            await asyncio.to_thread(t1_entered.wait, 5.0)
+            # User resumes speaking (SystemFrame) while Turn-1 STT is still running
+            await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            t1_release.set()
+            await stop_task
+
+            assert stt.superseded_turns == 1
+            assert [f for f in pushed if isinstance(f, TranscriptionFrame)] == []
+            assert [f for f in pushed if isinstance(f, VADUserStoppedSpeakingFrame)] == []
+
+            # Turn 2 completes cleanly
+            await stt.process_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+
+        tx = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tx) == 1 and tx[0].text == "clean turn two"
+        assert stt.transcripts == ["clean turn two"]
+        assert len([f for f in pushed if isinstance(f, VADUserStoppedSpeakingFrame)]) == 1
+
+    asyncio.run(_run())
+
+
+def test_faster_whisper_stt_drops_superseded_inflight_turn_on_disconnect_reset():
+    """If a client disconnects while Turn-1 STT is still in-flight, Turn-1's late
+    TranscriptionFrame must not leak downstream after disconnect."""
+    import asyncio
+    import threading
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        InterruptionFrame,
+        TranscriptionFrame,
+        VADUserStartedSpeakingFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT()
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        t1_entered = threading.Event()
+        t1_release = threading.Event()
+
+        def _fake_transcribe(audio: np.ndarray) -> str:
+            t1_entered.set()
+            t1_release.wait(timeout=5.0)
+            return "abandoned turn"
+
+        chunk = (np.ones(320, dtype=np.int16) * 2000).tobytes()
+        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+            await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            await stt.process_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+            stop_task = asyncio.create_task(
+                stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            )
+            await asyncio.to_thread(t1_entered.wait, 5.0)
+            disc = InterruptionFrame()
+            disc.metadata["source"] = "disconnect"
+            await stt.process_frame(disc, FrameDirection.DOWNSTREAM)
+            t1_release.set()
+            await stop_task
+
+        assert stt.superseded_turns == 1
+        assert [f for f in pushed if isinstance(f, TranscriptionFrame)] == []
+        assert [f for f in pushed if isinstance(f, VADUserStoppedSpeakingFrame)] == []
+
+    asyncio.run(_run())

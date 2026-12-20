@@ -373,20 +373,26 @@ def build_worker(pipeline: Pipeline | None = None) -> PipelineWorker:
     return PipelineWorker(pipeline, params=params, enable_rtvi=False)
 
 
-def preload_models(parallel: bool = True) -> dict[str, Any]:
+def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any]:
     """Load the real models the env asks for (VS_WHISPER_STT=faster, VS_WHISPER_TTS=piper,
     VS_WHISPER_LLM=llama) at session start, so the first turn doesn't pay the load.
+    When warmup=True, also runs faster-whisper's short silent first-inference warmup in the
+    STT preload thread so cold-start CPU kernels don't stall Turn 1.
     Each loader caches, so make_stt/make_tts/make_llm reuse them. Returns per-model and
     wall-clock ms; a model that fails to load is recorded in FALLBACKS, never raised."""
     import os
     import time
     from concurrent.futures import ThreadPoolExecutor
 
+    warmup_ms: dict[str, float] = {}
     jobs = {}
     if os.environ.get("VS_WHISPER_STT") == "faster":
         def _stt():
-            from whisper_stt import load_model
-            load_model(os.environ.get("VS_WHISPER_MODEL", "tiny.en"))
+            from whisper_stt import load_model, warmup_model
+            model_name = os.environ.get("VS_WHISPER_MODEL", "tiny.en")
+            load_model(model_name)
+            if warmup:
+                warmup_ms["stt"] = warmup_model(model_name)
         jobs["stt"] = _stt
     if os.environ.get("VS_WHISPER_TTS") == "piper":
         def _tts():
@@ -414,7 +420,13 @@ def preload_models(parallel: bool = True) -> dict[str, Any]:
             results = list(ex.map(timed, jobs.items()))
     else:
         results = [timed(i) for i in jobs.items()]
-    out: dict[str, Any] = {"parallel": parallel, "load_ms": {}, "errors": {}}
+    out: dict[str, Any] = {
+        "parallel": parallel,
+        "warmup": warmup,
+        "load_ms": {},
+        "warmup_ms": warmup_ms,
+        "errors": {},
+    }
     for name, ms, err in results:
         if err:
             out["errors"][name] = err

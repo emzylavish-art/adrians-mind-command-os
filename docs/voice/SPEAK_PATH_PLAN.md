@@ -1949,3 +1949,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models (probe) and stub transport/LLM/TTS (unit test), plus client-side simulated 4G/3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
 
+
+- **Cycle 199 (2026-12-20) — `FasterWhisperSTT` in-flight turn-supersede guard + `preload_models(warmup=True)` (`server/whisper_loop/whisper_stt.py`, `server/whisper_loop/loop.py`, `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`, `server/whisper_loop/test_whisper_stt_guard.py`, `server/whisper_loop/test_preload.py`)**:
+  - **What was built**:
+    - Added `warmup_model(name="tiny.en")` in `server/whisper_loop/whisper_stt.py` and optional `warmup: bool = False` to `preload_models(parallel=True, warmup=False)` in `server/whisper_loop/loop.py` so STT load + CTranslate2/CPU first-inference warmup runs concurrently with Piper/llama.cpp preloading and returns `warmup_ms`. Updated `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py` to call `wl.preload_models(parallel=True, warmup=True)`.
+    - Added an in-flight turn generation guard (`_turn_gen` / `superseded_turns`) to `FasterWhisperSTT`: if `VADUserStartedSpeakingFrame` (user resumes speaking) or `InterruptionFrame(source="disconnect")` arrives while Turn-1 `_transcribe` is still awaiting a worker thread, the stale Turn-1 `TranscriptionFrame` and stale `VADUserStoppedSpeakingFrame` are dropped (`superseded_turns += 1`) so Turn 2 is never corrupted or talked over.
+    - Added 3 unit tests: `test_faster_whisper_stt_drops_superseded_inflight_turn_on_vad_resume`, `test_faster_whisper_stt_drops_superseded_inflight_turn_on_disconnect_reset`, and `test_preload_warmup_calls_stt_warmup`.
+  - **Measured probe results (`probe-results/pipecat_ws_pre_tts_resumption_probe.json`, 3 runs recorded honestly)**:
+    - `wideband_16k_pre_tts_resumption`: **3/3 PASS** (`0 B` Turn-1 audio, `llm_vad_cancelled=1`, Turn-2 `255.64–421.67 ms`).
+    - `phone_4g_8k_pre_tts_resumption`: **3/3 PASS** (`0 B` Turn-1 audio, `llm_vad_cancelled=1`, Turn-2 `379.11–416.66 ms`, `7` dropped).
+    - `hands_free_3g_8k_reverb_pre_tts_resumption`: **0/3 PASS** (real boundary exposed): in Runs 1 & 3 (Run 3 saved: `preload_wall_ms: 952.6 ms`, `stt_warmup_ms: 220.0 ms`), Turn-1 `LocalLLM` emitted `TTSStartedFrame` before Turn-2 VAD under the 420 ms pause + 3G jitter (`turn1_tts_start=1`, `interrupted_ws_msgs=1`, `0 B` Turn-1 wire audio, `llm_vad_cancelled=0`, Turn-2 `364.88 ms`); in Run 2, pre-TTS cancel succeeded (`llm_vad_cancelled=1`, `turn1_tts_start=0`, `0 B` wire audio) but a false echo barge-in fired during Turn-2 playback (`interrupted_ws_msgs=1`, `173` frames). Flagged for Cycle 200.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **209 passed, 11 warnings in 36.81s**.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 423.5 ms, `pipecat_ws` 10.4 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 52.7 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models (probe) and patched `_transcribe` / loaders (unit tests), plus client-side simulated 4G/3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

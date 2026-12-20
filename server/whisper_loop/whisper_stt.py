@@ -50,6 +50,22 @@ def load_model(name: str = "tiny.en") -> WhisperModel:
     return _CACHE[name]
 
 
+def warmup_model(name: str = "tiny.en") -> float:
+    """Run a short silent first-inference pass so CTranslate2/CPU kernels are hot before Turn 1."""
+    t0 = time.perf_counter()
+    model = load_model(name)
+    list(
+        model.transcribe(
+            np.zeros(4000, dtype=np.float32),
+            language="en",
+            beam_size=1,
+            vad_filter=False,
+            condition_on_previous_text=False,
+        )[0]
+    )
+    return round((time.perf_counter() - t0) * 1000.0, 1)
+
+
 def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
     x = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
     if rate == 16000 or len(x) == 0:
@@ -113,6 +129,8 @@ class FasterWhisperSTT(FrameProcessor):
         self._voiced_ms = 0.0     # voiced audio accumulated since the last commit
         self._vad_seen = False    # True once any VAD/User start or stop frame has been observed
         self._in_speech = False   # True between VAD/User started and stopped frames
+        self._turn_gen = 0        # bumped on VAD start / disconnect reset to drop superseded in-flight STT
+        self.superseded_turns = 0
         self._jobs: list[asyncio.Task] = []
         self.prefix_commits = 0
         # Opt-in (VS_WHISPER_TRIM_TAIL=1): drop leading silence from the tail left at end of
@@ -380,6 +398,7 @@ class FasterWhisperSTT(FrameProcessor):
         self._voiced_ms = 0.0
         self._in_speech = False
         self._skip_noted = False
+        self._turn_gen += 1
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -393,6 +412,7 @@ class FasterWhisperSTT(FrameProcessor):
         if isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame)):
             self._vad_seen = True
             self._in_speech = True
+            self._turn_gen += 1
             if self.trim_lead_silence and self._commit == 0 and not self._jobs and self._buf:
                 raw = bytes(self._buf)
                 trimmed = self._trim_lead_silence(raw, preroll_ms=500.0)
@@ -434,6 +454,7 @@ class FasterWhisperSTT(FrameProcessor):
             self._vad_seen = True
             self._in_speech = False
             if self._buf:
+                gen = self._turn_gen
                 t0 = time.perf_counter()
                 tail = bytes(self._buf[self._commit:])
                 spec = self._spec if (self._spec is not None and self._spec[0] == self._commit
@@ -467,6 +488,12 @@ class FasterWhisperSTT(FrameProcessor):
                                    "tail_audio_ms": round(tail_full / (2 * self._rate) * 1000.0, 1),
                                    "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1),
                                    "spec_used": used_spec}
+                if self._turn_gen != gen:
+                    # User already resumed speaking (VADUserStartedSpeakingFrame) or disconnected
+                    # while this turn's STT was still in-flight: drop both the stale transcript and
+                    # the stale VADUserStoppedSpeakingFrame so Turn 2 is never corrupted or talked over.
+                    self.superseded_turns += 1
+                    return
                 text = join_parts([p for p in parts if p])
                 if text:
                     ts = datetime.now(timezone.utc).isoformat()
