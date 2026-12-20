@@ -18,7 +18,7 @@ import { buildIntegrationHealthRegister, evidenceFromGrantStatus, mergeIntegrati
 export type CapabilitySurface = {
   id: string;
   label: string;
-  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification" | "media-generation" | "notion-turn" | "kimi-catalog";
+  kind: "oauth-connector" | "model-provider" | "mcp" | "browser" | "openclaw-bridge" | "gmail-adapter" | "custom-connection" | "research-search" | "voice" | "github-watch" | "media-storage" | "vision" | "nuance" | "paperclip-bridge" | "notification" | "media-generation" | "notion-turn" | "kimi-catalog" | "process-wide-breaker";
   /** True only when the evidence for this surface says it may be invoked now. */
   usable: boolean;
   /** Machine-readable reason the surface is not usable, if any. */
@@ -675,6 +675,40 @@ export function buildSelfDiagnosticReport(input: SelfDiagnosticInput = {}): Self
       kind: "openclaw-bridge",
       usable: blocked === null,
       blockedReason: blocked,
+      health: null,
+      nextEvidence: null,
+    });
+  }
+
+  // Open process-wide, ownerless breakers (OAuth token exchange, Google
+  // userinfo, Hyperbrowser registration, legacy screenshot vision, voice-clone
+  // listing, account mail, gate JWKS) are shared by every owner. Each one
+  // becomes its own paused capability so the blockers summary never reports
+  // "none" while a shared surface is genuinely down.
+  const processWideLabels: Record<string, string> = {
+    "google:userinfo": "Google account userinfo",
+    "oauth-register:hyperbrowser": "Hyperbrowser MCP registration",
+    "vision:screenshot": "PC screenshot vision",
+    "voice-clone:xai:list": "xAI custom voice list",
+    "account-mail:resend": "Account email delivery",
+    "gate-identity:jwks": "Gate signing keys",
+  };
+  for (const [key, circuit] of Object.entries(input.integrationCircuits ?? {})) {
+    if (!circuit || circuit.state !== "open") continue;
+    if (circuit.openUntil && Number.isFinite(Date.parse(circuit.openUntil)) && Date.parse(circuit.openUntil) <= now) continue;
+    const exchange = /^oauth-exchange:([a-z0-9_]{1,40})$/i.exec(key);
+    const label = exchange ? (CONNECTOR_DISPLAY_NAMES[exchange[1] as ConnectorId] ?? exchange[1]) + " OAuth token exchange" : processWideLabels[key];
+    if (!label) continue;
+    evidence[key] = {
+      implemented: true, configured: null, authenticated: null, tested: null,
+      note: label + " is paused after repeated upstream failures; next explicit attempt after " + String(circuit.openUntil ?? "the cooldown") + ".",
+    };
+    capabilities.push({
+      id: key,
+      label,
+      kind: "process-wide-breaker",
+      usable: false,
+      blockedReason: "circuit_open",
       health: null,
       nextEvidence: null,
     });

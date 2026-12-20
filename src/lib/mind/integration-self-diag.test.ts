@@ -755,3 +755,44 @@ describe("custom-connection surface follows the process-wide catalogue breakers"
     assert.match(row.note ?? "", /paused after repeated upstream failures/);
   });
 });
+
+describe("ownerless process-wide breakers produce blocker rows", () => {
+  it("maps an open OAuth-exchange breaker to a paused capability and circuit_open blocker", () => {
+    const built = report({ integrationCircuits: { "oauth-exchange:gmail": { state: "open", openUntil: "2026-12-17T12:05:00Z" } } });
+    const cap = built.capabilities.find((item) => item.id === "oauth-exchange:gmail");
+    assert.ok(cap, "an open ownerless breaker must be a capability row");
+    assert.equal(cap!.usable, false);
+    assert.equal(cap!.blockedReason, "circuit_open");
+    assert.ok((built.blockers.circuit_open ?? 0) >= 1);
+    assert.equal(cap!.health, null, "an ownerless breaker is not backed by a catalogue row");
+    assert.match(built.health.rows.find((row) => row.id === "oauth:gmail")?.note ?? "", /^$/);
+  });
+
+  it("names every non-excluded ownerless breaker kind and skips closed, elapsed or unrelated keys", () => {
+    const open = report({
+      integrationCircuits: {
+        "google:userinfo": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "oauth-register:hyperbrowser": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "vision:screenshot": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "voice-clone:xai:list": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "account-mail:resend": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "gate-identity:jwks": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+        "oauth-exchange:github": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+      },
+    });
+    for (const id of ["google:userinfo", "oauth-register:hyperbrowser", "vision:screenshot", "voice-clone:xai:list", "account-mail:resend", "gate-identity:jwks", "oauth-exchange:github"]) {
+      const cap = open.capabilities.find((item) => item.id === id);
+      assert.ok(cap, `missing paused capability for ${id}`);
+      assert.equal(cap!.blockedReason, "circuit_open");
+      assert.equal(cap!.kind, "process-wide-breaker");
+    }
+    const quiet = report({
+      integrationCircuits: {
+        "oauth-exchange:gmail": { state: "open", openUntil: "2026-12-17T11:55:00Z" },
+        "voice-clone:xai:list": { state: "closed" },
+        "owner:u:vision:screenshot": { state: "open", openUntil: "2026-12-17T12:05:00Z" },
+      },
+    });
+    assert.equal(quiet.capabilities.some((item) => item.kind === "process-wide-breaker"), false, "elapsed, closed and owner-scoped keys are not promoted here");
+  });
+});
