@@ -122,3 +122,30 @@ def test_burst_play_tracker_resets_between_replies():
     assert heard2 is not None and queued2 is not None
     assert abs(heard2 * 1000.0 - 25.0) < 0.05
     assert abs(queued2 * 1000.0 - 35.0) < 0.05
+
+
+def test_loop_cli_dry_construct_and_main(capsys):
+    """Regression test: loop.py CLI must handle --dry-construct and __main__ entrypoint."""
+    import json
+    import subprocess
+
+    rc = loop.main(["--dry-construct"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["mode"] == "whisper_loop"
+
+    rc_no_args = loop.main([])
+    assert rc_no_args == 2
+    assert "dry-construct" in capsys.readouterr().err
+
+    proc = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parent / "loop.py"), "--dry-construct"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    sub_payload = json.loads(proc.stdout)
+    assert sub_payload["ok"] is True
+    assert sub_payload["mode"] == "whisper_loop"

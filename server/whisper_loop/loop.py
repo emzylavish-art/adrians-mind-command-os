@@ -599,7 +599,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     feeder = SpeakStateBusFeeder(bridge)
     worker = build_worker(Pipeline(processors))
     runner = WorkerRunner(handle_sigint=False)
-    pcm = open(pcm_path, "rb").read()
+    with open(pcm_path, "rb") as _f:
+        pcm = _f.read()
     step = sample_rate * 2 * 20 // 1000
 
     if off:  # real VAD: feed 16 kHz (Silero), add trailing silence, no injected stop
@@ -826,3 +827,24 @@ def main(argv: list[str] | None = None) -> int:
 
         result = asyncio.run(run_file(args.run_file, paced=not args.unpaced, bargein_after_s=args.bargein_after))
         print(json.dumps(result, indent=2))
+        return 0 if result.get("ok") else 1
+    if args.preload:
+        import json
+
+        print(json.dumps(preload_models(parallel=not args.sequential), indent=2))
+        return 0
+    if args.dry_construct:
+        import json
+
+        result = dry_construct()
+        print(json.dumps(result, indent=2))
+        return 0 if result.get("ok") else 1
+    print(
+        "Live run not wired yet. Use: python -m loop --dry-construct",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

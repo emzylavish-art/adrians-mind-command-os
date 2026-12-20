@@ -2052,3 +2052,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 446.4 ms, `pipecat_ws` 12.4 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 58.4 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Unit-test lifecycle + Pipecat 2.0 runner API cleanup only; no live network/room/xAI claims changed (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 209 (2026-12-20 UTC)**: Restored truncated `server/whisper_loop/loop.py` CLI entrypoint (accidentally dropped in cycle 117 / `2da6d62`), closed unclosed PCM file handle in `run_file`, added CLI regression test, and verified `run_file` end-to-end with real local models (`FasterWhisperSTT` + `LocalLLM` + `PiperTTS`) on the migrated `WorkerRunner.add_workers(worker)` path:
+  - **What changed**:
+    - `server/whisper_loop/loop.py`: Restored the missing `main()` return / `--preload` / `--dry-construct` branches and `if __name__ == "__main__": raise SystemExit(main())` guard (broken since commit `2da6d62`, which caused `python server/whisper_loop/loop.py --run-file/--preload/--dry-construct` to exit 0 silently without executing). Also switched `open(pcm_path, "rb").read()` in `run_file` to a `with open(...)` context manager to eliminate `ResourceWarning` under `-W default`.
+    - `server/whisper_loop/test_run_file.py`: Added `test_loop_cli_dry_construct_and_main` covering `loop.main(["--dry-construct"])`, `loop.main([])`, and subprocess `python server/whisper_loop/loop.py --dry-construct`.
+  - **Measured local-model `run_file` verification (`VS_WHISPER_STT=faster VS_WHISPER_LLM=llama VS_WHISPER_TTS=piper VS_WHISPER_LOOP_PROFILE=fast`, `fixtures/audio/probe_clip_24k.pcm`)**:
+    - Full reply: `ok: true`, `fallbacks: {}`, `no_disk_speak_step: true`, `end_of_speech_to_first_audio_out_ms: 649.8 ms`, `audio_out_ms: 3664.0 ms` (`117248 B`), `tail_stt_ms: 248.2 ms`, `transcript: "And so my fellow Americans ask not!"`, zero Pipecat deprecation warnings.
+    - Barge-in (`--bargein-after 0.15`): `ok: true`, `fallbacks: {}`, `no_disk_speak_step: true`, `end_of_speech_to_first_audio_out_ms: 599.9 ms`, `speaking_at_bargein: true`, `bargein_to_tts_stop_ms: 1.8 ms`, `audio_frames_out_after_bargein: 0`, `bus_interrupts: 1`, zero Pipecat deprecation warnings.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q -r w`): **214 passed, 7 warnings in 38.56s** (**0 warnings** from repo code; all 7 are upstream `websockets.legacy` / `WebSocketServerProtocol` deprecations in `.venv`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 392.0 ms, `pipecat_ws` 10.9 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 55.9 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Local PCM file-fed pipeline with real local CPU models (`FasterWhisperSTT`, `LocalLLM`, `PiperTTS`); not a real room, speaker, microphone, cellular WAN link, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
