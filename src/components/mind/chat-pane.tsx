@@ -48,6 +48,23 @@ import { ConversationComparison, ConversationStyleSettings, StagedTextActions, N
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
 
+function ChatToolActivity({ rows, now, onViewAudit }: { rows: ToolTimelineRow[]; now: number; onViewAudit: (auditId: string | null) => void }) {
+  const counts = timelineCounts(rows);
+  const receiptTools = unambiguousToolReceiptIds(rows);
+  const ambiguous = rows.some((row) => row.auditId && !receiptTools.has(row.toolId));
+  return <div className="w-full max-w-none rounded-panel border border-line bg-surface p-3" data-testid="executing-tools">
+    <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
+      <span className={`inline-block size-2 rounded-full ${counts.failed ? "bg-danger" : counts.running ? "bg-accent" : "bg-ok"}`} />
+      {toolActivityLabel(rows.map((row) => row.status))} ({counts.done}/{counts.total} finished)
+    </p>
+    {ambiguous && <p className="mb-2 text-xs text-muted">Receipt links for repeated tools are unavailable because individual calls cannot be distinguished.</p>}
+    <RunActivity label="Tool activity" rows={rows.map(row => ({
+      id: row.id, label: row.name, detail: row.text, state: row.status, meta: formatElapsed(elapsedMs(row, now)),
+      logo: toolTimelineLogo(row.toolId), receipt: row.auditId && receiptTools.has(row.toolId) ? () => onViewAudit(row.auditId) : undefined,
+    }))} />
+  </div>;
+}
+
 /** Conversation surface isolated from account, persistence and service orchestration. */
 
 export type ChatReadingPositions = Map<string, { top: number; following: boolean; count: number }>;
@@ -807,30 +824,7 @@ export function ChatPane({
             </article>
             );
           })}
-          {toolTimeline.length > 0 && (
-            <div className="w-full max-w-none rounded-panel border border-line bg-surface p-3" data-testid="executing-tools">
-              {(() => {
-                const counts = timelineCounts(toolTimeline);
-                return (
-                  <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                    <span className={`inline-block size-2 rounded-full ${counts.failed ? "bg-danger" : counts.running ? "bg-accent" : "bg-ok"}`} />
-                    {toolActivityLabel(toolTimeline.map((row) => row.status))} ({counts.done}/{counts.total} finished)
-                  </p>
-                );
-              })()}
-              {(() => {
-                const receiptTools = unambiguousToolReceiptIds(toolTimeline);
-                const ambiguous = toolTimeline.some((row) => row.auditId && !receiptTools.has(row.toolId));
-                return <>
-                  {ambiguous && <p className="mb-2 text-xs text-muted">Receipt links for repeated tools are unavailable because individual calls cannot be distinguished.</p>}
-                  <RunActivity label="Tool activity" rows={toolTimeline.map(row => ({
-                    id: row.id, label: row.name, detail: row.text, state: row.status, meta: formatElapsed(elapsedMs(row, timelineNowMs)),
-                    logo: toolTimelineLogo(row.toolId), receipt: row.auditId && receiptTools.has(row.toolId) ? () => onViewAudit(row.auditId) : undefined,
-                  }))} />
-                </>;
-              })()}
-            </div>
-          )}
+          {toolTimeline.length > 0 && <ChatToolActivity rows={toolTimeline} now={timelineNowMs} onViewAudit={onViewAudit} />}
           {browserActivity}
           {error && <p className="rounded-panel border border-line bg-surface px-3 py-2 text-sm text-danger" role="status">{error}</p>}
           {videoStatus && <p data-testid="video-operation-status" role="status" className={`rounded-panel border border-line bg-surface px-3 py-2 text-sm ${videoStatus.failed ? "text-danger" : "text-muted"}`}>{videoStatus.text}</p>}
