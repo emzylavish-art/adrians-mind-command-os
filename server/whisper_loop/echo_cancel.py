@@ -525,9 +525,12 @@ class EchoCancelIn(FrameProcessor):
             _dt_gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
             if (not corr_hit and not level_hit
                     and self._level_erl is not None and _dt_gate_env > 1e6
-                    and (self.res_rho is None or self.last_lag is not None or len(self.mic_hist) < self.H)
-                    and _m_e >= max(self.level_k or 4.0, 4.0) * self._level_erl * _dt_gate_env):
-                md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
+                    and (self.res_rho is None or self.last_lag is not None or len(self.mic_hist) < self.H)):
+                _dt_eff_ratio = max(self.level_k or 4.0, 4.0) * self._level_erl
+                if self.level_max_ratio is not None:
+                    _dt_eff_ratio = min(_dt_eff_ratio, self.level_max_ratio)
+                if _m_e >= _dt_eff_ratio * _dt_gate_env:
+                    md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
             frame.metadata.update(md)

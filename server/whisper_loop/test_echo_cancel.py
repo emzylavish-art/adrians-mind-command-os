@@ -34,6 +34,7 @@ def test_res_suppresses_echo_only_frames():
     import asyncio
     import numpy as np
     from pipecat.frames.frames import InputAudioRawFrame
+    import asyncio
     from pipecat.processors.frame_processor import FrameDirection
     from echo_cancel import EchoCancelIn, PlaybackRef
     rng = np.random.default_rng(3)
@@ -1758,3 +1759,68 @@ def test_strong_echo_correlation_breaks_poisoned_low_erl_dt_guard_deadlock():
         ec._level_echo_dominated(mic, t_end)
 
     assert ec._level_erl is not None and 0.05 <= ec._level_erl <= 0.08
+
+
+def test_vs_dt_rms_respects_level_max_ratio_cap_on_loud_echo():
+    """Under loud echo (e.g. -6 dB, _level_erl=0.25) with level_k=4.0 and level_max_ratio=0.75,
+    unmuted double-talk in [0.75, 1.0) * gate_env passes _level_echo_dominated and must also
+    stamp vs_dt_rms, while -6 dB echo-only (~0.25 * gate_env) must still omit vs_dt_rms."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    rng = np.random.default_rng(1710)
+    t_now = [0.0]
+    ref = PlaybackRef(clock=lambda: t_now[0])
+    x = rng.normal(0, 8000.0, int(1.0 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    d = int(0.040 * SR)  # 40 ms echo lag
+    pushed: list[InputAudioRawFrame] = []
+
+    async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+        if isinstance(frame, InputAudioRawFrame):
+            pushed.append(frame)
+
+    ec.push_frame = capture
+
+    async def run():
+        # Prime 15 frames of -6 dB echo (gain=0.5 -> ERL ~0.25) so lag & _level_erl lock cleanly
+        for i in range(15):
+            t_end = 0.12 + i * 0.02
+            t_now[0] = t_end
+            src_end = int(round(t_end * SR)) - d
+            mic_eo = np.clip(x[src_end - 320 : src_end] * 0.5, -32768, 32767).astype(np.int16)
+            f = InputAudioRawFrame(audio=mic_eo.tobytes(), sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        # Echo-only tail frames must NOT stamp vs_dt_rms
+        assert ec._level_erl is not None and ec._level_erl >= 0.20
+        assert all("vs_dt_rms" not in (fr.metadata or {}) for fr in pushed[-5:])
+
+        # Now inject uncorrelated user speech so total mic energy sits in [0.78, 0.92] * gate_env
+        # (above level_max_ratio=0.75, below uncapped level_k * _level_erl = 4.0 * 0.25 = 1.0)
+        gate_env = ec._level_gate_env if ec._level_gate_env > 0.0 else ec._level_env
+        target_mic_e = 0.85 * gate_env
+        dt_stamped = 0
+        for i in range(5):
+            t_end = 0.42 + i * 0.02
+            t_now[0] = t_end
+            src_end = int(round(t_end * SR)) - d
+            echo = x[src_end - 320 : src_end] * 0.5
+            user = rng.normal(0, 1.0, 320)
+            # Orthogonalize user against echo and scale so ||echo + user||^2 == target_mic_e
+            user = user - (float(user @ echo) / (float(echo @ echo) + 1e-9)) * echo
+            need_e = max(target_mic_e - float(echo @ echo), 1.0)
+            user = user * float(np.sqrt(need_e / (float(user @ user) + 1e-9)))
+            mic_dt = np.clip(echo + user, -32768, 32767).astype(np.int16)
+            f = InputAudioRawFrame(audio=mic_dt.tobytes(), sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+            if "vs_dt_rms" in (pushed[-1].metadata or {}):
+                dt_stamped += 1
+        return dt_stamped
+
+    dt_stamped = asyncio.run(run())
+    assert dt_stamped >= 4, f"expected >=4/5 capped double-talk frames to stamp vs_dt_rms, got {dt_stamped}"

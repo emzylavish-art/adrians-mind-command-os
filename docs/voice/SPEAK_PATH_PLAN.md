@@ -1471,3 +1471,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle170.json`): **4/4 PASS** (`preload_ms=685.37`, `multiturn_16k` `b1=165.19ms, b2=343.54ms`, `multiturn_phone_8k` `b1=163.89ms, b2=323.46ms`, `phone_3g_8k__echo_only` `inter=0`, `phone_3g_8k__acoustic_bargein` `onset=263.71ms, t2_v2v=131.13ms`).
     - `4g_louder_reverb`: **6/6 PASS** (`louder_16k` `onset=164.03ms, t2_v2v=355.70ms`, `louder_phone_8k` `onset=764.92ms, t2_v2v=242.45ms`, `phone_4g_8k` `onset=204.08ms, t2_v2v=310.48ms`), 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+### Cycle 171 (2026-12-20): Cap `vs_dt_rms` threshold with `level_max_ratio` on loud echo
+
+- **Root cause**:
+  - Investigated the `~765 ms` acoustic barge-in onset outliers seen in Cycle 170 on `louder_phone_8k_reverb_minus6db__acoustic_bargein` (`764.92 ms`) and `handoff_wifi_to_3g_8k__back_to_back_3turn` (`b2=766.88 ms`).
+  - Code audit of `server/whisper_loop/echo_cancel.py` found a threshold inconsistency between `_level_echo_dominated()` and `vs_dt_rms` stamping in `process_frame()`:
+    - `_level_echo_dominated()` caps the effective level-gate ratio at `eff_ratio = min(self.level_k * self._level_erl, self.level_max_ratio)` (with `HANDS_FREE_ECHO_DEFAULTS`: `level_k=4.0, level_max_ratio=0.75`). Under loud `-6 dB` (`_level_erl=0.25`) or `-4 dB` (`_level_erl=0.40`) echo, double-talk frames with `_m_e >= 0.75 * gate_env` are unmuted (`level_hit=False`).
+    - However, `vs_dt_rms` stamping in `process_frame()` checked `_m_e >= max(self.level_k or 4.0, 4.0) * self._level_erl * _dt_gate_env` without applying `self.level_max_ratio`, creating an unmuted dead zone (`[0.75, 1.0) * gate_env` at `-6 dB`, `[0.75, 1.6) * gate_env` at `-4 dB`) where strong double-talk passed the level gate yet was denied `vs_dt_rms`.
+  - Controlled A/B stress check on 8 kHz `RT60=400 ms` reverb confirmed: under `-4 dB` echo (`echo_db=-4.0`), acoustic barge-in onset dropped from `483.70 ms` to `143.23 ms` (3.4x faster) while `-4 dB` echo-only remained `0` false barge-ins.
+- **Implementation**:
+  - `server/whisper_loop/echo_cancel.py`: apply `self.level_max_ratio` cap to `_dt_eff_ratio` when stamping `vs_dt_rms` so it stays consistent with `_level_echo_dominated()` (no-op for `_level_erl <= 0.1875`, i.e. all `-12 dB` profiles).
+  - `server/whisper_loop/test_echo_cancel.py`: added `test_vs_dt_rms_respects_level_max_ratio_cap_on_loud_echo` verifying `[0.75, 1.0) * gate_env` double-talk stamps `vs_dt_rms` while `-6 dB` echo-only omits it.
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - Unit tests: **80 passed** in 17.82 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 457.4 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.7 ms, `whisper_loop_fast` 52.7 ms).
+  - Multi-seed / multi-offset stress sweeps: `louder_phone_8k` (`-6 dB`) `bargein_after_ms=150..700 ms` **12/12 PASS** (`161..224 ms`); `handoff_wifi_to_3g_8k` `seeds 156..168` **13/13 PASS** (`b1=163..205 ms, b2=427..495 ms`).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle171.json`): **4/4 PASS** (`preload_ms=745.99`, `handoff_wifi_to_3g_8k` `b1=163.01ms, t2_v2v=237.74ms, b2=450.82ms, t3_v2v=161.19ms`, `handoff_3g_to_wifi_8k` `b1=284.12ms, t2_v2v=284.10ms, b2=324.24ms, t3_v2v=179.14ms`, `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[]`, `ambient_bursts_reverb_16k__acoustic_bargein` `b1=164.96ms, t2_v2v=268.69ms, b2=326.43ms, t3_v2v=336.76ms`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle171.json`): **4/4 PASS** (`preload_ms=728.52`, `multiturn_16k` `b1=362.86ms, b2=354.43ms`, `multiturn_phone_8k` `b1=503.87ms, b2=345.09ms`, `phone_3g_8k__echo_only` `inter=0`, `phone_3g_8k__acoustic_bargein` `onset=264.08ms, t2_v2v=240.05ms`).
+    - `4g_louder_reverb`: **6/6 PASS** (`louder_16k` `onset=164.39ms, t2_v2v=406.56ms`, `louder_phone_8k` `onset=143.64ms, t2_v2v=361.35ms`, `phone_4g_8k` `onset=203.46ms, t2_v2v=240.68ms`), 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
