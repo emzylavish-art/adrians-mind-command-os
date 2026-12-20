@@ -508,6 +508,7 @@ HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
     "VS_WHISPER_TRIM_LEAD": "1",
     "VS_ACOUSTIC_FAST_DT_FRAMES": "4",
     "VS_ACOUSTIC_FAST_DT_MIN_RMS": "3500",
+    "VS_VAD_STOP_SECS": "0.3",
 }
 
 

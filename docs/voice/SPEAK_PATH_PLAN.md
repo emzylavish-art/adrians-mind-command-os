@@ -1758,3 +1758,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **191 passed** in 35.08 s.
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 511.0 ms, `pipecat_ws` 11.5 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 57.7 ms).
     - **Honest scope note**: Pure in-process unit and dry-construct verification; no live network, room acoustics, or xAI Realtime socket tested (live xAI socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 185 (2026-12-20) — Eliminate 3G handoff mid-sentence utterance split / `post_t3_false=1` by setting `VS_VAD_STOP_SECS=0.3` in `HANDS_FREE_ECHO_DEFAULTS` (`server/pipecat/ws_server.py`)**:
+  - **Root cause reproduced & traced (12-seed `handoff_wifi_to_3g_8k` stress test, seeds `156..167`)**:
+    - Under `VS_VAD_STOP_SECS=0.2` (Silero VAD default), 3 of 12 seeds (`158`, `165`, `166`, 25% failure rate) failed with `post_t3_false=1` / `inter=3`.
+    - Frame-by-frame VAD/STT/TTS/barge-in tracing showed every failure had the exact same mechanism: Turn 3 (`"And so, my fellow Americans."`) contains a ~140 ms natural clause dip between `"And"`/`"And so"` and `"my fellow Americans"`; immediately after `BARGEIN #2` on 3G (`90 ms +/- 30 ms` jitter, 5% UL loss), 60–80 ms of UL packet drops and post-barge-in echo-tail gating stretched that dip past `stop_secs=0.2`, firing a premature `VADUserStoppedSpeakingFrame` -> `STT_FINAL: 'And so...'` -> `LocalLLM`/`PiperTTS` reply while the user's own continuation (`"My fellow Americans."`) triggered `BARGEIN #3`.
+  - **Fix (`server/pipecat/ws_server.py`, `server/pipecat/test_ws_server.py`)**:
+    - Added `"VS_VAD_STOP_SECS": "0.3"` to `HANDS_FREE_ECHO_DEFAULTS` (300 ms endpointing threshold for hands-free full-duplex mode; caller overrides via env var remain respected).
+    - Added unit test `test_hands_free_vad_stop_secs_default_wired` verifying `HANDS_FREE_ECHO_DEFAULTS["VS_VAD_STOP_SECS"] == "0.3"` wires into Silero `VADProcessor`'s `stop_secs`.
+  - **Verification**:
+    - 12-seed `handoff_wifi_to_3g_8k` stress (`156..167`): **9/12 -> 12/12 PASS (100%)**, `post_t3_false=0` (12/12), `inter=2` (12/12), `b1=142.02–145.04 ms`, `b2=395.70–460.71 ms`, `t2_v2v=221.03–412.55 ms`, `t3_v2v=141.22–308.56 ms`.
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **192 passed** in 35.10 s.
+    - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 415.1 ms, `pipecat_ws` 10.9 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 54.2 ms).
+    - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)** — `handoff_ambient` 4/4 (`preload_ms=772.23`), `multiturn_3g` 4/4 (`preload_ms=760.13`), `4g_louder_reverb` 6/6.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/3G/4G/ambient conditions; not a real room, speaker, microphone, or cellular link.

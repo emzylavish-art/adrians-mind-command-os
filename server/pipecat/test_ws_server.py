@@ -520,6 +520,23 @@ def test_hands_free_fast_dt_defaults_wired():
         assert bi.fast_dt_min_rms == 3500.0
 
 
+def test_hands_free_vad_stop_secs_default_wired():
+    """Verify HANDS_FREE_ECHO_DEFAULTS sets VS_VAD_STOP_SECS=0.3 and wires into Silero VADProcessor."""
+    import os
+    from unittest.mock import patch
+    from ws_server import HANDS_FREE_ECHO_DEFAULTS, apply_hands_free_echo_defaults
+
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_VAD_STOP_SECS"] == "0.3"
+    env: dict[str, str] = {}
+    apply_hands_free_echo_defaults(env)
+    assert env["VS_VAD_STOP_SECS"] == "0.3"
+    with patch.dict(os.environ, {**env, "VS_VAD": "silero", "VS_ECHO_GUARD": "off"}, clear=False):
+        import loop as wl
+        procs = wl.build_processors(emit=lambda _ev: None, mode="whisper_loop")
+        vad_proc = next(p for p in procs if type(p).__name__ == "VADProcessor")
+        assert vad_proc._vad_controller._vad_analyzer.params.stop_secs == 0.3
+
+
 def test_acoustic_bargein_fast_dt_tolerates_syllable_dip_and_single_drop_but_rejects_taps():
     """Leaky fast-DT streak tolerates a 20 ms syllable dip and single UL packet drop on 3G speech,
     while still rejecting periodic 2-frame (40 ms) ambient tap/clatter bursts."""
