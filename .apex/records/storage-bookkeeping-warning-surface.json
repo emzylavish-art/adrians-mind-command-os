@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "objective": "Surface the wave-169 post-upload bookkeepingWarning in the storage upload HTTP success response instead of dropping it.",
+  "constraints": "The success response keeps every existing field; the warning appears only when rotation.ts set one; no behaviour changes on failures.",
+  "sourceOfTruth": "src/lib/mind/media/storage/http.ts, src/lib/mind/media/storage/types.ts, docs/integrations/resilience.md.",
+  "scope": "Spread result.bookkeepingWarning into the ok:true JSON body of the storage upload consumer.",
+  "acceptanceCriteria": [
+    "An ok:true storage upload response includes bookkeepingWarning when rotation.ts reported a local ledger/audit failure, and omits it otherwise.",
+    "Storage tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added conditional ...(result.bookkeepingWarning ? { bookkeepingWarning } :) spread to the ok:true JSON reply in media/storage/http.ts.",
+    "files": [
+      "src/lib/mind/media/storage/http.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test media/storage/rotation.test.ts excellence-cycle3.test.ts -> 21 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Additive response field only; existing consumers that ignore unknown fields are unaffected."
+}
