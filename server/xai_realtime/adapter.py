@@ -73,6 +73,22 @@ class XaiRealtimeAdapter:
         self.emit(mode_event(MODE))
         self.announced = True
 
+    def reset(self, emit_tts_end: bool = False) -> None:
+        """Clear per-session state on WebSocket disconnect/reconnect.
+
+        Keeps utterance_seq monotonic and preserves cumulative telemetry (v2v_ms,
+        stale_bargeins, bus_cancels). Clears announced so the reconnected session
+        re-announces pipeline.mode on its next message or explicit announce_mode().
+        """
+        if emit_tts_end and self.utterance_id:
+            self._end_utterance()
+        else:
+            self.utterance_id = None
+            self.speaking_started_at_ms = None
+        self.speech_end_ms = None
+        self._await_first_audio = False
+        self.announced = False
+
     def _stt_latency(self) -> int:
         if self.speech_end_ms is None:
             return 0

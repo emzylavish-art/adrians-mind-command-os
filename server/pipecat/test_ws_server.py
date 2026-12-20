@@ -1536,3 +1536,160 @@ def test_ws_disconnect_resets_piper_tts_and_speak_state_bridge(monkeypatch):
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_bot_speech_tap_precedes_speak_state_bridge_and_handles_upstream_interruption(monkeypatch):
+    """Verify BotSpeechTap sits before SpeakStateBridge in real_local mode so stale TTS frames
+    never trigger phantom SpeakStateBridge events, and upstream InterruptionFrames cut monitor."""
+    from pipecat.frames.frames import InterruptionFrame, TTSAudioRawFrame, TTSStartedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from speak_state_bridge import SpeakStateBridge
+    from ws_server import BotSpeechMonitor, BotSpeechTap, build_ws_processors, build_ws_transport
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    transport = build_ws_transport(host="127.0.0.1", port=_free_port())
+    procs = build_ws_processors(transport=transport, mode="pipecat", use_real_local=True)
+    names = [type(p).__name__ for p in procs]
+    tap_idx = names.index("BotSpeechTap")
+    bridge_idx = names.index("SpeakStateBridge")
+    assert tap_idx == bridge_idx - 1, f"expected BotSpeechTap right before SpeakStateBridge, got {names}"
+
+    async def _run():
+        emitted: list[dict] = []
+        mon = BotSpeechMonitor()
+        tap = BotSpeechTap(mon)
+        bridge = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+        bridge.announce_mode()
+        emitted.clear()
+
+        async def _tap_to_bridge(frame, direction=FrameDirection.DOWNSTREAM):
+            if direction == FrameDirection.DOWNSTREAM:
+                await bridge.process_frame(frame, direction)
+
+        async def _noop(_frame, _direction=FrameDirection.DOWNSTREAM):
+            pass
+
+        tap.push_frame = _tap_to_bridge  # type: ignore[method-assign]
+        bridge.push_frame = _noop  # type: ignore[method-assign]
+
+        # Stale frames created before disconnect InterruptionFrame
+        stale_start = TTSStartedFrame()
+        stale_audio = TTSAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1)
+        inter = InterruptionFrame()
+        inter.metadata["source"] = "disconnect"
+
+        mon.mark_interrupted(inter.id)
+        bridge.reset()
+
+        await tap.process_frame(stale_start, FrameDirection.DOWNSTREAM)
+        await tap.process_frame(stale_audio, FrameDirection.DOWNSTREAM)
+        assert emitted == [], f"phantom SpeakStateBridge events leaked: {emitted}"
+        assert bridge.state.utterance_id is None
+        assert mon.stale_frames_ignored == 2
+
+        # Arm speaking with fresh turn, then verify UPSTREAM InterruptionFrame (bus barge-in) cuts monitor
+        fresh_start = TTSStartedFrame()
+        await tap.process_frame(fresh_start, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is True
+        up_inter = InterruptionFrame()
+        await tap.process_frame(up_inter, FrameDirection.UPSTREAM)
+        assert mon.speaking is False
+        assert mon._cut_below_id >= up_inter.id
+
+    asyncio.run(_run())
+
+
+def test_ws_rapid_multi_reconnect_pipeline_mode_and_bargein(monkeypatch):
+    """Live loopback WS test across 3 rapid reconnect cycles:
+    Client 1 disconnects mid-speech -> Client 2 immediately reconnects, receives pipeline.mode
+    first with zero Client 1 bleed, and barges in on its first utterance -> Client 3 immediately
+    reconnects and receives pipeline.mode cleanly."""
+    import json
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "local")
+    monkeypatch.setenv("VS_WHISPER_TTS", "piper")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    port = _free_port()
+
+    async def _run():
+        transport, _pipeline, worker = build_ws_worker(
+            host="127.0.0.1", port=port, mode="pipecat", use_real_local=True
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            url = f"ws://127.0.0.1:{port}"
+
+            # Client 1: connect -> pipeline.mode -> trigger TTS -> disconnect mid-speech
+            async with websockets.connect(url) as ws1:
+                m1 = json.loads(await asyncio.wait_for(ws1.recv(), timeout=3.0))
+                assert m1 == {"type": "pipeline.mode", "mode": "pipecat"}
+                await ws1.send(json.dumps({"type": "text", "text": "Count slowly from one to ten."}))
+                got_audio = False
+                for _ in range(40):
+                    msg = await asyncio.wait_for(ws1.recv(), timeout=8.0)
+                    if isinstance(msg, (bytes, bytearray)) and len(msg) > 0:
+                        got_audio = True
+                        break
+                assert got_audio, "Client 1 never received initial TTS audio"
+
+            # Immediate Client 2 reconnect (minimal 20 ms gap)
+            await asyncio.sleep(0.02)
+            async with websockets.connect(url) as ws2:
+                # First JSON frame must be pipeline.mode, with no stale Client 1 audio before it
+                first_msg = await asyncio.wait_for(ws2.recv(), timeout=3.0)
+                assert isinstance(first_msg, str), f"Client 2 got stale binary audio before pipeline.mode: {len(first_msg)}B"
+                assert json.loads(first_msg) == {"type": "pipeline.mode", "mode": "pipecat"}
+
+                # Trigger TTS on Client 2, receive first audio chunk, then barge in
+                await ws2.send(json.dumps({"type": "text", "text": "Explain how sound waves travel through air."}))
+                c2_audio = False
+                for _ in range(40):
+                    msg = await asyncio.wait_for(ws2.recv(), timeout=8.0)
+                    if isinstance(msg, (bytes, bytearray)) and len(msg) > 0:
+                        c2_audio = True
+                        break
+                assert c2_audio, "Client 2 never received TTS audio"
+
+                await ws2.send(json.dumps({"type": "bargein", "id": "b-c2"}))
+                got_inter = False
+                for _ in range(30):
+                    msg = await asyncio.wait_for(ws2.recv(), timeout=3.0)
+                    if isinstance(msg, str):
+                        parsed = json.loads(msg)
+                        if parsed.get("type") == "interrupted" and parsed.get("id") == "b-c2":
+                            got_inter = True
+                            break
+                assert got_inter, "Client 2 barge-in did not return interrupted ack"
+
+            # Immediate Client 3 reconnect
+            await asyncio.sleep(0.02)
+            async with websockets.connect(url) as ws3:
+                first_msg3 = await asyncio.wait_for(ws3.recv(), timeout=3.0)
+                assert isinstance(first_msg3, str), f"Client 3 got stale binary audio before pipeline.mode: {len(first_msg3)}B"
+                assert json.loads(first_msg3) == {"type": "pipeline.mode", "mode": "pipecat"}
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())

@@ -1,7 +1,7 @@
 {
   "probe": "pipecat_ws_handoff_ambient_acoustic_bargein",
   "resampler_backend": "soxr",
-  "preload_ms": 866.56,
+  "preload_ms": 800.09,
   "all_ok": true,
   "passed": 4,
   "total": 4,
@@ -17,46 +17,46 @@
       "final_net": "3g",
       "seed": 156,
       "dl_drops": 4,
-      "ul_drops": 29,
+      "ul_drops": 27,
       "ambient": false,
       "ambient_bursts": 0,
-      "turn1_stt_text": "And so am I, fellow American.",
+      "turn1_stt_text": "And so my fellow American!",
       "turn1_audio_bytes": 15360,
       "acoustic_interrupted_count": 2,
       "lag_trace_by_net_ms": {
         "wifi": {
-          "n": 27,
-          "median": 193.0,
-          "min": 24.0,
-          "max": 193.0
+          "n": 26,
+          "median": 33.0,
+          "min": 33.0,
+          "max": 37.0
         },
         "3g": {
-          "n": 77,
-          "median": 264.0,
-          "min": 169.0,
-          "max": 335.0
+          "n": 72,
+          "median": 241.0,
+          "min": 33.0,
+          "max": 290.0
         }
       },
       "echo_cancel_stats": {
-        "frames": 645,
+        "frames": 613,
         "gated": 0,
-        "level_gated": 152,
-        "corr_gated": 45,
-        "last_lag_ms": 335.0,
-        "lag_jumps_blocked": 22
+        "level_gated": 134,
+        "corr_gated": 42,
+        "last_lag_ms": 260.0,
+        "lag_jumps_blocked": 13
       },
       "name": "handoff_wifi_to_3g_8k__back_to_back_3turn",
       "ok": true,
       "turn1_bleed_after_ack_bytes": 0,
-      "bargein1_from_speech_onset_ms": 144.16,
+      "bargein1_from_speech_onset_ms": 144.66,
       "turn2_stt_text": "What is the weather like in Lagos?",
       "turn2_audio_bytes": 16000,
-      "turn2_v2v_ms": 300.5,
+      "turn2_v2v_ms": 272.33,
       "turn2_bleed_after_ack_bytes": 0,
-      "bargein2_from_speech_onset_ms": 405.84,
-      "turn3_stt_text": "And so my fellow Americans.",
-      "turn3_audio_bytes": 39680,
-      "turn3_v2v_ms": 209.07,
+      "bargein2_from_speech_onset_ms": 437.27,
+      "turn3_stt_text": "And so my fellow nurse.",
+      "turn3_audio_bytes": 30720,
+      "turn3_v2v_ms": 265.19,
       "post_turn3_false_bargeins": 0,
       "turn3_extra_stt_texts": [],
       "post_turn3_echo_stt_texts": [],
@@ -81,38 +81,38 @@
       "acoustic_interrupted_count": 2,
       "lag_trace_by_net_ms": {
         "3g": {
-          "n": 27,
-          "median": 208.0,
-          "min": 159.0,
-          "max": 208.0
+          "n": 25,
+          "median": 231.0,
+          "min": 191.0,
+          "max": 240.0
         },
         "wifi": {
-          "n": 73,
-          "median": 29.0,
-          "min": 25.0,
-          "max": 208.0
+          "n": 71,
+          "median": 37.0,
+          "min": 31.0,
+          "max": 231.0
         }
       },
       "echo_cancel_stats": {
-        "frames": 642,
+        "frames": 632,
         "gated": 0,
-        "level_gated": 164,
-        "corr_gated": 60,
-        "last_lag_ms": 29.0,
-        "lag_jumps_blocked": 6
+        "level_gated": 158,
+        "corr_gated": 66,
+        "last_lag_ms": 37.0,
+        "lag_jumps_blocked": 7
       },
       "name": "handoff_3g_to_wifi_8k__back_to_back_3turn",
       "ok": true,
       "turn1_bleed_after_ack_bytes": 0,
-      "bargein1_from_speech_onset_ms": 225.47,
+      "bargein1_from_speech_onset_ms": 244.05,
       "turn2_stt_text": "What is the weather like in Lagos?",
       "turn2_audio_bytes": 14080,
-      "turn2_v2v_ms": 299.89,
+      "turn2_v2v_ms": 312.24,
       "turn2_bleed_after_ack_bytes": 0,
-      "bargein2_from_speech_onset_ms": 324.93,
-      "turn3_stt_text": "And so my fellow Americans.",
-      "turn3_audio_bytes": 38400,
-      "turn3_v2v_ms": 207.14,
+      "bargein2_from_speech_onset_ms": 303.57,
+      "turn3_stt_text": "And so my fellow American.",
+      "turn3_audio_bytes": 35200,
+      "turn3_v2v_ms": 187.09,
       "post_turn3_false_bargeins": 0,
       "turn3_extra_stt_texts": [],
       "post_turn3_echo_stt_texts": [],
@@ -133,22 +133,22 @@
       "ambient": true,
       "ambient_bursts": 18,
       "turn1_stt_text": "And so am I fellow America.",
-      "turn1_audio_bytes": 121600,
+      "turn1_audio_bytes": 122880,
       "acoustic_interrupted_count": 0,
       "lag_trace_by_net_ms": {
         "wifi": {
           "n": 50,
-          "median": 27.0,
-          "min": 26.0,
-          "max": 37.0
+          "median": 37.0,
+          "min": 32.0,
+          "max": 45.0
         }
       },
       "echo_cancel_stats": {
-        "frames": 408,
+        "frames": 405,
         "gated": 0,
-        "level_gated": 161,
-        "corr_gated": 64,
-        "last_lag_ms": 27.0,
+        "level_gated": 170,
+        "corr_gated": 69,
+        "last_lag_ms": 37.0,
         "lag_jumps_blocked": 1
       },
       "name": "ambient_bursts_reverb_16k__echo_only",
@@ -168,40 +168,42 @@
       "dl_drops": 0,
       "ul_drops": 0,
       "ambient": true,
-      "ambient_bursts": 32,
+      "ambient_bursts": 38,
       "turn1_stt_text": "And so am I fellow America.",
       "turn1_audio_bytes": 30720,
-      "acoustic_interrupted_count": 2,
+      "acoustic_interrupted_count": 3,
       "lag_trace_by_net_ms": {
         "wifi": {
-          "n": 115,
-          "median": 38.0,
-          "min": 33.0,
-          "max": 47.0
+          "n": 145,
+          "median": 34.0,
+          "min": 21.0,
+          "max": 41.0
         }
       },
       "echo_cancel_stats": {
-        "frames": 735,
+        "frames": 879,
         "gated": 0,
-        "level_gated": 233,
-        "corr_gated": 94,
-        "last_lag_ms": 36.0,
-        "lag_jumps_blocked": 4
+        "level_gated": 371,
+        "corr_gated": 149,
+        "last_lag_ms": 34.0,
+        "lag_jumps_blocked": 9
       },
       "name": "ambient_bursts_reverb_16k__acoustic_bargein",
       "ok": true,
       "turn1_bleed_after_ack_bytes": 0,
-      "bargein1_from_speech_onset_ms": 145.42,
+      "bargein1_from_speech_onset_ms": 144.7,
       "turn2_stt_text": "What is the weather like in Lagos?",
-      "turn2_audio_bytes": 28160,
-      "turn2_v2v_ms": 322.6,
+      "turn2_audio_bytes": 29440,
+      "turn2_v2v_ms": 249.43,
       "turn2_bleed_after_ack_bytes": 0,
-      "bargein2_from_speech_onset_ms": 325.86,
-      "turn3_stt_text": "And so am I fellow America.",
-      "turn3_audio_bytes": 115200,
-      "turn3_v2v_ms": 368.9,
-      "post_turn3_false_bargeins": 0,
-      "turn3_extra_stt_texts": [],
+      "bargein2_from_speech_onset_ms": 325.55,
+      "turn3_stt_text": "And so...",
+      "turn3_audio_bytes": 226560,
+      "turn3_v2v_ms": 269.91,
+      "post_turn3_false_bargeins": 1,
+      "turn3_extra_stt_texts": [
+        "my fellow American."
+      ],
       "post_turn3_echo_stt_texts": [],
       "lag_tracks_handoff": null
     }

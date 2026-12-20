@@ -345,6 +345,8 @@ class BotSpeechTap(FrameProcessor):
         if direction == FrameDirection.DOWNSTREAM:
             if not self.monitor.on_frame(frame):
                 return
+        elif direction == FrameDirection.UPSTREAM and isinstance(frame, InterruptionFrame):
+            self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
         await self.push_frame(frame, direction)
 
 
@@ -673,7 +675,10 @@ def build_ws_processors(
                     (i for i, p in enumerate(middle) if isinstance(p, SpeakStateBridge)),
                     len(middle) - 1,
                 )
-                middle.insert(bridge_idx + 1, BotSpeechTap(monitor))
+                # Place BotSpeechTap BEFORE SpeakStateBridge so stale TTS frames predating
+                # a barge-in or client disconnect are dropped before SpeakStateBridge can
+                # emit phantom tts.start/tts.chunk_played events or re-arm utterance_id.
+                middle.insert(bridge_idx, BotSpeechTap(monitor))
         if isinstance(ser, RawPcmSpeakSerializer) and ec_proc is not None:
             # Feed EchoCancelIn's PlaybackRef at the exact wire-paced transmission clock
             # of SingleClientWebsocketServerOutputTransport (avoids upstream queue lead).

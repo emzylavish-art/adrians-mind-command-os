@@ -102,3 +102,49 @@ def test_bus_bargein_cancels_playing_reply_and_ignores_stale():
     clock["t"] = 1300.0
     a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r2"})
     assert a.v2v_ms[-1] == 290
+
+
+def test_reset_clears_session_state_for_reconnect():
+    a, ev, c = _mk()
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    c.t += 200
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "resp-1"})
+    assert a.utterance_id == "resp-1"
+    assert a.v2v_ms == [200]
+    assert a.utterance_seq == 1
+
+    # Disconnect mid-speech without response.done
+    a.reset()
+    assert a.utterance_id is None
+    assert a.speaking_started_at_ms is None
+    assert a.speech_end_ms is None
+    assert a._await_first_audio is False
+    assert a.announced is False
+    assert a.utterance_seq == 1  # monotonic
+    assert a.v2v_ms == [200]  # telemetry preserved
+
+    # Late bus barge-in for dead session must NOT cancel the new session
+    c.t += 10000
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "resp-1"}) == []
+
+    # Reconnected session re-announces pipeline.mode, starts fresh utterance, and has clean echo guard & latency
+    ev.clear()
+    a.on_server_message({"type": STT_FINAL_T, "transcript": "hello again"})
+    assert ev[0] == {"type": "pipeline.mode", "mode": "xai_realtime"}
+    assert ev[1] == {"type": "stt.final", "text": "hello again", "latency_ms": 0}
+
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "resp-2"})
+    assert {"type": "tts.start", "utterance_id": "resp-2"} in ev
+    assert {"type": "tts.chunk_played", "utterance_id": "resp-2"} in ev
+    assert a.v2v_ms == [200]  # no bogus 10s v2v entry
+
+    # Fresh 400 ms echo guard applies to resp-2
+    c.t += 100
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == []
+    assert a.utterance_id == "resp-2"
+
+    # Optional emit_tts_end=True emits tts.end before clearing
+    ev.clear()
+    a.reset(emit_tts_end=True)
+    assert ev == [{"type": "tts.end", "utterance_id": "resp-2"}]
+    assert a.utterance_id is None
