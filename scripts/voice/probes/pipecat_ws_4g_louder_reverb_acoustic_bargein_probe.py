@@ -448,7 +448,7 @@ async def main() -> None:
     for k in [k for k in os.environ if k.startswith("VS_ECHO_")]:
         del os.environ[k]
 
-    preload = wl.preload_models(parallel=True)
+    preload = wl.preload_models(parallel=True, warmup=True)
     clip1_16k = _load_clip_f32(ROOT / "fixtures/audio/probe_clip_24k.pcm", 16000, max_secs=3.2, pad_silence_s=1.0)
     clip2_16k = _load_clip_f32(ROOT / "fixtures/audio/synth_pause_clip_24k.pcm", 16000, max_secs=2.4, pad_silence_s=1.0)
     clip1_8k = _load_clip_f32(ROOT / "fixtures/audio/probe_clip_24k.pcm", 8000, max_secs=3.2, pad_silence_s=1.0)

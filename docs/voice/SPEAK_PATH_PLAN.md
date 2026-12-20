@@ -2063,3 +2063,26 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 421.9 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 56.7 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G/WiFi handoff, RTT/jitter/loss, ambient noise bursts, and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 205 (2026-12-20) — Warmed-model alignment across the final 6 loopback WS probes and post-Cycle-202 regression verification of 4G louder-reverb acoustic barge-in and phone-width WS probes (`scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_phone_probe.py`, `scripts/voice/probes/pipecat_ws_loopback_probe.py`, `probe-results/pipecat_ws_4g_louder_reverb_acoustic_bargein_cycle147.json`, `probe-results/pipecat_ws_phone_cycle143.json`)**:
+  - **What was updated & verified**:
+    - Enabled `parallel=True, warmup=True` in `wl.preload_models(...)` across the remaining 6 loopback WS probes (`pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py`, `pipecat_ws_reverb_phone_acoustic_bargein_probe.py`, `pipecat_ws_acoustic_bargein_probe.py`, `pipecat_ws_multiturn_bargein_probe.py`, `pipecat_ws_phone_probe.py`, and `pipecat_ws_loopback_probe.py`), completing warmed-model parity across all 15 loopback WS probe scripts.
+    - Re-ran `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py` (6/6 PASS) and `pipecat_ws_phone_probe.py` (4/4 PASS); all **10/10 cases PASS** with zero regressions, `0 B` post-ack bleed, `0` false echo barge-ins, and `0 ms` perceived tail after flush.
+  - **Measured probe results**:
+    - `probe-results/pipecat_ws_4g_louder_reverb_acoustic_bargein_cycle147.json` (**6/6 PASS**, `all_ok: true`, preload `1626.7 ms` wall / STT warmup `370.4 ms`):
+      - `louder_16k_reverb_minus6db__echo_only`: `0` false acoustic barge-ins (`0 B` bleed).
+      - `louder_16k_reverb_minus6db__acoustic_bargein`: speech-onset barge-in `143.31 ms` (`0 B` bleed), Turn-2 `258.83 ms` (`24` frames).
+      - `louder_phone_8k_reverb_minus6db__echo_only`: `0` false acoustic barge-ins (`0 B` bleed).
+      - `louder_phone_8k_reverb_minus6db__acoustic_bargein`: speech-onset barge-in `144.69 ms` (`0 B` bleed), Turn-2 `276.04 ms` (`27` frames).
+      - `phone_4g_8k_reverb_400ms__echo_only`: `0` false acoustic barge-ins (`13` UL / `1` DL drops).
+      - `phone_4g_8k_reverb_400ms__acoustic_bargein`: speech-onset barge-in `182.92 ms` (`0 B` bleed), Turn-2 `372.82 ms` (`249` frames, `14` UL / `0` DL drops).
+    - `probe-results/pipecat_ws_phone_cycle143.json` (**4/4 PASS**, preload `934.8 ms` wall / STT warmup `179.7 ms`):
+      - `wideband_16k_clean`: `stt_final_to_first_ws_audio_ms=341.95 ms` (`39` frames, `0` drops).
+      - `narrowband_8k_clean`: `stt_final_to_first_ws_audio_ms=274.45 ms` (`44` frames, `0` drops).
+      - `phone_4g_8k_bargein`: `stt_final_to_first_ws_audio_ms=297.66 ms`, `bargein_ack_ms=83.68 ms`, `perceived_tail_after_flush_ms=0 ms` (`6` UL drops).
+      - `phone_3g_8k_bargein`: `stt_final_to_first_ws_audio_ms=282.6 ms`, `bargein_ack_ms=155.1 ms`, `perceived_tail_after_flush_ms=0 ms` (`14` UL drops).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **213 passed, 11 warnings in 37.08 s**.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 428.9 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 60.0 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 4G/3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

@@ -214,7 +214,7 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_LLM", "llama")
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
 
-    preload = wl.preload_models(parallel=True)
+    preload = wl.preload_models(parallel=True, warmup=True)
     clip = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
     pcm16 = _load_clip_16k(clip, max_secs=3.2)
 

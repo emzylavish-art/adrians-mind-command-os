@@ -338,7 +338,7 @@ async def main() -> None:
     os.environ["VS_ECHO_LEVEL_COLD_FRAMES"] = "3"
     os.environ["VS_ECHO_RES_GAIN"] = "0.0"
 
-    preload = wl.preload_models(parallel=True)
+    preload = wl.preload_models(parallel=True, warmup=True)
     clip1 = _load_clip_16k_f32(ROOT / "fixtures/audio/probe_clip_24k.pcm", max_secs=3.2, pad_silence_s=1.0)
     clip2 = _load_clip_16k_f32(ROOT / "fixtures/audio/synth_pause_clip_24k.pcm", max_secs=2.4, pad_silence_s=1.0)
 
