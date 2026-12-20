@@ -5,9 +5,9 @@ RawPcmSpeakSerializer) with real local CPU models (Silero VAD, faster-whisper ti
 llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low):
   1. Continuous hands-free speaker stream (NO client JSON bargein control message):
      - Turn 1: probe_clip_24k.pcm [0.00s..2.15s] ("And so my fellow Americans.")
-     - Natural mid-thought pause: 300 ms silence (long enough to trip Silero VAD
-       stop_secs=0.2 -> VADUserStoppedSpeakingFrame -> FasterWhisperSTT emits Turn-1
-       stt.final -> LocalLLM starts generating Turn-1 reply in the pre-TTS window).
+     - Natural mid-thought pause: 300 ms silence for default stop_secs=0.2 (or 420 ms for
+       hands-free VS_VAD_STOP_SECS=0.3) -> trips Silero VAD -> FasterWhisperSTT emits
+       Turn-1 stt.final -> LocalLLM starts generating Turn-1 reply in the pre-TTS window.
      - Turn 2 resumption: synth_pause_clip_24k.pcm [0.32s..2.40s] ("What is the
        weather like in Lagos?") immediately after the pause + 1.0 s trailing silence,
        so Silero VAD fires VADUserStartedSpeakingFrame while LocalLLM is still
@@ -21,18 +21,26 @@ llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low):
        (turn1_audio_bytes_on_wire == 0, turn1_tts_start_count == 0).
      - Turn 2 produces a clean stt.final transcript and outbound WS TTS audio with
        sub-1s stt_final -> first_ws_audio latency.
+     - In hands-free acoustic mode, Turn-2 TTS playback coupled back into the mic
+       through a simulated reverberant room echo path (-12 dB, 40 ms, RT60=400 ms)
+       produces zero false acoustic barge-ins and zero spurious echo transcripts.
 
-Runs two profiles:
+Runs three profiles:
   - wideband_16k_pre_tts_resumption: 16 kHz PCM16 wire, 0 ms RTT, 0% drop
-  - phone_4g_8k_pre_tts_resumption: 8 kHz PCM16 wire, simulated 40 +/- 15 ms one-way jitter, 2% drop
+  - phone_4g_8k_pre_tts_resumption: 8 kHz PCM16 wire, simulated 40 +/- 15 ms jitter, 2% drop
+  - hands_free_3g_8k_reverb_pre_tts_resumption: hands_free=True (VS_VAD_STOP_SECS=0.3 + MDF
+    EchoCancelIn), 8 kHz PCM16 wire, simulated 3G 90 +/- 30 ms jitter, 5% drop, and
+    -12 dB / 40 ms / RT60=400 ms synthetic room reverb echo coupling during Turn-2 playback.
 
-Scope honesty: network RTT, jitter, and packet loss are deterministically simulated
-client-side on loopback 127.0.0.1 WebSocket (not a real cellular WAN link).
+Scope honesty: network RTT, jitter, packet loss, and reverberant room echo coupling are
+deterministically simulated client-side on loopback 127.0.0.1 WebSocket (not a real room,
+speaker, microphone, or cellular WAN link).
 """
 
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import os
 import random
@@ -82,6 +90,48 @@ def _find_processor(pipeline, cls_name: str):
     return None
 
 
+def _build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
+    if rt60_ms <= 0.0:
+        return np.array([1.0], dtype=np.float32)
+    rt60 = rt60_ms / 1000.0
+    n = max(1, int(sr * rt60))
+    t = np.arange(n, dtype=np.float64) / float(sr)
+    tail = np.random.default_rng(seed).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt60))
+    tail[0] = 0.0
+    norm = float(np.sqrt(np.sum(tail ** 2)))
+    if norm > 0.0:
+        tail *= 0.7 / norm
+    tail[0] = 0.7
+    total = float(np.sqrt(np.sum(tail ** 2)))
+    return (tail / total).astype(np.float32)
+
+
+class _StreamingEchoPath:
+    def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 77) -> None:
+        self.gain = float(10.0 ** (echo_db / 20.0))
+        self.delay_samples = int(sr * delay_ms / 1000.0)
+        self.rir = _build_reverb_rir(sr, rt60_ms, seed=seed)
+        self._delay_buf: collections.deque[float] = collections.deque([0.0] * self.delay_samples)
+        self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
+
+    def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
+        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        if self.delay_samples > 0:
+            for i, s in enumerate(speaker_chunk):
+                self._delay_buf.append(float(s))
+                delayed[i] = self._delay_buf.popleft()
+        else:
+            delayed[:] = speaker_chunk
+
+        if len(self.rir) == 1:
+            return delayed * (self.gain * float(self.rir[0]))
+
+        x = np.concatenate([self._hist, delayed])
+        y = np.convolve(x, self.rir, mode="valid")
+        self._hist = x[-(len(self.rir) - 1) :].copy()
+        return (y * self.gain).astype(np.float32)
+
+
 async def run_pre_tts_resumption_profile(
     name: str,
     clip1_path: Path,
@@ -92,11 +142,12 @@ async def run_pre_tts_resumption_profile(
     loss_pct: float,
     pause_ms: float = 300.0,
     seed: int = 188,
+    hands_free: bool = False,
+    echo_db: float | None = None,
+    echo_delay_ms: float = 40.0,
+    rt60_ms: float = 400.0,
 ) -> dict:
     rng = random.Random(seed)
-    # Turn 1 speech ends at ~2.15 s -> brief pause trips VAD stop_secs=0.2 ->
-    # Turn 2 speech begins immediately (320 ms leading silence trimmed) while
-    # LocalLLM is still generating Turn 1's reply pre-TTS.
     t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15)
     pause_pcm = _silence(wire_sr, pause_ms / 1000.0)
     t2_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40)
@@ -112,20 +163,28 @@ async def run_pre_tts_resumption_profile(
     def _emit(ev: dict) -> None:
         events.append((time.perf_counter(), ev))
 
-    transport, pipeline, worker = build_ws_worker(
-        host="127.0.0.1",
-        port=port,
-        mode="pipecat",
-        audio_in_sample_rate=wire_sr,
-        audio_out_sample_rate=wire_sr,
-        pipeline_sample_rate=16000,
-        use_real_local=True,
-        emit=_emit,
-        forward_speak_events=True,
-    )
+    saved_env = dict(os.environ)
+    try:
+        transport, pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode="pipecat",
+            audio_in_sample_rate=wire_sr,
+            audio_out_sample_rate=wire_sr,
+            pipeline_sample_rate=16000,
+            use_real_local=True,
+            hands_free=hands_free,
+            emit=_emit,
+            forward_speak_events=True,
+        )
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_env)
 
     llm_proc = _find_processor(pipeline, "LocalLLM")
     tts_proc = _find_processor(pipeline, "PiperTTS")
+    ec_proc = _find_processor(pipeline, "EchoCancelIn")
+    ab_proc = _find_processor(pipeline, "AcousticBargeIn")
 
     ready = asyncio.Event()
 
@@ -138,6 +197,7 @@ async def run_pre_tts_resumption_profile(
     server_task = asyncio.create_task(runner.run())
 
     stream_done = asyncio.Event()
+    recv_done = asyncio.Event()
 
     t1_stt_final_t: float | None = None
     t2_stt_final_t: float | None = None
@@ -153,8 +213,32 @@ async def run_pre_tts_resumption_profile(
     interrupted_msgs = 0
 
     chunks_dropped = 0
+    echo_chunks_mixed = 0
     ws_json_msgs: list[tuple[float, dict]] = []
     stt_final_texts: list[str] = []
+
+    echo_pending: collections.deque[float] = collections.deque()
+    echo_path = (
+        _StreamingEchoPath(wire_sr, echo_db, echo_delay_ms, rt60_ms, seed=seed)
+        if echo_db is not None
+        else None
+    )
+
+    def _mix_echo(chunk_pcm: bytes) -> bytes:
+        nonlocal echo_chunks_mixed
+        if echo_path is None:
+            return chunk_pcm
+        near = np.frombuffer(chunk_pcm, dtype=np.int16).astype(np.float32)
+        n = len(near)
+        spk = np.zeros(n, dtype=np.float32)
+        avail = min(n, len(echo_pending))
+        if avail > 0:
+            for i in range(avail):
+                spk[i] = echo_pending.popleft()
+            echo_chunks_mixed += 1
+        echo = echo_path.process(spk)
+        mixed = np.clip(near + echo, -32768.0, 32767.0).astype(np.int16)
+        return mixed.tobytes()
 
     try:
         await asyncio.wait_for(ready.wait(), timeout=10.0)
@@ -162,9 +246,13 @@ async def run_pre_tts_resumption_profile(
             async def _sender():
                 nonlocal chunks_dropped
                 t0 = time.perf_counter()
-                for idx, off in enumerate(range(0, len(full_pcm), chunk_bytes)):
+                idx = 0
+                for off in range(0, len(full_pcm), chunk_bytes):
                     chunk = full_pcm[off : off + chunk_bytes]
+                    if len(chunk) < chunk_bytes:
+                        chunk = chunk + bytes(chunk_bytes - len(chunk))
                     target = t0 + idx * 0.020
+                    idx += 1
                     if jitter_ms > 0:
                         target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
                     dt = target - time.perf_counter()
@@ -173,10 +261,31 @@ async def run_pre_tts_resumption_profile(
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         continue
-                    if one_way_ms > 0 and idx == 0:
+                    if one_way_ms > 0 and idx == 1:
                         await asyncio.sleep(one_way_ms / 1000.0)
-                    await ws.send(chunk)
+                    await ws.send(_mix_echo(chunk))
                 stream_done.set()
+
+                # In hands-free echo mode, keep streaming mic frames (carrying reverberant
+                # speaker echo) until Turn-2 playback completes so EchoCancelIn and
+                # AcousticBargeIn are genuinely exercised under Turn-2 echo.
+                if echo_path is not None:
+                    zero_chunk = bytes(chunk_bytes)
+                    while not recv_done.is_set():
+                        target = t0 + idx * 0.020
+                        idx += 1
+                        if jitter_ms > 0:
+                            target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
+                        dt = target - time.perf_counter()
+                        if dt > 0:
+                            await asyncio.sleep(dt)
+                        if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
+                            chunks_dropped += 1
+                            continue
+                        try:
+                            await ws.send(_mix_echo(zero_chunk))
+                        except websockets.exceptions.ConnectionClosed:
+                            break
 
             async def _receiver():
                 nonlocal t1_stt_final_t, t2_stt_final_t
@@ -185,50 +294,56 @@ async def run_pre_tts_resumption_profile(
                 nonlocal t2_audio_bytes, t2_audio_frames, t2_tts_start_count
                 nonlocal interrupted_msgs
 
-                deadline = time.perf_counter() + 28.0
-                while time.perf_counter() < deadline:
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
-                    except asyncio.TimeoutError:
-                        if stream_done.is_set() and t2_first_audio_t is not None and t2_last_audio_t is not None:
-                            if (time.perf_counter() - t2_last_audio_t) >= 0.8:
-                                break
-                        continue
-                    except websockets.exceptions.ConnectionClosed:
-                        break
-
-                    now = time.perf_counter()
-                    if isinstance(raw, str):
+                deadline = time.perf_counter() + 30.0
+                try:
+                    while time.perf_counter() < deadline:
                         try:
-                            msg = json.loads(raw)
-                        except Exception:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
+                        except asyncio.TimeoutError:
+                            if stream_done.is_set() and t2_first_audio_t is not None and t2_last_audio_t is not None:
+                                if (time.perf_counter() - t2_last_audio_t) >= 0.9:
+                                    break
                             continue
-                        ws_json_msgs.append((now, msg))
-                        mtype = msg.get("type")
-                        if mtype == "stt.final":
-                            text = str(msg.get("text", "")).strip()
-                            stt_final_texts.append(text)
-                            if len(stt_final_texts) == 1:
-                                t1_stt_final_t = now
-                            elif len(stt_final_texts) >= 2 and t2_stt_final_t is None:
-                                t2_stt_final_t = now
-                        elif mtype == "tts.start":
-                            if t2_stt_final_t is None:
-                                t1_tts_start_count += 1
-                            else:
-                                t2_tts_start_count += 1
-                        elif mtype == "interrupted":
-                            interrupted_msgs += 1
-                    else:
-                        if t2_stt_final_t is None:
-                            t1_audio_bytes += len(raw)
-                            t1_audio_frames += 1
+                        except websockets.exceptions.ConnectionClosed:
+                            break
+
+                        now = time.perf_counter()
+                        if isinstance(raw, str):
+                            try:
+                                msg = json.loads(raw)
+                            except Exception:
+                                continue
+                            ws_json_msgs.append((now, msg))
+                            mtype = msg.get("type")
+                            if mtype == "stt.final":
+                                text = str(msg.get("text", "")).strip()
+                                stt_final_texts.append(text)
+                                if len(stt_final_texts) == 1:
+                                    t1_stt_final_t = now
+                                elif len(stt_final_texts) >= 2 and t2_stt_final_t is None:
+                                    t2_stt_final_t = now
+                            elif mtype == "tts.start":
+                                if t2_stt_final_t is None:
+                                    t1_tts_start_count += 1
+                                else:
+                                    t2_tts_start_count += 1
+                            elif mtype == "interrupted":
+                                interrupted_msgs += 1
                         else:
-                            if t2_first_audio_t is None:
-                                t2_first_audio_t = now
-                            t2_last_audio_t = now
-                            t2_audio_bytes += len(raw)
-                            t2_audio_frames += 1
+                            if echo_path is not None:
+                                samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32).tolist()
+                                echo_pending.extend(samples)
+                            if t2_stt_final_t is None:
+                                t1_audio_bytes += len(raw)
+                                t1_audio_frames += 1
+                            else:
+                                if t2_first_audio_t is None:
+                                    t2_first_audio_t = now
+                                t2_last_audio_t = now
+                                t2_audio_bytes += len(raw)
+                                t2_audio_frames += 1
+                finally:
+                    recv_done.set()
 
             await asyncio.gather(_sender(), _receiver())
     finally:
@@ -252,6 +367,7 @@ async def run_pre_tts_resumption_profile(
     llm_cancelled = int(getattr(llm_proc, "cancelled", 0)) if llm_proc is not None else 0
     tts_dropped_replies = int(getattr(tts_proc, "dropped_replies", 0)) if tts_proc is not None else 0
     tts_vad_dropped = int(getattr(tts_proc, "vad_dropped", 0)) if tts_proc is not None else 0
+    acoustic_bargein_triggers = int(getattr(ab_proc, "triggers", 0)) if ab_proc is not None else 0
 
     passed = (
         bool(t1_transcript)
@@ -263,11 +379,16 @@ async def run_pre_tts_resumption_profile(
         and t2_audio_bytes > 0
         and t2_v2v_ms is not None
         and t2_v2v_ms < 1000.0
+        and interrupted_msgs == 0
+        and acoustic_bargein_triggers == 0
+        and (not hands_free or len(stt_final_texts) == 2)
     )
 
-    return {
+    result = {
         "profile": name,
         "passed": passed,
+        "hands_free": hands_free,
+        "echo_cancel_active": ec_proc is not None,
         "resampler_backend": RESAMPLER_BACKEND,
         "network_sim": {
             "wire_sample_rate_hz": wire_sr,
@@ -291,6 +412,7 @@ async def run_pre_tts_resumption_profile(
             "tts_dropped_replies": tts_dropped_replies,
             "tts_vad_dropped": tts_vad_dropped,
             "interrupted_ws_msgs": interrupted_msgs,
+            "acoustic_bargein_triggers": acoustic_bargein_triggers,
         },
         "turn2": {
             "transcript": t2_transcript,
@@ -303,6 +425,14 @@ async def run_pre_tts_resumption_profile(
         "stt_final_count": len(stt_final_texts),
         "fallbacks": dict(wl.FALLBACKS),
     }
+    if echo_db is not None:
+        result["echo_sim"] = {
+            "echo_db": echo_db,
+            "echo_delay_ms": echo_delay_ms,
+            "rt60_ms": rt60_ms,
+            "echo_chunks_mixed": echo_chunks_mixed,
+        }
+    return result
 
 
 def main() -> int:
@@ -340,6 +470,21 @@ def main() -> int:
                 pause_ms=300.0,
                 seed=188,
             ),
+            "hands_free_3g_8k_reverb_pre_tts_resumption": await run_pre_tts_resumption_profile(
+                name="hands_free_3g_8k_reverb_pre_tts_resumption",
+                clip1_path=clip1,
+                clip2_path=clip2,
+                wire_sr=8000,
+                one_way_ms=90.0,
+                jitter_ms=30.0,
+                loss_pct=5.0,
+                pause_ms=420.0,
+                seed=189,
+                hands_free=True,
+                echo_db=-12.0,
+                echo_delay_ms=40.0,
+                rt60_ms=400.0,
+            ),
         }
 
     results = asyncio.run(_run_all())
@@ -349,7 +494,7 @@ def main() -> int:
         "scope_honesty": (
             "Loopback 127.0.0.1 WebSocket with real local CPU models (Silero VAD, "
             "faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low); "
-            "4G network RTT/jitter/loss simulated client-side."
+            "4G/3G network RTT/jitter/loss and reverberant room echo coupling simulated client-side."
         ),
         "all_passed": all_passed,
         "preload_ms": preload,
