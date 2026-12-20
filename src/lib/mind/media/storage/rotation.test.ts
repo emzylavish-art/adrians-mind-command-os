@@ -735,3 +735,72 @@ describe("media storage rotation honours Retry-After", () => {
     assert.equal(snapshot?.openUntil, new Date(clock + 120_000).toISOString());
   });
 });
+
+describe("storage rotation breaker settlement on local bookkeeping failures", () => {
+  it("closes the half-open trial and keeps the delivery when the audit write throws after a successful upload", async () => {
+    const { CircuitRegistry } = await import("../../integration-resilience.ts");
+    const { mkdirSync } = await import("node:fs");
+    const dir = mkdtempSync(join(tmpdir(), "mind-rot-audit-"));
+    const audit = join(dir, "audit-is-a-directory");
+    mkdirSync(audit);
+    const ledger = join(dir, "ledger.json");
+    setStorageAuditPath(audit);
+    setStorageLedgerPath(ledger);
+    setStorageConnectorDirectory(join(dir, "connectors"));
+    writeConfig(dir, [
+      { service: "google_drive", accountEmail: "d@example.com", capBytes: 10_000, order: 1, enabled: true },
+      { service: "dropbox", accountEmail: "x@example.com", capBytes: 10_000, order: 2, enabled: true },
+    ]);
+    let clock = 1_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:u-bookkeeping:storage:google_drive";
+    const providers = mockProviders({ quotas: {} });
+    const drive = providers.google_drive;
+    let uploading = false;
+    providers.google_drive = {
+      ...drive,
+      async upload() {
+        if (!uploading) throw new Error("Google Drive upload returned 503");
+        return { remoteId: "gd-1", remotePath: "/Media/x/shot.png", bytes: 50, service: "google_drive", accountEmail: "d@example.com" };
+      },
+    };
+    let dropboxUploads = 0;
+    const dropbox = providers.dropbox;
+    providers.dropbox = {
+      ...dropbox,
+      async upload(input) {
+        dropboxUploads += 1;
+        return { remoteId: "dbx-1", remotePath: "/Media/x/shot.png", bytes: input.bytes.byteLength, service: "dropbox", accountEmail: "x@example.com" };
+      },
+    };
+    const deps = {
+      providers,
+      env: { MIND_GOOGLE_DRIVE_TOKEN: "tok-drive", MIND_DROPBOX_TOKEN: "tok-dropbox" },
+      auditPath: audit,
+      ledgerPath: ledger,
+      configPath: join(dir, "accounts.json"),
+      circuits,
+    };
+    const input = { ownerId: "u-bookkeeping", bytes: new Uint8Array(50), fileName: "shot.png", mimeType: "image/png", folderSegments: ["media-test"] };
+
+    const opened = await storeMedia(input, deps);
+    assert.equal(opened.ok, true, "rotation falls through to the healthy destination and still stores");
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+
+    uploading = true;
+    const delivered = await storeMedia(input, deps);
+    assert.equal(delivered.ok, true, "a local audit failure must not turn a completed upload into a retry");
+    if (delivered.ok) {
+      assert.equal(delivered.service, "google_drive");
+      assert.equal(delivered.remoteId, "gd-1");
+      assert.match(delivered.bookkeepingWarning ?? "", /audit|bookkeeping|ledger/i);
+    }
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a completed upload closes the trial even when bookkeeping throws");
+    const before = dropboxUploads;
+    const next = await storeMedia(input, deps);
+    assert.equal(next.ok, true);
+    if (next.ok) assert.equal(next.service, "google_drive");
+    assert.equal(dropboxUploads, before, "the upload was not repeated into the alternate destination");
+  });
+});

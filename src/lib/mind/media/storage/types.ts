@@ -73,6 +73,8 @@ export type StoreMediaSuccess = {
   usedBytes: number;
   capBytes: number;
   switchedFrom?: StorageService;
+  /** Set when the provider accepted the upload but the local ledger/audit write failed. */
+  bookkeepingWarning?: string;
 };
 
 export type StoreMediaFailure = {
