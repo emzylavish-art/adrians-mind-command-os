@@ -685,7 +685,16 @@ export async function executeCustomChat(
     // Post-admission local guards never reached the provider: release any half-open trial lease.
     if (freeOpenRouter && !isOpenRouterFreeModel(selection.model)) { if (deps.circuits) deps.circuits.success(circuitKey); return { ...execution(), ok: false, error: OPENROUTER_FREE_MODEL_REQUIRED }; }
     if (deps.options?.images?.length || messages.some(message => message.images?.length)) { const imageReason = imageCapabilityBlockReason(publicRow(row).host, selection.model, row.model_capabilities); if (imageReason) { if (deps.circuits) deps.circuits.success(circuitKey); return { ...execution(), ok: false, error: imageReason }; } }
-    const request = buildProviderChatRequest(kind, key, selection.model, messages, freeOpenRouter, { ...deps.options, stream: Boolean(deps.onDelta) });
+    let request: ReturnType<typeof buildProviderChatRequest>;
+    try {
+      request = buildProviderChatRequest(kind, key, selection.model, messages, freeOpenRouter, { ...deps.options, stream: Boolean(deps.onDelta) });
+    } catch (error) {
+      // The request could not be built locally (attachment validation, token
+      // budget): nothing reached the provider, so release the admitted trial
+      // instead of recording an outage.
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return { ...execution(), ok: false, error: error instanceof Error ? error.message : "The request could not be built. Nothing was sent." };
+    }
     const res = await (deps.request || requestProvider)(row, request.path, {
       method: "POST",
       headers: request.headers,

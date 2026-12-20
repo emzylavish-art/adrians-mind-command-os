@@ -447,3 +447,26 @@ test("custom chat releases a half-open trial when the caller cancels its own req
   assert.equal(stopped.ok, false);
   assert.equal(circuits.snapshot("custom:" + id)?.state, "closed", "a caller cancel is not an upstream outage");
 });
+
+test("a local request-build throw after admission releases the half-open custom trial without sending", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 12_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const f = fixture();
+  const failing = { ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }) };
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, failing);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  let calls = 0;
+  // An answerTokens budget outside the adapter's accepted range makes
+  // buildProviderChatRequest throw after admission, before any transport.
+  const built = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now, options: { controls: { answerTokens: 50 } },
+    request: async () => { calls++; return { status: 200, text: "{}", requestId: null }; },
+  });
+  assert.equal(built.ok, false);
+  assert.equal(calls, 0, "the provider was never contacted");
+  assert.match(built.ok ? "" : built.error, /answer token budget/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local request-build throw is not an outage");
+});
