@@ -79,6 +79,7 @@ class FasterWhisperSTT(FrameProcessor):
                  pause_ms: float = 300.0, silence_rms: float = 400.0,
                  max_no_speech_prob: float | None = None,
                  min_avg_logprob: float | None = None,
+                 logprob_min_no_speech: float | None = None,
                  min_audio_rms: float | None = None, **kwargs):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
@@ -130,6 +131,9 @@ class FasterWhisperSTT(FrameProcessor):
         self.min_avg_logprob = self._parse_opt_float(
             min_avg_logprob, "VS_WHISPER_MIN_LOGPROB"
         )
+        self.logprob_min_no_speech = self._parse_opt_float(
+            logprob_min_no_speech, "VS_WHISPER_LOGPROB_MIN_NO_SPEECH"
+        )
         self.min_audio_rms = self._parse_opt_float(
             min_audio_rms, "VS_WHISPER_MIN_RMS"
         )
@@ -160,8 +164,13 @@ class FasterWhisperSTT(FrameProcessor):
                 continue
             alp = getattr(s, "avg_logprob", None)
             if self.min_avg_logprob is not None and alp is not None and alp < self.min_avg_logprob:
-                self.filtered_segments += 1
-                continue
+                # Joint gate: when logprob_min_no_speech is set, preserve low-no_speech_prob
+                # degraded speech (e.g. 8 kHz 3G packet-dropped turns) while still dropping
+                # silence/reverb hallucinations (nsp >= gate) or extreme gibberish (< min - 0.8).
+                gate = self.logprob_min_no_speech
+                if gate is None or nsp is None or nsp >= gate or alp < (self.min_avg_logprob - 0.8):
+                    self.filtered_segments += 1
+                    continue
             kept.append(txt)
         return " ".join(kept).strip()
 

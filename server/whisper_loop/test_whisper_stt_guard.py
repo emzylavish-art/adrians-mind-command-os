@@ -98,3 +98,21 @@ def test_faster_whisper_stt_preserves_bargein_audio_across_interruption_frame():
         assert len(tx) == 1 and tx[0].text == "What is the weather like in Lagos?"
 
     asyncio.run(_run())
+
+
+def test_filter_segments_joint_logprob_no_speech_preserves_degraded_3g_speech():
+    """Low no_speech_prob degraded 8 kHz 3G speech is kept while reverb hallucinations and extreme gibberish drop."""
+    stt = FasterWhisperSTT(
+        max_no_speech_prob=0.6,
+        min_avg_logprob=-1.0,
+        logprob_min_no_speech=0.35,
+    )
+    segs = [
+        SimpleNamespace(text=" Hello my fellow man.", no_speech_prob=0.17, avg_logprob=-1.321),
+        SimpleNamespace(text=" Thank you.", no_speech_prob=0.52, avg_logprob=-1.26),
+        SimpleNamespace(text=" Thanks for watching.", no_speech_prob=0.78, avg_logprob=-0.40),
+        SimpleNamespace(text=" gibberish", no_speech_prob=0.12, avg_logprob=-2.10),
+    ]
+    out = stt._filter_segments(segs)
+    assert out == "Hello my fellow man."
+    assert stt.filtered_segments == 3
