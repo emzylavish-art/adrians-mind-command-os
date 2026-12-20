@@ -1663,3 +1663,37 @@ def test_large_lag_jump_resets_poisoned_erl_and_tail():
         for fr in pushed[-10:]
     ]
     assert max(tail_rms) < 100.0
+
+
+def test_large_lag_jump_preserves_healthy_erl_across_handoff_and_jitter():
+    """On a >40 ms lag jump (e.g. Wi-Fi 26 ms -> 3G 220 ms handoff or 45 ms 3G jitter step),
+    lag-dependent reference envelopes must reset, but a healthy learned _level_erl consistent
+    with echo at the new lag must be preserved so quiet onset frames cannot re-seed ERL to ~0.01."""
+    rng = np.random.default_rng(1650)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 8000.0, int(1.5 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    # Healthy Wi-Fi ERL (~0.0625 for -12 dB echo) locked at 26 ms
+    ec.last_lag = int(0.026 * SR)
+    ec._erl_hist.extend([0.060, 0.062, 0.063, 0.064, 0.061, 0.0625, 0.063])
+    ec._level_erl = 0.0625
+    ec._level_tail = 5.0e10
+    ec._level_env = 5.0e10
+    ec._level_gate_env = 5.0e10
+    hist_len_before = len(ec._erl_hist)
+
+    # Feed 25 frames of -12 dB echo at new 220 ms 3G lag (handoff +194 ms)
+    d = int(0.220 * SR)
+    for i in range(25):
+        t_end = 0.40 + i * 0.02
+        src_end = int(round(t_end * SR)) - d
+        mic = x[src_end - 320:src_end] * 0.25
+        ec._echo_dominated(mic, t_end, dt_active=False)
+
+    # Lag jumped cleanly to 220 ms, envelopes reset, AND healthy _erl_hist/_level_erl preserved
+    assert ec.last_lag is not None and abs(ec.last_lag * 1000.0 / SR - 220.0) <= 5.0
+    assert ec._level_erl is not None and 0.05 <= ec._level_erl <= 0.08
+    assert len(ec._erl_hist) == hist_len_before
+    assert ec._level_tail == 0.0

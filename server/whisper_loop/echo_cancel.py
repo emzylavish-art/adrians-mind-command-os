@@ -236,13 +236,20 @@ class EchoCancelIn(FrameProcessor):
                         self.last_lag = lag
                         self._lag_cand = None
                         self._lag_cand_streak = 0
-                        # Re-measure ERL and reference tail at the new lag so a wrong initial
-                        # lag (or stale pre-handoff tail) cannot leave _level_erl poisoned.
-                        self._erl_hist.clear()
-                        self._level_erl = None
+                        # Reset lag-dependent reference envelopes at the new lag.
                         self._level_tail = 0.0
                         self._level_env = 0.0
                         self._level_gate_env = 0.0
+                        # Only reset learned ERL when it is inconsistent/poisoned low at the new
+                        # lag; preserve healthy room ERL across Wi-Fi<->3G handoffs and >40 ms 3G
+                        # jitter excursions so lag jumps do not drop level-gate protection or
+                        # re-seed _level_erl from a single noisy/quiet frame.
+                        if self._level_erl is not None:
+                            rr_new = self.ref.read(t_end - lag / SR, len(mic))
+                            r_e_new = float(rr_new @ rr_new)
+                            if r_e_new > 1e6 and float(mic @ mic) > 1.8 * self._level_erl * r_e_new:
+                                self._erl_hist.clear()
+                                self._level_erl = None
                     else:
                         use_lag = self.last_lag
                         self.lag_jumps_blocked += 1
