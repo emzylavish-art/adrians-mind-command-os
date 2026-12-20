@@ -263,13 +263,13 @@ export function CodeIde(props: {
         {props.matches.map((path) => <button key={path} type="button" className="code-ide-match" onClick={() => props.onOpenMatch(path)}>Match: {path}</button>)}
       </aside>
       <section>
-        <div className="code-ide-tabs" role="tablist" aria-label="Open files">
+        <div className="code-ide-tabs" role="group" aria-label="Open files">
           {props.tabs.map(({ id, path, workspace, cwd }) => (
-            <div key={id} className="code-ide-tab" role="presentation" title={`${workspace} ${cwd || ""} ${path}`}>
-              <button type="button" role="tab" aria-selected={id === props.selectedId} onClick={() => props.onSelectTab(id)}>
+            <div key={id} className="code-ide-tab" title={`${workspace} ${cwd || ""} ${path}`}>
+              <button type="button" aria-pressed={id === props.selectedId} aria-label={`${path} · ${workspace}${cwd ? ` · ${cwd}` : ""}${props.dirty.includes(id) ? " · unsaved changes" : ""}`} onClick={() => props.onSelectTab(id)}>
                 {path.split("/").at(-1)}{props.dirty.includes(id) ? " •" : ""}
               </button>
-              <button type="button" aria-label={`Close ${path}`} onClick={() => props.onCloseTab(id)}>×</button>
+              <button type="button" aria-label={`Close ${path} · ${workspace}${cwd ? ` · ${cwd}` : ""}`} onClick={() => props.onCloseTab(id)}>×</button>
             </div>
           ))}
           {!props.tabs.length ? <span className="code-ide-empty">No file open</span> : null}
