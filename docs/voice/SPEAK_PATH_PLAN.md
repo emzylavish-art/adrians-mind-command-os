@@ -2125,3 +2125,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 410.1 ms, `pipecat_ws` 11.1 ms, `whisper_loop` 2.0 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 58.5 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
   - **Honest scope note**: Loopback `127.0.0.1` CLI subprocess with `--real-local --hands-free` (synthetic linear 40 ms / 0.35-gain speaker-to-mic delay line + real recorded JFK speech fixture); not a physical room, speaker, microphone, cellular WAN, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 214 — CLI subprocess `--real-local --wire-sample-rate 8000` narrowband phone-rate e2e smoke test** (`server/pipecat/test_ws_server.py`):
+  - **What was added**: `test_ws_server_cli_subprocess_real_local_narrowband_8k` launches `server/pipecat/ws_server.py --host 127.0.0.1 --port <ephemeral> --mode pipecat --real-local --wire-sample-rate 8000` as a real subprocess, streams 2.5 s of real recorded human speech (`fixtures/audio/probe_clip_24k.pcm`, JFK inaugural address resampled 24 kHz -> 8 kHz PCM16 in 320 B / 20 ms narrowband wire frames) + 0.9 s trailing silence, verifies server-side 8 kHz -> 16 kHz upsampling into Silero VAD + FasterWhisper STT + LocalLLM + Piper TTS + 16 kHz -> 8 kHz wire downsampling, verifies JSON barge-in (`{"type": "bargein", "id": "cli-nb8k-bi-1"}`) cancels live 8 kHz Piper TTS mid-reply with correlated `{"type": "interrupted", "id": "cli-nb8k-bi-1"}`, verifies Turn-3 recovery on the same connection with fresh 8 kHz Piper TTS PCM16 audio, and verifies clean `SIGTERM` shutdown (exit `0`, no traceback).
+  - **Measured CLI `--real-local --wire-sample-rate 8000` subprocess results**:
+    - Startup ready (preload + warmup): `2220.5 ms`.
+    - Turn 1 (8 kHz narrowband speech -> 8 kHz PCM16 wire audio): `turn1_transcript = "And so my fellow American."`, `turn1_audio_bytes = 33,920 B` (`2120.0 ms` @ 8 kHz PCM16, `rms = 6542.8`), `stt_to_first_audio_ms = 303.6 ms`, `speech_end_to_first_audio_ms = 478.9 ms`.
+    - Turn 2 JSON barge-in: `pre_bi_audio_bytes = 640 B`, `bargein_ack_ms = 12.8 ms`, `post_bi_audio_before_ack = 640 B`, `post_ack_audio = 0 B`.
+    - Turn 3 recovery: `turn3_audio_bytes = 57,600 B`.
+    - SIGTERM shutdown: exit rc `0`, `sigterm_shutdown_ms = 314.0 ms`.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q -r w`): **219 passed, 7 warnings in 73.66s** (**0 warnings** from repo code; all 7 are upstream `websockets.legacy` / `WebSocketServerProtocol` deprecations in `.venv`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 402.2 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 51.7 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+  - **Honest scope note**: Loopback `127.0.0.1` CLI subprocess with `--real-local --wire-sample-rate 8000` (real recorded JFK speech fixture resampled to 8 kHz PCM16 wire frames); not a live PSTN/cellular WAN link or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

@@ -2964,3 +2964,245 @@ def test_ws_server_cli_subprocess_real_local_hands_free_acoustic_bargein():
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+def test_ws_server_cli_subprocess_real_local_narrowband_8k():
+    """Real subprocess CLI --real-local --wire-sample-rate 8000 narrowband phone-rate e2e smoke test:
+    launch ws_server.py --real-local --wire-sample-rate 8000 on an ephemeral 127.0.0.1 port,
+    stream real recorded human speech (fixtures/audio/probe_clip_24k.pcm resampled to 8 kHz PCM16,
+    320 B / 20 ms wire frames), verify server-side 8 kHz -> 16 kHz upsampling into Silero VAD +
+    FasterWhisper STT + LocalLLM + Piper TTS + 16 kHz -> 8 kHz wire downsampling, verify JSON
+    barge-in cancels live 8 kHz Piper TTS mid-reply with correlation id, verify Turn-3 recovery
+    with fresh 8 kHz Piper TTS audio, and verify clean SIGTERM shutdown (exit 0, no traceback)."""
+    import os
+    import signal
+    import subprocess
+    import time
+    import numpy as np
+
+    from ws_server import resample_pcm16_mono
+
+    repo_root = Path(__file__).resolve().parents[2]
+    server_script = str(Path(__file__).with_name("ws_server.py"))
+    fixture_path = repo_root / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    raw_24k = fixture_path.read_bytes()
+    speech_8k = resample_pcm16_mono(raw_24k, 24000, 8000)
+    # First 2.5 s of JFK speech at 8 kHz PCM16 + 0.9 s trailing silence for Silero VAD end-of-speech
+    speech_part = speech_8k[: int(8000 * 2.5) * 2]
+    silence_part = b"\x00\x00" * int(8000 * 0.9)
+    wire_chunk_bytes = 320  # 20 ms @ 8 kHz mono PCM16 (160 samples)
+
+    port = _free_port()
+    env = os.environ.copy()
+    env.update(
+        {
+            "VS_VAD": "silero",
+            "VS_WHISPER_STT": "faster",
+            "VS_WHISPER_LLM": "llama",
+            "VS_WHISPER_TTS": "piper",
+            "VS_ECHO_GUARD": "off",
+        }
+    )
+
+    t_launch = time.monotonic()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            server_script,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--mode",
+            "pipecat",
+            "--real-local",
+            "--wire-sample-rate",
+            "8000",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+
+    async def _client_session() -> dict:
+        ws = None
+        connect_deadline = time.monotonic() + 60.0
+        while ws is None:
+            assert proc.poll() is None, f"ws_server.py --real-local --wire-sample-rate 8000 exited early rc={proc.returncode}"
+            try:
+                ws = await websockets.connect(f"ws://127.0.0.1:{port}", max_size=None)
+            except OSError:
+                if time.monotonic() > connect_deadline:
+                    raise
+                await asyncio.sleep(0.1)
+        ready_ms = (time.monotonic() - t_launch) * 1000.0
+
+        async with ws:
+            first = await asyncio.wait_for(ws.recv(), timeout=5.0)
+            assert isinstance(first, str), f"expected pipeline.mode JSON handshake, got {type(first)}"
+            assert json.loads(first) == {"type": "pipeline.mode", "mode": "pipecat"}
+
+            # Turn 1: stream 8 kHz narrowband PCM16 at real-time 20 ms cadence (320 B/frame)
+            turn1_events: list[dict] = []
+            turn1_chunks: list[bytes] = []
+            t_first_audio: float | None = None
+            t_stt_final: float | None = None
+            t_speech_end: float | None = None
+
+            async def _recv_turn1():
+                nonlocal t_first_audio, t_stt_final
+                deadline = time.monotonic() + 25.0
+                quiet_after_audio_deadline: float | None = None
+                while time.monotonic() < deadline:
+                    timeout = 0.25 if quiet_after_audio_deadline is not None else 0.5
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=timeout)
+                    except asyncio.TimeoutError:
+                        if quiet_after_audio_deadline is not None and time.monotonic() >= quiet_after_audio_deadline:
+                            break
+                        continue
+                    if isinstance(msg, bytes):
+                        if t_first_audio is None:
+                            t_first_audio = time.monotonic()
+                        turn1_chunks.append(msg)
+                        quiet_after_audio_deadline = time.monotonic() + 0.5
+                    else:
+                        ev = json.loads(msg)
+                        turn1_events.append(ev)
+                        if ev.get("type") == "stt.final" and t_stt_final is None:
+                            t_stt_final = time.monotonic()
+
+            recv_task = asyncio.create_task(_recv_turn1())
+            for i in range(0, len(speech_part), wire_chunk_bytes):
+                await ws.send(speech_part[i : i + wire_chunk_bytes])
+                await asyncio.sleep(0.020)
+            t_speech_end = time.monotonic()
+            for i in range(0, len(silence_part), wire_chunk_bytes):
+                await ws.send(silence_part[i : i + wire_chunk_bytes])
+                await asyncio.sleep(0.020)
+            await recv_task
+
+            turn1_pcm = b"".join(turn1_chunks)
+            turn1_audio_bytes = len(turn1_pcm)
+            stt_finals = [e.get("text", "") for e in turn1_events if e.get("type") == "stt.final"]
+            assert stt_finals and any(str(t).strip() for t in stt_finals), (
+                f"expected non-empty stt.final from 8 kHz narrowband speech, got {turn1_events}"
+            )
+            assert turn1_audio_bytes > 1600 and turn1_audio_bytes % 2 == 0, (
+                f"expected valid 8 kHz Piper TTS PCM16 audio (>1600 B, even), got {turn1_audio_bytes} B; events={turn1_events}"
+            )
+            t1_rms = float(np.sqrt(np.mean(np.frombuffer(turn1_pcm, dtype=np.int16).astype(np.float64) ** 2)))
+            assert t1_rms > 200.0, f"expected audible 8 kHz TTS output (rms > 200), got {t1_rms:.1f}"
+            assert t_first_audio is not None and t_speech_end is not None
+            stt_to_first_audio_ms = (
+                round((t_first_audio - t_stt_final) * 1000.0, 1) if t_stt_final is not None else None
+            )
+            speech_end_to_first_audio_ms = round((t_first_audio - t_speech_end) * 1000.0, 1)
+
+            # Turn 2: trigger a longer reply and barge in right after first 8 kHz TTS chunk arrives
+            await ws.send(json.dumps({"type": "text", "text": "Count slowly from one to fifteen in words."}))
+            pre_bi_audio_bytes = 0
+            bi_deadline = time.monotonic() + 20.0
+            while time.monotonic() < bi_deadline:
+                msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                if isinstance(msg, bytes):
+                    pre_bi_audio_bytes += len(msg)
+                    break
+
+            assert pre_bi_audio_bytes > 0, "expected 8 kHz Piper TTS audio before sending barge-in"
+            t_bi = time.monotonic()
+            await ws.send(json.dumps({"type": "bargein", "id": "cli-nb8k-bi-1"}))
+
+            bargein_ack_ms: float | None = None
+            post_bi_audio_before_ack = 0
+            ack_deadline = time.monotonic() + 5.0
+            while time.monotonic() < ack_deadline:
+                msg = await asyncio.wait_for(ws.recv(), timeout=2.0)
+                if isinstance(msg, bytes):
+                    post_bi_audio_before_ack += len(msg)
+                else:
+                    ev = json.loads(msg)
+                    if ev == {"type": "interrupted", "id": "cli-nb8k-bi-1"}:
+                        bargein_ack_ms = round((time.monotonic() - t_bi) * 1000.0, 1)
+                        break
+
+            assert bargein_ack_ms is not None, "missing interrupted ack with id cli-nb8k-bi-1"
+
+            # Drain briefly to ensure 8 kHz TTS audio stopped after barge-in ack
+            post_ack_audio = 0
+            drain_until = time.monotonic() + 0.4
+            while time.monotonic() < drain_until:
+                try:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=0.1)
+                except asyncio.TimeoutError:
+                    continue
+                if isinstance(msg, bytes):
+                    post_ack_audio += len(msg)
+            assert post_ack_audio <= 2048, f"8 kHz TTS audio did not stop after barge-in ack: {post_ack_audio} B"
+
+            # Turn 3: verify clean recovery on the same 8 kHz connection with fresh Piper TTS audio
+            await ws.send(json.dumps({"type": "text", "text": "Say hello."}))
+            t3_audio_bytes = 0
+            t3_events: list[dict] = []
+            t3_deadline = time.monotonic() + 15.0
+            t3_quiet: float | None = None
+            while time.monotonic() < t3_deadline:
+                try:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    if t3_quiet is not None and time.monotonic() >= t3_quiet:
+                        break
+                    continue
+                if isinstance(msg, bytes):
+                    t3_audio_bytes += len(msg)
+                    t3_quiet = time.monotonic() + 0.4
+                else:
+                    t3_events.append(json.loads(msg))
+
+            assert t3_audio_bytes > 800, (
+                f"expected fresh 8 kHz Piper TTS audio after barge-in recovery, got {t3_audio_bytes} B; events={t3_events}"
+            )
+
+        return {
+            "wire_sample_rate": 8000,
+            "ready_ms": round(ready_ms, 1),
+            "turn1_transcript": stt_finals[0],
+            "turn1_audio_bytes": turn1_audio_bytes,
+            "turn1_audio_ms": round(turn1_audio_bytes / (8000 * 2) * 1000.0, 1),
+            "turn1_rms": round(t1_rms, 1),
+            "stt_to_first_audio_ms": stt_to_first_audio_ms,
+            "speech_end_to_first_audio_ms": speech_end_to_first_audio_ms,
+            "pre_bi_audio_bytes": pre_bi_audio_bytes,
+            "bargein_ack_ms": bargein_ack_ms,
+            "post_bi_audio_before_ack": post_bi_audio_before_ack,
+            "post_ack_audio": post_ack_audio,
+            "turn3_audio_bytes": t3_audio_bytes,
+        }
+
+    try:
+        metrics = asyncio.run(_client_session())
+        t_sig = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        try:
+            rc = proc.wait(timeout=15.0)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("ws_server.py --real-local --wire-sample-rate 8000 did not exit within 15 s of SIGTERM")
+        shutdown_ms = round((time.monotonic() - t_sig) * 1000.0, 1)
+        _out, err = proc.communicate(timeout=5.0)
+        assert rc == 0, f"ws_server.py --real-local --wire-sample-rate 8000 exited rc={rc} after SIGTERM; stderr tail: {err[-1500:]}"
+        assert "Traceback" not in err, f"traceback on SIGTERM shutdown: {err[-1500:]}"
+        metrics["sigterm_rc"] = rc
+        metrics["sigterm_shutdown_ms"] = shutdown_ms
+        print(f"cli_subprocess_real_local_narrowband_8k metrics: {metrics}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
