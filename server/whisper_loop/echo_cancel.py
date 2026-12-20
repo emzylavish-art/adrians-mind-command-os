@@ -49,6 +49,12 @@ class PlaybackRef:
         self.segs = out; self.play_end = min(self.play_end, now)
         self.cut_active = True
 
+    def reset(self) -> None:
+        """Clear all buffered playback segments (e.g. on client disconnect/reconnect)."""
+        self.segs.clear()
+        self.play_end = 0.0
+        self.cut_active = True
+
     def read(self, t_end: float, n: int) -> np.ndarray:
         """n samples of playback ending at wall time t_end (zeros where nothing played)."""
         y = np.zeros(n); t0 = t_end - n / SR
@@ -189,6 +195,33 @@ class EchoCancelIn(FrameProcessor):
         self.lag_jumps_blocked = 0
         self._last_rho: float | None = None
         self.corr_dt_rejected = 0
+
+    def reset(self, clear_ref: bool = True) -> None:
+        """Reset adaptive filter and echo-path tracking state for a new client/audio route.
+
+        Preserves static configuration and cumulative telemetry counters.
+        """
+        if hasattr(self.guard, "reset"):
+            self.guard.reset()
+        if clear_ref:
+            self.ref.reset()
+        self.mic_hist = np.zeros(0)
+        self.last_lag = None
+        self._lag_cand = None
+        self._lag_cand_streak = 0
+        self._last_rho = None
+        self._level_tail = 0.0
+        self._level_env = 0.0
+        self._level_gate_env = 0.0
+        self._erl_hist.clear()
+        self._level_erl = None
+        self._soft_knee_gain = 0.0
+        self._level_active = False
+        self._last_eff_ratio = None
+        self._aec_converged = False
+        self._conv_streak = 0
+        self._last_resets = getattr(self.guard, "resets", 0)
+        self._reset_copies = 0
 
     def _echo_dominated(self, mic: np.ndarray, t_end: float, dt_active: bool = False) -> bool:
         self._last_rho = None

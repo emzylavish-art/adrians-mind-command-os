@@ -258,6 +258,7 @@ async def run_multiturn_net_case(
     net = start_net
     handoff_t: float | None = None
     lag_trace: list[tuple[float, str, float | None]] = []
+    ec_stats: dict | None = None
 
     t1_stt_text = None
     t1_first_audio_t = None
@@ -497,6 +498,7 @@ async def run_multiturn_net_case(
                     if tick * chunk_ms >= 28000:
                         break
 
+            ec_stats = _ec_stats(ec_proc)
             recv_task.cancel()
             try:
                 await recv_task
@@ -506,7 +508,8 @@ async def run_multiturn_net_case(
         await worker.queue_frame(EndFrame())
         await asyncio.wait_for(server_task, timeout=10.0)
 
-    ec_stats = _ec_stats(ec_proc)
+    if ec_stats is None:
+        ec_stats = _ec_stats(ec_proc)
     final_net = net
     lag_by_net: dict[str, list[float]] = collections.defaultdict(list)
     for _, nname, lv in lag_trace:

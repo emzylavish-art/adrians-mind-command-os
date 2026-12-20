@@ -555,7 +555,10 @@ def build_ws_processors(
             if bargein_ref is not None:
                 bargein_ref.reset()
             if ec_ref is not None:
-                ec_ref.ref.cut()
+                if hasattr(ec_ref, "reset"):
+                    ec_ref.reset(clear_ref=True)
+                else:
+                    ec_ref.ref.cut()
             if fwd is not None:
                 fwd.drop_pending()
             if isinstance(ser, RawPcmSpeakSerializer):

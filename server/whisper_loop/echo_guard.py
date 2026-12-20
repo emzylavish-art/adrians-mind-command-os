@@ -80,6 +80,16 @@ class NlmsEchoGuard:
         self.mic_hist = np.zeros(self.win); self.res_hist = np.zeros(self.win); self.bg_hist = np.zeros(self.win)
         self.adapt = True  # caller may freeze adaptation (e.g. during detected double-talk)
 
+    def reset(self) -> None:
+        """Reset adaptive filter weights and audio histories for a new session/route."""
+        self.w.fill(0.0)
+        self.wf.fill(0.0)
+        self.buf.fill(0.0)
+        self.mic_hist.fill(0.0)
+        self.res_hist.fill(0.0)
+        self.bg_hist.fill(0.0)
+        self.adapt = True
+
     def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
         mic = mic.astype(np.float64); ref = ref.astype(np.float64)
         e = np.empty_like(mic); eb = np.empty_like(mic)
@@ -163,6 +173,24 @@ class MdfEchoGuard:
         self.mic_hist = np.zeros(self.win)
         self.res_hist = np.zeros(self.win)
         self.bg_hist = np.zeros(self.win)
+        self.adapt = True
+        self._m_rem = np.zeros(0, dtype=np.float64)
+        self._r_rem = np.zeros(0, dtype=np.float64)
+
+    def reset(self) -> None:
+        """Reset MDF foreground/background weights, PSDs, and block histories for a new session/route."""
+        self.W.fill(0.0)
+        self.Wf.fill(0.0)
+        self.X_hist.fill(0.0)
+        self.x_prev.fill(0.0)
+        self.psd.fill(0.0)
+        self.e_psd.fill(0.0)
+        self.y_psd.fill(0.0)
+        self.e_prev.fill(0.0)
+        self._fg_reset_streak = 0
+        self.mic_hist.fill(0.0)
+        self.res_hist.fill(0.0)
+        self.bg_hist.fill(0.0)
         self.adapt = True
         self._m_rem = np.zeros(0, dtype=np.float64)
         self._r_rem = np.zeros(0, dtype=np.float64)

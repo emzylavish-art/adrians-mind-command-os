@@ -2030,3 +2030,122 @@ def test_corr_hit_rejects_loud_near_end_speech_while_keeping_echo_gated():
     assert ec.corr_dt_rejected >= 1
     assert out_frames[30][0] > 4000.0
     assert out_frames[30][1] is not None and out_frames[30][1] > 4000.0
+
+
+def test_echo_guards_and_playback_ref_reset():
+    """MdfEchoGuard.reset(), NlmsEchoGuard.reset(), and PlaybackRef.reset() clear session
+    adaptive state and buffered playback while preserving config and cumulative counters."""
+    from echo_guard import MdfEchoGuard, NlmsEchoGuard
+
+    rng = np.random.default_rng(7)
+    ref = rng.standard_normal(320 * 10) * 4000.0
+    mic = np.roll(ref, 160) * 0.4
+
+    mdf = MdfEchoGuard(taps_ms=120, dual=True, postfilter=1.0)
+    for i in range(10):
+        mdf.process(mic[i * 320:(i + 1) * 320], ref[i * 320:(i + 1) * 320])
+    assert float(np.linalg.norm(mdf.W)) > 0.0
+    assert float(np.linalg.norm(mdf.psd)) > 0.0
+    copies_before = mdf.copies
+    mdf.adapt = False
+    mdf.reset()
+    assert float(np.linalg.norm(mdf.W)) == 0.0
+    assert float(np.linalg.norm(mdf.Wf)) == 0.0
+    assert float(np.linalg.norm(mdf.X_hist)) == 0.0
+    assert float(np.linalg.norm(mdf.psd)) == 0.0
+    assert float(np.linalg.norm(mdf.mic_hist)) == 0.0
+    assert mdf._fg_reset_streak == 0
+    assert mdf.adapt is True
+    assert len(mdf._m_rem) == 0 and len(mdf._r_rem) == 0
+    assert mdf.copies == copies_before
+
+    nlms = NlmsEchoGuard(taps_ms=60, dual=True)
+    nlms.process(mic[:640], ref[:640])
+    assert float(np.linalg.norm(nlms.w)) > 0.0
+    nlms.adapt = False
+    nlms.reset()
+    assert float(np.linalg.norm(nlms.w)) == 0.0
+    assert float(np.linalg.norm(nlms.wf)) == 0.0
+    assert float(np.linalg.norm(nlms.buf)) == 0.0
+    assert float(np.linalg.norm(nlms.mic_hist)) == 0.0
+    assert nlms.adapt is True
+
+    pr = PlaybackRef(clock=lambda: 10.0)
+    pr.write((np.ones(320, dtype=np.int16) * 1000).tobytes(), 16000, now=10.0)
+    assert len(pr.segs) == 1 and pr.play_end > 10.0 and pr.cut_active is False
+    pr.reset()
+    assert pr.segs == [] and pr.play_end == 0.0 and pr.cut_active is True
+
+
+def test_echo_cancel_reset_prevents_false_dt_on_room_route_change():
+    """Reconnecting on a louder/longer-delay echo path (-6 dB, 200 ms) after converging on a
+    quiet/short path (-18 dB, 40 ms) must not fire false vs_dt_rms stamps once EchoCancelIn.reset()
+    runs on client disconnect (Cycle 179)."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    async def _run_pair(do_reset: bool):
+        rng = np.random.default_rng(42)
+        raw = rng.standard_normal(16000 * 3)
+        tts = np.convolve(raw, np.ones(8) / 8.0, mode="same")
+        tts = (tts / (np.sqrt(np.mean(tts ** 2)) + 1e-9) * 6000.0).astype(np.int16)
+
+        ref = PlaybackRef(clock=lambda: 200.0)
+        ec = EchoCancelIn(
+            ref=ref, backend="mdf", taps_ms=480, maxlag_ms=360, postfilter=1.0,
+            level_k=4.0, level_lag_ms=60, level_cold_erle_db=10.0, level_cold_frames=3,
+            level_max_ratio=0.75, level_soft_knee=True, level_cut_release=True,
+            res_rho=0.6, res_gain=0.0, fg_reset_dt_guard=True, fg_reset_ratio=1.5, fg_reset_frames=3,
+        )
+
+        async def _feed(mic_arr, ref_arr, t0):
+            dt_stamps = 0
+            async def _cap(frame, direction=FrameDirection.DOWNSTREAM):
+                nonlocal dt_stamps
+                if isinstance(frame, InputAudioRawFrame):
+                    if (frame.metadata or {}).get("vs_dt_rms") is not None:
+                        dt_stamps += 1
+            ec.push_frame = _cap
+            t = t0
+            for i in range(len(mic_arr) // 320):
+                r_c = ref_arr[i * 320:(i + 1) * 320]
+                m_c = mic_arr[i * 320:(i + 1) * 320]
+                ec.ref.write(r_c.tobytes(), 16000, now=t)
+                t_end = t + 320 / 16000.0
+                ec.ref.clock = lambda _t=t_end: _t
+                f = InputAudioRawFrame(audio=m_c.tobytes(), sample_rate=16000, num_channels=1)
+                await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+                t = t_end
+            return dt_stamps
+
+        s1_ref = tts[:16000 * 2]
+        lag_a = int(0.040 * 16000)
+        s1_mic = np.zeros_like(s1_ref, dtype=np.float64)
+        s1_mic[lag_a:] = 0.125 * s1_ref[:-lag_a]
+        await _feed(np.clip(s1_mic, -32768, 32767).astype(np.int16), s1_ref, t0=200.0)
+        assert ec._aec_converged is True
+        assert ec.last_lag == lag_a
+
+        if do_reset:
+            ec.reset(clear_ref=True)
+            assert ec._aec_converged is False
+            assert ec.last_lag is None
+            assert ec._level_erl is None
+            assert float(np.linalg.norm(ec.guard.Wf)) == 0.0
+            assert ec.ref.segs == [] and ec.ref.cut_active is True
+        else:
+            ec.ref.cut(now=202.05)
+
+        s2_ref = tts[16000:16000 * 2]
+        lag_b = int(0.200 * 16000)
+        s2_mic = np.zeros_like(s2_ref, dtype=np.float64)
+        s2_mic[lag_b:] = 0.5 * s2_ref[:-lag_b]
+        dt_stamps = await _feed(np.clip(s2_mic, -32768, 32767).astype(np.int16), s2_ref, t0=202.10)
+        return ec, dt_stamps
+
+    _, dt_without_reset = asyncio.run(_run_pair(do_reset=False))
+    ec_reset, dt_with_reset = asyncio.run(_run_pair(do_reset=True))
+    assert dt_without_reset >= 4, f"expected stale-state repro to stamp >=4 false dt frames, got {dt_without_reset}"
+    assert dt_with_reset == 0, f"expected 0 false dt stamps after EchoCancelIn.reset(), got {dt_with_reset}"
+    assert ec_reset.last_lag == int(0.200 * 16000)
+    assert ec_reset._aec_converged is True

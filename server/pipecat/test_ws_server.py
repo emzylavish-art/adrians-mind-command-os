@@ -1084,3 +1084,82 @@ def test_ws_mid_speech_disconnect_and_fast_reconnect_zero_stale_audio():
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_ws_disconnect_handler_resets_echo_cancel_state():
+    """build_ws_processors disconnect hook must call EchoCancelIn.reset(clear_ref=True) so
+    a reconnecting client on a new room/route starts with clean MDF weights, lag, ERL, and PlaybackRef."""
+    from ws_server import build_ws_processors, build_ws_transport
+
+    class _FakeRef:
+        def __init__(self):
+            self.cuts = 0
+        def cut(self):
+            self.cuts += 1
+
+    class _FakeEchoCancel:
+        def __init__(self):
+            self.ref = _FakeRef()
+            self.resets: list[bool] = []
+        def reset(self, clear_ref: bool = True) -> None:
+            self.resets.append(clear_ref)
+
+    async def _run():
+        transport = build_ws_transport(host="127.0.0.1", port=0)
+        # Exercise real disconnect handler wiring directly with a fake EchoCancelIn
+        pushed: list = []
+        async def _fake_push(frame, direction=None):
+            pushed.append(frame)
+        transport.input().push_frame = _fake_push  # type: ignore[method-assign]
+
+        # Build once to register the transport disconnect wrapper, then swap ec_ref via real_local=False
+        # and verify _vs_disconnect_cb resets EchoCancelIn when present in real_local mode.
+        build_ws_processors(transport=transport, mode="pipecat", use_real_local=False)
+        assert hasattr(transport, "_vs_disconnect_cb")
+
+        # Also test hands_free=True real_local=True processor graph has EchoCancelIn wired to disconnect reset
+        import os
+        from ws_server import HANDS_FREE_ECHO_DEFAULTS
+        env_keys = (*HANDS_FREE_ECHO_DEFAULTS.keys(), "VS_VAD")
+        saved = {k: os.environ.get(k) for k in env_keys}
+        for k in HANDS_FREE_ECHO_DEFAULTS:
+            os.environ.pop(k, None)
+        os.environ["VS_VAD"] = "silero"
+        try:
+            transport2 = build_ws_transport(host="127.0.0.1", port=0)
+            procs = build_ws_processors(
+                transport=transport2, mode="pipecat", use_real_local=True, hands_free=True
+            )
+            ec = next((p for p in procs if type(p).__name__ == "EchoCancelIn"), None)
+            assert ec is not None
+            # Dirty EchoCancelIn + PlaybackRef state to simulate converged Session 1
+            ec.last_lag = 640
+            ec._level_erl = 0.015
+            ec._aec_converged = True
+            ec.guard.Wf[:] = 1.0 + 0.0j
+            ec.ref.write(b"\x10\x00" * 320, 16000)
+            assert len(ec.ref.segs) == 1
+
+            pushed2: list = []
+            async def _fake_push2(frame, direction=None):
+                pushed2.append(frame)
+            transport2.input().push_frame = _fake_push2  # type: ignore[method-assign]
+
+            await transport2._vs_disconnect_cb()  # type: ignore[attr-defined]
+            assert ec.last_lag is None
+            assert ec._level_erl is None
+            assert ec._aec_converged is False
+            assert float(abs(ec.guard.Wf).sum()) == 0.0
+            assert ec.ref.segs == [] and ec.ref.cut_active is True
+            assert any(
+                isinstance(f, InterruptionFrame) and (f.metadata or {}).get("source") == "disconnect"
+                for f in pushed2
+            )
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    asyncio.run(_run())
