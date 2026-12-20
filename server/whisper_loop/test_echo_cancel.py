@@ -1407,3 +1407,86 @@ def test_midcall_rtt_step_continuous_playback_both_directions():
         delay = _relock_delay_s(trace, 3.0, d2, tol_ms=25.0)
         assert delay is not None and delay <= 0.9, f"{d1}->{d2} re-lock delay {delay}"
         assert ec.lag_jumps_blocked >= 1
+
+
+def test_cold_start_pre_arrival_noise_does_not_poison_erl_or_stamp_vs_dt_rms():
+    """On high-RTT links (3G/4G), pre-arrival mic noise while mic_hist is already full and
+    last_lag is None must not poison _level_erl down to ~0.0005 or falsely stamp vs_dt_rms."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(157)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 8000, int(2.0 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.50)
+
+    ec = _hf_echo_cancel(ref)
+    pushed = []
+
+    async def push(f, d):
+        pushed.append(f)
+    ec.push_frame = push
+
+    async def drive():
+        # 1. Pre-fill mic_hist (25 frames = 500 ms > H=400 ms) with quiet ambient noise before TTS
+        for i in range(25):
+            t_end = 0.02 * (i + 1)
+            mic = rng.normal(0, 250, 320)
+            f = InputAudioRawFrame(audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                                   sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        # 2. TTS starts at t=0.50s; for 10 frames (200 ms) before 3G echo arrives, mic only has ~250 RMS noise
+        for i in range(10):
+            t_end = 0.52 + 0.02 * i
+            mic = rng.normal(0, 250, 320)
+            f = InputAudioRawFrame(audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                                   sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        assert ec.last_lag is None
+        assert ec._level_erl is None, f"pre-arrival noise poisoned _level_erl={ec._level_erl}"
+        assert all("vs_dt_rms" not in (fr.metadata or {}) for fr in pushed)
+
+        # 3. Real -12 dB echo arrives at 220 ms lag; must lock and learn true ERL (~0.0625) without false vs_dt_rms
+        d = int(0.220 * SR)
+        for i in range(15):
+            t_end = 0.72 + 0.02 * i
+            src_end = int(round((t_end - 0.50) * SR)) - d
+            mic = x[src_end - 320:src_end] * 0.25
+            f = InputAudioRawFrame(audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                                   sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+    asyncio.run(drive())
+    assert ec.last_lag is not None and abs(ec.last_lag * 1000.0 / SR - 220.0) <= 10.0
+    assert ec._level_erl is not None and 0.03 <= ec._level_erl <= 0.15
+    assert all("vs_dt_rms" not in (fr.metadata or {}) for fr in pushed)
+
+
+def test_cold_start_lag_recovery_when_level_erl_is_none():
+    """Before _level_erl is established, a bogus initial last_lag must recover immediately onto
+    the true echo lag without incrementing lag_jumps_blocked."""
+    rng = np.random.default_rng(1570)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 6000, int(1.5 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    # Seed a bogus 10 ms initial lag while _level_erl is still None
+    ec.last_lag = int(0.010 * SR)
+    ec._level_erl = None
+
+    d = int(0.200 * SR)
+    for i in range(25):
+        t_end = 0.30 + i * 0.02
+        src_end = int(round(t_end * SR)) - d
+        mic = x[src_end - 320:src_end] * 0.25
+        ec._echo_dominated(mic, t_end, dt_active=False)
+
+    assert ec.last_lag is not None and abs(ec.last_lag * 1000.0 / SR - 200.0) <= 5.0
+    assert ec.lag_jumps_blocked == 0

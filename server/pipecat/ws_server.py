@@ -345,8 +345,12 @@ class AcousticBargeIn(FrameProcessor):
                         inter.metadata["source"] = "acoustic"
                         inter.metadata["trigger"] = "dt_fast"
                         await self.push_frame(inter, direction)
+                elif dt_rms is not None and float(dt_rms) >= 0.5 * self.fast_dt_min_rms:
+                    # Brief inter-syllable dip during confirmed double-talk: hold streak rather than hard-resetting
+                    pass
                 else:
-                    self._dt_streak = 0
+                    # Leaky decay (-1) tolerates single 20 ms 3G UL packet drops while still rejecting brief ambient taps
+                    self._dt_streak = max(0, self._dt_streak - 1)
         elif not self.monitor.speaking:
             self._dt_streak = 0
         await self.push_frame(frame, direction)

@@ -214,6 +214,11 @@ class EchoCancelIn(FrameProcessor):
                         self.last_lag = lag
                     self._lag_cand = None
                     self._lag_cand_streak = 0
+                elif self._level_erl is None:
+                    # Cold-start recovery: before ERL is established, do not pin onto a bogus initial lag
+                    self.last_lag = lag
+                    self._lag_cand = None
+                    self._lag_cand_streak = 0
                 elif (not dt_active or self._lag_jump_echo_consistent(mic, t_end, lag)) and best >= 0.30:
                     if self._lag_cand is not None and abs(lag - self._lag_cand) <= int(round(0.030 * SR)):
                         self._lag_cand_streak += 1
@@ -298,9 +303,13 @@ class EchoCancelIn(FrameProcessor):
             dt_guard = self._level_erl is not None and m_e >= min(self.level_k, 2.0) * self._level_erl * self._level_env
             r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
             if not dt_guard and float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
-                ratio = min(max(m_e / self._level_env, 1e-4), self.level_erl_cap)
-                self._erl_hist.append(ratio)
-                self._level_erl = float(np.median(self._erl_hist))
+                raw_ratio = m_e / self._level_env
+                # Before lag locks on high-RTT links, ignore <-23 dB pre-arrival mic noise so it
+                # cannot poison _level_erl down to ~0.0005 and trigger false double-talk on echo onset.
+                if self.res_rho is None or self.last_lag is not None or raw_ratio >= 0.005:
+                    ratio = min(max(raw_ratio, 1e-4), self.level_erl_cap)
+                    self._erl_hist.append(ratio)
+                    self._level_erl = float(np.median(self._erl_hist))
         return gated
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -453,6 +462,7 @@ class EchoCancelIn(FrameProcessor):
             _dt_gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
             if (not corr_hit and not level_hit
                     and self._level_erl is not None and _dt_gate_env > 1e6
+                    and (self.res_rho is None or self.last_lag is not None or len(self.mic_hist) < self.H)
                     and _m_e >= max(self.level_k or 4.0, 4.0) * self._level_erl * _dt_gate_env):
                 md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),

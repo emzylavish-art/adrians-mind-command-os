@@ -508,3 +508,49 @@ def test_hands_free_fast_dt_defaults_wired():
         bi = AcousticBargeIn(BotSpeechMonitor())
         assert bi.fast_dt_frames == 5
         assert bi.fast_dt_min_rms == 3500.0
+
+
+def test_acoustic_bargein_fast_dt_tolerates_syllable_dip_and_single_drop_but_rejects_taps():
+    """Leaky fast-DT streak tolerates a 20 ms syllable dip and single UL packet drop on 3G speech,
+    while still rejecting periodic 2-frame (40 ms) ambient tap/clatter bursts."""
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor
+
+    async def _run():
+        silence = b"\x00\x00" * 320
+
+        # 1. Periodic 2-frame ambient taps separated by 8 non-DT frames must never trigger (threshold=5)
+        mon1 = BotSpeechMonitor()
+        mon1.speaking = True
+        bi1 = AcousticBargeIn(mon1, fast_dt_frames=5, fast_dt_min_rms=3500.0)
+        bi1.push_frame = lambda *_a, **_kw: asyncio.sleep(0)  # type: ignore[method-assign]
+        for _ in range(5):
+            for rms in (6000.0, 5500.0, None, None, None, None, None, None, None, None):
+                f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+                if rms is not None:
+                    f.metadata["vs_dt_rms"] = rms
+                await bi1.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi1.bargeins == 0
+        assert mon1.speaking is True
+
+        # 2. Strong speech with 1 inter-syllable dip (2800 RMS >= 0.5*3500) and 1 UL drop (None) triggers fast
+        mon2 = BotSpeechMonitor()
+        mon2.speaking = True
+        bi2 = AcousticBargeIn(mon2, fast_dt_frames=5, fast_dt_min_rms=3500.0)
+        pushed2 = []
+        async def _cap(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed2.append(frame)
+        bi2.push_frame = _cap  # type: ignore[method-assign]
+        # 2 strong -> 1 syllable dip (holds 2) -> 1 UL drop (decays to 1) -> 4 strong (reaches 5)
+        for rms in (12000.0, 9000.0, 2800.0, None, 13000.0, 11000.0, 8000.0, 6000.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            if rms is not None:
+                f.metadata["vs_dt_rms"] = rms
+            await bi2.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi2.bargeins == 1
+        assert bi2.fast_dt_bargeins == 1
+        assert mon2.speaking is False
+        assert any(isinstance(fr, InterruptionFrame) and fr.metadata.get("trigger") == "dt_fast" for fr in pushed2)
+
+    asyncio.run(_run())
