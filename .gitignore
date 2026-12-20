@@ -1,8 +1,29 @@
+node_modules/
+.vercel/
+.grok/
+.tanstack/
+screenshots/
+attachments/
+artifacts/
+dist/
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+.DS_Store
+.data/
+
+# Local durable worker queue database
+*.sqlite3
+
+# Third-party source checkouts and package state created inside GitHub Codespaces
+.tools/
+
+# Voice Stream Python / local model artifacts
 .venv/
 __pycache__/
 *.pyc
-.env
-.env.*
 .pytest_cache/
 .venv-stt/
 .models/
