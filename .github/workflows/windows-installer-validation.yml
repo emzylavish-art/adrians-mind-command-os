@@ -85,19 +85,34 @@ jobs:
       - name: Parse Windows PowerShell scripts
         shell: powershell
         run: |
-          $paths = @(Get-ChildItem agent/windows -Filter *.ps1 -File | ForEach-Object { $_.FullName })
-          $paths += (Join-Path $PWD.Path "scripts/agent/windows-installer-smoke.ps1")
-          $parseFailures = @()
-          foreach ($path in $paths) {
-            $tokens = $null
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
-            foreach ($errorRecord in $errors) {
-              $parseFailures += ("{0}:{1}: {2}" -f $path, $errorRecord.Extent.StartLineNumber, $errorRecord.Message)
+          try {
+            $paths = @(Get-ChildItem agent/windows -Filter *.ps1 -File | ForEach-Object { $_.FullName })
+            $paths += (Join-Path $PWD.Path "scripts/agent/windows-installer-smoke.ps1")
+            $parseFailures = @()
+            foreach ($path in $paths) {
+              $tokens = $null
+              $errors = $null
+              [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+              foreach ($errorRecord in $errors) {
+                $parseFailures += ("{0}:{1}: {2}" -f (Split-Path -Leaf $path), $errorRecord.Extent.StartLineNumber, $errorRecord.Message)
+              }
             }
+            if ($parseFailures.Count -gt 0) { throw ($parseFailures -join [Environment]::NewLine) }
+            Write-Host "Parsed $($paths.Count) Windows PowerShell files with the runner's Windows PowerShell parser."
+          } catch {
+            $message = [string]$_.Exception.Message -replace '[\r\n]+', ' '
+            foreach ($fixtureValue in @("TEST-2345", "TEST-ONLY-BUILD-TOKEN")) {
+              $message = $message.Replace($fixtureValue, "[redacted fixture value]")
+            }
+            $message = $message -replace 'TEST-ONLY-DEVICE-TOKEN-[0-9]+', '[redacted fixture device token]'
+            $line = $_.InvocationInfo.ScriptLineNumber
+            if ($line) { $message = "workflow line ${line}: $message" }
+            Write-Output "::error title=Windows PowerShell parser failure::$message"
+            if ($env:GITHUB_STEP_SUMMARY) {
+              [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "## Windows PowerShell parser failure`n`n$message`n", [System.Text.UTF8Encoding]::new($false))
+            }
+            throw
           }
-          if ($parseFailures.Count -gt 0) { throw ($parseFailures -join [Environment]::NewLine) }
-          Write-Host "Parsed $($paths.Count) Windows PowerShell files with the runner's Windows PowerShell parser."
 
       - name: Run disposable Windows install, uninstall, stop and failure tests
         shell: powershell

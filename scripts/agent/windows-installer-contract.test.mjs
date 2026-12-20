@@ -204,6 +204,7 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_WORKFLOW, /makensis/);
   assert.match(WINDOWS_WORKFLOW, /Parse Windows PowerShell scripts/);
   assert.match(WINDOWS_WORKFLOW, /Parser\]::ParseFile/);
+  assert.match(WINDOWS_WORKFLOW, /::error title=Windows PowerShell parser failure/);
   assert.match(WINDOWS_WORKFLOW, /::error title=Windows installer smoke failure/);
   assert.match(WINDOWS_WORKFLOW, /windows-installer-smoke\.ps1/);
   assert.match(WINDOWS_WORKFLOW, /permissions:\s+contents: read/);
