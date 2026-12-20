@@ -4,7 +4,9 @@ name: Windows installer lifecycle validation
   pull_request:
     paths:
       - ".gitattributes"
-      - "agent/windows/**"
+      - "agent/windows/*.ps1"
+      - "agent/windows/*.mjs"
+      - "agent/windows/*.nsi"
       - "scripts/agent/windows-installer-*.mjs"
       - "scripts/agent/windows-installer-smoke.ps1"
       - "src/lib/mind/pairing/agent-file-text.ts"
@@ -13,7 +15,9 @@ name: Windows installer lifecycle validation
     branches: ["dashboard/evolution-5h"]
     paths:
       - ".gitattributes"
-      - "agent/windows/**"
+      - "agent/windows/*.ps1"
+      - "agent/windows/*.mjs"
+      - "agent/windows/*.nsi"
       - "scripts/agent/windows-installer-*.mjs"
       - "scripts/agent/windows-installer-smoke.ps1"
       - "src/lib/mind/pairing/agent-file-text.ts"

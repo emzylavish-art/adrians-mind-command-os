@@ -205,6 +205,10 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_SMOKE, /-ReturnToCaller -LocalOnly/);
   assert.match(WINDOWS_WORKFLOW, /"on":/);
   assert.match(WINDOWS_WORKFLOW, /"\.gitattributes"/);
+  assert.match(WINDOWS_WORKFLOW, /"agent\/windows\/\*\.ps1"/);
+  assert.match(WINDOWS_WORKFLOW, /"agent\/windows\/\*\.mjs"/);
+  assert.match(WINDOWS_WORKFLOW, /"agent\/windows\/\*\.nsi"/);
+  assert.doesNotMatch(WINDOWS_WORKFLOW, /"agent\/windows\/\*\*"/);
   assert.match(WINDOWS_WORKFLOW, /actions\/checkout@v7/);
   assert.match(WINDOWS_WORKFLOW, /actions\/setup-node@v7/);
   assert.match(WINDOWS_WORKFLOW, /pull_request:/);
