@@ -17,11 +17,12 @@ for p in (_HERE, _HERE.parent / "speak_state"):
 
 from pipecat.frames.frames import (  # noqa: E402
     InterimTranscriptionFrame, InterruptionFrame, TextFrame, TranscriptionFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.tests.utils import SleepFrame, run_test  # noqa: E402
 
-from loop import StubLLM, StubTTS  # noqa: E402
+from loop import TURN_SRC_KEY, StubLLM, StubTTS  # noqa: E402
 from speak_state_bridge import SpeakStateBridge  # noqa: E402
 
 
@@ -83,6 +84,54 @@ def test_new_turn_after_interrupt_speaks():
     ], with_tts=True)
     replies = [f.text for f in down if _is_reply(f)]
     assert tts.speaking is True and replies == ["[whisper-llm] no stop"]
+
+
+def test_stale_final_after_interruption_or_vad_does_not_reply():
+    # Regression: previously whisper_loop.StubLLM checked cut_below_id only on
+    # InterimTranscriptionFrame, so a stale TranscriptionFrame overtaken by
+    # InterruptionFrame or VADUserStartedSpeakingFrame still emitted a reply.
+    for cut_cls in (InterruptionFrame, VADUserStartedSpeakingFrame):
+        events: list[dict] = []
+        llm = StubLLM()
+        tts = StubTTS()
+        pipe = Pipeline([llm, tts, SpeakStateBridge(emit=events.append, mode="whisper_loop")])
+        down, _ = asyncio.run(run_test(pipe, frames_to_send=[
+            TranscriptionFrame(text="stale turn", user_id="u", timestamp=_ts()),
+            cut_cls(),
+        ]))
+        assert llm.dropped_turns == 1
+        assert tts.speaking is False
+        assert not any(_is_reply(f) for f in down)
+
+
+def test_whisper_stub_tts_drops_stale_reply_and_stops_on_vad_user_started():
+    stale_src = TranscriptionFrame(text="old turn", user_id="u", timestamp=_ts())
+    stale_reply = TextFrame(text="[whisper-llm] old turn")
+    stale_reply.metadata[TURN_SRC_KEY] = stale_src.id
+    live_reply = TextFrame(text="[whisper-llm] active turn")
+    live_reply.metadata[TURN_SRC_KEY] = stale_src.id
+
+    tts = StubTTS()
+    pipe = Pipeline([tts])
+    down, _ = asyncio.run(run_test(pipe, frames_to_send=[
+        live_reply,
+        SleepFrame(sleep=0.05),
+        VADUserStartedSpeakingFrame(),
+        SleepFrame(sleep=0.02),
+        stale_reply,
+    ]))
+    assert tts.speaking is False
+    assert tts.vad_dropped == 1
+    assert tts.dropped_replies == 1
+    assert [f.text for f in down if _is_reply(f)] == ["[whisper-llm] active turn"]
+
+
+def test_whisper_stub_llm_reset_clears_early_src_and_advances_watermark():
+    llm = StubLLM()
+    llm.early_src_id = 42
+    llm.reset(cut_below_id=100)
+    assert llm.early_src_id is None
+    assert llm.cut_below_id == 100
 
 
 if __name__ == "__main__":

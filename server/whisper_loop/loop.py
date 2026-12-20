@@ -25,6 +25,8 @@ from pipecat.frames.frames import (  # noqa: E402
     InterruptionFrame,
     TextFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker  # noqa: E402
@@ -141,6 +143,13 @@ class StubLLM(FrameProcessor):
         super().__init__(**kwargs)
         self.early_src_id: int | None = None  # transcript id the early reply answered
         self.cut_below_id = 0
+        self.dropped_turns = 0
+
+    def reset(self, cut_below_id: int = 0) -> None:
+        """Synchronously clear early-start state and advance turn watermark."""
+        self.early_src_id = None
+        if cut_below_id > self.cut_below_id:
+            self.cut_below_id = cut_below_id
 
     def _early_reply_live(self) -> bool:
         # An early reply counts only if it answered a transcript newer than the last
@@ -149,6 +158,21 @@ class StubLLM(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, InterruptionFrame):
+            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if self.early_src_id is not None and self.early_src_id < self.cut_below_id:
+                self.early_src_id = None
+            await self.push_frame(frame, direction)
+            return
+        if (
+            isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame))
+            and direction == FrameDirection.DOWNSTREAM
+        ):
+            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if self.early_src_id is not None and self.early_src_id < self.cut_below_id:
+                self.early_src_id = None
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterimTranscriptionFrame):
             await self.push_frame(frame, direction)
             if (not self._early_reply_live() and frame.id >= self.cut_below_id
@@ -158,12 +182,14 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
+            if frame.id < self.cut_below_id:
+                self.dropped_turns += 1
+                self.early_src_id = None
+                return
             if not self._early_reply_live():
                 await self.push_frame(_reply(frame), direction)
             self.early_src_id = None  # turn ends at final
             return
-        if isinstance(frame, InterruptionFrame):
-            self.cut_below_id = max(self.cut_below_id, frame.id)
         if isinstance(frame, TextFrame):
             await self.push_frame(TextFrame(text=f"[whisper-llm] {frame.text}"), direction)
             return
@@ -171,13 +197,14 @@ class StubLLM(FrameProcessor):
 
 
 class StubTTS(FrameProcessor):
-    """Placeholder TTS — cancels on InterruptionFrame (barge-in path)."""
+    """Placeholder TTS — cancels on InterruptionFrame and VAD user speech start."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.speaking = False
         self.cut_below_id = 0
         self.dropped_replies = 0
+        self.vad_dropped = 0
 
     def reset(self, cut_below_id: int = 0) -> None:
         """Synchronously clear speaking state and drop pre-disconnect turns."""
@@ -191,6 +218,16 @@ class StubTTS(FrameProcessor):
             self.speaking = False
             # Cancel by turn (same rule as server/pipecat): drop replies answering a
             # transcript created before this interruption; frame ids increase globally.
+            self.cut_below_id = max(self.cut_below_id, frame.id)
+            await self.push_frame(frame, direction)
+            return
+        if (
+            isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame))
+            and direction == FrameDirection.DOWNSTREAM
+        ):
+            if self.speaking:
+                self.speaking = False
+                self.vad_dropped += 1
             self.cut_below_id = max(self.cut_below_id, frame.id)
             await self.push_frame(frame, direction)
             return
