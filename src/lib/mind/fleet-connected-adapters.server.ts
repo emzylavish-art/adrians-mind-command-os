@@ -50,5 +50,5 @@ export async function executeConnectedFleetStep(owner: string, request: External
   const selectedProvider = selected.id;
   const keyName = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openrouter: "OPENROUTER_API_KEY" }[selectedProvider];
   return withFleetModelBudget(owner, request, { provider: selectedProvider, model: selected.model },
-    () => callConfiguredProvider({ id: selectedProvider, key: process.env[keyName] ?? "", model: selected.model, prompt, systemPrompt: request.instructions, fetch, signal: AbortSignal.timeout(25_000), circuits: sharedProviderCircuits }), limits);
+    () => callConfiguredProvider({ id: selectedProvider, key: process.env[keyName] ?? "", model: selected.model, prompt, systemPrompt: request.instructions, fetch, signal: AbortSignal.timeout(25_000), circuits: sharedProviderCircuits, circuitKey: "owner:" + owner + ":" + selectedProvider }), limits);
 }

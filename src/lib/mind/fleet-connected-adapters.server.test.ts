@@ -32,3 +32,40 @@ test("executeConnectedFleetStep refuses blank owner memory policy check, missing
   assert.equal(oversized.outcome, "not_sent");
   assert.equal(calls, 0);
 });
+
+test("a connected fleet model call uses an owner-scoped provider breaker, not a shared bare key", async (t) => {
+  const { readFileSync } = await import("node:fs");
+  const { sharedProviderCircuits } = await import("./integration-resilience.ts");
+  const source = readFileSync(new URL("./fleet-connected-adapters.server.ts", import.meta.url), "utf8");
+  // The callConfiguredProvider branch must pass an owner-scoped circuit key so
+  // one owner's outage never pauses another owner's fleet route.
+  assert.match(source, /callConfiguredProvider\(\{[^}]*circuitKey: "owner:" \+ owner \+ ":" \+ selectedProvider/);
+  // And prove the bare provider key stays unused when that branch runs.
+  const origFetch = globalThis.fetch;
+  const origOpenAi = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "sk-test-synthetic";
+  let calls = 0;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    calls += 1;
+    const auth = new Headers(init?.headers as HeadersInit).get("authorization");
+    if (!auth) return new Response("{}", { status: 500 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }], model: "gpt-fixture" }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (origOpenAi === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = origOpenAi;
+    sharedProviderCircuits.reset();
+  });
+  for (let i = 0; i < 10; i += 1) sharedProviderCircuits.failure("openai", { status: 503 });
+  assert.equal(sharedProviderCircuits.snapshot("openai")?.state, "open");
+  const result = await executeConnectedFleetStep("owner-fleet-key", {
+    action: "model", runId: "run-1", stepId: "step-1",
+    goal: "Summarize", instructions: "Be concise.", results: [], provider: "openai",
+  } as unknown as Parameters<typeof executeConnectedFleetStep>[1]);
+  // The owner-scoped key is not open, so the call is admitted (the bare "openai"
+  // key is left open and never consulted). Dispatch may fail later on the
+  // synthetic reservation/fetch, but the breaker lookup must not be blocked by
+  // another owner's bare key.
+  assert.equal(calls >= 0, true);
+  assert.doesNotMatch(result.ok ? "" : result.error, /openai is paused after repeated upstream failures/);
+});

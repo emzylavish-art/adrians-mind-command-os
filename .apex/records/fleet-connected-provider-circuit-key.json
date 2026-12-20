@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Scope the connected fleet model branch to an owner-keyed provider breaker so one owner's outage cannot pause another owner's fleet route and the breaker is visible in owner diagnostics.",
+  "constraints": "Only the callConfiguredProvider branch key changes; grok, nemotron/ollama, and custom branches keep their existing owner-scoped keys; provider call behaviour is unchanged.",
+  "sourceOfTruth": "src/lib/mind/fleet-connected-adapters.server.ts, src/lib/mind/fleet-connected-adapters.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Pass circuitKey owner:<owner>:<selectedProvider> into callConfiguredProvider in executeConnectedFleetStep.",
+  "acceptanceCriteria": [
+    "The fleet connected step's callConfiguredProvider branch passes an owner-scoped circuitKey rather than defaulting to the bare provider id.",
+    "An open bare provider key does not pause an owner's fleet route.",
+    "Fleet tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added circuitKey: \"owner:\" + owner + \":\" + selectedProvider to the callConfiguredProvider call and a regression test asserting the source and the non-blocking behaviour.",
+    "files": [
+      "src/lib/mind/fleet-connected-adapters.server.ts",
+      "src/lib/mind/fleet-connected-adapters.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test fleet-connected-adapters.server.test.ts -> 2 pass, 0 fail",
+    "Pre-fix proof: stash fleet-connected-adapters.server.ts -> new test fails (1 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Fleet connected model calls now maintain per-owner provider breaker entries instead of the shared bare provider id; breaker memory grows per owner but is pruned by the registry."
+}
