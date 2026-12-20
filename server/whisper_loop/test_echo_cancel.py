@@ -1170,3 +1170,83 @@ def test_high_rtt_jitter_window_gates_shifted_echo_without_blocking_double_talk(
     src_end = int(round((t_dt - 0.270) * 16000))
     mic_dt = x[src_end - 320:src_end] * 0.25 + rng.normal(0, 6000, 320)
     assert ec_jit._level_echo_dominated(mic_dt, t_dt) is False
+
+
+def test_high_rtt_jitter_gate_env_prevents_false_dt_active_and_vs_dt_rms():
+    """On high-RTT links (>100 ms), process_frame uses _level_gate_env for dt_active, copy_dt_guard,
+    soft-knee latch, and vs_dt_rms so jitter dips don't falsely trigger fast barge-in or DT guards."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(154)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    # 1.2 s playback: loud speech everywhere except a 60 ms inter-syllable dip at [0.58s, 0.64s]
+    x = rng.normal(0, 5000, int(1.2 * 16000)).astype(np.float64)
+    x[int(0.58 * 16000):int(0.64 * 16000)] = rng.normal(0, 30, int(0.06 * 16000))
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), 16000, now=0.0)
+
+    async def run_case(jitter_ms: float):
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=480, maxlag_ms=360,
+            res_rho=0.6, res_gain=0.05, level_k=4.0, level_lag_ms=60.0, level_tau_ms=20.0,
+            level_jitter_ms=jitter_ms, level_jitter_rtt_ms=100.0,
+            fg_reset_dt_guard=True, copy_dt_guard=True, postfilter_dt_scale=0.0,
+        )
+        ec.guard.process = lambda m, r, **kw: m.astype(np.float64)
+        ec.last_lag = int(0.220 * 16000)  # locked at 220 ms RTT
+        out_frames = []
+        async def push(f, d): out_frames.append(f)
+        ec.push_frame = push
+
+        # Prime ERL & envelope on 15 steady echo frames before the dip (t_end = 0.50 .. 0.78 s)
+        for i in range(15):
+            t_end = 0.50 + i * 0.02
+            src_end = int(round((t_end - 0.220) * 16000))
+            mic = x[src_end - 320:src_end] * 0.25
+            f = InputAudioRawFrame(audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                                   sample_rate=16000, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        # Reset counters before the jittered dip window
+        ec.fg_reset_dt_blocked = 0
+        ec.fg_copy_dt_blocked = 0
+        ec.postfilter_dt_scaled = 0
+        out_frames.clear()
+
+        # Step through t_end = 0.80, 0.82, 0.84, 0.86 s where exact-lag falls in dip [0.58, 0.64],
+        # while actual arriving echo is +50 ms jittered from loud speech [0.53, 0.59].
+        for t_end in (0.80, 0.82, 0.84, 0.86):
+            src_end = int(round((t_end - 0.270) * 16000))
+            mic = x[src_end - 320:src_end] * 0.25
+            f = InputAudioRawFrame(audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                                   sample_rate=16000, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        dip_vs_dt = sum(1 for f in out_frames if "vs_dt_rms" in (f.metadata or {}))
+        dip_dt_blocked = ec.fg_reset_dt_blocked
+        dip_pf_scaled = ec.postfilter_dt_scaled
+
+        # Now inject strong near-end double-talk (RMS ~6000) on top of jittered echo
+        out_frames.clear()
+        t_dt = 0.88
+        src_end = int(round((t_dt - 0.270) * 16000))
+        mic_dt = x[src_end - 320:src_end] * 0.25 + rng.normal(0, 6000, 320)
+        f_dt = InputAudioRawFrame(audio=np.clip(mic_dt, -32768, 32767).astype(np.int16).tobytes(),
+                                  sample_rate=16000, num_channels=1)
+        f_dt.metadata["capture_end_t"] = t_dt
+        await ec.process_frame(f_dt, FrameDirection.DOWNSTREAM)
+        dt_has_rms = any("vs_dt_rms" in (f.metadata or {}) for f in out_frames)
+        return dip_vs_dt, dip_dt_blocked, dip_pf_scaled, dt_has_rms
+
+    nojit_vs, nojit_blk, nojit_pf, _ = asyncio.run(run_case(0.0))
+    jit_vs, jit_blk, jit_pf, jit_dt_rms = asyncio.run(run_case(60.0))
+
+    assert nojit_vs >= 1 and nojit_blk >= 1 and nojit_pf >= 1, (
+        f"expected exact-lag dip to falsely trip DT/vs_dt_rms, got vs={nojit_vs} blk={nojit_blk} pf={nojit_pf}"
+    )
+    assert jit_vs == 0, f"expected jitter gate_env to prevent false vs_dt_rms, got {jit_vs}"
+    assert jit_blk == 0 and jit_pf == 0, f"expected jitter gate_env to prevent false dt_active, got blk={jit_blk} pf={jit_pf}"
+    assert jit_dt_rms is True, "expected real strong double-talk to still set vs_dt_rms"

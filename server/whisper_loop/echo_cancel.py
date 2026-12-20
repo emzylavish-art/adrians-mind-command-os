@@ -264,10 +264,11 @@ class EchoCancelIn(FrameProcessor):
             r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
             dt_active = False
             _mic_e: float | None = None
-            if (self.fg_reset_dt_guard or self.copy_dt_guard or self.postfilter_dt_scale is not None or self.dt_bypass_ratio is not None) and self._level_erl is not None and self._level_env > 1e6:
+            _dt_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
+            if (self.fg_reset_dt_guard or self.copy_dt_guard or self.postfilter_dt_scale is not None or self.dt_bypass_ratio is not None) and self._level_erl is not None and _dt_env > 1e6:
                 _mic_f = mic.astype(np.float64)
                 _mic_e = float(_mic_f @ _mic_f)
-                if _mic_e >= min(self.level_k or 2.0, 2.0) * self._level_erl * self._level_env:
+                if _mic_e >= min(self.level_k or 2.0, 2.0) * self._level_erl * _dt_env:
                     dt_active = True
             allow_fg_reset = True
             if self.fg_reset_dt_guard and dt_active:
@@ -276,7 +277,7 @@ class EchoCancelIn(FrameProcessor):
             allow_fg_copy = True
             if self.copy_dt_guard and _mic_e is not None:
                 _copy_dt_k = self.copy_dt_k if self.copy_dt_k is not None else min(self.level_k or 2.0, 2.0)
-                if _mic_e >= _copy_dt_k * self._level_erl * self._level_env:
+                if _mic_e >= _copy_dt_k * self._level_erl * _dt_env:
                     allow_fg_copy = False
                     self.fg_copy_dt_blocked += 1
             pf_scale = 1.0
@@ -380,10 +381,11 @@ class EchoCancelIn(FrameProcessor):
                         self.level_soft_frames += 1
                 e = e * _gain
             else:
+                _gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
                 if (self.level_soft_knee and self.level_soft_knee_release > 0.0
                         and self._level_active and not raw_level_hit
                         and self._level_erl is not None and self._last_eff_ratio is not None
-                        and float(mic_f @ mic_f) >= self._last_eff_ratio * self._level_env):
+                        and float(mic_f @ mic_f) >= self._last_eff_ratio * _gate_env):
                     self._soft_knee_gain = 1.0
                 else:
                     self._soft_knee_gain = 0.0
@@ -392,9 +394,10 @@ class EchoCancelIn(FrameProcessor):
                     if float(e @ e) < self.res_k * float(y @ y):
                         e = e * self.res_gain; self.suppressed += 1
             md = dict(getattr(frame, "metadata", None) or {})
+            _dt_gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
             if (not corr_hit and not level_hit
-                    and self._level_erl is not None and self._level_env > 1e6
-                    and _m_e >= max(self.level_k or 4.0, 4.0) * self._level_erl * self._level_env):
+                    and self._level_erl is not None and _dt_gate_env > 1e6
+                    and _m_e >= max(self.level_k or 4.0, 4.0) * self._level_erl * _dt_gate_env):
                 md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
