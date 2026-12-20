@@ -1786,7 +1786,7 @@ def test_vs_dt_rms_respects_level_max_ratio_cap_on_loud_echo():
 
     async def run():
         # Prime 15 frames of -6 dB echo (gain=0.5 -> ERL ~0.25) so lag & _level_erl lock cleanly
-        for i in range(15):
+        for i in range(25):
             t_end = 0.12 + i * 0.02
             t_now[0] = t_end
             src_end = int(round(t_end * SR)) - d
@@ -1904,3 +1904,77 @@ def test_vs_dt_rms_stamps_upper_soft_knee_and_omits_lower_soft_knee():
     assert lower_stamped == 0, f"expected lower soft-knee to omit vs_dt_rms, got {lower_stamped}/4"
     assert upper_stamped >= 3, f"expected >=3/4 upper soft-knee frames to stamp vs_dt_rms, got {upper_stamped}/4"
     assert all(v >= 1000.0 for v in upper_rms_vals) and max(upper_rms_vals) >= 2500.0, f"unexpected upper soft-knee vs_dt_rms: {upper_rms_vals}"
+
+
+def test_vs_dt_rms_stamps_during_tts_pause_when_gate_env_decays():
+    """Once lag and _level_erl are locked, strong unattenuated near-end speech arriving during a
+    brief TTS inter-word/clause pause (_dt_gate_env <= 1e6) must still stamp vs_dt_rms while
+    quiet silence frames during that same pause omit vs_dt_rms."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(1740)
+    t_now = [0.0]
+    ref = PlaybackRef(clock=lambda: t_now[0])
+    # 0.5 s of active TTS followed by 1.0 s of silence (inter-clause pause)
+    x_speech = rng.normal(0, 10000.0, int(0.7 * SR)).astype(np.float64)
+    x_pause = np.zeros(int(1.5 * SR), dtype=np.float64)
+    x = np.concatenate([x_speech, x_pause])
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    d = int(0.040 * SR)
+    pushed: list[InputAudioRawFrame] = []
+
+    async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+        if isinstance(frame, InputAudioRawFrame):
+            pushed.append(frame)
+
+    ec.push_frame = capture
+
+    async def run():
+        # Prime 25 frames of -12 dB echo so lag & _level_erl lock cleanly
+        for i in range(25):
+            t_end = 0.12 + i * 0.02
+            t_now[0] = t_end
+            src_end = int(round(t_end * SR)) - d
+            mic_eo = np.clip(x[src_end - 320 : src_end] * 0.25, -32768, 32767).astype(np.int16)
+            f = InputAudioRawFrame(audio=mic_eo.tobytes(), sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+
+        assert ec._level_erl is not None and ec.last_lag is not None
+
+        # Advance through TTS pause until _level_gate_env decays <= 1e6 with quiet mic
+        quiet_stamped = 0
+        for i in range(55):
+            t_end = 0.76 + i * 0.02
+            t_now[0] = t_end
+            quiet = np.zeros(320, dtype=np.int16)
+            f = InputAudioRawFrame(audio=quiet.tobytes(), sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+            if max(ec._level_gate_env, ec._level_env) <= 1e6 and "vs_dt_rms" in (pushed[-1].metadata or {}):
+                quiet_stamped += 1
+
+        assert max(ec._level_gate_env, ec._level_env) <= 1e6, f"expected decayed gate_env, got {ec._level_gate_env}"
+
+        # Now inject 4 frames of strong near-end speech (~10000 RMS) during the TTS pause
+        pause_dt_vals: list[float] = []
+        for i in range(4):
+            t_end = 1.88 + i * 0.02
+            t_now[0] = t_end
+            speech = np.clip(rng.normal(0, 10000.0, 320), -32768, 32767).astype(np.int16)
+            f = InputAudioRawFrame(audio=speech.tobytes(), sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+            md = pushed[-1].metadata or {}
+            if "vs_dt_rms" in md:
+                pause_dt_vals.append(float(md["vs_dt_rms"]))
+
+        return quiet_stamped, pause_dt_vals
+
+    quiet_stamped, pause_dt_vals = asyncio.run(run())
+    assert quiet_stamped == 0, f"quiet pause frames must not stamp vs_dt_rms, got {quiet_stamped}"
+    assert len(pause_dt_vals) == 4 and all(v >= 6000.0 for v in pause_dt_vals), f"expected 4 pause speech vs_dt_rms >= 6000, got {pause_dt_vals}"

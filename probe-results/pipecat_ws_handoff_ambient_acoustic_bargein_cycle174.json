@@ -1,0 +1,210 @@
+{
+  "probe": "pipecat_ws_handoff_ambient_acoustic_bargein",
+  "resampler_backend": "soxr",
+  "preload_ms": 722.84,
+  "all_ok": true,
+  "passed": 4,
+  "total": 4,
+  "cases": [
+    {
+      "profile": "handoff_wifi_to_3g_8k",
+      "wire_sr": 8000,
+      "rt60_ms": 400.0,
+      "echo_db": -12.0,
+      "echo_delay_ms": 40.0,
+      "start_net": "wifi",
+      "handoff_net": "3g",
+      "final_net": "3g",
+      "seed": 156,
+      "dl_drops": 5,
+      "ul_drops": 27,
+      "ambient": false,
+      "ambient_bursts": 0,
+      "turn1_stt_text": "And so my fellow American.",
+      "turn1_audio_bytes": 15360,
+      "acoustic_interrupted_count": 2,
+      "lag_trace_by_net_ms": {
+        "wifi": {
+          "n": 26,
+          "median": 29.0,
+          "min": 29.0,
+          "max": 36.0
+        },
+        "3g": {
+          "n": 76,
+          "median": 231.0,
+          "min": 29.0,
+          "max": 358.0
+        }
+      },
+      "echo_cancel_stats": {
+        "frames": 633,
+        "gated": 0,
+        "level_gated": 145,
+        "corr_gated": 41,
+        "last_lag_ms": 277.0,
+        "lag_jumps_blocked": 21
+      },
+      "name": "handoff_wifi_to_3g_8k__back_to_back_3turn",
+      "ok": true,
+      "turn1_bleed_after_ack_bytes": 0,
+      "bargein1_from_speech_onset_ms": 164.23,
+      "turn2_stt_text": "What is the weather like in Lagos?",
+      "turn2_audio_bytes": 16000,
+      "turn2_v2v_ms": 373.36,
+      "turn2_bleed_after_ack_bytes": 0,
+      "bargein2_from_speech_onset_ms": 430.8,
+      "turn3_stt_text": "And so my fellow Americans.",
+      "turn3_audio_bytes": 37120,
+      "turn3_v2v_ms": 176.24,
+      "post_turn3_false_bargeins": 0,
+      "turn3_extra_stt_texts": [],
+      "post_turn3_echo_stt_texts": [],
+      "lag_tracks_handoff": true
+    },
+    {
+      "profile": "handoff_3g_to_wifi_8k",
+      "wire_sr": 8000,
+      "rt60_ms": 400.0,
+      "echo_db": -12.0,
+      "echo_delay_ms": 40.0,
+      "start_net": "3g",
+      "handoff_net": "wifi",
+      "final_net": "wifi",
+      "seed": 157,
+      "dl_drops": 2,
+      "ul_drops": 21,
+      "ambient": false,
+      "ambient_bursts": 0,
+      "turn1_stt_text": "And it's the right way to go.",
+      "turn1_audio_bytes": 17920,
+      "acoustic_interrupted_count": 2,
+      "lag_trace_by_net_ms": {
+        "3g": {
+          "n": 25,
+          "median": 200.0,
+          "min": 200.0,
+          "max": 240.0
+        },
+        "wifi": {
+          "n": 68,
+          "median": 35.0,
+          "min": 30.0,
+          "max": 200.0
+        }
+      },
+      "echo_cancel_stats": {
+        "frames": 618,
+        "gated": 0,
+        "level_gated": 158,
+        "corr_gated": 73,
+        "last_lag_ms": 37.0,
+        "lag_jumps_blocked": 2
+      },
+      "name": "handoff_3g_to_wifi_8k__back_to_back_3turn",
+      "ok": true,
+      "turn1_bleed_after_ack_bytes": 0,
+      "bargein1_from_speech_onset_ms": 287.06,
+      "turn2_stt_text": "What is the weather like in the dust?",
+      "turn2_audio_bytes": 14080,
+      "turn2_v2v_ms": 222.83,
+      "turn2_bleed_after_ack_bytes": 0,
+      "bargein2_from_speech_onset_ms": 326.95,
+      "turn3_stt_text": "And so my fellow American.",
+      "turn3_audio_bytes": 33920,
+      "turn3_v2v_ms": 177.66,
+      "post_turn3_false_bargeins": 0,
+      "turn3_extra_stt_texts": [],
+      "post_turn3_echo_stt_texts": [],
+      "lag_tracks_handoff": true
+    },
+    {
+      "profile": "ambient_bursts_reverb_16k",
+      "wire_sr": 16000,
+      "rt60_ms": 400.0,
+      "echo_db": -12.0,
+      "echo_delay_ms": 40.0,
+      "start_net": "wifi",
+      "handoff_net": null,
+      "final_net": "wifi",
+      "seed": 158,
+      "dl_drops": 0,
+      "ul_drops": 0,
+      "ambient": true,
+      "ambient_bursts": 18,
+      "turn1_stt_text": "And so am I fellow America.",
+      "turn1_audio_bytes": 122880,
+      "acoustic_interrupted_count": 0,
+      "lag_trace_by_net_ms": {
+        "wifi": {
+          "n": 50,
+          "median": 21.0,
+          "min": 14.0,
+          "max": 34.0
+        }
+      },
+      "echo_cancel_stats": {
+        "frames": 403,
+        "gated": 0,
+        "level_gated": 170,
+        "corr_gated": 62,
+        "last_lag_ms": 21.0,
+        "lag_jumps_blocked": 0
+      },
+      "name": "ambient_bursts_reverb_16k__echo_only",
+      "ok": true,
+      "echo_only_extra_stt_texts": []
+    },
+    {
+      "profile": "ambient_bursts_reverb_16k",
+      "wire_sr": 16000,
+      "rt60_ms": 400.0,
+      "echo_db": -12.0,
+      "echo_delay_ms": 40.0,
+      "start_net": "wifi",
+      "handoff_net": null,
+      "final_net": "wifi",
+      "seed": 158,
+      "dl_drops": 0,
+      "ul_drops": 0,
+      "ambient": true,
+      "ambient_bursts": 32,
+      "turn1_stt_text": "And so am I fellow America.",
+      "turn1_audio_bytes": 42240,
+      "acoustic_interrupted_count": 2,
+      "lag_trace_by_net_ms": {
+        "wifi": {
+          "n": 114,
+          "median": 32.0,
+          "min": 17.0,
+          "max": 46.0
+        }
+      },
+      "echo_cancel_stats": {
+        "frames": 724,
+        "gated": 0,
+        "level_gated": 236,
+        "corr_gated": 102,
+        "last_lag_ms": 23.0,
+        "lag_jumps_blocked": 4
+      },
+      "name": "ambient_bursts_reverb_16k__acoustic_bargein",
+      "ok": true,
+      "turn1_bleed_after_ack_bytes": 0,
+      "bargein1_from_speech_onset_ms": 504.08,
+      "turn2_stt_text": "What is the weather like in Lagos?",
+      "turn2_audio_bytes": 29440,
+      "turn2_v2v_ms": 358.23,
+      "turn2_bleed_after_ack_bytes": 0,
+      "bargein2_from_speech_onset_ms": 341.19,
+      "turn3_stt_text": "And so am I fellow America.",
+      "turn3_audio_bytes": 117760,
+      "turn3_v2v_ms": 256.04,
+      "post_turn3_false_bargeins": 0,
+      "turn3_extra_stt_texts": [],
+      "post_turn3_echo_stt_texts": [],
+      "lag_tracks_handoff": null
+    }
+  ],
+  "scope_note": "Loopback 127.0.0.1 WebSocket with real local CPU models (faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low, Silero VAD), simulated synthetic RIR echo coupling, deterministically simulated Wi-Fi/3G delay/jitter/packet-drop handoff and synthetic ambient noise; not a real room, speaker, microphone, or radio link."
+}

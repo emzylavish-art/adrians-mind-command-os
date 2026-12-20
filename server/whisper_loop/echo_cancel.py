@@ -526,15 +526,17 @@ class EchoCancelIn(FrameProcessor):
             md = dict(getattr(frame, "metadata", None) or {})
             _dt_gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
             if (not corr_hit
-                    and self._level_erl is not None and _dt_gate_env > 1e6
+                    and self._level_erl is not None
                     and (self.res_rho is None or self.last_lag is not None or len(self.mic_hist) < self.H)):
                 if not level_hit:
                     _dt_eff_ratio = max(self.level_k or 4.0, 4.0) * self._level_erl
                     if self.level_max_ratio is not None:
                         _dt_eff_ratio = min(_dt_eff_ratio, self.level_max_ratio)
-                    if _m_e >= _dt_eff_ratio * _dt_gate_env:
+                    # Also stamp during brief TTS inter-word pauses (_dt_gate_env <= 1e6) once lag and
+                    # ERL are locked so strong unattenuated near-end onset frames aren't dropped by dt_fast.
+                    if _m_e >= _dt_eff_ratio * max(_dt_gate_env, 1e6):
                         md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
-                elif self.level_soft_knee and _soft_knee_raw_gain >= 0.25:
+                elif _dt_gate_env > 1e6 and self.level_soft_knee and _soft_knee_raw_gain >= 0.25:
                     # Upper half of soft-knee (instantaneous _alpha >= 0.5, not release decay):
                     # stamp the already soft-knee-attenuated residual RMS so strong barge-in
                     # onset frames right below level_k * erl * gate_env still count toward dt_fast.
