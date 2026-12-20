@@ -606,7 +606,7 @@ def test_acoustic_bargein_fast_dt_single_3g_drop_grace_and_tap_rejection():
             assert bi2._dt_streak == 0
         assert bi2.bargeins == 0
 
-        # 3. Isolated 1-frame spikes separated by 1 silence get NO grace and never accumulate
+        # 3. Alternating 1-frame spikes separated by 1 silence never accumulate past 2 and never trigger
         mon3 = BotSpeechMonitor()
         mon3.speaking = True
         bi3 = AcousticBargeIn(mon3, fast_dt_frames=5, fast_dt_min_rms=3500.0)
@@ -617,8 +617,25 @@ def test_acoustic_bargein_fast_dt_single_3g_drop_grace_and_tap_rejection():
                 if rms is not None:
                     f.metadata["vs_dt_rms"] = rms
                 await bi3.process_frame(f, FrameDirection.DOWNSTREAM)
-            assert bi3._dt_streak == 0
+            assert bi3._dt_streak <= 2
         assert bi3.bargeins == 0
+
+        # 4. Frame-2 onset dip/UL-drop after 1st strong frame (1 hit, 1 miss, 4 hits) fires on 1st word
+        mon4 = BotSpeechMonitor()
+        mon4.speaking = True
+        bi4 = AcousticBargeIn(mon4, fast_dt_frames=5, fast_dt_min_rms=3500.0)
+        pushed4 = []
+        async def _cap4(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed4.append(frame)
+        bi4.push_frame = _cap4  # type: ignore[method-assign]
+        for rms in (6215.0, None, 9169.0, 8053.0, 8774.0, 8577.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            if rms is not None:
+                f.metadata["vs_dt_rms"] = rms
+            await bi4.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi4.bargeins == 1
+        assert bi4.fast_dt_bargeins == 1
+        assert any(isinstance(fr, InterruptionFrame) and fr.metadata.get("trigger") == "dt_fast" for fr in pushed4)
 
     asyncio.run(_run())
 

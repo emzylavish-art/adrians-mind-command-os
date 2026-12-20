@@ -1428,3 +1428,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g`: **4/4 PASS** (`preload_ms=772.23`; `phone_3g_8k_reverb_400ms__acoustic_bargein` `onset=266.93 ms, t2_v2v=264.43 ms, bleed=0 B`).
     - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+
+### Cycle 169 — One-Shot Frame-2 Onset Dip / 3G UL-Drop Grace in `AcousticBargeIn`
+- **Diagnosis**:
+  - Traced `EchoCancelIn` and `AcousticBargeIn` on bimodal `b2 > 600 ms` (`764–789 ms`) runs of `handoff_wifi_to_3g_8k` (`seeds 155..164`, `seed=170`):
+    - On `seed=170` (`b2 = 784.4 ms`), the 6-frame (~120 ms) first word `"And"` produced 5 strong `vs_dt_rms >= 3500` frames (`6215, 9169, 8053, 8774, 8577 RMS`) with a single frame-2 dip (`4709 RMS` vs 3G jitter `thr=5458 RMS`, `dt=None`).
+    - Because Cycle 166's 1-frame grace required `_dt_streak >= 2`, that frame-2 miss reset `_dt_streak: 1 -> 0`, leaving the remaining 4 strong frames stalled at `_dt_streak = 4 < 5` before the ~140 ms inter-word pause and delaying barge-in by ~330 ms until the second word `"so"`.
+- **Implementation**:
+  - `server/pipecat/ws_server.py` (`AcousticBargeIn`):
+    - Added `_dt_consec_hits` and `_dt_onset_grace_used` tracking.
+    - Extended the 1-frame miss grace to fire either after `_dt_consec_hits >= 2` (existing Cycle 166 behavior) OR once per onset at `_dt_streak == 1 and not _dt_onset_grace_used` (cleared only when `_dt_streak == 0`, on `InterruptionFrame`, on `VADUserStartedSpeakingFrame`, or when playback stops).
+    - Preserves spike/tap immunity: alternating 1-frame spikes `(9000, None)` stay bounded at `_dt_streak <= 2` (never triggering), and periodic 2-frame taps `(6000, 5500, None, None)` still decay to `0` on the 2nd miss.
+  - `server/pipecat/test_ws_server.py`: updated `test_acoustic_bargein_fast_dt_single_3g_drop_grace_and_tap_rejection` to verify bounded `<= 2` non-accumulation on alternating 1-frame spikes and added Case 4 covering frame-2 onset dip/drop (`1 hit, 1 miss, 4 hits -> dt_fast barge-in`).
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - 10-seed `handoff_wifi_to_3g_8k` verification (`seeds 155..164`): **10/10 PASS**, `0` post-Turn-3 false barge-ins, `0/0 B` bleed, `b2_min = 427.61 ms`, `b2_p50 = 468.41 ms`, `b2_max = 766.77 ms` (`1/10 > 600 ms`, down from `2/10` at `764.3–788.91 ms` on `0af7644`; remaining single outlier is a 2-miss loss within the 120 ms first word).
+  - Unit tests: **77 passed** in 18.03 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 384.4 ms, `pipecat_ws` 9.7 ms, `whisper_loop` 2.1 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.6 ms).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle169.json`): **4/4 PASS** (`preload_ms=723.55`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle169.json`): **4/4 PASS** (`preload_ms=782.64`; `phone_3g_8k_reverb_400ms__acoustic_bargein` `onset=585.08 ms, t2_v2v=121.9 ms, bleed=0 B`).
+    - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

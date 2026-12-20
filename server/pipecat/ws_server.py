@@ -338,6 +338,8 @@ class AcousticBargeIn(FrameProcessor):
         self.fast_dt_min_rms: float = float(fast_dt_min_rms)
         self._dt_streak: int = 0
         self._dt_misses: int = 0
+        self._dt_consec_hits: int = 0
+        self._dt_onset_grace_used: bool = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -345,12 +347,16 @@ class AcousticBargeIn(FrameProcessor):
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
             self._dt_streak = 0
             self._dt_misses = 0
+            self._dt_consec_hits = 0
+            self._dt_onset_grace_used = False
             await self.push_frame(frame, direction)
             return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
             if isinstance(frame, VADUserStartedSpeakingFrame):
                 self._dt_streak = 0
                 self._dt_misses = 0
+                self._dt_consec_hits = 0
+                self._dt_onset_grace_used = False
                 self.bargeins += 1
                 inter = InterruptionFrame()
                 inter.metadata["source"] = "acoustic"
@@ -360,9 +366,12 @@ class AcousticBargeIn(FrameProcessor):
                 dt_rms = (getattr(frame, "metadata", None) or {}).get("vs_dt_rms")
                 if dt_rms is not None and float(dt_rms) >= self.fast_dt_min_rms:
                     self._dt_streak += 1
+                    self._dt_consec_hits += 1
                     self._dt_misses = 0
                     if self._dt_streak >= self.fast_dt_frames:
                         self._dt_streak = 0
+                        self._dt_consec_hits = 0
+                        self._dt_onset_grace_used = False
                         self.bargeins += 1
                         self.fast_dt_bargeins += 1
                         inter = InterruptionFrame()
@@ -374,19 +383,31 @@ class AcousticBargeIn(FrameProcessor):
                     # Brief inter-syllable dip during confirmed double-talk: hold streak rather than hard-resetting
                     pass
                 else:
-                    # Single 20 ms 3G UL drop during confirmed speech (streak >= 2): hold once so 5 strong
-                    # frames across one drop still fire without stalling; a 2nd consecutive miss cancels the
-                    # grace (-2) so periodic 2-frame ambient taps immediately return to 0.
+                    # Single 20 ms 3G UL drop or frame-2 onset dip: hold once when preceded by >=2 consecutive
+                    # strong frames OR once per onset at streak==1 (so 5 strong frames across a frame-2 dip fire
+                    # on the first word without stalling, while alternating 1-frame spikes stay capped <=2 and
+                    # 2 consecutive misses cancel grace so periodic 2-frame taps return to 0).
                     self._dt_misses += 1
-                    if self._dt_streak >= 2 and self._dt_misses == 1:
-                        pass
+                    if self._dt_misses == 1 and (
+                        self._dt_consec_hits >= 2
+                        or (self._dt_streak == 1 and not self._dt_onset_grace_used)
+                    ):
+                        if self._dt_consec_hits < 2:
+                            self._dt_onset_grace_used = True
+                        self._dt_consec_hits = 0
                     elif self._dt_misses == 2:
                         self._dt_streak = max(0, self._dt_streak - 2)
+                        self._dt_consec_hits = 0
                     else:
                         self._dt_streak = max(0, self._dt_streak - 1)
+                        self._dt_consec_hits = 0
+                    if self._dt_streak == 0:
+                        self._dt_onset_grace_used = False
         elif not self.monitor.speaking:
             self._dt_streak = 0
             self._dt_misses = 0
+            self._dt_consec_hits = 0
+            self._dt_onset_grace_used = False
         await self.push_frame(frame, direction)
 
 
