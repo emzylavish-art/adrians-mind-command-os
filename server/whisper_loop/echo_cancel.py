@@ -214,7 +214,7 @@ class EchoCancelIn(FrameProcessor):
                         self.last_lag = lag
                     self._lag_cand = None
                     self._lag_cand_streak = 0
-                elif not dt_active and best >= 0.30:
+                elif (not dt_active or self._lag_jump_echo_consistent(mic, t_end, lag)) and best >= 0.30:
                     if self._lag_cand is not None and abs(lag - self._lag_cand) <= int(round(0.030 * SR)):
                         self._lag_cand_streak += 1
                     else:
@@ -239,6 +239,22 @@ class EchoCancelIn(FrameProcessor):
         rc = r[L - use_lag + H - n:L - use_lag + H]
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
         return rho > self.res_rho
+
+    def _lag_jump_echo_consistent(self, mic: np.ndarray, t_end: float, lag: int) -> bool:
+        """Mid-call RTT step: the double-talk flag is judged against the OLD lag's reference
+        envelope, which can be stale/silent after the echo path delay jumps, so genuine echo
+        arriving at the new lag looks like double-talk and re-locking is blocked. Treat the
+        jump as echo (not double-talk) when the mic energy is consistent with the learned ERL
+        times the reference energy at the candidate lag; near-end double-talk adds energy and
+        stays well above that level."""
+        if self._level_erl is None or self._level_erl <= 0.0:
+            return False
+        rr = self.ref.read(t_end - lag / SR, len(mic))
+        r_e = float(rr @ rr)
+        if r_e <= 1e6:
+            return False
+        m_e = float(mic @ mic)
+        return m_e <= 1.8 * self._level_erl * r_e
 
     def _level_echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
         n = len(mic)

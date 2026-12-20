@@ -406,6 +406,7 @@ async def run_case(
             "level_gated": getattr(ec_proc, "level_gated", 0),
             "corr_gated": getattr(ec_proc, "corr_gated", 0),
             "last_lag_ms": round(ec_proc.last_lag * 1000.0 / 16000.0, 2) if getattr(ec_proc, "last_lag", None) is not None else None,
+            "lag_jumps_blocked": getattr(ec_proc, "lag_jumps_blocked", 0),
         }
 
     return {

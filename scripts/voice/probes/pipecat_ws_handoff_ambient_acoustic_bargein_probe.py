@@ -1,0 +1,694 @@
+"""Mid-call network handoff (Wi-Fi <-> 3G) + non-stationary ambient noise hands-free acoustic barge-in WS stress probe.
+
+Tests server/pipecat/ws_server.py with hands_free=True (HANDS_FREE_ECHO_DEFAULTS) and real local CPU
+models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low),
+zero explicit client JSON bargein frames:
+
+  a) handoff_wifi_to_3g_8k:
+       8 kHz wire, -12 dB / 40 ms + RT60=400 ms RIR. Turn 1 on Wi-Fi (no added net delay/jitter/loss)
+       -> acoustic barge-in #1 -> Turn 2. Mid-call handoff to simulated 3G (90 ms +/- 30 ms one-way
+       jitter on DL and UL, 5% packet drop) when the Turn-2 reply starts -> acoustic barge-in #2 on 3G
+       -> Turn 3 -> echo-only tail on 3G.
+  b) handoff_3g_to_wifi_8k:
+       Same echo path; Turn 1 on simulated 3G -> acoustic barge-in #1 -> handoff to Wi-Fi when the
+       Turn-2 reply starts -> acoustic barge-in #2 on Wi-Fi -> Turn 3 -> echo-only tail on Wi-Fi.
+  c) ambient_bursts_reverb_16k (echo_only & acoustic_bargein):
+       16 kHz wire, -12 dB / 40 ms + RT60=400 ms RIR + deterministic non-stationary ambient noise on
+       the mic: low-level pink/white floor plus periodic 20-40 ms clatter/tap bursts.
+
+Scope honesty: runs on loopback 127.0.0.1 WebSocket with simulated synthetic RIR echo coupling,
+deterministically simulated Wi-Fi/3G delay/jitter/packet-drop and synthetic ambient noise (not a real
+room, speaker, microphone, or cellular/Wi-Fi radio link). The "handoff" is a change of the simulated
+client-side network profile (delay/jitter/loss) plus the resulting echo-path lag change; no real
+network interface changes. Turn 2 / Turn 3 barge-in speech uses synthetic Piper clips.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import heapq
+import json
+import os
+import random
+import socket
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import websockets
+
+ROOT = Path(__file__).resolve().parents[3]
+SERVER = ROOT / "server"
+for p in (SERVER / "pipecat", SERVER / "whisper_loop", SERVER / "speak_state"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from pipecat.frames.frames import EndFrame  # noqa: E402
+from pipecat.pipeline.runner import WorkerRunner  # noqa: E402
+
+import loop as wl  # noqa: E402
+from ws_server import RESAMPLER_BACKEND, build_ws_worker, resample_pcm16_mono  # noqa: E402
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: float = 1.0) -> np.ndarray:
+    raw = path.read_bytes()
+    src_sr = 24000
+    clipped = raw[: int(max_secs * src_sr) * 2]
+    pcm = resample_pcm16_mono(clipped, src_sr, wire_sr)
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    pad = np.zeros(int(pad_silence_s * wire_sr), dtype=np.float32)
+    return np.concatenate([samples, pad])
+
+
+def _leading_silence_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int) -> float:
+    if len(clip) < chunk_samples:
+        return 0.0
+    for off in range(0, len(clip) - chunk_samples + 1, chunk_samples):
+        rms = float(np.sqrt(np.mean(clip[off : off + chunk_samples] ** 2)))
+        if rms >= 200.0:
+            return round(off * 1000.0 / wire_sr, 2)
+    return 0.0
+
+
+def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
+    if rt60_ms <= 0.0:
+        return np.array([1.0], dtype=np.float32)
+    rt60 = rt60_ms / 1000.0
+    n = max(1, int(sr * rt60))
+    t = np.arange(n, dtype=np.float64) / float(sr)
+    tail = np.random.default_rng(seed).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt60))
+    tail[0] = 0.0
+    norm = float(np.sqrt(np.sum(tail ** 2)))
+    if norm > 0.0:
+        tail *= 0.7 / norm
+    tail[0] = 0.7
+    total = float(np.sqrt(np.sum(tail ** 2)))
+    return (tail / total).astype(np.float32)
+
+
+class StreamingEchoPath:
+    def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 77) -> None:
+        self.gain = float(10.0 ** (echo_db / 20.0))
+        self.delay_samples = int(sr * delay_ms / 1000.0)
+        self.rir = build_reverb_rir(sr, rt60_ms, seed=seed)
+        self._delay_buf = collections.deque([0.0] * self.delay_samples)
+        self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
+
+    def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
+        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        if self.delay_samples > 0:
+            for i, s in enumerate(speaker_chunk):
+                self._delay_buf.append(float(s))
+                delayed[i] = self._delay_buf.popleft()
+        else:
+            delayed[:] = speaker_chunk
+
+        if len(self.rir) == 1:
+            return delayed * (self.gain * float(self.rir[0]))
+
+        x = np.concatenate([self._hist, delayed])
+        y = np.convolve(x, self.rir, mode="valid")
+        self._hist = x[-(len(self.rir) - 1) :].copy()
+        return (y * self.gain).astype(np.float32)
+
+
+
+
+NET_PROFILES = {
+    # one-way base delay ms, one-way jitter ms, packet loss %
+    "wifi": (0.0, 0.0, 0.0),
+    "3g": (90.0, 30.0, 5.0),
+}
+
+
+class AmbientNoise:
+    """Deterministic non-stationary ambient noise: pink/white floor + periodic short clatter/tap bursts."""
+
+    def __init__(self, sr: int, seed: int = 156, floor_rms: float = 60.0,
+                 burst_period_s: float = 0.45, burst_rms_lo: float = 300.0, burst_rms_hi: float = 600.0) -> None:
+        self.sr = sr
+        self.rng = np.random.default_rng(seed)
+        self.floor_rms = floor_rms
+        self.burst_period = int(burst_period_s * sr)
+        self.lo, self.hi = burst_rms_lo, burst_rms_hi
+        self.pos = 0
+        self._pink_state = np.zeros(3)
+        self.bursts: list[dict] = []
+        self._burst_left = 0
+        self._burst_sig = np.zeros(0)
+        self._next_burst = int(0.30 * sr)
+
+    def _pink(self, n: int) -> np.ndarray:
+        w = self.rng.normal(0.0, 1.0, n)
+        out = np.empty(n)
+        b0, b1, b2 = self._pink_state
+        for i in range(n):
+            b0 = 0.99765 * b0 + w[i] * 0.0990460
+            b1 = 0.96300 * b1 + w[i] * 0.2965164
+            b2 = 0.57000 * b2 + w[i] * 1.0526913
+            out[i] = b0 + b1 + b2 + w[i] * 0.1848
+        self._pink_state[:] = (b0, b1, b2)
+        return out
+
+    def chunk(self, n: int) -> np.ndarray:
+        pink = self._pink(n)
+        pink *= self.floor_rms * 0.7 / (float(np.sqrt(np.mean(pink ** 2))) + 1e-9)
+        white = self.rng.normal(0.0, self.floor_rms * 0.7, n)
+        out = pink + white
+        for i in range(n):
+            gpos = self.pos + i
+            if self._burst_left == 0 and gpos >= self._next_burst:
+                blen = int(self.rng.uniform(0.020, 0.040) * self.sr)
+                target = float(self.rng.uniform(self.lo, self.hi))
+                kind = "tap" if self.rng.random() < 0.5 else "clatter"
+                t = np.arange(blen) / self.sr
+                if kind == "tap":
+                    sig = self.rng.normal(0.0, 1.0, blen) * np.exp(-t / 0.006)
+                else:
+                    sig = self.rng.normal(0.0, 1.0, blen) * (0.6 + 0.4 * np.sin(2 * np.pi * 90.0 * t) ** 2)
+                sig *= target / (float(np.sqrt(np.mean(sig ** 2))) + 1e-9)
+                self._burst_sig = sig
+                self._burst_left = blen
+                self._burst_idx = 0
+                self.bursts.append({"t_s": round(gpos / self.sr, 3), "len_ms": round(blen * 1000.0 / self.sr, 1),
+                                    "rms": round(target, 1), "kind": kind})
+                self._next_burst = gpos + self.burst_period + int(self.rng.uniform(-0.08, 0.08) * self.sr)
+            if self._burst_left > 0:
+                out[i] += self._burst_sig[self._burst_idx]
+                self._burst_idx += 1
+                self._burst_left -= 1
+        self.pos += n
+        return out
+
+
+def _ec_stats(ec_proc) -> dict | None:
+    if ec_proc is None:
+        return None
+    return {
+        "frames": getattr(ec_proc, "frames", 0),
+        "gated": getattr(ec_proc, "gated", 0),
+        "level_gated": getattr(ec_proc, "level_gated", 0),
+        "corr_gated": getattr(ec_proc, "corr_gated", 0),
+        "last_lag_ms": round(ec_proc.last_lag * 1000.0 / 16000.0, 2) if getattr(ec_proc, "last_lag", None) is not None else None,
+        "lag_jumps_blocked": getattr(ec_proc, "lag_jumps_blocked", 0),
+    }
+
+
+async def run_multiturn_net_case(
+    profile: str,
+    wire_sr: int,
+    clip1: np.ndarray,
+    clip2: np.ndarray,
+    clip3: np.ndarray,
+    start_net: str = "wifi",
+    handoff_net: str | None = None,
+    ambient: bool = False,
+    bargein: bool = True,
+    echo_db: float = -12.0,
+    echo_delay_ms: float = 40.0,
+    rt60_ms: float = 400.0,
+    bargein_after_ms: float = 400.0,
+    seed: int = 156,
+) -> dict:
+    """3-turn double acoustic barge-in flow (or echo-only Turn 1) with a simulated network profile
+    that may hand off when the Turn-2 reply starts."""
+    rng = random.Random(seed)
+    port = _free_port()
+    events: list[dict] = []
+    chunk_ms = 20
+    chunk_samples = wire_sr * chunk_ms // 1000
+
+    transport, pipeline, worker = build_ws_worker(
+        host="127.0.0.1",
+        port=port,
+        mode="pipecat",
+        audio_in_sample_rate=wire_sr,
+        audio_out_sample_rate=wire_sr,
+        pipeline_sample_rate=16000,
+        use_real_local=True,
+        hands_free=True,
+        emit=events.append,
+        forward_speak_events=True,
+    )
+    ec_proc = next((p for p in pipeline._processors if type(p).__name__ == "EchoCancelIn"), None)
+    ready = asyncio.Event()
+
+    @transport.event_handler("on_websocket_ready")
+    async def _on_ready(_t):
+        ready.set()
+
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+    server_task = asyncio.create_task(runner.run())
+
+    if not bargein:
+        clip2 = None
+        clip3 = None
+
+    phase = 1
+    speaker_muted = False
+    net = start_net
+    handoff_t: float | None = None
+    lag_trace: list[tuple[float, str, float | None]] = []
+
+    t1_stt_text = None
+    t1_first_audio_t = None
+    t1_audio_bytes = 0
+    t1_bleed_after_ack = 0
+    last_t1_audio_t = None
+
+    t2_speech_start_t = None
+    bargein1_inter_t = None
+    t2_stt_final_t = None
+    t2_stt_text = None
+    t2_first_audio_t = None
+    t2_audio_bytes = 0
+    t2_bleed_after_ack = 0
+
+    t3_speech_start_t = None
+    bargein2_inter_t = None
+    t3_stt_final_t = None
+    t3_stt_text = None
+    t3_first_audio_t = None
+    t3_last_audio_t = None
+    t3_audio_bytes = 0
+    t3_audio_frames = 0
+    t3_tts_end = False
+
+    t3_extra_stt_texts: list[str] = []
+    post_t3_echo_stt_texts: list[str] = []
+    echo_only_extra_stt: list[str] = []
+    c3_done_t = None
+    acoustic_inter_count = 0
+    post_t3_false_bargeins = 0
+
+    dl_drops = 0
+    ul_drops = 0
+    dl_heap: list = []
+    dl_seq = 0
+    ul_heap: list = []
+    ul_seq = 0
+
+    echo_pending: collections.deque[float] = collections.deque()
+    echo_path = StreamingEchoPath(wire_sr, echo_db, echo_delay_ms, rt60_ms)
+    noise = AmbientNoise(wire_sr, seed=seed) if ambient else None
+
+    def _net_delay_s() -> float:
+        base, jit, _ = NET_PROFILES[net]
+        return max(0.0, base + rng.uniform(-jit, jit)) / 1000.0
+
+    def _loss() -> bool:
+        return rng.random() * 100.0 < NET_PROFILES[net][2]
+
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=10.0)
+        async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
+            async def receiver():
+                nonlocal phase, speaker_muted, net, handoff_t
+                nonlocal t1_stt_text, t1_first_audio_t, t1_audio_bytes, t1_bleed_after_ack, last_t1_audio_t
+                nonlocal bargein1_inter_t, t2_stt_final_t, t2_stt_text, t2_first_audio_t
+                nonlocal t2_audio_bytes, t2_bleed_after_ack
+                nonlocal bargein2_inter_t, t3_stt_final_t, t3_stt_text, t3_first_audio_t
+                nonlocal t3_last_audio_t, t3_audio_bytes, t3_audio_frames, t3_tts_end
+                nonlocal acoustic_inter_count, post_t3_false_bargeins, dl_drops, dl_seq
+                try:
+                    async for msg in ws:
+                        now = time.perf_counter()
+                        if isinstance(msg, bytes):
+                            if not speaker_muted:
+                                if _loss():
+                                    dl_drops += 1
+                                else:
+                                    samples = np.frombuffer(msg, dtype=np.int16).astype(np.float32).tolist()
+                                    dl_seq += 1
+                                    heapq.heappush(dl_heap, (now + _net_delay_s(), dl_seq, samples))
+                            if phase == 1:
+                                if t1_first_audio_t is None:
+                                    t1_first_audio_t = now
+                                last_t1_audio_t = now
+                                if bargein1_inter_t is not None:
+                                    t1_bleed_after_ack += len(msg)
+                                else:
+                                    t1_audio_bytes += len(msg)
+                            elif phase == 2:
+                                if t2_first_audio_t is None:
+                                    t2_first_audio_t = now
+                                if bargein2_inter_t is not None:
+                                    t2_bleed_after_ack += len(msg)
+                                else:
+                                    t2_audio_bytes += len(msg)
+                            else:
+                                if t3_first_audio_t is None:
+                                    t3_first_audio_t = now
+                                t3_last_audio_t = now
+                                t3_audio_bytes += len(msg)
+                                t3_audio_frames += 1
+                        else:
+                            data = json.loads(msg)
+                            mtype = data.get("type")
+                            if mtype == "interrupted" and data.get("source") == "acoustic":
+                                acoustic_inter_count += 1
+                                if not bargein or phase >= 3:
+                                    post_t3_false_bargeins += 1
+                                elif phase == 1 and bargein1_inter_t is None:
+                                    bargein1_inter_t = now
+                                    speaker_muted = True
+                                    echo_pending.clear()
+                                    dl_heap.clear()
+                                elif phase == 2 and bargein2_inter_t is None:
+                                    bargein2_inter_t = now
+                                    speaker_muted = True
+                                    echo_pending.clear()
+                                    dl_heap.clear()
+                            elif mtype == "stt.final":
+                                text = data.get("text")
+                                if not bargein:
+                                    if t1_stt_text is None:
+                                        t1_stt_text = text
+                                    else:
+                                        echo_only_extra_stt.append(str(text))
+                                elif t1_stt_text is None:
+                                    t1_stt_text = text
+                                elif t2_stt_final_t is None:
+                                    t2_stt_final_t = now
+                                    t2_stt_text = text
+                                    phase = 2
+                                    speaker_muted = False
+                                    if handoff_net is not None and handoff_t is None:
+                                        # mid-call handoff after barge-in #1, before the Turn-2 reply audio
+                                        net = handoff_net
+                                        handoff_t = now
+                                elif t3_stt_final_t is None:
+                                    t3_stt_final_t = now
+                                    t3_stt_text = text
+                                    phase = 3
+                                    speaker_muted = False
+                                else:
+                                    if c3_done_t is not None and (now - c3_done_t) > 1.5:
+                                        post_t3_echo_stt_texts.append(str(text))
+                                    else:
+                                        t3_extra_stt_texts.append(str(text))
+                            elif mtype == "tts.end" and phase == 3 and t3_audio_bytes > 0:
+                                t3_tts_end = True
+                except websockets.ConnectionClosed:
+                    pass
+
+            recv_task = asyncio.create_task(receiver())
+            t_base = time.perf_counter()
+            tick = 0
+            c1_pos = c2_pos = c3_pos = 0
+            c2_active = c3_active = False
+
+            while True:
+                now = time.perf_counter()
+                while dl_heap and dl_heap[0][0] <= now:
+                    _, _, samples = heapq.heappop(dl_heap)
+                    if not speaker_muted:
+                        echo_pending.extend(samples)
+
+                if (
+                    bargein and not c2_active and t1_first_audio_t is not None
+                    and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                ):
+                    c2_active = True
+                    t2_speech_start_t = now
+                if (
+                    bargein and not c3_active and t2_first_audio_t is not None
+                    and (now - t2_first_audio_t) * 1000.0 >= bargein_after_ms
+                ):
+                    c3_active = True
+                    t3_speech_start_t = now
+
+                user_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                if c1_pos < len(clip1):
+                    end = min(c1_pos + chunk_samples, len(clip1))
+                    user_chunk[: end - c1_pos] += clip1[c1_pos:end]
+                    c1_pos = end
+                if c2_active and c2_pos < len(clip2):
+                    end = min(c2_pos + chunk_samples, len(clip2))
+                    user_chunk[: end - c2_pos] += clip2[c2_pos:end]
+                    c2_pos = end
+                if c3_active and c3_pos < len(clip3):
+                    end = min(c3_pos + chunk_samples, len(clip3))
+                    user_chunk[: end - c3_pos] += clip3[c3_pos:end]
+                    c3_pos = end
+                    if c3_pos >= len(clip3) and c3_done_t is None:
+                        c3_done_t = now
+
+                spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                if not speaker_muted and echo_pending:
+                    for i in range(chunk_samples):
+                        if echo_pending:
+                            spk_chunk[i] = echo_pending.popleft()
+                        else:
+                            break
+                echo_chunk = echo_path.process(spk_chunk)
+                mix_f = user_chunk + echo_chunk
+                if noise is not None:
+                    mix_f = mix_f + noise.chunk(chunk_samples)
+                mix = np.clip(np.rint(mix_f), -32768, 32767).astype(np.int16).tobytes()
+
+                if _loss():
+                    ul_drops += 1
+                else:
+                    ul_seq += 1
+                    heapq.heappush(ul_heap, (now + _net_delay_s(), ul_seq, mix))
+                while ul_heap and ul_heap[0][0] <= now:
+                    _, _, pkt = heapq.heappop(ul_heap)
+                    await ws.send(pkt)
+
+                if ec_proc is not None and tick % 5 == 0:
+                    ll = getattr(ec_proc, "last_lag", None)
+                    lag_trace.append((round(now - t_base, 2), net, None if ll is None else round(ll / 16.0, 1)))
+
+                tick += 1
+                target = t_base + tick * (chunk_ms / 1000.0)
+                dt = target - time.perf_counter()
+                if dt > 0:
+                    await asyncio.sleep(dt)
+
+                if not bargein:
+                    quiet_margin = 1.0 + rt60_ms / 1000.0 + 2.0 * sum(NET_PROFILES[net][:2]) / 1000.0
+                    if (
+                        t1_first_audio_t is not None and last_t1_audio_t is not None
+                        and not echo_pending and not dl_heap and not ul_heap
+                        and (time.perf_counter() - last_t1_audio_t) >= quiet_margin
+                    ):
+                        break
+                    if tick * chunk_ms >= 15000:
+                        break
+                else:
+                    quiet_margin = 1.0 + rt60_ms / 1000.0 + 2.0 * sum(NET_PROFILES[net][:2]) / 1000.0
+                    if (
+                        c3_active and c3_pos >= len(clip3)
+                        and t3_first_audio_t is not None and t3_last_audio_t is not None
+                        and t3_tts_end and not echo_pending and not dl_heap
+                        and (time.perf_counter() - t3_last_audio_t) >= quiet_margin
+                    ):
+                        break
+                    if tick * chunk_ms >= 28000:
+                        break
+
+            recv_task.cancel()
+            try:
+                await recv_task
+            except asyncio.CancelledError:
+                pass
+    finally:
+        await worker.queue_frame(EndFrame())
+        await asyncio.wait_for(server_task, timeout=10.0)
+
+    ec_stats = _ec_stats(ec_proc)
+    final_net = net
+    lag_by_net: dict[str, list[float]] = collections.defaultdict(list)
+    for _, nname, lv in lag_trace:
+        if lv is not None:
+            lag_by_net[nname].append(lv)
+
+    base = {
+        "profile": profile,
+        "wire_sr": wire_sr,
+        "rt60_ms": rt60_ms,
+        "echo_db": echo_db,
+        "echo_delay_ms": echo_delay_ms,
+        "start_net": start_net,
+        "handoff_net": handoff_net,
+        "final_net": final_net,
+        "seed": seed,
+        "dl_drops": dl_drops,
+        "ul_drops": ul_drops,
+        "ambient": ambient,
+        "ambient_bursts": len(noise.bursts) if noise is not None else 0,
+        "turn1_stt_text": t1_stt_text,
+        "turn1_audio_bytes": t1_audio_bytes,
+        "acoustic_interrupted_count": acoustic_inter_count,
+        "lag_trace_by_net_ms": {k: {"n": len(v), "median": round(float(np.median(v)), 1),
+                                    "min": min(v), "max": max(v)} for k, v in lag_by_net.items()},
+        "echo_cancel_stats": ec_stats,
+    }
+
+    if not bargein:
+        ok = (
+            t1_audio_bytes > 0
+            and acoustic_inter_count == 0
+            and len(echo_only_extra_stt) == 0
+        )
+        base.update({
+            "name": f"{profile}__echo_only",
+            "ok": ok,
+            "echo_only_extra_stt_texts": echo_only_extra_stt,
+        })
+        return base
+
+    c2_lead = _leading_silence_ms(clip2, wire_sr, chunk_samples)
+    c3_lead = _leading_silence_ms(clip3, wire_sr, chunk_samples)
+    b1_ms = round((bargein1_inter_t - t2_speech_start_t) * 1000.0, 2) if (bargein1_inter_t and t2_speech_start_t) else None
+    b1_onset = round(b1_ms - c2_lead, 2) if b1_ms is not None else None
+    b2_ms = round((bargein2_inter_t - t3_speech_start_t) * 1000.0, 2) if (bargein2_inter_t and t3_speech_start_t) else None
+    b2_onset = round(b2_ms - c3_lead, 2) if b2_ms is not None else None
+    t2_v2v = round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 2) if (t2_first_audio_t and t2_stt_final_t) else None
+    t3_v2v = round((t3_first_audio_t - t3_stt_final_t) * 1000.0, 2) if (t3_first_audio_t and t3_stt_final_t) else None
+
+    lag_ok = True
+    if handoff_net is not None:
+        last_lag = ec_stats["last_lag_ms"] if ec_stats else None
+        if handoff_net == "3g":
+            lag_ok = last_lag is not None and last_lag >= 120.0
+        else:
+            lag_ok = last_lag is not None and last_lag <= 110.0
+        lag_ok = lag_ok and handoff_t is not None
+
+    if handoff_net is None:
+        # ambient single barge-in: Turn 2 reply plays out; count interruptions beyond the one barge-in
+        ok = (
+            t1_audio_bytes > 0
+            and acoustic_inter_count >= 1
+            and b1_onset is not None and 50.0 <= b1_onset < 800.0
+            and t1_bleed_after_ack == 0
+            and bool(t2_stt_text)
+            and t2_audio_bytes > 0
+            and t2_v2v is not None and 0.0 <= t2_v2v < 1000.0
+        )
+    else:
+        ok = (
+            t1_audio_bytes > 0
+            and b1_onset is not None and 50.0 <= b1_onset < 800.0
+            and t1_bleed_after_ack == 0
+            and bool(t2_stt_text)
+            and (start_net != "wifi" or "lagos" in (t2_stt_text or "").lower())
+            and t2_audio_bytes > 0
+            and t2_v2v is not None and 0.0 <= t2_v2v < 1000.0
+            and b2_onset is not None and 50.0 <= b2_onset < 800.0
+            and t2_bleed_after_ack == 0
+            and bool(t3_stt_text)
+            and t3_audio_bytes > 0
+            and t3_v2v is not None and 0.0 <= t3_v2v < 1000.0
+            and post_t3_false_bargeins == 0
+            and acoustic_inter_count == 2
+            and len(post_t3_echo_stt_texts) == 0
+            and lag_ok
+        )
+    base.update({
+        "name": f"{profile}__acoustic_bargein" if handoff_net is None else f"{profile}__back_to_back_3turn",
+        "ok": ok,
+        "turn1_bleed_after_ack_bytes": t1_bleed_after_ack,
+        "bargein1_from_speech_onset_ms": b1_onset,
+        "turn2_stt_text": t2_stt_text,
+        "turn2_audio_bytes": t2_audio_bytes,
+        "turn2_v2v_ms": t2_v2v,
+        "turn2_bleed_after_ack_bytes": t2_bleed_after_ack,
+        "bargein2_from_speech_onset_ms": b2_onset,
+        "turn3_stt_text": t3_stt_text,
+        "turn3_audio_bytes": t3_audio_bytes,
+        "turn3_v2v_ms": t3_v2v,
+        "post_turn3_false_bargeins": post_t3_false_bargeins,
+        "turn3_extra_stt_texts": t3_extra_stt_texts,
+        "post_turn3_echo_stt_texts": post_t3_echo_stt_texts,
+        "lag_tracks_handoff": lag_ok if handoff_net is not None else None,
+    })
+    return base
+
+
+async def main() -> int:
+    os.environ["VS_VAD"] = "silero"
+    os.environ["VS_WHISPER_STT"] = "faster"
+    os.environ["VS_WHISPER_MODEL"] = "tiny.en"
+    os.environ["VS_WHISPER_LLM"] = "llama"
+    os.environ["VS_WHISPER_TTS"] = "piper"
+    for k in list(os.environ):
+        if k.startswith("VS_ECHO_") or k in ("VS_WHISPER_MAX_NO_SPEECH", "VS_WHISPER_MIN_LOGPROB", "VS_WHISPER_MIN_RMS"):
+            os.environ.pop(k, None)
+
+    t0 = time.perf_counter()
+    preload = wl.preload_models(parallel=True)
+    preload_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    clip1_path = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    clip2_path = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
+    c1_16k = _load_clip_f32(clip1_path, 16000, max_secs=3.2, pad_silence_s=1.0)
+    c2_16k = _load_clip_f32(clip2_path, 16000, max_secs=2.4, pad_silence_s=1.0)
+    c1_8k = _load_clip_f32(clip1_path, 8000, max_secs=3.2, pad_silence_s=1.0)
+    c2_8k = _load_clip_f32(clip2_path, 8000, max_secs=2.4, pad_silence_s=1.0)
+
+    results = []
+    results.append(await run_multiturn_net_case(
+        "handoff_wifi_to_3g_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="wifi", handoff_net="3g", seed=156))
+    print(json.dumps(results[-1]), flush=True)
+    results.append(await run_multiturn_net_case(
+        "handoff_3g_to_wifi_8k", 8000, c1_8k, c2_8k, c1_8k, start_net="3g", handoff_net="wifi", seed=157))
+    print(json.dumps(results[-1]), flush=True)
+    results.append(await run_multiturn_net_case(
+        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=False, seed=158))
+    print(json.dumps(results[-1]), flush=True)
+    results.append(await run_multiturn_net_case(
+        "ambient_bursts_reverb_16k", 16000, c1_16k, c2_16k, c1_16k, ambient=True, bargein=True, seed=158))
+    print(json.dumps(results[-1]), flush=True)
+
+    all_ok = all(r["ok"] for r in results)
+    report = {
+        "probe": "pipecat_ws_handoff_ambient_acoustic_bargein",
+        "resampler_backend": RESAMPLER_BACKEND,
+        "preload_ms": preload_ms,
+        "all_ok": all_ok,
+        "passed": sum(1 for r in results if r["ok"]),
+        "total": len(results),
+        "cases": results,
+        "scope_note": (
+            "Loopback 127.0.0.1 WebSocket with real local CPU models (faster-whisper tiny.en, llama.cpp "
+            "Qwen2.5-0.5B, Piper en_US-lessac-low, Silero VAD), simulated synthetic RIR echo coupling, "
+            "deterministically simulated Wi-Fi/3G delay/jitter/packet-drop handoff and synthetic ambient "
+            "noise; not a real room, speaker, microphone, or radio link."
+        ),
+    }
+    out_path = Path(os.environ.get("VS_PROBE_OUT", str(ROOT / "probe-results" / "pipecat_ws_handoff_ambient_acoustic_bargein_cycle156.json")))
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+    print(f"WROTE {out_path}")
+    print(f"ALL_OK={all_ok} ({report['passed']}/{report['total']}) preload_ms={preload_ms}")
+    for r in results:
+        if "bargein1_from_speech_onset_ms" in r:
+            print(
+                f"  {r['name']}: ok={r['ok']} b1={r['bargein1_from_speech_onset_ms']}ms "
+                f"t2_v2v={r['turn2_v2v_ms']}ms t2_stt={r['turn2_stt_text']!r} "
+                f"b2={r['bargein2_from_speech_onset_ms']}ms t3_v2v={r['turn3_v2v_ms']}ms t3_stt={r['turn3_stt_text']!r} "
+                f"bleed={r['turn1_bleed_after_ack_bytes']}/{r['turn2_bleed_after_ack_bytes']}B "
+                f"post_t3_false={r['post_turn3_false_bargeins']} inter={r['acoustic_interrupted_count']} "
+                f"drops=dl:{r['dl_drops']}/ul:{r['ul_drops']} lag_by_net={r['lag_trace_by_net_ms']} ec={r['echo_cancel_stats']}"
+            )
+        else:
+            print(
+                f"  {r['name']}: ok={r['ok']} inter={r['acoustic_interrupted_count']} "
+                f"extra_stt={r['echo_only_extra_stt_texts']} ambient_bursts={r['ambient_bursts']} ec={r['echo_cancel_stats']}"
+            )
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

@@ -1296,3 +1296,114 @@ def test_echo_dominated_blocks_spurious_high_lag_jump_during_double_talk():
         mic_3g = x[src_end - 320:src_end] * 0.35
         ec._echo_dominated(mic_3g, t_end, dt_active=False)
     assert abs(ec.last_lag * 1000.0 / 16000.0 - 220.0) <= 5.0, f"failed to re-lock on genuine shift: {ec.last_lag * 1000.0 / 16000.0} ms"
+
+
+def _hf_echo_cancel(ref):
+    """EchoCancelIn with HANDS_FREE_ECHO_DEFAULTS-style settings (ws_server preset)."""
+    return EchoCancelIn(
+        ref, backend="mdf", taps_ms=480, maxlag_ms=360, postfilter=1.0,
+        res_rho=0.6, res_gain=0.0, level_k=4.0, level_lag_ms=60.0,
+        level_cold_erle_db=10.0, level_cold_frames=3, level_max_ratio=0.75,
+        level_soft_knee=True, fg_reset_dt_guard=True, fg_reset_ratio=1.5, fg_reset_frames=3,
+    )
+
+
+def _rtt_step_run(d1_ms: float, d2_ms: float, switch_t: float, seed: int = 156):
+    """Drive process_frame with -12 dB RT60=400 ms reverberant echo of bursty playback
+    (0.5 s speech / 0.5 s pause) whose path delay steps d1_ms -> d2_ms at switch_t.
+    Returns (ec, [(t_end, last_lag_ms)])."""
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    rng = np.random.default_rng(seed)
+    total = 7.0
+    n = int(total * SR)
+    x = np.convolve(rng.normal(0, 1, n), np.ones(4) / 4, mode="same")
+    env = np.zeros(n)
+    for k in range(int(total / 1.0) + 1):
+        env[int(k * 1.0 * SR):int(k * 1.0 * SR) + int(0.5 * SR)] = 1.0
+    x = x * env
+    x *= 5000.0 / np.sqrt(np.mean(x[env > 0] ** 2))
+
+    rt60 = 0.4
+    nh = int(SR * rt60)
+    tt = np.arange(nh) / SR
+    h = np.random.default_rng(77).normal(0, 1, nh) * (10.0 ** (-3.0 * tt / rt60))
+    h[0] = 0.0
+    h *= 0.7 / np.sqrt(np.sum(h ** 2))
+    h[0] = 0.7
+    h /= np.sqrt(np.sum(h ** 2))
+    gain = 10.0 ** (-12.0 / 20.0)
+
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+    ec = _hf_echo_cancel(ref)
+
+    async def push(f, d):
+        return None
+    ec.push_frame = push
+
+    trace = []
+
+    async def drive():
+        for i in range(int(6.0 / 0.02)):
+            t_end = 0.5 + i * 0.02
+            d = d1_ms if t_end < switch_t else d2_ms
+            end = int(round((t_end - d / 1000.0) * SR))
+            a = end - 320 - nh + 1
+            seg = x[max(a, 0):end]
+            if a < 0:
+                seg = np.concatenate([np.zeros(-a), seg])
+            mic = np.convolve(seg, h, mode="valid")[-320:] * gain
+            f = InputAudioRawFrame(audio=np.clip(mic, -32768, 32767).astype(np.int16).tobytes(),
+                                   sample_rate=SR, num_channels=1)
+            f.metadata["capture_end_t"] = t_end
+            await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+            trace.append((round(t_end, 2), None if ec.last_lag is None else ec.last_lag * 1000.0 / SR))
+
+    asyncio.run(drive())
+    return ec, trace
+
+
+def _relock_delay_s(trace, switch_t, target_ms, tol_ms=15.0):
+    for t, lag in trace:
+        if t >= switch_t - 1e-6 and lag is not None and abs(lag - target_ms) <= tol_ms:
+            return round(t - switch_t, 3)
+    return None
+
+
+def test_midcall_rtt_step_wifi_to_3g_relocks_despite_stale_old_lag_dt_flag():
+    """Wi-Fi (~40 ms) -> 3G (~220 ms) step near the end of a playback burst: the old 40 ms lag's
+    reference envelope goes silent while 3G echo is still arriving, so _lag_dt flags double-talk.
+    The lag must still re-lock onto ~220 ms within the same burst (cycle 155 code stayed at 40 ms
+    until the next burst, ~0.85 s)."""
+    switch_t = 3.4
+    ec, trace = _rtt_step_run(40.0, 220.0, switch_t)
+    before = [lag for t, lag in trace if t < switch_t][-1]
+    assert before is not None and abs(before - 40.0) <= 25.0, f"pre-step lag {before}"
+    delay = _relock_delay_s(trace, switch_t, 220.0)
+    assert delay is not None and delay <= 0.45, f"wifi->3g re-lock delay {delay}s trace={trace}"
+    assert abs(trace[-1][1] - 220.0) <= 15.0
+
+
+def test_midcall_rtt_step_3g_to_wifi_relocks_despite_stale_old_lag_dt_flag():
+    """3G (~220 ms) -> Wi-Fi (~40 ms): after a pause the new Wi-Fi echo arrives while the old
+    220 ms lag still points at silence, so _lag_dt flags double-talk; lag must re-lock to ~40 ms
+    within ~0.35 s of the new echo onset (cycle 155 code needed ~0.6 s)."""
+    switch_t = 2.6
+    ec, trace = _rtt_step_run(220.0, 40.0, switch_t)
+    before = [lag for t, lag in trace if t < switch_t][-1]
+    assert before is not None and abs(before - 220.0) <= 25.0, f"pre-step lag {before}"
+    delay = _relock_delay_s(trace, switch_t, 40.0, tol_ms=25.0)
+    assert delay is not None and delay <= 0.55, f"3g->wifi re-lock delay {delay}s trace={trace}"
+    assert abs(trace[-1][1] - 40.0) <= 25.0
+
+
+def test_midcall_rtt_step_continuous_playback_both_directions():
+    """Both directions re-lock and the double-talk lag-jump guard still counts blocked jumps."""
+    for d1, d2 in ((40.0, 220.0), (220.0, 40.0)):
+        ec, trace = _rtt_step_run(d1, d2, 3.0, seed=157)
+        delay = _relock_delay_s(trace, 3.0, d2, tol_ms=25.0)
+        assert delay is not None and delay <= 0.9, f"{d1}->{d2} re-lock delay {delay}"
+        assert ec.lag_jumps_blocked >= 1
