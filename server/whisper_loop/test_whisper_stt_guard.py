@@ -66,36 +66,44 @@ def test_faster_whisper_stt_preserves_bargein_audio_across_interruption_frame():
     from pipecat.processors.frame_processor import FrameDirection
 
     async def _run():
+        from pipecat.clocks.system_clock import SystemClock
+        from pipecat.processors.frame_processor import FrameProcessorSetup
+        from pipecat.utils.asyncio.task_manager import TaskManager
+
         stt = FasterWhisperSTT()
-        pushed = []
+        await stt.setup(FrameProcessorSetup(clock=SystemClock(), task_manager=TaskManager(), pipeline_worker=None))  # type: ignore[arg-type]
+        try:
+            pushed = []
 
-        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
-            pushed.append(frame)
+            async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+                pushed.append(frame)
 
-        stt.push_frame = _capture  # type: ignore[method-assign]
-        chunk1 = (np.ones(320, dtype=np.int16) * 2000).tobytes()
-        chunk2 = (np.ones(320, dtype=np.int16) * 3000).tobytes()
+            stt.push_frame = _capture  # type: ignore[method-assign]
+            chunk1 = (np.ones(320, dtype=np.int16) * 2000).tobytes()
+            chunk2 = (np.ones(320, dtype=np.int16) * 3000).tobytes()
 
-        # Pre-barge-in audio arrives, then dt_fast InterruptionFrame, then rest of utterance, then VAD stop
-        await stt.process_frame(InputAudioRawFrame(audio=chunk1, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
-        inter = InterruptionFrame()
-        inter.metadata["source"] = "acoustic"
-        inter.metadata["trigger"] = "dt_fast"
-        await stt.process_frame(inter, FrameDirection.DOWNSTREAM)
-        await stt.process_frame(InputAudioRawFrame(audio=chunk2, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+            # Pre-barge-in audio arrives, then dt_fast InterruptionFrame, then rest of utterance, then VAD stop
+            await stt.process_frame(InputAudioRawFrame(audio=chunk1, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+            inter = InterruptionFrame()
+            inter.metadata["source"] = "acoustic"
+            inter.metadata["trigger"] = "dt_fast"
+            await stt.process_frame(inter, FrameDirection.DOWNSTREAM)
+            await stt.process_frame(InputAudioRawFrame(audio=chunk2, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
 
-        seen_samples = []
+            seen_samples = []
 
-        def _fake_transcribe(audio: np.ndarray) -> str:
-            seen_samples.append(len(audio))
-            return "What is the weather like in Lagos?"
+            def _fake_transcribe(audio: np.ndarray) -> str:
+                seen_samples.append(len(audio))
+                return "What is the weather like in Lagos?"
 
-        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
-            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+                await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
 
-        assert seen_samples == [640], f"expected full 640-sample utterance, got {seen_samples}"
-        tx = [f for f in pushed if isinstance(f, TranscriptionFrame)]
-        assert len(tx) == 1 and tx[0].text == "What is the weather like in Lagos?"
+            assert seen_samples == [640], f"expected full 640-sample utterance, got {seen_samples}"
+            tx = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+            assert len(tx) == 1 and tx[0].text == "What is the weather like in Lagos?"
+        finally:
+            await stt.cleanup()
 
     asyncio.run(_run())
 
@@ -405,23 +413,31 @@ def test_faster_whisper_stt_drops_superseded_inflight_turn_on_disconnect_reset()
             t1_release.wait(timeout=5.0)
             return "abandoned turn"
 
-        chunk = (np.ones(320, dtype=np.int16) * 2000).tobytes()
-        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
-            await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
-            await stt.process_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
-            stop_task = asyncio.create_task(
-                stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
-            )
-            await asyncio.to_thread(t1_entered.wait, 5.0)
-            disc = InterruptionFrame()
-            disc.metadata["source"] = "disconnect"
-            await stt.process_frame(disc, FrameDirection.DOWNSTREAM)
-            t1_release.set()
-            await stop_task
+        from pipecat.clocks.system_clock import SystemClock
+        from pipecat.processors.frame_processor import FrameProcessorSetup
+        from pipecat.utils.asyncio.task_manager import TaskManager
 
-        assert stt.superseded_turns == 1
-        assert [f for f in pushed if isinstance(f, TranscriptionFrame)] == []
-        assert [f for f in pushed if isinstance(f, VADUserStoppedSpeakingFrame)] == []
+        await stt.setup(FrameProcessorSetup(clock=SystemClock(), task_manager=TaskManager(), pipeline_worker=None))  # type: ignore[arg-type]
+        try:
+            chunk = (np.ones(320, dtype=np.int16) * 2000).tobytes()
+            with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+                await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+                await stt.process_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+                stop_task = asyncio.create_task(
+                    stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+                )
+                await asyncio.to_thread(t1_entered.wait, 5.0)
+                disc = InterruptionFrame()
+                disc.metadata["source"] = "disconnect"
+                await stt.process_frame(disc, FrameDirection.DOWNSTREAM)
+                t1_release.set()
+                await stop_task
+
+            assert stt.superseded_turns == 1
+            assert [f for f in pushed if isinstance(f, TranscriptionFrame)] == []
+            assert [f for f in pushed if isinstance(f, VADUserStoppedSpeakingFrame)] == []
+        finally:
+            await stt.cleanup()
 
     asyncio.run(_run())
 

@@ -2042,3 +2042,13 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 406.1 ms, `pipecat_ws` 11.0 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 52.9 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side synthetic RIR (`RT60=400 ms`) echo coupling + 8 kHz phone-width resampling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 208 (2026-12-20 UTC)**: Eliminated all repo-originated pytest warnings (Pipecat 2.0 `WorkerRunner.run(worker)` deprecation + unawaited `FrameProcessor.__process_frame_task_handler` coroutines in standalone interruption unit tests):
+  - **What changed**:
+    - `server/whisper_loop/loop.py`: Migrated the final `runner.run(worker)` call in `run_file(...)` to `await runner.add_workers(worker)` followed by `await asyncio.gather(runner.run(), feed(), feeder.run(), barge())`, removing the Pipecat 1.3+ deprecation warning ahead of 2.0 removal.
+    - `server/pipecat/test_ws_server.py`, `server/whisper_loop/test_whisper_stt_guard.py`, `server/whisper_loop/test_prefix_commit.py`: Added proper `await proc.setup(FrameProcessorSetup(clock=SystemClock(), task_manager=TaskManager(), pipeline_worker=None))` + `try/finally: await proc.cleanup()` lifecycle around standalone `FrameProcessor.process_frame(InterruptionFrame(), ...)` unit tests so Pipecat's interruption task handler is cleanly created and cancelled instead of leaking unawaited coroutines (`RuntimeWarning`).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q -r w`): **213 passed, 7 warnings in 37.71s** (down from 11 warnings; **0 warnings** from repo code — all 7 remaining warnings are upstream `websockets.legacy` / `WebSocketServerProtocol` deprecations inside `.venv/lib/python3.13/site-packages/`, and zero stderr).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 446.4 ms, `pipecat_ws` 12.4 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 58.4 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Unit-test lifecycle + Pipecat 2.0 runner API cleanup only; no live network/room/xAI claims changed (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

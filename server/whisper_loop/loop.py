@@ -684,7 +684,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         feeder.close()
 
     t0 = time.perf_counter()
-    await asyncio.gather(runner.run(worker), feed(), feeder.run(), barge())
+    await runner.add_workers(worker)
+    await asyncio.gather(runner.run(), feed(), feeder.run(), barge())
     first = seen["first_audio_t"]
     if off:  # first reply audio that starts after the real end of speech
         # (a reply to an earlier mid-utterance turn can still be starting after the real end,

@@ -924,26 +924,34 @@ def test_disconnect_interruption_cleanup_unit():
         assert cut_count == 2
 
         # 2. SpeakStateForwarder drops stale Turn-1 pending events on disconnect but keeps pipeline.mode
+        from pipecat.clocks.system_clock import SystemClock
+        from pipecat.processors.frame_processor import FrameProcessorSetup
+        from pipecat.utils.asyncio.task_manager import TaskManager
+
         fwd = SpeakStateForwarder()
-        fwd_out: list[Frame] = []
+        await fwd.setup(FrameProcessorSetup(clock=SystemClock(), task_manager=TaskManager(), pipeline_worker=None))  # type: ignore[arg-type]
+        try:
+            fwd_out: list[Frame] = []
 
-        async def _fwd_cap(frame, direction=FrameDirection.DOWNSTREAM):
-            fwd_out.append(frame)
+            async def _fwd_cap(frame, direction=FrameDirection.DOWNSTREAM):
+                fwd_out.append(frame)
 
-        fwd.push_frame = _fwd_cap  # type: ignore[method-assign]
-        fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
-        fwd.record({"type": "tts.chunk_played", "bytes": 640})
-        await fwd.process_frame(disc, FrameDirection.DOWNSTREAM)
-        # Only the InterruptionFrame itself should have been pushed (no stale tts.chunk_played)
-        assert fwd._pending == []
-        assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f in fwd_out)
-        assert any(isinstance(f, InterruptionFrame) for f in fwd_out)
+            fwd.push_frame = _fwd_cap  # type: ignore[method-assign]
+            fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+            fwd.record({"type": "tts.chunk_played", "bytes": 640})
+            await fwd.process_frame(disc, FrameDirection.DOWNSTREAM)
+            # Only the InterruptionFrame itself should have been pushed (no stale tts.chunk_played)
+            assert fwd._pending == []
+            assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f in fwd_out)
+            assert any(isinstance(f, InterruptionFrame) for f in fwd_out)
 
-        # Next ClientConnectedFrame still receives pipeline.mode
-        fwd_out.clear()
-        await fwd.process_frame(ClientConnectedFrame(), FrameDirection.DOWNSTREAM)
-        msgs = [f.message for f in fwd_out if isinstance(f, OutputTransportMessageUrgentFrame)]
-        assert msgs == [{"type": "pipeline.mode", "mode": "pipecat"}]
+            # Next ClientConnectedFrame still receives pipeline.mode
+            fwd_out.clear()
+            await fwd.process_frame(ClientConnectedFrame(), FrameDirection.DOWNSTREAM)
+            msgs = [f.message for f in fwd_out if isinstance(f, OutputTransportMessageUrgentFrame)]
+            assert msgs == [{"type": "pipeline.mode", "mode": "pipecat"}]
+        finally:
+            await fwd.cleanup()
 
         # 3. BotSpeechTap drops stale in-flight TTS frames after mark_interrupted + AcousticBargeIn.reset()
         mon = BotSpeechMonitor()
@@ -1577,46 +1585,58 @@ def test_bot_speech_tap_precedes_speak_state_bridge_and_handles_upstream_interru
     assert tap_idx == bridge_idx - 1, f"expected BotSpeechTap right before SpeakStateBridge, got {names}"
 
     async def _run():
+        from pipecat.clocks.system_clock import SystemClock
+        from pipecat.processors.frame_processor import FrameProcessorSetup
+        from pipecat.utils.asyncio.task_manager import TaskManager
+
+        setup = FrameProcessorSetup(clock=SystemClock(), task_manager=TaskManager(), pipeline_worker=None)  # type: ignore[arg-type]
+
         emitted: list[dict] = []
         mon = BotSpeechMonitor()
         tap = BotSpeechTap(mon)
         bridge = SpeakStateBridge(emit=emitted.append, mode="pipecat")
-        bridge.announce_mode()
-        emitted.clear()
+        await tap.setup(setup)
+        await bridge.setup(setup)
+        try:
+            bridge.announce_mode()
+            emitted.clear()
 
-        async def _tap_to_bridge(frame, direction=FrameDirection.DOWNSTREAM):
-            if direction == FrameDirection.DOWNSTREAM:
-                await bridge.process_frame(frame, direction)
+            async def _tap_to_bridge(frame, direction=FrameDirection.DOWNSTREAM):
+                if direction == FrameDirection.DOWNSTREAM:
+                    await bridge.process_frame(frame, direction)
 
-        async def _noop(_frame, _direction=FrameDirection.DOWNSTREAM):
-            pass
+            async def _noop(_frame, _direction=FrameDirection.DOWNSTREAM):
+                pass
 
-        tap.push_frame = _tap_to_bridge  # type: ignore[method-assign]
-        bridge.push_frame = _noop  # type: ignore[method-assign]
+            tap.push_frame = _tap_to_bridge  # type: ignore[method-assign]
+            bridge.push_frame = _noop  # type: ignore[method-assign]
 
-        # Stale frames created before disconnect InterruptionFrame
-        stale_start = TTSStartedFrame()
-        stale_audio = TTSAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1)
-        inter = InterruptionFrame()
-        inter.metadata["source"] = "disconnect"
+            # Stale frames created before disconnect InterruptionFrame
+            stale_start = TTSStartedFrame()
+            stale_audio = TTSAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1)
+            inter = InterruptionFrame()
+            inter.metadata["source"] = "disconnect"
 
-        mon.mark_interrupted(inter.id)
-        bridge.reset()
+            mon.mark_interrupted(inter.id)
+            bridge.reset()
 
-        await tap.process_frame(stale_start, FrameDirection.DOWNSTREAM)
-        await tap.process_frame(stale_audio, FrameDirection.DOWNSTREAM)
-        assert emitted == [], f"phantom SpeakStateBridge events leaked: {emitted}"
-        assert bridge.state.utterance_id is None
-        assert mon.stale_frames_ignored == 2
+            await tap.process_frame(stale_start, FrameDirection.DOWNSTREAM)
+            await tap.process_frame(stale_audio, FrameDirection.DOWNSTREAM)
+            assert emitted == [], f"phantom SpeakStateBridge events leaked: {emitted}"
+            assert bridge.state.utterance_id is None
+            assert mon.stale_frames_ignored == 2
 
-        # Arm speaking with fresh turn, then verify UPSTREAM InterruptionFrame (bus barge-in) cuts monitor
-        fresh_start = TTSStartedFrame()
-        await tap.process_frame(fresh_start, FrameDirection.DOWNSTREAM)
-        assert mon.speaking is True
-        up_inter = InterruptionFrame()
-        await tap.process_frame(up_inter, FrameDirection.UPSTREAM)
-        assert mon.speaking is False
-        assert mon._cut_below_id >= up_inter.id
+            # Arm speaking with fresh turn, then verify UPSTREAM InterruptionFrame (bus barge-in) cuts monitor
+            fresh_start = TTSStartedFrame()
+            await tap.process_frame(fresh_start, FrameDirection.DOWNSTREAM)
+            assert mon.speaking is True
+            up_inter = InterruptionFrame()
+            await tap.process_frame(up_inter, FrameDirection.UPSTREAM)
+            assert mon.speaking is False
+            assert mon._cut_below_id >= up_inter.id
+        finally:
+            await tap.cleanup()
+            await bridge.cleanup()
 
     asyncio.run(_run())
 
