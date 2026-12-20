@@ -128,3 +128,28 @@ def test_piper_reset_aborts_inflight_synthesis_and_drops_stale_turn():
     assert tts.dropped_replies == 1
     assert any(f.metadata.get(TURN_SRC_KEY) == 900 for f in audio), "post-reset reply did not synthesize"
     assert not any(f.metadata.get(TURN_SRC_KEY) == 100 for f in audio), "stale pre-cut reply leaked"
+
+
+def test_piper_drops_stale_pre_vad_reply_on_vad_user_started_speaking():
+    """A stale TextFrame queued behind VADUserStartedSpeakingFrame (pre-TTS window where
+    BotSpeechMonitor.speaking is still False) must be dropped without emitting TTSStartedFrame
+    or audio, while a fresh post-VAD turn synthesizes normally."""
+    from pipecat.frames.frames import TTSStartedFrame, VADUserStartedSpeakingFrame
+    from piper_tts import TURN_SRC_KEY
+
+    vad_start = VADUserStartedSpeakingFrame()
+    stale = TextFrame(text="Stale pre-VAD reply must not speak over user.")
+    stale.metadata[TURN_SRC_KEY] = vad_start.id - 1
+    fresh = TextFrame(text="Fresh reply after user finished.")
+    fresh.metadata[TURN_SRC_KEY] = vad_start.id + 10
+
+    tts = PiperTTS(pace=False)
+    down, _ = asyncio.run(
+        run_test(Pipeline([tts]), frames_to_send=[vad_start, stale, fresh, SleepFrame(sleep=0.1)])
+    )
+    started = [f for f in down if isinstance(f, TTSStartedFrame)]
+    audio = [f for f in down if isinstance(f, TTSAudioRawFrame)]
+    assert tts.dropped_replies == 1
+    assert all(f.metadata.get(TURN_SRC_KEY) == vad_start.id + 10 for f in started)
+    assert any(f.metadata.get(TURN_SRC_KEY) == vad_start.id + 10 for f in audio)
+    assert not any(f.metadata.get(TURN_SRC_KEY) == vad_start.id - 1 for f in audio)

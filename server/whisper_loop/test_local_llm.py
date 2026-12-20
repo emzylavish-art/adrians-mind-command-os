@@ -15,7 +15,12 @@ for p in (_HERE, _HERE.parent / "speak_state"):
 
 pytest.importorskip("llama_cpp")
 
-from pipecat.frames.frames import InterruptionFrame, TextFrame, TranscriptionFrame  # noqa: E402
+from pipecat.frames.frames import (
+    InterruptionFrame,
+    TextFrame,
+    TranscriptionFrame,
+    VADUserStartedSpeakingFrame,
+)  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.tests.utils import SleepFrame, run_test  # noqa: E402
 
@@ -107,4 +112,62 @@ def test_local_llm_reset_stops_inflight_generation_and_recovers():
         await llm.cleanup()
 
     from pipecat.processors.frame_processor import FrameDirection
+    asyncio.run(run())
+
+
+def test_local_llm_cancels_pre_tts_generation_on_vad_user_started_speaking():
+    """If the user resumes speaking during pre-TTS LocalLLM generation (before TTSStartedFrame,
+    so AcousticBargeIn does not emit InterruptionFrame), LocalLLM must cancel the in-flight
+    turn on VADUserStartedSpeakingFrame, emit zero TextFrames for Turn 1, drop any stale
+    pre-VAD TranscriptionFrame, and still answer Turn 2 cleanly."""
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        llm = LocalLLM(max_tokens=32)
+        out = []
+
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _push
+        t1 = TranscriptionFrame(text="Explain the history of astronomy in detail.", user_id="u", timestamp="0")
+        await llm.process_frame(t1, FrameDirection.DOWNSTREAM)
+        # User resumes speaking 30 ms into pre-TTS generation (before first clause pushes)
+        await asyncio.sleep(0.03)
+        vad_start = VADUserStartedSpeakingFrame()
+        await llm.process_frame(vad_start, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        # Stale TranscriptionFrame whose id predates vad_start must also be dropped
+        stale = TranscriptionFrame(text="Stale pre-VAD transcript.", user_id="u", timestamp="0")
+        stale.id = vad_start.id - 1
+        await llm.process_frame(stale, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        t1_replies = [
+            f for f in out
+            if isinstance(f, TextFrame)
+            and not isinstance(f, TranscriptionFrame)
+            and f.metadata.get(TURN_SRC_KEY) in (t1.id, stale.id)
+        ]
+        assert llm.vad_cancelled == 1
+        assert llm.cancelled >= 1
+        assert t1_replies == [], f"pre-TTS reply leaked after user resumed speaking: {t1_replies}"
+
+        # Subsequent Turn 2 (id > vad_start.id) must generate cleanly
+        t2 = TranscriptionFrame(text="Say hello in three words.", user_id="u", timestamp="1")
+        assert t2.id > vad_start.id
+        await llm.process_frame(t2, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        t2_replies = [
+            f for f in out
+            if isinstance(f, TextFrame)
+            and not isinstance(f, TranscriptionFrame)
+            and f.metadata.get(TURN_SRC_KEY) == t2.id
+        ]
+        assert llm.errors == 0
+        assert t2_replies and any(f.text.strip() for f in t2_replies)
+        await llm.cleanup()
+
     asyncio.run(run())

@@ -1710,3 +1710,98 @@ def test_ws_rapid_multi_reconnect_pipeline_mode_and_bargein(monkeypatch):
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_ws_user_resumes_speaking_during_pre_tts_llm_generation_no_bot_talkover(monkeypatch):
+    """Live loopback WS test with real LocalLLM + PiperTTS:
+    When the user resumes speaking (VADUserStartedSpeakingFrame) during LocalLLM pre-TTS
+    generation (before TTSStartedFrame, while BotSpeechMonitor.speaking is False so
+    AcousticBargeIn does not emit InterruptionFrame), LocalLLM cancels Turn 1 with zero
+    TTS audio sent over the WebSocket, and Turn 2 still replies cleanly."""
+    import time
+    import websockets
+    from pipecat.frames.frames import EndFrame, VADUserStartedSpeakingFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "llama")
+    monkeypatch.setenv("VS_WHISPER_TTS", "piper")
+    monkeypatch.setenv("VS_ECHO_GUARD", "off")
+
+    port = _free_port()
+
+    async def _run():
+        transport, pipeline, worker = build_ws_worker(
+            host="127.0.0.1", port=port, mode="pipecat", use_real_local=True
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            llm = next(p for p in pipeline._processors if type(p).__name__ == "LocalLLM")
+            bargein = next(p for p in pipeline._processors if type(p).__name__ == "AcousticBargeIn")
+            url = f"ws://127.0.0.1:{port}"
+
+            async with websockets.connect(url) as ws:
+                m0 = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+                assert m0 == {"type": "pipeline.mode", "mode": "pipecat"}
+
+                # Turn 1 starts LocalLLM generation; 25 ms later (pre-TTS, monitor.speaking == False)
+                # user resumes speaking via VADUserStartedSpeakingFrame.
+                await ws.send(json.dumps({"type": "text", "text": "Explain how photosynthesis works in detail."}))
+                await asyncio.sleep(0.025)
+                assert bargein.monitor.speaking is False, "expected pre-TTS window before TTSStartedFrame"
+                await worker.queue_frame(VADUserStartedSpeakingFrame())
+
+                # Drain for 600 ms: zero Turn 1 TTS audio or tts.start should leak onto the wire.
+                t1_audio = 0
+                t1_tts_starts = 0
+                t_end = time.perf_counter() + 0.6
+                while time.perf_counter() < t_end:
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=0.05)
+                        if isinstance(msg, (bytes, bytearray)):
+                            t1_audio += len(msg)
+                        else:
+                            ev = json.loads(msg)
+                            if ev.get("type") == "tts.start":
+                                t1_tts_starts += 1
+                    except asyncio.TimeoutError:
+                        pass
+
+                assert llm.vad_cancelled >= 1, f"expected LocalLLM vad_cancelled >= 1, got {llm.vad_cancelled}"
+                assert bargein.bargeins == 0, f"AcousticBargeIn should not fire when monitor.speaking was False"
+                assert t1_audio == 0, f"Turn 1 TTS audio leaked over resumed user speech: {t1_audio} B"
+                assert t1_tts_starts == 0, f"Turn 1 tts.start leaked over resumed user speech: {t1_tts_starts}"
+
+                # Turn 2 after user finishes speaking must generate and stream audio normally.
+                await ws.send(json.dumps({"type": "text", "text": "Say hello."}))
+                t2_audio = 0
+                t_end2 = time.perf_counter() + 5.0
+                while time.perf_counter() < t_end2:
+                    try:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=0.2)
+                        if isinstance(msg, (bytes, bytearray)):
+                            t2_audio += len(msg)
+                        else:
+                            ev = json.loads(msg)
+                            if ev.get("type") == "tts.end":
+                                break
+                    except asyncio.TimeoutError:
+                        pass
+                assert t2_audio > 0, "Turn 2 did not receive TTS audio after pre-TTS VAD cancel"
+                assert llm.errors == 0
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())

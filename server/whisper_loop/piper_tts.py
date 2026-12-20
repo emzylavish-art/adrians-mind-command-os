@@ -24,6 +24,8 @@ from pipecat.frames.frames import (
     TTSAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
+    UserStartedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -56,6 +58,7 @@ class PiperTTS(FrameProcessor):
         self.speaking = False
         self.cut_below_id = 0
         self.dropped_replies = 0
+        self.vad_dropped = 0
         self._gen = 0
         self.first_audio_ms: list[float] = []
         self.first_audio_t: list[float] = []
@@ -125,6 +128,20 @@ class PiperTTS(FrameProcessor):
             self.speaking = False
             self._gen += 1
             self.cut_below_id = max(self.cut_below_id, frame.id)
+            await self.push_frame(frame, direction)
+            return
+        if (
+            isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame))
+            and direction == FrameDirection.DOWNSTREAM
+        ):
+            was_speaking = self.speaking
+            if was_speaking:
+                self.speaking = False
+                self._gen += 1
+                self.vad_dropped += 1
+            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if was_speaking:
+                await self.push_frame(TTSStoppedFrame(), direction)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):

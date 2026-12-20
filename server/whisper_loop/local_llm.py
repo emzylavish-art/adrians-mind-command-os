@@ -24,6 +24,8 @@ from pipecat.frames.frames import (
     InterruptionFrame,
     TextFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -90,6 +92,7 @@ class LocalLLM(FrameProcessor):
         self.replies: list[str] = []
         self.interrupted_replies: list[str] = []  # text generated before a barge-in cut the reply
         self.cancelled = 0
+        self.vad_cancelled = 0
         self.errors = 0
         self._task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -138,34 +141,51 @@ class LocalLLM(FrameProcessor):
 
         threading.Thread(target=worker, daemon=True).start()
         buf, full, first_tok, first_clause = "", "", True, True
-        while True:
-            tok = await q.get()
-            if gen != self._gen:
-                stop.set()
-                self.cancelled += 1
-                self.interrupted_replies.append(full.strip())
-                return
-            if tok is None:
-                break
-            if first_tok:
-                self.ttft_ms.append((time.perf_counter() - t0) * 1000.0)
-                first_tok = False
-            buf += tok
-            full += tok
-            if first_clause and _clause_done(buf):
-                self.first_clause_ms.append((time.perf_counter() - t0) * 1000.0)
+        try:
+            while True:
+                tok = await q.get()
+                if gen != self._gen:
+                    stop.set()
+                    self.cancelled += 1
+                    self.interrupted_replies.append(full.strip())
+                    return
+                if tok is None:
+                    break
+                if first_tok:
+                    self.ttft_ms.append((time.perf_counter() - t0) * 1000.0)
+                    first_tok = False
+                buf += tok
+                full += tok
+                if first_clause and _clause_done(buf):
+                    self.first_clause_ms.append((time.perf_counter() - t0) * 1000.0)
+                    await self.push_frame(self._reply(buf.strip(), src_id), direction)
+                    buf, first_clause = "", False
+            if buf.strip() and gen == self._gen:
                 await self.push_frame(self._reply(buf.strip(), src_id), direction)
-                buf, first_clause = "", False
-        if buf.strip() and gen == self._gen:
-            await self.push_frame(self._reply(buf.strip(), src_id), direction)
-        self.replies.append(full.strip())
+            self.replies.append(full.strip())
+        finally:
+            if self._stop is stop:
+                self._stop = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             if self._stop is not None:
                 self._stop.set()
+                self._stop = None
             self._gen += 1
+            self.cut_below_id = max(self.cut_below_id, frame.id)
+            await self.push_frame(frame, direction)
+            return
+        if (
+            isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame))
+            and direction == FrameDirection.DOWNSTREAM
+        ):
+            if self._stop is not None and not self._stop.is_set():
+                self._stop.set()
+                self._stop = None
+                self._gen += 1
+                self.vad_cancelled += 1
             self.cut_below_id = max(self.cut_below_id, frame.id)
             await self.push_frame(frame, direction)
             return
