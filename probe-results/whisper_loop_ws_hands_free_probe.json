@@ -1,0 +1,157 @@
+{
+  "probe": "whisper_loop_ws_hands_free",
+  "scope_honesty": "Loopback 127.0.0.1 WebSocket in mode='whisper_loop' with hands_free=True and real local CPU models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low); 3G network RTT/jitter/loss and reverberant room echo coupling simulated client-side.",
+  "all_passed": true,
+  "preload_ms": {
+    "parallel": true,
+    "load_ms": {
+      "stt": 766.6,
+      "tts": 601.1,
+      "llm": 843.2
+    },
+    "errors": {},
+    "wall_ms": 844.9
+  },
+  "profiles": {
+    "whisper_loop_hf_16k_reverb": {
+      "profile": "whisper_loop_hf_16k_reverb",
+      "mode": "whisper_loop",
+      "hands_free": true,
+      "explicit_bargein_sent": false,
+      "resampler_backend": "soxr",
+      "wire_sample_rate": 16000,
+      "network": {
+        "one_way_ms": 0.0,
+        "jitter_ms": 0.0,
+        "loss_pct": 0.0,
+        "chunks_dropped": 0
+      },
+      "echo_sim": {
+        "echo_db": -12.0,
+        "delay_ms": 40.0,
+        "rt60_ms": 400.0,
+        "echo_chunks_mixed": 650
+      },
+      "pipeline_mode_announcement": {
+        "first_ws_json": {
+          "type": "pipeline.mode",
+          "mode": "whisper_loop"
+        },
+        "ws_pipeline_modes": [
+          "whisper_loop"
+        ],
+        "emitted_modes": [
+          "whisper_loop"
+        ]
+      },
+      "stt_final_count": 2,
+      "interrupted_ws_msgs": [
+        {
+          "type": "interrupted",
+          "source": "acoustic"
+        }
+      ],
+      "turn1": {
+        "transcript": "And so am I fellow American.",
+        "stt_final_to_first_ws_audio_ms": 376.58,
+        "audio_bytes": 15360,
+        "audio_frames": 12,
+        "tts_start_count": 2,
+        "acoustic_inject_to_interrupted_ms": 163.72,
+        "post_interrupted_audio_frames": 0
+      },
+      "turn2_recovery": {
+        "transcript": "What is the weather like in Lagos?",
+        "stt_final_to_first_ws_audio_ms": 305.55,
+        "audio_bytes": 400640,
+        "audio_frames": 313,
+        "audio_secs": 12.52,
+        "tts_start_count": 2,
+        "post_t2_interrupted_ws_msgs": 0
+      },
+      "acoustic_bargein_triggers": 1,
+      "acoustic_bargein_fast_dt": 1,
+      "llm_cancelled": 0,
+      "tts_stale_dropped": 0,
+      "speak_state_event_counts": {
+        "pipeline.mode": 1,
+        "stt.final": 2,
+        "tts.start": 4,
+        "tts.chunk_played": 791,
+        "tts.end": 4
+      },
+      "ws_json_msg_count": 803,
+      "passed": true
+    },
+    "whisper_loop_hf_3g_8k_reverb": {
+      "profile": "whisper_loop_hf_3g_8k_reverb",
+      "mode": "whisper_loop",
+      "hands_free": true,
+      "explicit_bargein_sent": false,
+      "resampler_backend": "soxr",
+      "wire_sample_rate": 8000,
+      "network": {
+        "one_way_ms": 90.0,
+        "jitter_ms": 30.0,
+        "loss_pct": 5.0,
+        "chunks_dropped": 57
+      },
+      "echo_sim": {
+        "echo_db": -12.0,
+        "delay_ms": 40.0,
+        "rt60_ms": 400.0,
+        "echo_chunks_mixed": 662
+      },
+      "pipeline_mode_announcement": {
+        "first_ws_json": {
+          "type": "pipeline.mode",
+          "mode": "whisper_loop"
+        },
+        "ws_pipeline_modes": [
+          "whisper_loop"
+        ],
+        "emitted_modes": [
+          "whisper_loop"
+        ]
+      },
+      "stt_final_count": 2,
+      "interrupted_ws_msgs": [
+        {
+          "type": "interrupted",
+          "source": "acoustic"
+        }
+      ],
+      "turn1": {
+        "transcript": "And so my fellow Americans!",
+        "stt_final_to_first_ws_audio_ms": 430.71,
+        "audio_bytes": 7680,
+        "audio_frames": 12,
+        "tts_start_count": 1,
+        "acoustic_inject_to_interrupted_ms": 160.33,
+        "post_interrupted_audio_frames": 0
+      },
+      "turn2_recovery": {
+        "transcript": "What is the weather like in Lagos?",
+        "stt_final_to_first_ws_audio_ms": 289.32,
+        "audio_bytes": 204160,
+        "audio_frames": 319,
+        "audio_secs": 12.76,
+        "tts_start_count": 2,
+        "post_t2_interrupted_ws_msgs": 0
+      },
+      "acoustic_bargein_triggers": 1,
+      "acoustic_bargein_fast_dt": 1,
+      "llm_cancelled": 0,
+      "tts_stale_dropped": 0,
+      "speak_state_event_counts": {
+        "pipeline.mode": 1,
+        "stt.final": 2,
+        "tts.start": 3,
+        "tts.chunk_played": 715,
+        "tts.end": 3
+      },
+      "ws_json_msg_count": 725,
+      "passed": true
+    }
+  }
+}
