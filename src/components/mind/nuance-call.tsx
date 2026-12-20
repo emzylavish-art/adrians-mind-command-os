@@ -68,18 +68,25 @@ async function openMicrophone(): Promise<{ ok: true; deviceId: string; stop: () 
   if (!navigator.mediaDevices?.getUserMedia) {
     return { ok: false, error: "This browser cannot open the microphone. The call was not started." };
   }
+  let stream: MediaStream | null = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     const track = stream.getAudioTracks()[0];
-    const deviceId = track?.getSettings().deviceId ?? "";
+    if (!track || track.readyState === "ended") {
+      stream.getTracks().forEach((item) => item.stop());
+      return { ok: false, error: "No active microphone track was available. The call was not started." };
+    }
+    const deviceId = track.getSettings().deviceId ?? "";
+    const opened = stream;
     return {
       ok: true,
       deviceId,
       stop: () => {
-        stream.getTracks().forEach((item) => item.stop());
+        opened.getTracks().forEach((item) => item.stop());
       },
     };
   } catch {
+    stream?.getTracks().forEach((item) => item.stop());
     return { ok: false, error: "The microphone could not open. The call was not started." };
   }
 }
