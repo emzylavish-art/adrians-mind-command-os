@@ -134,6 +134,7 @@ async def run_case(
         audio_out_sample_rate=wire_sr,
         pipeline_sample_rate=pipeline_sr,
         use_real_local=True,
+        hands_free=True,
         emit=events.append,
         forward_speak_events=True,
     )
@@ -381,15 +382,9 @@ async def main() -> None:
     os.environ["VS_WHISPER_MODEL"] = "tiny.en"
     os.environ["VS_WHISPER_LLM"] = "llama"
     os.environ["VS_WHISPER_TTS"] = "piper"
-    os.environ["VS_ECHO_GUARD"] = "mdf"
-    os.environ["VS_ECHO_TAPS_MS"] = "480"
-    os.environ["VS_ECHO_POSTFILTER"] = "1.0"
-    os.environ["VS_ECHO_LEVEL_K"] = "4.0"
-    os.environ["VS_ECHO_LEVEL_LAG_MS"] = "60"
-    os.environ["VS_ECHO_RES_RHO"] = "0.6"
-    os.environ["VS_ECHO_LEVEL_COLD_ERLE_DB"] = "10.0"
-    os.environ["VS_ECHO_LEVEL_COLD_FRAMES"] = "3"
-    os.environ["VS_ECHO_RES_GAIN"] = "0.0"
+    # Clear any ambient VS_ECHO_* / VS_ACOUSTIC_* overrides so hands_free=True preset is exercised end-to-end
+    for k in [k for k in os.environ if k.startswith(("VS_ECHO_", "VS_ACOUSTIC_"))]:
+        del os.environ[k]
 
     preload = wl.preload_models(parallel=True, warmup=True)
     clip1_16k = _load_clip_f32(ROOT / "fixtures/audio/probe_clip_24k.pcm", 16000, max_secs=3.2, pad_silence_s=1.0)
@@ -421,6 +416,7 @@ async def main() -> None:
         ),
         "resampler_backend": RESAMPLER_BACKEND,
         "preload": preload,
+        "fallbacks": dict(wl.FALLBACKS),
         "all_ok": all_ok,
         "passed": sum(1 for c in cases if c["ok"]),
         "total": len(cases),

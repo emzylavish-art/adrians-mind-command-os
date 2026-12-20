@@ -2025,3 +2025,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok**.
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated network impairment / synthetic echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 207 (2026-12-20 UTC)**: Upgraded `scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py` from legacy Cycle-146 manual `VS_ECHO_*` env vars to the production `hands_free=True` preset (`HANDS_FREE_ECHO_DEFAULTS`), completing hands-free preset parity across all acoustic barge-in WS probes:
+  - **What changed**:
+    - Wired `hands_free=True` into `build_ws_worker(...)`, cleared ambient `VS_ECHO_*` / `VS_ACOUSTIC_*` overrides so `HANDS_FREE_ECHO_DEFAULTS` (`VS_ACOUSTIC_FAST_DT_FRAMES=4`, `VS_ECHO_LEVEL_SOFT_KNEE=1`, `VS_ECHO_LEVEL_CUT_RELEASE=1`) is exercised end-to-end, and added `fallbacks` telemetry to the JSON artifact.
+    - Confirmed via grep that no other probe in `scripts/voice/probes/` manually overrides `VS_ECHO_GUARD`.
+  - **Measured probe results (`probe-results/pipecat_ws_reverb_phone_acoustic_bargein_cycle146.json`, 3/3 consecutive runs 6/6 PASS = 18/18 cases PASS)**:
+    - `reverb_16k_rt60_400ms__echo_only`: **PASS** (`0` false barge-ins, `0 B` bleed across 3/3 runs).
+    - `reverb_16k_rt60_400ms__acoustic_bargein`: **PASS** — speech-onset dropped from `264.89 ms` to `125.26 / 143.75 / 144.73 ms` (final saved run: `144.73 ms`, raw `484.73 ms`, `0 B` bleed, Turn-2 `279.89 ms`, `24` frames).
+    - `phone_8k_linear__echo_only`: **PASS** (`0` false barge-ins, `0 B` bleed across 3/3 runs).
+    - `phone_8k_linear__acoustic_bargein`: **PASS** — speech-onset dropped from `725.88 ms` to `144.18 / 146.47 / 144.31 ms` (~581 ms faster; final saved run: `144.31 ms`, raw `484.31 ms`, `0 B` bleed, Turn-2 `392.88 ms`, `24` frames).
+    - `phone_8k_reverb_400ms__echo_only`: **PASS** (`0` false barge-ins, `0 B` bleed across 3/3 runs).
+    - `phone_8k_reverb_400ms__acoustic_bargein`: **PASS** — speech-onset dropped from `745.19 ms` to `145.11 / 144.14 / 143.95 ms` (~601 ms faster; final saved run: `143.95 ms`, raw `483.95 ms`, `0 B` bleed, Turn-2 `312.45 ms`, `25` frames).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **213 passed, 11 warnings in 37.18s**.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 406.1 ms, `pipecat_ws` 11.0 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 52.9 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side synthetic RIR (`RT60=400 ms`) echo coupling + 8 kHz phone-width resampling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
