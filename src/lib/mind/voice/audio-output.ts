@@ -169,6 +169,10 @@ export class SharedAudioOutput {
   }
 
   async playMpegBase64(b64: string, options?: { rate?: number; volume?: number }) {
+    // Detached Audio elements are not found by document.querySelectorAll. Settle the
+    // previous playback before replacing its references, so it cannot keep playing
+    // or leave its awaiting caller pending indefinitely.
+    this.stopHtmlAudio();
     this.stopped = false;
     if (typeof document !== "undefined") {
       document.querySelectorAll("audio").forEach((element) => {
@@ -228,8 +232,9 @@ export class SharedAudioOutput {
       audio.onended = finish;
       audio.ontimeupdate = () => this.emitClock();
       audio.onerror = () => fail(new Error("The browser blocked playback."));
-      audio.onerror = () => fail(new Error("The browser blocked playback."));
-      const played = audio.play();
+      let played: Promise<void>;
+      try { played = audio.play(); }
+      catch (err) { fail(err instanceof Error ? err : new Error("The browser blocked playback.")); return; }
       if (!played || typeof (played as Promise<void>).catch !== "function") {
         fail(new Error("The browser blocked playback."));
         return;

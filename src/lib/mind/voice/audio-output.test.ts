@@ -239,3 +239,51 @@ describe("temporary recorded-reply playback rate", () => {
     }
   });
 });
+
+describe("recorded reply replacement", () => {
+  it("stops and settles the previous detached player before a new reply starts", async () => {
+    const audios: Array<{ onended: (() => void) | null; onerror: (() => void) | null; paused: boolean; pause(): void; play(): Promise<void>; removeAttribute(): void; load(): void }> = [];
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    const revoked: string[] = [];
+    const rejects: Array<(reason: Error) => void> = [];
+    globalThis.Audio = function () {
+      const audio = { onended: null, onerror: null, paused: false, pause() { this.paused = true; }, play: () => new Promise<void>((_, reject) => { rejects.push(reject); }), removeAttribute() {}, load() {} };
+      audios.push(audio);
+      return audio;
+    } as unknown as typeof Audio;
+    let urls = 0;
+    URL.createObjectURL = () => `blob:${++urls}`;
+    URL.revokeObjectURL = (url) => { revoked.push(url); };
+    try {
+      const out = new SharedAudioOutput();
+      const first = out.playMpegBase64("SUQz");
+      const second = out.playMpegBase64("SUQz");
+      await first;
+      assert.equal(audios[0].paused, true);
+      assert.deepEqual(revoked, ["blob:1"]);
+      assert.equal(out.isPlaying, true);
+      rejects[0](new Error("late rejection after replacement"));
+      await Promise.resolve();
+      assert.equal(out.isPlaying, true, "a late failure from the old player must not stop the replacement");
+      out.interrupt();
+      await second;
+      assert.equal(audios[1].paused, true);
+      assert.deepEqual(revoked, ["blob:1", "blob:2"]);
+      assert.equal(out.isPlaying, false);
+    } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+
+  it("cleans up when play throws synchronously", async () => {
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    let revoked = 0;
+    globalThis.Audio = class { play() { throw new Error("play failed"); } } as unknown as typeof Audio;
+    URL.createObjectURL = () => "blob:fixture";
+    URL.revokeObjectURL = () => { revoked++; };
+    try {
+      const out = new SharedAudioOutput();
+      await assert.rejects(out.playMpegBase64("SUQz"), /play failed/);
+      assert.equal(out.isPlaying, false);
+      assert.equal(revoked, 1);
+    } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+});
