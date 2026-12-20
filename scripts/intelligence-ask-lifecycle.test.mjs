@@ -53,3 +53,28 @@ test("Intelligence retains normal replies and serializes computer-control refusa
     assert.equal(receipts.length, 1);
   }
 });
+
+test("Intelligence answer playback does not start for a different owner", async () => {
+  const ts = await import("typescript");
+  const source = readFileSync(new URL("../src/components/mind/command-app.tsx", import.meta.url), "utf8");
+  const file = ts.createSourceFile("command-app.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callback, keyed = false;
+  function visit(node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(file) === "EveWorkbench") {
+      keyed = node.attributes.properties.some((attr) => ts.isJsxAttribute(attr) && attr.name.text === "key");
+      const attr = node.attributes.properties.find((item) => ts.isJsxAttribute(item) && item.name.text === "onAsk");
+      callback = attr?.initializer?.expression;
+    }
+    if (!callback) ts.forEachChild(node, visit);
+  }
+  visit(file); assert.ok(callback); assert.ok(keyed, "owner changes remount the workbench");
+  const code = ts.transpileModule(`const target = ${callback.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let resolveTurn, playback = 0, shown = 0;
+  const owner = { current: "a" };
+  const onAsk = new Function("turnOwner", "speakChatTurn", "speak", `${code}; return target;`)(owner, () => new Promise((resolve) => { resolveTurn = resolve; }), () => { playback++; });
+  const result = onAsk("question", () => { shown++; });
+  owner.current = "b";
+  resolveTurn({ ok: true, text: "old answer" });
+  assert.equal((await result).ok, false);
+  assert.equal(playback, 0); assert.equal(shown, 0);
+});

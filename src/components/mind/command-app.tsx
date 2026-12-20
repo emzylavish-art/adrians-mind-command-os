@@ -7587,7 +7587,7 @@ ${message.content}`;
             />
           </Suspense>}
           {view === "intelligence" && (
-            <EveWorkbench
+            <EveWorkbench key={account?.id ?? "signed-out"}
               workspace={ws} ownerId={account?.id ?? null}
               personalityId={active?.personalityId ?? "assistant"}
               customPersonality={active?.customPersonality ?? ""}
@@ -7606,7 +7606,9 @@ ${message.content}`;
               onPreviewVoice={(line) => { void speak(line); }}
               onTalk={openSpeakStage}
               onAsk={async (text, showAnswer) => {
+                const owner = turnOwner.current;
                 const turn = await speakChatTurn(text, { stay: true });
+                if (turnOwner.current !== owner) return { ok: false as const, error: "The account changed before the answer could be played." };
                 if (!turn.ok) return turn;
                 showAnswer(turn.text);
                 const spoken = await speak(turn.text, "replyReceipt" in turn ? turn.replyReceipt?.messageId : undefined).catch(() => undefined);
