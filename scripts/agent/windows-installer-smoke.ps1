@@ -110,6 +110,28 @@ function Invoke-WaitedProcess {
   return $exitCode
 }
 
+function Invoke-StagedUninstall {
+  param(
+    [Parameter(Mandatory = $true)] [string]$InstallDirectory,
+    [Parameter(Mandatory = $true)] [string]$Operation
+  )
+  $sourceUninstaller = Join-Path $InstallDirectory "Uninstall.exe"
+  if (-not (Test-Path -LiteralPath $sourceUninstaller -PathType Leaf)) { throw "The installed uninstaller is missing: $sourceUninstaller" }
+  $stagingDirectory = Join-Path $TestRoot ("uninstaller-run-" + [Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $stagingDirectory | Out-Null
+  $stagedUninstaller = Join-Path $stagingDirectory "Uninstall.exe"
+  Copy-Item -LiteralPath $sourceUninstaller -Destination $stagedUninstaller -Force
+  try {
+    # NSIS uninstallers normally self-copy and return before the copied process
+    # exits. Run a staged copy with _?= so this process owns the real exit code.
+    return Invoke-WaitedProcess -FilePath $stagedUninstaller -ArgumentList @("/S", "/SD=IDOK", "_?=$InstallDirectory") -Operation $Operation
+  } finally {
+    if (Test-Path -LiteralPath $stagingDirectory) {
+      Remove-Item -LiteralPath $stagingDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function Invoke-ExpectedInstallFailure([hashtable]$Parameters) {
   $failed = $false
   try {
@@ -213,12 +235,11 @@ try {
   $uninstallHelper = Join-Path $nsisInstallPath "Uninstall-MindAgent.ps1"
   $realHelperText = Get-Content -Raw -LiteralPath $uninstallHelper
   [System.IO.File]::WriteAllText($uninstallHelper, "exit 1`r`n", [System.Text.Encoding]::UTF8)
-  $uninstallerPath = Join-Path $nsisInstallPath "Uninstall.exe"
-  $failedUninstallExit = Invoke-WaitedProcess -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Operation "NSIS cleanup-failure uninstall"
+  $failedUninstallExit = Invoke-StagedUninstall -InstallDirectory $nsisInstallPath -Operation "NSIS cleanup-failure uninstall"
   Assert-True ($failedUninstallExit -ne 0) "NSIS did not propagate the injected cleanup failure"
   Assert-True (Test-Path -LiteralPath (Join-Path $nsisInstallPath "Install-MindAgent.ps1") -PathType Leaf) "NSIS deleted files after cleanup failure"
   [System.IO.File]::WriteAllText($uninstallHelper, $realHelperText, [System.Text.Encoding]::UTF8)
-  $uninstallExitCode = Invoke-WaitedProcess -FilePath $uninstallerPath -ArgumentList @("/S", "/SD=IDOK") -Operation "NSIS successful uninstall"
+  $uninstallExitCode = Invoke-StagedUninstall -InstallDirectory $nsisInstallPath -Operation "NSIS successful uninstall"
   Assert-True ($uninstallExitCode -eq 0) "NSIS silent uninstall exited with $uninstallExitCode"
   Assert-True (-not (Test-Path -LiteralPath $nsisInstallPath)) "NSIS left its install directory after successful uninstall"
   Assert-True (-not (Test-Path -LiteralPath $agentRoot)) "NSIS uninstall left the per-user agent root"

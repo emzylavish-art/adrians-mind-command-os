@@ -119,6 +119,9 @@ test("NSIS runs cleanup and checks its exit status before deleting bundled helpe
   assert.ok(popResult < statusCheck);
   assert.ok(statusCheck < abort);
   assert.ok(abort < firstDelete);
+  const boundedExecs = NSIS.match(/nsExec::ExecToLog \/TIMEOUT=120000/g) ?? [];
+  assert.equal(boundedExecs.length, 3, "verify, pair, and uninstall PowerShell calls must have bounded nsExec waits");
+  assert.match(section, /SetErrorLevel 2\s+MessageBox MB_OK\|MB_ICONSTOP/);
   assert.match(section, /MessageBox MB_OK\|MB_ICONSTOP/);
 });
 
@@ -196,8 +199,9 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_SMOKE, /TimeoutSeconds = 120/);
   assert.match(WINDOWS_SMOKE, /taskkill\.exe \/PID \$processId \/T \/F/);
   assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$CompiledInstallerPath[\s\S]*?-Operation "NSIS silent install"/);
-  assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$uninstallerPath[\s\S]*?-Operation "NSIS cleanup-failure uninstall"/);
-  assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$uninstallerPath[\s\S]*?-Operation "NSIS successful uninstall"/);
+  assert.match(WINDOWS_SMOKE, /function Invoke-StagedUninstall[\s\S]*?Copy-Item -LiteralPath \$sourceUninstaller[\s\S]*?_\?=\$InstallDirectory/);
+  assert.match(WINDOWS_SMOKE, /Invoke-StagedUninstall -InstallDirectory \$nsisInstallPath -Operation "NSIS cleanup-failure uninstall"/);
+  assert.match(WINDOWS_SMOKE, /Invoke-StagedUninstall -InstallDirectory \$nsisInstallPath -Operation "NSIS successful uninstall"/);
   assert.doesNotMatch(WINDOWS_SMOKE, /& \$CompiledInstallerPath \/S/);
   assert.match(WINDOWS_SMOKE, /function global:Get-CimInstance/);
   assert.match(WINDOWS_SMOKE, /param\(\[string\]\$ClassName, \[string\]\$Filter, \[int\]\$OperationTimeoutSec\)/);

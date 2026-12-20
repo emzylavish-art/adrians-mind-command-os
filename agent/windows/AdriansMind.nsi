@@ -83,7 +83,7 @@ Section "Companion"
     IfErrors verify_request_close_failed
 
     DetailPrint "Verifying the signed agent bundle before storing the pairing code."
-    nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MindAgent.ps1" -VerifyOnly'
+    nsExec::ExecToLog /TIMEOUT=120000 '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-MindAgent.ps1" -VerifyOnly'
     Pop $PairResult
     ${If} $PairResult == "0"
       Delete "$INSTDIR\pair-request.txt"
@@ -99,7 +99,7 @@ Section "Companion"
       IfErrors pair_request_close_failed
 
       DetailPrint "Running the companion install with the pasted pairing code."
-      nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Pair-Now.ps1"'
+      nsExec::ExecToLog /TIMEOUT=120000 '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Pair-Now.ps1"'
       Pop $PairResult
       Delete "$INSTDIR\pair-request.txt"
       DetailPrint "Pairing script exit code: $PairResult"
@@ -149,9 +149,11 @@ SectionEnd
 Section "Uninstall"
   DetailPrint "Stopping the per-user agent and removing its startup entry and local data."
   ClearErrors
-  nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Uninstall-MindAgent.ps1"'
+  nsExec::ExecToLog /TIMEOUT=120000 '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Uninstall-MindAgent.ps1"'
   Pop $PairResult
+  DetailPrint "Per-user cleanup exit code: $PairResult"
   ${If} $PairResult != "0"
+    SetErrorLevel 2
     MessageBox MB_OK|MB_ICONSTOP "The per-user agent could not be fully stopped or removed (exit: $PairResult). The installer files were left in place so you can retry cleanup."
     Abort
   ${EndIf}
