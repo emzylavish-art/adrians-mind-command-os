@@ -332,12 +332,30 @@ export async function routeSelectedModel(input: {
     try { nativeOllama = new URL(url).pathname.replace(/\/$/, "") === "/api/generate"; } catch { /* The existing runner connection reports invalid URL errors without dispatch fallback. */ }
     if (controls.controls.answerTokens !== undefined && !nativeOllama) return { dispatched: false, ok: false, text: "", error: "The configured local runner does not declare the native Ollama answer-budget contract. Choose the provider default or configure its /api/generate endpoint. Nothing was sent.", model: "model unknown", httpStatus: 400 };
     if (input.signal?.aborted) return { dispatched: false, ok: false, text: "", error: "Canceled before dispatch.", model: "model unknown" };
+    const circuits = input.circuits;
+    const circuitKey = input.circuitKey ?? input.id;
+    if (circuits) {
+      const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: input.now, rng: input.rng });
+      if (!decision.allowed) {
+        return { ...route, dispatched: false, ok: false, text: "", circuitOpen: true, httpStatus: 429, model: "model unknown",
+          error: "ollama is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + decision.retryAt + "." };
+      }
+      circuits.admit(circuitKey);
+    }
     let response: Awaited<ReturnType<FetchLike>>;
     try {
       input.onDispatch?.();
       response = await input.fetch(url, { method: "POST", redirect: "error", signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
-    } catch {
+    } catch (caught) {
+      // A caller stop is not an outage; a timeout or failed transport is.
+      if (input.signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits?.success(circuitKey);
+      else if (circuits) circuits.failure(circuitKey, { status: null });
       return { ...route, dispatched: true, ok: false, text: "", error: "Local model runner could not be reached. Nothing was substituted.", model: "model unknown" };
+    }
+    if (circuits) {
+      // Record the outcome; non-retryable 4xx never trips the breaker.
+      if (response.ok) circuits.success(circuitKey);
+      else circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     }
     const responseReceipt = readProviderReceipt("ollama", null, response.headers);
     if (!response.ok) {
