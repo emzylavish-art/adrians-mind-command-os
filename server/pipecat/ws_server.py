@@ -244,6 +244,8 @@ class BotSpeechMonitor:
         self._clock = clock
         self._synthesizing: bool = False
         self._play_end: float = 0.0
+        self._cut_below_id: int = 0
+        self.stale_frames_ignored: int = 0
 
     @property
     def speaking(self) -> bool:
@@ -257,8 +259,30 @@ class BotSpeechMonitor:
         else:
             self._synthesizing = True
 
+    def mark_interrupted(self, frame_id: int) -> None:
+        self._synthesizing = False
+        self._play_end = 0.0
+        if frame_id > self._cut_below_id:
+            self._cut_below_id = frame_id
+
+    def _is_stale(self, frame: Frame) -> bool:
+        if self._cut_below_id <= 0:
+            return False
+        src_id = frame.metadata.get("vs_turn_src_id") if isinstance(getattr(frame, "metadata", None), dict) else None
+        if src_id is not None and int(src_id) < self._cut_below_id:
+            return True
+        fid = getattr(frame, "id", None)
+        return fid is not None and int(fid) < self._cut_below_id
+
     def on_frame(self, frame: Frame) -> None:
         now = self._clock()
+        if isinstance(frame, InterruptionFrame):
+            self.mark_interrupted(getattr(frame, "id", 0) or 0)
+            return
+        if isinstance(frame, (TTSStartedFrame, TTSAudioRawFrame, OutputAudioRawFrame, TTSStoppedFrame)):
+            if self._is_stale(frame):
+                self.stale_frames_ignored += 1
+                return
         if isinstance(frame, TTSStartedFrame):
             self._synthesizing = True
             self._play_end = max(self._play_end, now)
@@ -269,9 +293,6 @@ class BotSpeechMonitor:
             self._play_end = max(self._play_end, now) + dur_s
         elif isinstance(frame, TTSStoppedFrame):
             self._synthesizing = False
-        elif isinstance(frame, InterruptionFrame):
-            self._synthesizing = False
-            self._play_end = 0.0
 
 
 class BotSpeechTap(FrameProcessor):
@@ -320,30 +341,30 @@ class AcousticBargeIn(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
-            self.monitor.speaking = False
+            self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
             self._dt_streak = 0
             await self.push_frame(frame, direction)
             return
         if direction == FrameDirection.DOWNSTREAM and self.monitor.speaking:
             if isinstance(frame, VADUserStartedSpeakingFrame):
-                self.monitor.speaking = False
                 self._dt_streak = 0
                 self.bargeins += 1
                 inter = InterruptionFrame()
                 inter.metadata["source"] = "acoustic"
+                self.monitor.mark_interrupted(inter.id)
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 dt_rms = (getattr(frame, "metadata", None) or {}).get("vs_dt_rms")
                 if dt_rms is not None and float(dt_rms) >= self.fast_dt_min_rms:
                     self._dt_streak += 1
                     if self._dt_streak >= self.fast_dt_frames:
-                        self.monitor.speaking = False
                         self._dt_streak = 0
                         self.bargeins += 1
                         self.fast_dt_bargeins += 1
                         inter = InterruptionFrame()
                         inter.metadata["source"] = "acoustic"
                         inter.metadata["trigger"] = "dt_fast"
+                        self.monitor.mark_interrupted(inter.id)
                         await self.push_frame(inter, direction)
                 elif dt_rms is not None and float(dt_rms) >= 0.5 * self.fast_dt_min_rms:
                     # Brief inter-syllable dip during confirmed double-talk: hold streak rather than hard-resetting

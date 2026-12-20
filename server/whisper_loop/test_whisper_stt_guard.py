@@ -52,3 +52,49 @@ def test_env_vars_and_min_audio_rms_short_circuit():
         with patch("whisper_stt.load_model", side_effect=AssertionError("should not load model on silence")):
             assert stt._transcribe(quiet) == ""
         assert stt.filtered_silence_calls == 1
+
+
+def test_faster_whisper_stt_preserves_bargein_audio_across_interruption_frame():
+    """Verify InterruptionFrame (e.g. dt_fast) mid-utterance does not drop buffered barge-in audio."""
+    import asyncio
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        InterruptionFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT()
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        chunk1 = (np.ones(320, dtype=np.int16) * 2000).tobytes()
+        chunk2 = (np.ones(320, dtype=np.int16) * 3000).tobytes()
+
+        # Pre-barge-in audio arrives, then dt_fast InterruptionFrame, then rest of utterance, then VAD stop
+        await stt.process_frame(InputAudioRawFrame(audio=chunk1, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        inter = InterruptionFrame()
+        inter.metadata["source"] = "acoustic"
+        inter.metadata["trigger"] = "dt_fast"
+        await stt.process_frame(inter, FrameDirection.DOWNSTREAM)
+        await stt.process_frame(InputAudioRawFrame(audio=chunk2, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+
+        seen_samples = []
+
+        def _fake_transcribe(audio: np.ndarray) -> str:
+            seen_samples.append(len(audio))
+            return "What is the weather like in Lagos?"
+
+        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+
+        assert seen_samples == [640], f"expected full 640-sample utterance, got {seen_samples}"
+        tx = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tx) == 1 and tx[0].text == "What is the weather like in Lagos?"
+
+    asyncio.run(_run())

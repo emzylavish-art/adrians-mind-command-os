@@ -554,3 +554,108 @@ def test_acoustic_bargein_fast_dt_tolerates_syllable_dip_and_single_drop_but_rej
         assert any(isinstance(fr, InterruptionFrame) and fr.metadata.get("trigger") == "dt_fast" for fr in pushed2)
 
     asyncio.run(_run())
+
+
+def test_bot_speech_monitor_ignores_stale_inflight_tts_after_dt_fast_bargein():
+    """Verify in-flight Turn-1 TTS frames cannot re-arm BotSpeechMonitor after dt_fast barge-in
+    and cause a duplicate InterruptionFrame when VADUserStartedSpeakingFrame arrives."""
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        InterruptionFrame,
+        TTSAudioRawFrame,
+        TTSStartedFrame,
+        VADUserStartedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor, BotSpeechTap
+
+    async def _run():
+        mon = BotSpeechMonitor()
+        bi = AcousticBargeIn(mon, fast_dt_frames=2, fast_dt_min_rms=3500.0)
+        tap = BotSpeechTap(mon)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        bi.push_frame = _capture  # type: ignore[method-assign]
+        tap.push_frame = lambda *_a, **_kw: asyncio.sleep(0)  # type: ignore[method-assign]
+
+        # Turn-1 starts speaking (turn_src_id=10)
+        t1_start = TTSStartedFrame()
+        t1_start.metadata["vs_turn_src_id"] = 10
+        await tap.process_frame(t1_start, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is True
+
+        # Pre-create an in-flight Turn-1 audio frame (frame.id < upcoming InterruptionFrame.id)
+        stale_by_id = TTSAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1)
+
+        # User barges in via dt_fast (2 strong frames)
+        silence = b"\x00\x00" * 320
+        for rms in (5000.0, 5200.0):
+            f = InputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+            f.metadata["vs_dt_rms"] = rms
+            await bi.process_frame(f, FrameDirection.DOWNSTREAM)
+        assert bi.bargeins == 1
+        assert bi.fast_dt_bargeins == 1
+        assert mon.speaking is False
+
+        # Stale Turn-1 frames arriving at BotSpeechTap after dt_fast must NOT re-arm speaking:
+        # (a) frame created before InterruptionFrame (stale by frame.id)
+        await tap.process_frame(stale_by_id, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is False
+        # (b) frame created after InterruptionFrame by PiperTTS before InterruptionFrame reached it (stale by vs_turn_src_id)
+        stale_by_turn = TTSAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1)
+        stale_by_turn.metadata["vs_turn_src_id"] = 10
+        await tap.process_frame(stale_by_turn, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is False
+        assert mon.stale_frames_ignored == 2
+
+        # Subsequent VADUserStartedSpeakingFrame for the same barge-in must NOT emit a duplicate InterruptionFrame
+        await bi.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert bi.bargeins == 1
+        inters = [fr for fr in pushed if isinstance(fr, InterruptionFrame)]
+        assert len(inters) == 1
+
+        # New Turn-2 TTS frame (newer frame.id AND newer vs_turn_src_id) arms speaking normally
+        t2_start = TTSStartedFrame()
+        t2_start.metadata["vs_turn_src_id"] = inters[0].id + 1
+        await tap.process_frame(t2_start, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is True
+
+    asyncio.run(_run())
+
+
+def test_piper_tts_stamps_turn_src_id_on_tts_frames():
+    """Verify PiperTTS propagates vs_turn_src_id from reply TextFrame onto TTS start/audio/stop frames."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from pipecat.frames.frames import TextFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    wl_dir = str(Path(__file__).resolve().parents[1] / "whisper_loop")
+    if wl_dir not in sys.path:
+        sys.path.insert(0, wl_dir)
+    import piper_tts
+
+    async def _run():
+        tts = piper_tts.PiperTTS(pace=False)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tts.push_frame = _capture  # type: ignore[method-assign]
+        fake_voice = SimpleNamespace(
+            synthesize=lambda _txt: [SimpleNamespace(audio_int16_bytes=b"\x01\x00" * 320, sample_rate=16000)]
+        )
+        reply = TextFrame(text="[whisper-llm] Hello there.")
+        reply.metadata["vs_turn_src_id"] = 42
+        with patch.object(piper_tts, "load_voice", return_value=fake_voice):
+            await tts.process_frame(reply, FrameDirection.DOWNSTREAM)
+
+        tts_frames = [f for f in pushed if isinstance(f, (TTSStartedFrame, TTSAudioRawFrame, TTSStoppedFrame))]
+        assert len(tts_frames) == 3
+        assert all(f.metadata.get("vs_turn_src_id") == 42 for f in tts_frames)
+
+    asyncio.run(_run())

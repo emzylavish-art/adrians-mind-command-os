@@ -61,14 +61,17 @@ class PiperTTS(FrameProcessor):
         self.first_audio_t: list[float] = []
         self.chunks_pushed = 0
 
-    async def _speak(self, text: str, gen: int, direction: FrameDirection):
+    async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
         voice = load_voice(self.voice_path)
         loop = asyncio.get_running_loop()
         it = iter(voice.synthesize(text))
         first = True
         pace_end: float | None = None
-        await self.push_frame(TTSStartedFrame(), direction)
+        started = TTSStartedFrame()
+        if src_id is not None:
+            started.metadata[TURN_SRC_KEY] = src_id
+        await self.push_frame(started, direction)
         while gen == self._gen:
             chunk = await loop.run_in_executor(None, next, it, None)
             if chunk is None:
@@ -82,7 +85,10 @@ class PiperTTS(FrameProcessor):
                 if not sub:
                     continue
                 now = time.perf_counter()
-                await self.push_frame(TTSAudioRawFrame(audio=sub, sample_rate=rate, num_channels=1), direction)
+                audio_frame = TTSAudioRawFrame(audio=sub, sample_rate=rate, num_channels=1)
+                if src_id is not None:
+                    audio_frame.metadata[TURN_SRC_KEY] = src_id
+                await self.push_frame(audio_frame, direction)
                 self.chunks_pushed += 1
                 if first:
                     self.first_audio_ms.append((now - t0) * 1000.0)
@@ -101,7 +107,10 @@ class PiperTTS(FrameProcessor):
                     await asyncio.sleep(0)
         if gen == self._gen:
             self.speaking = False
-            await self.push_frame(TTSStoppedFrame(), direction)
+            stopped = TTSStoppedFrame()
+            if src_id is not None:
+                stopped.metadata[TURN_SRC_KEY] = src_id
+            await self.push_frame(stopped, direction)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -120,6 +129,6 @@ class PiperTTS(FrameProcessor):
             self._gen += 1
             text = frame.text[len(PREFIX):] if frame.text.startswith(PREFIX) else frame.text
             await self.push_frame(frame, direction)
-            await self._speak(text, self._gen, direction)
+            await self._speak(text, self._gen, direction, src_id=src)
             return
         await self.push_frame(frame, direction)
