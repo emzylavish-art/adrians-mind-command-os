@@ -65,7 +65,7 @@ The Linux-safe fake dashboard is `scripts/agent/windows-installer-fixture-server
 node --test scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.test.mjs
 ```
 
-`.github/workflows/windows-installer-validation.yml` adds a native `windows-latest` gate that compiles the NSIS installer and runs `scripts/agent/windows-installer-smoke.ps1` against a disposable profile and the loopback fixture. The smoke script stubs the worker process launch and restores the current-user Startup value; it is for a disposable Windows runner/account only, not a user's daily machine. The workflow has not yet completed a native run. Keep the Windows installer P0 open until the NSIS/PowerShell job passes and its failure-path evidence is reviewed. No production pairing, device, account, or endpoint is used by these tests.
+`.github/workflows/windows-installer-validation.yml` adds a native `windows-latest` gate that compiles the NSIS installer and runs `scripts/agent/windows-installer-smoke.ps1` against a disposable profile and the loopback fixture. The smoke script stubs the worker process launch and restores the current-user Startup value; it is for a disposable Windows runner/account only, not a user's daily machine. A native run result has not been confirmed from this environment. Keep the Windows installer P0 open until the NSIS/PowerShell job passes and its failure-path evidence is reviewed. No production pairing, device, account, or endpoint is used by these tests.
 
 ## Hardening notes
 

@@ -52,7 +52,7 @@ The script's WMI/CIM visibility, command-line matching, `taskkill` exit behavior
 
 `scripts/agent/windows-installer-smoke.ps1` is intended only for a disposable Windows account/runner. It starts that loopback fixture, snapshots and restores the current user's Startup registry value, isolates `%LOCALAPPDATA%`/`%USERPROFILE%` under a temporary folder, and replaces the worker `Start-Process` launch with a test function. It exercises the actual installer scripts with test-only credentials, checks rollback and state restoration, and runs the compiled NSIS installer/uninstaller including an injected cleanup-failure case. It does **not** launch the agent worker, pair a real device, or test the production service.
 
-`.github/workflows/windows-installer-validation.yml` adds a Windows-hosted gate that installs NSIS, compiles `AdriansMind.nsi`, runs the Node fixture contracts, and invokes the PowerShell lifecycle harness on relevant changes. This workflow has been added but has not run yet; its existence is not Windows evidence. The harness still needs review and execution on a native disposable Windows runner before the P0 can close.
+`.github/workflows/windows-installer-validation.yml` adds a Windows-hosted gate that installs NSIS, compiles `AdriansMind.nsi`, runs the Node fixture contracts, and invokes the PowerShell lifecycle harness on relevant changes. This workflow has been added and pushed, but no run result has been observed from this environment; its existence is not Windows evidence. The harness still needs a confirmed native disposable-Windows run and review before the P0 can close.
 
 ## Available verification
 
