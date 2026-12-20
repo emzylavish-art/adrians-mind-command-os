@@ -4,13 +4,15 @@
   "all_passed": true,
   "preload_ms": {
     "parallel": true,
+    "warmup": false,
     "load_ms": {
-      "stt": 856.4,
-      "tts": 577.8,
-      "llm": 935.3
+      "stt": 744.5,
+      "tts": 505.4,
+      "llm": 806.0
     },
+    "warmup_ms": {},
     "errors": {},
-    "wall_ms": 937.0
+    "wall_ms": 807.6
   },
   "profiles": {
     "hands_free_16k_reverb_bargein_to_resumption": {
@@ -30,7 +32,7 @@
         "echo_db": -12.0,
         "delay_ms": 40.0,
         "rt60_ms": 400.0,
-        "echo_chunks_mixed": 700
+        "echo_chunks_mixed": 670
       },
       "bargein_after_ms": 300.0,
       "pause_ms": 420.0,
@@ -42,12 +44,12 @@
         "What is the weather like in Lagos?"
       ],
       "turn1": {
-        "stt_final_to_first_ws_audio_ms": 406.96,
+        "stt_final_to_first_ws_audio_ms": 344.98,
         "audio_bytes_on_wire": 23040,
         "audio_frames_on_wire": 18,
         "tts_start_count": 2,
         "interrupted_ws_msgs": 1,
-        "bargein_inject_to_interrupted_ms": 424.2,
+        "bargein_inject_to_interrupted_ms": 422.89,
         "post_interrupted_audio_frames": 0
       },
       "turn2_pre_tts_cancelled": {
@@ -59,10 +61,10 @@
         "tts_stale_dropped": 0
       },
       "turn3_resumption": {
-        "stt_final_to_first_ws_audio_ms": 311.46,
-        "audio_bytes_on_wire": 424960,
-        "audio_frames_on_wire": 332,
-        "audio_secs_on_wire": 13.28,
+        "stt_final_to_first_ws_audio_ms": 250.66,
+        "audio_bytes_on_wire": 405760,
+        "audio_frames_on_wire": 317,
+        "audio_secs_on_wire": 12.68,
         "tts_start_count": 2
       },
       "acoustic_bargein_triggers": 1,
@@ -72,7 +74,7 @@
         "pipeline.mode": 1,
         "stt.final": 3,
         "tts.start": 4,
-        "tts.chunk_played": 827,
+        "tts.chunk_played": 793,
         "tts.end": 4
       },
       "passed": true
@@ -94,24 +96,24 @@
         "echo_db": -12.0,
         "delay_ms": 40.0,
         "rt60_ms": 400.0,
-        "echo_chunks_mixed": 676
+        "echo_chunks_mixed": 684
       },
       "bargein_after_ms": 300.0,
       "pause_ms": 420.0,
       "explicit_bargein_sent": false,
       "stt_final_count": 3,
       "stt_final_texts": [
-        "And so my fellow America!",
+        "And so my fellow Americans!",
         "And so my fellow Americans.",
         "What is the weather like in Lagos?"
       ],
       "turn1": {
-        "stt_final_to_first_ws_audio_ms": 355.84,
-        "audio_bytes_on_wire": 11520,
-        "audio_frames_on_wire": 18,
-        "tts_start_count": 2,
+        "stt_final_to_first_ws_audio_ms": 265.13,
+        "audio_bytes_on_wire": 12160,
+        "audio_frames_on_wire": 19,
+        "tts_start_count": 1,
         "interrupted_ws_msgs": 1,
-        "bargein_inject_to_interrupted_ms": 394.44,
+        "bargein_inject_to_interrupted_ms": 439.09,
         "post_interrupted_audio_frames": 0
       },
       "turn2_pre_tts_cancelled": {
@@ -123,10 +125,10 @@
         "tts_stale_dropped": 0
       },
       "turn3_resumption": {
-        "stt_final_to_first_ws_audio_ms": 243.41,
-        "audio_bytes_on_wire": 204800,
-        "audio_frames_on_wire": 320,
-        "audio_secs_on_wire": 12.8,
+        "stt_final_to_first_ws_audio_ms": 269.46,
+        "audio_bytes_on_wire": 206720,
+        "audio_frames_on_wire": 323,
+        "audio_secs_on_wire": 12.92,
         "tts_start_count": 2
       },
       "acoustic_bargein_triggers": 1,
@@ -135,9 +137,9 @@
       "speak_state_event_counts": {
         "pipeline.mode": 1,
         "stt.final": 3,
-        "tts.start": 4,
-        "tts.chunk_played": 819,
-        "tts.end": 4
+        "tts.start": 3,
+        "tts.chunk_played": 723,
+        "tts.end": 3
       },
       "passed": true
     }

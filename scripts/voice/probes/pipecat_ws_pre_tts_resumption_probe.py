@@ -5,8 +5,8 @@ RawPcmSpeakSerializer) with real local CPU models (Silero VAD, faster-whisper ti
 llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low):
   1. Continuous hands-free speaker stream (NO client JSON bargein control message):
      - Turn 1: probe_clip_24k.pcm [0.00s..2.15s] ("And so my fellow Americans.")
-     - Natural mid-thought pause: 300 ms silence for default stop_secs=0.2 (or 420 ms for
-       hands-free VS_VAD_STOP_SECS=0.3) -> trips Silero VAD -> FasterWhisperSTT emits
+     - Natural mid-thought pause: 300 ms silence for default stop_secs=0.2 (or 380 ms for
+       hands-free VS_VAD_STOP_SECS=0.3 with warm models) -> trips Silero VAD -> FasterWhisperSTT emits
        Turn-1 stt.final -> LocalLLM starts generating Turn-1 reply in the pre-TTS window.
      - Turn 2 resumption: synth_pause_clip_24k.pcm [0.32s..2.40s] ("What is the
        weather like in Lagos?") immediately after the pause + 1.0 s trailing silence,
@@ -487,7 +487,7 @@ def main() -> int:
                 one_way_ms=90.0,
                 jitter_ms=30.0,
                 loss_pct=5.0,
-                pause_ms=420.0,
+                pause_ms=380.0,
                 seed=189,
                 hands_free=True,
                 echo_db=-12.0,

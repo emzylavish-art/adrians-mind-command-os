@@ -1984,3 +1984,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 440.6 ms, `pipecat_ws` 11.1 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 60.3 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models (probe) and unit-tested frame ordering, plus client-side simulated 4G/3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 201 (2026-12-20) — Calibrated hands-free 3G pre-TTS resumption pause window + multi-seed echo/timing sweep (`scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`, `probe-results/pipecat_ws_pre_tts_resumption_probe.json`, `probe-results/pipecat_ws_bargein_to_resumption_probe.json`)**:
+  - **What was investigated & fixed**:
+    - Ran a 9-run diagnostic sweep (`pause_ms ∈ {340, 360, 380}` × `seed ∈ {189, 190, 191}`) on `hands_free_3g_8k_reverb_pre_tts_resumption` (`VS_VAD_STOP_SECS=0.3`, warm `preload_models(parallel=True, warmup=True)`, 8 kHz 3G 90±30 ms jitter / 5% loss, `-12 dB / 40 ms / RT60=400 ms` synthetic RIR echo):
+      - All 9 runs had **0 false echo barge-ins** (`acoustic_bargein_triggers=0`, `acoustic_fast_dt_bargeins=0`, `interrupted_ws_msgs=0`, `stt_final_count=2`) and **0 B** Turn-1 talk-over audio (`turn1_tts_start_count=0`).
+      - At `pause_ms=380.0` (80 ms past `VS_VAD_STOP_SECS=0.3`), **3/3 seeds passed** cleanly with `llm_vad_cancelled=1` and Turn-2 V2V `246.2 / 260.44 / 328.56 ms` (whereas `pause_ms=420.0` in Cycle 200 let warm models reach `TTSStartedFrame` before Turn-2 VAD arrived).
+    - Calibrated `hands_free_3g_8k_reverb_pre_tts_resumption` in `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py` from `pause_ms=420.0` to `pause_ms=380.0`, audited all other WS probes for `ab_proc.bargeins` telemetry parity (all clean), and re-verified both `pipecat_ws_pre_tts_resumption_probe.py` and `pipecat_ws_bargein_to_resumption_probe.py`.
+  - **Measured probe results**:
+    - `probe-results/pipecat_ws_pre_tts_resumption_probe.json` (**3/3 PASS**, `all_passed: true`, `preload_wall_ms: 974.9 ms`, `stt_warmup_ms: 195.9 ms`):
+      - `wideband_16k_pre_tts_resumption`: **PASS** (`0 B` Turn-1 audio, `llm_vad_cancelled=1`, `acoustic_bargein_triggers=0`, Turn-2 `295.64 ms`, `325` frames / `13.00 s`).
+      - `phone_4g_8k_pre_tts_resumption`: **PASS** (`0 B` Turn-1 audio, `llm_vad_cancelled=1`, `acoustic_bargein_triggers=0`, Turn-2 `334.15 ms`, `327` frames / `13.08 s`, `7` dropped).
+      - `hands_free_3g_8k_reverb_pre_tts_resumption`: **PASS** (`pause_ms=380.0`, `0 B` Turn-1 audio, `turn1_tts_start_count=0`, `llm_vad_cancelled=1`, `acoustic_bargein_triggers=0`, `interrupted_ws_msgs=0`, `stt_final_count=2`, Turn-2 `348.35 ms`, `320` frames / `12.80 s`, `60` dropped, `640` echo chunks mixed).
+    - `probe-results/pipecat_ws_bargein_to_resumption_probe.json` (**2/2 PASS**, `all_passed: true`): `hands_free_3g_8k_reverb_bargein_to_resumption` Turn-1 `265.13 ms` / acoustic barge-in `439.09 ms` (`0` post-interrupted frames), Turn-2 pre-TTS `llm_vad_cancelled=1` (`0 B`), Turn-3 resumption `269.46 ms` (`323` frames / `12.92 s`, `49` dropped, `684` echo chunks mixed, `0` post-barge-in false triggers).
+  - **Verification**:
+    - Full unit test suite, dry-construct gate, and secret scan run after edit (recorded in Cycle 201 outbox).
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 4G/3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
