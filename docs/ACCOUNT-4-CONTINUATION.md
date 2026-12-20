@@ -21,3 +21,4 @@
 - Environment restored this checkout to base again. Preserved its prior state in the current recovery stash, fetched and fast-forwarded to `01a62c1`, and reinstalled dependencies; do not drop the stash without verification.
 
 - Final hosted-voice routing browser verification at 375×800: existing task retained, empty task populated for review, zero voice endpoint calls, no document overflow. Local auth-disabled browser only; no real execution or provider tested. Notice clarified project/runtime selection.
+- Intelligence pairing presentation distinguishes unknown from confirmed unpaired and keeps unknown-status computer actions blocked; seven tests, typecheck and ESLint passed. Local mobile Chromium with a mocked 503 verified unavailable status and safe refusal, not real pairing. The recovery stash created before `631d29f` was checked: tracked changes match HEAD and all 13 recovered untracked file blobs match HEAD; stash retained.

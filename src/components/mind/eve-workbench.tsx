@@ -12,8 +12,9 @@ import { CONVERSATIONAL_PERSONALITIES, resolvePersonalityId } from "@/lib/mind/p
 import type { WorkbenchCommand } from "@/lib/mind/workbench-command";
 import { writeStoredVoiceChoice } from "@/lib/mind/voice/voices";
 import type { Workspace } from "@/lib/mind/types";
-import { APPROVABLE_TODAY, BLOCKED_CONTROL, decideComputerAction } from "@/lib/mind/computer-control";
+import { APPROVABLE_TODAY, BLOCKED_CONTROL } from "@/lib/mind/computer-control";
 import { projectFromSpeech } from "@/lib/mind/eve-projection";
+import { eveComputerDecision, evePairingStatus, type EvePairingStatus } from "./eve-pairing-presentation";
 import { OwnerFlow } from "@/components/mind/owner-flow";
 import { NuanceCallCard } from "@/components/mind/nuance-call";
 
@@ -117,15 +118,17 @@ export function EveWorkbench({
   const [askBusy, setAskBusy] = useState(false);
   const [askReply, setAskReply] = useState<string | null>(null);
   const [receipts, setReceipts] = useState<Array<{ id: string; state: string; action: string; detail: string }>>([]);
-  const [pairedComputer, setPairedComputer] = useState(false);
+  const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
+  const pairedComputer = pairingStatus === "paired";
   useEffect(() => {
     let gone = false;
+    setPairingStatus("checking");
     void fetch("/api/mind/pairing/status", { credentials: "include" })
-      .then((response) => response.json())
-      .then((data) => { if (!gone) setPairedComputer(data?.card?.paired === true); })
-      .catch(() => { if (!gone) setPairedComputer(false); });
+      .then(async (response) => evePairingStatus(response.ok, response.ok ? await response.json() : null))
+      .then((status) => { if (!gone) setPairingStatus(status); })
+      .catch(() => { if (!gone) setPairingStatus("unavailable"); });
     return () => { gone = true; };
-  }, []);
+  }, [ownerId]);
   const roster = rosterAvailability();
   const style = CONVERSATIONAL_PERSONALITIES.find((item) => item.id === resolvePersonalityId(personalityId));
   const codeThreads = workspace.chats.filter((chat) => isIntelligenceThread(chat.customPersonality)).slice(0, 4);
@@ -212,7 +215,7 @@ export function EveWorkbench({
     event.preventDefault();
     const text = ask.trim();
     if (!text || !onAsk || askBusy) return;
-    const decision = decideComputerAction({ text, halted: workspace.halted, paired: pairedComputer, actor: "eve" });
+    const decision = eveComputerDecision(text, workspace.halted, pairingStatus);
     if (decision.kind !== "none") {
       setAskReply(decision.message);
       const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
@@ -308,7 +311,7 @@ export function EveWorkbench({
           </div>
           <div className="mt-3" data-testid="eve-receipts">
             <p className="text-xs uppercase tracking-wide text-muted">Receipts</p>
-            {receipts.length === 0 ? <p className="mt-1 text-sm text-muted">No receipt yet. Ask EVE and the account store records it.</p> : receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
+            {receipts.length === 0 ? <p className="mt-1 text-sm text-muted">No receipt available yet. Receipts appear here when the account store saves them.</p> : receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
           </div>
           {codeThreads.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2" aria-label="Recent coding threads">
@@ -347,7 +350,7 @@ export function EveWorkbench({
           </div>
           <div className="rounded-panel border border-line bg-surface p-4" data-testid="computer-control">
             <p className="text-xs uppercase tracking-wide text-muted">Your computer</p>
-            <p className="mt-2 text-xl font-semibold">{pairedComputer ? "Paired" : "Not paired"}</p>
+            <p className="mt-2 text-xl font-semibold">{pairingStatus === "paired" ? "Paired" : pairingStatus === "not_paired" ? "Not paired" : pairingStatus === "checking" ? "Checking pairing status" : "Pairing status unavailable"}</p>
             <p className="mt-1 text-xs text-muted">Opening Build does not move a Windows PC. Coding runs only when Build shows a hosted worker or this computer is paired. Nothing was started from this status.</p>
             <p className="mt-2 text-xs text-muted">Blocked: {BLOCKED_CONTROL.join(", ")}. {pairedComputer ? `Approvable only by you: ${APPROVABLE_TODAY.join(", ")}.` : "Nothing on a Windows PC moves until that computer is paired and you approve the exact action."} EVE cannot approve or press the stop.</p>
           </div>
