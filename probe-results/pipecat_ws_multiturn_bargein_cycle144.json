@@ -5,13 +5,17 @@
   "resampler_backend": "soxr",
   "preload": {
     "parallel": true,
+    "warmup": true,
     "load_ms": {
-      "stt": 1370.6,
-      "tts": 746.5,
-      "llm": 1472.2
+      "stt": 902.7,
+      "tts": 463.5,
+      "llm": 733.6
+    },
+    "warmup_ms": {
+      "stt": 257.7
     },
     "errors": {},
-    "wall_ms": 1474.4
+    "wall_ms": 903.7
   },
   "profiles": {
     "wideband_16k_multiturn": {
@@ -28,16 +32,16 @@
         "note": "loopback WS with deterministic client-side impairment; not a real cellular link"
       },
       "turn1": {
-        "transcript": "And so am I fellow Americans.",
+        "transcript": "And so my fellow Americans.",
         "chunks_dropped": 0,
-        "stt_final_to_first_ws_audio_ms": 406.82,
+        "stt_final_to_first_ws_audio_ms": 340.18,
         "audio_bytes_before_bargein": 6400,
         "audio_frames_before_bargein": 5
       },
       "bargein": {
         "id": "bi-wideband_16k_multiturn-t1",
         "ack_id": "bi-wideband_16k_multiturn-t1",
-        "bargein_ack_ms": 1.57,
+        "bargein_ack_ms": 2.19,
         "flushed_bytes": 0,
         "flushed_frames": 0,
         "turn1_bleed_bytes_after_ack": 0,
@@ -47,10 +51,10 @@
       "turn2": {
         "transcript": "What is the weather like in Lagos?",
         "chunks_dropped": 0,
-        "stt_final_to_first_ws_audio_ms": 449.47,
-        "audio_bytes": 418560,
-        "audio_frames": 327,
-        "audio_duration_ms": 13080.0
+        "stt_final_to_first_ws_audio_ms": 277.06,
+        "audio_bytes": 416000,
+        "audio_frames": 325,
+        "audio_duration_ms": 13000.0
       },
       "stt_final_count": 2,
       "fallbacks": {}
@@ -69,18 +73,18 @@
         "note": "loopback WS with deterministic client-side impairment; not a real cellular link"
       },
       "turn1": {
-        "transcript": "And so my fellow American!",
+        "transcript": "And so my fellow American.",
         "chunks_dropped": 2,
-        "stt_final_to_first_ws_audio_ms": 321.43,
+        "stt_final_to_first_ws_audio_ms": 245.31,
         "audio_bytes_before_bargein": 3200,
         "audio_frames_before_bargein": 5
       },
       "bargein": {
         "id": "bi-phone_4g_8k_multiturn-t1",
         "ack_id": "bi-phone_4g_8k_multiturn-t1",
-        "bargein_ack_ms": 95.26,
-        "flushed_bytes": 1280,
-        "flushed_frames": 2,
+        "bargein_ack_ms": 79.53,
+        "flushed_bytes": 640,
+        "flushed_frames": 1,
         "turn1_bleed_bytes_after_ack": 0,
         "turn1_bleed_frames_after_ack": 0,
         "turn1_bleed_ms": 0.0
@@ -88,10 +92,10 @@
       "turn2": {
         "transcript": "What is the weather like in Lagos?",
         "chunks_dropped": 1,
-        "stt_final_to_first_ws_audio_ms": 260.52,
-        "audio_bytes": 208000,
-        "audio_frames": 325,
-        "audio_duration_ms": 13000.0
+        "stt_final_to_first_ws_audio_ms": 321.11,
+        "audio_bytes": 208640,
+        "audio_frames": 326,
+        "audio_duration_ms": 13040.0
       },
       "stt_final_count": 2,
       "fallbacks": {}

@@ -3,13 +3,17 @@
   "resampler_backend": "soxr",
   "preload": {
     "parallel": true,
+    "warmup": true,
     "load_ms": {
-      "stt": 692.8,
-      "tts": 475.4,
-      "llm": 773.7
+      "stt": 800.1,
+      "tts": 395.3,
+      "llm": 683.4
+    },
+    "warmup_ms": {
+      "stt": 193.2
     },
     "errors": {},
-    "wall_ms": 775.2
+    "wall_ms": 801.0
   },
   "fallbacks": {},
   "ok": true,
@@ -19,21 +23,23 @@
       "ok": true,
       "echo_db": -12.0,
       "echo_delay_ms": 40.0,
-      "turn1_stt_text": "And so my fellow Americans.",
-      "turn1_audio_bytes": 74240,
+      "turn1_stt_text": "And so am I fellow Americans.",
+      "turn1_audio_bytes": 160000,
       "acoustic_interrupted_count": 0,
+      "turn2_clip_leading_silence_ms": null,
       "acoustic_bargein_detect_ms": null,
+      "acoustic_bargein_from_speech_onset_ms": null,
       "turn1_bleed_after_ack_bytes": 0,
       "turn2_stt_text": null,
       "turn2_stt_final_to_first_ws_audio_ms": null,
       "turn2_audio_bytes": 0,
       "turn2_audio_frames": 0,
       "echo_cancel": {
-        "frames": 299,
-        "level_gated": 78,
+        "frames": 441,
+        "level_gated": 219,
         "level_unlocked_frames": 0,
         "suppressed": 0,
-        "clamped": 23
+        "clamped": 91
       }
     },
     {
@@ -41,21 +47,23 @@
       "ok": true,
       "echo_db": -12.0,
       "echo_delay_ms": 40.0,
-      "turn1_stt_text": "And so my fellow Americans.",
-      "turn1_audio_bytes": 35840,
+      "turn1_stt_text": "And so am I fellow Americans.",
+      "turn1_audio_bytes": 30720,
       "acoustic_interrupted_count": 1,
-      "acoustic_bargein_detect_ms": 644.85,
+      "turn2_clip_leading_silence_ms": 340.0,
+      "acoustic_bargein_detect_ms": 483.25,
+      "acoustic_bargein_from_speech_onset_ms": 143.25,
       "turn1_bleed_after_ack_bytes": 0,
       "turn2_stt_text": "What is the weather like in Lagos?",
-      "turn2_stt_final_to_first_ws_audio_ms": 380.28,
-      "turn2_audio_bytes": 29440,
-      "turn2_audio_frames": 23,
+      "turn2_stt_final_to_first_ws_audio_ms": 457.43,
+      "turn2_audio_bytes": 21760,
+      "turn2_audio_frames": 17,
       "echo_cancel": {
-        "frames": 337,
+        "frames": 340,
         "level_gated": 32,
         "level_unlocked_frames": 0,
         "suppressed": 0,
-        "clamped": 19
+        "clamped": 46
       }
     }
   ]

@@ -96,6 +96,7 @@ async def run_case(
         audio_out_sample_rate=sr,
         pipeline_sample_rate=sr,
         use_real_local=True,
+        hands_free=True,
         emit=events.append,
         forward_speak_events=True,
     )
@@ -265,9 +266,21 @@ async def run_case(
         await worker.queue_frame(EndFrame())
         await asyncio.wait_for(server_task, timeout=10.0)
 
+    leading_silence_ms = 0.0
+    if clip2 is not None and len(clip2) > 0:
+        for off in range(0, len(clip2), chunk_samples):
+            frame = clip2[off : off + chunk_samples]
+            if len(frame) and float(np.sqrt(np.mean(frame * frame))) >= 300.0:
+                leading_silence_ms = round(off * 1000.0 / sr, 2)
+                break
     detect_ms = (
         round((acoustic_inter_t - t2_speech_start_t) * 1000.0, 2)
         if (acoustic_inter_t is not None and t2_speech_start_t is not None)
+        else None
+    )
+    detect_from_onset_ms = (
+        round(detect_ms - leading_silence_ms, 2)
+        if detect_ms is not None
         else None
     )
     t2_v2v_ms = (
@@ -286,7 +299,7 @@ async def run_case(
         ok = (
             turn1_audio_bytes > 0
             and acoustic_inter_count >= 1
-            and (detect_ms is not None and detect_ms >= 50.0 and detect_ms < 800.0)
+            and (detect_from_onset_ms is not None and detect_from_onset_ms >= 50.0 and detect_from_onset_ms < 800.0)
             and turn1_bleed_after_ack == 0
             and bool(turn2_stt_text)
             and "lagos" in (turn2_stt_text or "").lower()
@@ -312,7 +325,9 @@ async def run_case(
         "turn1_stt_text": turn1_stt_text,
         "turn1_audio_bytes": turn1_audio_bytes,
         "acoustic_interrupted_count": acoustic_inter_count,
+        "turn2_clip_leading_silence_ms": leading_silence_ms if clip2 is not None else None,
         "acoustic_bargein_detect_ms": detect_ms,
+        "acoustic_bargein_from_speech_onset_ms": detect_from_onset_ms,
         "turn1_bleed_after_ack_bytes": turn1_bleed_after_ack,
         "turn2_stt_text": turn2_stt_text,
         "turn2_stt_final_to_first_ws_audio_ms": t2_v2v_ms,
@@ -328,15 +343,9 @@ async def main() -> None:
     os.environ["VS_WHISPER_MODEL"] = "tiny.en"
     os.environ["VS_WHISPER_LLM"] = "llama"
     os.environ["VS_WHISPER_TTS"] = "piper"
-    os.environ["VS_ECHO_GUARD"] = "mdf"
-    os.environ["VS_ECHO_TAPS_MS"] = "480"
-    os.environ["VS_ECHO_POSTFILTER"] = "1.0"
-    os.environ["VS_ECHO_LEVEL_K"] = "4.0"
-    os.environ["VS_ECHO_LEVEL_LAG_MS"] = "60"
-    os.environ["VS_ECHO_RES_RHO"] = "0.6"
-    os.environ["VS_ECHO_LEVEL_COLD_ERLE_DB"] = "10.0"
-    os.environ["VS_ECHO_LEVEL_COLD_FRAMES"] = "3"
-    os.environ["VS_ECHO_RES_GAIN"] = "0.0"
+    # Clear any ambient VS_ECHO_* / VS_ACOUSTIC_* overrides so hands_free=True preset is exercised end-to-end
+    for k in [k for k in os.environ if k.startswith(("VS_ECHO_", "VS_ACOUSTIC_"))]:
+        del os.environ[k]
 
     preload = wl.preload_models(parallel=True, warmup=True)
     clip1 = _load_clip_16k_f32(ROOT / "fixtures/audio/probe_clip_24k.pcm", max_secs=3.2, pad_silence_s=1.0)
