@@ -171,3 +171,56 @@ def test_local_llm_cancels_pre_tts_generation_on_vad_user_started_speaking():
         await llm.cleanup()
 
     asyncio.run(run())
+
+
+def test_local_llm_drops_late_transcription_whose_turn_src_predates_vad_start():
+    """When FasterWhisperSTT finishes after a newer VADUserStartedSpeakingFrame was allocated,
+    TranscriptionFrame.id > vad_start.id, but metadata[TURN_SRC_KEY] == stop_frame.id < vad_start.id.
+    LocalLLM must drop it (stale_transcripts_dropped == 1) and still answer Turn 2 cleanly."""
+    from pipecat.frames.frames import VADUserStoppedSpeakingFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        llm = LocalLLM(max_tokens=24)
+        out = []
+
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _push
+        t1_stop = VADUserStoppedSpeakingFrame()
+        t2_vad_start = VADUserStartedSpeakingFrame()
+        assert t2_vad_start.id > t1_stop.id
+
+        # Simulate Pipecat SystemFrame ordering: t2_vad_start reaches LocalLLM first
+        await llm.process_frame(t2_vad_start, FrameDirection.DOWNSTREAM)
+
+        # Late Turn-1 TranscriptionFrame allocated AFTER t2_vad_start, stamped with t1_stop.id
+        late_t1 = TranscriptionFrame(text="And so my fellow Americans.", user_id="u", timestamp="0")
+        assert late_t1.id > t2_vad_start.id
+        late_t1.metadata[TURN_SRC_KEY] = t1_stop.id
+        await llm.process_frame(late_t1, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        assert llm.stale_transcripts_dropped == 1
+        t1_replies = [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+        assert t1_replies == [], f"stale Turn-1 reply leaked: {t1_replies}"
+
+        # Turn 2 stopped AFTER t2_vad_start -> must generate cleanly tagged with t2_stop.id
+        t2_stop = VADUserStoppedSpeakingFrame()
+        t2 = TranscriptionFrame(text="Say hello in three words.", user_id="u", timestamp="1")
+        t2.metadata[TURN_SRC_KEY] = t2_stop.id
+        await llm.process_frame(t2, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        t2_replies = [
+            f for f in out
+            if isinstance(f, TextFrame)
+            and not isinstance(f, TranscriptionFrame)
+            and f.metadata.get(TURN_SRC_KEY) == t2_stop.id
+        ]
+        assert llm.errors == 0
+        assert t2_replies and any(f.text.strip() for f in t2_replies)
+        await llm.cleanup()
+
+    asyncio.run(run())

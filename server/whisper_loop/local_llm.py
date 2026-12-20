@@ -93,6 +93,7 @@ class LocalLLM(FrameProcessor):
         self.interrupted_replies: list[str] = []  # text generated before a barge-in cut the reply
         self.cancelled = 0
         self.vad_cancelled = 0
+        self.stale_transcripts_dropped = 0
         self.errors = 0
         self._task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -194,14 +195,19 @@ class LocalLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
-            if frame.id >= self.cut_below_id and frame.text.strip():
+            src_id = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
+            turn_id = src_id if isinstance(src_id, int) else frame.id
+            if turn_id < self.cut_below_id:
+                self.stale_transcripts_dropped += 1
+                return
+            if frame.text.strip():
                 if self._stop is not None:
                     self._stop.set()
                 self._gen += 1
                 stop = threading.Event()
                 self._stop = stop
                 text = normalize_end(frame.text) if setting("VS_LLM_STRIP_END") == "1" else frame.text
-                task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction, stop))
+                task = asyncio.create_task(self._generate(text, turn_id, self._gen, direction, stop))
                 self._task = task
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)

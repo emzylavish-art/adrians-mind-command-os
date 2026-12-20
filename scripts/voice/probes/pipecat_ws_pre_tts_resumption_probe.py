@@ -368,10 +368,12 @@ async def run_pre_tts_resumption_profile(
     t2_audio_ms = round((t2_audio_bytes / float(2 * wire_sr)) * 1000.0, 1)
 
     llm_vad_cancelled = int(getattr(llm_proc, "vad_cancelled", 0)) if llm_proc is not None else 0
+    llm_stale_dropped = int(getattr(llm_proc, "stale_transcripts_dropped", 0)) if llm_proc is not None else 0
     llm_cancelled = int(getattr(llm_proc, "cancelled", 0)) if llm_proc is not None else 0
     tts_dropped_replies = int(getattr(tts_proc, "dropped_replies", 0)) if tts_proc is not None else 0
     tts_vad_dropped = int(getattr(tts_proc, "vad_dropped", 0)) if tts_proc is not None else 0
-    acoustic_bargein_triggers = int(getattr(ab_proc, "triggers", 0)) if ab_proc is not None else 0
+    acoustic_bargein_triggers = int(getattr(ab_proc, "bargeins", 0)) if ab_proc is not None else 0
+    acoustic_fast_dt_bargeins = int(getattr(ab_proc, "fast_dt_bargeins", 0)) if ab_proc is not None else 0
 
     passed = (
         bool(t1_transcript)
@@ -379,7 +381,7 @@ async def run_pre_tts_resumption_profile(
         and t1_audio_bytes == 0
         and t1_audio_frames == 0
         and t1_tts_start_count == 0
-        and llm_vad_cancelled >= 1
+        and (llm_vad_cancelled + llm_stale_dropped) >= 1
         and t2_audio_bytes > 0
         and t2_v2v_ms is not None
         and t2_v2v_ms < 1000.0
@@ -412,11 +414,13 @@ async def run_pre_tts_resumption_profile(
         "pre_tts_resumption": {
             "explicit_bargein_sent": False,
             "llm_vad_cancelled": llm_vad_cancelled,
+            "llm_stale_dropped": llm_stale_dropped,
             "llm_cancelled": llm_cancelled,
             "tts_dropped_replies": tts_dropped_replies,
             "tts_vad_dropped": tts_vad_dropped,
             "interrupted_ws_msgs": interrupted_msgs,
             "acoustic_bargein_triggers": acoustic_bargein_triggers,
+            "acoustic_fast_dt_bargeins": acoustic_fast_dt_bargeins,
         },
         "turn2": {
             "transcript": t2_transcript,

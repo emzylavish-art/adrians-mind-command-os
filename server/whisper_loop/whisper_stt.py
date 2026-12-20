@@ -32,6 +32,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 _MODELS = Path(__file__).resolve().parents[2] / ".models"
 _CACHE: dict[str, WhisperModel] = {}
+TURN_SRC_KEY = "vs_turn_src_id"
 
 
 def stt_threads() -> int:
@@ -497,7 +498,12 @@ class FasterWhisperSTT(FrameProcessor):
                 text = join_parts([p for p in parts if p])
                 if text:
                     ts = datetime.now(timezone.utc).isoformat()
-                    await self.push_frame(TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts), direction)
+                    tf = TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts)
+                    # Stamp the triggering VADUserStoppedSpeakingFrame id so downstream LocalLLM/PiperTTS
+                    # can reject this transcript if a newer VADUserStartedSpeakingFrame arrived while STT
+                    # was still running in a worker thread (tf.id itself is allocated after to_thread returns).
+                    tf.metadata[TURN_SRC_KEY] = frame.id
+                    await self.push_frame(tf, direction)
                     self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
                     self.transcripts.append(text)
         await self.push_frame(frame, direction)

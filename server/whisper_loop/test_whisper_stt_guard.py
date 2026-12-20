@@ -424,3 +424,37 @@ def test_faster_whisper_stt_drops_superseded_inflight_turn_on_disconnect_reset()
         assert [f for f in pushed if isinstance(f, VADUserStoppedSpeakingFrame)] == []
 
     asyncio.run(_run())
+
+
+def test_faster_whisper_stt_stamps_stop_frame_id_on_transcription():
+    """TranscriptionFrame must carry vs_turn_src_id = triggering VADUserStoppedSpeakingFrame.id
+    so LocalLLM/PiperTTS can reject it if VADUserStartedSpeakingFrame arrived while STT was running."""
+    import asyncio
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from whisper_stt import TURN_SRC_KEY
+
+    async def _run():
+        stt = FasterWhisperSTT()
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        speech = (np.ones(8000, dtype=np.int16) * 2000).tobytes()
+        await stt.process_frame(InputAudioRawFrame(audio=speech, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        stop_frame = VADUserStoppedSpeakingFrame()
+        with patch.object(stt, "_transcribe", return_value="hello world"):
+            await stt.process_frame(stop_frame, FrameDirection.DOWNSTREAM)
+
+        tfs = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tfs) == 1
+        assert tfs[0].metadata.get(TURN_SRC_KEY) == stop_frame.id
+        assert tfs[0].id > stop_frame.id
+
+    asyncio.run(_run())
