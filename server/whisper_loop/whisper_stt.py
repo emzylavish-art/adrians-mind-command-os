@@ -22,7 +22,9 @@ from pipecat.frames.frames import (
     Frame,
     InputAudioRawFrame,
     TranscriptionFrame,
+    UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -77,6 +79,7 @@ def join_parts(parts: list[str]) -> str:
 class FasterWhisperSTT(FrameProcessor):
     def __init__(self, model: str | None = None, user_id: str = "user", prefix: bool | None = None,
                  pause_ms: float = 300.0, silence_rms: float = 400.0,
+                 min_prefix_voiced_ms: float = 160.0,
                  max_no_speech_prob: float | None = None,
                  min_avg_logprob: float | None = None,
                  logprob_min_no_speech: float | None = None,
@@ -102,9 +105,13 @@ class FasterWhisperSTT(FrameProcessor):
         self.prefix = prefix if prefix is not None else setting("VS_WHISPER_PREFIX") == "1"
         self.pause_ms = pause_ms
         self.silence_rms = silence_rms
+        self.min_prefix_voiced_ms = float(min_prefix_voiced_ms)
         self._commit = 0          # byte offset already handed to a prefix job
         self._silent_ms = 0.0
         self._voiced = False      # speech seen since the last commit
+        self._voiced_ms = 0.0     # voiced audio accumulated since the last commit
+        self._vad_seen = False    # True once any VAD/User start or stop frame has been observed
+        self._in_speech = False   # True between VAD/User started and stopped frames
         self._jobs: list[asyncio.Task] = []
         self.prefix_commits = 0
         # Opt-in (VS_WHISPER_TRIM_TAIL=1): drop leading silence from the tail left at end of
@@ -307,10 +314,14 @@ class FasterWhisperSTT(FrameProcessor):
                     self.spec_misses += 1  # speech resumed: the speculative result is stale
                     self._retire(self._spec[2])
                 self._spec = None
-            self._voiced, self._silent_ms, self._skip_noted = True, 0.0, False
+            self._voiced = True
+            self._voiced_ms += ms
+            self._silent_ms, self._skip_noted = 0.0, False
             return
         self._silent_ms += ms
-        if (self.spec_ms is not None and self._voiced and self._spec is None
+        if (self.spec_ms is not None and self._voiced
+                and self._voiced_ms >= self.min_prefix_voiced_ms
+                and self._spec is None
                 and self._silent_ms >= self.spec_ms):
             self._stale = [t for t in self._stale if not t.done()]
             if self._stale:
@@ -335,7 +346,7 @@ class FasterWhisperSTT(FrameProcessor):
             self._stale.append(job)
 
     def _maybe_commit(self) -> None:
-        if self._voiced and self._silent_ms >= self.pause_ms:
+        if self._voiced and self._voiced_ms >= self.min_prefix_voiced_ms and self._silent_ms >= self.pause_ms:
             if self._spec is not None and self._spec[0] == self._commit:
                 job = self._spec[2]  # same range, only silence after it: reuse
                 self._spec = None
@@ -344,69 +355,93 @@ class FasterWhisperSTT(FrameProcessor):
                 job = asyncio.ensure_future(asyncio.to_thread(self._transcribe, to_16k(seg, self._rate)))
             self._commit = len(self._buf)
             self._voiced = False
+            self._voiced_ms = 0.0
             self.prefix_commits += 1
             self._jobs.append(job)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame)):
+            self._vad_seen = True
+            self._in_speech = True
+            if self.trim_lead_silence and self._commit == 0 and not self._jobs and self._buf:
+                raw = bytes(self._buf)
+                trimmed = self._trim_lead_silence(raw, preroll_ms=500.0)
+                if len(trimmed) < len(raw):
+                    self.lead_trimmed_ms += (len(raw) - len(trimmed)) / (2 * self._rate) * 1000.0
+                    self._buf = bytearray(trimmed)
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InputAudioRawFrame):
             self._rate = frame.sample_rate
             self._buf.extend(frame.audio)
-            if self.prefix:
+            if self.prefix and (not self._vad_seen or self._in_speech):
                 self._track_pause(frame.audio)
-            elif self.trim_lead_silence and self._commit == 0:
-                # Bound long idle/bot-playback silence so _buf never grows unboundedly
-                max_idle_bytes = self._rate * 2 * 10
-                if len(self._buf) > max_idle_bytes:
-                    raw = bytes(self._buf)
-                    trimmed = self._trim_lead_silence(raw, preroll_ms=1000.0)
-                    if len(trimmed) < len(raw):
-                        self.lead_trimmed_ms += (len(raw) - len(trimmed)) / (2 * self._rate) * 1000.0
-                        self._buf = bytearray(trimmed)
-                    else:
-                        # Entire >10 s buffer is below threshold: keep trailing 1 s
-                        keep_bytes = self._rate * 2
+            elif self.trim_lead_silence and self._commit == 0 and not self._jobs:
+                if self._vad_seen and not self._in_speech:
+                    # Between VAD turns (e.g. bot playback / ambient bursts), keep a bounded
+                    # rolling 1 s pre-roll so old ambient transients never accumulate into the next turn.
+                    keep_bytes = self._rate * 2
+                    if len(self._buf) > keep_bytes * 2:
+                        raw = bytes(self._buf)
                         self.lead_trimmed_ms += (len(raw) - keep_bytes) / (2 * self._rate) * 1000.0
                         self._buf = bytearray(raw[-keep_bytes:])
+                else:
+                    # Bound long idle/bot-playback silence so _buf never grows unboundedly
+                    max_idle_bytes = self._rate * 2 * 10
+                    if len(self._buf) > max_idle_bytes:
+                        raw = bytes(self._buf)
+                        trimmed = self._trim_lead_silence(raw, preroll_ms=1000.0)
+                        if len(trimmed) < len(raw):
+                            self.lead_trimmed_ms += (len(raw) - len(trimmed)) / (2 * self._rate) * 1000.0
+                            self._buf = bytearray(trimmed)
+                        else:
+                            # Entire >10 s buffer is below threshold: keep trailing 1 s
+                            keep_bytes = self._rate * 2
+                            self.lead_trimmed_ms += (len(raw) - keep_bytes) / (2 * self._rate) * 1000.0
+                            self._buf = bytearray(raw[-keep_bytes:])
             return  # audio is consumed here; downstream gets text
-        if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)) and self._buf:
-            t0 = time.perf_counter()
-            tail = bytes(self._buf[self._commit:])
-            spec = self._spec if (self._spec is not None and self._spec[0] == self._commit
-                                  and not self._has_speech(bytes(self._buf[self._spec[1]:]))) else None
-            if self._spec is not None and spec is None:
-                self._retire(self._spec[2])
-            self._spec = None
-            jobs, self._jobs = self._jobs, []
-            self._buf.clear()
-            self._commit, self._silent_ms, self._voiced = 0, 0.0, False
-            parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
-            t1 = time.perf_counter()
-            tail_full = len(tail)
-            if self.trim_tail and jobs and tail:
-                tail = tail[self._lead_silence_bytes(tail):]
-            elif self.trim_lead_silence and tail:
-                trimmed = self._trim_lead_silence(tail)
-                if len(trimmed) < len(tail):
-                    self.lead_trimmed_ms += (len(tail) - len(trimmed)) / (2 * self._rate) * 1000.0
-                    tail = trimmed
-            used_spec = False
-            if spec is not None:
-                parts.append(await spec[2])
-                used_spec = True
-                self.spec_hits += 1
-            elif tail and (not jobs or self._has_speech(tail)):
-                parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
-            t2 = time.perf_counter()
-            self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round((t1 - t0) * 1000.0, 1),
-                               "tail_stt_ms": round((t2 - t1) * 1000.0, 1),
-                               "tail_audio_ms": round(tail_full / (2 * self._rate) * 1000.0, 1),
-                               "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1),
-                               "spec_used": used_spec}
-            text = join_parts([p for p in parts if p])
-            if text:
-                ts = datetime.now(timezone.utc).isoformat()
-                await self.push_frame(TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts), direction)
-                self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
-                self.transcripts.append(text)
+        if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)):
+            self._vad_seen = True
+            self._in_speech = False
+            if self._buf:
+                t0 = time.perf_counter()
+                tail = bytes(self._buf[self._commit:])
+                spec = self._spec if (self._spec is not None and self._spec[0] == self._commit
+                                      and not self._has_speech(bytes(self._buf[self._spec[1]:]))) else None
+                if self._spec is not None and spec is None:
+                    self._retire(self._spec[2])
+                self._spec = None
+                jobs, self._jobs = self._jobs, []
+                self._buf.clear()
+                self._commit, self._silent_ms, self._voiced, self._voiced_ms = 0, 0.0, False, 0.0
+                parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
+                t1 = time.perf_counter()
+                tail_full = len(tail)
+                if self.trim_tail and jobs and tail:
+                    tail = tail[self._lead_silence_bytes(tail):]
+                elif self.trim_lead_silence and tail:
+                    trimmed = self._trim_lead_silence(tail)
+                    if len(trimmed) < len(tail):
+                        self.lead_trimmed_ms += (len(tail) - len(trimmed)) / (2 * self._rate) * 1000.0
+                        tail = trimmed
+                used_spec = False
+                if spec is not None:
+                    parts.append(await spec[2])
+                    used_spec = True
+                    self.spec_hits += 1
+                elif tail and (not jobs or self._has_speech(tail)):
+                    parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
+                t2 = time.perf_counter()
+                self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round((t1 - t0) * 1000.0, 1),
+                                   "tail_stt_ms": round((t2 - t1) * 1000.0, 1),
+                                   "tail_audio_ms": round(tail_full / (2 * self._rate) * 1000.0, 1),
+                                   "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1),
+                                   "spec_used": used_spec}
+                text = join_parts([p for p in parts if p])
+                if text:
+                    ts = datetime.now(timezone.utc).isoformat()
+                    await self.push_frame(TranscriptionFrame(text=text, user_id=self.user_id, timestamp=ts), direction)
+                    self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
+                    self.transcripts.append(text)
         await self.push_frame(frame, direction)

@@ -1492,3 +1492,31 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle171.json`): **4/4 PASS** (`preload_ms=728.52`, `multiturn_16k` `b1=362.86ms, b2=354.43ms`, `multiturn_phone_8k` `b1=503.87ms, b2=345.09ms`, `phone_3g_8k__echo_only` `inter=0`, `phone_3g_8k__acoustic_bargein` `onset=264.08ms, t2_v2v=240.05ms`).
     - `4g_louder_reverb`: **6/6 PASS** (`louder_16k` `onset=164.39ms, t2_v2v=406.56ms`, `louder_phone_8k` `onset=143.64ms, t2_v2v=361.35ms`, `phone_4g_8k` `onset=203.46ms, t2_v2v=240.68ms`), 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+### Cycle 172 (2026-12-20): Gate `FasterWhisperSTT` Prefix Commit on Active VAD Speech & Minimum Voiced Duration (`whisper_loop` `fast` Profile Parity)
+
+- **Root cause**:
+  - Audited `mode="whisper_loop"` with `VS_WHISPER_LOOP_PROFILE=fast` (`VS_WHISPER_PREFIX=1`, `VS_WHISPER_CHUNK=auto`, `VS_LLM_STRIP_END=1`) under `hands_free=True` on 8 kHz phone-width (`handoff_wifi_to_3g_8k`, `phone_3g_8k`, `multiturn_phone_8k`) and 16 kHz ambient-burst (`ambient_bursts_reverb_16k`) loopback WebSocket probes.
+  - Found a parity bug in `server/whisper_loop/whisper_stt.py`: `FasterWhisperSTT` did not track `VADUserStartedSpeakingFrame` / `UserStartedSpeakingFrame`, ran `_track_pause()` on every `InputAudioRawFrame` regardless of whether VAD was in speech, required only a single 20 ms frame `>= silence_rms` to mark `_voiced=True`, and skipped `trim_lead_silence` idle compaction whenever `self.prefix=True`.
+  - Under `VS_WHISPER_LOOP_PROFILE=fast` + `hands_free=True`:
+    - `ambient_bursts_reverb_16k__echo_only` (13 bursts, no user speech after Turn 1): launched `4` spurious background `faster-whisper` jobs during bot playback and left `4` orphaned `pending_jobs` in `_jobs`.
+    - `ambient_bursts_reverb_16k__acoustic_bargein`: launched `7` spurious `prefix_commits` (`2` on a continuous Turn-3 sentence) and left `4` orphaned `pending_jobs` after Turn 3.
+    - `handoff_wifi_to_3g_8k`: `2` spurious `prefix_commits` corrupted Turn 3 transcript (`'And so, myself!'`).
+- **Implementation**:
+  - `server/whisper_loop/whisper_stt.py`:
+    - Added `min_prefix_voiced_ms: float = 160.0` and `_voiced_ms` tracking so short ambient knocks/claps (`< 160 ms`) never trigger speculative or prefix STT jobs.
+    - Tracked `VADUserStartedSpeakingFrame` / `UserStartedSpeakingFrame` (`_vad_seen`, `_in_speech`): once VAD is observed in the pipeline, `_track_pause()` runs only while `_in_speech` is `True`, `VADUserStartedSpeakingFrame` trims leading silence with 500 ms pre-roll when `trim_lead_silence=True`, and idle inter-turn audio keeps a bounded rolling 1 s pre-roll (`<= 2 s`) instead of growing unboundedly.
+  - `server/whisper_loop/test_prefix_commit.py`:
+    - Added `test_short_ambient_burst_below_min_voiced_does_not_commit` and `test_vad_idle_gates_prefix_commit_and_bounds_preroll`.
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - `whisper_loop` `fast` profile A/B (`hands_free=True`):
+    - `wl_fast_handoff_wifi_to_3g_8k`: `prefix_commits` `2 -> 0`, `pending_jobs=0`, Turn-3 transcript recovered (`'And so my fellow Americans.'`), `b1=164.28 ms, t2_v2v=318.75 ms, b2=468.66 ms, t3_v2v=248.41 ms`, `post_t3_false=0`.
+    - `wl_fast_ambient_16k_eo` (13 ambient bursts): `prefix_commits` `4 -> 0`, `pending_jobs` `4 -> 0`, `lead_trimmed_ms=2040.0`, `inter=0`.
+    - `wl_fast_ambient_16k_bi` (13 ambient bursts + 3-turn double barge-in): `prefix_commits` `7 -> 0`, `pending_jobs` `4 -> 0`, `lead_trimmed_ms=3060.0`, `t2_v2v=364.69 ms, t3_v2v=264.74 ms`, `post_t3_false=0`.
+  - Unit tests: **93 passed** in 18.00 s (including `test_prefix_commit.py` and `test_spec_tail.py`).
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 422.9 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.7 ms, `whisper_loop_fast` 54.8 ms).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle172.json`): **4/4 PASS** (`preload_ms=770.7`, `handoff_wifi_to_3g_8k` `b1=163.05ms, t2_v2v=289.38ms, b2=766.57ms, t3_v2v=188.73ms`, `handoff_3g_to_wifi_8k` `b1=265.61ms, t2_v2v=266.68ms, b2=324.11ms, t3_v2v=165.13ms`, `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[]`, `ambient_bursts_reverb_16k__acoustic_bargein` `b1=223.29ms, t2_v2v=334.8ms, b2=343.15ms, t3_v2v=243.8ms`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle172.json`): **4/4 PASS** (`preload_ms=776.69`, `multiturn_16k` `b1=165.3ms, t2_v2v=259.55ms, b2=354.14ms, t3_v2v=165.57ms`, `multiturn_phone_8k` `b1=186.15ms, t2_v2v=270.78ms, b2=329.7ms, t3_v2v=221.9ms`, `phone_3g_8k__echo_only` `inter=0`, `phone_3g_8k__acoustic_bargein` `onset=309.61ms, t2_v2v=240.5ms`).
+    - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

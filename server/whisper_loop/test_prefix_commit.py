@@ -48,3 +48,60 @@ def test_join_parts_drops_pause_sentence_break():
     assert join_parts(["Well.", "I think so."]) == "Well I think so."
     assert join_parts(["Call", "NASA now."]) == "Call NASA now."
     assert join_parts(["only one"]) == "only one"
+
+
+def test_short_ambient_burst_below_min_voiced_does_not_commit():
+    """Short ambient knocks/claps (< min_prefix_voiced_ms) must not launch prefix STT jobs."""
+    async def run():
+        stt = FasterWhisperSTT(prefix=True)
+        stt._transcribe = lambda a: f"seg{len(a)}"
+        for loud in [True] * 4 + [False] * 25:  # 80 ms knock + 500 ms silence
+            stt._buf.extend(_frame(loud))
+            stt._track_pause(_frame(loud))
+        assert stt.prefix_commits == 0
+        assert stt._jobs == []
+    asyncio.run(run())
+
+
+def test_vad_idle_gates_prefix_commit_and_bounds_preroll():
+    """Once VAD is active, idle/bot-playback bursts never commit prefix jobs and _buf stays bounded."""
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        VADUserStartedSpeakingFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        stt = FasterWhisperSTT(prefix=True, trim_lead_silence=True)
+        stt._transcribe = lambda a: "ok"
+        pushed = []
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+        stt.push_frame = fake_push
+
+        # Complete Turn 1 via VAD so _vad_seen is True and _in_speech returns to False
+        await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        for _ in range(10):
+            await stt.process_frame(InputAudioRawFrame(audio=_frame(True), sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert stt.transcripts == ["ok"]
+        assert stt._jobs == []
+
+        # Between turns (bot playback + ambient bursts): >2.5 s of bursts + silence while VAD is idle
+        for _ in range(3):
+            for loud in [True] * 12 + [False] * 30:  # 240 ms burst + 600 ms silence
+                await stt.process_frame(InputAudioRawFrame(audio=_frame(loud), sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        assert stt.prefix_commits == 0
+        assert stt._jobs == []
+        assert len(stt._buf) <= 16000 * 2 * 2  # rolling preroll stays bounded <= 2 s
+
+        # Turn 2: VAD starts -> real mid-utterance pause commits normally
+        await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        for loud in [True] * 12 + [False] * 20 + [True] * 5:
+            await stt.process_frame(InputAudioRawFrame(audio=_frame(loud), sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        assert stt.prefix_commits == 1
+        assert len(stt._jobs) == 1
+        await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert stt._jobs == []
+    asyncio.run(run())
