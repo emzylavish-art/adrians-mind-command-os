@@ -200,6 +200,7 @@ test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback 
   assert.match(WINDOWS_SMOKE, /Invoke-WaitedProcess -FilePath \$uninstallerPath[\s\S]*?-Operation "NSIS successful uninstall"/);
   assert.doesNotMatch(WINDOWS_SMOKE, /& \$CompiledInstallerPath \/S/);
   assert.match(WINDOWS_SMOKE, /function global:Get-CimInstance/);
+  assert.match(WINDOWS_SMOKE, /param\(\[string\]\$ClassName, \[string\]\$Filter, \[int\]\$OperationTimeoutSec\)/);
   assert.match(WINDOWS_SMOKE, /both-revokes-fail/);
   assert.match(WINDOWS_SMOKE, /handshake-response-lost/);
   assert.match(WINDOWS_SMOKE, /-ReturnToCaller -LocalOnly/);

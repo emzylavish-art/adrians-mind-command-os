@@ -159,7 +159,7 @@ function Install-TestMocks {
   }
   function global:Get-CimInstance {
     [CmdletBinding()]
-    param([string]$ClassName, [string]$Filter)
+    param([string]$ClassName, [string]$Filter, [int]$OperationTimeoutSec)
     if ($global:InstallerStopFailure) { throw "Injected fixture local-stop failure." }
     return @()
   }
