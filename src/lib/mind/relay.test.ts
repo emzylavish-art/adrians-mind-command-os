@@ -404,4 +404,19 @@ describe("provider relay circuit breaker", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.notEqual(circuits.snapshot(key)?.state, "open", "a caller stop releases the trial lease");
   });
+
+  it("a caller abort before breaker admission leaves an open relay breaker open", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-pre-admit:grok";
+    const base = { apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [], timeoutMs: 5_000, circuits, circuitKey: key };
+    const failing = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await readAll(relayModelStream({ ...base, requestSignal: new AbortController().signal, fetchImpl: failing }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    const controller = new AbortController();
+    controller.abort();
+    const fetchImpl = (async () => { throw new Error("must not dispatch"); }) as typeof fetch;
+    await readAll(relayModelStream({ ...base, requestSignal: controller.signal, fetchImpl }));
+    assert.equal(circuits.snapshot(key)?.state, "open", "a pre-admission abort must never settle an open breaker");
+  });
 });

@@ -1004,3 +1004,21 @@ it("a local access-record throw after an HTTP call answer still releases the hal
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+it("a reviewed-revision mismatch before admission refuses without touching an unopened breaker", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  const fingerprint = "b".repeat(64);
+  db.rows.push({ user_id: "owner", id: "mcp-reviewed", record: JSON.stringify({ id: "mcp-reviewed", label: "Reviewed", kind: "mcp", enabled: true, url: "http://127.0.0.1:9/mcp", protocol: "mcp", state: "ready", operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, definitionFingerprint: fingerprint }] }) });
+  const circuits = new CircuitRegistry({ failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:mcp:mcp-reviewed";
+  const fetchImpl = (async () => { throw new Error("a pre-admission guard must not dispatch"); }) as never;
+  const result = await callCustomConnection({ db, userId: "owner", id: "mcp-reviewed", operation: "status", args: {}, confirmed: true, reviewedRevision: "stale-revision", circuits, circuitKey: key, fetch: fetchImpl, isHalted: () => false });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "incompatible");
+  assert.equal(circuits.snapshot(key), undefined, "a pre-admission guard must not settle or open the breaker");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});

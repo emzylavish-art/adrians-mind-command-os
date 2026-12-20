@@ -742,7 +742,8 @@ export async function callCustomConnection(input: {
     return { ok: false, status: "incompatible", text: "model.generate is not a connectivity check. Nothing was called.", connection, transport: null, rpc: null };
   }
   const operation = connection.operations.find((item) => item.name === input.operation);
-  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return staleSettled();
+  // Pre-admission guard: the circuit has not been admitted yet, so never settle here.
+  if (input.reviewedRevision && input.reviewedRevision !== operation?.revision) return stale();
   if (!operation?.compatible || !operation.inputSchema) {
     return { ok: false, status: "incompatible", text: "This operation has no compatible argument schema. Nothing was called.", connection, transport: null, rpc: null };
   }
