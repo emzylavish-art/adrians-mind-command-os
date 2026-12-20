@@ -413,6 +413,7 @@ def test_hands_free_maxlag_wired_to_echo_cancel(monkeypatch):
     from ws_server import HANDS_FREE_ECHO_DEFAULTS
 
     assert HANDS_FREE_ECHO_DEFAULTS["VS_ECHO_MAXLAG_MS"] == "360"
+    assert HANDS_FREE_ECHO_DEFAULTS["VS_ECHO_LEVEL_CUT_RELEASE"] == "1"
     wl_dir = str(Path(__file__).resolve().parents[1] / "whisper_loop")
     if wl_dir not in sys.path:
         sys.path.insert(0, wl_dir)

@@ -1490,3 +1490,96 @@ def test_cold_start_lag_recovery_when_level_erl_is_none():
 
     assert ec.last_lag is not None and abs(ec.last_lag * 1000.0 / SR - 200.0) <= 5.0
     assert ec.lag_jumps_blocked == 0
+
+
+def test_playback_ref_cut_active_lifecycle():
+    """PlaybackRef.cut_active flips True on cut() and resets False when new TTS audio is written."""
+    ref = PlaybackRef(clock=lambda: 0.0)
+    assert ref.cut_active is False
+    pcm = (np.ones(320, dtype=np.int16) * 2000).tobytes()
+    ref.write(pcm, SR, now=0.0)
+    assert ref.cut_active is False
+    ref.cut(now=0.01)
+    assert ref.cut_active is True
+    # Empty write does not clear cut_active
+    ref.write(b"", SR, now=0.02)
+    assert ref.cut_active is True
+    # Next TTS turn audio clears cut_active (re-arming level gate)
+    ref.write(pcm, SR, now=0.03)
+    assert ref.cut_active is False
+
+
+def test_level_cut_release_prevents_post_bargein_speech_dropout_and_rearms():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    """After ref.cut() (barge-in), old pre-cut reference audio at t_end - lag_s still yields a large
+    level-gate envelope for ~200-240 ms on 3G links. With level_cut_release=True, EchoCancelIn
+    releases the hard level gate while ref.cut_active is True so user speech is not zeroed mid-turn,
+    and re-arms automatically once new TTS audio is written."""
+    rng = np.random.default_rng(163)
+    n_ref = int(1.0 * SR)
+    ref_sig = rng.normal(0, 5000.0, n_ref)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ref.write(np.clip(ref_sig, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    def _run(cut_release: bool):
+        r = PlaybackRef(clock=lambda: 0.0)
+        r.write(np.clip(ref_sig, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+        ec = EchoCancelIn(
+            r, backend="mdf", taps_ms=480, maxlag_ms=360, postfilter=1.0,
+            level_k=4.0, level_lag_ms=60.0, level_max_ratio=0.75,
+            level_soft_knee=True, res_rho=None, res_gain=0.0,
+            level_cut_release=cut_release,
+        )
+        ec._level_erl = 0.04
+        ec.last_lag = int(0.22 * SR)  # 220 ms 3G lag
+        out_rms = []
+
+        async def push(f, d):
+            if isinstance(f, InputAudioRawFrame):
+                arr = np.frombuffer(f.audio, dtype=np.int16).astype(np.float64)
+                out_rms.append(float(np.sqrt(np.mean(arr * arr))))
+        ec.push_frame = push
+
+        async def drive():
+            # 1) Pre-cut playback: moderate user speech below level_k * erl * gate_env would be gated
+            r.cut(now=0.50)
+            # Post-cut frames at t=0.52..0.68 still see pre-cut ref at t_end - 0.22s = 0.30..0.46s
+            speech = rng.normal(0, 1400.0, 320)
+            for i in range(8):
+                f = InputAudioRawFrame(
+                    audio=np.clip(speech, -32768, 32767).astype(np.int16).tobytes(),
+                    sample_rate=SR, num_channels=1,
+                )
+                f.metadata["capture_end_t"] = 0.52 + i * 0.02
+                await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+            post_cut_rms = list(out_rms)
+            # 2) New TTS turn starts -> cut_active resets False -> level gate re-arms
+            r.write(np.clip(ref_sig, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.70)
+            assert r.cut_active is False
+            rearm_rms = []
+            for i in range(5):
+                f = InputAudioRawFrame(
+                    audio=np.clip(speech * 0.5, -32768, 32767).astype(np.int16).tobytes(),
+                    sample_rate=SR, num_channels=1,
+                )
+                f.metadata["capture_end_t"] = 0.96 + i * 0.02
+                prev_len = len(out_rms)
+                await ec.process_frame(f, FrameDirection.DOWNSTREAM)
+                rearm_rms.extend(out_rms[prev_len:])
+            return ec, post_cut_rms, rearm_rms
+
+        return asyncio.run(drive())
+
+    ec_off, rms_off, _ = _run(False)
+    ec_on, rms_on, rearm_on = _run(True)
+    # Without level_cut_release, post-cut speech is heavily gated to ~0
+    assert ec_off.level_gated > 0
+    assert min(rms_off) < 50.0 and rms_off[-1] < 50.0
+    # With level_cut_release, post-cut speech passes through intact and level_cut_released increments
+    assert ec_on.level_cut_released > 0
+    assert min(rms_on) > 800.0
+    # After new TTS write, level gate re-arms and gates echo-level frames again
+    assert ec_on.level_gated > 0
+    assert min(rearm_on) < 50.0

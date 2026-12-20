@@ -24,6 +24,7 @@ class PlaybackRef:
         self.segs: list[tuple[float, np.ndarray]] = []   # (play start time, 16 kHz float samples)
         self.play_end = 0.0
         self.keep_s, self.clock = keep_s, clock
+        self.cut_active = False
 
     def write(self, pcm: bytes, sample_rate: int, now: float | None = None) -> None:
         now = self.clock() if now is None else now
@@ -32,6 +33,8 @@ class PlaybackRef:
             x = np.interp(np.arange(0, len(x), sample_rate / SR), np.arange(len(x)), x)
         start = max(self.play_end, now)
         self.segs.append((start, x)); self.play_end = start + len(x) / SR
+        if len(x):
+            self.cut_active = False
         self.segs = [s for s in self.segs if s[0] + len(s[1]) / SR > now - self.keep_s]
 
     def cut(self, now: float | None = None) -> None:
@@ -44,6 +47,7 @@ class PlaybackRef:
             keep = int((now - st) * SR)
             out.append((st, x[:keep]))
         self.segs = out; self.play_end = min(self.play_end, now)
+        self.cut_active = True
 
     def read(self, t_end: float, n: int) -> np.ndarray:
         """n samples of playback ending at wall time t_end (zeros where nothing played)."""
@@ -70,6 +74,7 @@ class EchoCancelIn(FrameProcessor):
                  level_soft_knee_release: float = 0.0,
                  level_soft_knee_erl_ref: float | None = None,
                  level_soft_knee_max_ratio: float | None = None,
+                 level_cut_release: bool = False,
                  fg_reset_dt_guard: bool = False, fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1,
                  copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  copy_dt_guard: bool = False, copy_dt_k: float | None = None,
@@ -151,6 +156,8 @@ class EchoCancelIn(FrameProcessor):
         self._soft_knee_gain = 0.0
         self._level_active = False
         self._last_eff_ratio: float | None = None
+        self.level_cut_release = bool(level_cut_release)
+        self.level_cut_released = 0
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
         self.copy_dt_guard = copy_dt_guard
@@ -396,7 +403,10 @@ class EchoCancelIn(FrameProcessor):
                          or (self._level_erl is not None and self._level_erl >= self.dt_bypass_min_erl))
                     and _m_e > 0.0 and _e_e <= _m_e and _e_e >= self.dt_bypass_ratio * _m_e):
                 e = mic_f; self.dt_bypassed += 1
-            if raw_level_hit and self._unlock_ratio is not None and self._aec_converged:
+            if raw_level_hit and self.level_cut_release and self.ref.cut_active:
+                self.level_cut_released += 1
+                level_hit = False
+            elif raw_level_hit and self._unlock_ratio is not None and self._aec_converged:
                 self.level_unlocked_frames += 1
                 level_hit = False
             else:
