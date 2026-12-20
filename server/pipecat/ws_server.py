@@ -7,6 +7,7 @@ serializer:
   internal pipeline sample rate (16 kHz) in memory.
 - Inbound JSON text frames:
     {"type": "bargein"} | {"type": "interrupt"} -> InterruptionFrame (instant barge-in)
+    {"type": "pipeline.mode", "mode": "pipecat"|"whisper_loop"|"xai_realtime"} -> runtime mode switch (cuts active TTS + announces new pipeline.mode)
     {"type": "text", "text": "..."} -> TranscriptionFrame
 - Outbound binary frames: OutputAudioRawFrame / TTSAudioRawFrame -> raw PCM16 bytes
   (optionally resampled to the wire output_sample_rate, e.g. 8 kHz).
@@ -119,6 +120,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._pending_bargein_ids: list[str] = []
         self.on_audio_out: Callable[[bytes, int], None] | None = None
         self.on_interruption: Callable[[], None] | None = None
+        self.get_mode: Callable[[], str] | None = None
 
     def reset_session(self) -> None:
         self._pending_bargein_ids.clear()
@@ -193,6 +195,16 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 if bid is not None and str(bid):
                     self._pending_bargein_ids.append(str(bid))
                 return InterruptionFrame()
+            if mtype == "pipeline.mode":
+                new_mode = msg.get("mode")
+                if not isinstance(new_mode, str) or new_mode not in PIPELINE_MODES:
+                    return None
+                if self.get_mode is not None and new_mode == self.get_mode():
+                    return None
+                inter = InterruptionFrame()
+                inter.metadata["source"] = "mode_switch"
+                inter.metadata["mode"] = new_mode
+                return inter
             if mtype in ("text", "transcription"):
                 text = str(msg.get("text", "")).strip()
                 if not text:
@@ -243,13 +255,17 @@ class SpeakStateForwarder(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if (
-            isinstance(frame, InterruptionFrame)
-            and (getattr(frame, "metadata", None) or {}).get("source") == "disconnect"
-        ):
-            self._pending.clear()
-            await self.push_frame(frame, direction)
-            return
+        if isinstance(frame, InterruptionFrame):
+            src = (getattr(frame, "metadata", None) or {}).get("source")
+            if src == "disconnect":
+                self._pending.clear()
+                await self.push_frame(frame, direction)
+                return
+            if src == "mode_switch":
+                self._pending = [ev for ev in self._pending if ev.get("type") == "pipeline.mode"]
+                await self.push_frame(frame, direction)
+                await self._flush()
+                return
         if (
             isinstance(frame, ClientConnectedFrame)
             and self._last_mode_event is not None
@@ -696,6 +712,8 @@ def build_ws_processors(
         llm_proc = next((p for p in middle if type(p).__name__ == "LocalLLM"), None)
         tts_proc = next((p for p in middle if type(p).__name__ in ("PiperTTS", "StubTTS")), None)
         bridge_proc = next((p for p in middle if isinstance(p, SpeakStateBridge)), None)
+        if isinstance(ser, RawPcmSpeakSerializer) and bridge_proc is not None:
+            ser.get_mode = lambda _b=bridge_proc: _b.mode
         _attach_disconnect_handler(
             monitor_ref=monitor,
             bargein_ref=bargein_proc,
@@ -716,6 +734,8 @@ def build_ws_processors(
 
     stub_tts = StubTTS()
     bridge_proc = SpeakStateBridge(emit=bridge_emit, mode=mode)
+    if isinstance(ser, RawPcmSpeakSerializer):
+        ser.get_mode = lambda _b=bridge_proc: _b.mode
     _attach_disconnect_handler(tts_ref=stub_tts, bridge_ref=bridge_proc)
     return [
         transport.input(),

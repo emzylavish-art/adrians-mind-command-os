@@ -2,7 +2,7 @@ from pipecat.frames.frames import (
     InterimTranscriptionFrame, InterruptionFrame, TranscriptionFrame,
     TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame,
 )
-from speak_state_bridge import BridgeState, INBOUND_TYPES, PIPELINE_MODES, mode_event
+from speak_state_bridge import BridgeState, INBOUND_TYPES, PIPELINE_MODES, SpeakStateBridge, mode_event
 
 
 def test_modes_match_contract():
@@ -92,6 +92,60 @@ def test_disconnect_and_interruption_reset_bridge_state():
     s.on_speak_event({"type": "vad.speech_end"})
     s.reset()
     assert s.utterance_id is None and s.speech_end_t is None
+
+
+def test_bridge_runtime_set_mode_and_mode_switch_frame():
+    import asyncio
+    from pipecat.processors.frame_processor import FrameDirection
+
+    seen = []
+    b = SpeakStateBridge(emit=seen.append, mode="pipecat")
+    b.announce_mode()
+    assert seen == [{"type": "pipeline.mode", "mode": "pipecat"}]
+
+    # Same-mode set_mode is a no-op
+    assert b.set_mode("pipecat") is False
+    assert len(seen) == 1
+
+    # Invalid mode raises ValueError
+    try:
+        b.set_mode("bogus")
+        assert False, "expected ValueError"
+    except ValueError:
+        pass
+
+    # Active utterance gets reset when switching mode
+    b.state.frame_to_inbound(TTSStartedFrame())
+    assert b.state.utterance_id is not None
+    assert b.set_mode("whisper_loop") is True
+    assert b.mode == "whisper_loop"
+    assert b.state.utterance_id is None
+    assert seen[-1] == {"type": "pipeline.mode", "mode": "whisper_loop"}
+
+    # InterruptionFrame(source="mode_switch", mode="pipecat") switches mode inside a real Pipeline
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.runner import WorkerRunner
+    from pipecat.pipeline.worker import PipelineWorker
+
+    b.state.frame_to_inbound(TTSStartedFrame())
+    inter = InterruptionFrame()
+    inter.metadata["source"] = "mode_switch"
+    inter.metadata["mode"] = "pipecat"
+
+    async def _run_pipe():
+        w = PipelineWorker(Pipeline([b]), enable_rtvi=False)
+        r = WorkerRunner(handle_sigint=False)
+        await r.add_workers(w)
+        t = asyncio.create_task(r.run())
+        await w.queue_frame(inter)
+        await w.queue_frame(EndFrame())
+        await asyncio.wait_for(t, timeout=5.0)
+
+    asyncio.run(_run_pipe())
+    assert b.mode == "pipecat"
+    assert b.state.utterance_id is None
+    assert seen[-1] == {"type": "pipeline.mode", "mode": "pipecat"}
 
 
 if __name__ == "__main__":

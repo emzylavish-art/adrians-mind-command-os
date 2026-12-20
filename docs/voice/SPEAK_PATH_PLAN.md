@@ -1880,3 +1880,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 431.4 ms, `pipecat_ws` 11.0 ms, `whisper_loop` 2.3 ms, `xai_realtime` 0.6 ms, `whisper_loop_fast` 53.8 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 195 (2026-12-20) — Live WebSocket runtime mid-session `pipeline.mode` switching + hands-free probe (`server/speak_state/speak_state_bridge.py`, `server/pipecat/ws_server.py`, `scripts/voice/probes/pipecat_ws_mode_switch_probe.py`, `probe-results/pipecat_ws_mode_switch_probe.json`)**:
+  - **What was built**:
+    - Added runtime mid-session `pipeline.mode` switching to `SpeakStateBridge` (`set_mode(mode)` + `InterruptionFrame(source="mode_switch", mode=...)` handling in `process_frame`) and `ws_server.py` (`RawPcmSpeakSerializer.deserialize` handles `{"type": "pipeline.mode", "mode": "pipecat"|"whisper_loop"|"xai_realtime"}`, ignores invalid/same-mode no-ops via `ser.get_mode`, and `SpeakStateForwarder` drops stale pre-switch pending events and guarantees `{"type": "interrupted", "source": "mode_switch"}` precedes `{"type": "pipeline.mode", "mode": new_mode}` on the wire and persists across reconnects).
+    - Added 3 unit tests (`test_bridge_runtime_set_mode_and_mode_switch_frame`, `test_serializer_pipeline_mode_switch_frame_and_noop`, `test_ws_live_runtime_mode_switch_cuts_tts_and_persists_on_reconnect`) and real-audio loopback WS probe `scripts/voice/probes/pipecat_ws_mode_switch_probe.py`.
+  - **Measured results (`probe-results/pipecat_ws_mode_switch_probe.json`, 2/2 profiles PASS, `all_pass: true`, parallel preload `798.73 ms` wall: STT `764.7 ms`, TTS `512.7 ms`, LLM `796.8 ms`)**:
+    - `mode_switch_hf_16k_reverb` (16 kHz wire, 0 ms RTT, 0% drop, `-12 dB / 40 ms / RT60=400 ms` RIR, `649` echo chunks mixed):
+      - `ws_pipeline_modes=["pipecat", "whisper_loop", "pipecat"]`, `emitted_modes=["pipecat", "whisper_loop", "pipecat"]` (redundant same-mode switch verified no-op).
+      - Turn 1 (`"And so am I fellow American."`): `stt_final_to_first_ws_audio_ms=332.53 ms`, `8` frames (`10,240 B`) -> Mid-TTS switch to `whisper_loop`: **`send_to_interrupted_ms=4.28 ms`**, **`send_to_mode_ms=4.30 ms`**, `interrupted_before_mode=true`, **`0` post-interrupted Turn-1 frames (`0 B`)**.
+      - Turn 2 (`"What is the weather like in Lagos?"` in `whisper_loop`): **`stt_final_to_first_ws_audio_ms=368.11 ms`**, `318` frames (`407,040 B`, `12.72 s`), **`0` post-Turn-2 false acoustic barge-ins**.
+      - Switch back to `pipecat` (`send_to_mode_ms=3.17 ms`) -> reconnect first msg `{"type": "pipeline.mode", "mode": "pipecat"}`, `0 B` stale audio.
+    - `mode_switch_hf_3g_8k_reverb` (8 kHz phone-width wire, `90 +/- 30 ms` jitter, `5%` drop, `53` chunks dropped, `-12 dB / 40 ms / RT60=400 ms` RIR, `682` echo chunks mixed):
+      - `ws_pipeline_modes=["pipecat", "whisper_loop", "pipecat"]`, `emitted_modes=["pipecat", "whisper_loop", "pipecat"]`.
+      - Turn 1 (`"And so am I fellow America."`): `stt_final_to_first_ws_audio_ms=333.79 ms`, `8` frames (`5,120 B`) -> Mid-TTS switch to `whisper_loop`: **`send_to_interrupted_ms=6.52 ms`**, **`send_to_mode_ms=6.55 ms`**, `interrupted_before_mode=true`, **`0` post-interrupted Turn-1 frames (`0 B`)**.
+      - Turn 2 (`"What is the weather like in Lagos?"` in `whisper_loop`): **`stt_final_to_first_ws_audio_ms=275.72 ms`**, `334` frames (`213,760 B`, `13.36 s`), **`0` post-Turn-2 false acoustic barge-ins**.
+      - Switch back to `pipecat` (`send_to_mode_ms=2.67 ms`) -> reconnect first msg `{"type": "pipeline.mode", "mode": "pipecat"}`, `0 B` stale audio.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **204 passed** in 35.76 s.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 387.0 ms, `pipecat_ws` 9.9 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.5 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

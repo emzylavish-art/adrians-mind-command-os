@@ -1805,3 +1805,117 @@ def test_ws_user_resumes_speaking_during_pre_tts_llm_generation_no_bot_talkover(
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_serializer_pipeline_mode_switch_frame_and_noop():
+    from pipecat.frames.frames import InterruptionFrame
+    from ws_server import RawPcmSpeakSerializer
+
+    ser = RawPcmSpeakSerializer(input_sample_rate=16000)
+    current = ["pipecat"]
+    ser.get_mode = lambda: current[0]
+
+    # Same mode -> no-op (no interruption)
+    assert asyncio.run(ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "pipecat"}))) is None
+    # Invalid mode -> ignored
+    assert asyncio.run(ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "bogus"}))) is None
+    # Different valid mode -> InterruptionFrame with source="mode_switch" and mode
+    frame = asyncio.run(ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"})))
+    assert isinstance(frame, InterruptionFrame)
+    assert frame.metadata.get("source") == "mode_switch"
+    assert frame.metadata.get("mode") == "whisper_loop"
+    # Serializes as {"type": "interrupted", "source": "mode_switch"} without consuming bargein ids
+    ser._pending_bargein_ids.append("b1")
+    wire = asyncio.run(ser.serialize(frame))
+    assert json.loads(wire) == {"type": "interrupted", "source": "mode_switch"}
+    assert ser._pending_bargein_ids == ["b1"]
+
+
+def test_ws_live_runtime_mode_switch_cuts_tts_and_persists_on_reconnect():
+    """Live loopback WS test (stub mode):
+    Connect in pipecat mode -> start Turn 1 TTS -> send {"type": "pipeline.mode", "mode": "whisper_loop"}
+    mid-speech -> receives {"type": "interrupted", "source": "mode_switch"} before
+    {"type": "pipeline.mode", "mode": "whisper_loop"} -> same-mode switch is a no-op ->
+    Turn 2 succeeds -> disconnect + reconnect receives {"type": "pipeline.mode", "mode": "whisper_loop"}."""
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    port = _free_port()
+    observed: list[dict] = []
+
+    async def _run():
+        transport, _pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode="pipecat",
+            use_real_local=False,
+            emit=observed.append,
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            url = f"ws://127.0.0.1:{port}"
+            async with websockets.connect(url) as ws1:
+                m0 = json.loads(await asyncio.wait_for(ws1.recv(), timeout=3.0))
+                assert m0 == {"type": "pipeline.mode", "mode": "pipecat"}
+
+                # Trigger Turn 1 in pipecat mode and wait for stt.final
+                await ws1.send(json.dumps({"type": "text", "text": "hello world"}))
+                m1 = json.loads(await asyncio.wait_for(ws1.recv(), timeout=2.0))
+                assert m1.get("type") == "stt.final" and m1.get("text") == "hello world"
+
+                # Switch mode mid-speech to whisper_loop
+                await ws1.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                seq: list[dict] = []
+                for _ in range(30):
+                    msg = await asyncio.wait_for(ws1.recv(), timeout=2.0)
+                    if isinstance(msg, str):
+                        ev = json.loads(msg)
+                        if ev.get("type") in ("interrupted", "pipeline.mode"):
+                            seq.append(ev)
+                            if len(seq) >= 2:
+                                break
+                assert seq[0] == {"type": "interrupted", "source": "mode_switch"}, f"unexpected seq: {seq}"
+                assert seq[1] == {"type": "pipeline.mode", "mode": "whisper_loop"}, f"unexpected seq: {seq}"
+
+                # Same-mode switch is a no-op (no interrupted or duplicate pipeline.mode)
+                await ws1.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                try:
+                    extra = await asyncio.wait_for(ws1.recv(), timeout=0.15)
+                    if isinstance(extra, str):
+                        ev = json.loads(extra)
+                        assert ev.get("type") not in ("interrupted", "pipeline.mode"), f"same-mode switch emitted {ev}"
+                except asyncio.TimeoutError:
+                    pass
+
+                # Turn 2 after switch still processes cleanly
+                await ws1.send(json.dumps({"type": "text", "text": "second turn"}))
+                m2 = json.loads(await asyncio.wait_for(ws1.recv(), timeout=2.0))
+                assert m2.get("type") == "stt.final" and m2.get("text") == "second turn"
+
+            # Reconnect receives updated pipeline.mode = "whisper_loop"
+            await asyncio.sleep(0.03)
+            async with websockets.connect(url) as ws2:
+                m_re = json.loads(await asyncio.wait_for(ws2.recv(), timeout=3.0))
+                assert m_re == {"type": "pipeline.mode", "mode": "whisper_loop"}
+
+            mode_events = [e for e in observed if e.get("type") == "pipeline.mode"]
+            assert mode_events == [
+                {"type": "pipeline.mode", "mode": "pipecat"},
+                {"type": "pipeline.mode", "mode": "whisper_loop"},
+            ]
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())

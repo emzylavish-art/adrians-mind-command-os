@@ -121,6 +121,17 @@ class SpeakStateBridge(FrameProcessor):
         self.emit(mode_event(self.mode))
         self._announced = True
 
+    def set_mode(self, mode: str) -> bool:
+        """Switch announced pipeline.mode at runtime; resets utterance state and re-announces."""
+        if mode not in PIPELINE_MODES:
+            raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
+        if mode == self.mode:
+            return False
+        self.state.reset()
+        self.mode = mode
+        self.announce_mode()
+        return True
+
     def reset(self) -> None:
         """Clear per-session BridgeState on WebSocket client disconnect."""
         self.state.reset()
@@ -139,6 +150,17 @@ class SpeakStateBridge(FrameProcessor):
         await super().process_frame(frame, direction)
         if not self._announced:
             self.announce_mode()
+        if (
+            isinstance(frame, InterruptionFrame)
+            and (getattr(frame, "metadata", None) or {}).get("source") == "mode_switch"
+        ):
+            target_mode = (getattr(frame, "metadata", None) or {}).get("mode")
+            if isinstance(target_mode, str) and target_mode in PIPELINE_MODES:
+                self.set_mode(target_mode)
+            else:
+                self.state.reset()
+            await self.push_frame(frame, direction)
+            return
         ev = self.state.frame_to_inbound(frame)
         if ev is not None:
             self.emit(ev)
