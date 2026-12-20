@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Restore MCP registry breaker failure accounting: a half-open HTTP MCP trial that times out or cannot reach the server must record an outage, while local pre-network refusals release the lease.",
+  "constraints": "Auth refusals still never open the breaker; non-retryable HTTP answers and malformed 2xx bodies still resolve a trial as success.",
+  "sourceOfTruth": "src/lib/mind/mcp/registry.ts, src/lib/mind/mcp/registry-http.test.ts, docs/integrations/resilience.md.",
+  "scope": "Separate local pre-network refusals (state refused) from transport failures in registryRpc and treat httpStatus 0 transport failures as outages in recordMcpFailure.",
+  "acceptanceCriteria": [
+    "A timed-out half-open HTTP MCP trial records a breaker failure and stays open.",
+    "A 401 refusal resolves a half-open trial without opening the breaker.",
+    "Local URL/private-target/DNS-pin refusals still release the trial lease.",
+    "MCP registry tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added a refused RpcFailure state for local guards, treated transport failures with httpStatus 0 as outages, and made unauthorized refusals resolve half-open trials. Added a regression test covering timeout and 401.",
+    "files": [
+      "src/lib/mind/mcp/registry.ts",
+      "src/lib/mind/mcp/registry-http.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test mcp/registry-http.test.ts mcp/registry.test.ts -> 26 pass, 0 fail",
+    "Pre-fix proof: stash registry.ts -> new timeout test fails (12 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Local guard paths previously lumped with transport failures now settle as success, which only releases a half-open lease and never opens the breaker."
+}

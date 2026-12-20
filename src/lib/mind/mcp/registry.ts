@@ -310,7 +310,8 @@ type RpcFailure = {
   error: string;
   session: string | null;
   timedOut?: boolean;
-  state: "unauthorized" | "transport" | "rpc";
+  /** "refused" = a local guard (bad URL, private target, DNS pin) exited before any network attempt. */
+  state: "unauthorized" | "transport" | "rpc" | "refused";
   httpStatus: number;
   rpc: McpCallRpc;
   retryAfterHeader?: string | null;
@@ -328,11 +329,11 @@ export async function registryRpc(
   try {
     parsedUrl = new URL(url);
   } catch {
-    return { ok: false, state: "transport", httpStatus: 0, rpc: null, error: "The saved MCP URL is invalid. Nothing was called.", session };
+    return { ok: false, state: "refused", httpStatus: 0, rpc: null, error: "The saved MCP URL is invalid. Nothing was called.", session };
   }
   // Re-check at call time: stores saved before this guard existed may hold internal targets.
   const refused = httpServerUrlProblem(parsedUrl);
-  if (refused) return { ok: false, state: "transport", httpStatus: 0, rpc: null, error: `${refused} Nothing was called.`, session };
+  if (refused) return { ok: false, state: "refused", httpStatus: 0, rpc: null, error: `${refused} Nothing was called.`, session };
 
   // DNS rebinding guard for non-local external hosts: resolve now, refuse every
   // answer, pin the connection to a validated public IP.
@@ -369,7 +370,7 @@ export async function registryRpc(
           deadline,
         ]);
         controller.signal.throwIfAborted();
-        if (!pin.ok) return { ok: false, state: "transport", httpStatus: 0, rpc: null, error: `${pin.error} Nothing was called.`, session };
+        if (!pin.ok) return { ok: false, state: "refused", httpStatus: 0, rpc: null, error: `${pin.error} Nothing was called.`, session };
         pinnedAddress = pin.pinnedAddress;
         pinHostname = pin.hostname;
       }
@@ -806,24 +807,26 @@ export async function callRegistryTool(input: {
 }
 
 function recordMcpFailure(circuits: import("../integration-resilience.ts").CircuitRegistry, key: string, failure: RpcFailure): void {
-  // These paths never reached the server (invalid URL, private-target policy,
-  // DNS pin refusal, or no response), so they are neither an outage nor an
-  // answer; release any half-open trial lease instead of holding it.
-  if (failure.httpStatus === 0) { circuits.success(key); return; }
-  if (failure.state === "unauthorized") return;
+  // Local guards that exit before any network attempt (invalid URL, private-target
+  // policy, DNS pin refusal) are neither an outage nor an answer: release the lease.
+  if (failure.state === "refused") { circuits.success(key); return; }
+  // An auth refusal is a live server answer, but it must never open the breaker
+  // or record a failure count; it does resolve a pending half-open trial.
+  if (failure.state === "unauthorized") { circuits.success(key); return; }
   // A redirect or non-retryable refusal means the server answered; a 2xx with an
-  // unreadable or oversize body is a shape defect, not an outage.
+  // unreadable or oversize body is a shape defect, not an outage. A transport
+  // failure with no HTTP status at all (timeout, unreachable host) is an outage.
   if (failure.state === "transport") {
     const status = failure.httpStatus;
-    if (status === 408 || status === 429 || status >= 500) {
-      circuits.failure(key, { status, retryAfterHeader: status === 429 ? failure.retryAfterHeader ?? null : null });
+    if (status === 0 || status === 408 || status === 429 || status >= 500) {
+      circuits.failure(key, { status: status > 0 ? status : null, retryAfterHeader: status === 429 ? failure.retryAfterHeader ?? null : null });
     } else {
       circuits.success(key);
     }
     return;
   }
   if (failure.state === "rpc") { circuits.success(key); return; }
-  circuits.failure(key, { status: failure.httpStatus, retryAfterHeader: failure.retryAfterHeader ?? null });
+  circuits.success(key);
 }
 
 function textFromRpc(rpc: McpCallRpc): string {
