@@ -2783,6 +2783,7 @@ const controlsPopoverAnchor = useCallback(() => {
     });
     if (decision.decision !== "allow") {
       setError(decision.reason);
+      pending.cancel?.();
       setPending(null);
       return;
     }
@@ -3014,6 +3015,12 @@ const controlsPopoverAnchor = useCallback(() => {
           label: "Confirm this action",
           detail: turn.text,
           confirm: "This runs only the action you just asked for.",
+          cancel: () => {
+            if (turnOwner.current !== draftOwner || !wsRef.current.chats.some((item) => item.id === chat.id)) return;
+            const message = "Approval was not granted. Nothing ran.";
+            if (currentVoiceScope.current === JSON.stringify([draftOwner, "chat", chat.id])) observeToolEvent({ id: `denied-${toolId}`, toolId, status: "cancelled", text: message });
+            recordToolTurn(chat, text, message);
+          },
           run: () => {
             if (turnOwner.current !== draftOwner) return;
             setToolActivityScope(JSON.stringify([draftOwner, chat.id]));
@@ -3035,7 +3042,7 @@ const controlsPopoverAnchor = useCallback(() => {
                 settleIntent(chat, text, source, action);
               });
             }
-            setNotice("The confirmed action finished on this device. Hosted realtime is not connected.");
+            setNotice(again.status === "completed" ? "The confirmed action finished on this device. Hosted realtime is not connected." : again.text);
           },
         });
         return true;
