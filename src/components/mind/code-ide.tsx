@@ -209,6 +209,8 @@ export function CodeIde(props: {
     setToolNotice("");
     return () => { toolAttempt.current?.abort(); toolAttempt.current = null; };
   }, [props.selectedId, props.ownerId]);
+  // Results describe the buffer submitted to the tool, not subsequent edits.
+  useEffect(() => { setCompletions([]); setDebugText(""); }, [props.text]);
   const debugAllowed = canDebugFile({
     capability: debugCapability.debug, selected: Boolean(props.selected),
     hosted: props.tabs.find((tab) => tab.id === props.selectedId)?.workspace === "hosted",
@@ -222,6 +224,7 @@ export function CodeIde(props: {
     const isCurrent = () => toolAttempt.current === controller && !controller.signal.aborted && selection.current.id === selected.id && selection.current.text === selected.text;
     setToolBusy(true);
     setToolNotice(action === "debug" ? "Debugging the saved file…" : "Loading completions…");
+    setCompletions([]);
     setDebugText("");
     const lines = props.text.split("\n");
     try {
@@ -235,12 +238,16 @@ export function CodeIde(props: {
       const body = await response.json().catch(() => ({})) as { ok?: boolean; completions?: string[]; pausedLine?: number; locals?: Array<{ name: string; value: string }>; error?: string };
       if (!isCurrent()) return;
       if (!response.ok || !body.ok) { setToolNotice(body.error || "The editor tool did not complete."); return; }
-      if (action === "complete") setCompletions(Array.isArray(body.completions) ? body.completions : []);
-      else {
-        const locals = (body.locals ?? []).map((item) => `${item.name} = ${item.value}`).join(", ");
+      if (action === "complete") {
+        if (!Array.isArray(body.completions) || !body.completions.every((item) => typeof item === "string")) { setToolNotice("The completion response could not be verified."); return; }
+        setCompletions(body.completions);
+        setToolNotice(body.completions.length ? "" : "No completions returned for the current buffer.");
+      } else {
+        if (!Number.isSafeInteger(body.pausedLine) || body.pausedLine! < 1 || !Array.isArray(body.locals)) { setToolNotice("The debugger response did not confirm a pause."); return; }
+        const locals = body.locals.map((item) => `${item.name} = ${item.value}`).join(", ");
         setDebugText(`Paused at line ${body.pausedLine}${locals ? `. ${locals}` : ""}`);
+        setToolNotice("");
       }
-      setToolNotice("");
     } catch {
       if (isCurrent()) setToolNotice(action === "debug" ? "The debugger could not be reached. No pause was confirmed." : "The editor tool could not be reached. No completion was confirmed.");
     } finally {

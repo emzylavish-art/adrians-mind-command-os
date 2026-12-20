@@ -38,6 +38,26 @@ test("C5 actual Complete handler rejects an old file response after a new select
   pending[0](Response.json({ ok: true, completions: ["alpha"] })); await first;
   assert.deepEqual(h.state.completions, ["beta"]);
 });
+test("C5 completion handler clears old results and reports empty or malformed responses", async () => {
+  const replies = [
+    Response.json({ ok: true, completions: ["alpha"] }),
+    Response.json({ ok: true, completions: [] }),
+    Response.json({ ok: true, completions: [123] }),
+    Response.json({ ok: false, error: "Completion unavailable." }, { status: 503 }),
+  ];
+  const h = mountedHandlers((async () => replies.shift()!) as typeof fetch);
+  await h.complete(); assert.deepEqual(h.state.completions, ["alpha"]);
+  await h.complete(); assert.deepEqual(h.state.completions, []); assert.match(h.state.notice, /No completions returned/);
+  await h.complete(); assert.deepEqual(h.state.completions, []); assert.match(h.state.notice, /could not be verified/);
+  await h.complete(); assert.deepEqual(h.state.completions, []); assert.match(h.state.notice, /Completion unavailable/);
+});
+
+test("C5 Debug handler does not claim a pause for a malformed result", async () => {
+  const h = mountedHandlers((async () => Response.json({ ok: true })) as typeof fetch);
+  await h.debug();
+  assert.equal(h.state.debug, "");
+  assert.match(h.state.notice, /did not confirm a pause/);
+});
 test("C5 actual Debug handler clears pending on failure and refuses unavailable runtime", async () => {
   let calls = 0;
   const h = mountedHandlers((async () => { calls++; throw Error("fixture network"); }) as typeof fetch);
