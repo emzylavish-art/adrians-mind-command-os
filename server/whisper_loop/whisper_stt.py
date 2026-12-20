@@ -80,7 +80,8 @@ class FasterWhisperSTT(FrameProcessor):
                  max_no_speech_prob: float | None = None,
                  min_avg_logprob: float | None = None,
                  logprob_min_no_speech: float | None = None,
-                 min_audio_rms: float | None = None, **kwargs):
+                 min_audio_rms: float | None = None,
+                 trim_lead_silence: bool | None = None, **kwargs):
         super().__init__(**kwargs)
         self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
         self.user_id = user_id
@@ -107,6 +108,14 @@ class FasterWhisperSTT(FrameProcessor):
         # Opt-in (VS_WHISPER_TRIM_TAIL=1): drop leading silence from the tail left at end of
         # speech before transcribing it (the pause that triggered the commit carries over).
         self.trim_tail = os.environ.get("VS_WHISPER_TRIM_TAIL") == "1"
+        # Opt-in (VS_WHISPER_TRIM_LEAD=1): trim leading gated-echo/idle silence from single-segment
+        # turns (keeping 500 ms pre-roll) and compact >10 s idle silence so multi-turn hands-free
+        # sessions do not feed seconds of zeros into Whisper.
+        self.trim_lead_silence = (
+            bool(trim_lead_silence) if trim_lead_silence is not None
+            else os.environ.get("VS_WHISPER_TRIM_LEAD") == "1"
+        )
+        self.lead_trimmed_ms: float = 0.0
         self.last_split: dict | None = None  # end-of-speech STT breakdown, ms
         # Speculative tail (opt-in, VS_WHISPER_SPEC_MS=<ms>): after that much silence, start
         # transcribing the audio since the last commit in the background. If no speech follows
@@ -200,6 +209,30 @@ class FasterWhisperSTT(FrameProcessor):
         i = max(0, i - 5 * f)
         return i * 2
 
+    def _trim_lead_silence(self, pcm: bytes, threshold_rms: float = 200.0, preroll_ms: float = 500.0) -> bytes:
+        """Drop leading 20 ms frames below min(silence_rms, threshold_rms), keeping preroll_ms.
+
+        Returns pcm unchanged if no frame reaches the threshold (preserves very quiet whispers
+        so min_audio_rms / hallucination guard decides without clipping).
+        """
+        if not pcm:
+            return pcm
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        f = max(1, self._rate * 20 // 1000)
+        thresh = min(self.silence_rms, threshold_rms)
+        i = 0
+        found = False
+        while i + f <= len(x):
+            if float(np.sqrt((x[i:i + f] ** 2).mean())) >= thresh:
+                found = True
+                break
+            i += f
+        if not found:
+            return pcm
+        preroll_frames = max(1, int(round(preroll_ms / 20.0)))
+        cut = max(0, i - preroll_frames * f) * 2
+        return pcm[cut:] if cut > 0 else pcm
+
     def _has_speech(self, pcm: bytes) -> bool:
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
         f = max(1, self._rate * 20 // 1000)
@@ -270,6 +303,20 @@ class FasterWhisperSTT(FrameProcessor):
             self._buf.extend(frame.audio)
             if self.prefix:
                 self._track_pause(frame.audio)
+            elif self.trim_lead_silence and self._commit == 0:
+                # Bound long idle/bot-playback silence so _buf never grows unboundedly
+                max_idle_bytes = self._rate * 2 * 10
+                if len(self._buf) > max_idle_bytes:
+                    raw = bytes(self._buf)
+                    trimmed = self._trim_lead_silence(raw, preroll_ms=1000.0)
+                    if len(trimmed) < len(raw):
+                        self.lead_trimmed_ms += (len(raw) - len(trimmed)) / (2 * self._rate) * 1000.0
+                        self._buf = bytearray(trimmed)
+                    else:
+                        # Entire >10 s buffer is below threshold: keep trailing 1 s
+                        keep_bytes = self._rate * 2
+                        self.lead_trimmed_ms += (len(raw) - keep_bytes) / (2 * self._rate) * 1000.0
+                        self._buf = bytearray(raw[-keep_bytes:])
             return  # audio is consumed here; downstream gets text
         if isinstance(frame, (VADUserStoppedSpeakingFrame, UserStoppedSpeakingFrame)) and self._buf:
             t0 = time.perf_counter()
@@ -287,6 +334,11 @@ class FasterWhisperSTT(FrameProcessor):
             tail_full = len(tail)
             if self.trim_tail and jobs and tail:
                 tail = tail[self._lead_silence_bytes(tail):]
+            elif self.trim_lead_silence and tail:
+                trimmed = self._trim_lead_silence(tail)
+                if len(trimmed) < len(tail):
+                    self.lead_trimmed_ms += (len(tail) - len(trimmed)) / (2 * self._rate) * 1000.0
+                    tail = trimmed
             used_spec = False
             if spec is not None:
                 parts.append(await spec[2])

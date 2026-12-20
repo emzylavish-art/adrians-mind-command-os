@@ -116,3 +116,97 @@ def test_filter_segments_joint_logprob_no_speech_preserves_degraded_3g_speech():
     out = stt._filter_segments(segs)
     assert out == "Hello my fellow man."
     assert stt.filtered_segments == 3
+
+
+def test_trim_lead_silence_drops_gated_echo_and_preserves_preroll():
+    """trim_lead_silence drops multi-second leading silence (keeping 500 ms pre-roll) without clipping quiet buffers."""
+    import asyncio
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT(trim_lead_silence=True)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        # 4.0 s of gated-echo zeros + 0.5 s of active speech at 16 kHz
+        zeros_4s = b"\x00\x00" * (16000 * 4)
+        speech_05s = (np.ones(8000, dtype=np.int16) * 2500).tobytes()
+        await stt.process_frame(InputAudioRawFrame(audio=zeros_4s, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        await stt.process_frame(InputAudioRawFrame(audio=speech_05s, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+
+        seen_samples = []
+
+        def _fake_transcribe(audio: np.ndarray) -> str:
+            seen_samples.append(len(audio))
+            return "Hello Lagos."
+
+        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+
+        # Expect 0.5 s pre-roll (8000) + 0.5 s speech (8000) = 16000 samples
+        assert seen_samples == [16000], f"expected 16000 samples (500ms pre-roll + 500ms speech), got {seen_samples}"
+        assert stt.lead_trimmed_ms == 3500.0
+        assert stt.last_split is not None
+        assert stt.last_split["tail_audio_ms"] == 4500.0
+        assert stt.last_split["tail_audio_used_ms"] == 1000.0
+        tx = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tx) == 1 and tx[0].text == "Hello Lagos."
+
+        # All-quiet buffer (RMS 50 < 200) is NOT trimmed
+        quiet_1s = (np.ones(16000, dtype=np.int16) * 50).tobytes()
+        assert len(stt._trim_lead_silence(quiet_1s)) == len(quiet_1s)
+
+    asyncio.run(_run())
+
+
+def test_trim_lead_silence_bounds_long_idle_buffer():
+    """Long idle/playback silence (>10 s) is compacted in-place without dropping subsequent speech."""
+    import asyncio
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT(trim_lead_silence=True)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        chunk_1s_zero = b"\x00\x00" * 16000
+        for _ in range(12):
+            await stt.process_frame(InputAudioRawFrame(audio=chunk_1s_zero, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        # Buffer must have been compacted well below 10 s
+        assert len(stt._buf) <= 16000 * 2 * 3
+
+        speech_04s = (np.ones(6400, dtype=np.int16) * 3000).tobytes()
+        await stt.process_frame(InputAudioRawFrame(audio=speech_04s, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+
+        seen_samples = []
+
+        def _fake_transcribe(audio: np.ndarray) -> str:
+            seen_samples.append(len(audio))
+            return "Still here."
+
+        with patch.object(stt, "_transcribe", side_effect=_fake_transcribe):
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+
+        # 500 ms pre-roll (8000) + 400 ms speech (6400) = 14400 samples
+        assert seen_samples == [14400], f"expected 14400 samples, got {seen_samples}"
+        assert stt.lead_trimmed_ms >= 11000.0
+        tx = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tx) == 1 and tx[0].text == "Still here."
+
+    asyncio.run(_run())

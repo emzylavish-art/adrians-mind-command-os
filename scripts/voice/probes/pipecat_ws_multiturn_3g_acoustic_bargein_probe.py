@@ -757,7 +757,7 @@ async def main() -> int:
     os.environ["VS_WHISPER_TTS"] = "piper"
     # Clear ambient VS_ECHO_* so ws_server's built-in hands_free=True preset is tested directly
     for k in list(os.environ):
-        if k.startswith("VS_ECHO_") or k in ("VS_WHISPER_MAX_NO_SPEECH", "VS_WHISPER_MIN_LOGPROB", "VS_WHISPER_LOGPROB_MIN_NO_SPEECH", "VS_WHISPER_MIN_RMS"):
+        if k.startswith("VS_ECHO_") or k in ("VS_WHISPER_MAX_NO_SPEECH", "VS_WHISPER_MIN_LOGPROB", "VS_WHISPER_LOGPROB_MIN_NO_SPEECH", "VS_WHISPER_MIN_RMS", "VS_WHISPER_TRIM_LEAD"):
             os.environ.pop(k, None)
 
     t0 = time.perf_counter()
