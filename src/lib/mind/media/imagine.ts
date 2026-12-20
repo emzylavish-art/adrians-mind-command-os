@@ -206,11 +206,21 @@ export async function generateImagineImages(
     model, stage: "generation", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
   catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
-  const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
-    ownerId: options.meter?.ownerId ?? "",
-    model,
-    n: n,
-  }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-generate", args: { prompt: normalized.prompt, n, model, responseFormat }, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+  let reservation: Awaited<ReturnType<typeof reserveImageDispatch>> | null = null;
+  if (!options.skipSpendControls) {
+    try {
+      reservation = await reserveImageDispatch({
+        ownerId: options.meter?.ownerId ?? "",
+        model,
+        n: n,
+      }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-generate", args: { prompt: normalized.prompt, n, model, responseFormat }, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+    } catch {
+      // The pre-dispatch budget guard failed locally: nothing reached the image
+      // provider, so release any half-open trial lease instead of holding it.
+      circuits?.success(circuitKey);
+      return attempt.finish({ ok: false, error: "The image budget could not be verified. The image provider was not contacted.", status: 503 });
+    }
+  }
   if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
@@ -428,11 +438,21 @@ export async function editImagineImage(
     model, stage: "edit", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
   catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
-  const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
-    ownerId: options.meter?.ownerId ?? "",
-    model,
-    n: 1,
-  }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-edit", args: requestBody, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+  let reservation: Awaited<ReturnType<typeof reserveImageDispatch>> | null = null;
+  if (!options.skipSpendControls) {
+    try {
+      reservation = await reserveImageDispatch({
+        ownerId: options.meter?.ownerId ?? "",
+        model,
+        n: 1,
+      }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-edit", args: requestBody, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+    } catch {
+      // The pre-dispatch budget guard failed locally: nothing reached the editing
+      // provider, so release any half-open trial lease instead of holding it.
+      circuits?.success(circuitKey);
+      return attempt.finish({ ok: false, error: "The image budget could not be verified. The image editing provider was not contacted.", status: 503 });
+    }
+  }
   if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;

@@ -154,3 +154,21 @@ test("a video start reservation refusal and an unreadable 2xx body each resolve 
   assert.equal(unreadable.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx start body is not an outage");
 });
+
+test("video start releases a half-open trial when the budget reservation step throws", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 40_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:vid-reserve-throw:media:video";
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-reserve-throw", apiKey: "k", fetchImpl: failing, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const blocked = await startOwnerVideo({ prompt: "Fixture video" }, {
+    ownerId: "vid-reserve-throw", apiKey: "k", circuits, fetchImpl: failing,
+    reserve: async () => { throw new Error("budget ledger unavailable"); },
+  });
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) assert.match(blocked.error, /budget could not be verified/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the video trial");
+});

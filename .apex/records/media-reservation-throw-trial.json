@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open Imagine/video breaker trial when the post-admission budget reservation step throws locally.",
+  "constraints": "A reservation refusal result (ok:false) keeps its existing settled refusal path; a provider call is never made when the budget guard throws; the error text names the unverified budget.",
+  "sourceOfTruth": "src/lib/mind/media/imagine.ts, src/lib/mind/media/video.ts, src/lib/mind/media/imagine.test.ts, src/lib/mind/media/monetary-dispatch.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap reserveImageDispatch (generate and edit) and reserveDispatchAttempt (video start) after admission so a local throw settles circuits.success and returns a settled refusal instead of propagating with the lease held.",
+  "acceptanceCriteria": [
+    "A reserveDispatch throw after admission closes the half-open imagine trial for generate and edit and returns a budget refusal.",
+    "A reserve throw after admission closes the half-open video trial and returns a budget refusal.",
+    "Media tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Wrapped the three post-admission reservation calls in try/catch that settle success and return a settled refusal result; added regression tests for imagine generate/edit and video start.",
+    "files": [
+      "src/lib/mind/media/imagine.ts",
+      "src/lib/mind/media/video.ts",
+      "src/lib/mind/media/imagine.test.ts",
+      "src/lib/mind/media/monetary-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test media/imagine.test.ts media/monetary-dispatch.test.ts -> 24 pass, 0 fail",
+    "Pre-fix proof: stash imagine.ts/video.ts -> 2 new tests fail (22 pass, 2 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local budget-ledger throw now returns a 503 budget refusal with a settled lease instead of propagating; normal reservation refusals and provider outcomes are unchanged."
+}

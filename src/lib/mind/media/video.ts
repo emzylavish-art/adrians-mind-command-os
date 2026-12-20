@@ -56,7 +56,15 @@ export async function startOwnerVideo(
     return { ok: false, error: "Video generation is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503, dispatched: false };
   }
   const context = dispatchContext({ operationId: options.operationId, taskId: options.taskId, projectId: options.projectId, provider: "xai", model: VIDEO_MODEL, stage: "video-start", args: { prompt: normalized.prompt, ...validated.settings }, textOnly: false });
-  const reserved = options.ownerId ? await reserveDispatchAttempt(options.ownerId, context, options.reserve) : { ok: true as const, reservationId: undefined };
+  let reserved: Awaited<ReturnType<typeof reserveDispatchAttempt>>;
+  try {
+    reserved = options.ownerId ? await reserveDispatchAttempt(options.ownerId, context, options.reserve) : { ok: true as const, reservationId: undefined };
+  } catch {
+    // The pre-dispatch budget guard failed locally: nothing reached the video
+    // service, so release any half-open trial lease instead of holding it.
+    circuits?.success(circuitKey);
+    return { ok: false, error: "The video budget could not be verified. The video service was not contacted.", status: 503, dispatched: false };
+  }
   if (!reserved.ok) {
     // A pre-dispatch reservation refusal never reached the video service: release the trial lease.
     circuits?.success(circuitKey);

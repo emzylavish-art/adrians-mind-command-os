@@ -319,3 +319,32 @@ describe("imagine half-open trial with a downloaded image URL", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx download whose body breaks is an answered malformed reply");
   });
 });
+
+describe("imagine half-open trial when the pre-dispatch budget guard throws", () => {
+  it("releases the generate and edit trials when reserveDispatch throws after admission", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const key = "owner:img-reserve-throw:media:imagine";
+    let clock = 13_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const open = async () => {
+      circuits.failure(key, { status: 503 });
+      assert.equal(circuits.snapshot(key)?.state, "open");
+      clock += 6_000;
+    };
+    const options = {
+      meter: { ownerId: "img-reserve-throw" }, apiKey: "k", circuits, circuitKey: key,
+      reserveDispatch: async () => { throw new Error("budget ledger unavailable"); },
+      fetchImpl: (async () => new Response(JSON.stringify({}), { status: 500 })) as unknown as typeof fetch,
+    };
+    await open();
+    const generated = await generateImagineImages({ prompt: "a red circle", n: 1 }, options);
+    assert.equal(generated.ok, false);
+    assert.match(generated.ok ? "" : generated.error, /budget could not be verified/i);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the generate trial");
+    await open();
+    const edited = await editImagineImage({ prompt: "make it blue", imageDataUrls: ["data:image/png;base64,iVBORw0KGgo="] }, options);
+    assert.equal(edited.ok, false);
+    assert.match(edited.ok ? "" : edited.error, /budget could not be verified/i);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the edit trial");
+  });
+});
