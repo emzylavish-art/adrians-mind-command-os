@@ -2048,3 +2048,131 @@ def test_ws_live_runtime_mode_switch_mid_pre_tts_llm_cancels_and_leaks_zero_audi
             await asyncio.wait_for(server_task, timeout=5.0)
 
     asyncio.run(_run())
+
+
+def test_ws_live_runtime_mode_switch_xai_realtime_roundtrip_and_reconnect():
+    """Verify full 3-mode Speak State parity (pipecat -> xai_realtime -> reconnect ->
+    whisper_loop -> pipecat) over a live loopback WebSocket:
+      1. Turn 1 triggers in pipecat mode -> switch mid-speech to xai_realtime ->
+         receives {"type": "interrupted", "source": "mode_switch"} before
+         {"type": "pipeline.mode", "mode": "xai_realtime"}.
+      2. Client disconnects and reconnects -> receives persisted
+         {"type": "pipeline.mode", "mode": "xai_realtime"} with 0B stale audio.
+      3. Client switches xai_realtime -> whisper_loop -> pipecat and completes Turn 2
+         with clean stt.final.
+    """
+    import time
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+    from ws_server import build_ws_worker
+
+    port = _free_port()
+    observed: list[dict] = []
+
+    async def _run():
+        transport, _pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode="pipecat",
+            audio_in_sample_rate=16000,
+            audio_out_sample_rate=16000,
+            pipeline_sample_rate=16000,
+            use_real_local=False,
+            emit=observed.append,
+            forward_speak_events=True,
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_t):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            uri = f"ws://127.0.0.1:{port}"
+
+            # Session 1: pipecat -> switch to xai_realtime
+            async with websockets.connect(uri, max_size=None) as ws:
+                m0 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+                assert m0 == {"type": "pipeline.mode", "mode": "pipecat"}
+
+                await ws.send(json.dumps({"type": "text", "text": "turn one pipecat"}))
+                m1 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+                assert m1.get("type") == "stt.final" and m1.get("text") == "turn one pipecat"
+
+                await ws.send(json.dumps({"type": "pipeline.mode", "mode": "xai_realtime"}))
+                seq: list[dict] = []
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and len(seq) < 2:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=1.5)
+                    if isinstance(msg, str):
+                        ev = json.loads(msg)
+                        if ev.get("type") in ("interrupted", "pipeline.mode"):
+                            seq.append(ev)
+
+                assert seq == [
+                    {"type": "interrupted", "source": "mode_switch"},
+                    {"type": "pipeline.mode", "mode": "xai_realtime"},
+                ], f"unexpected seq: {seq}"
+
+            await asyncio.sleep(0.05)
+
+            # Session 2: reconnect re-announces xai_realtime, 0B stale audio, then
+            # switches xai_realtime -> whisper_loop -> pipecat and completes Turn 2.
+            async with websockets.connect(uri, max_size=None) as ws:
+                m_re = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+                assert m_re == {"type": "pipeline.mode", "mode": "xai_realtime"}
+
+                stale_bytes = 0
+                drain_end = time.monotonic() + 0.12
+                while time.monotonic() < drain_end:
+                    try:
+                        msg = await asyncio.wait_for(
+                            ws.recv(), timeout=max(0.02, drain_end - time.monotonic())
+                        )
+                        if isinstance(msg, (bytes, bytearray)):
+                            stale_bytes += len(msg)
+                    except asyncio.TimeoutError:
+                        break
+                assert stale_bytes == 0, f"leaked {stale_bytes}B stale audio on reconnect"
+
+                for next_mode in ("whisper_loop", "pipecat"):
+                    await ws.send(json.dumps({"type": "pipeline.mode", "mode": next_mode}))
+                    got_mode = None
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline and got_mode is None:
+                        msg = await asyncio.wait_for(ws.recv(), timeout=1.5)
+                        if isinstance(msg, str):
+                            ev = json.loads(msg)
+                            if ev.get("type") == "pipeline.mode":
+                                got_mode = ev
+                    assert got_mode == {"type": "pipeline.mode", "mode": next_mode}
+
+                await ws.send(json.dumps({"type": "text", "text": "turn two after xai roundtrip"}))
+                saw_t2_stt = False
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline and not saw_t2_stt:
+                    msg = await asyncio.wait_for(ws.recv(), timeout=1.5)
+                    if isinstance(msg, str):
+                        ev = json.loads(msg)
+                        if ev.get("type") == "stt.final" and ev.get("text") == "turn two after xai roundtrip":
+                            saw_t2_stt = True
+                assert saw_t2_stt
+
+            mode_events = [e for e in observed if e.get("type") == "pipeline.mode"]
+            assert mode_events == [
+                {"type": "pipeline.mode", "mode": "pipecat"},
+                {"type": "pipeline.mode", "mode": "xai_realtime"},
+                {"type": "pipeline.mode", "mode": "whisper_loop"},
+                {"type": "pipeline.mode", "mode": "pipecat"},
+            ]
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+    asyncio.run(_run())

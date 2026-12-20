@@ -447,6 +447,13 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
 
     preload = wl.preload_models(parallel=True)
+    # Warm faster-whisper's first-inference CTranslate2/CPU path so profile 1
+    # doesn't pay a >350 ms cold-start STT stall that outlasts the pre-TTS pause.
+    from whisper_stt import load_model as _load_whisper
+    _t_w0 = time.perf_counter()
+    _wmodel = _load_whisper(os.environ.get("VS_WHISPER_MODEL", "tiny.en"))
+    list(_wmodel.transcribe(np.zeros(4000, dtype=np.float32), language="en", vad_filter=False)[0])
+    stt_warmup_ms = round((time.perf_counter() - _t_w0) * 1000.0, 1)
     clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
     clip2 = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
 
@@ -502,6 +509,7 @@ def main() -> int:
         ),
         "all_passed": all_passed,
         "preload_ms": preload,
+        "stt_warmup_ms": stt_warmup_ms,
         "profiles": results,
     }
     out_path = ROOT / "probe-results" / "pipecat_ws_pre_tts_resumption_probe.json"

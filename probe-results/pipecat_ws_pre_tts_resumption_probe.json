@@ -5,13 +5,14 @@
   "preload_ms": {
     "parallel": true,
     "load_ms": {
-      "stt": 714.3,
-      "tts": 510.1,
-      "llm": 806.0
+      "stt": 771.8,
+      "tts": 496.8,
+      "llm": 829.0
     },
     "errors": {},
-    "wall_ms": 807.7
+    "wall_ms": 830.6
   },
+  "stt_warmup_ms": 214.0,
   "profiles": {
     "wideband_16k_pre_tts_resumption": {
       "profile": "wideband_16k_pre_tts_resumption",
@@ -45,10 +46,10 @@
       },
       "turn2": {
         "transcript": "What is the weather like in Lagos?",
-        "stt_final_to_first_ws_audio_ms": 300.13,
-        "audio_bytes": 408320,
-        "audio_frames": 319,
-        "audio_duration_ms": 12760.0,
+        "stt_final_to_first_ws_audio_ms": 283.25,
+        "audio_bytes": 412160,
+        "audio_frames": 322,
+        "audio_duration_ms": 12880.0,
         "tts_start_count": 2
       },
       "stt_final_count": 2,
@@ -70,7 +71,7 @@
         "seed": 188
       },
       "turn1": {
-        "transcript": "And so my fellow America!",
+        "transcript": "And so my fellow America",
         "audio_bytes_on_wire": 0,
         "audio_frames_on_wire": 0,
         "tts_start_count": 0
@@ -86,10 +87,10 @@
       },
       "turn2": {
         "transcript": "What is the weather like in Lagos?",
-        "stt_final_to_first_ws_audio_ms": 280.6,
-        "audio_bytes": 204800,
-        "audio_frames": 320,
-        "audio_duration_ms": 12800.0,
+        "stt_final_to_first_ws_audio_ms": 264.83,
+        "audio_bytes": 206720,
+        "audio_frames": 323,
+        "audio_duration_ms": 12920.0,
         "tts_start_count": 2
       },
       "stt_final_count": 2,
@@ -107,7 +108,7 @@
         "jitter_ms": 30.0,
         "loss_pct": 5.0,
         "pause_ms": 420.0,
-        "chunks_dropped": 27,
+        "chunks_dropped": 61,
         "seed": 189
       },
       "turn1": {
@@ -126,11 +127,11 @@
         "acoustic_bargein_triggers": 0
       },
       "turn2": {
-        "transcript": "I like it. I like it.",
-        "stt_final_to_first_ws_audio_ms": 172.14,
-        "audio_bytes": 42240,
-        "audio_frames": 66,
-        "audio_duration_ms": 2640.0,
+        "transcript": "What is the water like in Lagos?",
+        "stt_final_to_first_ws_audio_ms": 256.42,
+        "audio_bytes": 215680,
+        "audio_frames": 337,
+        "audio_duration_ms": 13480.0,
         "tts_start_count": 2
       },
       "stt_final_count": 2,
@@ -139,7 +140,7 @@
         "echo_db": -12.0,
         "echo_delay_ms": 40.0,
         "rt60_ms": 400.0,
-        "echo_chunks_mixed": 132
+        "echo_chunks_mixed": 674
       }
     }
   }
