@@ -2076,3 +2076,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 381.7 ms, `pipecat_ws` 12.1 ms, `whisper_loop` 2.1 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 70.9 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: CLI entrypoint restoration, unit test, and dry-construct verification only; no live room, speaker, microphone, cellular WAN, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 211 (2026-12-20 UTC)**: Added a real subprocess CLI WebSocket end-to-end smoke test for `server/pipecat/ws_server.py` and fixed CLI shutdown on SIGTERM:
+  - **What changed**:
+    - `server/pipecat/ws_server.py`: `run_ws_server(...)` now builds `WorkerRunner(handle_sigint=handle_sigint, handle_sigterm=handle_sigterm)` with new `handle_sigterm: bool = True`. Previously pipecat's `WorkerRunner` default `handle_sigterm=False` meant a CLI server hit by SIGTERM (e.g. `kill`, container/service stop) died with rc `-15` and no graceful runner cancel; it now shuts down cleanly with exit `0`, matching SIGINT.
+    - `server/pipecat/test_ws_server.py`: Added `test_ws_server_cli_subprocess_e2e_audio_and_bargein`, which allocates an ephemeral `127.0.0.1` port, launches `ws_server.py --host 127.0.0.1 --port <port> --mode pipecat` (stub mode) via `sys.executable`, connects a real `websockets` client through a bounded retry loop, verifies the initial `{"type": "pipeline.mode", "mode": "pipecat"}` handshake, streams 50 x 20 ms raw PCM16 frames, drives a text turn (`stt.final`), barge-in (`{"type": "interrupted", "id": "cli-e2e-bi-1"}`) and a Turn-2 recovery, then checks clean exit on SIGINT and SIGTERM; each subprocess is terminated/reaped in a `finally` block. Updated the `_FakeRunner` in `test_run_ws_server_preloads_and_warms_real_local_before_runner_starts` to accept `handle_sigterm`.
+  - **Measured CLI subprocess smoke results**:
+    - SIGINT: exit rc `0`, shutdown `113.5 ms`.
+    - SIGTERM: exit rc `0`, shutdown `113.6 ms` (pre-fix manual probe: rc `-15`, killed by signal after `7.3 ms`).
+    - PCM16 input in stub mode returned `0 B` of audio and no events: stub mode (`StubSTT`/`StubTTS`) does not transcribe or synthesize, so no TTS PCM is produced over the CLI stub server; reply audio is only produced by `--real-local` (Piper) — not exercised in this cycle.
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q -r w`): **216 passed, 7 warnings in 44.13s** (**0 warnings** from repo code; all 7 are upstream `websockets.legacy` / `WebSocketServerProtocol` deprecations in `.venv`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 394.7 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 53.2 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` CLI subprocess in stub mode with synthetic tone PCM input; no live room, speaker, microphone, cellular WAN, or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

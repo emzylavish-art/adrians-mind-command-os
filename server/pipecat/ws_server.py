@@ -845,6 +845,7 @@ async def run_ws_server(
     use_real_local: bool = False,
     hands_free: bool = False,
     handle_sigint: bool = True,
+    handle_sigterm: bool = True,
     preload: bool = True,
     warmup: bool = True,
 ) -> None:
@@ -859,7 +860,7 @@ async def run_ws_server(
         use_real_local=use_real_local,
         hands_free=hands_free,
     )
-    runner = WorkerRunner(handle_sigint=handle_sigint)
+    runner = WorkerRunner(handle_sigint=handle_sigint, handle_sigterm=handle_sigterm)
     await runner.add_workers(worker)
     await runner.run()
 

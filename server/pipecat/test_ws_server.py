@@ -2214,8 +2214,9 @@ def test_run_ws_server_preloads_and_warms_real_local_before_runner_starts(monkey
         return (None, None, "dummy-worker")
 
     class _FakeRunner:
-        def __init__(self, handle_sigint: bool = True):
+        def __init__(self, handle_sigint: bool = True, handle_sigterm: bool = False):
             self.handle_sigint = handle_sigint
+            self.handle_sigterm = handle_sigterm
 
         async def add_workers(self, worker):
             order.append(("add_workers", worker))
@@ -2327,3 +2328,128 @@ def test_ws_server_cli_dry_construct_and_main(capsys):
     )
     assert help_proc.returncode == 0, help_proc.stderr
     assert "Voice Stream Pipecat WebSocket audio server" in help_proc.stdout
+
+
+def test_ws_server_cli_subprocess_e2e_audio_and_bargein():
+    """Real subprocess CLI smoke test: launch ws_server.py (stub mode) on an ephemeral
+    127.0.0.1 port, connect a raw-PCM WebSocket client, verify the pipeline.mode handshake,
+    stream PCM16 input, drive a turn + barge-in over the live CLI server, then verify clean
+    shutdown on SIGINT and on SIGTERM (exit 0 via WorkerRunner signal handling)."""
+    import math
+    import signal
+    import struct
+    import subprocess
+    import time
+
+    server_script = str(Path(__file__).with_name("ws_server.py"))
+    pcm_frame = b"".join(
+        struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * n / 16000))) for n in range(320)
+    )  # 20 ms of 440 Hz tone, PCM16 mono @ 16 kHz
+
+    async def _drain(ws, seconds: float) -> tuple[int, list[dict]]:
+        audio_bytes = 0
+        events: list[dict] = []
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                msg = await asyncio.wait_for(ws.recv(), timeout=0.2)
+            except asyncio.TimeoutError:
+                continue
+            if isinstance(msg, bytes):
+                audio_bytes += len(msg)
+            else:
+                events.append(json.loads(msg))
+        return audio_bytes, events
+
+    async def _client_session(port: int, proc: subprocess.Popen) -> dict:
+        ws = None
+        connect_deadline = time.monotonic() + 20.0
+        while ws is None:
+            assert proc.poll() is None, f"ws_server.py exited early with rc={proc.returncode}"
+            try:
+                ws = await websockets.connect(f"ws://127.0.0.1:{port}", max_size=None)
+            except OSError:
+                if time.monotonic() > connect_deadline:
+                    raise
+                await asyncio.sleep(0.05)
+        async with ws:
+            first = await asyncio.wait_for(ws.recv(), timeout=5.0)
+            assert isinstance(first, str), f"expected pipeline.mode JSON handshake, got {type(first)}"
+            assert json.loads(first) == {"type": "pipeline.mode", "mode": "pipecat"}
+
+            # Stream 1 s of raw PCM16 input frames (stub mode has no STT, so no reply audio).
+            for _ in range(50):
+                await ws.send(pcm_frame)
+                await asyncio.sleep(0.005)
+            pcm_reply_bytes, pcm_events = await _drain(ws, 0.5)
+
+            # Drive a stub turn, then barge in with a correlation id.
+            await ws.send(json.dumps({"type": "text", "text": "cli subprocess hello"}))
+            _turn_bytes, turn_events = await _drain(ws, 0.6)
+            await ws.send(json.dumps({"type": "bargein", "id": "cli-e2e-bi-1"}))
+            bi_deadline = time.monotonic() + 5.0
+            bargein_events: list[dict] = []
+            while time.monotonic() < bi_deadline:
+                msg = await asyncio.wait_for(ws.recv(), timeout=2.0)
+                if isinstance(msg, str):
+                    ev = json.loads(msg)
+                    bargein_events.append(ev)
+                    if ev.get("type") == "interrupted":
+                        break
+            assert any(
+                e.get("type") == "stt.final" and "cli subprocess hello" in str(e.get("text", ""))
+                for e in turn_events
+            ), f"missing stt.final for CLI turn: {turn_events}"
+            assert {"type": "interrupted", "id": "cli-e2e-bi-1"} in bargein_events, (
+                f"missing interrupted ack with id cli-e2e-bi-1: {bargein_events}"
+            )
+
+            # Turn 2 after barge-in on the same live connection.
+            await ws.send(json.dumps({"type": "text", "text": "cli subprocess turn two"}))
+            _t2_bytes, t2_events = await _drain(ws, 0.6)
+            assert any(
+                e.get("type") == "stt.final" and "turn two" in str(e.get("text", ""))
+                for e in t2_events
+            ), f"missing Turn-2 stt.final after barge-in: {t2_events}"
+        return {
+            "pcm_reply_bytes": pcm_reply_bytes,
+            "pcm_events": pcm_events,
+        }
+
+    results: dict[str, dict] = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        port = _free_port()
+        proc = subprocess.Popen(
+            [sys.executable, server_script, "--host", "127.0.0.1", "--port", str(port), "--mode", "pipecat"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            info = asyncio.run(_client_session(port, proc))
+            t_sig = time.monotonic()
+            proc.send_signal(sig)
+            try:
+                rc = proc.wait(timeout=10.0)
+            except subprocess.TimeoutExpired:
+                raise AssertionError(f"ws_server.py did not exit within 10 s of {sig.name}")
+            shutdown_ms = (time.monotonic() - t_sig) * 1000.0
+            _out, err = proc.communicate(timeout=5.0)
+            assert rc == 0, f"ws_server.py exited rc={rc} after {sig.name}; stderr tail: {err[-1500:]}"
+            assert "Traceback" not in err, f"traceback on {sig.name} shutdown: {err[-1500:]}"
+            info.update({"rc": rc, "shutdown_ms": round(shutdown_ms, 1)})
+            results[sig.name] = info
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+
+    assert set(results) == {"SIGINT", "SIGTERM"}
+    print(f"cli_subprocess_e2e results: {results}")
