@@ -187,8 +187,10 @@ class EchoCancelIn(FrameProcessor):
         self._lag_cand: int | None = None
         self._lag_cand_streak = 0
         self.lag_jumps_blocked = 0
+        self._last_rho: float | None = None
 
     def _echo_dominated(self, mic: np.ndarray, t_end: float, dt_active: bool = False) -> bool:
+        self._last_rho = None
         n = len(mic); L, H = self.L, self.H
         self.mic_hist = np.concatenate([self.mic_hist, mic])[-H:]
         if float(mic @ mic) <= n * 100.0 ** 2 or len(self.mic_hist) < H:
@@ -264,6 +266,7 @@ class EchoCancelIn(FrameProcessor):
             use_lag = self.last_lag
         rc = r[L - use_lag + H - n:L - use_lag + H]
         rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
+        self._last_rho = rho
         return rho > self.res_rho
 
     def _lag_jump_echo_consistent(self, mic: np.ndarray, t_end: float, lag: int, best: float = 0.0) -> bool:
@@ -295,7 +298,12 @@ class EchoCancelIn(FrameProcessor):
         self._level_tail = self._level_tail * dec + (1.0 - dec) * r_e
         self._level_env = 0.5 * r_e + 0.5 * self._level_tail
         gate_env = self._level_env
-        if self.last_lag is not None and self.level_jitter_ms > 0.0 and lag_ms > self.level_jitter_rtt_ms:
+        jitter_active = (
+            self.last_lag is not None
+            and self.level_jitter_ms > 0.0
+            and lag_ms > self.level_jitter_rtt_ms
+        )
+        if jitter_active:
             j_ms = min(self.level_jitter_ms, lag_ms - self.level_jitter_rtt_ms)
             j_n = int(round(j_ms * SR / 1000.0))
             if j_n > 0:
@@ -322,19 +330,46 @@ class EchoCancelIn(FrameProcessor):
             and m_e > n * 100.0 ** 2
             and m_e < eff_ratio * gate_env
         )
-        if m_e > n * 100.0 ** 2 and r_e > 1e6 and self._level_env > 1e6:
+        # Skip trailing-edge decay frames (r_e < 0.5 * _level_tail) where stale reverb tail
+        # inflates _level_env relative to r_e and biases m_e / _level_env downward.
+        if m_e > n * 100.0 ** 2 and r_e > 1e6 and self._level_env > 1e6 and r_e >= 0.5 * self._level_tail:
+            # Use frame-level correlation at the tracked lag (from _echo_dominated when run,
+            # or directly against r_del if _level_echo_dominated is called standalone/cold).
+            frame_rho = (
+                self._last_rho
+                if self._last_rho is not None
+                else abs(float(mic @ r_del)) / (np.sqrt(m_e * r_e) + 1e-9)
+            )
+            # In high-RTT cellular jitter (>level_jitter_rtt_ms), only learn ERL from frames
+            # aligned with the tracked lag so jitter-shifted valleys cannot ratchet ERL down.
+            aligned_ok = True
+            if jitter_active and self.res_rho is not None:
+                min_rho = 0.30 if self._level_erl is None else 0.35
+                aligned_ok = frame_rho >= min_rho
+            # Strongly correlated echo within physical ERL cap breaks any poisoned-low ERL
+            # deadlock where dt_guard would otherwise reject genuine echo above 2x _level_erl.
+            strong_echo = (
+                self.res_rho is not None
+                and frame_rho >= 0.45
+                and m_e <= self.level_erl_cap * self._level_env
+            )
             # Double-talk only adds energy to mic; never let speech exceeding 2x learned ERL poison _erl_hist.
-            dt_guard = self._level_erl is not None and m_e >= min(self.level_k, 2.0) * self._level_erl * self._level_env
-            r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
-            if not dt_guard and float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
-                raw_ratio = m_e / self._level_env
-                # Ignore <-23 dB frames (pre-arrival mic noise, 3G UL drop/jitter dips, or
-                # wrong-lag mismatches) when correlation lag tracking is enabled so they cannot
-                # poison _level_erl down to ~0.0003-0.007 and trigger false double-talk on echo.
-                if self.res_rho is None or raw_ratio >= 0.005:
-                    ratio = min(max(raw_ratio, 1e-4), self.level_erl_cap)
-                    self._erl_hist.append(ratio)
-                    self._level_erl = float(np.median(self._erl_hist))
+            dt_guard = (
+                self._level_erl is not None
+                and not strong_echo
+                and m_e >= min(self.level_k, 2.0) * self._level_erl * self._level_env
+            )
+            if aligned_ok and not dt_guard:
+                r_win = self.ref.read(t_end, int(round(lag_s * SR)) + 3200 + n)
+                if float(np.abs(mic).max()) < self.level_erl_peak_ratio * float(np.abs(r_win).max()):
+                    raw_ratio = m_e / self._level_env
+                    # Ignore <-23 dB frames (pre-arrival mic noise, 3G UL drop/jitter dips, or
+                    # wrong-lag mismatches) when correlation lag tracking is enabled so they cannot
+                    # poison _level_erl down to ~0.0003-0.007 and trigger false double-talk on echo.
+                    if self.res_rho is None or raw_ratio >= 0.005:
+                        ratio = min(max(raw_ratio, 1e-4), self.level_erl_cap)
+                        self._erl_hist.append(ratio)
+                        self._level_erl = float(np.median(self._erl_hist))
         return gated
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):

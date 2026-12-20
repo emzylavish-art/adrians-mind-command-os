@@ -1401,3 +1401,30 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
 
+
+
+### Cycle 168 — Prevent Trailing-Edge & High-RTT Jitter ERL Collapse in `EchoCancelIn`
+- **Diagnosis**:
+  - Traced `EchoCancelIn` across 10 seeds (`seeds 155..164`) of `handoff_wifi_to_3g_8k` to investigate Turn-3 3G echo-only `vs_dt_rms` leaks (up to `4768.9 RMS`, exceeding `VS_ACOUSTIC_FAST_DT_MIN_RMS=3500`) and bimodal `b2` outliers:
+    1. On baseline Cycle 167 (`876b5b0`), **8/10 seeds** leaked Turn-3 3G echo-only `vs_dt_rms` of `2536.0–4768.9 RMS` (**6/10 seeds > 3500 RMS**), because `_level_erl` systematically collapsed from the true `-12 dB` room ERL (`~0.068`) down to `0.0078–0.0313` during 3G playback.
+    2. Root cause was a 3-part asymmetric downward ratchet in `_level_echo_dominated()`:
+       - **Jitter-misaligned 3G frames**: 59% of 3G ERL updates (`23/39` on `seed=155`, `36/61` on `seed=163`) had frame correlation `rho < 0.25` (jitter-shifted valleys with median `raw_ratio = 0.022–0.033`), while jitter-shifted peaks were rejected by `dt_guard`.
+       - **Syllable trailing-edge bias**: on decay frames where `r_e < 0.5 * _level_tail`, the 60 ms leaky tail inflated `_level_env = 0.5 * r_e + 0.5 * _level_tail` well above `r_e`, crushing `m_e / _level_env` even on aligned frames.
+       - **`dt_guard` deadlock**: once `_level_erl` dipped to `0.015–0.030`, `dt_guard` (`m_e >= 2.0 * _level_erl * _level_env`) set the ceiling below true room ERL (`0.063`), rejecting genuine echo and preventing recovery.
+- **Implementation**:
+  - `server/whisper_loop/echo_cancel.py` (`EchoCancelIn`):
+    - Recorded `self._last_rho` in `_echo_dominated()` (falling back to direct `mic @ r_del` correlation in `_level_echo_dominated()` when called standalone/cold).
+    - Skipped `_erl_hist` updates on trailing-edge decay frames (`r_e < 0.5 * self._level_tail`) and on high-RTT jitter-misaligned frames (`lag_ms > level_jitter_rtt_ms` with `frame_rho < 0.35`, or `< 0.30` cold-start).
+    - Bypassed `dt_guard` when strongly correlated echo within physical ERL cap (`frame_rho >= 0.45` and `m_e <= level_erl_cap * _level_env`) arrives, breaking any poisoned-low `_level_erl` deadlock.
+  - `server/whisper_loop/test_echo_cancel.py`: added deterministic unit tests `test_erl_ignores_trailing_edge_and_unaligned_3g_jitter_frames` and `test_strong_echo_correlation_breaks_poisoned_low_erl_dt_guard_deadlock` (**77 passed**).
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - 10-seed `handoff_wifi_to_3g_8k` Turn-3 3G echo-only trace (`seeds 155..164`):
+    - Baseline: `min_erl` collapsed to `0.0078–0.0313`; **6/10 seeds** leaked `vs_dt_rms > 3500 RMS` (up to `4768.9 RMS`).
+    - Post-fix: `min_erl` stayed at `0.0364–0.0698` (median `0.0528`); **0/9 completed seeds > 3500 RMS** (**6/9 seeds at `0.0 RMS` / 0 leaked frames**; `seed=163` dropped `3924.8 RMS -> 286.0 RMS`).
+  - Unit tests: **77 passed** in 17.80 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok**.
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient`: **4/4 PASS** (`preload_ms=755.52`; `handoff_wifi_to_3g_8k` `b1=164.51 ms, t2_v2v=283.77 ms, b2=429.39 ms, t3_v2v=196.28 ms, bleed=0/0 B, post_t3_false=0, inter=2`; `handoff_3g_to_wifi_8k` `b1=546.71 ms, t2_v2v=254.48 ms, b2=323.73 ms, t3_v2v=167.10 ms, bleed=0/0 B, post_t3_false=0, inter=2`; `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[], ambient_bursts=18`; `ambient_bursts_reverb_16k__acoustic_bargein` `b1=164.03 ms, t2_v2v=246.08 ms, b2=348.91 ms, t3_v2v=146.64 ms, bleed=0/0 B, post_t3_false=0, inter=2`).
+    - `multiturn_3g`: **4/4 PASS** (`preload_ms=772.23`; `phone_3g_8k_reverb_400ms__acoustic_bargein` `onset=266.93 ms, t2_v2v=264.43 ms, bleed=0 B`).
+    - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.

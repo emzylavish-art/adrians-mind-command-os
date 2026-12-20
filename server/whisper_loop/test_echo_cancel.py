@@ -1697,3 +1697,64 @@ def test_large_lag_jump_preserves_healthy_erl_across_handoff_and_jitter():
     assert ec._level_erl is not None and 0.05 <= ec._level_erl <= 0.08
     assert len(ec._erl_hist) == hist_len_before
     assert ec._level_tail == 0.0
+
+
+def test_erl_ignores_trailing_edge_and_unaligned_3g_jitter_frames():
+    """Trailing-edge decay frames (r_e < 0.5 * _level_tail) and high-RTT jitter-misaligned
+    frames (lag > 100 ms, rho < 0.35) must not append low-biased ratios to _erl_hist."""
+    rng = np.random.default_rng(1680)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = np.zeros(int(1.2 * SR), dtype=np.float64)
+    x[: int(0.5 * SR)] = rng.normal(0, 8000.0, int(0.5 * SR))
+    # Trailing quiet segment (RMS ~1200 vs loud 8000)
+    x[int(0.5 * SR) : int(0.8 * SR)] = rng.normal(0, 1200.0, int(0.3 * SR))
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    ec.last_lag = int(0.220 * SR)  # 220 ms 3G lag (> 100 ms jitter RTT threshold)
+    ec._erl_hist.extend([0.062, 0.063, 0.064, 0.063, 0.062])
+    ec._level_erl = 0.063
+    # Prime a large reverb tail from the loud syllable
+    ec._level_tail = float(320 * 8000.0 ** 2)
+    hist_before = list(ec._erl_hist)
+
+    # 1) Trailing-edge frame (r_e << 0.5 * _level_tail): even with high rho, must be skipped
+    t_trail = 0.52 + 0.220
+    src_end = int(round((t_trail - 0.220) * SR))
+    mic_trail = x[src_end - 320 : src_end] * 0.25
+    ec._last_rho = 0.70
+    ec._level_echo_dominated(mic_trail, t_trail)
+    assert list(ec._erl_hist) == hist_before
+
+    # 2) Active 3G frame but jitter-misaligned (rho < 0.35): must be skipped
+    ec._level_tail = float(320 * 6000.0 ** 2)
+    t_act = 0.30 + 0.220
+    mic_misaligned = rng.normal(0, 900.0, 320)  # low-energy jitter valley
+    ec._last_rho = 0.12
+    ec._level_echo_dominated(mic_misaligned, t_act)
+    assert list(ec._erl_hist) == hist_before
+    assert ec._level_erl == 0.063
+
+
+def test_strong_echo_correlation_breaks_poisoned_low_erl_dt_guard_deadlock():
+    """If _level_erl was somehow poisoned low (e.g. 0.015 vs true 0.0625), strongly correlated
+    echo (rho >= 0.45) within level_erl_cap must bypass dt_guard so _erl_hist recovers."""
+    rng = np.random.default_rng(1681)
+    ref = PlaybackRef(clock=lambda: 0.0)
+    x = rng.normal(0, 8000.0, int(1.0 * SR)).astype(np.float64)
+    ref.write(np.clip(x, -32768, 32767).astype(np.int16).tobytes(), SR, now=0.0)
+
+    ec = _hf_echo_cancel(ref)
+    ec.last_lag = int(0.220 * SR)
+    ec._erl_hist.extend([0.015, 0.015, 0.015])
+    ec._level_erl = 0.015
+
+    d = int(0.220 * SR)
+    for i in range(10):
+        t_end = 0.35 + i * 0.02
+        src_end = int(round(t_end * SR)) - d
+        mic = x[src_end - 320 : src_end] * 0.25  # true -12 dB echo (ERL ~0.0625)
+        ec._last_rho = 0.75
+        ec._level_echo_dominated(mic, t_end)
+
+    assert ec._level_erl is not None and 0.05 <= ec._level_erl <= 0.08
