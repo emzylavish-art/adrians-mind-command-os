@@ -251,3 +251,62 @@ def test_whisper_temperature_forwarded_when_set():
         finally:
             if env_backup is not None:
                 os.environ["VS_WHISPER_TEMPERATURE"] = env_backup
+
+def test_whisper_greedy_repetition_loop_recovers_real_speech():
+    """Real speech (low no_speech_prob) dropped by greedy temp=0 repetition loop retries once."""
+    captured: list[dict] = []
+
+    class _FakeModel:
+        def transcribe(self, audio, **kwargs):
+            captured.append(kwargs)
+            if kwargs.get("temperature") == 0.0:
+                return ([
+                    SimpleNamespace(text=" And so my...", no_speech_prob=0.0085, avg_logprob=-0.67, compression_ratio=4.96),
+                    SimpleNamespace(text=" ...I...", no_speech_prob=0.0085, avg_logprob=-0.67, compression_ratio=4.96),
+                ], None)
+            return ([
+                SimpleNamespace(text=" And so my fellow Americans.", no_speech_prob=0.02, avg_logprob=-0.55, compression_ratio=0.77),
+            ], None)
+
+    audio = np.ones(1600, dtype=np.float32) * 0.1
+    with patch("whisper_stt.load_model", return_value=_FakeModel()):
+        stt = FasterWhisperSTT(
+            max_no_speech_prob=0.6,
+            min_avg_logprob=-1.0,
+            logprob_min_no_speech=0.45,
+            max_compression_ratio=2.4,
+            temperature=0.0,
+        )
+        out = stt._transcribe(audio)
+        assert out == "And so my fellow Americans."
+        assert stt.repetition_retries == 1
+        assert len(captured) == 2
+        assert captured[0]["temperature"] == 0.0
+        assert captured[1]["temperature"] == 0.2
+        assert captured[1]["repetition_penalty"] == 1.1
+
+
+def test_whisper_greedy_repetition_loop_skips_high_no_speech_silence():
+    """High-no_speech_prob silence/reverb repetition loops do NOT trigger a retry."""
+    captured: list[dict] = []
+
+    class _FakeModel:
+        def transcribe(self, audio, **kwargs):
+            captured.append(kwargs)
+            return ([
+                SimpleNamespace(text=" Thank you. Thank you. Thank you.", no_speech_prob=0.75, avg_logprob=-0.8, compression_ratio=3.1),
+            ], None)
+
+    audio = np.ones(1600, dtype=np.float32) * 0.1
+    with patch("whisper_stt.load_model", return_value=_FakeModel()):
+        stt = FasterWhisperSTT(
+            max_no_speech_prob=0.6,
+            min_avg_logprob=-1.0,
+            logprob_min_no_speech=0.45,
+            max_compression_ratio=2.4,
+            temperature=0.0,
+        )
+        out = stt._transcribe(audio)
+        assert out == ""
+        assert stt.repetition_retries == 0
+        assert len(captured) == 1

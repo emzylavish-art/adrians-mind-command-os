@@ -156,6 +156,7 @@ class FasterWhisperSTT(FrameProcessor):
         )
         self.filtered_segments = 0
         self.filtered_silence_calls = 0
+        self.repetition_retries = 0
 
     @staticmethod
     def _parse_opt_float(explicit: float | None, env_key: str) -> float | None:
@@ -195,6 +196,24 @@ class FasterWhisperSTT(FrameProcessor):
             kept.append(txt)
         return " ".join(kept).strip()
 
+    def _has_speech_repetition_loop(self, segs) -> bool:
+        """True when greedy temperature=0 decoding dropped real speech due to a repetition loop."""
+        if self.max_compression_ratio is None:
+            return False
+        nsp_cap = (
+            self.logprob_min_no_speech
+            if self.logprob_min_no_speech is not None
+            else (self.max_no_speech_prob if self.max_no_speech_prob is not None else 0.45)
+        )
+        for s in segs:
+            cr = getattr(s, "compression_ratio", None)
+            if cr is None or cr <= self.max_compression_ratio:
+                continue
+            nsp = getattr(s, "no_speech_prob", None)
+            if nsp is None or nsp < nsp_cap:
+                return True
+        return False
+
     def _transcribe(self, audio: np.ndarray) -> str:
         if self.min_audio_rms is not None:
             rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
@@ -206,10 +225,25 @@ class FasterWhisperSTT(FrameProcessor):
             extra["chunk_length"] = w
         if self.temperature is not None:
             extra["temperature"] = self.temperature
-        segs, _ = load_model(self.model_name).transcribe(
+        model = load_model(self.model_name)
+        segs, _ = model.transcribe(
             audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
             **extra)
-        return self._filter_segments(segs)
+        seg_list = list(segs)
+        text = self._filter_segments(seg_list)
+        if (
+            not text
+            and self.temperature == 0.0
+            and self.max_compression_ratio is not None
+            and self._has_speech_repetition_loop(seg_list)
+        ):
+            self.repetition_retries += 1
+            retry_extra = {**extra, "temperature": 0.2, "repetition_penalty": 1.1}
+            retry_segs, _ = model.transcribe(
+                audio, language="en", beam_size=1, vad_filter=False, condition_on_previous_text=False,
+                **retry_extra)
+            text = self._filter_segments(list(retry_segs))
+        return text
 
     def window_for(self, audio: np.ndarray) -> int | None:
         if self.chunk_auto:

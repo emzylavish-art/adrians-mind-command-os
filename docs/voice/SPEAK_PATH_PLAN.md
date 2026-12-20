@@ -1450,3 +1450,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle169.json`): **4/4 PASS** (`preload_ms=782.64`; `phone_3g_8k_reverb_400ms__acoustic_bargein` `onset=585.08 ms, t2_v2v=121.9 ms, bleed=0 B`).
     - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+### Cycle 170 — Targeted Repetition-Loop Recovery for Greedy `temperature=0.0` Real Speech in `FasterWhisperSTT`
+- **Diagnosis**:
+  - Investigated the rare Turn-1 pre-playback timeout (`t1_audio_bytes=0, stt=None`) seen in multi-seed 8 kHz narrowband runs (`seed=168`).
+  - Reproduced the failure on 8 kHz 3G Turn-1 (`3g s=168`) with full `VADProcessor` / `FasterWhisperSTT` / `LocalLLM` / `PiperTTS` instrumentation: `VADProcessor` detected speech start and stop normally, and `FasterWhisperSTT` received the full 2.28 s (`72,960 B`) utterance, but `tiny.en` at greedy `temperature=0.0` (pinned in Cycle 162 to avoid multi-pass stalls on silence/reverb) entered a repetition loop (`' And so my...'`, `' ...I...'` x14, `compression_ratio=4.96 > 2.4`) despite unmistakably real speech (`no_speech_prob=0.0085`, `avg_logprob=-0.668`). `_filter_segments` then dropped every segment, returning `""` and causing the entire turn to time out.
+  - Offline 8 kHz 8%-packet-drop benchmark (`seed=109`) reproduced an identical greedy loop (`' The The ...'`, `no_speech_prob=0.0`, `compression_ratio=44.55`); retrying with `temperature=0.2, repetition_penalty=1.1` recovered the clean transcript (`cr=0.77`) in ~278 ms.
+- **Implementation**:
+  - `server/whisper_loop/whisper_stt.py`:
+    - Added `_has_speech_repetition_loop(segs)` and `self.repetition_retries` counter to `FasterWhisperSTT`.
+    - In `_transcribe(audio)`: keep the fast single greedy `temperature=0.0` pass first (0 ms overhead on normal speech and on silence/reverb); ONLY when pass 1 returns empty AND `temperature == 0.0` AND `max_compression_ratio` is set AND at least one dropped segment had `compression_ratio > max_compression_ratio` with speech-like `no_speech_prob` (`< logprob_min_no_speech` / `max_no_speech_prob` / `0.45`), run one bounded retry with `temperature=0.2, repetition_penalty=1.1` and filter the retry segments through `_filter_segments`.
+  - `server/whisper_loop/test_whisper_stt_guard.py`:
+    - Added `test_whisper_greedy_repetition_loop_recovers_real_speech` and `test_whisper_greedy_repetition_loop_skips_high_no_speech_silence`.
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - Unit tests: **79 passed** in 18.30 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 425.3 ms, `pipecat_ws` 10.9 ms, `whisper_loop` 2.0 ms, `xai_realtime` 0.8 ms, `whisper_loop_fast` 62.9 ms).
+  - 16-seed 3G 8 kHz Turn-1 startup sweep (`seeds 160..175`, including `s=168`): **16/16 PASS**, `0` Turn-1 timeouts.
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle170.json`): **4/4 PASS** (`preload_ms=822.41`, `handoff_wifi_to_3g_8k` `b1=164.93ms, t2_v2v=262.17ms, b2=766.88ms, t3_v2v=154.54ms`, `handoff_3g_to_wifi_8k` `b1=347.09ms, t2_v2v=265.96ms, b2=344.31ms, t3_v2v=154.35ms`, `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[]`, `ambient_bursts_reverb_16k__acoustic_bargein` `b1=164.02ms, t2_v2v=373.32ms, b2=325.65ms, t3_v2v=246.09ms`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle170.json`): **4/4 PASS** (`preload_ms=685.37`, `multiturn_16k` `b1=165.19ms, b2=343.54ms`, `multiturn_phone_8k` `b1=163.89ms, b2=323.46ms`, `phone_3g_8k__echo_only` `inter=0`, `phone_3g_8k__acoustic_bargein` `onset=263.71ms, t2_v2v=131.13ms`).
+    - `4g_louder_reverb`: **6/6 PASS** (`louder_16k` `onset=164.03ms, t2_v2v=355.70ms`, `louder_phone_8k` `onset=764.92ms, t2_v2v=242.45ms`, `phone_4g_8k` `onset=204.08ms, t2_v2v=310.48ms`), 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
