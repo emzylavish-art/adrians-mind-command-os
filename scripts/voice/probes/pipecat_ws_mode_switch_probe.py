@@ -571,7 +571,7 @@ def main() -> int:
     os.environ["VS_WHISPER_TTS"] = "piper"
 
     t_pre0 = time.perf_counter()
-    preload = wl.preload_models()
+    preload = wl.preload_models(parallel=True, warmup=True)
     preload_wall_ms = round((time.perf_counter() - t_pre0) * 1000.0, 2)
 
     clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"

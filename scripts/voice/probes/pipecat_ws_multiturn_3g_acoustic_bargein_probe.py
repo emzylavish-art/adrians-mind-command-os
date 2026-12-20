@@ -761,7 +761,7 @@ async def main() -> int:
             os.environ.pop(k, None)
 
     t0 = time.perf_counter()
-    preload = wl.preload_models(parallel=True)
+    preload = wl.preload_models(parallel=True, warmup=True)
     preload_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
     clip1_path = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
