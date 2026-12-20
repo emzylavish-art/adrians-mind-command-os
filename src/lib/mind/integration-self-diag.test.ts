@@ -727,6 +727,14 @@ describe("diagnostics sweeps open owner-scoped provider breakers", () => {
   });
 });
 
+describe("diagnostics surface other process-wide integration breakers", () => {
+  it("wires the ownerless collector so an open OAuth-exchange breaker is not invisible", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./integration-diagnostics-fns.ts", import.meta.url), "utf8");
+    assert.match(source, /collectProcessWideIntegrationCircuits\(sharedIntegrationCircuits\)/);
+  });
+});
+
 describe("diagnostics surface process-wide catalogue breakers", () => {
   it("wires the process-wide catalogue collector into the diagnostics report", async () => {
     const { readFileSync } = await import("node:fs");

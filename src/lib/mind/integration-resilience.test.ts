@@ -9,6 +9,7 @@ import {
   circuitRecordSuccess,
   CIRCUIT_CLOSED_STALE_MS,
   collectProcessWideCatalogCircuits,
+  collectProcessWideIntegrationCircuits,
   DEFAULT_CIRCUIT_COOLDOWN_MS,
   DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
   httpStatusFromMessage,
@@ -468,5 +469,31 @@ describe("a non-retryable refusal never clears an open outage pause", () => {
     registry.failure("dest-closed", { status: 404 });
     assert.equal(registry.snapshot("dest-closed")?.consecutiveFailures, 0);
     assert.equal(registry.snapshot("dest-closed")?.state, "closed");
+  });
+});
+
+describe("collectProcessWideIntegrationCircuits", () => {
+  it("reports open ownerless integration breakers and skips owner, catalogue and named keys", () => {
+    let clock = 9_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000 });
+    registry.failure("oauth-exchange:gmail", { status: 503 });
+    registry.failure("oauth-register:hyperbrowser", { status: 429 });
+    registry.failure("google:userinfo", { status: 503 });
+    registry.failure("vision:screenshot", { status: 503 });
+    registry.failure("owner:u:vision:screenshot", { status: 503 });
+    registry.failure("pipedream-components", { status: 503 });
+    registry.failure("paperclip:snapshot", { status: 503 });
+    registry.failure("notification:email", { status: 503 });
+    registry.success("voice-clone:xai:list");
+    const report = collectProcessWideIntegrationCircuits(registry, clock);
+    assert.equal(report["oauth-exchange:gmail"].state, "open");
+    assert.equal(report["oauth-register:hyperbrowser"].state, "open");
+    assert.equal(report["google:userinfo"].state, "open");
+    assert.equal(report["vision:screenshot"].state, "open");
+    assert.equal(report["voice-clone:xai:list"], undefined, "a closed/healthy breaker is not reported");
+    assert.equal(report["owner:u:vision:screenshot"], undefined, "owner-scoped keys stay in owner reporting");
+    assert.equal(report["pipedream-components"], undefined, "catalogue keys are reported under catalog:");
+    assert.equal(report["paperclip:snapshot"], undefined, "named process-wide rows are not duplicated");
+    assert.equal(report["notification:email"], undefined);
   });
 });

@@ -57,7 +57,7 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
       }),
     });
 
-    const { sharedProviderCircuits, sharedIntegrationCircuits, collectProcessWideCatalogCircuits } = await import("./integration-resilience");
+    const { sharedProviderCircuits, sharedIntegrationCircuits, collectProcessWideCatalogCircuits, collectProcessWideIntegrationCircuits } = await import("./integration-resilience");
     // Feed this owner's circuit snapshots into the report. Keys are namespaced
     // "owner:<id>:<provider>", so another owner's outage never appears here.
     const providerCircuits: Record<string, { state: string; openUntil: string | null }> = {};
@@ -219,6 +219,10 @@ export const integrationDiagnostics = createServerFn({ method: "GET" })
     // npm-registry-search). Surface an open one so a paused catalogue lookup is
     // never invisible just because the key is process-scoped.
     Object.assign(integrationCircuits, await collectProcessWideCatalogCircuits(sharedIntegrationCircuits));
+    // Any other open process-wide integration breaker (OAuth exchange/revoke,
+    // Hyperbrowser registration, Google userinfo, voice-clone, PC screenshot
+    // vision) is reported under its own short key so a pause is never invisible.
+    Object.assign(integrationCircuits, collectProcessWideIntegrationCircuits(sharedIntegrationCircuits));
 
     // Any owner-scoped breaker that is still open but not represented by a named
     // row above (e.g. owner:<id>:custom:<providerId>) is reported under its own

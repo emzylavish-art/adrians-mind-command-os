@@ -404,6 +404,40 @@ export function collectProcessWideCatalogCircuits(
   return result;
 }
 
+/**
+ * Process-wide integration breakers that already have a named diagnostics row
+ * elsewhere; the generic ownerless sweep skips them so a single pause is not
+ * reported twice under two different ids.
+ */
+const NAMED_PROCESS_WIDE_INTEGRATION_KEYS: ReadonlySet<string> = new Set([
+  "paperclip:snapshot",
+  "github:skill-source",
+  "notification:email",
+  "notification:push",
+]);
+
+/**
+ * Every other open process-wide (non-owner) integration breaker, keyed by its
+ * raw breaker key, so a paused OAuth exchange/revoke, Hyperbrowser registration,
+ * Google userinfo, voice-clone listing or PC screenshot vision breaker is never
+ * invisible in diagnostics. Owner-scoped keys and the named catalogue keys are
+ * never read here.
+ */
+export function collectProcessWideIntegrationCircuits(
+  circuits: CircuitRegistry,
+  now = Date.now(),
+): Record<string, { state: string; openUntil: string | null }> {
+  const result: Record<string, { state: string; openUntil: string | null }> = {};
+  for (const key of circuits.openKeys(now)) {
+    if (key.startsWith("owner:")) continue;
+    if (PROCESS_WIDE_CATALOG_KEYS.has(key)) continue;
+    if (NAMED_PROCESS_WIDE_INTEGRATION_KEYS.has(key)) continue;
+    const snapshot = circuits.snapshot(key);
+    if (snapshot) result[key] = { state: snapshot.state, openUntil: snapshot.openUntil };
+  }
+  return result;
+}
+
 /** Map an HTTP response status to the existing provider lifecycle restriction, if any. */
 export function providerRestrictionForStatus(status: number): string | null {
   return providerRestriction(status);
