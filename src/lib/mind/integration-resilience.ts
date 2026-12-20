@@ -250,11 +250,18 @@ export function circuitRecordFailure(
   // answered, so the trial is treated as healthy and the circuit closes instead of
   // staying half-open and blocking other callers until the trial lease expires.
   if (!circuitFailureStatus(options.status)) {
-    if (current.state !== "closed") {
+    if (current.state === "half_open") {
+      // A non-retryable refusal inside a half-open trial means the destination
+      // answered, so close the circuit and release the trial lease.
       return {
         ...current, key, state: "closed", consecutiveFailures: 0, openedAt: null, openUntil: null,
         cooldownMs: base, lastFailureAt: iso(now),
       };
+    }
+    if (current.state === "open") {
+      // An already-open breaker keeps its outage pause: a caller that recorded a
+      // non-retryable status against it never earned the right to clear it.
+      return { ...current, key, lastFailureAt: iso(now) };
     }
     return { ...current, key, consecutiveFailures: 0, lastFailureAt: iso(now) };
   }

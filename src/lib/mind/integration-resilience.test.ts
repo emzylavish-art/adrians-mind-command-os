@@ -439,3 +439,34 @@ describe("half-open trial resolved by a non-retryable client error", () => {
     assert.equal(registry.admit("dest").allowed, true, "a closed circuit admits concurrent callers");
   });
 });
+
+describe("a non-retryable refusal never clears an open outage pause", () => {
+  it("keeps the open breaker open and its retry time intact when failure() is called with a 404/400", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    registry.failure("dest-guarded", { status: 503 });
+    const opened = registry.snapshot("dest-guarded")!;
+    assert.equal(opened.state, "open");
+    // A mis-settled caller might record a 404 against an already-open breaker.
+    // That must not release the outage pause or let traffic straight through.
+    now += 100;
+    registry.failure("dest-guarded", { status: 404 });
+    const still = registry.snapshot("dest-guarded")!;
+    assert.equal(still.state, "open", "an open breaker keeps its pause");
+    assert.equal(still.openUntil, opened.openUntil, "the original retry time is preserved");
+    assert.equal(still.consecutiveFailures, opened.consecutiveFailures);
+    assert.equal(registry.admit("dest-guarded").allowed, false, "still paused until the cooldown");
+    assert.equal(registry.admit("dest-guarded").state, "open");
+  });
+
+  it("a closed breaker still clears its failure streak on a non-retryable refusal", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 3, cooldownMs: 5_000 });
+    registry.failure("dest-closed", { status: 503 });
+    registry.failure("dest-closed", { status: 503 });
+    assert.equal(registry.snapshot("dest-closed")?.consecutiveFailures, 2);
+    registry.failure("dest-closed", { status: 404 });
+    assert.equal(registry.snapshot("dest-closed")?.consecutiveFailures, 0);
+    assert.equal(registry.snapshot("dest-closed")?.state, "closed");
+  });
+});
