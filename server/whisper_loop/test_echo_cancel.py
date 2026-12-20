@@ -1978,3 +1978,55 @@ def test_vs_dt_rms_stamps_during_tts_pause_when_gate_env_decays():
     quiet_stamped, pause_dt_vals = asyncio.run(run())
     assert quiet_stamped == 0, f"quiet pause frames must not stamp vs_dt_rms, got {quiet_stamped}"
     assert len(pause_dt_vals) == 4 and all(v >= 6000.0 for v in pause_dt_vals), f"expected 4 pause speech vs_dt_rms >= 6000, got {pause_dt_vals}"
+
+
+def test_corr_hit_rejects_loud_near_end_speech_while_keeping_echo_gated():
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def go():
+        rng = np.random.default_rng(175)
+        ref = PlaybackRef(clock=lambda: 0.0)
+        n_frames = 35
+        x = rng.normal(0, 3500, n_frames * 320)
+        ref.write(x.astype(np.int16).tobytes(), 16000, now=0.0)
+        d = 960  # 60 ms lag
+        echo = np.concatenate([np.zeros(d), x[:-d]]) * 0.25  # -12 dB (ERL ~ 0.0625)
+        mic = echo.copy()
+        # Frame 30: loud near-end speech that happens to correlate strongly with playback
+        # (2.5x playback amplitude -> m_e / rc_e ~ 6.25 >> eff_ratio and level_erl_cap).
+        mic[30 * 320:31 * 320] = 2.5 * x[30 * 320 - d:31 * 320 - d]
+
+        ec = EchoCancelIn(
+            ref, backend="mdf", taps_ms=120,
+            res_rho=0.6, res_gain=0.0,
+            level_k=4.0, level_tau_ms=60.0, level_lag_ms=60.0,
+            level_erl_cap=0.25, level_max_ratio=0.75,
+        )
+        ec.guard.process = lambda m, r: m.astype(np.float64)
+        out_frames = []
+
+        async def push(f, dd):
+            if isinstance(f, InputAudioRawFrame):
+                arr = np.frombuffer(f.audio, dtype=np.int16).astype(np.float64)
+                out_frames.append((float(np.sqrt(np.mean(arr ** 2))), (f.metadata or {}).get("vs_dt_rms")))
+
+        ec.push_frame = push
+        for n in range(n_frames):
+            f = InputAudioRawFrame(
+                audio=np.clip(mic[n * 320:(n + 1) * 320], -32768, 32767).astype(np.int16).tobytes(),
+                sample_rate=16000, num_channels=1,
+            )
+            f.metadata["capture_end_t"] = (n + 1) * 0.02
+            await EchoCancelIn.process_frame(ec, f, FrameDirection.DOWNSTREAM)
+        return ec, out_frames
+
+    ec, out_frames = asyncio.run(go())
+    # Pure echo frames after convergence remain gated to 0
+    assert out_frames[28][0] == 0.0 and out_frames[28][1] is None
+    assert out_frames[29][0] == 0.0 and out_frames[29][1] is None
+    # Loud correlated near-end speech frame is NOT zeroed and stamps vs_dt_rms
+    assert ec.corr_dt_rejected >= 1
+    assert out_frames[30][0] > 4000.0
+    assert out_frames[30][1] is not None and out_frames[30][1] > 4000.0

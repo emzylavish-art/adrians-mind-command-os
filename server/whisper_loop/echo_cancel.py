@@ -188,6 +188,7 @@ class EchoCancelIn(FrameProcessor):
         self._lag_cand_streak = 0
         self.lag_jumps_blocked = 0
         self._last_rho: float | None = None
+        self.corr_dt_rejected = 0
 
     def _echo_dominated(self, mic: np.ndarray, t_end: float, dt_active: bool = False) -> bool:
         self._last_rho = None
@@ -265,9 +266,26 @@ class EchoCancelIn(FrameProcessor):
             self._lag_cand_streak = 0
             use_lag = self.last_lag
         rc = r[L - use_lag + H - n:L - use_lag + H]
-        rho = abs(float(mic @ rc)) / (np.sqrt(float(mic @ mic) * float(rc @ rc)) + 1e-9)
+        m_e = float(mic @ mic)
+        rc_e = float(rc @ rc)
+        rho = abs(float(mic @ rc)) / (np.sqrt(m_e * rc_e) + 1e-9)
         self._last_rho = rho
-        return rho > self.res_rho
+        if rho <= self.res_rho:
+            return False
+        # Reject single-frame spurious correlation hits when mic energy vastly exceeds
+        # physical echo (e.g. loud near-end vowel coincidentally correlating with playback),
+        # so loud double-talk speech is not zeroed and vs_dt_rms / dt_fast stays intact.
+        ref_e = max(rc_e, self._level_gate_env, self._level_env)
+        if self._level_erl is not None and self.level_k is not None and ref_e > 1e6:
+            eff_ratio = (
+                min(self.level_k * self._level_erl, self.level_max_ratio)
+                if self.level_max_ratio is not None
+                else self.level_k * self._level_erl
+            )
+            if m_e > max(eff_ratio, self.level_erl_cap) * ref_e:
+                self.corr_dt_rejected += 1
+                return False
+        return True
 
     def _lag_jump_echo_consistent(self, mic: np.ndarray, t_end: float, lag: int, best: float = 0.0) -> bool:
         """Mid-call RTT step: the double-talk flag is judged against the OLD lag's reference
