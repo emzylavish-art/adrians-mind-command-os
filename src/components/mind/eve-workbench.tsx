@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { Activity, ArrowUpRight, Bot, CircleAlert, Clock3, FileText, Globe2, ShieldCheck } from "lucide-react";
@@ -117,6 +117,14 @@ export function EveWorkbench({
   const [eveBand, setEveBand] = useState<"talk" | "video" | "status" | "pairing" | "tasks" | "figure" | "records">("talk");
   const [askBusy, setAskBusy] = useState(false);
   const [askReply, setAskReply] = useState<string | null>(null);
+  const askRequest = useRef(0);
+  const askFlight = useRef(false);
+  const askOwner = useRef(ownerId);
+  if (askOwner.current !== ownerId) { askOwner.current = ownerId; askRequest.current++; askFlight.current = false; }
+  useEffect(() => {
+    setAsk(""); setAskReply(null); setAskBusy(false);
+    return () => { askRequest.current++; askFlight.current = false; };
+  }, [ownerId]);
   const [receipts, setReceipts] = useState<Array<{ id: string; state: string; action: string; detail: string }>>([]);
   const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
   const pairedComputer = pairingStatus === "paired";
@@ -214,31 +222,32 @@ export function EveWorkbench({
   async function askEve(event: { preventDefault: () => void }) {
     event.preventDefault();
     const text = ask.trim();
-    if (!text || !onAsk || askBusy) return;
-    const decision = eveComputerDecision(text, workspace.halted, pairingStatus);
-    if (decision.kind !== "none") {
-      setAskReply(decision.message);
-      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-      if (recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
-      return;
-    }
+    if (!text || !onAsk || askBusy || askFlight.current) return;
+    const request = ++askRequest.current;
+    const current = () => askRequest.current === request && askOwner.current === ownerId;
+    askFlight.current = true;
     setAskBusy(true);
-    setAskReply("EVE is answering.");
-    void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).catch(() => undefined);
     try {
-      const result = await onAsk(text, setAskReply);
-      if (!result.ok) {
-        setAskReply(result.error);
+      const decision = eveComputerDecision(text, workspace.halted, pairingStatus);
+      if (decision.kind !== "none") {
+        setAskReply(decision.message);
+        const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+        if (current() && recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
         return;
       }
+      setAskReply("EVE is answering.");
+      void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).catch(() => undefined);
+      const result = await onAsk(text, (answer) => { if (current()) setAskReply(answer); });
+      if (!current()) return;
+      if (!result.ok) { setAskReply(result.error); return; }
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
       const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-      if (recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      if (current() && recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
     } catch {
-      setAskReply("EVE did not finish that reply. Nothing was marked complete.");
+      if (current()) setAskReply("EVE did not finish that reply. Nothing was marked complete.");
     } finally {
-      setAskBusy(false);
+      if (current()) { askFlight.current = false; setAskBusy(false); }
     }
   }
 
