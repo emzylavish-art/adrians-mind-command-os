@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { codingFileRequest, type CodingToolReceipt, type CodingFileChange } from "./file-receipts.ts";
+import { codingFileRequest, codingFilePathKey, type CodingToolReceipt, type CodingFileChange } from "./file-receipts.ts";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
@@ -8,6 +8,7 @@ import { resolveXaiInferenceApiKey } from "../../media/xai-key.ts";
 import { installCodingExtensions } from "./coding-extensions.server.ts";
 import { codingSearchUrl } from "./coding-search-bridge.server.ts";
 import { builderInstructions, type BuilderInstructionReceipt } from "./builder-instructions.ts";
+import type { KimiFileRevisionSnapshot, KimiFileWriteIntent, KimiFileWriteResult } from "../persist.ts";
 import { localDataPath } from "../../../local-data.ts";
 
 export type KimiProbe = {
@@ -237,7 +238,9 @@ type LiveHandle = {
   changes: Map<string, CodingFileChange>;
   clientPending: Set<Promise<void>>;
   ownerId: string;
-  persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  sessionId: string;
+  fileRevisions: Map<string, KimiFileRevisionSnapshot>;
+  persistFile?: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
   isHalted?: () => Promise<boolean>;
   onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
   pending: Map<number, (message: JsonObject) => void>;
@@ -360,10 +363,19 @@ function attachLive(handle: LiveHandle) {
               fail(message.id, detail);
               return;
             }
+            const pathKey = codingFilePathKey(handle.cwd, params.path);
             const outcome = await codingFileRequest({
-              method: message.method as "fs/read_text_file" | "fs/write_text_file", cwd: handle.cwd, ownerId: handle.ownerId, allowWrite: allow && !halted, params,
-              persist: handle.persistFile || (async (ownerId, path, content) => (await import("../persist.ts")).saveWorkspaceFile(ownerId, path, content)),
+              method: message.method as "fs/read_text_file" | "fs/write_text_file", cwd: handle.cwd, ownerId: handle.ownerId,
+              operationId: `${handle.sessionId}:${String(message.id)}`,
+              expectedGeneration: pathKey ? handle.fileRevisions.get(pathKey)?.generation : undefined,
+              allowWrite: allow && !halted, params,
+              getRevision: async (ownerId, path) => (await import("../persist.ts")).getWorkspaceFileRevision(ownerId, path),
+              persist: handle.persistFile || (async (ownerId, path, content, intent) => (await import("../persist.ts")).persistWorkspaceFileOperation(ownerId, path, content, intent)),
             });
+            if (outcome.readRevision && outcome.receipt.path) handle.fileRevisions.set(outcome.receipt.path, outcome.readRevision);
+            if (outcome.receipt.durable && outcome.receipt.generation && typeof outcome.result?.revision === "string" && outcome.receipt.path) {
+              handle.fileRevisions.set(outcome.receipt.path, { generation: outcome.receipt.generation, revision: outcome.result.revision, exists: true });
+            }
             handle.receipts.push(outcome.receipt);
             handle.onPermission?.({ action: actionKind, target: targetPath || outcome.receipt.path || "", allowed: outcome.ok, halted, detail: outcome.receipt.detail || (outcome.ok ? "File operation succeeded." : "File operation denied.") });
             if (outcome.change) {
@@ -408,7 +420,7 @@ async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = 
   }
   const command = adrianBuildCommand();
   const child = spawn(process.execPath, [command, "acp"], { cwd, env: adrianBuildEnv(undefined, hubRoute), stdio: ["pipe", "pipe", "pipe"] });
-  const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
+  const handle: LiveHandle = { child, cwd, pid: child.pid || 0, nextId: 1, buffer: "", output: "", outputCharacters: 0, outputComplete: true, receipts: [], changes: new Map(), clientPending: new Set(), ownerId, sessionId: "", fileRevisions: new Map(), pending: new Map(), mode: "default", closed: false, queue: Promise.resolve(), calls: [], stderr: "" };
   handle.child.stderr?.on("data", (chunk: Buffer) => {
     handle.stderr = publicError(`${handle.stderr}${chunk.toString("utf8")}`).slice(-400);
   });
@@ -426,6 +438,7 @@ async function openLiveSession(cwd: string, resumeSessionId?: string, ownerId = 
     const text = isObject(created.error) && typeof created.error.message === "string" ? created.error.message : "The coding session was not accepted.";
     return { handle, sessionId: "", reused: false, error: publicError(text) };
   }
+  handle.sessionId = sessionId;
   liveSessions.set(sessionId, handle);
   touchLive(handle);
   return { handle, sessionId, reused: false };
@@ -471,7 +484,7 @@ export async function runCodingTurn(input: {
   fork?: boolean;
   ownerId?: string;
   hubRoute?: BuildEnvRoute;
-  persistFile?: (ownerId: string, path: string, content: string) => Promise<boolean>;
+  persistFile?: (ownerId: string, path: string, content: string, intent: KimiFileWriteIntent) => Promise<KimiFileWriteResult>;
   isHalted?: () => Promise<boolean>;
   onPermission?: (entry: { action: "file_read" | "file_write" | "terminal"; target: string; allowed: boolean; halted: boolean; detail: string }) => void;
 }): Promise<CodingTurn> {
@@ -499,7 +512,7 @@ export async function runCodingTurn(input: {
     handle.onPermission = input.onPermission;
     let requestDispatched = false;
     const receiptForTurn = (outcome: Partial<CodingTurn>): CodingTurn => {
-      const warnings = handle.receipts.filter(receipt => receipt.status !== "succeeded" && receipt.method !== "session/request_permission").map(receipt => `${receipt.method}${receipt.path ? ` (${receipt.path})` : ""}: ${receipt.detail || receipt.status}`);
+      const warnings = handle.receipts.filter(receipt => receipt.status !== "succeeded" && !(receipt.status === "replayed" && receipt.durable && receipt.localMaterialized) && receipt.method !== "session/request_permission").map(receipt => `${receipt.method}${receipt.path ? ` (${receipt.path})` : ""}: ${receipt.detail || receipt.status}`);
       if (warnings.length) appendCodingOutput(handle, `\n\nTool outcome warnings:\n${warnings.join("\n")}`);
       return {
         ...empty, sessionId, resumed: Boolean(input.resumeSessionId), reused, mode: handle.mode,
@@ -509,7 +522,7 @@ export async function runCodingTurn(input: {
         filesChanged: [...handle.changes.values()].filter(change => !change.beforeExists || change.before !== change.after),
         outputCharacters: handle.outputCharacters, outputComplete: handle.outputComplete,
         processNote: handle.stderr.trim().slice(0, 240),
-        output: (handle.output.trim() || (handle.receipts.some(receipt => receipt.method === "fs/write_text_file" && receipt.status === "succeeded") ? "A workspace file write was verified. Implementation verification is still pending." : outcome.ok ? "The coding request completed. No file write or implementation completion was verified." : "The coding request did not complete. Review the recorded tool outcomes before retrying.")) + (handle.outputComplete ? "" : "\n[Output exceeded the 1,000,000-character supported limit. This result is incomplete; do not treat it as full verification evidence.]"),
+        output: (handle.output.trim() || (handle.receipts.some(receipt => receipt.method === "fs/write_text_file" && (receipt.status === "succeeded" || (receipt.status === "replayed" && receipt.durable && receipt.localMaterialized))) ? "A workspace file write was verified. Implementation verification is still pending." : outcome.ok ? "The coding request completed. No file write or implementation completion was verified." : "The coding request did not complete. Review the recorded tool outcomes before retrying.")) + (handle.outputComplete ? "" : "\n[Output exceeded the 1,000,000-character supported limit. This result is incomplete; do not treat it as full verification evidence.]"),
         ...outcome,
       };
     };

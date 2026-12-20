@@ -25,6 +25,7 @@
     "visual:css-debt": "node scripts/visual/css-debt.mjs",
     "visual:css": "stylelint 'src/**/*.css'",
     "test": "node scripts/run-tests.mjs",
+    "test:kimi-postgres": "node --experimental-strip-types scripts/kimi-file-write-postgres.test.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "mcp:e2e": "node --experimental-strip-types scripts/mcp/e2e.mjs",

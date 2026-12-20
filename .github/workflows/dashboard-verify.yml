@@ -61,6 +61,10 @@ jobs:
           node-version: "24.24.0"
           cache: npm
       - run: npm ci
+      - name: Run Kimi write concurrency and rollback tests on real PostgreSQL
+        run: npm run test:kimi-postgres
+        env:
+          KIMI_TEST_DATABASE_URL: postgresql://rehearsal@localhost:${{ job.services.postgres.ports[5432] }}/postgres
       - run: |
           test -n "$REHEARSAL_CONTAINER"
           node scripts/rehearse-postgres.mjs "$REHEARSAL_PORT" previous-production "$REHEARSAL_CONTAINER"
