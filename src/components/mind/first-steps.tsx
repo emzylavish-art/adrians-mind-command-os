@@ -126,7 +126,7 @@ export function SignInGuide() {
       <figcaption className="text-sm leading-relaxed">
         <strong className="block">{step.title}</strong>
         <span>
-          {step.body} Password reset email is not set up.
+          {step.body} If password recovery is available, use Forgot password on the sign-in form.
         </span>
       </figcaption>
     </figure>

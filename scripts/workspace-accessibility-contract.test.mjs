@@ -51,3 +51,13 @@ test("onboarding announces both progress and guidance as steps change", () => {
   assert.match(announcement, /\{step\.body\}/);
   assert.match(announcement, /aria-hidden="true"/);
 });
+
+
+test("sign-in guidance does not claim recovery is unavailable without checking configuration", () => {
+  const source = read("src/components/mind/first-steps.tsx");
+  assert.doesNotMatch(source, /Password reset email is not set up/);
+  assert.match(source, /If password recovery is available, use Forgot password on the sign-in form\./);
+  const login = read("src/routes/login.tsx");
+  assert.match(login, /openRecovery=\{recoveryConfigured \? \(\) => setPasswordRecovery\(true\) : undefined\}/);
+  assert.match(login, /mode === "sign-in" && openRecovery &&/);
+});
