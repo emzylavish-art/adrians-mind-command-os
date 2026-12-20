@@ -110,7 +110,14 @@ async function downloadUrlToDataUrl(
       return { ok: false, error: `Downloading the generated image failed (HTTP ${response.status}).` };
     }
     const contentType = (response.headers.get("content-type") || "image/jpeg").split(";")[0]!.trim();
-    const buf = Buffer.from(await response.arrayBuffer());
+    let buf: Buffer;
+    try {
+      buf = Buffer.from(await response.arrayBuffer());
+    } catch {
+      // The image host answered 2xx; a body that breaks mid-read is a malformed
+      // reply, not a transport outage.
+      return { ok: false, error: "Could not download the generated image URL." };
+    }
     if (buf.byteLength > Math.floor(MAX_DATA_URL_CHARS * 0.75)) {
       return { ok: false, error: "Downloaded image exceeded the size cap." };
     }
@@ -283,7 +290,15 @@ export async function generateImagineImages(
       continue;
     }
     if (typeof row.url === "string" && row.url) {
-      const downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
+      let downloaded: Awaited<ReturnType<typeof downloadUrlToDataUrl>>;
+      try {
+        downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
+      } catch {
+        // The endpoint already answered 2xx: a local download fault is not an
+        // upstream outage, so release the half-open lease and return honestly.
+        circuits?.success(circuitKey);
+        return finish({ ok: false, error: "Could not download the generated image URL.", status: response.status });
+      }
       if (!downloaded.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: downloaded.error, status: response.status }); }
       images.push({ dataUrl: downloaded.dataUrl, mime: downloaded.mime, sourceUrl: row.url });
     }
@@ -490,7 +505,15 @@ export async function editImagineImage(
       continue;
     }
     if (typeof row.url === "string" && row.url) {
-      const downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
+      let downloaded: Awaited<ReturnType<typeof downloadUrlToDataUrl>>;
+      try {
+        downloaded = await downloadUrlToDataUrl(row.url, fetchImpl, options.lookup);
+      } catch {
+        // The endpoint already answered 2xx: a local download fault is not an
+        // upstream outage, so release the half-open lease and return honestly.
+        circuits?.success(circuitKey);
+        return finish({ ok: false, error: "Could not download the generated image URL.", status: response.status });
+      }
       if (!downloaded.ok) { circuits?.success(circuitKey); return finish({ ok: false, error: downloaded.error, status: response.status }); }
       images.push({ dataUrl: downloaded.dataUrl, mime: downloaded.mime, sourceUrl: row.url });
     }

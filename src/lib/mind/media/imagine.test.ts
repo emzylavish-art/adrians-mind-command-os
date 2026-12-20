@@ -296,3 +296,26 @@ describe("imagine trial resolution on non-outage answers", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx edit body is not an outage");
   });
 });
+
+describe("imagine half-open trial with a downloaded image URL", () => {
+  it("releases the trial when the generated image download body breaks mid-read", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const key = "owner:img-download:media:imagine";
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    circuits.failure(key, { status: 503 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls === 1) return new Response(JSON.stringify({ data: [{ url: "https://cdn.example/gen.png" }] }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(4)); c.error(new Error("body broke")); } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const result = await generateImagineImages({ prompt: "a red circle", n: 1 }, {
+      skipSpendControls: true, apiKey: "k", fetchImpl, circuits, circuitKey: key, lookup: async () => ["93.184.216.34"],
+    });
+    assert.equal(result.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx download whose body breaks is an answered malformed reply");
+  });
+});
