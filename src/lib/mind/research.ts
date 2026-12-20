@@ -355,6 +355,9 @@ async function performSingleSearch(input: {
       raw = await response.text();
     } catch (caught) {
       if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
+        // The deadline expired while reading an admitted body: that timeout is an
+        // upstream outage, so record it instead of holding a half-open lease.
+        circuits?.failure(circuitKey, { status: null });
         return { ok: false, configured: true, citations: [], error: SEARCH_TIMEOUT_REPLY };
       }
       // The status line already arrived: settle the trial on what the provider answered

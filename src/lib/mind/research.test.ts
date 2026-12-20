@@ -322,3 +322,24 @@ describe("owner-stopped research search trials", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "an owner stop is not an upstream outage");
   });
 });
+
+describe("research search body-read deadline", () => {
+  it("records an upstream failure when the configured search body read times out during a half-open trial", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 2_700_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-r4:research:configured";
+    const base = { query: "weather", endpoint: "https://search.example.test/query", key: "fixture-key", circuits, circuitKey: key };
+    await performSearch({ ...base, fetchImpl: (async () => new Response("", { status: 503 })) as unknown as typeof fetch });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOutBody = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => { throw new DOMException("The operation timed out", "TimeoutError"); },
+    })) as unknown as typeof fetch;
+    const result = await performSearch({ ...base, fetchImpl: timedOutBody });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout is an upstream outage, not a lease left held");
+  });
+});
