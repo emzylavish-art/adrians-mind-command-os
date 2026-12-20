@@ -15,7 +15,7 @@ for p in (_HERE, _HERE.parent / "speak_state"):
 
 pytest.importorskip("llama_cpp")
 
-from pipecat.frames.frames import TextFrame, TranscriptionFrame  # noqa: E402
+from pipecat.frames.frames import InterruptionFrame, TextFrame, TranscriptionFrame  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
 from pipecat.tests.utils import SleepFrame, run_test  # noqa: E402
 
@@ -43,3 +43,24 @@ def test_normalize_end_keeps_question_mark():
     assert normalize_end("ask not!") == "ask not"
     assert normalize_end("ask not. ") == "ask not"
     assert normalize_end("ask not?") == "ask not?"
+
+
+def test_local_llm_bargein_overlapping_turns_serialized():
+    """Barge-in mid-generation immediately followed by a new turn must not race on the
+    shared Llama C++ context (SIGABRT or silent empty reply) and must emit Turn 2's reply."""
+    llm = LocalLLM(max_tokens=32)
+    t1 = TranscriptionFrame(text="Count slowly from one to twenty.", user_id="u", timestamp="0")
+    inter = InterruptionFrame()
+    t2 = TranscriptionFrame(text="What is the weather like in Lagos?", user_id="u", timestamp="1")
+    down, _ = asyncio.run(
+        run_test(
+            Pipeline([llm]),
+            frames_to_send=[t1, SleepFrame(sleep=0.06), inter, t2, SleepFrame(sleep=5.0)],
+        )
+    )
+    replies = [f for f in down if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+    t2_replies = [f for f in replies if f.metadata.get(TURN_SRC_KEY) == t2.id]
+    assert llm.errors == 0
+    assert llm.cancelled >= 1
+    assert t2_replies, f"Turn 2 reply dropped after barge-in; got replies={replies}"
+    assert any(f.text.strip() for f in t2_replies)

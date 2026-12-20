@@ -1378,3 +1378,26 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 393.1 ms, `pipecat_ws` 10.1 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 48.3 ms).
   - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)** — `handoff_ambient` **4/4** (`preload_ms=837.62`, `handoff_3g_to_wifi_8k` `b1=245.25 ms` down from `485.22 ms` in Cycle 165, `handoff_wifi_to_3g_8k` `b1=164.09 ms, b2=450.73 ms`, `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[]`), `multiturn_3g` **4/4** (`preload_ms=656.08`, `phone_3g_8k_reverb_400ms__acoustic_bargein` `onset=267.50 ms, t2_v2v=265.32 ms`), `4g_louder_reverb` **6/6**; 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+### Cycle 167 — Serialize Shared `llama.cpp` Context & Immediate Stop Signaling in `LocalLLM`
+- **Diagnosis**:
+  - Investigated the rare silent turn-TTS dropout seen in Cycle 166 (`seed=160` Turn-1 `t1B=0` timeout) and reproduced an identical Turn-3 `t3B=0` dropout during a 15-seed `handoff_wifi_to_3g_8k` sweep (`seed=161`, `b2=768.02 ms`, `t3B=0`).
+  - Code audit of `server/whisper_loop/local_llm.py` revealed an unsynchronized concurrency bug on the shared cached `Llama` C++ instance (`_CACHE[str(path)]`):
+    1. `LocalLLM._generate` spawned a detached daemon `threading.Thread` calling `llm.create_chat_completion(...)` with no lock around the shared `Llama` object.
+    2. On `InterruptionFrame` (barge-in) or `cleanup()`, `self._gen` was incremented but the worker thread's `stop` `threading.Event` was not set until the next token arrived from `q.get()`, and the daemon thread was never waited on.
+    3. When a new turn (barge-in -> Turn 3) or back-to-back session (Turn 1) started while the prior daemon thread was still inside `llama_decode` / `create_chat_completion`, two threads touched the same stateful `Llama` KV-cache context simultaneously. A direct 2-thread reproduction on `load_llm()` aborted the process with **SIGABRT (exit 134)**; when it raised a Python/C++ exception instead, `try ... finally: q.put_nowait(None)` silently swallowed it and emitted 0 tokens (`t1B=0` / `t3B=0`).
+- **Implementation**:
+  - `server/whisper_loop/local_llm.py`:
+    - Added `_CACHE_LOCK` protecting `load_llm()` cache initialization and per-model `_MODEL_LOCKS` (`_lock_for(path)`) serializing `llm.create_chat_completion(...)` across overlapping turns and back-to-back sessions.
+    - Stored `self._stop: threading.Event | None` on `LocalLLM` and set it immediately on `InterruptionFrame`, new `TranscriptionFrame`, and `cleanup()`; inside `worker()`, check `if stop.is_set(): return` immediately after acquiring the model lock so cancelled turns exit in 0 ms without wasting prompt eval.
+    - Added `self.errors` counter in `worker()` instead of silently masking exceptions.
+  - `server/whisper_loop/test_local_llm.py`: added `test_local_llm_bargein_overlapping_turns_serialized` verifying mid-generation barge-in immediately followed by Turn 2 completes with `llm.errors == 0`, `llm.cancelled >= 1`, and a non-empty Turn-2 reply tagged with Turn 2's `id`.
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - Unit tests (`test_ws_server.py`, `test_whisper_stt_guard.py`, `test_echo_cancel.py`, `test_piper_tts.py`, `test_local_llm.py`): **75 passed** in 18.08 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 407.9 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.8 ms, `whisper_loop_fast` 54.0 ms).
+  - Full 14-profile loopback WS regression: **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle167.json`): **4/4 PASS** (`preload_ms=787.86`; `handoff_wifi_to_3g_8k` `b1=163.79 ms, t2_v2v=244.39 ms, b2=437.71 ms, t3_v2v=173.55 ms, bleed=0/0 B, post_t3_false=0, inter=2`; `handoff_3g_to_wifi_8k` `b1=326.75 ms, t2_v2v=293.34 ms, b2=323.38 ms, t3_v2v=152.17 ms, bleed=0/0 B, post_t3_false=0, inter=2`; `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[]`; `ambient_bursts_reverb_16k__acoustic_bargein` `b1=164.54 ms, t2_v2v=287.52 ms, b2=344.11 ms, t3_v2v=284.85 ms, bleed=0/0 B, post_t3_false=0, inter=2`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle167.json`): **4/4 PASS** (`preload_ms=794.99`; `phone_3g_8k_reverb_400ms__acoustic_bargein` `onset=286.09 ms, t2_v2v=239.14 ms, bleed=0 B`).
+    - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)**, 0 B bleed, 0 false echo-only STT hallucinations.
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+

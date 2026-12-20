@@ -33,18 +33,34 @@ PREFIX = "[whisper-llm] "
 CLAUSE_WORDS = 6
 SYSTEM = "You are a helpful voice assistant. Reply in one or two short spoken sentences."
 _CACHE: dict = {}
+_CACHE_LOCK = threading.Lock()
+_MODEL_LOCKS: dict[str, threading.Lock] = {}
 
 
 def model_available(path: Path = MODEL) -> bool:
     return path.is_file()
 
 
-def load_llm(path: Path = MODEL):
-    if str(path) not in _CACHE:
-        from llama_cpp import Llama
+def _lock_for(path: Path = MODEL) -> threading.Lock:
+    key = str(path)
+    with _CACHE_LOCK:
+        lock = _MODEL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _MODEL_LOCKS[key] = lock
+        return lock
 
-        _CACHE[str(path)] = Llama(model_path=str(path), n_ctx=512, n_threads=4, verbose=False)
-    return _CACHE[str(path)]
+
+def load_llm(path: Path = MODEL):
+    key = str(path)
+    with _CACHE_LOCK:
+        if key not in _CACHE:
+            from llama_cpp import Llama
+
+            _CACHE[key] = Llama(model_path=key, n_ctx=512, n_threads=4, verbose=False)
+        if key not in _MODEL_LOCKS:
+            _MODEL_LOCKS[key] = threading.Lock()
+        return _CACHE[key]
 
 
 def normalize_end(text: str) -> str:
@@ -74,32 +90,41 @@ class LocalLLM(FrameProcessor):
         self.replies: list[str] = []
         self.interrupted_replies: list[str] = []  # text generated before a barge-in cut the reply
         self.cancelled = 0
+        self.errors = 0
         self._task: asyncio.Task | None = None
+        self._stop: threading.Event | None = None
 
     def _reply(self, text: str, src_id: int) -> TextFrame:
         f = TextFrame(text=PREFIX + text)
         f.metadata[TURN_SRC_KEY] = src_id
         return f
 
-    async def _generate(self, user_text: str, src_id: int, gen: int, direction: FrameDirection):
+    async def _generate(self, user_text: str, src_id: int, gen: int, direction: FrameDirection, stop: threading.Event):
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
-        stop = threading.Event()
 
         def worker():
             try:
-                llm = load_llm(self.model_path)
-                if self.cold:
-                    llm.reset()
-                    llm.set_cache(None)
-                msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_text}]
-                for ch in llm.create_chat_completion(messages=msgs, max_tokens=self.max_tokens, stream=True, temperature=0):
+                # Serialize access to the shared cached Llama C++ context: overlapping
+                # barge-in/next-turn or back-to-back session threads otherwise race on
+                # the mutable KV cache (causing SIGABRT or silent empty replies).
+                with _lock_for(self.model_path):
                     if stop.is_set():
-                        break
-                    d = ch["choices"][0]["delta"].get("content")
-                    if d:
-                        loop.call_soon_threadsafe(q.put_nowait, d)
+                        return
+                    llm = load_llm(self.model_path)
+                    if self.cold:
+                        llm.reset()
+                        llm.set_cache(None)
+                    msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_text}]
+                    for ch in llm.create_chat_completion(messages=msgs, max_tokens=self.max_tokens, stream=True, temperature=0):
+                        if stop.is_set():
+                            break
+                        d = ch["choices"][0]["delta"].get("content")
+                        if d:
+                            loop.call_soon_threadsafe(q.put_nowait, d)
+            except Exception:
+                self.errors += 1
             finally:
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
@@ -130,6 +155,8 @@ class LocalLLM(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
+            if self._stop is not None:
+                self._stop.set()
             self._gen += 1
             self.cut_below_id = max(self.cut_below_id, frame.id)
             await self.push_frame(frame, direction)
@@ -140,13 +167,19 @@ class LocalLLM(FrameProcessor):
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
             if frame.id >= self.cut_below_id and frame.text.strip():
+                if self._stop is not None:
+                    self._stop.set()
                 self._gen += 1
+                stop = threading.Event()
+                self._stop = stop
                 text = normalize_end(frame.text) if setting("VS_LLM_STRIP_END") == "1" else frame.text
-                self._task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction))
+                self._task = asyncio.create_task(self._generate(text, frame.id, self._gen, direction, stop))
             return
         await self.push_frame(frame, direction)
 
     async def cleanup(self):
+        if self._stop is not None:
+            self._stop.set()
         self._gen += 1
         if self._task:
             await asyncio.gather(self._task, return_exceptions=True)
