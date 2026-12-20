@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "objective": "Create a source-backed capability matrix with a functional owner and evidence for every registered repository integration, while distinguishing implemented code from live connectivity.",
+  "constraints": "Documentation-only changes. Do not activate integrations, call external services, inspect or expose credentials, alter provider settings, touch production, or access protected Supabase projects. Do not treat catalog entries, OAuth scaffolding, package installation, tests, or historical connection notes as proof of a live service. Do not invent named human owners; assign functional roles from repository metadata where possible and mark missing human assignment explicitly. Preserve the completed Windows installer audit and the just-closed P1 execution-contract work.",
+  "sourceOfTruth": "Branch dashboard/evolution-5h at baseline 59b54cdb357e33c620482bcae6f0dfcdb110002a; local HEAD and origin/dashboard/evolution-5h matched before this task. The current task changes only docs/INTEGRATIONS.md, docs/IMPLEMENTATION_BACKLOG.md, and this task record. Primary inventories are tools/integrations/catalog.json, tools/registry.json, team/manifest.json, tools/bootstrap/upstream-sources.json, and current first-party source adapters.",
+  "scope": "Documentation-only closeout of the P0 integration capability matrix. Cover every activation-catalog, tool-registry, and team catalog row, plus first-party account OAuth, provider/runtime, browser/device, MCP and directory discovery, search, knowledge, media-storage, persistence, Nuance Live, and notification paths found in source. Deduplicate overlaps by normalized display name while preserving restricted, unresolved, source-only, policy-only, and repository-native entries. User skipped the clarification prompt; full repository coverage and functional-role/component ownership remain safe assumptions, not user-confirmed decisions; no human owner is invented.",
+  "acceptanceCriteria": [
+    "Every row from tools/integrations/catalog.json and tools/registry.json is accounted for, including source-only, restricted, unresolved, policy-only, and repo-native entries; overlaps are not silently omitted.",
+    "The team/manifest.json catalog and discovered first-party OAuth, provider/runtime, browser/device, MCP, search, knowledge, persistence, Nuance Live, notification, and media-storage surfaces are represented or explicitly scoped as discovery-only/unsupported.",
+    "Each matrix row names a functional owner role/component only where metadata or source evidence supports it, links concrete repository evidence, and separates implementation/configuration/discovery from verified live connectivity.",
+    "The document states its snapshot/revision, coverage boundary, status vocabulary, ownership assumption, evidence limitations, and maintenance path; historical/live notes are not reused as current connectivity proof.",
+    "Only this P0 backlog item is checked; no service, credential, provider setting, production deployment, or protected external project is changed.",
+    "Validate inventory names/counts, JSON inputs, relative links and documentation formatting; run applicable documentation checks and the APEX gate, review the final diff, then commit and push without force and verify exact local/remote branch heads."
+  ],
+  "implementation": {
+    "summary": "Drafted the 39-identity catalog-union matrix (17 activation-catalog rows, 29 tool-registry rows, 25 team-catalog rows), linked evidence, distinguished implementation/configuration/discovery from live verification, and added reviewed first-party OAuth/provider/runtime/browser-device/MCP/search/knowledge/persistence/media/notification coverage. Reconciled Supabase/Better Auth login identity providers, configured search, official MCP Registry discovery, Nuance Live, and Moonshot saved Build metadata whose runtimeUse is not_injected. Local documentation and inventory validation passed; the staged APEX gate passed (no engineering code/config changes detected); final commit/push remains pending.",
+    "files": [
+      "docs/INTEGRATIONS.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ],
+    "documentationFiles": [
+      "docs/INTEGRATIONS.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "Read AGENTS.md, APEX_ENGINEERING.md, APEX_AUTONOMOUS_EXECUTION_V3.md, and .agents/skills/apex-engineering/SKILL.md.",
+    "Confirmed the current branch is dashboard/evolution-5h at baseline commit 59b54cdb357e33c620482bcae6f0dfcdb110002a; the previous task record states local and origin heads matched before this task.",
+    "Inventory reconciliation passed: source JSON counts are 17, 29, and 25; exact normalized-name union is 39 matrix rows; registry/team functional owners match; each canonical row has linked source evidence.",
+    "First-party account OAuth connector display-name check passed for all eight IDs; login OAuth broker, generic configured/xAI search, official MCP Registry, Nuance, notifications, and Moonshot Build source coverage checks passed.",
+    "Custom Markdown validation passed: 319 local links in docs/INTEGRATIONS.md and 9 in docs/IMPLEMENTATION_BACKLOG.md resolve; inline repository paths exist; matrix tables have four columns.",
+    "npx prettier --check docs/INTEGRATIONS.md docs/IMPLEMENTATION_BACKLOG.md passed. The first check flagged table alignment; prettier-ignore directives preserved compact matrix tables and the recheck passed.",
+    "git diff --check passed.",
+    "python -m json.tool parsed all three inventories, tools/bootstrap/upstream-sources.json, and this task record successfully.",
+    "python tools/bootstrap/validate_bootstrap.py passed; python team/validate_manifest.py reported ready and validated 17 agents, 17 callable tool declarations, 29 registry entries, and 17 upstream source checkouts.",
+    "npm run apex:skill:check passed, verifying 11 repository/host discovery entry points, including V3.",
+    "npm run apex:guard passed; it reported no engineering code/config/instruction/workflow changes and verified APEX contract integrity. Final diff review, commit, push, and exact remote-head verification remain pending.",
+    "Staged diff review confirmed exactly three intended paths (the matrix, one P0 backlog checkbox, and this task record); git ls-remote origin refs/heads/dashboard/evolution-5h returned 59b54cdb357e33c620482bcae6f0dfcdb110002a, matching local HEAD before the commit."
+  ],
+  "risks": "No external account/provider connectivity was tested, no credentials were inspected, and no third-party service or protected Supabase project was contacted. Several integrations remain source-only, restricted, unresolved, user-configured, or unverified. Functional roles do not provide named human accountability; the source catalogs disagree about some upstream install status.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "validated-awaiting-commit-push",
+    "lastSuccessfulAction": "Exact 39-name catalog and owner reconciliation, first-party connector/auth and search/MCP/Nuance/notification/Build coverage, relative links, repository paths, Markdown table shape and Prettier all passed; bootstrap and team metadata validators passed; the staged APEX gate passed and reported no engineering code/config changes.",
+    "lastFailedAction": "The first Prettier check flagged compact Markdown table alignment. Adding prettier-ignore directives kept the wide tables readable, and the subsequent formatting check passed.",
+    "nextAction": "Commit the reviewed staged changes, push dashboard/evolution-5h without force, and verify the remote branch head; stop if the normal push rejects a remote divergence."
+  }
+}
