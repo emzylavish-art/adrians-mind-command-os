@@ -16,6 +16,11 @@ const STOP = read("agent/windows/Emergency-Stop.ps1");
 const NSIS = read("agent/windows/AdriansMind.nsi");
 const PAIRING_SERVER = read("src/lib/mind/pairing/pairing.server.ts");
 const PC_REGISTER = read("src/routes/api/mind/pc/register.ts");
+const INTEGRITY = read("src/lib/mind/pairing/integrity.ts");
+const PAIR_NOW = read("agent/windows/Pair-Now.ps1");
+const WINDOWS_FIXTURE = read("scripts/agent/windows-installer-fixture-server.mjs");
+const WINDOWS_SMOKE = read("scripts/agent/windows-installer-smoke.ps1");
+const WINDOWS_WORKFLOW = read(".github/workflows/windows-installer-validation.yml");
 
 function indexOfOrFail(text, fragment, label = fragment) {
   const index = text.indexOf(fragment);
@@ -169,6 +174,30 @@ test("post-handshake rollback calls the pairing stop and Build self-unregister c
   assert.match(selfDelete, /query\.get\("self"\) === "1"/);
   assert.match(selfDelete, /findAgentByToken\(bearer\)/);
   assert.match(selfDelete, /unregisterAgent\(agent\.ownerId, agent\.id\)/);
+});
+
+test("disposable Windows lifecycle workflow uses a Pair-Now-compatible loopback fixture and injected failures", () => {
+  assert.match(WINDOWS_FIXTURE, /server\.listen\(0, "127\.0\.0\.1"/);
+  assert.match(WINDOWS_FIXTURE, /const TEST_PAIRING_CODE = "TEST-2345"/);
+  assert.ok(INTEGRITY.includes('return `mind-agent-manifest|v=${manifest.version}|${lines.join("|")}`;'));
+  assert.match(PAIR_NOW, /\^\[ABCDEFGHJKLMNPQRSTUVWXYZ23456789\]\{4\}-\[ABCDEFGHJKLMNPQRSTUVWXYZ23456789\]\{4\}\$/);
+  assert.match("TEST-2345", /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/);
+  assert.match(WINDOWS_FIXTURE, /body\.code !== TEST_PAIRING_CODE/);
+  assert.match(WINDOWS_FIXTURE, /manifest-signature-invalid/);
+  assert.match(WINDOWS_FIXTURE, /handshake-response-lost/);
+  assert.doesNotMatch(WINDOWS_FIXTURE, /adrians-mind\.vercel\.app/i);
+  assert.match(WINDOWS_SMOKE, /function global:Start-Process/);
+  assert.match(WINDOWS_SMOKE, /function global:Get-CimInstance/);
+  assert.match(WINDOWS_SMOKE, /both-revokes-fail/);
+  assert.match(WINDOWS_SMOKE, /handshake-response-lost/);
+  assert.match(WINDOWS_SMOKE, /-ReturnToCaller -LocalOnly/);
+  assert.match(WINDOWS_WORKFLOW, /"on":/);
+  assert.match(WINDOWS_WORKFLOW, /pull_request:/);
+  assert.match(WINDOWS_WORKFLOW, /runs-on: windows-latest/);
+  assert.match(WINDOWS_WORKFLOW, /makensis/);
+  assert.match(WINDOWS_WORKFLOW, /windows-installer-smoke\.ps1/);
+  assert.match(WINDOWS_WORKFLOW, /permissions:\s+contents: read/);
+  assert.doesNotMatch(WINDOWS_WORKFLOW, /secrets\.|deploy|publish/i);
 });
 
 test("generated serverless agent text exactly matches the Windows source files", () => {

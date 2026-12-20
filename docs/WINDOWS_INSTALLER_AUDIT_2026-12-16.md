@@ -4,9 +4,9 @@
 
 ## Scope and method
 
-Reviewed `agent/windows/AdriansMind.nsi`, `Install-MindAgent.ps1`, `Pair-Now.ps1`, `Uninstall-MindAgent.ps1`, `Emergency-Stop.ps1`, the Windows README, the pairing-manifest route and verifier, the generated serverless agent-file copy, and existing test coverage. Added cross-platform source-contract tests for ordering, status propagation, stop behavior, and embedded-copy equality.
+Reviewed `agent/windows/AdriansMind.nsi`, `Install-MindAgent.ps1`, `Pair-Now.ps1`, `Uninstall-MindAgent.ps1`, `Emergency-Stop.ps1`, the Windows README, the pairing-manifest route and verifier, the generated serverless agent-file copy, and existing test coverage. Added cross-platform source-contract and fake-dashboard tests, plus a disposable-Windows PowerShell smoke harness and CI workflow for NSIS compile/install/uninstall and injected pairing/rollback failures.
 
-This is static evidence only. The current host is Linux with Node `v20.20.2`. It has no `pwsh`, `powershell`, `wine`, Docker/Podman, or `makensis`. PowerShell parsing/execution, NSIS compilation, registry/ACL behavior, process-tree termination, actual HTTP revocation, and install/uninstall execution have not been verified on Windows. No device, pairing code, production account, or live pairing request was used.
+Linux-side source/fixture tests have run, but native Windows behavior remains unverified. The current host is Linux with Node `v20.20.2`; it has no `pwsh`, `powershell`, `wine`, Docker/Podman, or `makensis`. PowerShell parsing/execution, NSIS compilation, registry/ACL behavior, process-tree termination, and install/uninstall execution have not been verified on Windows. Only the fake `TEST-2345` code and test-only tokens were used against the loopback fixture; no real device, production pairing code/account/endpoint, live pairing request, or deployment was used.
 
 ## Findings and changes
 
@@ -46,15 +46,24 @@ The stop script now writes `EMERGENCY_STOP`, finds only `powershell.exe` process
 
 The script's WMI/CIM visibility, command-line matching, `taskkill` exit behavior, and Windows PowerShell exit codes have not been runtime-tested.
 
+## Deterministic fixture and Windows gate
+
+`scripts/agent/windows-installer-fixture-server.mjs` is a fake dashboard that binds only to `127.0.0.1` on an ephemeral port. It signs the repository's current Windows file hashes with an embedded **test-only** HMAC key, verifies submitted hashes, accepts only the Pair-Now-format code `TEST-2345`, issues conspicuously fake device credentials, and counts revoke attempts without retaining tokens. Its modes inject invalid manifest signatures, rejected handshakes, a server-accepted handshake whose response is lost, a successful response missing its token, and independent device/Build revoke failures. It never calls production routes or uses a production credential.
+
+`scripts/agent/windows-installer-smoke.ps1` is intended only for a disposable Windows account/runner. It starts that loopback fixture, snapshots and restores the current user's Startup registry value, isolates `%LOCALAPPDATA%`/`%USERPROFILE%` under a temporary folder, and replaces the worker `Start-Process` launch with a test function. It exercises the actual installer scripts with test-only credentials, checks rollback and state restoration, and runs the compiled NSIS installer/uninstaller including an injected cleanup-failure case. It does **not** launch the agent worker, pair a real device, or test the production service.
+
+`.github/workflows/windows-installer-validation.yml` adds a Windows-hosted gate that installs NSIS, compiles `AdriansMind.nsi`, runs the Node fixture contracts, and invokes the PowerShell lifecycle harness on relevant changes. This workflow has been added but has not run yet; its existence is not Windows evidence. The harness still needs review and execution on a native disposable Windows runner before the P0 can close.
+
 ## Available verification
 
-- `node scripts/embed-agent-files.mjs` — wrote the five generated serverless agent files.
-- `node --test scripts/agent/windows-installer-contract.test.mjs scripts/apex-guard.test.mjs` — **16 passed, 0 failed**. These are static/source-contract tests, not PowerShell or NSIS integration tests.
-- The contract test verifies signed-manifest ordering, the NSIS URL-only preflight before pairing-code persistence, uninstall helper/status ordering, local-stop-before-network ordering, and exact embedded-copy equality.
-- `npm run apex:guard` — passed; all 8 changed engineering paths are covered by the task record. The touched Markdown relative-link check, task-record JSON parse, and staged whitespace check also passed.
-- `npm run test` — exited `9`; the spawned Node `v20.20.2` rejected `--experimental-strip-types` (`bad option`). The repository-wide Node 22 suite and TypeScript-based pairing-manifest tests have not been rerun in this environment.
-- Native disposable-Windows installation, uninstallation, emergency stop, and NSIS compilation: **not run; unavailable on this host**.
+- `node --test scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.test.mjs` — **13 passed, 0 failed** on Linux. This verifies source ordering, embedded-file parity, loopback fixture signatures/hashes, fixed Pair-Now-compatible code, handshake and revocation failure modes, and safety assertions. It does not parse or execute PowerShell or compile NSIS.
+- The focused Node tests plus `scripts/apex-guard.test.mjs` — **23 passed, 0 failed**; `npm run apex:guard` — passed for the five staged engineering files.
+- `node --check` on the three modified/new Node test/fixture files — passed; staged whitespace and task-record JSON checks passed.
+- The PowerShell harness and workflow have only received source review and YAML parsing here; neither has executed. Node `v20.20.2` is available, but no `pwsh`, Windows PowerShell, `makensis`, Wine, Docker, or Podman is installed.
+- Earlier focused pairing emergency-stop/handshake tests via a temporary TypeScript transpile loader — **11 passed, 0 failed**. These do not exercise the PowerShell/NSIS lifecycle.
+- `npm run test` — previously exited `9`; the spawned Node `v20.20.2` rejected `--experimental-strip-types` (`bad option`). The repository-wide Node 22 suite remains unavailable through that command in this environment.
+- No real device or production pairing code, account, endpoint, or deployment was used. The fixture's fake code and test tokens are not production credentials.
 
 ## Close-out decision
 
-Keep the Windows installer P0 backlog item unchecked. First obtain a disposable Windows environment, compile the NSIS installer, and execute install, preflight rejection, successful pairing with a test-only service, failure after handshake, uninstallation with and without the per-user agent directory, local process termination, and offline server-revocation behavior. Exercise the post-handshake rollback paths and record exact Windows evidence before marking the item complete. Do not describe this source audit as a Windows pass.
+Keep the Windows installer P0 backlog item unchecked. Run the new workflow on a disposable Windows runner, resolve any PowerShell/NSIS/runtime failures, and record the actual run result. Confirm successful NSIS compilation, silent install/uninstall, failure-preserving cleanup behavior, local stop, successful re-pair, post-handshake rollback, independent revoke failures, invalid manifest, rejected handshake, and the lost-response limitation. Do not describe Linux fixture tests or an unexecuted workflow as a Windows pass.

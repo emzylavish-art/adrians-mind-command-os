@@ -1,0 +1,89 @@
+name: Windows installer lifecycle validation
+
+"on":
+  pull_request:
+    paths:
+      - "agent/windows/**"
+      - "scripts/agent/windows-installer-*.mjs"
+      - "scripts/agent/windows-installer-smoke.ps1"
+      - "src/lib/mind/pairing/agent-file-text.ts"
+      - ".github/workflows/windows-installer-validation.yml"
+  push:
+    branches: ["dashboard/evolution-5h"]
+    paths:
+      - "agent/windows/**"
+      - "scripts/agent/windows-installer-*.mjs"
+      - "scripts/agent/windows-installer-smoke.ps1"
+      - "src/lib/mind/pairing/agent-file-text.ts"
+      - ".github/workflows/windows-installer-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    name: disposable-windows-installer-lifecycle
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout candidate revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node for the loopback fixture dashboard
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install NSIS on the disposable runner
+        shell: powershell
+        run: |
+          choco install nsis --yes --no-progress
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if ($makensis) { $path = $makensis.Source }
+          else { $path = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1 }
+          if (-not $path) { throw "makensis.exe was not found after installing NSIS." }
+          [System.IO.File]::AppendAllText(
+            $env:GITHUB_ENV,
+            "NSIS_MAKENSIS=$path`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Compile the Unicode NSIS installer
+        shell: powershell
+        run: |
+          Push-Location agent/windows
+          try {
+            & $env:NSIS_MAKENSIS /V2 AdriansMind.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis exited with $LASTEXITCODE" }
+            $built = Join-Path (Get-Location) "AdriansMind-Build-Companion.exe"
+            if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "NSIS output was not produced." }
+            Copy-Item -LiteralPath $built -Destination (Join-Path $env:RUNNER_TEMP "AdriansMind-Build-Companion.exe") -Force
+            Remove-Item -LiteralPath $built -Force
+          } finally {
+            Pop-Location
+          }
+
+      - name: Run cross-platform installer and fixture-server contracts
+        shell: powershell
+        run: node --test scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.test.mjs
+
+      - name: Run disposable Windows install, uninstall, stop and failure tests
+        shell: powershell
+        run: |
+          & .\scripts\agent\windows-installer-smoke.ps1 `
+            -RepositoryRoot $PWD.Path `
+            -CompiledInstallerPath (Join-Path $env:RUNNER_TEMP "AdriansMind-Build-Companion.exe") `
+            -NodePath (Get-Command node).Source

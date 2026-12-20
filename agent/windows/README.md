@@ -57,6 +57,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Uninstall-MindAgent.ps1
 
 The NSIS uninstaller invokes the same per-user cleanup helper before deleting its bundled scripts. If stopping the worker, removing the current-user Startup entry, or deleting per-user state fails, the helper returns a failure and NSIS leaves its files in place so cleanup can be retried. Remote-revocation warnings do not prevent local cleanup; revoke any unconfirmed server credential from the owner account.
 
+## Lifecycle validation (maintainers)
+
+The Linux-safe fake dashboard is `scripts/agent/windows-installer-fixture-server.mjs`. It binds to loopback only, accepts the non-production test code `TEST-2345`, issues fake credentials, and supports manifest, handshake, and revocation failure injection. Run its cross-platform contracts with:
+
+```sh
+node --test scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.test.mjs
+```
+
+`.github/workflows/windows-installer-validation.yml` adds a native `windows-latest` gate that compiles the NSIS installer and runs `scripts/agent/windows-installer-smoke.ps1` against a disposable profile and the loopback fixture. The smoke script stubs the worker process launch and restores the current-user Startup value; it is for a disposable Windows runner/account only, not a user's daily machine. The workflow has not yet completed a native run. Keep the Windows installer P0 open until the NSIS/PowerShell job passes and its failure-path evidence is reviewed. No production pairing, device, account, or endpoint is used by these tests.
+
 ## Hardening notes
 
 - Use the exact paired dashboard HTTPS origin, or loopback HTTP for local development. The Companion refuses redirects for pairing, job polling, cancellation checks, and event and result delivery. Use the final dashboard URL when pairing.

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "objective": "Continue the Windows installer lifecycle audit by adding best-effort post-handshake rollback, protecting existing local state, validating re-pair/emergency-stop interactions, and preserving the open native-Windows P0.",
-  "constraints": "No real device, pairing code, owner token, production account or live pairing call. Preserve per-user security boundaries and server-signed integrity checks. Do not claim Windows runtime behavior from Linux/static tests. Never expose credential values or disable Windows security. Keep the P0 backlog item unchecked unless the required disposable-Windows path tests actually run.",
-  "sourceOfTruth": "Branch dashboard/evolution-5h at verified starting HEAD f5926105b1478372ba64ee39014314c266bc349e; agent/windows NSIS/PowerShell sources, pairing and Build-revocation routes, generated agent text, focused contract/unit tests, and current host capabilities.",
-  "scope": "Continue from the pushed signed-manifest preflight, NSIS cleanup/status propagation and local-first emergency stop. Add post-handshake rollback for new device and optional Build credentials, snapshot/restore prior config and Startup state on failed re-install, clear the local stop marker only after config persistence, validate re-pair behavior, regenerate embedded agent copies, add contract/unit tests, and record limits. Do not pair a real device, call production pairing, deploy, or check off the Windows P0 without disposable-Windows/NSIS execution.",
+  "objective": "Continue the Windows installer lifecycle audit beyond the pushed rollback implementation by building a deterministic test-only fake-dashboard harness, failure injection, and a disposable-Windows NSIS/PowerShell validation gate while preserving the open native-Windows P0.",
+  "constraints": "No real device, production pairing code, owner token, production account, production endpoint, or deployment. The fixture may use conspicuously fake test-only credentials and the fixed local-only code TEST-2345. Preserve per-user security boundaries and server-signed integrity checks. Do not claim Windows runtime behavior from Linux/static tests. Never expose credentials or disable Windows security. Keep the P0 unchecked until the native disposable-Windows paths actually run and are reviewed.",
+  "sourceOfTruth": "Branch dashboard/evolution-5h at verified starting HEAD 66381ee3d5eaa600478438da12c4bfdfdfd8999e; agent/windows NSIS/PowerShell sources, pairing and Build-revocation routes, generated agent text, focused contract/unit tests, new loopback fake-dashboard harness, and current host capabilities.",
+  "scope": "Continue from the pushed signed-manifest preflight, NSIS cleanup/status propagation, local-first emergency stop, and post-handshake rollback. Add a deterministic loopback-only dashboard with test-key manifest signing and fixed test code; inject manifest, handshake, and independent revocation failures; add a Windows-only smoke harness and CI job for NSIS compile/install/uninstall and script rollback paths. Keep the worker process stubbed and profile/credentials test-only. Do not pair a real device, call production pairing, deploy, or check off the Windows P0 without disposable-Windows/NSIS execution.",
   "acceptanceCriteria": [
     "Signed-bundle verification remains ahead of pairing-code persistence, key generation, handshake, config persistence and startup registration.",
     "A successful handshake response is validated; if the new config reached disk, later install failures attempt local-only stop before remote device revocation, and attempt Build-credential rollback unless the supplied token exactly matches one in the previous config.",
@@ -11,16 +11,18 @@
     "Re-pair/emergency-stop unit coverage proves an owner-cleared stop requires a fresh token and does not reactivate the revoked token; static contracts cover route request/response shapes and ordering.",
     "Generated embedded agent text exactly matches source; focused contract tests, relevant pairing tests, JSON/whitespace checks and the staged APEX gate pass, with unavailable full-suite/runtime checks recorded honestly.",
     "Disposable Windows validation remains mandatory: compile NSIS and exercise install, uninstall, stop, post-handshake failure, re-pair and rollback-failure paths before checking the P0 item.",
-    "Commit and push changes without force, verify exact remote HEAD, and do not use real devices, production pairing or deployment."
+    "Commit and push changes without force, verify exact remote HEAD, and do not use real devices, production pairing or deployment.",
+    "The fake dashboard listens only on loopback, accepts only TEST-2345 and test-only tokens, does not store credential values, and deterministically injects invalid-manifest, rejected/lost/incomplete-handshake, and device/Build-revocation failure modes.",
+    "The disposable-Windows harness compiles/runs the actual NSIS and PowerShell lifecycle against only the loopback fixture, isolates profile data, restores the Startup value, and stubs worker launch; a Windows CI gate is added but the P0 stays open until its native run passes and is reviewed."
   ],
   "implementation": {
-    "summary": "Added best-effort post-handshake rollback, response validation, in-memory snapshot/restore for prior config and Startup state, preservation of a supplied Build token when it exactly matches a parsed prior config, stop-marker ordering, and static/dynamic re-pair coverage. Embedded copies are synchronized. The rollback extension is committed and pushed as 8adccf6fa17986ec7a4ae8493ad295a59abc8018; native Windows/NSIS validation is still outstanding and the P0 remains open.",
+    "summary": "Earlier signed-bundle preflight, uninstall/status, local-first stop, and best-effort post-handshake rollback work remains committed and pushed. The current continuation adds a loopback-only fake dashboard with test-key manifest signing, TEST-2345 validation, no credential retention, and injected manifest/handshake/device/Build revoke modes; Node fixture/contract tests; a disposable-Windows PowerShell smoke harness; a windows-latest workflow to compile NSIS and run it. Linux fixture/source tests pass; PowerShell and NSIS have not run on Windows, so the P0 remains open.",
     "files": [
-      "agent/windows/Emergency-Stop.ps1",
-      "agent/windows/Install-MindAgent.ps1",
+      ".github/workflows/windows-installer-validation.yml",
       "scripts/agent/windows-installer-contract.test.mjs",
-      "src/lib/mind/pairing/agent-file-text.ts",
-      "src/lib/mind/pairing/emergency-stop.test.ts"
+      "scripts/agent/windows-installer-fixture-server.mjs",
+      "scripts/agent/windows-installer-fixture-server.test.mjs",
+      "scripts/agent/windows-installer-smoke.ps1"
     ],
     "documentationFiles": [
       "agent/windows/README.md",
@@ -31,24 +33,36 @@
   "verification": [
     "Verified the branch dashboard/evolution-5h started this continuation clean at f5926105b1478372ba64ee39014314c266bc349e with local/remote HEAD matching.",
     "Reviewed POST /api/mind/pairing/stop: it accepts body.token and reports ok after engageDeviceEmergencyStop revokes/halts that device; reviewed DELETE /api/mind/pc/register?self=1: it authenticates the bearer agent token and unregisters that agent.",
-    "node scripts/embed-agent-files.mjs \u2014 wrote five generated agent files; the focused contract test confirms exact equality with their sources.",
-    "node --test scripts/agent/windows-installer-contract.test.mjs scripts/apex-guard.test.mjs \u2014 17 passed, 0 failed after the latest rollback and test changes.",
-    "A temporary Node ESM loader using the repository TypeScript compiler transpileModule ran src/lib/mind/pairing/emergency-stop.test.ts and src/lib/mind/pairing/handshake.test.ts \u2014 11 passed, 0 failed, including fresh re-pair after a human clear and non-revival of the revoked token. This is a focused Linux logic test, not native PowerShell validation.",
+    "node scripts/embed-agent-files.mjs — wrote five generated agent files; the focused contract test confirms exact equality with their sources.",
+    "node --test scripts/agent/windows-installer-contract.test.mjs scripts/apex-guard.test.mjs — 17 passed, 0 failed after the latest rollback and test changes.",
+    "A temporary Node ESM loader using the repository TypeScript compiler transpileModule ran src/lib/mind/pairing/emergency-stop.test.ts and src/lib/mind/pairing/handshake.test.ts — 11 passed, 0 failed, including fresh re-pair after a human clear and non-revival of the revoked token. This is a focused Linux logic test, not native PowerShell validation.",
     "Earlier npm run test exited 9 because Node v20.20.2 rejects --experimental-strip-types (bad option); the full repository suite remains unavailable on this runtime.",
     "Native PowerShell, Wine, a container runtime and makensis are unavailable; no PowerShell parse/execute or NSIS compilation/install/uninstall/stop test has run.",
-    "No device, pairing code, owner token, production pairing call or deployment was used.",
-    "node --check scripts/agent/windows-installer-contract.test.mjs \u2014 passed.",
-    "jq empty .apex/records/2026-12-16-p0-windows-installer-audit.json and git diff --cached --check \u2014 passed.",
-    "npm run apex:guard \u2014 passed on the staged set; exactly five changed engineering files are declared by this record.",
+    "No real device or production pairing code, owner token, production pairing call or deployment was used.",
+    "node --check scripts/agent/windows-installer-contract.test.mjs — passed.",
+    "jq empty .apex/records/2026-12-16-p0-windows-installer-audit.json and git diff --cached --check — passed.",
+    "npm run apex:guard — passed on the staged set; exactly five changed engineering files are declared by this record.",
     "Committed as 8adccf6fa17986ec7a4ae8493ad295a59abc8018 with message fix(windows): roll back failed post-handshake installs.",
-    "Pushed without force to origin/dashboard/evolution-5h; git ls-remote matched 8adccf6fa17986ec7a4ae8493ad295a59abc8018 immediately after the implementation push."
+    "Pushed without force to origin/dashboard/evolution-5h; git ls-remote matched 8adccf6fa17986ec7a4ae8493ad295a59abc8018 immediately after the implementation push.",
+    "At the start of the harness continuation, local and remote dashboard/evolution-5h matched cleanly at 66381ee3d5eaa600478438da12c4bfdfdfd8999e.",
+    "node --test scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.test.mjs — 13 passed, 0 failed. Covers manifest signing/hash verification, tamper rejection, fixed Pair-Now-compatible code TEST-2345, rejected and lost handshake responses, and independent revoke-failure injection.",
+    "node --check scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.mjs scripts/agent/windows-installer-fixture-server.test.mjs — passed.",
+    "python3 yaml.safe_load parsed .github/workflows/windows-installer-validation.yml and its job structure. This is syntax parsing only, not GitHub Actions execution or actionlint validation.",
+    "Added scripts/agent/windows-installer-smoke.ps1 to exercise NSIS silent install/uninstall and failure propagation, local stop, re-pair, post-handshake rollback/restoration, independent revoke failures, invalid manifest, rejected/lost/incomplete handshake responses. It is source-reviewed only and intentionally stubs Start-Process; it has not executed.",
+    "Added .github/workflows/windows-installer-validation.yml to install NSIS on windows-latest, compile AdriansMind.nsi, run Node contracts, and invoke the PowerShell smoke harness. The workflow itself has not run yet.",
+    "Native PowerShell, Wine, Docker/Podman, and makensis remain unavailable on this Linux host; no PowerShell parse/execute or NSIS compile/install/uninstall/stop test occurred.",
+    "No real device, production pairing code, owner token, production pairing request, production endpoint, or deployment was used; only local test strings and loopback HTTP were added.",
+    "node --test scripts/agent/windows-installer-contract.test.mjs scripts/agent/windows-installer-fixture-server.test.mjs scripts/apex-guard.test.mjs — 23 passed, 0 failed (13 fixture/contracts plus 10 APEX guard tests).",
+    "npm run apex:guard — passed on the staged change: exactly five engineering files are covered by the current task record.",
+    "git diff --cached --check and jq empty .apex/records/2026-12-16-p0-windows-installer-audit.json — passed after staging.",
+    "Started the standalone fixture process on Linux, confirmed it bound to 127.0.0.1 and returned initial state from /__test/state, stopped the process, and removed its readiness file."
   ],
-  "risks": "Static contracts and Linux pairing tests do not establish PowerShell 5.1 parsing, NSIS compilation/exit-code behavior, registry/ACL/file replacement/process-tree termination, endpoint behavior from Windows, or real network revocation. Rollback is best-effort: if the handshake response is lost after server acceptance, local stop fails, a remote revoke fails, or previous-state restoration fails, manual owner revocation/cleanup may be required. A preserved prior config remains locally stopped after rollback. The manifest flow still is not an independent Authenticode trust anchor. Keep the Windows P0 open.",
+  "risks": "Static contracts and Linux fake-dashboard tests do not establish PowerShell 5.1 parsing/execution, NSIS compilation/exit-code behavior, registry/ACL/file replacement/process-tree termination, or actual Windows HTTP behavior. The new Windows workflow/harness has not run. The harness deliberately stubs worker launch, touches current-user registry/Start Menu on its disposable account, and must only run on a disposable Windows runner. Rollback remains best-effort: a lost handshake response after server acceptance, local stop failure, remote revoke failure, or prior-state restoration failure may need manual owner revocation/cleanup. A preserved prior config remains locally stopped after rollback. The manifest flow is not an independent Authenticode trust anchor. Keep the Windows P0 open.",
   "missionState": {
     "state": "IN PROGRESS",
-    "phase": "post-handshake-rollback-committed-pushed-pending-native-windows-validation",
-    "lastSuccessfulAction": "Committed and pushed 8adccf6fa17986ec7a4ae8493ad295a59abc8018 after passing focused static tests 17/17, pairing emergency-stop/handshake tests 11/11, generated-copy parity and the staged APEX gate for five engineering files. The remote branch matched the implementation commit.",
-    "lastFailedAction": "The first contract-test run after adding prior-config restoration caught a stale test index that selected the restoration ACL instead of the config-commit ACL; the test was corrected and the subsequent focused suite passed. Standard npm run test remains blocked by Node v20.20.2 rejecting --experimental-strip-types; native Windows/NSIS tools are unavailable.",
-    "nextAction": "Keep the P0 unchecked. Obtain a disposable Windows environment, compile NSIS, and record install, uninstall, emergency-stop, post-handshake-failure, rollback-failure and re-pair test evidence before considering closure."
+    "phase": "loopback-fixture-and-windows-validation-gate-added-pending-native-run",
+    "lastSuccessfulAction": "Added the deterministic loopback dashboard, Node tests (13/13 fixture/contracts; full focused plus APEX suite 23/23), a disposable-Windows PowerShell lifecycle harness with injected failure modes, and a windows-latest NSIS validation workflow. Staged APEX guard passed for exactly five engineering files; standalone fixture also bound loopback and served its state endpoint. Native Windows execution has not occurred.",
+    "lastFailedAction": "No harness execution failure observed in the available Linux-side tests. Native PowerShell/NSIS validation cannot run because pwsh, Windows PowerShell, makensis, Wine, and container runtimes are unavailable; npm run test remains blocked on Node v20.20.2 rejecting --experimental-strip-types.",
+    "nextAction": "Commit and push the reviewed staged harness/workflow without force, verify local and remote HEAD match exactly, then check the disposable windows-latest CI result if available. Keep the P0 open unless the native compile/install/uninstall/stop/failure paths pass and are reviewed."
   }
 }
