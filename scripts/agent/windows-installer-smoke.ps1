@@ -50,6 +50,7 @@ if (Test-Path -LiteralPath $RunKey) {
 }
 $FixtureProcess = $null
 $FixtureBaseUrl = $null
+$StopTestWorkerProcess = $null
 $MocksInstalled = $false
 
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -244,12 +245,31 @@ try {
   Assert-True (-not (Test-Path -LiteralPath $nsisInstallPath)) "NSIS left its install directory after successful uninstall"
   Assert-True (-not (Test-Path -LiteralPath $agentRoot)) "NSIS uninstall left the per-user agent root"
 
-  # Direct stop-path smoke test: local flag must be created without any config
-  # and without depending on the fixture dashboard.
+  # Exercise the actual process-discovery and tree-kill path with a disposable
+  # same-user PowerShell fixture worker; it has no config or network behavior.
   Set-TestProfile "stop"
+  $agentRoot = Join-Path $env:LOCALAPPDATA "MindCommandAgent"
+  New-Item -ItemType Directory -Force -Path $agentRoot | Out-Null
+  $testWorkerScript = Join-Path $agentRoot "MindAgent.ps1"
+  $workerReadyFile = Join-Path $TestRoot "stop-worker-ready.txt"
+  $workerReadyLiteral = $workerReadyFile.Replace("'", "''")
+  $workerText = "Set-Content -LiteralPath '$workerReadyLiteral' -Value 'ready'`r`nwhile (`$true) { Start-Sleep -Seconds 1 }`r`n"
+  [System.IO.File]::WriteAllText($testWorkerScript, $workerText, [System.Text.Encoding]::ASCII)
+  $WorkerPowerShell = Join-Path $PSHOME "powershell.exe"
+  $StopTestWorkerProcess = Start-Process -FilePath $WorkerPowerShell -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + $testWorkerScript + '"')) -PassThru -WindowStyle Hidden
+  $workerReadyDeadline = [DateTime]::UtcNow.AddSeconds(10)
+  while (-not (Test-Path -LiteralPath $workerReadyFile -PathType Leaf) -and [DateTime]::UtcNow -lt $workerReadyDeadline) {
+    $StopTestWorkerProcess.Refresh()
+    if ($StopTestWorkerProcess.HasExited) { throw "Disposable stop-test worker exited before readiness." }
+    Start-Sleep -Milliseconds 100
+  }
+  Assert-True (Test-Path -LiteralPath $workerReadyFile -PathType Leaf) "disposable stop-test worker did not become ready"
   & $EmergencyStopScript -ReturnToCaller -LocalOnly
-  $stopFlag = Join-Path (Join-Path $env:LOCALAPPDATA "MindCommandAgent") "EMERGENCY_STOP"
+  $stopFlag = Join-Path $agentRoot "EMERGENCY_STOP"
   Assert-True (Test-Path -LiteralPath $stopFlag -PathType Leaf) "emergency stop did not create its local marker"
+  $workerExited = $StopTestWorkerProcess.WaitForExit(10000)
+  Assert-True $workerExited "emergency stop did not terminate the disposable matching PowerShell worker"
+  $StopTestWorkerProcess = $null
 
   Install-TestMocks
   $global:InstallerLaunchMode = "succeed"
@@ -401,6 +421,14 @@ try {
   Write-Host "Windows installer smoke tests passed: NSIS install/uninstall, local stop, Pair-Now format rejection, successful re-pair, first-install rollback, prior-state restoration, independent remote-revoke failures, local-stop failure, invalid manifest, rejected/lost/incomplete handshake responses."
 } finally {
   Remove-TestMocks
+  if ($null -ne $StopTestWorkerProcess) {
+    try {
+      if (-not $StopTestWorkerProcess.HasExited) {
+        & taskkill.exe /PID $StopTestWorkerProcess.Id /T /F | Out-Null
+        $StopTestWorkerProcess.WaitForExit(5000) | Out-Null
+      }
+    } catch { }
+  }
   if ($null -ne $FixtureProcess) {
     try { if (-not $FixtureProcess.HasExited) { $FixtureProcess.Kill(); $FixtureProcess.WaitForExit(5000) | Out-Null } } catch { }
   }
