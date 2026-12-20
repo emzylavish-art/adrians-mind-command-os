@@ -2019,3 +2019,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 435.5 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 56.9 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 203 (2026-12-20) — Warmed-model post-Cycle-202 regression verification of hybrid barge-in, rapid multi-barge-in, and reconnect WS probes (`scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py`, `scripts/voice/probes/pipecat_ws_reconnect_probe.py`, `probe-results/pipecat_ws_hybrid_bargein_probe.json`, `probe-results/pipecat_ws_rapid_multi_bargein_probe.json`, `probe-results/pipecat_ws_reconnect_probe.json`)**:
+  - **What was updated & verified**:
+    - Enabled `warmup=True` in `wl.preload_models(parallel=True, warmup=True)` across `pipecat_ws_hybrid_bargein_probe.py`, `pipecat_ws_rapid_multi_bargein_probe.py`, and `pipecat_ws_reconnect_probe.py` so Turn-1 measurements align with Cycle 202's warmed `ws_server.run_ws_server` startup path.
+    - Re-ran all three probes after Cycles 199–202's `vs_turn_src_id`, superseded-STT-turn, and startup-warmup changes; all 6 profiles across the 3 probes passed (**6/6 PASS**) with zero regressions and zero stale-audio leaks.
+  - **Measured probe results**:
+    - `probe-results/pipecat_ws_hybrid_bargein_probe.json` (**2/2 PASS**, `all_passed: true`, preload `1789.3 ms` wall / STT warmup `356.5 ms`):
+      - `hands_free_16k_reverb_hybrid_bargein`: Turn-1 `432.46 ms`, explicit barge-in RTT `8.41 ms` (`0` post-interrupted frames); Turn-2 `272.13 ms`, acoustic barge-in `160.51 ms`, overlap explicit RTT `1.36 ms` (`0` post-interrupted frames); Turn-3 `380.24 ms` (`323` frames / `12.92 s`, `686` echo chunks mixed, `0` false triggers).
+      - `hands_free_3g_8k_reverb_hybrid_bargein`: Turn-1 `541.68 ms`, explicit barge-in RTT `7.91 ms` (`0` post-interrupted frames); Turn-2 `279.53 ms`, acoustic barge-in `151.4 ms`, overlap explicit RTT `1.58 ms` (`0` post-interrupted frames); Turn-3 `351.96 ms` (`318` frames / `12.72 s`, `49` dropped, `674` echo chunks mixed, `0` false triggers).
+    - `probe-results/pipecat_ws_rapid_multi_bargein_probe.json` (**2/2 PASS**, `all_passed: true`, preload `1102.6 ms` wall / STT warmup `238.9 ms`):
+      - `hands_free_16k_reverb_rapid_multi_bargein`: Turn-1 `445.36 ms` / barge-in 1 `423.35 ms` (`0` post-interrupted); Turn-2 `290.2 ms` / barge-in 2 `184.94 ms` (`0` post-interrupted); Turn-3 `332.44 ms` (`316` frames / `12.64 s`, `694` echo chunks mixed, `0` false triggers).
+      - `hands_free_3g_8k_reverb_rapid_multi_bargein`: Turn-1 `382.96 ms` / barge-in 1 `446.32 ms` (`0` post-interrupted); Turn-2 `255.72 ms` / barge-in 2 `173 ms` (`0` post-interrupted); Turn-3 `257.85 ms` (`316` frames / `12.64 s`, `59` dropped, `694` echo chunks mixed, `0` false triggers).
+    - `probe-results/pipecat_ws_reconnect_probe.json` (**2/2 PASS**, `all_passed: true`, preload `890.1 ms` wall / STT warmup `207.5 ms`):
+      - `hands_free_16k_disconnect_mid_tts_reconnect`: Client-1 `381.9 ms`, reconnect `0` leaked frames (`0 B`), Client-2 `310.1 ms` (`316` frames / `12.64 s`, `0` false triggers).
+      - `hands_free_3g_8k_disconnect_mid_pre_tts_llm_reconnect`: Client-1 `llm_cancelled=1` (`0 B` audio), reconnect `0` leaked frames (`0 B`), Client-2 `342.99 ms` (`321` frames / `12.84 s`, `43` dropped, `642` echo chunks mixed, `0` false triggers).
+  - **Verification**:
+    - Full unit test suite (`server/pipecat/.venv/bin/python -m pytest -q`): **213 passed, 11 warnings in 37.48 s**.
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 468.3 ms, `pipecat_ws` 11.5 ms, `whisper_loop` 2.0 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 60.0 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Loopback `127.0.0.1` WebSocket with real local CPU models and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link (live xAI Realtime socket remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).

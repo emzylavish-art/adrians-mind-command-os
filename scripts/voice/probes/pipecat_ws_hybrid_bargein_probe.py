@@ -596,7 +596,7 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_STT", "faster")
     os.environ.setdefault("VS_WHISPER_LLM", "llama")
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
-    preload_ms = wl.preload_models(parallel=True)
+    preload_ms = wl.preload_models(parallel=True, warmup=True)
 
     async def _run_all() -> dict:
         return {

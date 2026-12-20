@@ -545,7 +545,7 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_STT", "faster")
     os.environ.setdefault("VS_WHISPER_LLM", "llama")
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
-    preload = wl.preload_models(parallel=True)
+    preload = wl.preload_models(parallel=True, warmup=True)
 
     raw1 = clip1.read_bytes()
     raw2 = clip2.read_bytes()

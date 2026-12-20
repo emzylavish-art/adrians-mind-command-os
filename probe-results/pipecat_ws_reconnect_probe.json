@@ -1,14 +1,18 @@
 {
-  "timestamp_utc": "2026-12-20T16:53:05Z",
+  "timestamp_utc": "2026-12-20T18:55:39Z",
   "preload": {
     "parallel": true,
+    "warmup": true,
     "load_ms": {
-      "stt": 780.7,
-      "tts": 494.5,
-      "llm": 825.9
+      "stt": 889.2,
+      "tts": 479.8,
+      "llm": 779.9
+    },
+    "warmup_ms": {
+      "stt": 207.5
     },
     "errors": {},
-    "wall_ms": 827.8
+    "wall_ms": 890.1
   },
   "honest_scope": "Loopback 127.0.0.1 WebSocket with real local CPU models (Silero VAD, faster-whisper tiny.en, llama.cpp Qwen2.5-0.5B, Piper en_US-lessac-low) and client-side simulated 3G RTT/jitter/loss and synthetic RIR echo coupling; not a real room, speaker, microphone, or cellular WAN link.",
   "profiles": [
@@ -27,15 +31,15 @@
         "echo_db": -12.0,
         "echo_delay_ms": 40.0,
         "rt60_ms": 400.0,
-        "c1_echo_chunks_mixed": 16,
-        "c2_echo_chunks_mixed": 636
+        "c1_echo_chunks_mixed": 17,
+        "c2_echo_chunks_mixed": 632
       },
-      "reconnect_gap_ms": 54.34,
+      "reconnect_gap_ms": 55.61,
       "client1_aborted": {
         "stt_final_texts": [
           "And so am I fellow American."
         ],
-        "stt_final_to_first_ws_audio_ms": 390.33,
+        "stt_final_to_first_ws_audio_ms": 381.9,
         "audio_frames_before_disconnect": 10,
         "audio_bytes_before_disconnect": 12800,
         "tts_start_count": 2
@@ -49,10 +53,10 @@
         "stt_final_texts": [
           "What is the weather like in Lagos?"
         ],
-        "stt_final_to_first_ws_audio_ms": 254.1,
-        "audio_frames_on_wire": 318,
-        "audio_bytes_on_wire": 407040,
-        "audio_secs_on_wire": 12.72,
+        "stt_final_to_first_ws_audio_ms": 310.1,
+        "audio_frames_on_wire": 316,
+        "audio_bytes_on_wire": 404480,
+        "audio_secs_on_wire": 12.64,
         "tts_start_count": 2,
         "tts_end_count": 2,
         "interrupted_ws_msgs": 0
@@ -67,7 +71,7 @@
           "pipeline.mode": 1,
           "stt.final": 2,
           "tts.start": 4,
-          "tts.chunk_played": 806,
+          "tts.chunk_played": 804,
           "tts.end": 4
         }
       },
@@ -81,7 +85,7 @@
         "one_way_ms": 90.0,
         "jitter_ms": 30.0,
         "loss_pct": 5.0,
-        "c1_chunks_dropped": 8,
+        "c1_chunks_dropped": 7,
         "c2_chunks_dropped": 43
       },
       "echo_coupling": {
@@ -89,9 +93,9 @@
         "echo_delay_ms": 40.0,
         "rt60_ms": 400.0,
         "c1_echo_chunks_mixed": 0,
-        "c2_echo_chunks_mixed": 630
+        "c2_echo_chunks_mixed": 642
       },
-      "reconnect_gap_ms": 53.28,
+      "reconnect_gap_ms": 53.07,
       "client1_aborted": {
         "stt_final_texts": [
           "And so my fellow Americans."
@@ -110,10 +114,10 @@
         "stt_final_texts": [
           "What is the weather like in Lagos?"
         ],
-        "stt_final_to_first_ws_audio_ms": 282.39,
-        "audio_frames_on_wire": 315,
-        "audio_bytes_on_wire": 201600,
-        "audio_secs_on_wire": 12.6,
+        "stt_final_to_first_ws_audio_ms": 342.99,
+        "audio_frames_on_wire": 321,
+        "audio_bytes_on_wire": 205440,
+        "audio_secs_on_wire": 12.84,
         "tts_start_count": 2,
         "tts_end_count": 2,
         "interrupted_ws_msgs": 0
@@ -128,7 +132,7 @@
           "pipeline.mode": 1,
           "stt.final": 2,
           "tts.start": 2,
-          "tts.chunk_played": 630,
+          "tts.chunk_played": 642,
           "tts.end": 2
         }
       },
