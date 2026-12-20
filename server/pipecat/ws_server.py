@@ -33,6 +33,7 @@ from typing import Any, Callable, List
 
 import numpy as np
 from pipecat.frames.frames import (
+    ClientConnectedFrame,
     Frame,
     InputAudioRawFrame,
     InterruptionFrame,
@@ -204,16 +205,24 @@ class RawPcmSpeakSerializer(FrameSerializer):
 
 
 class SpeakStateForwarder(FrameProcessor):
-    """Forwards SpeakStateBridge events to the WebSocket client as urgent transport messages."""
+    """Forwards SpeakStateBridge events to the WebSocket client as urgent transport messages.
+
+    Remembers the latest pipeline.mode event and re-delivers it over the wire on every
+    ClientConnectedFrame (initial connect and reconnect), because SpeakStateBridge announces
+    pipeline.mode on StartFrame before any WebSocket client is attached.
+    """
 
     def __init__(self, emit: Callable[[dict[str, Any]], None] | None = None, **kwargs):
         super().__init__(**kwargs)
         self._emit = emit
         self._pending: list[dict[str, Any]] = []
+        self._last_mode_event: dict[str, Any] | None = None
 
     def record(self, event: dict[str, Any]) -> None:
         if self._emit is not None:
             self._emit(event)
+        if event.get("type") == "pipeline.mode":
+            self._last_mode_event = dict(event)
         self._pending.append(event)
 
     async def _flush(self) -> None:
@@ -226,6 +235,15 @@ class SpeakStateForwarder(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if (
+            isinstance(frame, ClientConnectedFrame)
+            and self._last_mode_event is not None
+            and not any(ev.get("type") == "pipeline.mode" for ev in self._pending)
+        ):
+            await self.push_frame(
+                OutputTransportMessageUrgentFrame(message=dict(self._last_mode_event)),
+                FrameDirection.DOWNSTREAM,
+            )
         await self._flush()
         await self.push_frame(frame, direction)
         await self._flush()

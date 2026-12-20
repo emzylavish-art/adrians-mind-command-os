@@ -802,3 +802,58 @@ def test_acoustic_bargein_fast_dt_4frame_3g_ul_drop_and_burst_rejection():
         assert bi3.bargeins == 0
 
     asyncio.run(_run())
+
+
+def test_ws_client_receives_pipeline_mode_on_connect_and_reconnect():
+    """Verify WebSocket clients receive Speak State pipeline.mode over the wire on initial
+    connect and on subsequent reconnects (both pipecat and whisper_loop modes), without
+    duplicating server-side emit() callbacks."""
+    import websockets
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.runner import WorkerRunner
+
+    async def _run_for_mode(mode: str):
+        port = _free_port()
+        observed_events: list[dict] = []
+        transport, _pipeline, worker = build_ws_worker(
+            host="127.0.0.1",
+            port=port,
+            mode=mode,
+            use_real_local=False,
+            emit=observed_events.append,
+        )
+        ready = asyncio.Event()
+
+        @transport.event_handler("on_websocket_ready")
+        async def _on_ready(_transport):
+            ready.set()
+
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        server_task = asyncio.create_task(runner.run())
+
+        async def _connect_and_read_mode() -> dict:
+            async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+                raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
+                assert isinstance(raw, str)
+                return json.loads(raw)
+
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5.0)
+            first_msg = await _connect_and_read_mode()
+            # Brief yield so disconnect settles before second client connects
+            await asyncio.sleep(0.05)
+            second_msg = await _connect_and_read_mode()
+        finally:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=5.0)
+
+        return first_msg, second_msg, observed_events
+
+    for mode in ("pipecat", "whisper_loop"):
+        first_msg, second_msg, observed = asyncio.run(_run_for_mode(mode))
+        assert first_msg == {"type": "pipeline.mode", "mode": mode}
+        assert second_msg == {"type": "pipeline.mode", "mode": mode}
+        mode_emits = [e for e in observed if e.get("type") == "pipeline.mode"]
+        assert len(mode_emits) == 1
+        assert mode_emits[0]["mode"] == mode

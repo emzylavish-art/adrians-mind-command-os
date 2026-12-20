@@ -1594,3 +1594,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle176.json`): **4/4 PASS** (`preload_ms=769.75`, `multiturn_16k` `b1=143.67ms, t2_v2v=293.16ms, b2=324.23ms, t3_v2v=377.79ms`, `multiturn_phone_8k` `b1=143.93ms, t2_v2v=370.06ms, b2=304.48ms, t3_v2v=159.45ms`, `phone_3g_8k__echo_only` `inter=0, bleed=0B`, `phone_3g_8k__acoustic_bargein` `onset=227.0ms, t2_v2v=256.09ms, bleed=0B, ul_drops=41`).
     - `4g_louder_reverb`: **6/6 PASS (`ALL_OK=True`)** (`louder_16k_-6db` `echo_only inter=0`, `bargein onset=143.63ms, t2_v2v=235.68ms`; `louder_8k_-6db` `echo_only inter=0`, `bargein onset=144.71ms, t2_v2v=265.05ms`; `phone_4g_8k` `echo_only inter=0`, `bargein onset=185.65ms, t2_v2v=275.47ms`), 0 B bleed, 0 false echo-only STT hallucinations.
   - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
+
+### Cycle 177 (2026-12-20): Deliver Speak State `pipeline.mode` to WebSocket Clients on Connect & Reconnect + Full 14-Profile `whisper_loop` `fast` Profile Verification
+
+- **Root cause**:
+  - Live WebSocket inspection of `server/pipecat/ws_server.py` with `mode="whisper_loop"` revealed that WebSocket clients never received the Speak State `{"type": "pipeline.mode", "mode": "pipecat"|"whisper_loop"|"xai_realtime"}` event over the wire:
+    - `SpeakStateBridge` announces `pipeline.mode` on `StartFrame`, which runs when the server starts listening — before any WebSocket client connects.
+    - `SpeakStateForwarder._flush()` pushed `OutputTransportMessageUrgentFrame` during `StartFrame`, when `SingleClientWebsocketServerOutputTransport._websocket` was `None`, silently dropping the mode announcement on the wire.
+- **Implementation**:
+  - `server/pipecat/ws_server.py`: updated `SpeakStateForwarder` to remember the latest `pipeline.mode` event in `_last_mode_event` and re-deliver it as an `OutputTransportMessageUrgentFrame` on every `ClientConnectedFrame` (initial connect and reconnect) when not already queued, without duplicating server-side `emit()` callbacks.
+  - `server/pipecat/test_ws_server.py`: added `test_ws_client_receives_pipeline_mode_on_connect_and_reconnect` verifying both `mode="pipecat"` and `mode="whisper_loop"` deliver `pipeline.mode` on initial connect and reconnect while invoking server-side `emit()` once.
+- **Measured verification (real local CPU models on loopback `127.0.0.1`, simulated RIR/network/ambient)**:
+  - Full unit test suite (`pytest -q`): **169 passed** in 22.69 s.
+  - Dry-construct gate (`scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 409.8 ms, `pipecat_ws` 9.9 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 50.3 ms).
+  - Full 14-profile loopback WS regression (default profile): **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient` (`probe-results/pipecat_ws_handoff_ambient_acoustic_bargein_cycle177.json`): **4/4 PASS** (`preload_ms=675.13`, `handoff_wifi_to_3g_8k` `b1=143.53ms, t2_v2v=296.5ms, b2=455.08ms, t3_v2v=259.78ms`, `handoff_3g_to_wifi_8k` `b1=223.58ms, t2_v2v=330.95ms, b2=303.82ms, t3_v2v=174.78ms`, `ambient_bursts_reverb_16k__echo_only` `inter=0, extra_stt=[]`, `ambient_bursts_reverb_16k__acoustic_bargein` `b1=144.46ms, t2_v2v=267.25ms, b2=308.64ms, t3_v2v=287.13ms`).
+    - `multiturn_3g` (`probe-results/pipecat_ws_multiturn_3g_acoustic_bargein_cycle177.json`): **4/4 PASS** (`preload_ms=697.81`, `multiturn_16k` `b1=144.45ms, t2_v2v=273.11ms, b2=343.44ms, t3_v2v=242.27ms`, `multiturn_phone_8k` `b1=144.72ms, t2_v2v=260.17ms, b2=304.35ms, t3_v2v=157.01ms`, `phone_3g_8k__echo_only` `inter=0`, `phone_3g_8k__acoustic_bargein` `onset=226.24ms, t2_v2v=211.11ms`).
+    - `4g_louder_reverb`: **6/6 PASS** (`louder_16k` `onset=144.27ms, t2_v2v=340.06ms`, `louder_phone_8k` `onset=143.94ms, t2_v2v=347.74ms`, `phone_4g_8k` `onset=203.02ms, t2_v2v=356.72ms`), 0 B bleed, 0 false echo-only barge-ins.
+  - Full 14-profile loopback WS regression under `VS_WHISPER_LOOP_PROFILE=fast` (`VS_WHISPER_PREFIX=1`, `VS_WHISPER_CHUNK=auto`, `VS_LLM_STRIP_END=1`): **14/14 PASS (`ALL_OK=True`)**:
+    - `handoff_ambient`: 4/4 PASS (`handoff_wifi_to_3g_8k` `b1=144.86ms, t2_v2v=353.36ms, b2=426.12ms, t3_v2v=286.35ms`, `handoff_3g_to_wifi_8k` `b1=267.3ms, t2_v2v=275.71ms, b2=305.75ms, t3_v2v=282.04ms`, `ambient_bursts` `echo_only inter=0`, `acoustic_bargein b1=146.09ms, b2=305.3ms`).
+    - `multiturn_3g`: 4/4 PASS (`multiturn_16k` `b1=143.97ms, b2=304.12ms`, `multiturn_phone_8k` `b1=144.34ms, b2=304.62ms`, `phone_3g_8k` `echo_only inter=0`, `acoustic_bargein onset=231.29ms, t2_v2v=387.68ms`).
+    - `4g_louder_reverb`: 6/6 PASS (`phone_4g_8k` `onset=188.68ms, t2_v2v=392.14ms`).
+  - **Honest scope note**: loopback `127.0.0.1` WebSocket with real local CPU models and simulated RIR/network/ambient conditions; not a real room, speaker, microphone, or cellular link.
