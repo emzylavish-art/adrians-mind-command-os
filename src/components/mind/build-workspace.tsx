@@ -922,6 +922,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function runBuild(policy: "saved" | "save") {
+    if (submittingBuild.current || active) return;
     setExecutionChoice(false);
     const receipt = await props.operatorCommand?.(prompt);
     if (typeof receipt === "string") { setNotice(receipt); return; }

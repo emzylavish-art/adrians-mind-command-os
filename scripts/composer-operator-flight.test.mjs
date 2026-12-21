@@ -47,3 +47,13 @@ test("an account switch invalidates a pending token even if the original owner r
   resolve("old result");
   assert.deepEqual(await first, { status: "stale" });
 });
+
+test("Work stops before continuing on busy, failure or stale operator outcomes", async () => {
+  let work; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "executeWork") work = node; if (!work) ts.forEachChild(node, visit); } visit(file); assert.ok(work);
+  const workCode = ts.transpileModule(`const target = ${work.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const [attempt, expected] of [[{ status: "result", receipt: null }, null], [{ status: "result", receipt: "done" }, "done"], [{ status: "busy" }, /still being checked/], [{ status: "error" }, /could not be confirmed/], [{ status: "stale" }, ""]]) {
+    const run = new Function("executeComposer", `${workCode}; return target;`)(async () => attempt);
+    const result = await run("task");
+    if (expected instanceof RegExp) assert.match(result, expected); else assert.equal(result, expected);
+  }
+});

@@ -8810,7 +8810,7 @@ ${message.content}`;
                 onFile: () => fileRef.current?.click(), onPhoto: () => imageInputRef.current?.click(), onCamera: () => setCameraOpen(true), onPlugins: browseComposerPlugins,
                 replaceAttachments: (attachments) => { setStaged(attachments?.file ?? null); setPendingImages(attachments?.images ?? []); },
                 removeFile: () => setStaged(null), removeImage: index => setPendingImages(current => current.filter((_, i) => i !== index)),
-              }} operatorCommand={operator.execute} plannerRef={buildPlanner} enabledSkills={enabledSkills} freeOnly={researchFreeOnly} key={draftOwner ?? "signed-out"} ownerId={draftOwner ?? undefined} deviceQueueEnabled={Boolean(account && !account.isDevFallback)} onDiscuss={(text) => handToHumanCode(text, "From Build")} onOpenSourceChat={(id) => {
+              }} operatorCommand={operator.executeWork} plannerRef={buildPlanner} enabledSkills={enabledSkills} freeOnly={researchFreeOnly} key={draftOwner ?? "signed-out"} ownerId={draftOwner ?? undefined} deviceQueueEnabled={Boolean(account && !account.isDevFallback)} onDiscuss={(text) => handToHumanCode(text, "From Build")} onOpenSourceChat={(id) => {
                 const source = wsRef.current.chats.find(chat => chat.id === id && !chat.temporary);
                 if (!source) { setNotice("This link points at a conversation that is no longer available."); return; }
                 setActiveId(source.id);
