@@ -49,7 +49,8 @@ test('AA022/023: deleting a project unlinks bots and prevents orphaned project-n
 });
 
 test('AA050–054: stale archives preserve bot revisions, disabled schedules, terminal runs and divergent note history', () => {
-  const current = normalizeWorkspace({ ...emptyWorkspace(), agents: [{ id: 'bot', name: 'Bot', version: 3, updatedAt: '2026-11-25T12:00:00Z', instructions: 'new' }], schedules: [{ id: 'job', name: 'Job', enabled: false, intervalMinutes: 60, nextRunAt: '2026-11-26T00:00:00Z' }], runs: [{ id: 'run', agentId: 'bot', state: 'completed', goal: 'done', step: 1, maxSteps: 2 }] });
+  const current = normalizeWorkspace({ ...emptyWorkspace(), agents: [{ id: 'bot', name: 'Bot', version: 3, updatedAt: '2026-11-25T12:00:00Z', instructions: 'new', tools: ['list_projects'] }], schedules: [{ id: 'job', name: 'Job', enabled: false, intervalMinutes: 60, nextRunAt: '2026-11-26T00:00:00Z' }], runs: [{ id: 'run', agentId: 'bot', state: 'completed', goal: 'done', step: 1, maxSteps: 2 }] });
+  assert.equal(current.agents[0]?.maxConcurrentRuns, 1, 'legacy workspace agents default to one concurrent run');
   const archive = structuredClone(current);
   archive.agents[0]!.version = 1; archive.agents[0]!.instructions = 'old'; archive.agents[0]!.updatedAt = '2026-11-24T12:00:00Z';
   archive.schedules[0]!.enabled = true; archive.runs[0]!.state = 'queued';

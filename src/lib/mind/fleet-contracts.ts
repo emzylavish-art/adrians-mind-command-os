@@ -29,6 +29,7 @@ export const AgentRunStateSchema = z.enum([
 const NonBlankIdSchema = z.string().min(1).max(200).refine((value) => value.trim().length > 0);
 const TimestampSchema = z.string().min(1).max(80);
 const ModelTierSchema = z.enum(["Auto", "Fast", "Expert", "Heavy", "Build"]);
+export const MAX_AGENT_CONCURRENT_RUNS = 4;
 
 /** User-authorized task input. Delegation is strictly one level deep. */
 export const AgentTaskRequestSchema = z.object({
@@ -70,6 +71,7 @@ export const AgentDefinitionSchema = z.object({
   projectId: z.string().min(1).max(160).refine((value) => value.trim().length > 0).nullable(),
   memory: z.enum(["off", "on"]),
   maxSteps: z.number().int().min(1).max(20),
+  maxConcurrentRuns: z.number().int().min(1).max(MAX_AGENT_CONCURRENT_RUNS),
   approval: z.enum(["ask", "automatic"]),
   archived: z.boolean(),
   createdAt: TimestampSchema,

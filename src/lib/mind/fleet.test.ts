@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   addAgentFromTemplate,
+  agentRunCapacity,
   assignDelegation,
   claimFleetModelStep,
   completeFleetModelStep,
@@ -322,6 +323,110 @@ describe("C5 pinned fleet contracts", () => {
     assert.deepEqual(child.approvedActions, []);
     assert.equal(child.execution?.memory, "off");
   });
+  it("a delegated child cannot create a second delegation level", () => {
+    const agent = addCustomAgent(emptyWorkspace(), {
+      name: "Bounded manager", instructions: "Delegate once only", tools: ["list_projects", "delegate"],
+    }, NOW);
+    assert.ok(agent.ok);
+    if (!agent.ok) return;
+    const child = enqueueRun(agent.ws, agent.agent.id, "Delegate Alpha and Beta", NOW, "parent-run", 1);
+    assert.ok(child.ok);
+    if (!child.ok) return;
+    const result = tick(child.ws);
+    assert.equal(result.runs.find(run => run.id === child.run.id)?.state, "failed");
+    assert.match(result.runs.find(run => run.id === child.run.id)?.error ?? "", /cannot delegate again/i);
+    assert.equal(result.runs.some(run => run.parentId === child.run.id), false);
+  });
+
+  it("agent concurrency counts active leases and unresolved dispatches, not queued work", () => {
+    let ws = started();
+    const agentId = ws.agents[0]!.id;
+    const extra = enqueueRun(ws, agentId, "List projects", NOW);
+    assert.ok(extra.ok);
+    if (!extra.ok) return;
+    ws = extra.ws;
+    assert.deepEqual(agentRunCapacity(ws, agentId, NOW), { available: true, active: 0, limit: 1 });
+
+    const original = ws.runs.find(run => run.id !== extra.run.id)!;
+    const live = { ...original, state: "running" as const, leaseUntil: "2026-04-01T12:01:00.000Z" };
+    assert.deepEqual(agentRunCapacity({ ...ws, runs: [live, extra.run] }, agentId, NOW), { available: false, active: 1, limit: 1 });
+    const other = addCustomAgent(ws, { name: "Other agent", instructions: "Read only", tools: ["list_projects"] }, NOW);
+    assert.ok(other.ok);
+    if (other.ok) assert.deepEqual(agentRunCapacity({ agents: other.ws.agents, runs: [live, extra.run] }, other.agent.id, NOW), { available: true, active: 0, limit: 1 });
+    const expired = { ...live, leaseUntil: "2026-04-01T11:59:59.000Z" };
+    assert.equal(agentRunCapacity({ ...ws, runs: [expired, extra.run] }, agentId, NOW).active, 0);
+    const approvalWait = { ...extra.run, id: "approval-wait", state: "waiting_approval" as const };
+    const externalWait = { ...extra.run, id: "external-wait", state: "waiting_external" as const };
+    assert.equal(agentRunCapacity({ ...ws, runs: [approvalWait, externalWait] }, agentId, NOW).active, 0);
+    const cancelLive = { ...live, state: "cancel_requested" as const };
+    const cancelExpired = { ...expired, state: "cancel_requested" as const };
+    assert.equal(agentRunCapacity({ ...ws, runs: [cancelLive] }, agentId, NOW).active, 1);
+    assert.equal(agentRunCapacity({ ...ws, runs: [cancelExpired] }, agentId, NOW).active, 0);
+
+    const unresolvedRuns = [
+      { ...extra.run, id: "external-dispatching", externalOperation: { id: "op-1", stepId: "step-1", state: "dispatching" as const, startedAt: NOW } },
+      { ...extra.run, id: "external-unknown", externalOperation: { id: "op-2", stepId: "step-1", state: "unknown" as const, startedAt: NOW } },
+      { ...extra.run, id: "model-claimed", modelOperation: { id: "op-3", state: "claimed" as const, provider: "gemini" } },
+      { ...extra.run, id: "model-uncertain", modelOperation: { id: "op-4", state: "uncertain" as const, provider: "gemini" } },
+      { ...extra.run, id: "stop-unknown", stopDispatchOutcome: "outcome_unknown" as const },
+    ];
+    for (const unresolved of unresolvedRuns) {
+      assert.equal(agentRunCapacity({ ...ws, runs: [unresolved] }, agentId, NOW).active, 1, unresolved.id);
+    }
+    assert.equal(agentRunCapacity(ws, agentId, "invalid-time").available, false);
+  });
+
+  it("a local tick cannot redispatch an uncertain model operation", () => {
+    const ws = started();
+    const run = ws.runs[0]!;
+    ws.runs[0] = { ...run, modelOperation: { id: "uncertain-model", state: "uncertain", provider: "gemini" } };
+    let calls = 0;
+    const next = tickFleet(ws, { now: LATER, workerId: "local", model: () => {
+      calls++;
+      return { ok: true, text: "must not replay", provider: "gemini", model: "fixture" };
+    } });
+    assert.equal(calls, 0);
+    assert.equal(next.runs[0]!.modelOperation!.state, "uncertain");
+  });
+
+  it("a local tick counts runs admitted earlier in the same pass", () => {
+    const first = started("Personal assistant", "List projects");
+    const agentId = first.agents[0]!.id;
+    const second = enqueueRun(first, agentId, "List chats", NOW);
+    assert.ok(second.ok);
+    if (!second.ok) return;
+
+    const admittedId = second.ws.runs[0]!.id;
+    const queuedId = second.ws.runs[1]!.id;
+    const ticked = tickFleet(second.ws, { now: NOW, workerId: "local-worker" });
+    const admitted = ticked.runs.find(run => run.id === admittedId)!;
+    const backpressured = ticked.runs.find(run => run.id === queuedId)!;
+    assert.equal(admitted.state, "running");
+    assert.equal(admitted.step, 1);
+    assert.equal(backpressured.state, "queued");
+    assert.equal(backpressured.step, 0);
+    assert.deepEqual(agentRunCapacity(ticked, agentId, NOW), { available: false, active: 1, limit: 1 });
+  });
+
+  it("a full agent queue leaves later local runs queued until its active lease expires", () => {
+    let ws = started();
+    const agentId = ws.agents[0]!.id;
+    const extra = enqueueRun(ws, agentId, "List projects", NOW);
+    assert.ok(extra.ok);
+    if (!extra.ok) return;
+    const activeId = ws.runs[0]!.id;
+    ws = {
+      ...extra.ws,
+      runs: extra.ws.runs.map(run => run.id === activeId
+        ? { ...run, state: "running" as const, workerId: "other-worker", leaseUntil: "2026-04-01T12:01:00.000Z" }
+        : run),
+    };
+    assert.equal(tick(ws, LATER), ws);
+    assert.equal(ws.runs.find(run => run.id === extra.run.id)!.state, "queued");
+    const afterExpiry = tick(ws, "2026-04-01T12:01:01.000Z");
+    assert.ok(afterExpiry.runs.find(run => run.id === extra.run.id)!.step > 0);
+  });
+
   it("claims one model call with pinned instructions and rejects mismatched provider results", () => {
     const ws = started();
     ws.agents[0] = { ...ws.agents[0], tools: ["model"], chatProvider: "gemini", instructions: "Fixture distinctive instruction" };
@@ -344,6 +449,35 @@ describe("C5 pinned fleet contracts", () => {
     const right = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "gemini", model: "fixture", text: "verified fixture answer" }, NOW);
     assert.equal(right.runs[0].result, "verified fixture answer");
     assert.equal(right.runs[0].step, 1);
+  });
+  it("refuses a second distinct model claim for an agent at its concurrency limit", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    const agent = { ...made.agent, tools: ["model"] as typeof made.agent.tools, chatProvider: "gemini" };
+    const initial = { ...made.ws, agents: [agent] };
+    const first = enqueueRun(initial, agent.id, "Analyze the first result", NOW);
+    assert.ok(first.ok);
+    if (!first.ok) return;
+    const second = enqueueRun(first.ws, agent.id, "Analyze the second result", NOW);
+    assert.ok(second.ok);
+    if (!second.ok) return;
+    const waiting = tickFleet(second.ws, { now: NOW, workerId: "model-review" });
+    const firstApproval = waiting.runs.find(run => run.id === first.run.id)!.pendingApproval!;
+    const secondApproval = waiting.runs.find(run => run.id === second.run.id)!.pendingApproval!;
+    const reviewedFirst = approveRunAction(waiting, first.run.id, firstApproval.id, NOW);
+    const reviewed = approveRunAction(reviewedFirst, second.run.id, secondApproval.id, NOW);
+    const claim = claimFleetModelStep(reviewed, first.run.id, "operation-first", NOW);
+    assert.equal(claim.ok, true);
+    if (!claim.ok) return;
+    const blocked = claimFleetModelStep(claim.ws, second.run.id, "operation-second", NOW);
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.match(blocked.error, /concurrent-run limit/);
+    assert.equal(claim.ws.runs.find(run => run.id === second.run.id)!.state, "queued");
+
+    const settled = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "gemini", text: "First result" }, NOW);
+    const afterSlotFrees = claimFleetModelStep(settled, second.run.id, "operation-second", NOW);
+    assert.equal(afterSlotFrees.ok, true);
   });
 });
 

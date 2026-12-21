@@ -139,6 +139,7 @@ describe("mind store", () => {
       projectId: null,
       memory: "off",
       maxSteps: 2,
+      maxConcurrentRuns: 1,
       approval: "automatic",
       archived: false,
       createdAt: "2026-01-01T00:00:00.000Z",

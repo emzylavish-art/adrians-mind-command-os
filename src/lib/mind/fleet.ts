@@ -14,6 +14,7 @@ import {
   FleetStepResultSchema,
   FleetToolCallSchema,
   FLEET_TOOL_IDS,
+  MAX_AGENT_CONCURRENT_RUNS,
   RunApprovalSchema,
   RunCompletionSchema,
   RunVerificationSchema,
@@ -47,6 +48,7 @@ export type AgentDefinition = {
   projectId: string | null;
   memory: "off" | "on";
   maxSteps: number;
+  maxConcurrentRuns: number;
   approval: "ask" | "automatic";
   archived: boolean;
   createdAt: string;
@@ -370,16 +372,16 @@ export function toolCatalog(): { id: FleetTool; name: string; available: boolean
 }
 
 export const AGENT_TEMPLATES: (Omit<AgentDefinition, "id" | "createdAt" | "updatedAt" | "version" | "archived" | "projectId"> & { templateId: string })[] = [
-  { templateId: "builtin:personal-assistant", name: "Personal assistant", description: "Reads projects, chats, and notes on this device.", role: "assistant", instructions: "Use only the granted local reads.", tools: ["list_projects", "list_chats", "search_notes"], memory: "off", maxSteps: 6, approval: "automatic" },
-  { templateId: "builtin:research", name: "Research", description: "Searches notes, then a configured search provider. It does not invent citations.", role: "research", instructions: "Stop when search is not configured.", tools: ["search_notes", "web_search"], memory: "off", maxSteps: 4, approval: "ask" },
-  { templateId: "builtin:browser-operator", name: "Browser operator", description: "Opens one approved http(s) page when a browser driver is attached.", role: "browser", instructions: "Do not browse without approval.", tools: ["browser"], memory: "off", maxSteps: 2, approval: "ask" },
-  { templateId: "builtin:coding", name: "Coding", description: "Lists projects on this device. It does not edit the repository.", role: "coding", instructions: "Do not claim a code change.", tools: ["list_projects"], memory: "off", maxSteps: 2, approval: "automatic" },
-  { templateId: "builtin:email", name: "Email", description: "Reads or sends mail only after a mailbox is connected and a send is approved.", role: "email", instructions: "Never send without approval.", tools: ["gmail_read", "gmail_send"], memory: "off", maxSteps: 3, approval: "ask" },
-  { templateId: "builtin:project-manager", name: "Project manager", description: "Lists work, then delegates one level to the same agent without repeating delegation.", role: "manager", instructions: "Delegate once.", tools: ["list_projects", "delegate"], memory: "off", maxSteps: 4, approval: "automatic" },
-  { templateId: "builtin:documents", name: "Documents", description: "Searches notes on this device.", role: "documents", instructions: "Stay inside notes.", tools: ["search_notes"], memory: "off", maxSteps: 2, approval: "automatic" },
-  { templateId: "builtin:data-analysis", name: "Data analysis", description: "Searches notes. It does not invent charts or totals.", role: "data", instructions: "Report only note text.", tools: ["search_notes"], memory: "off", maxSteps: 2, approval: "automatic" },
-  { templateId: "builtin:knowledge", name: "Knowledge", description: "Lists projects and searches notes the owner already saved.", role: "knowledge", instructions: "Do not search the web.", tools: ["list_projects", "search_notes"], memory: "on", maxSteps: 4, approval: "automatic" },
-  { templateId: "builtin:content", name: "Content", description: "Searches notes for source material. It does not generate images or video.", role: "content", instructions: "Do not call a media API.", tools: ["search_notes"], memory: "off", maxSteps: 2, approval: "automatic" },
+  { templateId: "builtin:personal-assistant", name: "Personal assistant", description: "Reads projects, chats, and notes on this device.", role: "assistant", instructions: "Use only the granted local reads.", tools: ["list_projects", "list_chats", "search_notes"], memory: "off", maxSteps: 6, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:research", name: "Research", description: "Searches notes, then a configured search provider. It does not invent citations.", role: "research", instructions: "Stop when search is not configured.", tools: ["search_notes", "web_search"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, approval: "ask" },
+  { templateId: "builtin:browser-operator", name: "Browser operator", description: "Opens one approved http(s) page when a browser driver is attached.", role: "browser", instructions: "Do not browse without approval.", tools: ["browser"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "ask" },
+  { templateId: "builtin:coding", name: "Coding", description: "Lists projects on this device. It does not edit the repository.", role: "coding", instructions: "Do not claim a code change.", tools: ["list_projects"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:email", name: "Email", description: "Reads or sends mail only after a mailbox is connected and a send is approved.", role: "email", instructions: "Never send without approval.", tools: ["gmail_read", "gmail_send"], memory: "off", maxSteps: 3, maxConcurrentRuns: 1, approval: "ask" },
+  { templateId: "builtin:project-manager", name: "Project manager", description: "Lists work, then delegates one level to the same agent without repeating delegation.", role: "manager", instructions: "Delegate once.", tools: ["list_projects", "delegate"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:documents", name: "Documents", description: "Searches notes on this device.", role: "documents", instructions: "Stay inside notes.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:data-analysis", name: "Data analysis", description: "Searches notes. It does not invent charts or totals.", role: "data", instructions: "Report only note text.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:knowledge", name: "Knowledge", description: "Lists projects and searches notes the owner already saved.", role: "knowledge", instructions: "Do not search the web.", tools: ["list_projects", "search_notes"], memory: "on", maxSteps: 4, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:content", name: "Content", description: "Searches notes for source material. It does not generate images or video.", role: "content", instructions: "Do not call a media API.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
 ];
 
 function stamp(now?: string) {
@@ -551,6 +553,8 @@ export function readFleet(input: unknown): FleetShape {
         projectId: typeof row.projectId === "string" && row.projectId.trim() ? row.projectId.slice(0, 160) : null,
         memory: row.memory === "on" ? "on" : "off",
         maxSteps: typeof row.maxSteps === "number" && Number.isFinite(row.maxSteps) ? Math.min(20, Math.max(1, Math.floor(row.maxSteps))) : 4,
+        maxConcurrentRuns: typeof row.maxConcurrentRuns === "number" && Number.isSafeInteger(row.maxConcurrentRuns)
+          && row.maxConcurrentRuns >= 1 && row.maxConcurrentRuns <= MAX_AGENT_CONCURRENT_RUNS ? row.maxConcurrentRuns : 1,
         approval: row.approval === "ask" ? "ask" : "automatic",
         archived: row.archived === true,
         createdAt: typeof row.createdAt === "string" && row.createdAt ? row.createdAt.slice(0, 80) : stamp(),
@@ -851,6 +855,7 @@ export type BotDraft = {
   name: string;
   instructions: string;
   tools: FleetTool[];
+  maxConcurrentRuns?: number;
   description?: string;
   projectId?: string | null;
   chatProvider?: string | null;
@@ -876,6 +881,10 @@ export function addCustomAgent(
   if (input.instructions.trim().length > 2000) return { ok: false, error: "Agent instructions exceed 2,000 characters. Shorten them before saving; nothing was truncated or saved." };
   const tools = toolList(input.tools);
   if (tools.length === 0) return { ok: false, error: "Choose at least one tool." };
+  const maxConcurrentRuns = input.maxConcurrentRuns === undefined ? 1 : input.maxConcurrentRuns;
+  if (!Number.isInteger(maxConcurrentRuns) || maxConcurrentRuns < 1 || maxConcurrentRuns > MAX_AGENT_CONCURRENT_RUNS) {
+    return { ok: false, error: `Choose a concurrent-run limit from 1 to ${MAX_AGENT_CONCURRENT_RUNS}.` };
+  }
   const at = stamp(now);
   const telegramUsername = telegramBotUsername(input.telegramUsername);
   if (input.telegramUsername?.trim() && !telegramUsername) return { ok: false, error: "Use a Telegram bot username of 5–32 letters, numbers, or underscores ending in bot." };
@@ -892,6 +901,7 @@ export function addCustomAgent(
     projectId: ws.projects.some((project) => project.id === input.projectId) ? input.projectId! : null,
     memory: "off",
     maxSteps: Math.min(8, Math.max(1, tools.length)),
+    maxConcurrentRuns,
     approval: tools.some((tool) => tool === "browser" || tool === "gmail_send") ? "ask" : "automatic",
     archived: false,
     createdAt: at,
@@ -926,6 +936,7 @@ export function editBot(ws: Workspace, id: string, draft: BotDraft): ReturnType<
     knowledgeDocumentIds: draft.knowledgeDocumentIds === undefined ? original.knowledgeDocumentIds : checked.agent.knowledgeDocumentIds,
     approval: original.approval === "ask" ? "ask" as const : checked.agent.approval,
     maxSteps: checked.agent.maxSteps,
+    maxConcurrentRuns: draft.maxConcurrentRuns === undefined ? original.maxConcurrentRuns : checked.agent.maxConcurrentRuns,
     updatedAt: checked.agent.updatedAt,
     version: original.version + 1,
   };
@@ -1194,6 +1205,33 @@ export function hasUnresolvedRunOutcome(run: AgentRun): boolean {
     || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
 }
 
+export type AgentRunCapacity = { available: boolean; active: number; limit: number };
+
+/** Count only in-flight leases and unresolved dispatches; queued and approval-waiting work stays pending. */
+export function agentRunCapacity(
+  ws: Pick<Workspace, "agents" | "runs">,
+  agentId: string,
+  now: string,
+  excludeRunId?: string,
+): AgentRunCapacity {
+  const agent = ws.agents.find(item => item.id === agentId && !item.archived);
+  const limit = agent?.maxConcurrentRuns ?? 0;
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return { available: false, active: Number.MAX_SAFE_INTEGER, limit };
+  let active = 0;
+  for (const run of ws.runs) {
+    if (run.agentId !== agentId || run.id === excludeRunId) continue;
+    const leaseUntil = run.leaseUntil ? Date.parse(run.leaseUntil) : Number.NaN;
+    const hasLease = run.state === "running" || run.state === "cancel_requested";
+    const liveLease = hasLease && Number.isFinite(leaseUntil) && leaseUntil > nowMs;
+    const unresolvedDispatch = run.stopDispatchOutcome === "outcome_unknown"
+      || run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown"
+      || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
+    if (liveLease || unresolvedDispatch) active += 1;
+  }
+  return { available: !!agent && active < limit, active, limit };
+}
+
 /** Clear only explicitly selected terminal records; active or unresolved delegation groups retain evidence. */
 export function clearFinishedRuns(ws: Workspace, ids: string[]): Workspace {
   const selected = new Set(ids);
@@ -1370,184 +1408,194 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
   const at = env.now;
   if (ws.halted) return haltFleet(ws, at);
   const extra: AgentRun[] = [];
+  // This pass is sequential, so later admissions must see earlier run outcomes
+  // instead of repeatedly counting the unchanged workspace snapshot.
+  const admissionRuns = [...fleet.runs];
   let processed = 0;
-  const runs = fleet.runs.map((run) => {
-    const ownerId = scheduleOwnerId(run, fleet.schedules, fleet.runs);
-    const scheduled = fleet.schedules.find(job => job.id === ownerId);
-    // Never execute a scheduled-looking or receipt-claimed run as ordinary browser work
-    // when its owner cannot be resolved, including conflicting legacy receipts.
-    if (!scheduled && (ownerId || run.id.startsWith("scheduled:") || run.parentId?.startsWith("scheduled:") || fleet.schedules.some(job => scheduleClaimsReceipt(job, run)))) return run;
-    if (scheduled && (scheduled.executionTarget ?? "browser") !== (env.environment ?? "browser")) return run;
-    if (!scheduled && run.executionTarget && run.executionTarget !== (env.environment ?? "browser")) return run;
-    if (processed >= 4 || TERMINAL.has(run.state) || run.state === "paused" || run.state === "waiting_external") return run;
-    if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") return run;
-    if (run.state === "waiting_approval" && !run.pendingApproval) return run;
-    if (run.state === "waiting_approval" && run.pendingApproval?.state === "requested" && run.pendingApproval.expiresAt > at) return run;
-    if (run.leaseUntil && run.leaseUntil > at && run.workerId && run.workerId !== env.workerId) return run;
-    processed += 1;
-    const agent = fleet.agents.find((item) => item.id === run.agentId);
-    if (!agent || agent.archived) {
-      const reason = agent ? "This bot was archived before the run could finish." : "The agent definition is gone.";
-      event(fleet, run.id, at, "failed", reason);
-      return finish(run, "failed", at, reason);
-    }
-    // Legacy records acquire a snapshot before further execution. They never inherit a legacy grant.
-    let claimed: AgentRun = { ...run, configuration: run.configuration ?? configurationOf(agent), approvedActions: [], state: "running", workerId: env.workerId, leaseUntil: new Date(Date.parse(at) + 30_000).toISOString(), updatedAt: at };
-    const fail = (error: string, state: RunState = "failed") => {
-      event(fleet, claimed.id, at, state, error);
-      return finish(claimed, state, at, error);
-    };
-    const removedTool = claimed.plan.slice(claimed.step).find(step => !agent.tools.includes(step.tool));
-    if (agent.projectId && !ws.projects.some(project => project.id === agent.projectId)) return fail("The scoped project is unavailable. No operation was dispatched.", "paused");
-    if (removedTool && claimed.configuration?.tools.includes(removedTool.tool)) return fail(`The bot no longer permits ${removedTool.tool}. The removed capability was not used.`, "paused");
-    if (!validRunPlan(claimed, agent)) return fail("The saved plan is invalid or requests a capability this agent no longer has. Queue a reviewed replacement.");
-    const currentConfiguration = configurationOf(agent);
-    // A queued plan pins step order. Permission checks compare the capability set.
-    const pinned = claimed.configuration!;
-    const reorderedActivePlan = claimed.step > 0 && JSON.stringify(pinned.tools) !== JSON.stringify(currentConfiguration.tools);
-    const reviewedConfiguration = { ...currentConfiguration, version: reorderedActivePlan ? pinned.version : currentConfiguration.version, tools: [...currentConfiguration.tools].sort() };
-    if (JSON.stringify({ ...pinned, tools: [...pinned.tools].sort() }) !== JSON.stringify(reviewedConfiguration)) return fail("The agent configuration changed after this run was queued. Queue a new run with the reviewed configuration.");
-    if (claimed.delegationScope && (agent.projectId !== claimed.delegationScope.projectId || (agent.memory === "on" && claimed.delegationScope.memory !== "on"))) return fail("The child agent's resource scope exceeds its delegation grant. Nothing was dispatched.");
-    if (claimed.step >= claimed.plan.length) {
-      if (!(claimed.stepResults?.length)) return fail("Execution ended without a confirmed tool result. The objective was not verified.");
-      let verification: AgentRun["verification"] = { state: "unverified", detail: "Execution steps finished. The requested objective still needs verification." };
-      if (env.verify) {
-        try {
-          const checked = env.verify(claimed);
-          verification = { state: checked.met ? "verified" : "not_met", detail: checked.detail.slice(0, 500) };
-        } catch { return fail("Objective verification failed. Tool results were retained; the objective was not marked verified."); }
+  const runs = fleet.runs.map((run, index) => {
+    const outcome = (() => {
+      const ownerId = scheduleOwnerId(run, fleet.schedules, fleet.runs);
+      const scheduled = fleet.schedules.find(job => job.id === ownerId);
+      // Never execute a scheduled-looking or receipt-claimed run as ordinary browser work
+      // when its owner cannot be resolved, including conflicting legacy receipts.
+      if (!scheduled && (ownerId || run.id.startsWith("scheduled:") || run.parentId?.startsWith("scheduled:") || fleet.schedules.some(job => scheduleClaimsReceipt(job, run)))) return run;
+      if (scheduled && (scheduled.executionTarget ?? "browser") !== (env.environment ?? "browser")) return run;
+      if (!scheduled && run.executionTarget && run.executionTarget !== (env.environment ?? "browser")) return run;
+      if (processed >= 4 || TERMINAL.has(run.state) || run.state === "paused" || run.state === "waiting_external") return run;
+      if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") return run;
+      if (run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain") return run;
+      if (run.state === "waiting_approval" && !run.pendingApproval) return run;
+      if (run.state === "waiting_approval" && run.pendingApproval?.state === "requested" && run.pendingApproval.expiresAt > at) return run;
+      if (run.leaseUntil && run.leaseUntil > at && run.workerId && run.workerId !== env.workerId) return run;
+      const agent = fleet.agents.find((item) => item.id === run.agentId);
+      if (!agent || agent.archived) {
+        processed += 1;
+        const reason = agent ? "This bot was archived before the run could finish." : "The agent definition is gone.";
+        event(fleet, run.id, at, "failed", reason);
+        return finish(run, "failed", at, reason);
       }
-      event(fleet, claimed.id, at, verification.state === "not_met" ? "failed" : "completed", verification.detail);
-      return finish({ ...claimed, verification }, verification.state === "not_met" ? "failed" : "completed", at, verification.state === "not_met" ? verification.detail : "");
-    }
-    if (claimed.step >= claimed.maxSteps) {
-      claimed.completion = { execution: "budget_exhausted", objective: "unverified", evidence: (claimed.stepResults ?? []).map(result => result.id) };
-      return fail(`The step limit was reached after ${claimed.step} of ${claimed.plan.length} planned steps. The run has unfinished work. Partial results were retained.`);
-    }
-    const step = claimed.plan[claimed.step]!;
-    const tool = step.tool;
-    if (step.dependsOn.some(id => !claimed.stepResults?.some(result => result.stepId === id))) return fail("A required step result is missing. This step was not dispatched.");
-    const dependent = step.inputFrom && claimed.stepResults?.find(result => result.stepId === step.inputFrom!.stepId);
-    const stepQuery = step.inputFrom ? (step.inputFrom.field === "recordIds" ? dependent?.recordIds?.join(" ") : dependent?.text) : claimed.goal;
-    if (!stepQuery || (step.inputFrom && !step.dependsOn.includes(step.inputFrom.stepId))) return fail("A required step result is missing. The dependent operation was not dispatched.");
-    if (tool === "browser" && !destinationFor(claimed, step)) return fail("Choose one explicit http(s) destination before requesting browser approval. No page was opened.", (step.input?.url ?? claimed.goal).split(/\s+/).some(part => HTTP.test(part)) ? "failed" : "waiting_external");
-    const requiresReview = tool === "browser" || tool === "gmail_read" || tool === "gmail_send" || tool === "model" || (agent.approval === "ask" && tool !== "delegate");
-    if (requiresReview) {
-      const grant = claimed.pendingApproval;
-      if (!grant || grant.state !== "granted" || grant.expiresAt <= at || grant.binding !== actionBinding(claimed, agent, step)) {
-        const requested = requestApproval(claimed, agent, step, at);
-        event(fleet, claimed.id, at, "approval_requested", `${tool}: ${requested.pendingApproval!.destination}. Nothing was dispatched.`);
-        return requested;
-      }
-    }
-    if (tool === "delegate") {
-      if (claimed.depth >= 1) return fail("Delegated runs cannot delegate again.");
-      const kids = [...fleet.runs, ...extra].filter((item) => item.parentId === claimed.id);
-      if (kids.length === 0) {
-        const goals = delegationGoals(claimed.goal);
-        const childTools = agent.tools.filter(item => item !== "delegate");
-        if (!childTools.length) return fail("Delegation has no permitted child capability. Choose a read or analysis tool before queueing.");
-        if (fleet.runs.length + extra.length + goals.length > 200) return fail("Delegation would exceed the saved run limit. Export and clear finished history before queueing a replacement.");
-        const children: AgentRun[] = [];
-        for (const [index, part] of goals.entries()) {
-          const assignment = claimed.delegations?.[index];
-          const specialist = assignment ? fleet.agents.find(item => item.id === assignment.agentId) : selectDelegatedAgent(fleet.agents, agent, part);
-          if (!specialist || specialist.archived || specialist.projectId !== agent.projectId || (agent.memory === "off" && specialist.memory === "on") || (assignment && assignment.goal !== part)) return fail("The assigned specialist or its scope changed before dispatch.");
-          const allowedTools = specialist.tools.filter(tool => tool !== "delegate" && agent.tools.includes(tool) && (!assignment || assignment.allowedTools.includes(tool)));
-          const plan = buildTaskPlan(part.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
-          if (!plan.length || explicitGoalTools(part).some(tool => tool !== "delegate" && !allowedTools.includes(tool))) return fail("The specialist lacks the required capability within the parent's authorization.");
-          if (plan.some(step => step.tool === "model") && (specialist.chatProvider !== agent.chatProvider || specialist.chatTier !== agent.chatTier)) return fail("The specialist does not use the reviewed model route.");
-          const child: AgentRun = {
-            ...claimed, id: nid("run"), parentId: claimed.id, depth: 1, goal: part, state: "queued", step: 0,
-            agentId: specialist.id, configuration: configurationOf(specialist), maxSteps: Math.min(specialist.maxSteps, claimed.maxSteps, assignment?.maxSteps ?? claimed.maxSteps),
-            delegationScope: { tools: allowedTools, projectId: agent.projectId, memory: agent.memory },
-            workerId: null, leaseUntil: null, result: "", error: "", createdAt: at, updatedAt: at,
-            approvedActions: [], pendingApproval: undefined, approvalHistory: [], stepResults: [],
-            verification: { state: "unverified", detail: "The delegated objective has not been verified." },
-            plan,
-          };
-          children.push(child);
-        }
-        extra.push(...children);
-        for (const child of children) {
-          event(fleet, child.id, at, "task_created", "Delegated within the parent capability and project scope. No parent approval was inherited.");
-        }
-        event(fleet, claimed.id, at, "plan_generated", JSON.stringify(goals));
-        event(fleet, claimed.id, at, "delegated", `Delegated ${goals.length} child runs with the parent's capability ceiling.`);
-        return claimed;
-      }
-      if (kids.some(item => !TERMINAL.has(item.state))) return claimed;
-      const detail = kids.map(item => item.result || item.error || item.state).join(" | ");
-      if (kids.some(child => child.state !== "completed")) return fail(kids.map(child => `${child.id}: ${child.state}`).join(", "), kids.every(child => child.state === "canceled") ? "canceled" : "failed");
-      event(fleet, claimed.id, at, "tool_result", detail);
-      return recordStep(claimed, step, at, detail);
-    }
-    if (LOCAL.has(tool)) {
-      const local = tool as LocalTool;
-      const scope = {
-        ...ws,
-        projects: agent.projectId ? ws.projects.filter(project => project.id === agent.projectId) : ws.projects,
-        chats: (agent.projectId ? ws.chats.filter(chat => chat.projectId === agent.projectId) : ws.chats).filter(chat => !chat.temporary && !chat.archived),
-        memories: agent.memory === "on" ? ws.memories.filter(note => note.scope === "global" || (note.scope === "project" && !!agent.projectId && note.projectId === agent.projectId)) : [],
+      if (!agentRunCapacity({ agents: fleet.agents, runs: admissionRuns }, agent.id, at, run.id).available) return run;
+      processed += 1;
+      // Legacy records acquire a snapshot before further execution. They never inherit a legacy grant.
+      let claimed: AgentRun = { ...run, configuration: run.configuration ?? configurationOf(agent), approvedActions: [], state: "running", workerId: env.workerId, leaseUntil: new Date(Date.parse(at) + 30_000).toISOString(), updatedAt: at };
+      const fail = (error: string, state: RunState = "failed") => {
+        event(fleet, claimed.id, at, state, error);
+        return finish(claimed, state, at, error);
       };
-      claimed = consumeApproval(claimed, at);
-      const executed = runLocalPlan(scope, [{ id: local, tool: local, query: stepQuery }], { autonomy: agent.approval, halted: ws.halted, tokens: requiresReview ? { [local]: `approve:${local}` } : {} });
-      const detail = executed.lines.join(" ");
-      if (!executed.ok) return fail(detail);
-      event(fleet, claimed.id, at, "tool_result", detail);
-      return recordStep(claimed, step, at, detail, [], false, undefined, executed.results.flatMap(result => result.records.map(record => record.id)));
-    }
-    // Exception boundaries are per operation: another queued run still receives its turn.
-    if (tool === "web_search") {
-      if (!env.search) return fail("No search provider is configured. Nothing was searched and no citations were created.", "waiting_external");
-      claimed = consumeApproval(claimed, at);
-      try {
-        const result = env.search(stepQuery);
-        if (!result.ok) return fail(result.error || "Search failed. No successful result was recorded.", "waiting_external");
-        const sources = result.citations.slice(0, 30).map((item, index) => ({ id: item.id ?? `${claimed.id}:${step.id}:source-${index + 1}`, title: item.title.slice(0, 300), url: item.url.slice(0, 2000), ...(item.excerpt ? { excerpt: item.excerpt.slice(0, 2000) } : {}) }));
-        const detail = sources.length ? sources.map(item => `${item.title} ${item.url}${item.excerpt ? `\n${item.excerpt}` : ""}`).join("\n\n") : "Search completed with no matching sources.";
+      const removedTool = claimed.plan.slice(claimed.step).find(step => !agent.tools.includes(step.tool));
+      if (agent.projectId && !ws.projects.some(project => project.id === agent.projectId)) return fail("The scoped project is unavailable. No operation was dispatched.", "paused");
+      if (removedTool && claimed.configuration?.tools.includes(removedTool.tool)) return fail(`The bot no longer permits ${removedTool.tool}. The removed capability was not used.`, "paused");
+      if (!validRunPlan(claimed, agent)) return fail("The saved plan is invalid or requests a capability this agent no longer has. Queue a reviewed replacement.");
+      const currentConfiguration = configurationOf(agent);
+      // A queued plan pins step order. Permission checks compare the capability set.
+      const pinned = claimed.configuration!;
+      const reorderedActivePlan = claimed.step > 0 && JSON.stringify(pinned.tools) !== JSON.stringify(currentConfiguration.tools);
+      const reviewedConfiguration = { ...currentConfiguration, version: reorderedActivePlan ? pinned.version : currentConfiguration.version, tools: [...currentConfiguration.tools].sort() };
+      if (JSON.stringify({ ...pinned, tools: [...pinned.tools].sort() }) !== JSON.stringify(reviewedConfiguration)) return fail("The agent configuration changed after this run was queued. Queue a new run with the reviewed configuration.");
+      if (claimed.delegationScope && (agent.projectId !== claimed.delegationScope.projectId || (agent.memory === "on" && claimed.delegationScope.memory !== "on"))) return fail("The child agent's resource scope exceeds its delegation grant. Nothing was dispatched.");
+      if (claimed.step >= claimed.plan.length) {
+        if (!(claimed.stepResults?.length)) return fail("Execution ended without a confirmed tool result. The objective was not verified.");
+        let verification: AgentRun["verification"] = { state: "unverified", detail: "Execution steps finished. The requested objective still needs verification." };
+        if (env.verify) {
+          try {
+            const checked = env.verify(claimed);
+            verification = { state: checked.met ? "verified" : "not_met", detail: checked.detail.slice(0, 500) };
+          } catch { return fail("Objective verification failed. Tool results were retained; the objective was not marked verified."); }
+        }
+        event(fleet, claimed.id, at, verification.state === "not_met" ? "failed" : "completed", verification.detail);
+        return finish({ ...claimed, verification }, verification.state === "not_met" ? "failed" : "completed", at, verification.state === "not_met" ? verification.detail : "");
+      }
+      if (claimed.step >= claimed.maxSteps) {
+        claimed.completion = { execution: "budget_exhausted", objective: "unverified", evidence: (claimed.stepResults ?? []).map(result => result.id) };
+        return fail(`The step limit was reached after ${claimed.step} of ${claimed.plan.length} planned steps. The run has unfinished work. Partial results were retained.`);
+      }
+      const step = claimed.plan[claimed.step]!;
+      const tool = step.tool;
+      if (step.dependsOn.some(id => !claimed.stepResults?.some(result => result.stepId === id))) return fail("A required step result is missing. This step was not dispatched.");
+      const dependent = step.inputFrom && claimed.stepResults?.find(result => result.stepId === step.inputFrom!.stepId);
+      const stepQuery = step.inputFrom ? (step.inputFrom.field === "recordIds" ? dependent?.recordIds?.join(" ") : dependent?.text) : claimed.goal;
+      if (!stepQuery || (step.inputFrom && !step.dependsOn.includes(step.inputFrom.stepId))) return fail("A required step result is missing. The dependent operation was not dispatched.");
+      if (tool === "browser" && !destinationFor(claimed, step)) return fail("Choose one explicit http(s) destination before requesting browser approval. No page was opened.", (step.input?.url ?? claimed.goal).split(/\s+/).some(part => HTTP.test(part)) ? "failed" : "waiting_external");
+      const requiresReview = tool === "browser" || tool === "gmail_read" || tool === "gmail_send" || tool === "model" || (agent.approval === "ask" && tool !== "delegate");
+      if (requiresReview) {
+        const grant = claimed.pendingApproval;
+        if (!grant || grant.state !== "granted" || grant.expiresAt <= at || grant.binding !== actionBinding(claimed, agent, step)) {
+          const requested = requestApproval(claimed, agent, step, at);
+          event(fleet, claimed.id, at, "approval_requested", `${tool}: ${requested.pendingApproval!.destination}. Nothing was dispatched.`);
+          return requested;
+        }
+      }
+      if (tool === "delegate") {
+        if (claimed.depth >= 1) return fail("Delegated runs cannot delegate again.");
+        const kids = [...fleet.runs, ...extra].filter((item) => item.parentId === claimed.id);
+        if (kids.length === 0) {
+          const goals = delegationGoals(claimed.goal);
+          const childTools = agent.tools.filter(item => item !== "delegate");
+          if (!childTools.length) return fail("Delegation has no permitted child capability. Choose a read or analysis tool before queueing.");
+          if (fleet.runs.length + extra.length + goals.length > 200) return fail("Delegation would exceed the saved run limit. Export and clear finished history before queueing a replacement.");
+          const children: AgentRun[] = [];
+          for (const [index, part] of goals.entries()) {
+            const assignment = claimed.delegations?.[index];
+            const specialist = assignment ? fleet.agents.find(item => item.id === assignment.agentId) : selectDelegatedAgent(fleet.agents, agent, part);
+            if (!specialist || specialist.archived || specialist.projectId !== agent.projectId || (agent.memory === "off" && specialist.memory === "on") || (assignment && assignment.goal !== part)) return fail("The assigned specialist or its scope changed before dispatch.");
+            const allowedTools = specialist.tools.filter(tool => tool !== "delegate" && agent.tools.includes(tool) && (!assignment || assignment.allowedTools.includes(tool)));
+            const plan = buildTaskPlan(part.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
+            if (!plan.length || explicitGoalTools(part).some(tool => tool !== "delegate" && !allowedTools.includes(tool))) return fail("The specialist lacks the required capability within the parent's authorization.");
+            if (plan.some(step => step.tool === "model") && (specialist.chatProvider !== agent.chatProvider || specialist.chatTier !== agent.chatTier)) return fail("The specialist does not use the reviewed model route.");
+            const child: AgentRun = {
+              ...claimed, id: nid("run"), parentId: claimed.id, depth: 1, goal: part, state: "queued", step: 0,
+              agentId: specialist.id, configuration: configurationOf(specialist), maxSteps: Math.min(specialist.maxSteps, claimed.maxSteps, assignment?.maxSteps ?? claimed.maxSteps),
+              delegationScope: { tools: allowedTools, projectId: agent.projectId, memory: agent.memory },
+              workerId: null, leaseUntil: null, result: "", error: "", createdAt: at, updatedAt: at,
+              approvedActions: [], pendingApproval: undefined, approvalHistory: [], stepResults: [],
+              verification: { state: "unverified", detail: "The delegated objective has not been verified." },
+              plan,
+            };
+            children.push(child);
+          }
+          extra.push(...children);
+          for (const child of children) {
+            event(fleet, child.id, at, "task_created", "Delegated within the parent capability and project scope. No parent approval was inherited.");
+          }
+          event(fleet, claimed.id, at, "plan_generated", JSON.stringify(goals));
+          event(fleet, claimed.id, at, "delegated", `Delegated ${goals.length} child runs with the parent's capability ceiling.`);
+          return claimed;
+        }
+        if (kids.some(item => !TERMINAL.has(item.state))) return claimed;
+        const detail = kids.map(item => item.result || item.error || item.state).join(" | ");
+        if (kids.some(child => child.state !== "completed")) return fail(kids.map(child => `${child.id}: ${child.state}`).join(", "), kids.every(child => child.state === "canceled") ? "canceled" : "failed");
         event(fleet, claimed.id, at, "tool_result", detail);
-        return recordStep(claimed, step, at, detail, sources, sources.length === 0);
-      } catch { return fail("The search adapter threw an exception. No search result was confirmed; other runs can continue."); }
-    }
-    if (tool === "browser") {
-      if (!env.browser) return fail("No browser driver is attached. No page was opened.", "waiting_external");
-      const url = destinationFor(claimed, step);
-      claimed = consumeApproval(claimed, at);
-      try {
-        const opened = env.browser(url, { goal: stepQuery, capability: "read_page" });
-        const evidenceId = `${claimed.id}:${step.id}`;
-        fleet.browserSessions.unshift({ id: nid("tab"), runId: claimed.id, url, title: opened.ok ? opened.title : "", status: opened.ok ? "open" : "failed", lastAction: opened.ok ? "Read the page. No page interaction was requested. Extraction is retained with the run." : opened.error, excerpt: opened.ok ? opened.excerpt.slice(0, 500) : "", excerptTruncated: opened.ok && opened.excerpt.length > 500, evidenceId: opened.ok ? evidenceId : undefined, updatedAt: at });
-        if (!opened.ok) return fail(opened.error);
-        const detail = `${opened.title} ${url}\n${opened.excerpt}`;
+        return recordStep(claimed, step, at, detail);
+      }
+      if (LOCAL.has(tool)) {
+        const local = tool as LocalTool;
+        const scope = {
+          ...ws,
+          projects: agent.projectId ? ws.projects.filter(project => project.id === agent.projectId) : ws.projects,
+          chats: (agent.projectId ? ws.chats.filter(chat => chat.projectId === agent.projectId) : ws.chats).filter(chat => !chat.temporary && !chat.archived),
+          memories: agent.memory === "on" ? ws.memories.filter(note => note.scope === "global" || (note.scope === "project" && !!agent.projectId && note.projectId === agent.projectId)) : [],
+        };
+        claimed = consumeApproval(claimed, at);
+        const executed = runLocalPlan(scope, [{ id: local, tool: local, query: stepQuery }], { autonomy: agent.approval, halted: ws.halted, tokens: requiresReview ? { [local]: `approve:${local}` } : {} });
+        const detail = executed.lines.join(" ");
+        if (!executed.ok) return fail(detail);
         event(fleet, claimed.id, at, "tool_result", detail);
-        return recordStep(claimed, step, at, detail, [{ id: evidenceId, title: opened.title, url }]);
-      } catch { claimed = { ...claimed, stopDispatchOutcome: "outcome_unknown", externalOperation: { id: claimed.id + ":" + step.id, stepId: step.id, state: "unknown", startedAt: at } }; return fail("The browser adapter threw after dispatch. Its outcome is unknown; inspect the browser before starting a replacement run."); }
-    }
-    const request: FleetExternalRequest = { runId: claimed.id, stepId: step.id, goal: claimed.goal, instructions: agent.instructions, projectId: agent.projectId, taskId: claimed.parentId ?? claimed.id, provider: agent.chatProvider ?? null, modelTier: agent.chatTier ?? null, results: claimed.stepResults ?? [], input: step.input };
-    if (tool === "gmail_read" || tool === "gmail_send") {
-      if (!env.gmail) return fail("No Gmail execution adapter is attached to this worker. Nothing was read or sent.", "waiting_external");
-      if (!step.input?.accountId) return fail("Select the exact Gmail account for this operation. Nothing was read or sent.");
-      if (tool === "gmail_send" && (!step.input.recipients?.length || step.input.recipients.some(recipient => !EMAIL.test(recipient)) || !step.input.body?.trim())) return fail("Review valid recipients and the exact message before sending. Nothing was sent.");
+        return recordStep(claimed, step, at, detail, [], false, undefined, executed.results.flatMap(result => result.records.map(record => record.id)));
+      }
+      // Exception boundaries are per operation: another queued run still receives its turn.
+      if (tool === "web_search") {
+        if (!env.search) return fail("No search provider is configured. Nothing was searched and no citations were created.", "waiting_external");
+        claimed = consumeApproval(claimed, at);
+        try {
+          const result = env.search(stepQuery);
+          if (!result.ok) return fail(result.error || "Search failed. No successful result was recorded.", "waiting_external");
+          const sources = result.citations.slice(0, 30).map((item, index) => ({ id: item.id ?? `${claimed.id}:${step.id}:source-${index + 1}`, title: item.title.slice(0, 300), url: item.url.slice(0, 2000), ...(item.excerpt ? { excerpt: item.excerpt.slice(0, 2000) } : {}) }));
+          const detail = sources.length ? sources.map(item => `${item.title} ${item.url}${item.excerpt ? `\n${item.excerpt}` : ""}`).join("\n\n") : "Search completed with no matching sources.";
+          event(fleet, claimed.id, at, "tool_result", detail);
+          return recordStep(claimed, step, at, detail, sources, sources.length === 0);
+        } catch { return fail("The search adapter threw an exception. No search result was confirmed; other runs can continue."); }
+      }
+      if (tool === "browser") {
+        if (!env.browser) return fail("No browser driver is attached. No page was opened.", "waiting_external");
+        const url = destinationFor(claimed, step);
+        claimed = consumeApproval(claimed, at);
+        try {
+          const opened = env.browser(url, { goal: stepQuery, capability: "read_page" });
+          const evidenceId = `${claimed.id}:${step.id}`;
+          fleet.browserSessions.unshift({ id: nid("tab"), runId: claimed.id, url, title: opened.ok ? opened.title : "", status: opened.ok ? "open" : "failed", lastAction: opened.ok ? "Read the page. No page interaction was requested. Extraction is retained with the run." : opened.error, excerpt: opened.ok ? opened.excerpt.slice(0, 500) : "", excerptTruncated: opened.ok && opened.excerpt.length > 500, evidenceId: opened.ok ? evidenceId : undefined, updatedAt: at });
+          if (!opened.ok) return fail(opened.error);
+          const detail = `${opened.title} ${url}\n${opened.excerpt}`;
+          event(fleet, claimed.id, at, "tool_result", detail);
+          return recordStep(claimed, step, at, detail, [{ id: evidenceId, title: opened.title, url }]);
+        } catch { claimed = { ...claimed, stopDispatchOutcome: "outcome_unknown", externalOperation: { id: claimed.id + ":" + step.id, stepId: step.id, state: "unknown", startedAt: at } }; return fail("The browser adapter threw after dispatch. Its outcome is unknown; inspect the browser before starting a replacement run."); }
+      }
+      const request: FleetExternalRequest = { runId: claimed.id, stepId: step.id, goal: claimed.goal, instructions: agent.instructions, projectId: agent.projectId, taskId: claimed.parentId ?? claimed.id, provider: agent.chatProvider ?? null, modelTier: agent.chatTier ?? null, results: claimed.stepResults ?? [], input: step.input };
+      if (tool === "gmail_read" || tool === "gmail_send") {
+        if (!env.gmail) return fail("No Gmail execution adapter is attached to this worker. Nothing was read or sent.", "waiting_external");
+        if (!step.input?.accountId) return fail("Select the exact Gmail account for this operation. Nothing was read or sent.");
+        if (tool === "gmail_send" && (!step.input.recipients?.length || step.input.recipients.some(recipient => !EMAIL.test(recipient)) || !step.input.body?.trim())) return fail("Review valid recipients and the exact message before sending. Nothing was sent.");
+        claimed = consumeApproval(claimed, at);
+        try {
+          const outcome = env.gmail({ ...request, action: tool, accountId: step.input.accountId });
+          if (!outcome.ok) return fail(outcome.error);
+          if (outcome.accountId !== step.input.accountId || !outcome.operationId) return fail("The Gmail adapter did not confirm the selected account and operation. Reconcile its outcome before another attempt.");
+          event(fleet, claimed.id, at, "tool_result", outcome.text);
+          return recordStep(claimed, step, at, outcome.text, [], false, { accountId: outcome.accountId, operationId: outcome.operationId });
+        } catch { return fail("The Gmail adapter threw after dispatch. Its outcome is unknown; reconcile the selected mailbox before another attempt."); }
+      }
+      if (!env.model) return fail("This worker does not call a model without an attached adapter. Nothing was sent.", "waiting_external");
+      if (!request.provider) return fail("Select a provider for this agent before model execution. Nothing was sent.");
       claimed = consumeApproval(claimed, at);
       try {
-        const outcome = env.gmail({ ...request, action: tool, accountId: step.input.accountId });
+        const outcome = env.model(request);
         if (!outcome.ok) return fail(outcome.error);
-        if (outcome.accountId !== step.input.accountId || !outcome.operationId) return fail("The Gmail adapter did not confirm the selected account and operation. Reconcile its outcome before another attempt.");
-        event(fleet, claimed.id, at, "tool_result", outcome.text);
-        return recordStep(claimed, step, at, outcome.text, [], false, { accountId: outcome.accountId, operationId: outcome.operationId });
-      } catch { return fail("The Gmail adapter threw after dispatch. Its outcome is unknown; reconcile the selected mailbox before another attempt."); }
-    }
-    if (!env.model) return fail("This worker does not call a model without an attached adapter. Nothing was sent.", "waiting_external");
-    if (!request.provider) return fail("Select a provider for this agent before model execution. Nothing was sent.");
-    claimed = consumeApproval(claimed, at);
-    try {
-      const outcome = env.model(request);
-      if (!outcome.ok) return fail(outcome.error);
-      if (outcome.provider !== request.provider || !outcome.model || !outcome.text.trim()) return fail("The model adapter did not return a valid answer with the selected provider identity. No fallback was accepted.");
-      event(fleet, claimed.id, at, "tool_result", `${outcome.provider} · ${outcome.model}: ${outcome.text}`);
-      return recordStep(claimed, step, at, outcome.text, [], false, { provider: outcome.provider, model: outcome.model });
-    } catch { return fail("The model adapter threw after dispatch. A billable outcome may be unknown; inspect the provider receipt before retrying."); }
+        if (outcome.provider !== request.provider || !outcome.model || !outcome.text.trim()) return fail("The model adapter did not return a valid answer with the selected provider identity. No fallback was accepted.");
+        event(fleet, claimed.id, at, "tool_result", `${outcome.provider} · ${outcome.model}: ${outcome.text}`);
+        return recordStep(claimed, step, at, outcome.text, [], false, { provider: outcome.provider, model: outcome.model });
+      } catch { return fail("The model adapter threw after dispatch. A billable outcome may be unknown; inspect the provider receipt before retrying."); }
+    })();
+    admissionRuns[index] = outcome;
+    return outcome;
   });
   let chats = ws.chats;
   let scheduleChanged = false;
@@ -1760,6 +1808,8 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || step?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
   if (run.configuration && JSON.stringify(run.configuration) !== JSON.stringify(configurationOf(agent))) return { ok: false, error: "The reviewed agent configuration changed before execution." };
   if (run.modelOperation) return { ok: false, error: "This model operation already started. Reconcile its outcome before creating new work." };
+  const capacity = agentRunCapacity(ws, agent.id, now, run.id);
+  if (!capacity.available) return { ok: false, error: `Agent concurrent-run limit reached (${capacity.active}/${capacity.limit}). Wait for an active run to finish.` };
   if (!run.execution?.provider || !run.agentVersion || run.agentVersion !== agent.version) return { ok: false, error: "Review the agent provider and revision before starting its model step." };
   const grant = run.pendingApproval;
   if (!grant || grant.tool !== "model" || grant.stepId !== step.id || grant.state !== "granted" || !Number.isFinite(Date.parse(grant.expiresAt)) || Date.parse(grant.expiresAt) <= Date.parse(now) || grant.binding !== actionBinding(run, agent, step)) {

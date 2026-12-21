@@ -93,7 +93,7 @@ test("C1/AA077-078: Library stores larger versioned text, keeps provenance, and 
   }
 });
 
-const agent: AgentDefinition = { id: "bot", name: "Project helper", description: "", role: "documents", instructions: "Original procedure", version: 1, tools: ["list_projects"], projectId: project.id, memory: "on", maxSteps: 2, approval: "ask", archived: false, createdAt: at, updatedAt: at, knowledge: "Old reference" };
+const agent: AgentDefinition = { id: "bot", name: "Project helper", description: "", role: "documents", instructions: "Original procedure", version: 1, tools: ["list_projects"], projectId: project.id, memory: "on", maxSteps: 2, maxConcurrentRuns: 1, approval: "ask", archived: false, createdAt: at, updatedAt: at, knowledge: "Old reference" };
 
 test("C1/AA079: archive preserves associations; delete revokes agents/schedules without broadening memory or deleting history", () => {
   const { workspace, chat } = setup();

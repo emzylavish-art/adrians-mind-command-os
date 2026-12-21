@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   AgentDefinitionSchema,
   AgentRunEvidenceSchema,
+  MAX_AGENT_CONCURRENT_RUNS,
   AgentTaskRecordSchema,
   AgentTaskRequestSchema,
   FleetStepResultSchema,
@@ -10,7 +11,7 @@ import {
   RunApprovalSchema,
   RunCompletionSchema,
 } from "./fleet-contracts.ts";
-import { addAgentFromTemplate, enqueueRun, hasUnresolvedRunOutcome, readFleet } from "./fleet.ts";
+import { AGENT_TEMPLATES, addAgentFromTemplate, addCustomAgent, editBot, enqueueRun, hasUnresolvedRunOutcome, readFleet } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 
 const NOW = "2026-12-16T12:00:00.000Z";
@@ -53,6 +54,8 @@ describe("fleet execution contracts", () => {
     assert.equal(made.ok, true);
     if (!made.ok) return;
     assert.equal(AgentDefinitionSchema.safeParse(made.agent).success, true);
+    assert.equal(made.agent.maxConcurrentRuns, 1);
+    assert.equal(AGENT_TEMPLATES.every(template => template.maxConcurrentRuns === 1), true);
     assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, tools: ["shell_exec"] }).success, false);
 
     const call = { id: "step-1", title: "Open one reviewed page", tool: "browser", dependsOn: [], need: "browser", input: { url: "https://example.test/" }, selection: "goal" };
@@ -60,6 +63,39 @@ describe("fleet execution contracts", () => {
     assert.equal(FleetToolCallSchema.safeParse({ ...call, tool: "shell_exec" }).success, false);
     assert.equal(FleetToolCallSchema.safeParse({ ...call, input: { ...call.input, url: "x".repeat(2_001) } }).success, false);
     assert.equal(FleetToolCallSchema.safeParse({ ...call, unreviewedAuthority: true }).success, false);
+  });
+
+  it("defaults legacy agent concurrency safely and preserves a configured limit through edits", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "Bounded agent", instructions: "Read only", tools: ["list_projects"], maxConcurrentRuns: 3,
+    }, NOW);
+    assert.equal(made.ok, true);
+    if (!made.ok) return;
+    assert.equal(made.agent.maxConcurrentRuns, 3);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, maxConcurrentRuns: 0 }).success, false);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, maxConcurrentRuns: MAX_AGENT_CONCURRENT_RUNS + 1 }).success, false);
+    const missingLimit = { ...made.agent };
+    Reflect.deleteProperty(missingLimit, "maxConcurrentRuns");
+    assert.equal(AgentDefinitionSchema.safeParse(missingLimit).success, false);
+    assert.equal(addCustomAgent(emptyWorkspace(), { name: "Invalid", instructions: "", tools: ["list_projects"], maxConcurrentRuns: 0 }, NOW).ok, false);
+    const defaulted = addCustomAgent(emptyWorkspace(), { name: "Default", instructions: "", tools: ["list_projects"] }, NOW);
+    assert.equal(defaulted.ok, true);
+    if (defaulted.ok) assert.equal(defaulted.agent.maxConcurrentRuns, 1);
+
+    const legacy = { ...made.agent } as Partial<typeof made.agent>;
+    delete legacy.maxConcurrentRuns;
+    assert.equal(readFleet({ agents: [legacy] }).agents[0]?.maxConcurrentRuns, 1);
+    assert.equal(readFleet({ agents: [{ ...made.agent, maxConcurrentRuns: MAX_AGENT_CONCURRENT_RUNS + 1 }] }).agents[0]?.maxConcurrentRuns, 1);
+    assert.equal(readFleet({ agents: [{ ...made.agent, maxConcurrentRuns: "3" }] }).agents[0]?.maxConcurrentRuns, 1);
+
+    const edited = editBot(made.ws, made.agent.id, { name: "Bounded agent edit", instructions: "Updated", tools: ["list_projects"] });
+    assert.equal(edited.ok, true);
+    if (edited.ok) {
+      assert.equal(edited.agent.maxConcurrentRuns, 3);
+      const changed = editBot(edited.ws, edited.agent.id, { name: "Bounded agent edit", instructions: "Updated", tools: ["list_projects"], maxConcurrentRuns: 2 });
+      assert.equal(changed.ok, true);
+      if (changed.ok) assert.equal(changed.agent.maxConcurrentRuns, 2);
+    }
   });
 
   it("validates one-use approvals, typed results, and unverified completion evidence", () => {

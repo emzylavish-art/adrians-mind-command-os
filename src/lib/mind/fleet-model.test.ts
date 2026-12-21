@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, approveRunAction, enqueueRun, tickFleet } from "./fleet.ts";
+import { addAgentFromTemplate, approveRunAction, enqueueRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
@@ -90,6 +90,53 @@ test("a stale or changed model approval cannot authorize a different plan", asyn
   });
   assert.equal(result.ok, false);
   assert.equal(calls, 0);
+});
+
+test("distinct model runs for one agent cannot overlap beyond its concurrency cap", async () => {
+  const f = fixture();
+  const firstRun = f.queued.run;
+  const at = new Date().toISOString();
+  const secondQueued = enqueueRun(f.queued.ws, firstRun.agentId, "Use the same bounded model route again", at);
+  assert.ok(secondQueued.ok);
+  if (!secondQueued.ok) return;
+  const secondRequested = tickFleet({ ...secondQueued.ws, runs: [secondQueued.run] }, { now: at, workerId: "second-review" }).runs[0]!;
+  const combined = { ...secondQueued.ws, runs: secondQueued.ws.runs.map(run => run.id === secondRequested.id ? secondRequested : run) };
+  const secondApproved = approveRunAction(combined, secondRequested.id, secondRequested.pendingApproval!.id, at);
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: secondApproved, result: undefined }));
+  const firstSaved = f.read().runs.find((run: AgentRun) => run.id === firstRun.id)!;
+  const secondSaved = f.read().runs.find((run: AgentRun) => run.id === secondRequested.id)!;
+
+  let release!: () => void;
+  let started!: () => void;
+  const startedPromise = new Promise<void>(resolve => { started = resolve; });
+  const waitForRelease = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const firstDispatch = executeFleetModelStep(f.sql, "owner", {
+    runId: firstSaved.id, expectedRevision: snapshotRevision(f.read()), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async (_owner, _provider, _prompt, dispatched) => {
+      calls++;
+      dispatched();
+      started();
+      await waitForRelease;
+      return { ok: true, text: "First model result", model: "fixture-model" };
+    },
+  });
+  await startedPromise;
+  const blocked = await executeFleetModelStep(f.sql, "owner", {
+    runId: secondSaved.id, expectedRevision: snapshotRevision(f.read()), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Must stay blocked" }; },
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error ?? "", /concurrent-run limit/);
+  assert.equal(calls, 1);
+  release();
+  assert.equal((await firstDispatch).ok, true);
 });
 
 test("C5 two workers claim one model operation and record its actual provider usage", async () => {

@@ -56,11 +56,62 @@ test("connected dispatch commits the claim before calling the adapter, then pers
   assert.equal(db.read().runs[0]!.stepResults![0]!.receipt!.provider, "gemini");
 });
 
+test("a live lease on the same run does not consume a second slot for its external step", async () => {
+  const ws = prepared();
+  const run = ws.runs[0]!;
+  ws.runs[0] = { ...run, state: "running", workerId: "reviewed-worker", leaseUntil: "2026-11-25T12:01:00.000Z" };
+  const db = database(ws);
+  let calls = 0;
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW,
+    stop: async () => "off",
+    execute: async () => { calls++; return success; },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(calls, 1);
+});
+
 test("two simultaneous deliveries dispatch exactly once", async () => {
   const ws = prepared(); const db = database(ws); let called = 0;
   const deps = { now: () => NOW, stop: async () => "off" as const, execute: async () => { called++; return success; } };
   const results = await Promise.all([runExternalFleetStep(db.sql, "owner-a", input(ws), deps), runExternalFleetStep(db.sql, "owner-a", input(ws), deps)]);
   assert.equal(called, 1); assert.equal(results.filter(result => result.ok).length, 1);
+});
+
+test("distinct runs for one agent cannot overlap external dispatches beyond its configured cap", async () => {
+  const ws = prepared();
+  const firstRun = ws.runs[0]!;
+  const secondQueued = enqueueRun(ws, firstRun.agentId, "Analyze a second fixture", NOW);
+  assert.ok(secondQueued.ok);
+  if (!secondQueued.ok) return;
+  // Generate the second exact review without stepping the already-approved first run.
+  const secondReviewed = tickFleet({ ...secondQueued.ws, runs: [secondQueued.run] }, { now: NOW, workerId: "review-second" }).runs[0]!;
+  assert.equal(secondReviewed.state, "waiting_approval");
+  const combined = { ...secondQueued.ws, runs: secondQueued.ws.runs.map(run => run.id === secondReviewed.id ? secondReviewed : run) };
+  const bothApproved = approveRunAction(combined, secondReviewed.id, secondReviewed.pendingApproval!.id, NOW);
+  const secondRun = bothApproved.runs.find(run => run.id === secondReviewed.id)!;
+  const db = database(bothApproved);
+  let release!: () => void;
+  let started!: () => void;
+  const startedPromise = new Promise<void>(resolve => { started = resolve; });
+  const blockedPromise = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const firstDispatch = runExternalFleetStep(db.sql, "owner-a", { runId: firstRun.id, approvalId: firstRun.pendingApproval!.id }, {
+    now: () => NOW,
+    stop: async () => "off",
+    execute: async () => { calls++; started(); await blockedPromise; return success; },
+  });
+  await startedPromise;
+  const secondDispatch = await runExternalFleetStep(db.sql, "owner-a", { runId: secondRun.id, approvalId: secondRun.pendingApproval!.id }, {
+    now: () => NOW,
+    stop: async () => "off",
+    execute: async () => { calls++; return success; },
+  });
+  assert.equal(secondDispatch.ok, false);
+  assert.match(secondDispatch.error ?? "", /concurrent-run limit/);
+  assert.equal(calls, 1);
+  release();
+  assert.equal((await firstDispatch).ok, true);
 });
 
 test("another signed-in owner cannot execute this owner's saved authorization", async () => {

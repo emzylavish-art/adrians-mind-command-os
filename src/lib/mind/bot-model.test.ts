@@ -56,7 +56,8 @@ describe("bot model", () => {
     assert.equal(edited.agent.id, made.agent.id);
     assert.equal(edited.agent.chatProvider, "grok");
     assert.equal(edited.agent.chatTier, "Fast");
-    const loaded = readFleet({ agents: [{ id: "bot-old", name: "Old", chatProvider: "sk-secret", chatTier: "Auto" }] });
+    const loaded = readFleet({ agents: [{ id: "bot-old", name: "Old", tools: ["list_projects"], chatProvider: "sk-secret", chatTier: "Auto" }] });
+    assert.equal(loaded.agents[0]?.maxConcurrentRuns, 1);
     assert.equal(loaded.agents[0]?.chatProvider, null);
     assert.equal(loaded.agents[0]?.chatTier, "Auto");
   });
@@ -97,7 +98,8 @@ describe("bot model", () => {
     assert.equal(keptAfterEdit?.chat.botKnowledge, "Pier gate code is written on the board.");
     const fresh = openBotChat(edited.ws, made.agent.id, true);
     assert.equal(fresh?.chat.botKnowledge, "A later note.");
-    const loaded = readFleet({ agents: [{ id: "bot-note", name: "Note", knowledge: "sk-live-secret" }] });
+    const loaded = readFleet({ agents: [{ id: "bot-note", name: "Note", tools: ["list_projects"], knowledge: "sk-live-secret" }] });
+    assert.equal(loaded.agents[0]?.maxConcurrentRuns, 1);
     assert.equal(loaded.agents[0]?.knowledge, "");
     const body = chatTurnBody({
       text: "hi",

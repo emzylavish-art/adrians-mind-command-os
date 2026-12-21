@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "objective": "Add a configurable, enforceable per-agent concurrent-run ceiling to Fleet execution, preserving queued work when an agent is at capacity.",
+  "constraints": "Work on dashboard/evolution-5h; keep existing tool allowlists, approval requirements, one-level delegation, spend controls, and no-merge/no-deploy boundaries. Do not add providers, credentials, paid infrastructure, or claims of hosted availability. Use existing owner-scoped workspace transactions for durable server claims. Treat browser/local snapshots as non-authoritative across tabs. Permission-tier design and specialist result-claim validation remain out of scope.",
+  "sourceOfTruth": "Repository at /home/user/adrians-mind-command-os, branch dashboard/evolution-5h, starting HEAD 547044b67b5c09bd176701010a5ec650ea158619. Current working tree contains only this scoped concurrency task. Agent contracts and local scheduling are in src/lib/mind/fleet-contracts.ts and src/lib/mind/fleet.ts; model claims use claimFleetModelStep through executeFleetModelStep, external/Gmail claims use runExternalFleetStep, and durable server updates serialize with updateOwnerWorkspace. The host is Node 20.20.2; temporary test-loader source was removed after verification.",
+  "scope": "Add maxConcurrentRuns (bounded 1..4) to the Fleet agent registry and bot editor, defaulting new agents and legacy records to 1. Define active-slot semantics for live run leases and unresolved external/model operation claims. Enforce capacity in tickFleet, claimFleetModelStep, and the owner-transaction claim in runExternalFleetStep; keep over-cap queued runs queued and return a pre-dispatch refusal for connected claims. Add focused schema, normalization, editor-source, local tick, model-claim, and concurrent durable-dispatch regression tests. Update the agent execution contract and P1 backlog without closing unrelated registry, permissions, runtime-readiness, or provider-connectivity work.",
+  "acceptanceCriteria": [
+    "AgentDefinitionSchema requires maxConcurrentRuns in the inclusive range 1..4; templates/custom agents default to one; readFleet maps legacy and malformed persisted values to one; editing can change the cap without resetting an omitted legacy draft field.",
+    "The bot editor exposes the current cap and allows choosing 1..4, with user-facing wording that capacity backpressure queues work rather than dropping it.",
+    "A shared Fleet capacity check counts live running or cancellation-pending leases and unresolved external/model dispatch claims, but does not count expired leases, ordinary queued runs, or approval-waiting runs.",
+    "Local tick and durable model/Gmail/external claim paths enforce the live agent cap before dispatch. Durable checks run inside the existing per-owner transaction, including two distinct runs for one agent; blocked work is not marked failed and no adapter is called.",
+    "Focused regression tests cover schema boundaries/defaults, legacy normalization, per-agent isolation, lease expiry, unresolved-operation occupancy, queue backpressure, and concurrent durable claims without weakening existing tests.",
+    "Update docs/AGENT_EXECUTION_CONTRACTS.md and docs/IMPLEMENTATION_BACKLOG.md to distinguish this implemented per-agent concurrency control from still-open permission tiers, runtime readiness, specialist validation, and live connectivity.",
+    "Run focused Fleet, external dispatch, model dispatch, and UI tests plus relevant type/build checks; inspect the complete diff and APEX gate result before deciding commit/push status."
+  ],
+  "implementation": {
+    "summary": "Implemented the bounded maxConcurrentRuns registry field and UI, safe legacy normalization, shared lease/claim occupancy predicate, same-pass-aware local admission and durable owner-transaction checks, regression coverage, and required documentation. The focused Fleet and compatibility suite is 250/250, targeted ESLint on all changed TS/TSX files, scoped TypeScript checking, and the final production build passed; full-project typecheck was limited by host memory. The staged APEX gate passed for all scoped engineering files; final diff review remains before commit/push.",
+    "files": [
+      "src/components/mind/bot-builder.test.ts",
+      "src/components/mind/bot-builder.tsx",
+      "src/components/mind/knowledge-settings.test.ts",
+      "src/lib/mind/agent-account-read-tools.server.test.ts",
+      "src/lib/mind/bot-model.test.ts",
+      "src/lib/mind/c2-workspace-recovery.test.ts",
+      "src/lib/mind/fleet-contracts.test.ts",
+      "src/lib/mind/fleet-contracts.ts",
+      "src/lib/mind/fleet-external.test.ts",
+      "src/lib/mind/fleet-external.ts",
+      "src/lib/mind/fleet-model.test.ts",
+      "src/lib/mind/fleet.test.ts",
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/frontier/digital-twin.test.ts",
+      "src/lib/mind/frontier/knowledge-graph.test.ts",
+      "src/lib/mind/knowledge.test.ts",
+      "src/lib/mind/store.test.ts",
+      "src/lib/mind/workspace-reconciliation.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "PASS — NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 src/components/mind/bot-builder.test.ts src/lib/mind/fleet-contracts.test.ts src/lib/mind/fleet.test.ts src/lib/mind/fleet-contract.test.ts src/lib/mind/fleet-external.test.ts src/lib/mind/fleet-model.test.ts src/lib/mind/fleet-pause-receipt.test.ts src/lib/mind/fleet-claim-fence.test.ts src/lib/mind/core-runtime.test.ts src/lib/mind/schedule-admission.test.ts src/lib/mind/knowledge.test.ts src/lib/mind/workspace-reconciliation.test.ts src/lib/mind/agent-account-read-tools.server.test.ts src/lib/mind/store.test.ts src/lib/mind/frontier/digital-twin.test.ts src/lib/mind/frontier/knowledge-graph.test.ts src/lib/mind/c2-workspace-recovery.test.ts src/lib/mind/workspace.test.ts src/lib/mind/personas/selection.test.ts src/lib/mind/bot-model.test.ts src/lib/mind/c1-runtime-regressions.test.ts — 250/250 passed; includes same-pass local admission backpressure, self-lease external continuation, server-rendered editor cap coverage, fixture regressions, and legacy workspace/registry default coverage; loader was temporary and has been removed.",
+    "PASS — NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 src/lib/mind/fleet-contracts.test.ts — 5/5 passed after the final template-default assertions; loader was temporary and has been removed.",
+    "PASS — Focused TypeScript compiler-API check, using tsconfig compiler options and TypeScript 5.9.3, on 19 changed/related root files plus their imports — no diagnostics.",
+    "PASS — Final npm run build after the same-pass accounting and self-lease capacity changes — client and Nitro/server production bundles completed and PGlite runtime assets copied; bundler emitted warnings about externalized Node modules, direct eval, chunk size, ineffective dynamic imports, and module-level use-client directives.",
+    "PASS — ./node_modules/.bin/eslint on all 18 changed TS/TSX files — no diagnostics.",
+    "PASS — npm run apex:skill:check — verified 11 repository/host discovery entry points including V3.",
+    "PASS — npm run apex:guard — staged APEX gate passed; exactly 18 engineering files are declared and verified, with 7 acceptance criteria covered.",
+    "PASS — git diff --check — no whitespace errors.",
+    "LIMITATION — npm run typecheck failed from Node heap exhaustion at the default heap (~925 MB); NODE_OPTIONS=--max-old-space-size=1200 npm run typecheck also exhausted the heap (~1.18 GB). The full-project check did not complete on this host.",
+    "LIMITATION — A test batch that included src/components/mind/knowledge-settings.test.ts failed during module loading because Node 20.20.2 does not export node:module registerHooks. The changed fixture was included in the passing focused TypeScript check; that test was excluded from the final 250-pass batch.",
+    "LIMITATION — The repository's normal test runner uses --experimental-strip-types, unavailable on this Node 20.20.2 host; the focused suite used a temporary transpile-only loader instead."
+  ],
+  "risks": "Browser/local workspace snapshots are not atomic across tabs or independent devices; only server dispatch paths using updateOwnerWorkspace provide cross-request serialization. A saved cap does not establish provider connectivity or a hosted worker. Permission tiers, per-agent spend/model-call budgets, workspace-wide concurrency, fan-out policy beyond existing delegation bounds, specialist validation, and runtime readiness remain open. Targeted lint on all changed TS/TSX files passed; full-project typecheck did not complete within this host's memory envelope, and project-wide lint was not run. No live provider, hosted availability, merge, or deployment is claimed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "verified-awaiting-final-review-and-commit",
+    "lastSuccessfulAction": "Final focused Fleet/external/model/core-runtime/scheduling/knowledge/persistence/workspace/frontier/editor/legacy-compatibility batch passed 250/250, including same-pass local admission backpressure, self-lease external continuation, a rendered bot-card cap assertion, and legacy workspace/registry default coverage; focused TypeScript check passed on 19 roots; final production build, APEX skill check, staged APEX gate, and whitespace review passed; targeted lint passed on all 18 changed TS/TSX files; temporary loader removed.",
+    "lastFailedAction": "Full-project tsc exhausted Node heap at the default limit and again with a 1,200 MB heap. Node 20.20.2 could not load the knowledge-settings test's existing registerHooks import; all 18 changed TS/TSX files passed targeted ESLint.",
+    "nextAction": "Finish the full staged diff and record review, commit and push this scoped branch, then verify the local and remote heads match; do not merge or deploy."
+  }
+}

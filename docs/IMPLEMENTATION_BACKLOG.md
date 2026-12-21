@@ -18,8 +18,8 @@ This backlog converts the intended system into verifiable engineering work. It i
 - [x] Add bounded retry/backoff, enqueue idempotency keys, and expired-lease restart recovery.
 - [x] Add a configurable hard task deadline with graceful termination and forced kill fallback.
 - [x] Add task trace IDs and append-only structured job event logs.
-- [ ] Define agent registry: role, prompt/version, tool allowlist, permission tier, budget, concurrency, and delegation depth.
-- [ ] Enforce delegation depth and concurrency in code, not only prompts.
+- [ ] Complete agent registry policy: explicit permission tiers, spend/model-call budgets, and configurable delegation limits remain open. Agent role/prompt-version/tool allowlist, step budget, and `maxConcurrentRuns` are represented in the local Fleet registry; those fields do not define complete permission or cost policy.
+- [x] Enforce delegation depth and per-agent concurrency in code, not only prompts — depth is bounded by the task schema and executor; `maxConcurrentRuns` (1–4) is checked before local steps, with earlier same-tick admissions included, and before durable model/Gmail claims. Durable claims serialize in the owner transaction; browser snapshots are not distributed locks.
 - [ ] Implement specialist dispatch and result validation; reject malformed or unsupported claims.
 - [ ] Expose runtime readiness separately from configuration readiness and service connectivity.
 
@@ -78,6 +78,7 @@ A capability is done only when implementation is present, a relevant automated t
 - [x] Idempotent enqueue retries: a unique optional key returns the original job for the same task/payload and rejects key reuse with different content; additive migration preserves existing rows.
 - [x] Durable cancellation intent, worker heartbeat checks, child-process termination, cancellation fencing, hard task deadlines, and forced-kill fallback are implemented. Exhausted failures enter a separate dead-letter table; operators can list and explicitly replay them. External side effects still require reconciliation before replay.
 - [x] Typed task, agent, tool-call, approval, result, and evidence contracts are enforced at Fleet enqueue/persistence boundaries and covered by tests — see [Agent Execution Contracts](AGENT_EXECUTION_CONTRACTS.md).
-- [ ] Enforceable per-agent delegation/concurrency budgets remain open. Queue trace IDs and structured lifecycle events are implemented.
+- [x] Per-agent active-run cap is configurable from 1–4 and enforced before local work and durable model/Gmail claims; delegated task depth remains capped at one child level. See [Agent Execution Contracts](AGENT_EXECUTION_CONTRACTS.md) for occupancy semantics and browser-snapshot limitations.
+- [ ] Broader per-agent permission tiers, spend/model-call budgets, and delegation fan-out policy remain open. Queue trace IDs and structured lifecycle events are implemented.
 
 These checkboxes describe repository implementation only. Hosted worker availability and live provider connectivity require separate runtime receipts.

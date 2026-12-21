@@ -31,7 +31,7 @@ const { KnowledgeSettings, PdfSourceLocations } = await import("./knowledge-sett
 hooks.deregister();
 
 const at = "2026-01-01T00:00:00.000Z";
-const agent: AgentDefinition = { id: "agent", name: "Knowledge helper", description: "", instructions: "Instructions", role: "assistant", version: 1, tools: [], projectId: null, memory: "off", maxSteps: 2, approval: "ask", archived: false, createdAt: at, updatedAt: at };
+const agent: AgentDefinition = { id: "agent", name: "Knowledge helper", description: "", instructions: "Instructions", role: "assistant", version: 1, tools: [], projectId: null, memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "ask", archived: false, createdAt: at, updatedAt: at };
 
 test("C1 knowledge settings render real bot revision review and reversible project lifecycle controls", () => {
   const opened = openBotChat({ ...emptyWorkspace(), agents: [agent] }, agent.id)!;

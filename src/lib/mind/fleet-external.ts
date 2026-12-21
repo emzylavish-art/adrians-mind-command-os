@@ -1,5 +1,5 @@
 import type { Sql } from "../db.ts";
-import { tickFleet, type AgentRun, type FleetExternalRequest } from "./fleet.ts";
+import { agentRunCapacity, tickFleet, type AgentRun, type FleetExternalRequest } from "./fleet.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import type { Workspace } from "./types.ts";
 
@@ -35,7 +35,11 @@ export async function runExternalFleetStep(
     const run = current.runs.find(item => item.id === input.runId);
     if (!run) return { result: { ok: false, error: "This run is not saved for the signed-in owner. Wait for sync, then retry." } };
     if (current.halted || ["paused", "canceled", "failed", "completed"].includes(run.state)) return { result: { ok: false, error: "The run is stopped or finished. No external action was started.", run } };
+    const agent = current.agents.find(item => item.id === run.agentId && !item.archived);
+    if (!agent) return { result: { ok: false, error: "This agent is unavailable. No external action was started.", run } };
     if (run.externalOperation && ["dispatching", "unknown"].includes(run.externalOperation.state)) return { result: { ok: false, error: "An earlier dispatch is still running or its outcome is unknown. Reconcile it before any replacement operation.", run } };
+    const capacity = agentRunCapacity(current, agent.id, at, run.id);
+    if (!capacity.available) return { result: { ok: false, error: `Agent concurrent-run limit reached (${capacity.active}/${capacity.limit}). Wait for an active run to finish.`, run } };
     const grant = run.pendingApproval;
     if (!grant || grant.id !== input.approvalId || grant.state !== "granted" || grant.expiresAt <= at) return { result: { ok: false, error: "The exact saved authorization is missing or expired. Review the action again.", run } };
     const tool = run.plan[run.step]?.tool;
