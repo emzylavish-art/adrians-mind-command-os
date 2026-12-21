@@ -224,10 +224,12 @@ test("AA015: actual scheduler waits for identity and re-registers with the new o
 test("AA052: the actual queue removal button is keyboard-focusable, identifies its row and preserves other messages", () => {
   let queue = [{ id: "a", text: "first" }, { id: "b", text: "second" }, { id: "c", text: "third" }];
   const button = find(queueSource, (n) => ts.isJsxElement(n) && n.openingElement.tagName.getText(queueSource) === "button" && n.openingElement.attributes.getText(queueSource).includes("Remove queued message"));
-  const rendered = expression(button, { React, item: queue[1], index: 1, onRemove: (id) => { queue = dropCued(queue, id); } }, queueSource);
+  let changeError = "previous";
+  const rendered = expression(button, { React, item: queue[1], index: 1, onRemove: (id) => { queue = dropCued(queue, id); return true; }, setChangeError: (value) => { changeError = value; } }, queueSource);
   assert.equal(rendered.props.type, "button");
   assert.equal(rendered.props["aria-label"], "Remove queued message 2");
   rendered.props.onClick();
+  assert.equal(changeError, null);
   assert.deepEqual(queue.map((item) => item.id), ["a", "c"]);
 });
 
