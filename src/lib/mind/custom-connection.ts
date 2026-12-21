@@ -419,6 +419,8 @@ type McpRefreshDeps = {
   circuits?: CircuitRegistry;
   circuitKey?: string;
   now?: () => number;
+  /** Internal: marks the admitted breaker settled so an outer catch cannot overwrite it. */
+  onSettle?: () => void;
 };
 
 type McpRefreshBackoff = { failures: number; retryAt: number };
@@ -529,12 +531,21 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     }
     deps.circuits.admit(circuitKey);
   }
+  let settled = false;
+  const settle = () => {
+    // Only settle once: a failure recorded inside the admitted section (e.g. a
+    // real 503/transport outage) must not be wiped by a later local bookkeeping
+    // throw on its way out.
+    if (settled) return;
+    settled = true;
+    deps.circuits?.success(circuitKey);
+  };
   try {
-    return await refreshMcpAdmitted(db, userId, id, deps, row, circuitKey);
+    return await refreshMcpAdmitted(db, userId, id, { ...deps, onSettle: () => { settled = true; } }, row, circuitKey);
   } catch (error) {
     // Every transport/HTTP outcome is handled inside; a throw that escapes the
-    // admitted section is a local bookkeeping failure, so release the lease.
-    deps.circuits?.success(circuitKey);
+    // admitted section after no settlement is a local bookkeeping failure.
+    settle();
     throw error;
   }
 }
@@ -547,6 +558,26 @@ async function refreshMcpAdmitted(
   row: RegistryRecord,
   circuitKey: string,
 ): Promise<PublicConnection> {
+  // Track every breaker settlement so the outer catch knows this attempt
+  // already recorded its outcome and must not overwrite it with a success.
+  if (deps.circuits) {
+    const registry = deps.circuits;
+    deps = {
+      ...deps,
+      circuits: new Proxy(registry, {
+        get(target, property, receiver) {
+          if (property === "success" || property === "failure") {
+            return (...args: unknown[]) => {
+              deps.onSettle?.();
+              return (target as unknown as Record<string, (...a: unknown[]) => unknown>)[property as string](...args);
+            };
+          }
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    };
+  }
   const url = row.url;
   if (!url) {
     deps.circuits?.success(circuitKey);

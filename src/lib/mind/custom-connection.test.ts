@@ -1074,3 +1074,31 @@ it("a local dispatch callback throw on a custom connection is not an upstream ou
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+  it("does not wipe a recorded outage failure when the local publish write throws afterwards", async () => {
+    resetRegistryStoreForTests();
+    process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+    const { refreshMcp } = await import("./custom-connection.ts");
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const db = memoryDb();
+    const baseQuery = db.query.bind(db);
+    let failPublish = false;
+    db.query = (async (text: string, params: unknown[] = []) => {
+      if (failPublish && text.startsWith("UPDATE mind_mcp_registry")) throw new Error("registry storage unavailable");
+      return baseQuery(text, params as never);
+    }) as typeof db.query;
+    db.rows.push({ user_id: "owner", id: "mcp-publish", record: JSON.stringify({ id: "mcp-publish", label: "Down", kind: "http", enabled: true, url: "https://mcp.example.test/rpc", protocol: "mcp" }) });
+    const circuits = new CircuitRegistry({ now: () => 3_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+    try {
+      failPublish = true;
+      const result = await refreshMcp(db, "owner", "mcp-publish", {
+        circuits, now: () => 3_000_000,
+        fetch: (async () => new Response("{}", { status: 503 })) as never,
+      });
+      assert.equal(result.state, "failed");
+      assert.equal(circuits.snapshot("mcp:mcp-publish")?.state, "open", "a 503 outage must stay recorded even when the local publish write throws");
+    } finally {
+      delete process.env.CONNECTOR_TOKEN_SECRET;
+      resetRegistryStoreForTests();
+    }
+  });

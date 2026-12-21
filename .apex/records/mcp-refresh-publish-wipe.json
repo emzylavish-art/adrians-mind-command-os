@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the outer catch in refreshMcpOnce from overwriting an already-recorded MCP discovery outage failure with a success when a local publish write throws afterwards.",
+  "constraints": "A local bookkeeping throw after an unsettled trial still releases the half-open lease; a recorded outage failure (429/408/5xx/transport) must remain recorded; mapping from server answers is unchanged.",
+  "sourceOfTruth": "src/lib/mind/custom-connection.ts, src/lib/mind/custom-connection.test.ts, docs/integrations/resilience.md.",
+  "scope": "Track breaker settlement inside refreshMcpAdmitted via a wrapped registry proxy and only let refreshMcpOnce's catch settle (success) when no outcome was recorded, and only once.",
+  "acceptanceCriteria": [
+    "A 503 discovery outage stays recorded (state open) even when the following local registry publish write throws.",
+    "An unsettled local throw still releases the half-open lease once.",
+    "Existing custom-connection tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wrapped the registry inside refreshMcpAdmitted with a Proxy that reports success/failure settlement to an onSettle callback, and made refreshMcpOnce's catch settle only once and only when no settlement occurred; added a regression test that fails the publish UPDATE after a 503.",
+    "files": [
+      "src/lib/mind/custom-connection.ts",
+      "src/lib/mind/custom-connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test custom-connection.test.ts -> 30 pass, 0 fail",
+    "Pre-fix proof: stash custom-connection.ts -> new test fails (29 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "No behavior change except that a recorded outage no longer gets replaced by the catch-all success on a later local throw."
+}
