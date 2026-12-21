@@ -925,6 +925,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (submittingBuild.current || active) return;
     setExecutionChoice(false);
     const receipt = await props.operatorCommand?.(prompt);
+    if (!mounted.current || planOwner.current !== props.ownerId) return;
     if (typeof receipt === "string") { setNotice(receipt); return; }
     if (haltedRef.current) { setNotice("Emergency stop is on. No Build task was started."); return; }
     if (props.freeOnly) { setNotice("Free-only is selected. Build has no verified free coding model for this action."); return; }
@@ -1062,7 +1063,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   async function planWithGrok(words = prompt, images: unknown[] = props.composer?.images ?? [], github = /^\/github(?:\s|$)/i.test(words), queued?: { context: typeof planningContext; instruction: string; onDispatch: (id: string) => boolean }) {
     if (planFlight.current || props.halted) return;
     const receipt = !queued && await props.operatorCommand?.(words);
+    if (!mounted.current || planOwner.current !== props.ownerId) return;
     if (typeof receipt === "string") { setNotice(receipt); return receipt; }
+    if (haltedRef.current) { setNotice("Emergency stop is on. No planning request was started."); return; }
     const owner = props.ownerId;
     if (props.freeOnly && !github) { setNotice("Free-only is selected. Build has no verified free coding model for this action."); return; }
     const text = github || queued ? words.trim() : withTaskFile(words);
