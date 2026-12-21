@@ -22,3 +22,19 @@ test("Speak pace never claims persistent success when either setting cannot be s
     if (scenario.endsWith("fails")) assert.doesNotMatch(notice, /pace is saved/);
   }
 });
+
+test("microphone activation save failures are reported and push-to-talk immediately mutes a live mic", () => {
+  let activationFn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "chooseActivation") activationFn = node; if (!activationFn) ts.forEachChild(node, visit); } visit(file); assert.ok(activationFn);
+  const js = ts.transpileModule(`const target = ${activationFn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const scenario of ["saved", "session", "settings-fail", "legacy-fail"]) {
+    const data = new Map(); let notice = "", selected = "", muted = false;
+    const preferenceStorage = { persistent: scenario !== "session", getItem: key => data.get(key) ?? null, setItem: (key, value) => {
+      if ((scenario === "settings-fail" && key === VOICE_SETTINGS_KEY) || (scenario === "legacy-fail" && key === "adrian-speak-activation")) throw Error("storage denied");
+      data.set(key, value);
+    } };
+    const context = { preferenceStorage, loadVoiceSettings, saveVoiceSettings, props: { live: true, onMicMute: value => { muted = value; } }, setActivation: value => { selected = value; }, setNotice: value => { notice = value; } };
+    const chooseActivation = new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
+    chooseActivation("push"); assert.equal(selected, "push"); assert.equal(muted, true);
+    assert.match(notice, scenario === "saved" ? /Push to talk is saved/ : scenario === "session" ? /session only/ : /could not be fully saved/);
+  }
+});

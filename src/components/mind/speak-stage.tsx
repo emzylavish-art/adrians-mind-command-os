@@ -417,8 +417,14 @@ export function SpeakStage(props: {
   function chooseActivation(next: ActivationId) {
     setActivation(next);
     if (props.live && next === "push") props.onMicMute(true);
-    saveVoiceSettings(preferenceStorage, { ...loadVoiceSettings(preferenceStorage), activation: next === "push" ? "push_to_talk" : next });
-    setNotice(next === "push" ? "Push to talk is saved. Hold the microphone to talk." : next === "isolation" ? "Voice isolation is saved for the next microphone open." : "Default voice activation is saved.");
+    const activation = next === "push" ? "push_to_talk" : next;
+    saveVoiceSettings(preferenceStorage, { ...loadVoiceSettings(preferenceStorage), activation });
+    try {
+      if (preferenceStorage.getItem("adrian-speak-activation") !== next || loadVoiceSettings(preferenceStorage).activation !== activation) throw Error("Activation was not saved");
+      setNotice(preferenceStorage.persistent === false ? "Voice activation is selected for this session only; settings are not persistent." : next === "push" ? "Push to talk is saved. Hold the microphone to talk." : next === "isolation" ? "Voice isolation is saved for the next microphone open." : "Default voice activation is saved.");
+    } catch {
+      setNotice("Voice activation could not be fully saved. Check the microphone mode before the next session and check browser storage.");
+    }
   }
 
   function toggleSpeaker() {
