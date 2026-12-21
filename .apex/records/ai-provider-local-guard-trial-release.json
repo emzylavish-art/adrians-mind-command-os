@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop the saved-BYOK transport's local pre-network guards (invalid saved endpoint, refused hostname) from being recorded as an upstream outage that opens the custom:<id> or discovery breaker.",
+  "constraints": "Genuine transport throws and unmarked errors still record an outage; local guards make no request and release the half-open trial; caller-cancel and answered-throw semantics are unchanged.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-config.server.ts, src/lib/mind/ai-provider-lifecycle.test.ts, docs/integrations/resilience.md.",
+  "scope": "Mark requestProvider's local URL/DNS-pin refusals as local guards, release the admitted trial in discoverAiModels, executeCustomChat and executeCustomAgentRound for that mark, and add a regression test.",
+  "acceptanceCriteria": [
+    "A local endpoint guard thrown by the real requestProvider releases the half-open custom:<id> trial for both executeCustomChat and executeCustomAgentRound with dispatched:false.",
+    "discoverAiModels releases its owner discovery trial for the same local guard and reports the guard message.",
+    "Unmarked transport throws still open the discovery breaker; existing tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added localProviderGuard/isLocalProviderGuard in ai-provider-config.server.ts and marked the baseUrl and DNS-pin refusals in requestProvider; discoverAiModels tracks localGuard so upstreamOutage is false, and executeCustomChat/executeCustomAgentRound release the breaker and return the guard message with dispatched:false. Added a regression test covering chat, agent round and discovery.",
+    "files": [
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test ai-provider-lifecycle.test.ts -> 22 pass, 0 fail",
+    "Pre-fix proof: stash ai-provider-config.server.ts -> test 22 fails (21 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A marked local guard now returns the specific guard message instead of the generic unreachable text; real transport faults still take the outage path."
+}

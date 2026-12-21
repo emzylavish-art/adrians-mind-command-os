@@ -322,6 +322,15 @@ export async function setAiProviderModel(userId: string, id: string, model: stri
   return updated ? { ok: true, provider: publicRow(updated) } : { ok: false, error: "Provider not found for this account." };
 }
 
+/** A local pre-network guard (invalid saved endpoint, refused hostname) never reached the provider. */
+function localProviderGuard(message: string) {
+  return Object.assign(new Error(message), { localGuard: true });
+}
+
+function isLocalProviderGuard(error: unknown): boolean {
+  return error instanceof Error && (error as Error & { localGuard?: boolean }).localGuard === true;
+}
+
 async function requestProvider(
   row: StoredProvider,
   path: string,
@@ -330,10 +339,10 @@ async function requestProvider(
   onDispatch?: () => void,
 ): Promise<{ status: number; text: string; requestId: string | null; retryAfter?: string | null; answer?: ParsedAnswer; receipt?: ProviderReceipt; observedModel?: string }> {
   const checked = baseUrl(row.base_url);
-  if (!checked.ok) throw new Error("The saved provider endpoint is not valid.");
+  if (!checked.ok) throw localProviderGuard("The saved provider endpoint is not valid.");
   const url = new URL(checked.value + "/" + path);
   const pin = await resolveAndPinMcpHostname(url.hostname);
-  if (!pin.ok) throw new Error("The provider hostname is not publicly reachable.");
+  if (!pin.ok) throw localProviderGuard("The provider hostname is not publicly reachable.");
   init.signal?.throwIfAborted();
   onDispatch?.();
   const response = await pinnedHttpFetch(url, pin.pinnedAddress, pin.hostname, {
@@ -405,6 +414,7 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
   let settleStatus: number | null = null;
   let settleRetryAfter: string | null = null;
   let answered = false;
+  let localGuard = false;
   try {
     const res = await (deps.request || requestProvider)(requestRow, "models", {
       method: "GET",
@@ -439,6 +449,7 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
     }
   } catch (caught) {
     if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) answered = true;
+    if (isLocalProviderGuard(caught)) localGuard = true;
     if (status !== "credentials_rejected" && !["quota_or_rate_limited", "billing_required", "rate_limited"].includes(status)) status = "unavailable";
     lastError = "Model discovery could not complete. Check the connection and refresh.";
   }
@@ -446,7 +457,9 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
     // Only transport failures (no status) and 408/429/5xx are outages. A
     // non-retryable refusal (401/403/404) or a malformed 2xx body still means
     // the provider answered, so a half-open trial resolves instead of leaking.
-    const upstreamOutage = settleStatus !== null ? circuitFailureStatus(settleStatus) : !answered;
+    // A local pre-network guard (invalid saved endpoint, refused hostname)
+    // never reached the provider either, so it releases the lease too.
+    const upstreamOutage = settleStatus !== null ? circuitFailureStatus(settleStatus) : !answered && !localGuard;
     if (upstreamOutage) circuits.failure(circuitKey, { status: settleStatus, retryAfterHeader: settleStatus === 429 ? settleRetryAfter : null });
     else circuits.success(circuitKey);
   }
@@ -673,8 +686,12 @@ export async function executeCustomAgentRound(
     if (deps.circuits) {
       // A caller-owned cancel (not our own deadline) is not an upstream outage.
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else if (isLocalProviderGuard(caught)) deps.circuits.success(circuitKey);
       else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);
       else deps.circuits.failure(circuitKey, { status: null });
+    }
+    if (isLocalProviderGuard(caught)) {
+      return { ok: false, error: caught instanceof Error ? caught.message : "The saved provider endpoint is not usable. Nothing was sent.", dispatched: false };
     }
     return { ok: false, error: "The saved provider connection could not complete this request. No other provider was substituted.", dispatched };
   }
@@ -795,8 +812,12 @@ export async function executeCustomChat(
     }
     if (deps.circuits) {
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
+      else if (isLocalProviderGuard(caught)) deps.circuits.success(circuitKey);
       else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);
       else deps.circuits.failure(circuitKey, { status: null });
+    }
+    if (isLocalProviderGuard(caught)) {
+      return { ...execution(), ok: false, error: caught instanceof Error ? caught.message : "The saved provider endpoint is not usable. Nothing was sent." };
     }
     return { ...execution(), ok: false, error: "The provider could not be reached or returned an unreadable response." };
   }

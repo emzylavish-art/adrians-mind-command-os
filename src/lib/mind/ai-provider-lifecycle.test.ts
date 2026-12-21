@@ -555,3 +555,61 @@ test("a local dispatch callback throw releases the custom-provider breaker lease
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local agent dispatch callback throw is not a provider outage");
   assert.equal(reached.count, 2, "only the admitted chat and agent trials reached the transport seam");
 });
+
+test("a local provider endpoint guard releases the custom and discovery trials without an outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 13_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const localOnly = fixture({ base_url: "https://localhost/v1" });
+  const f = fixture();
+  await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  // The real transport refuses the saved endpoint before any network attempt.
+  const chat = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...localOnly, circuits, now: () => now,
+  });
+  assert.equal(chat.ok, false);
+  assert.equal(chat.dispatched, false, "nothing was sent to the refused endpoint");
+  assert.match(chat.ok ? "" : chat.error, /endpoint is not valid/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local endpoint guard never opens the breaker");
+
+  // The agent round shares the breaker and must release its trial the same way.
+  const model = "fixture/tool-model:free";
+  const agentFixture = (base_url: string) => fixture({
+    base_url, default_model: model, models: [model],
+    model_profiles: { [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {}, required: [] } } };
+  const selection = { id, model };
+  const agent = agentFixture("https://openrouter.ai/api/v1");
+  await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...agent, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 6_000;
+  const round = await executeCustomAgentRound("owner", selection, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...agentFixture("https://localhost/v1"), circuits, now: () => now,
+  });
+  assert.equal(round.ok, false);
+  assert.equal(round.dispatched, false);
+  assert.match(round.ok ? "" : round.error, /endpoint is not valid/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "the agent local guard releases the shared trial");
+
+  // Discovery uses the owner discovery breaker and releases its trial too.
+  const discoveryKey = "owner:owner:discovery:" + id;
+  const discovery = fixture({ base_url: "https://localhost/v1" });
+  const discoveryCircuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  await discoverAiModels("owner", id, {
+    ...f, circuits: discoveryCircuits, circuitKey: discoveryKey, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(discoveryCircuits.snapshot(discoveryKey)?.state, "open");
+  now += 6_000;
+  const refreshed = await discoverAiModels("owner", id, { ...discovery, circuits: discoveryCircuits, circuitKey: discoveryKey, now: () => now });
+  assert.equal(refreshed.ok, false);
+  assert.equal(discoveryCircuits.snapshot(discoveryKey)?.state, "closed", "discovery releases the trial for a local endpoint guard");
+});
