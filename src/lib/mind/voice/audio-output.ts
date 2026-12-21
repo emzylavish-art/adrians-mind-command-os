@@ -118,6 +118,7 @@ export class SharedAudioOutput {
       } catch {
         /* already stopped or unable to signal completion */
       } finally {
+        try { source.disconnect(); } catch { /* already disconnected */ }
         finish?.();
         this.pcmFinishes.delete(source);
       }

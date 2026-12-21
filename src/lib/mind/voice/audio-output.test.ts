@@ -345,7 +345,7 @@ describe("PCM playback start failures", () => {
 
 describe("PCM interruption settlement", () => {
   it("settles every interrupted chunk even if stop throws or never emits ended", async () => {
-    let count = 0;
+    let count = 0, disconnected = 0;
     const sources: { onended: (() => void) | null }[] = [];
     class TestContext {
       state = "running"; currentTime = 1; destination = {};
@@ -353,7 +353,7 @@ describe("PCM interruption settlement", () => {
       createBuffer() { return { duration: 0.1, getChannelData: () => new Float32Array(1) }; }
       createBufferSource() {
         const shouldThrow = count++ === 0;
-        const source = { onended: null as (() => void) | null, playbackRate: { value: 1 }, connect() {}, start() {}, stop() { if (shouldThrow) throw new Error("already stopped"); } };
+        const source = { onended: null as (() => void) | null, playbackRate: { value: 1 }, connect() {}, disconnect() { disconnected++; }, start() {}, stop() { if (shouldThrow) throw new Error("already stopped"); } };
         sources.push(source); return source;
       }
     }
@@ -367,6 +367,7 @@ describe("PCM interruption settlement", () => {
       out.interrupt();
       await Promise.race([Promise.all([first, second]), new Promise((_, reject) => setTimeout(() => reject(new Error("PCM chunks did not settle")), 500))]);
       assert.equal(out.isPlaying, false);
+      assert.equal(disconnected, 2, "interruption disconnects sources even if stop fails");
       sources[0].onended?.(); sources[1].onended?.();
       assert.equal(ended, 0, "late ended events after interruption are not natural completions");
       const next = out.playPcm16(new Uint8Array(2));
