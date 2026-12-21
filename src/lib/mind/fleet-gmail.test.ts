@@ -175,3 +175,39 @@ test("an unreadable Gmail 2xx receipt and a 404 send refusal resolve a half-open
   assert.equal(refused.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 send refusal is a live Gmail answer");
 });
+
+test("a Gmail post-admission input refusal and a lost send response both release the half-open lease", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:gmail:send";
+  const failing = (async () => json({}, 503)) as unknown as typeof fetch;
+  const down = await executeFleetGmail("owner", request, { ...deps(failing), circuits });
+  assert.equal(down.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  // The reviewed input is rejected locally after admission: nothing was sent.
+  let sends = 0;
+  const healthyProfile = (async (url: string) => {
+    if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+    sends++;
+    return json({ id: "must-not-send" });
+  }) as unknown as typeof fetch;
+  const injected = await executeFleetGmail("owner", { ...request, input: { ...request.input, subject: "Hello\r\nBcc: unintended@example.test" } }, { ...deps(healthyProfile), circuits });
+  assert.equal(injected.ok, false);
+  assert.equal(sends, 0, "the local refusal never reaches the send endpoint");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local input refusal must release the trial lease");
+  // A lost response after the send was attempted is an unknown outcome, not proof of an outage.
+  circuits.failure(key, { status: 503 });
+  clock += 6_000;
+  const lost = await executeFleetGmail("owner", request, {
+    ...deps((async (url: string) => {
+      if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+      throw Error("lost response after provider accepted");
+    }) as unknown as typeof fetch),
+    circuits,
+  });
+  assert.equal(lost.ok, false);
+  if (!lost.ok) assert.equal(lost.outcome, "unknown");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a lost send response must not hold the half-open lease");
+});

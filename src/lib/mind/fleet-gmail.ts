@@ -106,7 +106,11 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
   const recipients = request.input?.recipients ?? [];
   const subject = request.input?.subject ?? "";
   const body = request.input?.body ?? "";
-  if (!recipients.length || recipients.length > 50 || recipients.some(email => !/^[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+$/.test(email)) || /[\r\n]/.test(subject) || !body.trim() || body.length > 8000 || subject.length > 1000) return { ok: false, error: "The reviewed Gmail recipients, subject or message are invalid. Nothing was sent.", outcome: "not_sent" };
+  if (!recipients.length || recipients.length > 50 || recipients.some(email => !/^[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+$/.test(email)) || /[\r\n]/.test(subject) || !body.trim() || body.length > 8000 || subject.length > 1000) {
+    // A local input guard: nothing was sent, so release the admitted lease.
+    circuits?.success(circuitKey);
+    return { ok: false, error: "The reviewed Gmail recipients, subject or message are invalid. Nothing was sent.", outcome: "not_sent" };
+  }
   const messageId = createHash("sha256").update(`${owner}:${request.runId}:${request.stepId}`).digest("hex");
   const mime = [`From: ${account}`, `To: ${recipients.join(", ")}`, `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`, `Message-ID: <${messageId}@adrians-mind.invalid>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(body).toString("base64")].join("\r\n");
   try {
@@ -131,5 +135,10 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     }
     circuits?.success(circuitKey);
     return { ok: true, accountId: account, operationId: receipt.id, text: `Gmail accepted message ${receipt.id} from ${account} to ${recipients.join(", ")}. This confirms provider acceptance, not recipient delivery.` };
-  } catch { return { ok: false, error: "The Gmail send lost its response. Its outcome is unknown; check Sent before any replacement. This operation will not be replayed automatically.", outcome: "unknown" }; }
+  } catch {
+    // The send was already attempted: a lost response says nothing about whether
+    // the endpoint is down, so release the admitted lease instead of leaving it held.
+    circuits?.success(circuitKey);
+    return { ok: false, error: "The Gmail send lost its response. Its outcome is unknown; check Sent before any replacement. This operation will not be replayed automatically.", outcome: "unknown" };
+  }
 }
