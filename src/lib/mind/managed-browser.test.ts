@@ -379,3 +379,40 @@ test("a post-admission session guard resolves a half-open browser trial without 
   assert.equal(calls, before, "the guard made no worker request");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local session guard released the trial lease");
 });
+
+test("a local claim transaction throw after browser admission releases the half-open trial", async t => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = await PGlite.create();
+  t.after(() => db.close());
+  for (const name of ["0001_auth.sql", "0002_mind.sql", "0028_managed_browser.sql", "0029_managed_browser_controls.sql"]) {
+    await db.exec(await readFile(new URL("../../../migrations/" + name, import.meta.url), "utf8"));
+  }
+  const sql = sqlAdapter(db);
+  let clock = 6_500_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:claim-throw-owner:browser:worker";
+  let mode: "ok" | "outage" = "ok";
+  let calls = 0;
+  const worker = async (_id: string, input: BrowserInput) => {
+    calls += 1;
+    if (mode === "outage") throw Object.assign(new Error("Worker action unconfirmed"), { status: 503 });
+    const phase = input.action === "stop" ? "closed" : input.action === "takeover" ? "manual" : "managed";
+    return { phase, frame: { image: "/9j/AAAA", path: "/" } } as const;
+  };
+  const options = { origins: new Set(["https://fixture.example"]), worker, localHalt: async () => "off" as const, circuits, circuitKey: key };
+  const id = randomUUID();
+  const request = (action: string, fields: object = {}) => managedBrowserRequest(sql, "claim-throw-owner", { id, action, ...fields }, options);
+  const state = (reply: Awaited<ReturnType<typeof request>>) => (reply.body as { session: ManagedBrowserSession }).session;
+  const started = state(await request("start", { target: "https://fixture.example", approved: true }));
+  mode = "outage";
+  await request("takeover", { revision: started.revision });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  mode = "ok";
+  const before = calls;
+  const failingSql = { ...sql, transaction: async () => { throw new Error("claim storage unavailable"); } } as unknown as typeof sql;
+  const failed = await managedBrowserRequest(failingSql, "claim-throw-owner", { id, action: "takeover", revision: started.revision }, options);
+  assert.equal(failed.status, 503);
+  assert.equal(calls, before, "the guard made no worker request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local claim throw released the trial lease");
+});
