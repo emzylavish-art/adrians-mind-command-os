@@ -188,9 +188,15 @@ export function createBudgetedAgentModel(input: {
           }
           circuits.admit(circuitKey);
         }
+        // A local dispatch callback failure before any request leaves this
+        // process is not an upstream outage; release the admitted breaker lease.
+        try { deps.onDispatch?.(); }
+        catch {
+          circuits?.success(circuitKey);
+          return { ok: false as const, dispatched: false as const, error: "The agent dispatch could not be recorded locally. Nothing was sent." };
+        }
         dispatches++;
         receipt.state = "unknown";
-        deps.onDispatch?.();
         let response: Response;
         try {
           response = await (deps.fetchImpl ?? fetch)(provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : provider === "openai" ? "https://api.openai.com/v1/chat/completions" : provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.x.ai/v1/chat/completions", {

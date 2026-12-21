@@ -588,3 +588,25 @@ test("saved-BYOK agent rounds share the owner custom breaker with chat", () => {
   const source = readFileSync(new URL("./agent-model-dispatch.server.ts", import.meta.url), "utf8");
   assert.match(source, /circuits, circuitKey: "owner:" \+ input\.ownerId \+ ":custom:" \+ input\.savedProviderSelection\.id/);
 });
+
+test("a local agent dispatch callback throw is not an upstream outage and sends nothing", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  let fetches = 0;
+  const controller = adapter(id, {
+    circuits, now: () => now,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    fetchImpl: async () => { fetches++; return reply(); },
+  });
+  const result = await run(controller);
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, false, "nothing reached the provider");
+  assert.equal(fetches, 0, "a local callback throw happens before any request");
+  assert.equal(result.modelRounds[0]?.state, "not_sent");
+  assert.equal(circuits.snapshot(circuitKey)?.state, "closed", "a local callback throw is not an outage");
+  const snapshot = await readFinancialSnapshot(id, sql, NOW);
+  assert.equal(snapshot.ledger[0]?.state, "released", "a not-sent refusal must release the reservation");
+});
