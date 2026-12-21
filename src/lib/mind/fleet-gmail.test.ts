@@ -211,3 +211,30 @@ test("a Gmail post-admission input refusal and a lost send response both release
   if (!lost.ok) assert.equal(lost.outcome, "unknown");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a lost send response must not hold the half-open lease");
 });
+
+test("a local token-refresh throw after Gmail breaker admission releases the half-open trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:gmail:send";
+  // Open the breaker with a transport-level outage first.
+  const dead: FleetAdapterDeps = { ...deps(async () => { throw new Error("fixture down"); }), circuits };
+  await executeFleetGmail("owner", request, dead);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // The cooldown elapsed: a token refresh that throws locally must release the
+  // admitted lease instead of escaping and holding it half-open.
+  const failingRefresh: FleetAdapterDeps = {
+    ...deps(async () => json({ emailAddress: "owner@example.test" })),
+    circuits,
+    accessToken: async () => { throw new Error("local refresh storage unavailable"); },
+  };
+  let threw = false;
+  let outcome: Awaited<ReturnType<typeof executeFleetGmail>> | null = null;
+  try { outcome = await executeFleetGmail("owner", request, failingRefresh); }
+  catch { threw = true; }
+  assert.equal(threw, false, "a local token-refresh throw must be reported, not thrown out");
+  assert.equal(outcome?.ok, false);
+  if (outcome && !outcome.ok) assert.equal(outcome.outcome, "not_sent");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "the local refresh throw must release the half-open lease");
+});

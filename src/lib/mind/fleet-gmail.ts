@@ -37,7 +37,16 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     const admitted = circuits.admit(circuitKey);
     if (!admitted.allowed) return { ok: false, error: "Gmail is paused after repeated upstream failures. Nothing was read or sent. Try again explicitly after " + String(admitted.retryAt ?? "the cooldown") + ".", outcome: "not_sent" };
   }
-  const refreshed = deps.accessToken ? await deps.accessToken(owner, account) : null;
+  let refreshed: Awaited<ReturnType<NonNullable<FleetAdapterDeps["accessToken"]>>> | null = null;
+  if (deps.accessToken) {
+    try { refreshed = await deps.accessToken(owner, account); }
+    catch {
+      // A local token-refresh/storage throw never reached Gmail: release the
+      // admitted lease and report a local credential failure instead of rejecting.
+      circuits?.success(circuitKey);
+      return { ok: false, error: "The Gmail credential could not be refreshed locally. Nothing was read or sent.", outcome: "not_sent" };
+    }
+  }
   const token = refreshed ? (refreshed.ok ? refreshed.token : null) : deps.decrypt(connection.accessTokenEnc);
   if (!token) {
     // Nothing was sent: a local credential guard releases the admitted lease.
