@@ -100,6 +100,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   const tokenIssued = useRef(false);
   const mintPending = useRef(false);
   const endingRef = useRef(false);
+  const micShutdownUnconfirmed = useRef(false);
   const statusRequest = useRef(0);
   const saving = useRef(false);
   const [savingKey, setSavingKey] = useState(false);
@@ -158,12 +159,13 @@ export function NuanceCallCard(props: { halted: boolean }) {
         endingRef.current = false;
         setEndingCall(false);
       }
+      if (!locallyDisconnected) micShutdownUnconfirmed.current = true;
       if (generation.current === closing) {
-        setMic(locallyDisconnected ? "Microphone is off." : "Microphone shutdown could not be confirmed. Check browser controls.");
+        setMic(micShutdownUnconfirmed.current ? "Microphone shutdown could not be confirmed. Check browser controls." : "Microphone is off.");
         if (!ended) setProviderReady(false);
         setStatus(!locallyDisconnected ? (ended ? "The server accepted the end request, but local disconnect could not be confirmed. Check browser controls and call status." : "Local disconnect and the provider call ending could not be confirmed. Check browser controls and call status.") : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
       }
-    } else if (!endingRef.current) setMic("Microphone is off.");
+    } else if (!endingRef.current && !micShutdownUnconfirmed.current) setMic("Microphone is off.");
   }
 
   useEffect(() => {

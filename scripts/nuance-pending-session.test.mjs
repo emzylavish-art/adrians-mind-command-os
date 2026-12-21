@@ -13,7 +13,7 @@ test("canceling an in-flight video session requires a fresh check after the requ
   const generation = { current: 0 }, mintOnce = { current: false }, tokenIssued = { current: false }, mintPending = { current: false }, conversationRef = { current: null };
   const conversation = { id: null, disconnect: async () => {}, onInterfaceEvent: () => {}, onChange: () => {}, user: {}, avatar: {} };
   const context = {
-    generation, mintOnce, tokenIssued, mintPending, conversationRef, endingRef: { current: false }, statusRequest: { current: 0 },
+    generation, mintOnce, tokenIssued, mintPending, conversationRef, endingRef: { current: false }, micShutdownUnconfirmed: { current: false }, statusRequest: { current: 0 },
     props: { halted: false }, providerReady: true, saving: { current: false }, live: false,
     personas: [{ id: "sonia", name: "Sonia", available: true }], persona: "sonia",
     setStatus: value => { status = value; }, setProviderReady: value => { ready = value; }, setSettlingSession: value => { settling = value; },
@@ -37,7 +37,7 @@ test("canceling an in-flight video session requires a fresh check after the requ
 
 test("a completed video session cannot start again without rechecking provider status", async () => {
   let status = "", ready = true;
-  const context = { generation: { current: 0 }, conversationRef: { current: { disconnect: async () => {} } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, setEndingCall: () => {}, setProviderReady: value => { ready = value; }, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: () => {} };
+  const context = { generation: { current: 0 }, conversationRef: { current: { disconnect: async () => {} } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, micShutdownUnconfirmed: { current: false }, setEndingCall: () => {}, setProviderReady: value => { ready = value; }, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: () => {} };
   const code = ts.transpileModule(`const target = ${find("hangUp")};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const hangUp = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
   await hangUp(); assert.equal(ready, false); assert.match(status, /Check key and call status/);
@@ -46,7 +46,7 @@ test("a completed video session cannot start again without rechecking provider s
 test("disconnecting blocks status checks and does not claim the microphone is off prematurely", async () => {
   let resolve; const wait = new Promise(r => { resolve = r; });
   let status = "", mic = "", ending = false, calls = 0;
-  const context = { generation: { current: 0 }, conversationRef: { current: { disconnect: () => wait } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, setEndingCall: value => { ending = value; }, setProviderReady: () => {}, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: value => { mic = value; }, fetch: () => { calls++; } };
+  const context = { generation: { current: 0 }, conversationRef: { current: { disconnect: () => wait } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, micShutdownUnconfirmed: { current: false }, setEndingCall: value => { ending = value; }, setProviderReady: () => {}, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: value => { mic = value; }, fetch: () => { calls++; } };
   const both = ts.transpileModule(`${find("hangUp")}\n${find("checkStatus")}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const api = new Function(...Object.keys(context), `${both}; return { hangUp, checkStatus };`)(...Object.values(context));
   const pending = api.hangUp();
@@ -60,7 +60,7 @@ test("disconnecting blocks status checks and does not claim the microphone is of
 test("failed local disconnect reports both local and server outcomes accurately", async () => {
   for (const serverEnded of [true, false]) {
     let mic = "", status = "", ready = true;
-    const context = { generation: { current: 0 }, conversationRef: { current: { id: "call", disconnect: async () => { throw Error("failure"); } } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, setEndingCall: () => {}, setProviderReady: value => { ready = value; }, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: value => { mic = value; }, releaseServerCall: async () => serverEnded };
+    const context = { generation: { current: 0 }, conversationRef: { current: { id: "call", disconnect: async () => { throw Error("failure"); } } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, micShutdownUnconfirmed: { current: false }, setEndingCall: () => {}, setProviderReady: value => { ready = value; }, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: value => { mic = value; }, releaseServerCall: async () => serverEnded };
     const code = ts.transpileModule(`const target = ${find("hangUp")};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const hangUp = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
     await hangUp();
@@ -68,5 +68,10 @@ test("failed local disconnect reports both local and server outcomes accurately"
     assert.match(status, serverEnded ? /server accepted the end request, but local disconnect could not be confirmed/ : /Local disconnect and the provider call ending could not be confirmed/);
     assert.doesNotMatch(status, /connection closed|call disconnected|call ended\./i);
     assert.equal(ready, false);
+    await hangUp();
+    assert.match(mic, /shutdown could not be confirmed/, "repeated cleanup must not claim an uncertain microphone is off");
+    context.conversationRef.current = { disconnect: async () => {} };
+    await hangUp();
+    assert.match(mic, /shutdown could not be confirmed/, "disconnecting a later call cannot confirm an earlier microphone stopped");
   }
 });
