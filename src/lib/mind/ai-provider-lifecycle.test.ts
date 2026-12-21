@@ -470,3 +470,39 @@ test("a local request-build throw after admission releases the half-open custom 
   assert.match(built.ok ? "" : built.error, /answer token budget/i);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local request-build throw is not an outage");
 });
+
+test("model discovery honours the owner discovery breaker and settles outages only", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 5_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 2, cooldownMs: 5_000 });
+  const key = "owner:owner:discovery:" + id;
+  const f = fixture();
+  let calls = 0;
+  const failing = { ...f, circuits, circuitKey: key, now: () => now, request: async () => { calls++; return { status: 503, text: "", requestId: null }; } };
+
+  for (let attempt = 0; attempt < 2; attempt++) await discoverAiModels("owner", id, failing);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  const paused = await discoverAiModels("owner", id, { ...failing, request: async () => { calls++; return { status: 200, text: "{}", requestId: null }; } });
+  assert.equal(paused.ok, false);
+  assert.match(paused.ok ? "" : paused.error, /paused after repeated upstream failures/);
+  assert.equal(calls, 2, "an open discovery breaker sends no request");
+
+  now += 6_000;
+  const recovered = await discoverAiModels("owner", id, { ...f, circuits, circuitKey: key, now: () => now, request: async () => ({ status: 200, text: JSON.stringify({ data: [{ id: "chosen" }] }), requestId: null }) });
+  assert.ok(recovered.ok);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+
+  // A credential refusal is the provider answering: it must not open the breaker.
+  let other = 8_000_000;
+  const refusalCircuits = new CircuitRegistry({ now: () => other, failureThreshold: 1, cooldownMs: 5_000 });
+  const refused = await discoverAiModels("owner", id, { ...f, circuits: refusalCircuits, circuitKey: key, now: () => other, request: async () => ({ status: 401, text: "", requestId: null }) });
+  assert.equal(refused.ok, false);
+  assert.equal(refusalCircuits.snapshot(key)?.state, "closed", "a 401 refusal closes a half-open trial rather than opening the circuit");
+
+  // A transport throw (no HTTP status) is an outage.
+  let transport = 9_000_000;
+  const transportCircuits = new CircuitRegistry({ now: () => transport, failureThreshold: 1, cooldownMs: 5_000 });
+  const unreachable = await discoverAiModels("owner", id, { ...f, circuits: transportCircuits, circuitKey: key, now: () => transport, request: async () => { throw new Error("socket hang up"); } });
+  assert.equal(unreachable.ok, false);
+  assert.equal(transportCircuits.snapshot(key)?.state, "open", "a transport throw opens the discovery breaker");
+});

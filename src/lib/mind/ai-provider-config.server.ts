@@ -15,7 +15,7 @@ import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, encryptSecret, decryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, pinnedHttpFetch, resolveAndPinMcpHostname } from "./mcp/http-dns-pin.ts";
 import { customProviderBlockReason, isOpenRouterFreeModel, OPENROUTER_FREE_MODEL_REQUIRED, rankCatalogModels, normalizeCatalogModels, modelCompatibility, textModelBlockReason, type CatalogModelProfile, type ModelExecution, validCatalogModelId } from "./provider-catalog.ts";
-import { circuitDecision, type CircuitRegistry } from "./integration-resilience.ts";
+import { circuitDecision, circuitFailureStatus, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 import { readAgentMessage, toProviderMessages, type AgentMessage, type AgentToolCall } from "./agent.ts";
 import { OPENROUTER_FREE_ROUTING } from "./provider-catalog.ts";
 
@@ -386,17 +386,33 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
   if (!key) return { ok: false, stage: "catalogue", error: "The saved provider credential could not be decrypted.", provider: publicRow(row) };
   const canonical = canonicalProviderBase(row.base_url);
   const requestRow = canonical === row.base_url ? row : { ...row, base_url: canonical };
+  // Injected request stubs (tests) stay exempt; production uses the shared breaker.
+  const circuits = deps.circuits === undefined ? (deps.request ? null : sharedIntegrationCircuits) : deps.circuits;
+  const circuitKey = deps.circuitKey ?? ("owner:" + userId + ":discovery:" + id);
+  if (circuits) {
+    const decision = circuitDecision(circuits.snapshot(circuitKey), circuitKey, { now: deps.now });
+    if (!decision.allowed) {
+      return { ok: false, stage: "catalogue", error: "Model discovery is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (decision.retryAt ?? "the cooldown") + ".", provider: publicRow(row) };
+    }
+    circuits.admit(circuitKey);
+  }
   let status = row.status;
   let lastError = "";
   let models = asModels(row.models);
   let retryAt: string | null = null;
   let capabilities = readModelCapabilityRegistry(row.model_capabilities);
   let profiles = asProfiles(row.model_profiles);
+  let settleStatus: number | null = null;
+  let settleRetryAfter: string | null = null;
+  let answered = false;
   try {
     const res = await (deps.request || requestProvider)(requestRow, "models", {
       method: "GET",
       headers: modelDiscoveryHeaders(providerWireProtocol(requestRow.base_url), key),
     });
+    settleStatus = res.status;
+    settleRetryAfter = res.retryAfter ?? null;
+    answered = true;
     if (res.status !== 200) {
       lastError = providerError(res.status);
       if ((res.status === 404 || res.status === 405) && models.length && row.status !== "credentials_rejected" && !["quota_or_rate_limited", "billing_required", "rate_limited"].includes(row.status)) {
@@ -421,9 +437,18 @@ export async function discoverAiModels(userId: string, id: string, deps: AiProvi
         lastError = models.length ? "No models were listed. You can try the saved model manually." : "The API did not expose a compatible model catalogue.";
       }
     }
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) answered = true;
     if (status !== "credentials_rejected" && !["quota_or_rate_limited", "billing_required", "rate_limited"].includes(status)) status = "unavailable";
     lastError = "Model discovery could not complete. Check the connection and refresh.";
+  }
+  if (circuits) {
+    // Only transport failures (no status) and 408/429/5xx are outages. A
+    // non-retryable refusal (401/403/404) or a malformed 2xx body still means
+    // the provider answered, so a half-open trial resolves instead of leaking.
+    const upstreamOutage = settleStatus !== null ? circuitFailureStatus(settleStatus) : !answered;
+    if (upstreamOutage) circuits.failure(circuitKey, { status: settleStatus, retryAfterHeader: settleStatus === 429 ? settleRetryAfter : null });
+    else circuits.success(circuitKey);
   }
   const defaultModel = preserveProviderModel(row.default_model, models).model;
   if (defaultModel && !models.includes(defaultModel) && status === "catalogued") lastError = "The selected default model is no longer listed. It was preserved; choose a replacement explicitly before using that selection.";
