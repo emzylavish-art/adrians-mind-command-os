@@ -342,3 +342,36 @@ describe("PCM playback start failures", () => {
     } finally { globalThis.AudioContext = original; }
   });
 });
+
+describe("PCM interruption settlement", () => {
+  it("settles every interrupted chunk even if stop throws or never emits ended", async () => {
+    let count = 0;
+    const sources: { onended: (() => void) | null }[] = [];
+    class TestContext {
+      state = "running"; currentTime = 1; destination = {};
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      createBuffer() { return { duration: 0.1, getChannelData: () => new Float32Array(1) }; }
+      createBufferSource() {
+        const shouldThrow = count++ === 0;
+        const source = { onended: null as (() => void) | null, playbackRate: { value: 1 }, connect() {}, start() {}, stop() { if (shouldThrow) throw new Error("already stopped"); } };
+        sources.push(source); return source;
+      }
+    }
+    const original = globalThis.AudioContext;
+    globalThis.AudioContext = TestContext as unknown as typeof AudioContext;
+    try {
+      const out = new SharedAudioOutput();
+      let ended = 0; out.setEndedListener(() => { ended++; });
+      const first = out.playPcm16(new Uint8Array(2));
+      const second = out.playPcm16(new Uint8Array(2));
+      out.interrupt();
+      await Promise.race([Promise.all([first, second]), new Promise((_, reject) => setTimeout(() => reject(new Error("PCM chunks did not settle")), 500))]);
+      assert.equal(out.isPlaying, false);
+      sources[0].onended?.(); sources[1].onended?.();
+      assert.equal(ended, 0, "late ended events after interruption are not natural completions");
+      const next = out.playPcm16(new Uint8Array(2));
+      sources[2].onended?.(); await next;
+      assert.equal(ended, 1);
+    } finally { globalThis.AudioContext = original; }
+  });
+});

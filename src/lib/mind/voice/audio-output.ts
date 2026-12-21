@@ -15,6 +15,7 @@ function decodeBase64(b64: string): Uint8Array {
 export class SharedAudioOutput {
   private ctx: AudioContext | null = null;
   private sources: AudioBufferSourceNode[] = [];
+  private pcmFinishes = new Map<AudioBufferSourceNode, () => void>();
   private stopped = false;
   private outputGain: GainNode | null = null;
   private outputVolume = 1;
@@ -111,10 +112,14 @@ export class SharedAudioOutput {
     this.nextChunkAt = 0;
     this.playing = false;
     for (const source of this.sources) {
+      const finish = this.pcmFinishes.get(source);
       try {
         source.stop();
       } catch {
-        /* already stopped */
+        /* already stopped or unable to signal completion */
+      } finally {
+        finish?.();
+        this.pcmFinishes.delete(source);
       }
     }
     this.sources = [];
@@ -144,7 +149,9 @@ export class SharedAudioOutput {
     this.sources.push(source);
     this.playing = true;
     await new Promise<void>((resolve, reject) => {
+      this.pcmFinishes.set(source, resolve);
       const removeSource = () => {
+        this.pcmFinishes.delete(source);
         this.sources = this.sources.filter((item) => item !== source);
         if (generation === this.generation && this.sources.length === 0) {
           this.playing = false;
@@ -152,6 +159,7 @@ export class SharedAudioOutput {
         }
       };
       source.onended = () => {
+        this.pcmFinishes.delete(source);
         this.sources = this.sources.filter((item) => item !== source);
         if (generation === this.generation && this.sources.length === 0) {
           this.playing = false;
