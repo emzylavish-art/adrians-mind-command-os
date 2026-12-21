@@ -268,7 +268,10 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       if (!pin.ok) return fail("error", `${pin.error} Nothing was called.`);
       if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", deps.isStopped && await deps.isStopped() ? "Emergency stop is on. No MCP tool was called." : "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
-      deps.onDispatch?.();
+      // A local dispatch callback failure before any request leaves this
+      // process is not an upstream outage: refuse locally as incompatible.
+      try { deps.onDispatch?.(); }
+      catch { return fail("incompatible", "The call dispatch could not be recorded locally. Nothing was called."); }
       response = deps.fetch
         ? await deps.fetch(checked.url, timed)
         : await pinnedHttpFetch(parsed, pin.pinnedAddress, pin.hostname, timed);
@@ -276,7 +279,10 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       const fetchImpl = deps.fetch ?? (globalThis.fetch as FetchLike);
       if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", deps.isStopped && await deps.isStopped() ? "Emergency stop is on. No MCP tool was called." : "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
-      deps.onDispatch?.();
+      // A local dispatch callback failure before any request leaves this
+      // process is not an upstream outage: refuse locally as incompatible.
+      try { deps.onDispatch?.(); }
+      catch { return fail("incompatible", "The call dispatch could not be recorded locally. Nothing was called."); }
       response = await fetchImpl(checked.url, timed);
     }
     signal.throwIfAborted();

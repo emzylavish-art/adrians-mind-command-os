@@ -1050,3 +1050,27 @@ it("a local access-record throw after a 401 refusal still releases the half-open
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+it("a local dispatch callback throw on a custom connection is not an upstream outage", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  let calls = 0;
+  const saved = await saveCustomConnection(db, "owner", { label: "Callback", kind: "http", url: "http://127.0.0.1:9/status", method: "GET" });
+  assert.ok(saved.ok);
+  if (!saved.ok) return;
+  const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:mcp:" + saved.connection.id;
+  const result = await callCustomConnection({
+    db, userId: "owner", id: saved.connection.id, operation: "request", args: {}, circuits, circuitKey: key,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    fetch: (async () => { calls += 1; return new Response(JSON.stringify({ ok: true }), { status: 200 }); }) as never,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "incompatible");
+  assert.equal(calls, 0, "a local callback throw must happen before any request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
