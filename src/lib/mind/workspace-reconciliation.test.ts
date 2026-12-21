@@ -223,10 +223,14 @@ test("security-sensitive concurrent agent edits do not create an unreviewed comb
   const agent = { id: "a", name: "Agent", version: 1, role: "documents" as const, description: "", instructions: "reviewed", tools: ["list_projects" as const], projectId: null, memory: "off" as const, maxSteps: 2, maxConcurrentRuns: 1, approval: "ask" as const, archived: false, createdAt: project.createdAt, updatedAt: project.createdAt };
   const before = { ...emptyWorkspace(), agents: [agent] };
   const remote = { ...before, agents: [{ ...agent, instructions: "new procedure" }] };
-  const local = { ...before, agents: [{ ...agent, approval: "automatic" as const }] };
+  const local = { ...before, agents: [{ ...agent, approval: "automatic" as const, maxConcurrentRuns: 3 }] };
   const merged = mergeWorkspaceEdits(remote, before, local);
   assert.equal(merged.agents[0].approval, "ask");
+  assert.equal(merged.agents[0].maxConcurrentRuns, 1);
   assert.equal(merged.syncConflicts?.[0].field, "*");
+  assert.equal((merged.syncConflicts?.[0].local as { maxConcurrentRuns: number }).maxConcurrentRuns, 3);
+  const reviewed = resolveWorkspaceConflict(merged, merged.syncConflicts![0].id, "local");
+  assert.equal(reviewed.agents[0].maxConcurrentRuns, 3);
 });
 
 test("C1/AA013,065: delta size follows changed records, not unrelated workspace capacity", () => {

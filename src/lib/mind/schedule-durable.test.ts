@@ -106,6 +106,10 @@ test("V-002 hosted and local workers share legacy identity, preserve foreign lea
     const readRun = (workspace: ReturnType<typeof emptyWorkspace>, id: string) => workspace.runs.find(item => item.id === id);
     await runLocalSchedulePass(sql, now, "fixture-hosted", readStop, "hosted-worker");
     await runLocalSchedulePass(sql, "2026-11-30T12:00:30.000Z", "fixture-hosted", readStop, "hosted-worker");
+    const serialized = normalizeWorkspace(await readSnapshot(sql, "active-owner"));
+    assert.equal(readRun(serialized, explicit.id)?.state, "completed");
+    assert.equal(readRun(serialized, receipt.id)?.state, "running", "the default per-agent cap admits one live lease at a time");
+    await runLocalSchedulePass(sql, "2026-11-30T12:01:00.000Z", "fixture-hosted", readStop, "hosted-worker");
     const hosted = normalizeWorkspace(await readSnapshot(sql, "active-owner"));
     assert.equal(readRun(hosted, explicit.id)?.state, "completed");
     assert.equal(readRun(hosted, receipt.id)?.state, "completed");

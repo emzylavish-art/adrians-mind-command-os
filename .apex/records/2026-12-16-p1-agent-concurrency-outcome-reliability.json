@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close Fleet concurrency follow-up gaps so unresolved run outcomes cannot be retried through alternate claim paths, while preserving per-agent admission limits and compatibility.",
+  "constraints": "Work only on branch dashboard/evolution-5h. Preserve tool allowlists, approvals, one-level delegation, spend controls, and existing owner-transaction durability. No new providers, credentials, or paid infrastructure. Do not merge or deploy. Browser/local snapshots are not distributed locks. Permission tiers, specialist-result validation, runtime readiness, live connectivity, and queue reliability are out of scope.",
+  "sourceOfTruth": "Repository at /home/user/adrians-mind-command-os, branch dashboard/evolution-5h, committed base 312831a007431b1f228524cbd060ac75bce2b5fb. The follow-on work is currently uncommitted. Fleet capacity and claim logic are in src/lib/mind/fleet.ts, durable external claims in src/lib/mind/fleet-external.ts, durable model claims in src/lib/mind/fleet-model.server.ts, persistence/reconciliation in src/lib/mind/store.ts and src/lib/mind/workspace-edits.ts. Host runtime is Node 20.20.2; a temporary, untracked TS alias loader was used only to execute focused test files and has been removed.",
+  "scope": "Use one shared unresolved-outcome predicate for capacity accounting and local/external/model admission guards. Count live running/cancellation-pending leases and unresolved external/model claims or unknown stop outcomes, once per run. Preserve queued work and block adapters/providers before dispatch when the cap is full or the target run has an unresolved outcome. Add cap-matrix, live-lease/claim, alternate-claim, concurrent workspace-edit, and scheduled-worker default-cap compatibility regressions. Update execution-contract and backlog documentation. Do not change providers, approval policy, spend policy, delegation depth, deployment, or merge state.",
+  "acceptanceCriteria": [
+    "Unexpired running and cancellation-pending leases, unresolved external/model claims, and unknown stop outcomes occupy capacity; expired leases, queued runs, and approval-waiting runs do not.",
+    "A live lease and operation claim on the same run count as one occupied slot.",
+    "Local tick, direct model claims, and durable owner-transaction external/model claims refuse unresolved outcomes before adapters or providers run; queued work is preserved at capacity.",
+    "Regression coverage includes unknown stop outcomes through local, external, and model claim paths; configured local caps 1–4; durable external/model caps 2–4; slot reuse; concurrent workspace cap edits; and default-cap scheduled-worker compatibility.",
+    "Existing allowlists, approvals, delegation, spend controls, and no-merge/no-deploy boundaries remain unchanged; browser/local snapshot non-atomicity remains documented.",
+    "Run the focused Fleet/scheduling/reconciliation suites, compatibility tests, focused TypeScript checking, targeted lint and production build; review the full diff and run the staged APEX gate before any commit."
+  ],
+  "implementation": {
+    "summary": "Follow-on changes are implemented in the working tree, not committed yet. Shared unresolved-outcome guards now cover the local tick and direct/durable external/model claim paths. Added unknown-stop, reciprocal cross-path unresolved-operation, and one-slot regressions, durable cap matrices, concurrent cap-edit resolution coverage, and a scheduled-worker fixture reflecting default-cap serialization. Updated execution-contract/backlog semantics and follow-on verification evidence.",
+    "files": [
+      "src/lib/mind/fleet-external.test.ts",
+      "src/lib/mind/fleet-external.ts",
+      "src/lib/mind/fleet-model.test.ts",
+      "src/lib/mind/fleet.test.ts",
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/schedule-durable.test.ts",
+      "src/lib/mind/workspace-reconciliation.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "PASS — Focused compatibility batch: NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 across 21 named Fleet/editor/runtime/scheduling/persistence/frontier/knowledge/legacy compatibility files; 258/258 passed.",
+    "PASS — Fleet/scheduling/workspace-reconciliation regression set: NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 over all src/lib/mind fleet*.test.ts, *fleet*.test.ts, schedule*.test.ts, plus workspace-reconciliation.test.ts; 218/218 passed after adjusting the scheduled-worker fixture to assert default cap-one serialization.",
+    "PASS — Focused TypeScript compiler-API program using tsconfig.json and TypeScript 5.9.3 covered 19 roots plus imports and global declarations; no diagnostics.",
+    "PASS — Targeted ESLint over all 7 changed TS/TSX files; no diagnostics.",
+    "PASS — npm run build completed client and Nitro/server production bundles and copied PGlite runtime assets; existing bundler warnings included Node-module externalization, direct eval, chunk size, dynamic-import and module-directive notices.",
+    "PASS — git diff --check and python -m json.tool .apex/records/2026-12-16-p1-agent-concurrency-outcome-reliability.json; removed the temporary test loader; no whitespace or JSON errors.",
+    "PASS — npm run apex:guard: staged APEX gate passed for exactly 7 engineering files with 6 acceptance criteria; no merge or deployment.",
+    "PENDING — Finish the staged diff review, then commit and push only this scoped branch follow-up if all checks remain clean. No follow-up commit or push has been made yet.",
+    "LIMITATION — The full-project npm run typecheck previously exhausted Node heap at the default and 1,200 MB limits; use the passing focused compiler-API check on this host.",
+    "LIMITATION — Node 20.20.2 does not support the repository test runner's --experimental-strip-types option, and src/components/mind/knowledge-settings.test.ts cannot load its existing node:module registerHooks import on this host. The changed fixture is included in the focused TypeScript check."
+  ],
+  "risks": "Browser/local snapshots remain non-atomic across tabs/devices. Unknown outcomes remain blocked until external reconciliation; this follow-up does not add a new provider reconciliation service. Build warnings and the host's full-typecheck heap limit remain. No hosted availability, live connectivity, merge, deployment, or follow-on push is claimed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "staged-apex-gate-passed-final-review",
+    "lastSuccessfulAction": "Shared unresolved-outcome guards and requested regressions are implemented; focused compatibility passed 258/258, the Fleet/schedule/reconciliation set passed 218/218, 19-root focused TypeScript passed, targeted ESLint passed, npm run build completed, and the staged APEX gate passed for exactly 7 engineering files.",
+    "lastFailedAction": "The first expanded Fleet/scheduling suite exposed one legacy durable-scheduler fixture that expected two default-cap runs to complete within two passes. Root cause was correct cap-one serial admission; the test now asserts that intermediate state and performs a third pass. Rerun passed 218/218.",
+    "nextAction": "Finish the staged diff review, then commit and push only this scoped branch follow-up if all checks remain clean; do not merge or deploy."
+  }
+}

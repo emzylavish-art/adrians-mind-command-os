@@ -362,6 +362,8 @@ describe("C5 pinned fleet contracts", () => {
     const cancelExpired = { ...expired, state: "cancel_requested" as const };
     assert.equal(agentRunCapacity({ ...ws, runs: [cancelLive] }, agentId, NOW).active, 1);
     assert.equal(agentRunCapacity({ ...ws, runs: [cancelExpired] }, agentId, NOW).active, 0);
+    const leasedDispatch = { ...live, externalOperation: { id: "op-live", stepId: "step-1", state: "dispatching" as const, startedAt: NOW } };
+    assert.equal(agentRunCapacity({ ...ws, runs: [leasedDispatch] }, agentId, NOW).active, 1, "a lease and its operation claim share one run slot");
 
     const unresolvedRuns = [
       { ...extra.run, id: "external-dispatching", externalOperation: { id: "op-1", stepId: "step-1", state: "dispatching" as const, startedAt: NOW } },
@@ -389,6 +391,16 @@ describe("C5 pinned fleet contracts", () => {
     assert.equal(next.runs[0]!.modelOperation!.state, "uncertain");
   });
 
+  it("a local tick will not resume a run with an unknown stop outcome", () => {
+    const ws = started("Personal assistant", "List projects");
+    const run = ws.runs[0]!;
+    ws.runs[0] = { ...run, stopDispatchOutcome: "outcome_unknown" };
+    const next = tickFleet(ws, { now: LATER, workerId: "local" });
+    assert.equal(next.runs[0]!.state, "queued");
+    assert.equal(next.runs[0]!.step, 0);
+    assert.equal(next.runs[0]!.stopDispatchOutcome, "outcome_unknown");
+  });
+
   it("a local tick counts runs admitted earlier in the same pass", () => {
     const first = started("Personal assistant", "List projects");
     const agentId = first.agents[0]!.id;
@@ -406,6 +418,29 @@ describe("C5 pinned fleet contracts", () => {
     assert.equal(backpressured.state, "queued");
     assert.equal(backpressured.step, 0);
     assert.deepEqual(agentRunCapacity(ticked, agentId, NOW), { available: false, active: 1, limit: 1 });
+  });
+
+  it("local same-pass admission respects every configured cap from one through four", () => {
+    for (const limit of [1, 2, 3, 4]) {
+      const made = addCustomAgent(emptyWorkspace(), {
+        name: `Cap ${limit} agent`, instructions: "Read only", tools: ["list_projects"], maxConcurrentRuns: limit,
+      }, NOW);
+      assert.ok(made.ok);
+      if (!made.ok) continue;
+      let queued = made.ws;
+      for (let index = 0; index < 5; index++) {
+        const next = enqueueRun(queued, made.agent.id, "List projects", NOW);
+        assert.ok(next.ok);
+        if (next.ok) queued = next.ws;
+      }
+
+      const ticked = tickFleet(queued, { now: NOW, workerId: "cap-matrix-worker" });
+      const active = ticked.runs.filter(run => run.agentId === made.agent.id && run.state === "running" && Date.parse(run.leaseUntil ?? "") > Date.parse(NOW));
+      const pending = ticked.runs.filter(run => run.agentId === made.agent.id && run.state === "queued");
+      assert.equal(active.length, limit, `cap ${limit}`);
+      assert.equal(pending.length, 5 - limit, `queued work at cap ${limit}`);
+      assert.equal(agentRunCapacity(ticked, made.agent.id, NOW).active, limit, `accounted cap ${limit}`);
+    }
   });
 
   it("a full agent queue leaves later local runs queued until its active lease expires", () => {
@@ -467,6 +502,17 @@ describe("C5 pinned fleet contracts", () => {
     const secondApproval = waiting.runs.find(run => run.id === second.run.id)!.pendingApproval!;
     const reviewedFirst = approveRunAction(waiting, first.run.id, firstApproval.id, NOW);
     const reviewed = approveRunAction(reviewedFirst, second.run.id, secondApproval.id, NOW);
+    const unknownStop = { ...reviewed, runs: reviewed.runs.map(run => run.id === first.run.id ? { ...run, stopDispatchOutcome: "outcome_unknown" as const } : run) };
+    let localCalls = 0;
+    const localRetry = tickFleet(unknownStop, { now: NOW, workerId: "unknown-stop-local", model: () => {
+      localCalls++;
+      return { ok: true, text: "Must not replay", provider: "gemini", model: "fixture" };
+    } });
+    assert.equal(localCalls, 0);
+    assert.equal(localRetry.runs.find(run => run.id === first.run.id)?.step, 0);
+    const blockedUnknown = claimFleetModelStep(unknownStop, first.run.id, "unknown-stop-operation", NOW);
+    assert.equal(blockedUnknown.ok, false);
+    if (!blockedUnknown.ok) assert.match(blockedUnknown.error, /unresolved/);
     const claim = claimFleetModelStep(reviewed, first.run.id, "operation-first", NOW);
     assert.equal(claim.ok, true);
     if (!claim.ok) return;

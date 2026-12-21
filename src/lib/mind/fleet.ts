@@ -1224,10 +1224,7 @@ export function agentRunCapacity(
     const leaseUntil = run.leaseUntil ? Date.parse(run.leaseUntil) : Number.NaN;
     const hasLease = run.state === "running" || run.state === "cancel_requested";
     const liveLease = hasLease && Number.isFinite(leaseUntil) && leaseUntil > nowMs;
-    const unresolvedDispatch = run.stopDispatchOutcome === "outcome_unknown"
-      || run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown"
-      || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
-    if (liveLease || unresolvedDispatch) active += 1;
+    if (liveLease || hasUnresolvedRunOutcome(run)) active += 1;
   }
   return { available: !!agent && active < limit, active, limit };
 }
@@ -1422,8 +1419,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
       if (scheduled && (scheduled.executionTarget ?? "browser") !== (env.environment ?? "browser")) return run;
       if (!scheduled && run.executionTarget && run.executionTarget !== (env.environment ?? "browser")) return run;
       if (processed >= 4 || TERMINAL.has(run.state) || run.state === "paused" || run.state === "waiting_external") return run;
-      if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") return run;
-      if (run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain") return run;
+      if (hasUnresolvedRunOutcome(run)) return run;
       if (run.state === "waiting_approval" && !run.pendingApproval) return run;
       if (run.state === "waiting_approval" && run.pendingApproval?.state === "requested" && run.pendingApproval.expiresAt > at) return run;
       if (run.leaseUntil && run.leaseUntil > at && run.workerId && run.workerId !== env.workerId) return run;
@@ -1808,6 +1804,7 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || step?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
   if (run.configuration && JSON.stringify(run.configuration) !== JSON.stringify(configurationOf(agent))) return { ok: false, error: "The reviewed agent configuration changed before execution." };
   if (run.modelOperation) return { ok: false, error: "This model operation already started. Reconcile its outcome before creating new work." };
+  if (hasUnresolvedRunOutcome(run)) return { ok: false, error: "An earlier dispatch outcome is unresolved. Reconcile it before creating new work." };
   const capacity = agentRunCapacity(ws, agent.id, now, run.id);
   if (!capacity.available) return { ok: false, error: `Agent concurrent-run limit reached (${capacity.active}/${capacity.limit}). Wait for an active run to finish.` };
   if (!run.execution?.provider || !run.agentVersion || run.agentVersion !== agent.version) return { ok: false, error: "Review the agent provider and revision before starting its model step." };

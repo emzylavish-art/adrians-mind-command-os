@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import type { Workspace } from "./types.ts";
-import { addCustomAgent, approveRunAction, enqueueRun, tickFleet } from "./fleet.ts";
+import { addCustomAgent, approveRunAction, enqueueRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { runExternalFleetStep } from "./fleet-external.ts";
 import { preserveServerRunAuthority } from "./store.ts";
 
 const NOW = "2026-11-25T12:00:00.000Z";
-function prepared() {
-  const made = addCustomAgent(emptyWorkspace(), { name: "Fixture", tools: ["model"], instructions: "Read only", chatProvider: "gemini" }, NOW); assert.ok(made.ok);
+function prepared(maxConcurrentRuns = 1) {
+  const made = addCustomAgent(emptyWorkspace(), { name: "Fixture", tools: ["model"], instructions: "Read only", chatProvider: "gemini", maxConcurrentRuns }, NOW); assert.ok(made.ok);
   const queued = enqueueRun(made.ws, made.agent.id, "Analyze fixture", NOW); assert.ok(queued.ok);
   const pending = tickFleet(queued.ws, { now: NOW, workerId: "local" });
   return approveRunAction(pending, pending.runs[0]!.id, pending.runs[0]!.pendingApproval!.id, NOW);
@@ -54,6 +54,40 @@ test("connected dispatch commits the claim before calling the adapter, then pers
   assert.equal(db.read().runs[0]!.step, 1);
   assert.equal(db.read().runs[0]!.externalOperation!.state, "succeeded");
   assert.equal(db.read().runs[0]!.stepResults![0]!.receipt!.provider, "gemini");
+});
+
+test("an unknown stop outcome blocks a durable external dispatch without a replacement claim", async () => {
+  const ws = prepared();
+  const run = ws.runs[0]!;
+  ws.runs[0] = { ...run, stopDispatchOutcome: "outcome_unknown" };
+  const db = database(ws);
+  let calls = 0;
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW,
+    stop: async () => "off",
+    execute: async () => { calls++; return success; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /unresolved/);
+  assert.equal(calls, 0);
+  assert.equal(db.read().runs[0]!.state, "queued");
+  assert.equal(db.read().runs[0]!.externalOperation, undefined);
+});
+
+test("an unresolved model claim blocks a durable external replacement", async () => {
+  const ws = prepared();
+  ws.runs[0] = { ...ws.runs[0]!, modelOperation: { id: "model-uncertain", state: "uncertain", provider: "gemini" } };
+  const db = database(ws);
+  let calls = 0;
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW,
+    stop: async () => "off",
+    execute: async () => { calls++; return success; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /unresolved/);
+  assert.equal(calls, 0);
+  assert.equal(db.read().runs[0]!.externalOperation, undefined);
 });
 
 test("a live lease on the same run does not consume a second slot for its external step", async () => {
@@ -112,6 +146,89 @@ test("distinct runs for one agent cannot overlap external dispatches beyond its 
   assert.equal(calls, 1);
   release();
   assert.equal((await firstDispatch).ok, true);
+});
+
+test("durable external claims admit each configured cap above one", { timeout: 10_000 }, async () => {
+  for (const limit of [2, 3, 4]) {
+    const base = prepared(limit);
+    const firstRun = base.runs[0]!;
+    let staged = base;
+    const extraIds: string[] = [];
+    for (let index = 0; index < limit; index++) {
+      const queued = enqueueRun(staged, firstRun.agentId, `Analyze fixture ${index + 2}`, NOW);
+      if (!queued.ok) throw new Error(queued.error);
+      staged = queued.ws;
+      extraIds.push(queued.run.id);
+    }
+
+    const reviewable = new Map<string, AgentRun>();
+    for (const id of extraIds) {
+      const run = staged.runs.find(item => item.id === id)!;
+      const reviewed = tickFleet({ ...staged, runs: [run] }, { now: NOW, workerId: `review-${run.id}` }).runs[0]!;
+      assert.equal(reviewed.state, "waiting_approval");
+      assert.equal(reviewed.pendingApproval?.state, "requested");
+      reviewable.set(id, reviewed);
+    }
+    let approved = { ...staged, runs: staged.runs.map(run => reviewable.get(run.id) ?? run) };
+    for (const id of extraIds) {
+      const run = approved.runs.find(item => item.id === id)!;
+      approved = approveRunAction(approved, id, run.pendingApproval!.id, NOW);
+      assert.equal(approved.runs.find(item => item.id === id)?.pendingApproval?.state, "granted");
+    }
+    const extraRuns = extraIds.map(id => approved.runs.find(run => run.id === id)!);
+    const activeRuns = [firstRun, ...extraRuns.slice(0, limit - 1)];
+    const blockedRun = extraRuns[limit - 1]!;
+    const db = database(approved);
+
+    let calls = 0;
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const started = Array.from({ length: limit }, () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>(done => { resolve = done; });
+      return { promise, resolve };
+    });
+    const execute = async () => {
+      const index = calls++;
+      started[index]?.resolve();
+      await hold;
+      return success;
+    };
+    const dispatches: Array<ReturnType<typeof runExternalFleetStep>> = [];
+    for (const [index, run] of activeRuns.entries()) {
+      dispatches.push(runExternalFleetStep(db.sql, "owner-a", { runId: run.id, approvalId: run.pendingApproval!.id }, {
+        now: () => NOW, stop: async () => "off", execute,
+      }));
+      await started[index]!.promise;
+    }
+
+    let blockedCalls = 0;
+    const blocked = await runExternalFleetStep(db.sql, "owner-a", { runId: blockedRun.id, approvalId: blockedRun.pendingApproval!.id }, {
+      now: () => NOW, stop: async () => "off", execute: async () => { blockedCalls++; return success; },
+    });
+    release();
+    const outcomes = await Promise.all(dispatches);
+    assert.equal(blocked.ok, false, `cap ${limit}`);
+    assert.match(blocked.error ?? "", /concurrent-run limit/);
+    assert.equal(calls, limit);
+    assert.equal(blockedCalls, 0);
+    assert.ok(outcomes.every(result => result.ok), `active claims succeeded at cap ${limit}`);
+    for (const run of activeRuns) {
+      const settled = db.read().runs.find(item => item.id === run.id)!;
+      assert.equal(settled.step, 1, `step advanced for ${run.id}`);
+      assert.equal(settled.externalOperation?.state, "succeeded", `receipt retained for ${run.id}`);
+    }
+    const stillQueued = db.read().runs.find(run => run.id === blockedRun.id)!;
+    assert.equal(stillQueued.state, "queued");
+    assert.equal(stillQueued.pendingApproval?.id, blockedRun.pendingApproval!.id);
+
+    const afterSlotFrees = await runExternalFleetStep(db.sql, "owner-a", { runId: blockedRun.id, approvalId: blockedRun.pendingApproval!.id }, {
+      now: () => NOW, stop: async () => "off", execute: async () => { calls++; return success; },
+    });
+    assert.equal(afterSlotFrees.ok, true);
+    assert.equal(calls, limit + 1);
+    assert.equal(db.read().runs.find(run => run.id === blockedRun.id)?.externalOperation?.state, "succeeded");
+  }
 });
 
 test("another signed-in owner cannot execute this owner's saved authorization", async () => {
