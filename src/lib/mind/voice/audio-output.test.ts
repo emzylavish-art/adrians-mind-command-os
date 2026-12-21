@@ -287,3 +287,58 @@ describe("recorded reply replacement", () => {
     } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
   });
 });
+
+describe("PCM playback start failures", () => {
+  it("rejects a failed start, releases its playing state, and permits another chunk", async () => {
+    let starts = 0;
+    const sources: { onended: (() => void) | null }[] = [];
+    class TestContext {
+      state = "running"; currentTime = 1; destination = {};
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      createBuffer() { return { duration: 0.1, getChannelData: () => new Float32Array(1) }; }
+      createBufferSource() {
+        const source = { onended: null as (() => void) | null, playbackRate: { value: 1 }, connect() {}, start() { if (++starts === 1) throw new Error("start failed"); }, stop() {} };
+        sources.push(source); return source;
+      }
+    }
+    const original = globalThis.AudioContext;
+    globalThis.AudioContext = TestContext as unknown as typeof AudioContext;
+    try {
+      const out = new SharedAudioOutput();
+      const clocks: boolean[] = [];
+      const unsubscribe = out.onClock(clock => clocks.push(clock.playing));
+      await assert.rejects(out.playPcm16(new Uint8Array(2)), /start failed/);
+      assert.equal(out.isPlaying, false);
+      assert.equal(clocks.at(-1), false);
+      const next = out.playPcm16(new Uint8Array(2));
+      assert.equal(out.isPlaying, true);
+      sources[1].onended?.(); await next;
+      assert.equal(out.isPlaying, false);
+      unsubscribe();
+    } finally { globalThis.AudioContext = original; }
+  });
+
+  it("does not mark another playing PCM chunk as stopped when one fails to start", async () => {
+    let starts = 0;
+    const sources: { onended: (() => void) | null }[] = [];
+    class TestContext {
+      state = "running"; currentTime = 1; destination = {};
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      createBuffer() { return { duration: 0.1, getChannelData: () => new Float32Array(1) }; }
+      createBufferSource() {
+        const source = { onended: null as (() => void) | null, playbackRate: { value: 1 }, connect() {}, start() { if (++starts === 2) throw new Error("second failed"); }, stop() {} };
+        sources.push(source); return source;
+      }
+    }
+    const original = globalThis.AudioContext;
+    globalThis.AudioContext = TestContext as unknown as typeof AudioContext;
+    try {
+      const out = new SharedAudioOutput();
+      const first = out.playPcm16(new Uint8Array(2));
+      await assert.rejects(out.playPcm16(new Uint8Array(2)), /second failed/);
+      assert.equal(out.isPlaying, true);
+      sources[0].onended?.(); await first;
+      assert.equal(out.isPlaying, false);
+    } finally { globalThis.AudioContext = original; }
+  });
+});

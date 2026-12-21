@@ -143,7 +143,14 @@ export class SharedAudioOutput {
     source.connect(this.outputGain!);
     this.sources.push(source);
     this.playing = true;
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
+      const removeSource = () => {
+        this.sources = this.sources.filter((item) => item !== source);
+        if (generation === this.generation && this.sources.length === 0) {
+          this.playing = false;
+          this.emitClock();
+        }
+      };
       source.onended = () => {
         this.sources = this.sources.filter((item) => item !== source);
         if (generation === this.generation && this.sources.length === 0) {
@@ -155,6 +162,7 @@ export class SharedAudioOutput {
       };
       try {
         if (this.stopped) {
+          removeSource();
           resolve();
           return;
         }
@@ -162,8 +170,10 @@ export class SharedAudioOutput {
         source.start(start);
         this.nextChunkAt = start + buffer.duration / this.pcmRate;
         this.emitClock();
-      } catch {
-        resolve();
+      } catch (error) {
+        source.onended = null;
+        removeSource();
+        reject(error instanceof Error ? error : new Error("Audio playback could not start."));
       }
     });
   }
