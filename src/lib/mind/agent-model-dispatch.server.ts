@@ -164,7 +164,10 @@ export function createBudgetedAgentModel(input: {
             {
               freeOnly: input.freeOnly,
               options: { controls: { answerTokens: input.options.max_tokens } },
-              onDispatch: () => { dispatches++; receipt.state = "unknown"; deps.onDispatch?.(); },
+              // Mark the round only after the local dispatch callback succeeds: a
+              // local callback throw happens before any provider request and
+              // executeCustomAgentRound returns a not-sent refusal for it.
+              onDispatch: () => { deps.onDispatch?.(); dispatches++; receipt.state = "unknown"; },
               ...(circuits ? { circuits, circuitKey: "owner:" + input.ownerId + ":custom:" + input.savedProviderSelection.id } : {}),
               ...(deps.now ? { now: deps.now } : {}),
             },

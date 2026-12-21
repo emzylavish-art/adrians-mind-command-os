@@ -610,3 +610,42 @@ test("a local agent dispatch callback throw is not an upstream outage and sends 
   const snapshot = await readFinancialSnapshot(id, sql, NOW);
   assert.equal(snapshot.ledger[0]?.state, "released", "a not-sent refusal must release the reservation");
 });
+
+test("a saved-BYOK agent callback throw leaves the round not_sent instead of an unknown dispatch", async () => {
+  const { getSql } = await import("../db.ts");
+  const { encryptSecret } = await import("./connectors/crypto.ts");
+  const id = await owner();
+  const prior = process.env.CONNECTOR_TOKEN_SECRET;
+  process.env.CONNECTOR_TOKEN_SECRET = "agent-saved-byok-fixture-secret";
+  try {
+    const providerId = "11111111-1111-4111-8111-111111111111";
+    const model = "fixture/model:free";
+    const sqlx = await getSql();
+    await sqlx.query(
+      "insert into mind_ai_providers (user_id, id, label, base_url, key_ciphertext, default_model, models, status, last_error, model_profiles, model_capabilities) values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb) on conflict (user_id, id) do update set base_url=$4, key_ciphertext=$5, default_model=$6, models=$7::jsonb, status=$8, last_error=$9, model_profiles=$10::jsonb, model_capabilities=$11::jsonb",
+      [id, providerId, "Saved BYOK", "https://api.groq.com/openai/v1", encryptSecret("saved-fixture-key").ciphertext, model, JSON.stringify([model]), "catalogued", "",
+       JSON.stringify({ [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } }),
+       JSON.stringify({ [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } })],
+    );
+    let fetches = 0;
+    const controller = createBudgetedAgentModel({ ownerId: id, apiKey: key, signal: signal(), options, operationId: `agent-run-${++serial}`, projectId: "project-fixture", savedProviderSelection: { id: providerId, model } }, {
+      halt: async () => "off", memory: async () => ({ ok: true }),
+      catalogue: async () => ({ ok: true }),
+      resolveKey: () => ({ ok: true, key }),
+      reserve: (ownerId, context) => reserveOwnerDispatch(ownerId, sql, NOW, context),
+      settle: (ownerId, reservationId, receipt) => settleOwnerDispatch(ownerId, reservationId, receipt, sql),
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      fetchImpl: async () => { fetches++; return reply(); },
+    });
+    const ws = emptyWorkspace();
+    ws.projects = [{ id: "project-fixture", name: "Saved project", description: "", createdAt: "2026-01-01T00:00:00.000Z" }];
+    const result = controller.finish(await runBoundedAgent({ ws, goal: "List the current projects", model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true }));
+    assert.equal(result.ok, false);
+    assert.equal(fetches, 0, "a local callback throw happens before any provider request");
+    assert.equal(result.dispatched, false, "a local callback throw must not count as a dispatch");
+    assert.equal(result.modelRounds[0]?.state, "not_sent", "the round was never sent");
+    assert.notEqual(result.retryable, false, "a not-sent refusal stays retryable");
+  } finally {
+    if (prior === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = prior;
+  }
+});
