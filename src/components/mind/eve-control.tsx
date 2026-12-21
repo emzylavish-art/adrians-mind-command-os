@@ -135,7 +135,7 @@ export function useEveControl(options: {
       if (!operation?.compatible || !row.revision) return "Open Connections to refresh this tool.";
       const result = await callCustomConnectionFn({ data: { expectedOwnerId: owner, id: row.id, operation: operation.name, args: action.args, expectedRevision: row.revision } });
       return result.text;
-    } catch { return "The tool response could not be verified. Check its connection and try again."; }
+    } catch { return "The tool response could not be verified. The outcome may be unknown; check the connection and activity before retrying."; }
   }
 
   async function execute(raw: string, scope?: { notionWorkspaceId?: string }): Promise<string | null> {
