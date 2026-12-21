@@ -14,7 +14,7 @@
     "Run focused Fleet, external dispatch, model dispatch, and UI tests plus relevant type/build checks; inspect the complete diff and APEX gate result before deciding commit/push status."
   ],
   "implementation": {
-    "summary": "Implemented the bounded maxConcurrentRuns registry field and UI, safe legacy normalization, shared lease/claim occupancy predicate, same-pass-aware local admission and durable owner-transaction checks, regression coverage, and required documentation. The focused Fleet and compatibility suite is 250/250, targeted ESLint on all changed TS/TSX files, scoped TypeScript checking, and the final production build passed; full-project typecheck was limited by host memory. The staged APEX gate passed for all scoped engineering files; final diff review remains before commit/push.",
+    "summary": "Implemented the bounded maxConcurrentRuns registry field and UI, safe legacy normalization, shared lease/claim occupancy predicate, same-pass-aware local admission and durable owner-transaction checks, regression coverage, and required documentation. The focused Fleet and compatibility suite is 250/250, targeted ESLint on all changed TS/TSX files, scoped TypeScript checking, and the final production build passed; full-project typecheck was limited by host memory. The staged APEX gate and full staged diff review passed; implementation commit 000a9cd2 was pushed to dashboard/evolution-5h without force, merge, or deployment.",
     "files": [
       "src/components/mind/bot-builder.test.ts",
       "src/components/mind/bot-builder.tsx",
@@ -49,16 +49,17 @@
     "PASS — npm run apex:skill:check — verified 11 repository/host discovery entry points including V3.",
     "PASS — npm run apex:guard — staged APEX gate passed; exactly 18 engineering files are declared and verified, with 7 acceptance criteria covered.",
     "PASS — git diff --check — no whitespace errors.",
+    "PASS — Implementation commit 000a9cd264a723ae03a7eb086b01a1d5611b83f3 was pushed to origin/dashboard/evolution-5h without force; local/remote heads matched and the working tree was clean. No merge or deployment was performed.",
     "LIMITATION — npm run typecheck failed from Node heap exhaustion at the default heap (~925 MB); NODE_OPTIONS=--max-old-space-size=1200 npm run typecheck also exhausted the heap (~1.18 GB). The full-project check did not complete on this host.",
     "LIMITATION — A test batch that included src/components/mind/knowledge-settings.test.ts failed during module loading because Node 20.20.2 does not export node:module registerHooks. The changed fixture was included in the passing focused TypeScript check; that test was excluded from the final 250-pass batch.",
     "LIMITATION — The repository's normal test runner uses --experimental-strip-types, unavailable on this Node 20.20.2 host; the focused suite used a temporary transpile-only loader instead."
   ],
   "risks": "Browser/local workspace snapshots are not atomic across tabs or independent devices; only server dispatch paths using updateOwnerWorkspace provide cross-request serialization. A saved cap does not establish provider connectivity or a hosted worker. Permission tiers, per-agent spend/model-call budgets, workspace-wide concurrency, fan-out policy beyond existing delegation bounds, specialist validation, and runtime readiness remain open. Targeted lint on all changed TS/TSX files passed; full-project typecheck did not complete within this host's memory envelope, and project-wide lint was not run. No live provider, hosted availability, merge, or deployment is claimed.",
   "missionState": {
-    "state": "IN PROGRESS",
-    "phase": "verified-awaiting-final-review-and-commit",
-    "lastSuccessfulAction": "Final focused Fleet/external/model/core-runtime/scheduling/knowledge/persistence/workspace/frontier/editor/legacy-compatibility batch passed 250/250, including same-pass local admission backpressure, self-lease external continuation, a rendered bot-card cap assertion, and legacy workspace/registry default coverage; focused TypeScript check passed on 19 roots; final production build, APEX skill check, staged APEX gate, and whitespace review passed; targeted lint passed on all 18 changed TS/TSX files; temporary loader removed.",
+    "state": "COMPLETE",
+    "phase": "verified-committed-and-pushed",
+    "lastSuccessfulAction": "Final focused Fleet/external/model/core-runtime/scheduling/knowledge/persistence/workspace/frontier/editor/legacy-compatibility batch passed 250/250, including same-pass local admission backpressure, self-lease external continuation, a rendered bot-card cap assertion, and legacy workspace/registry default coverage; focused TypeScript check passed on 19 roots; final production build, APEX skill check, staged APEX gate, and whitespace review passed; targeted lint passed on all 18 changed TS/TSX files; implementation commit 000a9cd264a723ae03a7eb086b01a1d5611b83f3 was pushed to dashboard/evolution-5h; no merge or deployment; temporary loader removed.",
     "lastFailedAction": "Full-project tsc exhausted Node heap at the default limit and again with a 1,200 MB heap. Node 20.20.2 could not load the knowledge-settings test's existing registerHooks import; all 18 changed TS/TSX files passed targeted ESLint.",
-    "nextAction": "Finish the full staged diff and record review, commit and push this scoped branch, then verify the local and remote heads match; do not merge or deploy."
+    "nextAction": "No remaining in-scope implementation actions. Keep this branch unmerged and undeployed; broader permission tiers, spend/model-call budgets, workspace-wide concurrency, runtime readiness, and queue reliability remain separate work."
   }
 }
