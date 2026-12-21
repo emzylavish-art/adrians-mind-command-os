@@ -267,7 +267,7 @@ export function ChatPane({
   onQueue: () => void;
   onDropCue: (id: string) => void;
   onMoveCue: (id: string, offset: -1 | 1) => void;
-  onEditCue: (id: string, text: string) => void;
+  onEditCue: (id: string, text: string) => boolean;
   onHoldCue: () => void;
   onRestoreCue: (id: string) => void;
   canStop: boolean;

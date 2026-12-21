@@ -15,7 +15,7 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
   onQueue?: () => void;
   onRemove: (id: string) => void;
   onMove: (id: string, offset: -1 | 1) => void;
-  onEdit: (id: string, text: string) => void;
+  onEdit: (id: string, text: string) => boolean;
   onEditStart?: (id: string) => void;
   onRestore: (id: string) => void;
   onPause?: () => void;
@@ -23,7 +23,7 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
   renderFollowUp?: (item: CuedMessage) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [edit, setEdit] = useState<{ id: string; text: string } | null>(null);
+  const [edit, setEdit] = useState<{ id: string; text: string; error?: string } | null>(null);
   const titleId = useId();
   const label = `${items.filter(item => !item.claimed).length} waiting${items.some(item => item.claimed) ? ", dispatch to check" : ""}`;
   function close() {
@@ -59,8 +59,9 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
             {edit?.id === item.id && !item.claimed ? <>
               <textarea autoFocus aria-label={`Edit queued message ${index + 1}`} value={edit.text} maxLength={CUE_TEXT_LIMIT}
                 onChange={event => setEdit({ id: item.id, text: event.target.value })} />
+              {edit.error && <p role="alert" className="queue-description">{edit.error}</p>}
               <div className="queue-actions">
-                <button type="button" className="queue-action" disabled={!edit.text.trim() && !hasCueAttachments(item.attachments)} onClick={() => { onEdit(item.id, edit.text); setEdit(null); }}>Save edit</button>
+                <button type="button" className="queue-action" disabled={!edit.text.trim() && !hasCueAttachments(item.attachments)} onClick={() => { if (onEdit(item.id, edit.text)) setEdit(null); else setEdit({ ...edit, error: "Could not save this edit. Your changes are still here; check browser storage and try again." }); }}>Save edit</button>
                 <button type="button" className="queue-action" onClick={() => setEdit(null)}>Cancel edit</button>
               </div>
             </> : <>
