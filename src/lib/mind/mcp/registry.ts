@@ -787,7 +787,15 @@ export async function callRegistryTool(input: {
     if (circuits) circuits.success(circuitKey);
     return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "Emergency stop is on or unavailable. No MCP tool was called.", transport: null, rpc: null };
   }
-  const current = (await readServers(input.userId, input.registryDb)).find((item) => item.id === server.id);
+  let currentServers: RegistryRecord[];
+  try { currentServers = await readServers(input.userId, input.registryDb); }
+  catch {
+    // The server already answered initialize; a local storage failure is not an
+    // upstream outage, so release the admitted lease instead of holding it.
+    if (circuits) circuits.success(circuitKey);
+    return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "The saved MCP connection could not be read before dispatch. Nothing was called.", transport: null, rpc: null };
+  }
+  const current = currentServers.find((item) => item.id === server.id);
   if (!current?.enabled || current.url !== server.url || current.tokenEnc !== server.tokenEnc) {
     if (circuits) circuits.success(circuitKey);
     return { status: "error", ok: false, serverId: server.id, tool: input.tool, text: "The MCP connection changed before dispatch. Nothing was called.", transport: null, rpc: null };
