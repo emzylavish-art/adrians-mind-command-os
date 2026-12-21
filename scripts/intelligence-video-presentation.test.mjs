@@ -7,7 +7,7 @@ test("video stays mounted for provider tracks but the idle blank area is explain
   assert.match(source, /\{!live && <p[^\n]*data-testid="nuance-video-placeholder">Video appears when the call connects\.<\/p>\}/);
   assert.match(source, /<video ref=\{videoRef\} data-testid="nuance-video" hidden=\{!live\} autoPlay playsInline/);
   assert.match(source, /conversation\.avatar\.videoTrack\?\.attach\(video\)/);
-  assert.match(source, /disabled=\{props\.halted \|\| !configured \|\| !providerReady \|\| savingKey \|\| checking \|\| settlingSession\}/);
+  assert.match(source, /disabled=\{props\.halted \|\| !configured \|\| !providerReady \|\| savingKey \|\| checking \|\| settlingSession \|\| endingCall\}/);
 });
 
 test("microphone preflight rejects missing or ended tracks and stops acquired streams", async () => {

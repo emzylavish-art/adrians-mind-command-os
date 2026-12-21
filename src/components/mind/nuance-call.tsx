@@ -99,6 +99,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   const mintOnce = useRef(false);
   const tokenIssued = useRef(false);
   const mintPending = useRef(false);
+  const endingRef = useRef(false);
   const statusRequest = useRef(0);
   const saving = useRef(false);
   const [savingKey, setSavingKey] = useState(false);
@@ -115,6 +116,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   const [live, setLive] = useState(false);
   const [openingMic, setOpeningMic] = useState(false);
   const [settlingSession, setSettlingSession] = useState(false);
+  const [endingCall, setEndingCall] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [hasTranscript, setHasTranscript] = useState(false);
 
@@ -128,6 +130,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }
 
   async function hangUp() {
+    if (endingRef.current && !conversationRef.current) return;
     const closing = ++generation.current;
     const current = conversationRef.current;
     const requestedSession = tokenIssued.current;
@@ -139,18 +142,28 @@ export function NuanceCallCard(props: { halted: boolean }) {
     setLive(false);
     setMuted(false);
     setChangingMic(false);
-    setMic("Microphone is off.");
     if (current) {
+      endingRef.current = true;
+      setEndingCall(true);
+      setMic("Microphone shutdown is in progress.");
       setStatus("Ending the video call…");
       let ended = true;
+      let locallyDisconnected = false;
       try {
         await current.disconnect();
+        locallyDisconnected = true;
       } catch {
         ended = !!current.id && await releaseServerCall(current.id);
+      } finally {
+        endingRef.current = false;
+        setEndingCall(false);
       }
-      if (!ended && generation.current === closing) setProviderReady(false);
-      if (generation.current === closing) setStatus(!ended ? "The connection closed. The provider could not confirm the call ended." : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
-    }
+      if (generation.current === closing) {
+        setMic(locallyDisconnected ? "Microphone is off." : "Microphone shutdown could not be confirmed. Check browser controls.");
+        if (!ended) setProviderReady(false);
+        setStatus(!ended ? "The connection closed. The provider could not confirm the call ended." : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
+      }
+    } else if (!endingRef.current) setMic("Microphone is off.");
   }
 
   useEffect(() => {
@@ -167,6 +180,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }, [props.halted]);
 
   async function checkStatus() {
+    if (endingRef.current) { setStatus("The call is still disconnecting. Check status after it finishes."); return; }
     if (mintPending.current) { setStatus("The session request is still pending. Check call status after it finishes."); return; }
     const request = ++statusRequest.current;
     setChecking(true);
@@ -198,7 +212,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }, []);
 
   async function saveKey() {
-    if (saving.current || live || openingMic || mintPending.current) return;
+    if (saving.current || live || openingMic || mintPending.current || endingRef.current) return;
     saving.current = true;
     const request = ++statusRequest.current;
     setChecking(false);
@@ -245,7 +259,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }
 
   async function start() {
-    if (props.halted || !providerReady || saving.current || live || mintOnce.current) return;
+    if (props.halted || !providerReady || saving.current || live || mintOnce.current || endingRef.current) return;
     const choice = personas.find((item) => item.id === persona);
     if (!choice?.available) {
       setStatus(choice?.reason || "That persona is not on the Nuance API. Nothing was started.");
@@ -296,7 +310,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
           } finally {
             mintPending.current = false;
             setSettlingSession(false);
-            if (attempt !== generation.current) setStatus("The session request finished. Check key and call status before starting another.");
+            if (attempt !== generation.current && !endingRef.current) setStatus("The session request finished. Check key and call status before starting another.");
           }
         },
         mediaDevices: {
@@ -403,16 +417,16 @@ export function NuanceCallCard(props: { halted: boolean }) {
             <button type="button" className="min-h-11 rounded-panel border border-line px-4 text-sm" data-testid="nuance-hangup" onClick={() => void hangUp()}>Hang up</button>
           </>
         ) : (
-          <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking || settlingSession} onClick={() => void start()}>Start video call</button>
+          <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking || settlingSession || endingCall} onClick={() => void start()}>Start video call</button>
         )}
       </div>
-      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking || settlingSession} onClick={() => void checkStatus()}>{settlingSession ? "Waiting for session request…" : checking ? "Checking call status…" : "Check key and call status"}</button>}
+      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking || settlingSession || endingCall} onClick={() => void checkStatus()}>{endingCall ? "Disconnecting call…" : settlingSession ? "Waiting for session request…" : checking ? "Checking call status…" : "Check key and call status"}</button>}
       <details className="mt-4 rounded-panel border border-line p-3">
         <summary className="min-h-11 cursor-pointer text-sm">Key</summary>
       <form className="mt-2" aria-label="Nuance key" onSubmit={(event) => { event.preventDefault(); void saveKey(); }}>
         <label className="text-sm" htmlFor="nuance-key">Nuance API key</label>
-        <input id="nuance-key" disabled={savingKey || live || openingMic || settlingSession} type="password" autoComplete="off" aria-label="Nuance API key" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="Paste a new key" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
-        <button type="submit" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="nuance-save-key" disabled={savingKey || live || openingMic || settlingSession || !keyDraft.trim()}>{savingKey ? "Saving…" : "Save key"}</button>
+        <input id="nuance-key" disabled={savingKey || live || openingMic || settlingSession || endingCall} type="password" autoComplete="off" aria-label="Nuance API key" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="Paste a new key" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
+        <button type="submit" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="nuance-save-key" disabled={savingKey || live || openingMic || settlingSession || endingCall || !keyDraft.trim()}>{savingKey ? "Saving…" : "Save key"}</button>
       </form>
       </details>
     </section>
