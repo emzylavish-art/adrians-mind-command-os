@@ -4055,8 +4055,9 @@ ${message.content}`;
     }
     if (!file && !images.length) {
       const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      if (turnOwner.current !== draftOwner) return;
       if (receipt !== null) {
-        setDraft(""); setNotice(receipt);
+        setDraft(current => current === draft ? "" : current); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text) && !(/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text))) recordToolTurn(active, text, receipt);
         else if (!active && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
           const source = wsRef.current;
@@ -4423,8 +4424,9 @@ ${message.content}`;
     }
     if (!file && !images.length) {
       const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      if (turnOwner.current !== draftOwner) return;
       if (receipt !== null) {
-        setDraft(""); setNotice(receipt);
+        setDraft(current => current === draft ? "" : current); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
         return;
       }
