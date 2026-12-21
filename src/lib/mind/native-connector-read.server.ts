@@ -74,7 +74,10 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
     const timeout = AbortSignal.timeout(10_000);
     const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout;
-    deps.onDispatch?.();
+    // A local dispatch callback failure before any request leaves this process
+    // is not an upstream outage; surface it as a local ReadError guard instead.
+    try { deps.onDispatch?.(); }
+    catch { throw new ReadError("The read dispatch could not be recorded locally. Nothing was read."); }
     const response = await deps.fetch(url.href, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store", signal,
       headers: { authorization: "Bearer " + token, accept: "application/json", ...(body ? { "content-type": "application/json", "Notion-Version": "2022-06-28" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) {

@@ -150,3 +150,20 @@ test("a caller abort during an admitted native read releases the half-open trial
   assert.equal(result.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort is not an upstream outage");
 });
+
+test("a local dispatch callback throw is not an upstream outage and sends nothing", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 25_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:" + owner + ":oauth:google_drive";
+  const grant = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");
+  let calls = 0;
+  const result = await executeNativeRead(owner, { connector: "google_drive", query: "invoice" }, grant, "fixture-secret", {
+    stillAuthorized: async () => true, circuits,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    fetch: (async () => { calls += 1; return Response.json({}); }) as unknown as typeof fetch,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0, "a local callback throw must happen before any request");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+});
