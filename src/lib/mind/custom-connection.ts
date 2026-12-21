@@ -947,8 +947,10 @@ export async function callCustomConnection(input: {
   // Legacy catalogues have no full-definition fingerprint and need rediscovery first.
   if (!operation.definitionFingerprint || currentOperation?.definitionFingerprint !== operation.definitionFingerprint) {
     const next = { ...row, operations: refreshed, state: refreshed.some(item => item.compatible) ? "ready" : "incompatible", error: "" };
-    const published = await publishDiscovery(input.db, input.userId, row, next);
+    // The server answered tools/list; settle before the local catalogue write so a
+    // storage throw cannot leave the half-open trial lease held.
     if (circuits) circuits.success(circuitKey);
+    const published = await publishDiscovery(input.db, input.userId, row, next);
     return { ...stale(), status: "definition_changed", connection: published ? toPublic(next) : null };
   }
   if (!await stillReviewed()) return staleSettled();
