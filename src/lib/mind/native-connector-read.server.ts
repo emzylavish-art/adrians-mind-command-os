@@ -70,8 +70,17 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     if (!admitted.allowed) throw new ReadError(label + " is paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
   };
   let recordedFailure = false;
+  // A local authorization recheck failure (halt storage or token store throw) is
+  // a local guard, not an upstream outage: treat it as "no longer authorized".
+  const authorizedNow = async () => {
+    try {
+      if (deps.signal?.aborted) return false;
+      const ok = await deps.stillAuthorized();
+      return Boolean(ok && !deps.signal?.aborted);
+    } catch { return false; }
+  };
   const get = async (url: URL, body?: Record<string, unknown>) => {
-    if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
+    if (!await authorizedNow()) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
     const timeout = AbortSignal.timeout(10_000);
     const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout;
     // A local dispatch callback failure before any request leaves this process
@@ -150,7 +159,7 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
         more = Boolean(data.nextPageToken);
       }
     }
-    if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) {
+    if (!await authorizedNow()) {
       if (!recordedFailure) circuits?.success(circuitKey);
       return fail("The authorization or cancellation state changed before the result could be returned.");
     }

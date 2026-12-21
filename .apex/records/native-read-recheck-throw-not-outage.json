@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a local throw from deps.stillAuthorized() in executeNativeRead from being recorded as an upstream outage failure on the owner oauth breaker.",
+  "constraints": "A false or aborted recheck keeps the existing ReadError guard message and ordering; a real transport failure still records failure; no request is sent when the recheck throws.",
+  "sourceOfTruth": "src/lib/mind/native-connector-read.server.ts, src/lib/mind/native-connector-read.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add an authorizedNow() wrapper that catches a stillAuthorized throw and treats it as not authorized, used by get() and the final recheck, plus a regression test.",
+  "acceptanceCriteria": [
+    "A local throw from stillAuthorized after admission returns ok:false, makes no network request, and leaves the breaker closed.",
+    "Existing native-connector-read behaviour and tests are unchanged.",
+    "tsc passes."
+  ],
+  "implementation": {
+    "summary": "Replaced the unguarded stillAuthorized awaits in executeNativeRead with an authorizedNow() wrapper that converts a local throw into a false (not authorized) result, and added a regression test that opens the breaker, advances past cooldown, and throws from stillAuthorized.",
+    "files": [
+      "src/lib/mind/native-connector-read.server.ts",
+      "src/lib/mind/native-connector-read.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test native-connector-read.test.ts -> 11 pass, 0 fail",
+    "Pre-fix proof: stash native-connector-read.server.ts -> new test fails (10 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local recheck fault now surfaces as the existing authorization-changed refusal instead of an outage record; no network behaviour changes."
+}

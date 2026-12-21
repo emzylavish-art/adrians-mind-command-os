@@ -167,3 +167,28 @@ test("a local dispatch callback throw is not an upstream outage and sends nothin
   assert.equal(calls, 0, "a local callback throw must happen before any request");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
 });
+
+test("a local authorization recheck throw after admission is not recorded as an upstream outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 31_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:" + owner + ":oauth:google_drive";
+  const grant = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");
+  const request = { connector: "google_drive" as const, query: "invoice" };
+  await executeNativeRead(owner, request, grant, "fixture-secret", {
+    stillAuthorized: async () => true, circuits,
+    fetch: (async () => new Response("down", { status: 503 })) as unknown as typeof fetch,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  // The cooldown elapsed; a local throw from the authorization recheck must be
+  // treated as a local guard and release the trial lease, not record an outage.
+  let calls = 0;
+  const result = await executeNativeRead(owner, request, grant, "fixture-secret", {
+    stillAuthorized: async () => { throw new Error("halt storage unavailable"); }, circuits,
+    fetch: (async () => { calls += 1; return Response.json({}); }) as unknown as typeof fetch,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0, "no request is sent when the authorization recheck throws");
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local recheck throw must not re-open the breaker");
+});
