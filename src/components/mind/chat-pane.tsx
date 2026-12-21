@@ -1122,8 +1122,8 @@ export function ChatPane({
           <section className="glass-panel rounded-panel p-3 text-sm" data-testid="agent-activity-live">
           <div className="flex items-center justify-between gap-2">
             <p className="font-semibold">Agent Activity</p>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${agentActivity.live ? "bg-ok/20 text-ok" : "bg-surface-2 text-muted"}`}>
-              {agentActivity.live ? "Live" : "Idle"}
+            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase text-muted">
+              {toolTimeline.length ? toolActivityLabel(toolTimeline.map((row) => row.status)) : "Idle"}
             </span>
           </div>
         </section>

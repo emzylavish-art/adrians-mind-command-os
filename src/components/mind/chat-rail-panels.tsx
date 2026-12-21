@@ -45,10 +45,10 @@ export function ChatRailStatusDetails({
     <>
       <p className="mt-2 text-xs text-muted">{agentActivity.label}</p>
       <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2">
-        <div className={`h-full ${agentActivity.live ? "bg-accent" : agentActivity.percent > 0 ? "bg-ok" : "bg-transparent"}`} style={{ width: `${agentActivity.percent}%` }} />
+        <div className={`h-full ${agentActivity.live ? "bg-accent" : agentActivity.percent > 0 ? "bg-muted" : "bg-transparent"}`} style={{ width: `${agentActivity.percent}%` }} />
       </div>
       <p className="mt-2 text-xs text-muted">
-        {agentActivity.total === 0 ? agentActivity.detail : `Step ${agentActivity.step} of ${agentActivity.total}: ${agentActivity.detail}`}
+        {agentActivity.total === 0 ? agentActivity.detail : `Step ${agentActivity.step} of ${agentActivity.total}: ${agentActivity.detail} Progress counts finished steps, including unsuccessful ones.`}
       </p>
       <section className="glass-panel mt-3 rounded-panel p-3 text-sm" data-testid="recent-tasks">
         <p className="font-semibold">Recent Tasks</p>

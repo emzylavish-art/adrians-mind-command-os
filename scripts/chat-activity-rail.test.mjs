@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import ts from "typescript";
+import { toolActivityLabel } from "../src/components/mind/tool-activity-label.ts";
+const require = createRequire(import.meta.url);
+const source = readFileSync(new URL("../src/components/mind/chat-rail-panels.tsx", import.meta.url), "utf8");
+const file = ts.createSourceFile("chat-rail-panels.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let component;
+function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "ChatRailStatusDetails") component = node; if (!component) ts.forEachChild(node, visit); }
+visit(file); assert.ok(component);
+const code = ts.transpileModule(`export ${component.getText(file)}`, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+const exports = {}; new Function("require", "exports", code)(require, exports);
+const { renderToStaticMarkup } = require("react-dom/server");
+const React = require("react");
+
+test("finished activity progress does not suggest failed steps succeeded", () => {
+  const html = renderToStaticMarkup(React.createElement(exports.ChatRailStatusDetails, { agentActivity: { label: "Notion", live: false, percent: 100, total: 1, step: 1, detail: "failed: Not connected" }, recentTasks: [] }));
+  assert.match(html, /Progress counts finished steps, including unsuccessful ones/);
+  assert.match(html, /bg-muted/);
+  assert.doesNotMatch(html, /bg-ok/);
+});
+
+test("activity badge uses the timeline's actual pending and terminal statuses", () => {
+  const chat = readFileSync(new URL("../src/components/mind/chat-pane.tsx", import.meta.url), "utf8");
+  assert.match(chat, /toolTimeline\.length \? toolActivityLabel\(toolTimeline\.map\(\(row\) => row\.status\)\) : "Idle"/);
+  assert.equal(toolActivityLabel(["awaiting_confirmation"]), "Tools awaiting confirmation");
+  assert.equal(toolActivityLabel(["queued"]), "Tools queued");
+  assert.equal(toolActivityLabel(["failed"]), "Tool activity needs attention");
+  assert.equal(toolActivityLabel(["cancelled"]), "Tool activity stopped");
+});
