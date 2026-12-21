@@ -41,13 +41,19 @@ export function ownerScreenshotReader(owner: string) {
       sharedIntegrationCircuits.success(circuitKey);
       return { ok: true, text: `Provider-reported model: ${payload.model || "unreported"}. ${text}` };
     }).catch((error) => {
-      // A blocked dispatch never reached the provider: resolve the trial rather than penalize it.
-      if (error instanceof Error && error.name === "ResourceDispatchBlocked") sharedIntegrationCircuits.success(circuitKey);
       // A transport throw before any status line is an outage. If a status already arrived the
       // request settled above; a late cancellation error must not re-open or wipe that result.
+      if (error instanceof Error && error.name === "ResourceDispatchBlocked") sharedIntegrationCircuits.success(circuitKey);
       else if (!(error instanceof Error && error.name === "AbortError")) sharedIntegrationCircuits.failure(circuitKey, { status: null });
       return { ok: false, error: "The vision request did not complete. Its outcome is unknown; no fallback was attempted." };
     });
+    if ("code" in result && result.code === "resource_policy") {
+      // externalResourceCall catches ResourceDispatchBlocked and returns a local
+      // policy result, so the catch above never runs. Nothing reached the provider:
+      // release the half-open trial lease instead of holding it until expiry.
+      sharedIntegrationCircuits.success(circuitKey);
+      return result.error;
+    }
     return result.ok && "text" in result ? result.text! : "error" in result ? result.error : "Vision returned no usable reading.";
   };
 }

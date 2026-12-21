@@ -107,3 +107,54 @@ test("pc vision releases a half-open trial when a 2xx body breaks mid-read", asy
     sharedIntegrationCircuits.success(key);
   }
 });
+
+test("pc vision releases a half-open trial when a local resource-policy block refuses dispatch", async (t) => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const prior = process.env.XAI_API_KEY;
+  process.env.XAI_API_KEY = "xai-testinvalidkey00000000000001";
+  const origFetch = globalThis.fetch;
+  const priorDb = process.env.DATABASE_URL;
+  const priorVercel = process.env.VERCEL;
+  const priorGrok = process.env.GROK_PROJECT_ID;
+  delete process.env.DATABASE_URL;
+  delete process.env.VERCEL;
+  delete process.env.GROK_PROJECT_ID;
+  const { setHaltDirectory, writeHaltFile } = await import("./halt-file.ts");
+  const dir = mkdtempSync(join(tmpdir(), "mind-pc-vision-halt-"));
+  setHaltDirectory(dir);
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (prior === undefined) delete process.env.XAI_API_KEY; else process.env.XAI_API_KEY = prior;
+    if (priorDb === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = priorDb;
+    if (priorVercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = priorVercel;
+    if (priorGrok === undefined) delete process.env.GROK_PROJECT_ID; else process.env.GROK_PROJECT_ID = priorGrok;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const owner = "pc-vision-halt-owner";
+  const key = `owner:${owner}:vision:screenshot`;
+  let now = Date.now() + 7 * 60_000;
+  const priorOptions = (sharedIntegrationCircuits as unknown as { options: unknown }).options;
+  (sharedIntegrationCircuits as unknown as { options: unknown }).options = { now: () => now, failureThreshold: 1, cooldownMs: 5_000 };
+  try {
+    sharedIntegrationCircuits.reset();
+    // Open the breaker with a 503, then advance past the cooldown into a half-open trial.
+    let calls = 0;
+    globalThis.fetch = (async () => { calls++; return new Response("{}", { status: 503 }); }) as unknown as typeof fetch;
+    await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open");
+    now = Date.parse(sharedIntegrationCircuits.snapshot(key)?.openUntil ?? "") + 1;
+    // Emergency stop is on: the resource governor blocks before any fetch.
+    writeHaltFile(owner, true);
+    const before = calls;
+    const text = await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.match(text, /Emergency stop/i);
+    assert.equal(calls, before, "a blocked dispatch sends no request");
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "closed", "a local policy block must release the half-open trial lease");
+  } finally {
+    (sharedIntegrationCircuits as unknown as { options: unknown }).options = priorOptions;
+    sharedIntegrationCircuits.success(key);
+  }
+});
