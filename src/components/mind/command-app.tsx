@@ -4054,8 +4054,11 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
-      if (turnOwner.current !== draftOwner) return;
+      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
+      if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
+      const receipt = attempt.receipt;
       if (receipt !== null) {
         setDraft(current => current === draft ? "" : current); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text) && !(/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text))) recordToolTurn(active, text, receipt);
@@ -4423,8 +4426,11 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
-      if (turnOwner.current !== draftOwner) return;
+      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
+      if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
+      if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
+      const receipt = attempt.receipt;
       if (receipt !== null) {
         setDraft(current => current === draft ? "" : current); setNotice(receipt);
         if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);

@@ -81,9 +81,11 @@ export function useEveControl(options: {
 }) {
   const [credential, setCredential] = useState<CredentialRequest | null>(null);
   const credentialSaving = useRef(false);
+  const composerFlight = useRef<{ owner: typeof options.owner; token: object } | null>(null);
   const [selection, setSelection] = useState<{ owner: typeof options.owner; names: string[] } | null>(null);
   const live = useRef(options);
   live.current = options;
+  if (composerFlight.current && composerFlight.current.owner !== options.owner) composerFlight.current = null;
   async function runTool(action: NonNullable<ReturnType<typeof operatorTool>>, notionWorkspaceId?: string) {
     if (action.kind === "invalid") return action.message;
     const owner = options.owner;
@@ -264,6 +266,21 @@ export function useEveControl(options: {
     }
     return null;
   }
+  async function executeComposer(raw: string, scope?: { notionWorkspaceId?: string }) {
+    const owner = options.owner;
+    if (composerFlight.current?.owner === owner) return { status: "busy" as const };
+    const token = {};
+    composerFlight.current = { owner, token };
+    try {
+      const receipt = await execute(raw, scope);
+      return live.current.owner === owner && composerFlight.current?.token === token ? { status: "result" as const, receipt } : { status: "stale" as const };
+    } catch {
+      return live.current.owner === owner && composerFlight.current?.token === token ? { status: "error" as const } : { status: "stale" as const };
+    } finally {
+      if (composerFlight.current?.token === token) composerFlight.current = null;
+    }
+  }
+
   async function save(secret: string, request = credential) {
     if (!request || live.current.halted || request.owner !== live.current.owner || !secret.trim() || credentialSaving.current) return;
     credentialSaving.current = true;
@@ -337,7 +354,7 @@ export function useEveControl(options: {
         if (target) { setSelection(null); options.open(target); }
       }}>{name}</button>)}</div> : null;
   }
-  return { execute, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || (/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text)) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
+  return { execute, executeComposer, isToolRequest: (text: string) => Boolean(readDestination(text) || operatorTool(text) || (/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text)) || /^(?:create (?:a )?tool |(?:list|show|run|use|remove) (?:my )?saved tools?\b)/i.test(text)), cardsForReceipt, field: <>{field}{selection && selection.owner === options.owner && !options.halted && <section aria-label="Workspace cards" className="fixed bottom-20 right-3 z-[190] flex gap-2 rounded-panel border border-line bg-surface p-3">
     {selection.names.map((name, index) => <button key={index} className="min-h-11 rounded-panel border border-line px-3" onClick={() => {
       const target = operatorDestination(name); setSelection(null); if (target) options.open(target);
     }}>{name}</button>)}
