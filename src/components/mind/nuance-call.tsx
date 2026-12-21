@@ -161,7 +161,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
       if (generation.current === closing) {
         setMic(locallyDisconnected ? "Microphone is off." : "Microphone shutdown could not be confirmed. Check browser controls.");
         if (!ended) setProviderReady(false);
-        setStatus(!ended ? "The connection closed. The provider could not confirm the call ended." : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
+        setStatus(!locallyDisconnected ? (ended ? "The server accepted the end request, but local disconnect could not be confirmed. Check browser controls and call status." : "Local disconnect and the provider call ending could not be confirmed. Check browser controls and call status.") : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
       }
     } else if (!endingRef.current) setMic("Microphone is off.");
   }

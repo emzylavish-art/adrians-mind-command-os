@@ -57,10 +57,16 @@ test("disconnecting blocks status checks and does not claim the microphone is of
   assert.equal(ending, false); assert.equal(mic, "Microphone is off."); assert.match(status, /Check key and call status/);
 });
 
-test("failed local disconnect does not claim that the microphone is off", async () => {
-  let mic = "";
-  const context = { generation: { current: 0 }, conversationRef: { current: { id: "call", disconnect: async () => { throw Error("failure"); } } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, setEndingCall: () => {}, setProviderReady: () => {}, setStatus: () => {}, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: value => { mic = value; }, releaseServerCall: async () => true };
-  const code = ts.transpileModule(`const target = ${find("hangUp")};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const hangUp = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
-  await hangUp(); assert.match(mic, /shutdown could not be confirmed/);
+test("failed local disconnect reports both local and server outcomes accurately", async () => {
+  for (const serverEnded of [true, false]) {
+    let mic = "", status = "", ready = true;
+    const context = { generation: { current: 0 }, conversationRef: { current: { id: "call", disconnect: async () => { throw Error("failure"); } } }, mintOnce: { current: true }, tokenIssued: { current: true }, mintPending: { current: false }, endingRef: { current: false }, setEndingCall: () => {}, setProviderReady: value => { ready = value; }, setStatus: value => { status = value; }, setOpeningMic: () => {}, setLive: () => {}, setMuted: () => {}, setChangingMic: () => {}, setMic: value => { mic = value; }, releaseServerCall: async () => serverEnded };
+    const code = ts.transpileModule(`const target = ${find("hangUp")};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const hangUp = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
+    await hangUp();
+    assert.match(mic, /shutdown could not be confirmed/);
+    assert.match(status, serverEnded ? /server accepted the end request, but local disconnect could not be confirmed/ : /Local disconnect and the provider call ending could not be confirmed/);
+    assert.doesNotMatch(status, /connection closed|call disconnected|call ended\./i);
+    assert.equal(ready, false);
+  }
 });
