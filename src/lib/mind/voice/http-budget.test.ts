@@ -245,3 +245,28 @@ test("a local throw after the realtime session admission releases the half-open 
   assert.equal(threw, true, "the local throw is still surfaced");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local throw after admission must release the trial lease");
 });
+
+test("a paused voice breaker takes no budget reservation for speech or realtime sessions", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  resetMindRateLimitsForTests();
+  const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+  let reserves = 0, sends = 0;
+  const owner = "voice-paused-budget";
+  for (const stage of ["tts", "session"] as const) circuits.failure(`owner:${owner}:voice:${stage}`, { status: 503 });
+  const deps: VoiceHttpDeps = {
+    recordUsage: async () => {}, authorize: async () => async () => {}, requireUser: async () => owner, halted: async () => false,
+    env: { XAI_API_KEY: "synthetic-key", OPENAI_API_KEY: "synthetic-key" }, circuits,
+    reserve: async () => { reserves++; return { ok: true, reservationId: "paused-reservation" }; },
+    fetchImpl: async () => { sends++; return new Response(new Uint8Array(64), { headers: { "content-type": "audio/mpeg" } }); },
+  };
+  const speech = await (await handleVoiceTts(request({ provider: "openai", text: "Fixture reply" }), deps)).json();
+  assert.equal(speech.ok, false);
+  assert.equal(speech.dispatched, false);
+  assert.match(speech.error, /paused after repeated upstream failures/);
+  const minted = await (await handleVoiceSession(request({}), deps)).json();
+  assert.equal(minted.ok, false);
+  assert.equal(minted.dispatched, false);
+  assert.match(minted.error, /paused after repeated upstream failures/);
+  assert.equal(reserves, 0, "an open breaker must not take a budget reservation");
+  assert.equal(sends, 0, "an open breaker must send nothing");
+});
