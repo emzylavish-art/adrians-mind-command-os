@@ -608,13 +608,21 @@ export async function executeCustomAgentRound(
     }
     deps.circuits.admit(circuitKey);
   }
+  // A local dispatch-record failure before any request leaves this process is
+  // not an upstream outage: the catch releases the admitted breaker lease.
+  let localDispatchRefusal = false;
+  const markAgentDispatch = () => {
+    try { deps.onDispatch?.(); }
+    catch { localDispatchRefusal = true; throw new Error("The dispatch could not be recorded locally."); }
+    dispatched = true;
+  };
   try {
     const result = await (deps.request || requestProvider)(row, "chat/completions", {
       method: "POST",
       headers: { authorization: "Bearer " + key, "content-type": "application/json" },
       body: JSON.stringify(payload),
       signal,
-    }, undefined, () => { dispatched = true; deps.onDispatch?.(); });
+    }, undefined, markAgentDispatch);
     if (result.status < 200 || result.status >= 300) {
       if (deps.circuits) {
         const outage = result.status === 408 || result.status === 429 || result.status >= 500;
@@ -658,6 +666,10 @@ export async function executeCustomAgentRound(
       requestId: result.requestId ?? receipt.requestId ?? null, usage: receipt.usage ?? null, dispatched: true,
     };
   } catch (caught) {
+    if (localDispatchRefusal) {
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return { ok: false, error: "The dispatch could not be recorded locally. Nothing was sent.", dispatched: false };
+    }
     if (deps.circuits) {
       // A caller-owned cancel (not our own deadline) is not an upstream outage.
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
@@ -681,7 +693,14 @@ export async function executeCustomChat(
   let dispatched = false;
   const execution = () => ({ dispatched, requestedModel: selection.model, executionLocation: "hosted" as const });
   if (!userId?.trim()) return { ...execution(), ok: false, error: "Sign in is required." };
-  const mark = () => { dispatched = true; deps.onDispatch?.(); };
+  let localDispatchRefusal = false;
+  // A local dispatch-record failure before any request leaves this process is
+  // not an upstream outage: the catch releases the admitted breaker lease.
+  const mark = () => {
+    try { deps.onDispatch?.(); }
+    catch { localDispatchRefusal = true; throw new Error("The dispatch could not be recorded locally."); }
+    dispatched = true;
+  };
   const sql = await providerSql(deps);
   const row = (await rows(sql, userId)).find((item) => item.id === selection.id);
   if (!row) return { ...execution(), ok: false, error: "Custom provider is not saved for this account." };
@@ -728,7 +747,9 @@ export async function executeCustomChat(
     }, deps.onDelta ? { kind, onDelta: deps.onDelta } : undefined, mark);
     let payload: Record<string, unknown> | null = null;
     try { const value: unknown = JSON.parse(res.text); if (value && typeof value === "object" && !Array.isArray(value)) payload = value as Record<string, unknown>; } catch { /* Stream receipts and HTTP headers can still carry observed usage. */ }
-    if (!dispatched) mark(); // Injected transports may return an HTTP receipt directly.
+    // Injected transports may return an HTTP receipt directly. The response is
+    // already in hand, so a local accounting throw here cannot un-send it.
+    if (!dispatched) { dispatched = true; try { deps.onDispatch?.(); } catch { /* post-answer bookkeeping is not an outage */ } }
     const receipt = res.receipt ?? readProviderReceipt(freeOpenRouter ? "openrouter" : kind, payload);
     const observedModel = res.observedModel ?? payload?.model ?? payload?.modelVersion;
     const evidence = { ...execution(), ...receipt, requestId: res.requestId ?? receipt.requestId, provider: row.label,
@@ -768,6 +789,10 @@ export async function executeCustomChat(
       delivery: res.answer ? "streamed" : "buffered", requestId: res.requestId ?? receipt.requestId, usage: receipt.usage ?? parsed.usage,
     };
   } catch (caught) {
+    if (localDispatchRefusal) {
+      if (deps.circuits) deps.circuits.success(circuitKey);
+      return { ...execution(), ok: false, error: "The dispatch could not be recorded locally. Nothing was sent." };
+    }
     if (deps.circuits) {
       if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered === true) deps.circuits.success(circuitKey);
       else if (signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) deps.circuits.success(circuitKey);

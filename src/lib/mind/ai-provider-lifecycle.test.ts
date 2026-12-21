@@ -506,3 +506,52 @@ test("model discovery honours the owner discovery breaker and settles outages on
   assert.equal(unreachable.ok, false);
   assert.equal(transportCircuits.snapshot(key)?.state, "open", "a transport throw opens the discovery breaker");
 });
+
+test("a local dispatch callback throw releases the custom-provider breaker lease instead of recording an outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  const f = fixture();
+  const open = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...f, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(open.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // The half-open trial is admitted; the callback throws before the pinned fetch.
+  const reached = { count: 0 };
+  const throwing = (base: typeof f) => ({
+    ...base, circuits, now: () => now,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    request: async (_row: unknown, _path: string, _init: unknown, _stream: unknown, onDispatch?: () => void) => {
+      reached.count++; onDispatch?.();
+      return { status: 200, text: JSON.stringify({ model: "actual", choices: [{ message: { content: "answer" } }] }), requestId: "fixture" };
+    },
+  });
+  const chat = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, throwing(f));
+  assert.equal(chat.ok, false);
+  assert.equal(chat.dispatched, false, "the local callback failure happens before the request is sent");
+  assert.match(chat.error, /could not be recorded locally/);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local dispatch callback throw is not a provider outage");
+  // The agent round shares the same breaker and must behave identically.
+  const model = "fixture/tool-model:free";
+  const agent = fixture({
+    base_url: "https://openrouter.ai/api/v1", default_model: model, models: [model],
+    model_profiles: { [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } },
+    model_capabilities: { [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } },
+  });
+  const tool = { type: "function" as const, function: { name: "mcp_docs_search", description: "Search docs", parameters: { type: "object", properties: {}, required: [] } } };
+  const primed = await executeCustomAgentRound("owner", { id, model }, [{ role: "user", content: "find" }], [tool], new AbortController().signal, {
+    ...agent, circuits, now: () => now, request: async () => ({ status: 503, text: "", requestId: null }),
+  });
+  assert.equal(primed.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const round = await executeCustomAgentRound("owner", { id, model }, [{ role: "user", content: "find" }], [tool], new AbortController().signal, throwing(agent));
+  assert.equal(round.ok, false);
+  assert.equal(round.dispatched, false);
+  assert.match(round.error, /could not be recorded locally/);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local agent dispatch callback throw is not a provider outage");
+  assert.equal(reached.count, 2, "only the admitted chat and agent trials reached the transport seam");
+});
