@@ -388,13 +388,15 @@ export function SpeakStage(props: {
 
   function chooseRate(next: RateId) {
     setRate(next);
+    const speed = next === "natural" ? "normal" : next === "brisk" ? "fast" : "slow";
     try {
       preferenceStorage.setItem("adrian-speak-rate", next);
-      saveVoiceSettings(preferenceStorage, { ...loadVoiceSettings(preferenceStorage), speed: next === "natural" ? "normal" : next === "brisk" ? "fast" : "slow" });
+      saveVoiceSettings(preferenceStorage, { ...loadVoiceSettings(preferenceStorage), speed });
+      if (preferenceStorage.getItem("adrian-speak-rate") !== next || loadVoiceSettings(preferenceStorage).speed !== speed) throw Error("Pace settings were not saved");
+      setNotice(preferenceStorage.persistent === false ? `${next} pace is selected for this session; settings are not persistent.` : `${next} pace is saved.`);
     } catch {
-      /* private mode */
+      setNotice("Pace could not be fully saved. Other playback may use the previous setting; check browser storage.");
     }
-    setNotice(`${next} pace is saved.`);
   }
 
   function chooseStyle(next: StyleId) {
