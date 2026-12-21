@@ -8272,7 +8272,7 @@ ${message.content}`;
               connectedServices={connectedServicesRail({
                 grokConfigured,
                 notionState: notion?.state ?? null,
-                mcpConnected: mcpServers.some((server) => server.state === "connected"),
+                mcpConnected: mcpSavedListState.status === "ready" && mcpServers.some((server) => server.state === "connected"),
               })}
               systemStatus={systemStatusRail({
                 grokConfigured,
