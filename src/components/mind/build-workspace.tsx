@@ -881,7 +881,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     }
   }
 
-  const canRestoreTask = !prompt.trim() && !sourceChatId && !props.composer?.staged && !props.composer?.images.length;
+  const canRestoreTask = !prompt.length && !sourceChatId && !props.composer?.staged && !props.composer?.images.length;
   function receiveDeviceTask(row: CuedMessage) {
     let accepted = false;
     const saved = setQueuedTasks(previous => {
@@ -904,15 +904,16 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     onEdit={(id, text) => setQueuedTasks(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
     onRestore={id => {
       const row = readCue(queuedTasks).find(item => item.id === id && !item.claimed);
-      if (!row || !canRestoreTask || (!row.text.trim() && !hasCueAttachments(row.attachments))) return;
-      if (hasCueAttachments(row.attachments) && !props.composer) return;
+      if (!row || !canRestoreTask || (!row.text.trim() && !hasCueAttachments(row.attachments))) return false;
+      if (hasCueAttachments(row.attachments) && !props.composer) return false;
       revokePlanApproval(id);
-      if (!setQueuedTasks(previous => dropCued(readCue(previous), id))) return;
+      if (!setQueuedTasks(previous => dropCued(readCue(previous), id))) return false;
       setPrompt(row.text);
       props.composer?.replaceAttachments(row.attachments);
       if (row.attachmentsUnavailable) setNotice("Some saved attachments are unavailable. Review the recovered text and attach the files again before submitting.");
       setBand("message");
       requestAnimationFrame(() => taskField.current?.focus());
+      return true;
     }} />;
 
   function withTaskFile(words: string) {

@@ -269,7 +269,7 @@ export function ChatPane({
   onMoveCue: (id: string, offset: -1 | 1) => void;
   onEditCue: (id: string, text: string) => boolean;
   onHoldCue: () => void;
-  onRestoreCue: (id: string) => void;
+  onRestoreCue: (id: string) => boolean;
   canStop: boolean;
   onStop: () => void;
   onRename: (title: string) => void;
@@ -1009,7 +1009,7 @@ export function ChatPane({
 
             <ComposerQueue title="Chat queue" items={cue} deviceTransfer={deviceQueue} canQueue={canQueue}
               description="Waiting messages follow a successful reply in this conversation. Held messages return to the composer for review."
-              canRestore={!draft.trim() && pendingImages.length === 0 && !stagedName}
+              canRestore={!draft.length && pendingImages.length === 0 && !stagedName}
               onQueue={onQueue} onRemove={onDropCue} onMove={onMoveCue} onEdit={onEditCue} onPause={onHoldCue} onRestore={onRestoreCue} />
             <button type={busy ? "button" : "submit"} onClick={busy ? onStop : undefined} disabled={halted || (!busy && !draft.trim() && pendingImages.length === 0 && !stagedName)} className="composer-send min-h-11 min-w-16 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50">{busy ? "Stop" : "Send"}</button>
             <button type="button" className="composer-mic-dictate inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-sm" data-testid="composer-mic-dictate" aria-label="Mic" title="Mic types into the field. It does not open Speak." onClick={onDictationMic}>

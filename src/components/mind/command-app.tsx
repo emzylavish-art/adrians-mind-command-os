@@ -4386,15 +4386,16 @@ ${message.content}`;
   }
 
   function restoreChatQueue(id: string) {
-    if (draft.trim() || staged || pendingImages.length) return;
+    if (draft.length || staged || pendingImages.length) return false;
     const row = readCue(queuedDrafts).find(item => item.id === id && !item.claimed);
-    if (!row || (!row.text.trim() && !hasCueAttachments(row.attachments))) return;
+    if (!row || (!row.text.trim() && !hasCueAttachments(row.attachments))) return false;
+    if (!setQueuedDrafts(previous => dropCued(readCue(previous), id))) return false;
     cueRef.current.delete(id);
-    if (!setQueuedDrafts(previous => dropCued(readCue(previous), id))) return;
     setDraft(row.text);
     setStaged(row.attachments?.file ?? null);
     setPendingImages(row.attachments?.images ?? []);
     if (row.attachmentsUnavailable) setNotice("Some saved attachments are unavailable. Review the recovered text and attach the files again before sending.");
+    return true;
   }
 
   async function sendInChat(hold = false) {
@@ -7894,7 +7895,7 @@ ${message.content}`;
                     <ComposerQueue title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
                       description="Keep drafts for future conversations. Move one to the composer when you want to review and send it."
                       canQueue={Boolean(draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
-                      canRestore={!draft.trim() && !staged && !pendingImages.length}
+                      canRestore={!draft.length && !staged && !pendingImages.length}
                       onQueue={() => addChatQueue(false)}
                       onRemove={id => setQueuedDrafts(previous => dropCued(readCue(previous), id))}
                       onMove={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}

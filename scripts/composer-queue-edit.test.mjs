@@ -10,7 +10,7 @@ test("a failed queue edit save keeps the edited text and reports the failure", (
   let button, alert;
   function visit(node) {
     if (ts.isJsxElement(node) && node.children.some(child => child.getText(file).trim() === "Save edit")) button = node;
-    if (ts.isJsxElement(node) && node.openingElement.attributes.properties.some(attr => attr.name?.getText(file) === "role" && attr.initializer?.getText(file) === '"alert"')) alert = node;
+    if (ts.isJsxElement(node) && node.getText(file).includes("{edit.error}") && node.openingElement.attributes.properties.some(attr => attr.name?.getText(file) === "role" && attr.initializer?.getText(file) === '"alert"')) alert = node;
     ts.forEachChild(node, visit);
   }
   visit(file); assert.ok(button); assert.match(alert.getText(file), /edit\.error/);
