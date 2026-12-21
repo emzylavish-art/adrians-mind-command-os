@@ -419,4 +419,23 @@ describe("provider relay circuit breaker", () => {
     await readAll(relayModelStream({ ...base, requestSignal: controller.signal, fetchImpl }));
     assert.equal(circuits.snapshot(key)?.state, "open", "a pre-admission abort must never settle an open breaker");
   });
+
+  it("a local dispatch callback throw is not an upstream outage and sends nothing", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-callback:grok";
+    let calls = 0;
+    let settled: Record<string, unknown> | undefined;
+    const raw = await readAll(relayModelStream({
+      apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+      requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key,
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      onSettled: async (outcome) => { settled = outcome as Record<string, unknown>; },
+      fetchImpl: (async () => { calls += 1; return new Response("unexpected"); }) as typeof fetch,
+    }));
+    assert.equal(calls, 0, "a local callback throw must happen before any provider request");
+    assert.match(raw, /event: error/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+    assert.equal(settled?.dispatched, false);
+  });
 });

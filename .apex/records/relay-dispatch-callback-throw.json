@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch callback from being recorded as an upstream xAI outage in relayModelStream.",
+  "constraints": "Real transport failures, timeouts and caller aborts keep their existing breaker settlement; a pre-admission abort still never settles an open breaker; the stream emits one error event and one settlement receipt.",
+  "sourceOfTruth": "src/lib/mind/relay.ts, src/lib/mind/relay.test.ts, docs/integrations/resilience.md.",
+  "scope": "Guard input.onDispatch inside the admitted section of relayModelStream so a local throw releases the admitted breaker lease, emits a local error event and finishes with dispatched false before any fetch.",
+  "acceptanceCriteria": [
+    "A throwing onDispatch makes zero provider requests and emits an error event.",
+    "The admitted relay breaker stays closed and the settlement reports dispatched:false.",
+    "Existing relay tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wrapped onDispatch in its own try inside relayModelStream, resolving the admitted breaker to success, emitting a local error event and finishing the stream when the callback throws, plus a regression test.",
+    "files": [
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/relay.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test relay.test.ts -> 14 pass, 0 fail",
+    "Pre-fix proof: stash relay.ts -> 1 new test fails (13 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch-accounting failure now emits a local error instead of an outage-shaped network_failure event; provider transport failures are unchanged."
+}

@@ -176,7 +176,15 @@ export function relayModelStream(input: {
             return;
           }
         }
-        input.onDispatch?.();
+        // A local dispatch callback failure before any request leaves this
+        // process is not an upstream outage and never reports a dispatch.
+        try { input.onDispatch?.(); }
+        catch {
+          if (input.circuits && input.circuitKey) input.circuits.success(input.circuitKey);
+          send("error", { error: "The dispatch could not be recorded locally. Nothing was sent.", code: "unknown" });
+          await finish();
+          return;
+        }
         dispatched = true;
         const res = await fetchImpl(input.url ?? PROVIDER_URL, {
           method: "POST",
