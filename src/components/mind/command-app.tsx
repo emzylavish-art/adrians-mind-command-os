@@ -7897,7 +7897,7 @@ ${message.content}`;
                       canQueue={Boolean(draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
                       canRestore={!draft.length && !staged && !pendingImages.length}
                       onQueue={() => addChatQueue(false)}
-                      onRemove={id => setQueuedDrafts(previous => dropCued(readCue(previous), id))}
+                      onRemove={id => { cueRef.current.delete(id); return setQueuedDrafts(previous => dropCued(readCue(previous), id)); }}
                       onMove={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
                       onEdit={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
                       onRestore={restoreChatQueue} />
@@ -8118,7 +8118,7 @@ ${message.content}`;
               cue={queuedRows.map(row => ({ ...row, paused: ws.halted || row.paused || !cueRef.current.has(row.id) }))}
               canQueue={Boolean(!active?.archived && draftOwner && selectionLoaded && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
               onQueue={() => addChatQueue(turnChat?.chatId === active?.id && turnChat?.ownerId === draftOwner && turnInFlight.current)}
-              onDropCue={id => { cueRef.current.delete(id); setQueuedDrafts(previous => dropCued(readCue(previous), id)); }}
+              onDropCue={id => { cueRef.current.delete(id); return setQueuedDrafts(previous => dropCued(readCue(previous), id)); }}
               onMoveCue={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
               onEditCue={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim(), paused: true } : row))}
               onHoldCue={holdChatQueue}

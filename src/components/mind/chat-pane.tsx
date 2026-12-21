@@ -265,8 +265,8 @@ export function ChatPane({
   deviceQueue?: QueueTransferBinding;
   canQueue: boolean;
   onQueue: () => void;
-  onDropCue: (id: string) => void;
-  onMoveCue: (id: string, offset: -1 | 1) => void;
+  onDropCue: (id: string) => boolean;
+  onMoveCue: (id: string, offset: -1 | 1) => boolean;
   onEditCue: (id: string, text: string) => boolean;
   onHoldCue: () => void;
   onRestoreCue: (id: string) => boolean;

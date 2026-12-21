@@ -898,7 +898,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     canQueue={Boolean(props.ownerId && draftHydrated && !props.halted && (prompt.trim() || props.composer?.staged || props.composer?.images.length))}
     canRestore={canRestoreTask && draftHydrated && Boolean(props.ownerId)}
     onQueue={queueTask}
-    onRemove={id => { revokePlanApproval(id); setQueuedTasks(previous => dropCued(readCue(previous), id)); }}
+    onRemove={id => { revokePlanApproval(id); return setQueuedTasks(previous => dropCued(readCue(previous), id)); }}
     onMove={(id, offset) => setQueuedTasks(previous => moveCued(readCue(previous), id, offset))}
     onEditStart={revokePlanApproval}
     onEdit={(id, text) => setQueuedTasks(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}

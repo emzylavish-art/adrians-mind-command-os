@@ -13,8 +13,8 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
   canQueue: boolean;
   canRestore: boolean;
   onQueue?: () => void;
-  onRemove: (id: string) => void;
-  onMove: (id: string, offset: -1 | 1) => void;
+  onRemove: (id: string) => boolean;
+  onMove: (id: string, offset: -1 | 1) => boolean;
   onEdit: (id: string, text: string) => boolean;
   onEditStart?: (id: string) => void;
   onRestore: (id: string) => boolean;
@@ -25,11 +25,13 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<{ id: string; text: string; error?: string } | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [changeError, setChangeError] = useState<string | null>(null);
   const titleId = useId();
   const label = `${items.filter(item => !item.claimed).length} waiting${items.some(item => item.claimed) ? ", dispatch to check" : ""}`;
   function close() {
     setEdit(null);
     setRestoreError(null);
+    setChangeError(null);
     setOpen(false);
   }
   return <div className="composer-queue">
@@ -69,14 +71,15 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
             </> : <>
               {item.text && <p className="queue-message">{item.text}</p>}
               {restoreError === item.id && <p role="alert" className="queue-description">The message could not be moved. Check the queue and browser storage, then try again.</p>}
+              {changeError === item.id && <p role="alert" className="queue-description">The queue change could not be saved. The message is still in the queue; check browser storage and try again.</p>}
               <div className="queue-actions">
                 {item.claimed ? <p className="queue-description">{item.planningOperation ? "Check the planning receipt before issuing this request again." : "Check the conversation for this message before sending it again."}</p> : <>
                   <button type="button" className="queue-action" onClick={() => { onPause?.(); onEditStart?.(item.id); setEdit({ id: item.id, text: item.text }); }}>Edit</button>
                   <button type="button" className="queue-action" disabled={!canRestore || (!item.text.trim() && !hasCueAttachments(item.attachments))} onClick={() => { if (onRestore(item.id)) close(); else setRestoreError(item.id); }}>To draft</button>
-                  <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => onMove(item.id, -1)}><ArrowUp size={16} aria-hidden="true" /></button>
-                  <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} down`} disabled={index === items.length - 1} onClick={() => onMove(item.id, 1)}><ArrowDown size={16} aria-hidden="true" /></button>
+                  <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => setChangeError(onMove(item.id, -1) ? null : item.id)}><ArrowUp size={16} aria-hidden="true" /></button>
+                  <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} down`} disabled={index === items.length - 1} onClick={() => setChangeError(onMove(item.id, 1) ? null : item.id)}><ArrowDown size={16} aria-hidden="true" /></button>
                 </>}
-                <button type="button" className="queue-action" aria-label={`Remove queued message ${index + 1}`} onClick={() => onRemove(item.id)}>{item.claimed ? "Dismiss notice" : "Remove"}</button>
+                <button type="button" className="queue-action" aria-label={`Remove queued message ${index + 1}`} onClick={() => setChangeError(onRemove(item.id) ? null : item.id)}>{item.claimed ? "Dismiss notice" : "Remove"}</button>
               </div>
               {renderFollowUp?.(item)}
             </>}
