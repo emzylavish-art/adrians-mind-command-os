@@ -213,7 +213,16 @@ export function relayModelStream(input: {
           const bodyText = await res.text().catch(() => "");
           const authFailed = res.status === 401 || (res.status === 400 && /incorrect api key|invalid api key|invalid_api_key|authentication/i.test(bodyText));
           if (authFailed && input.authFallback) {
-            const alt = await input.authFallback();
+            let alt: Awaited<ReturnType<NonNullable<typeof input.authFallback>>>;
+            try {
+              alt = await input.authFallback();
+            } catch {
+              // A local fallback failure after a live xAI answer is not an
+              // upstream outage: report it without touching the breaker again.
+              send("error", { error: "The fallback model could not be reached locally. Nothing was saved as a success.", code: "unknown" });
+              await finish();
+              return;
+            }
             if (alt.ok) {
               send("done", {
                 text: alt.text,

@@ -438,4 +438,24 @@ describe("provider relay circuit breaker", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
     assert.equal(settled?.dispatched, false);
   });
+
+  it("a local auth-fallback throw after a live 401 answer is not recorded as an outage", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 11_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-fallback:grok";
+    const base = { apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [], requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key };
+    const failing = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await readAll(relayModelStream({ ...base, fetchImpl: failing }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    // xAI answers 401 (a live refusal, breaker resolved as success) and the local
+    // fallback throws: the breaker must not be opened again for that local fault.
+    const raw = await readAll(relayModelStream({
+      ...base, fetchImpl: (async () => new Response("{\"error\":\"invalid api key\"}", { status: 401 })) as typeof fetch,
+      authFallback: async () => { throw new Error("local fallback unavailable"); },
+    }));
+    assert.match(raw, /event: error/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local fallback throw after a live 401 is not an outage");
+  });
 });
