@@ -1,0 +1,46 @@
+# Account 1 integration check — current Account 4 branch
+
+This is a review prompt, not a claim that Account 4 has been merged into main or deployed. The older `INTEGRATION-CHECK-2026-12-18.md` describes a previous, merged phase and should not be used as proof for the current branch.
+
+```text
+Account 1: please review the current Account 4 work on
+arena/79e33edb-adrians-mind-command-os through commit 7378e02 (or its actual
+newer head if the branch has advanced). Work in your own authorized checkout and
+follow your branch rules; do not merge, deploy, or assume this branch is already
+in main. Report the exact commit(s), commands, results, skipped checks, and any
+conflicts. Do not represent mocks or local tools as live provider execution.
+
+1. Compare the branch against your intended integration target and review the
+   Account 4 audit, separate Chat, Work/Build, Intelligence, Speak, visual,
+   and continuation documents. Check the architecture budget, especially
+   command-app.tsx (file <= 10,380 lines; largest function <= 9,180).
+2. Run typecheck, architecture, targeted Account 4 scripts, the full test suite,
+   and the production build sequentially where resources require it. Report actual
+   results rather than using a historical count as a required expected result.
+   Account 4's clean `npm test` at 7378e02: 4,483 tests, 4,477 passed, six skipped,
+   zero failed/cancelled. This is not proof of external service operation.
+3. Review the shared draft/queue behavior and storage-failure recovery; confirm
+   account and conversation isolation, touch/keyboard access and narrow layouts.
+   Check the Work queue separately; Account 4's browser storage-failure probes used
+   New chat queue, not an actual Work or synced device queue.
+4. Verify Speak playback and interruption on supported real devices, with actual
+   output and a real provider where authorized. Account 4's PCM browser probe was
+   silent/muted and its exceptional cases used stubs. Live PCM rate is unchanged.
+   Account 1 owns the approved account-scoped numeric playback-rate preference,
+   validation and migration from slow/natural/brisk; the current 0.75–3× selector
+   is temporary and intentionally does not introduce a new persistence contract.
+5. With valid authorization and Account 3 support, exercise a model-selected tool,
+   connector read, approval/denial, failure and per-call receipt attribution; test
+   a real Work worker and Nuance call. Account 4 verified a local notes tool and
+   mocked call/worker states, not those live services. Repeated tool receipts need
+   call-level correlation from Account 3. Build outcomes with execution evidence
+   and malformed/contradictory completion status need an authoritative outcome
+   contract before they can be represented reliably as completed vs failed.
+6. Review the existing TanStack client import-protection warning in the chain
+   agent-request → operator-tools → github-turn → durable-oauth.server with
+   Account 3, and the separate desktop-update public URL warning. Do not interpret
+   the warning as proof of a live exploit or silently move backend ownership.
+7. Leave dashboard/nexus/3D work to Account 2 and backend execution, adapters,
+   provider routing and OAuth to Account 3. Record actionable dependencies and
+   distinguish verified behavior, untested assumptions, and blockers.
+```
