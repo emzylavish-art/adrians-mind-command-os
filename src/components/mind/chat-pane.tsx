@@ -48,6 +48,17 @@ import { ConversationComparison, ConversationStyleSettings, StagedTextActions, N
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
 
+/** Suggestions never replace an existing draft. */
+function FollowUpSuggestions({ draft, allowImage, onPick }: { draft: string; allowImage: boolean; onPick: (value: string) => void }) {
+  const occupied = draft.length > 0;
+  const suggestions = [{ label: "Go deeper", value: "Go deeper on that" }, { label: "Make it shorter", value: "Make that shorter" }, ...(allowImage ? [{ label: "Make an image", value: "Turn that into an image" }] : [])];
+  return <div className="next-guesses px-3 pb-1" data-testid="next-guesses" role="region" aria-label="Follow-up suggestions" tabIndex={occupied ? 0 : undefined}>
+    {suggestions.map(({ label, value }) => <button key={value} type="button" className="suggestion-chip shrink-0 disabled:opacity-50" disabled={occupied}
+      title={occupied ? "Clear your draft to use a suggestion." : undefined} onClick={() => { if (!occupied) onPick(value); }}>{label}</button>)}
+    {occupied && <span className="shrink-0 self-center px-2 text-xs text-muted">Clear your draft to use a suggestion.</span>}
+  </div>;
+}
+
 function ChatToolActivity({ rows, now, onViewAudit }: { rows: ToolTimelineRow[]; now: number; onViewAudit: (auditId: string | null) => void }) {
   const counts = timelineCounts(rows);
   const receiptTools = unambiguousToolReceiptIds(rows);
@@ -844,11 +855,7 @@ export function ChatPane({
 
         </div>
         {lastReply ? (
-          <div className="next-guesses px-3 pb-1" data-testid="next-guesses">
-            <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Go deeper on that")}>Go deeper</button>
-            <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Make that shorter")}>Make it shorter</button>
-            {lastReply?.kind === "error" || lastReply?.content.startsWith("/imagine") ? null : <button type="button" className="suggestion-chip shrink-0" onClick={() => setDraft("Turn that into an image")}>Make an image</button>}
-          </div>
+          <FollowUpSuggestions draft={draft} onPick={setDraft} allowImage={lastReply.kind !== "error" && !lastReply.content.startsWith("/imagine")} />
         ) : null}
         <form
           className="floating-composer command-card composer-dock thread-composer p-3" data-composer="floating" data-expanded={composerExpanded ? "true" : "false"}
