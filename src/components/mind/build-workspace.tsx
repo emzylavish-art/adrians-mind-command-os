@@ -1039,7 +1039,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           try { localStorage.removeItem(lastJobKey); } catch { /* The hosted receipt is visible in Work. */ }
           return;
         }
-        setNotice(data.error || "The build session could not be queued.");
+        setNotice([data.error, "The task outcome could not be confirmed. Check session history before retrying."].filter(Boolean).join(" "));
         return;
       }
       ++pollSequence.current;
