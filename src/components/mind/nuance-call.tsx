@@ -98,6 +98,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   const generation = useRef(0);
   const mintOnce = useRef(false);
   const tokenIssued = useRef(false);
+  const mintPending = useRef(false);
   const statusRequest = useRef(0);
   const saving = useRef(false);
   const [savingKey, setSavingKey] = useState(false);
@@ -113,6 +114,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   const [changingMic, setChangingMic] = useState(false);
   const [live, setLive] = useState(false);
   const [openingMic, setOpeningMic] = useState(false);
+  const [settlingSession, setSettlingSession] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [hasTranscript, setHasTranscript] = useState(false);
 
@@ -128,9 +130,11 @@ export function NuanceCallCard(props: { halted: boolean }) {
   async function hangUp() {
     const closing = ++generation.current;
     const current = conversationRef.current;
+    const requestedSession = tokenIssued.current;
     conversationRef.current = null;
     mintOnce.current = false;
     tokenIssued.current = false;
+    if (requestedSession) setProviderReady(false);
     setOpeningMic(false);
     setLive(false);
     setMuted(false);
@@ -145,7 +149,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
         ended = !!current.id && await releaseServerCall(current.id);
       }
       if (!ended && generation.current === closing) setProviderReady(false);
-      if (generation.current === closing) setStatus(ended ? "The video call ended." : "The connection closed. The provider could not confirm the call ended.");
+      if (generation.current === closing) setStatus(!ended ? "The connection closed. The provider could not confirm the call ended." : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
     }
   }
 
@@ -163,6 +167,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }, [props.halted]);
 
   async function checkStatus() {
+    if (mintPending.current) { setStatus("The session request is still pending. Check call status after it finishes."); return; }
     const request = ++statusRequest.current;
     setChecking(true);
     setProviderReady(false);
@@ -193,7 +198,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }, []);
 
   async function saveKey() {
-    if (saving.current || live || openingMic) return;
+    if (saving.current || live || openingMic || mintPending.current) return;
     saving.current = true;
     const request = ++statusRequest.current;
     setChecking(false);
@@ -271,18 +276,28 @@ export function NuanceCallCard(props: { halted: boolean }) {
         token: async () => {
           if (attempt !== generation.current || tokenIssued.current) throw new Error("A second session was not started.");
           tokenIssued.current = true;
-          const response = await fetch("/api/mind/nuance/session", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: callHeaders(),
-            body: JSON.stringify({ action: "start", persona: choice.id, camera: false }),
-          });
-          const data = await response.json() as { token?: string; error?: string };
-          if (!response.ok || typeof data.token !== "string") {
-            throw new Error(data.error || "The session request could not be confirmed. Check call status before retrying.");
+          mintPending.current = true;
+          statusRequest.current++;
+          setChecking(false);
+          setSettlingSession(true);
+          try {
+            const response = await fetch("/api/mind/nuance/session", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: callHeaders(),
+              body: JSON.stringify({ action: "start", persona: choice.id, camera: false }),
+            });
+            const data = await response.json() as { token?: string; error?: string };
+            if (!response.ok || typeof data.token !== "string") {
+              throw new Error(data.error || "The session request could not be confirmed. Check call status before retrying.");
+            }
+            if (attempt !== generation.current) throw new Error("The call was canceled.");
+            return data.token;
+          } finally {
+            mintPending.current = false;
+            setSettlingSession(false);
+            if (attempt !== generation.current) setStatus("The session request finished. Check key and call status before starting another.");
           }
-          if (attempt !== generation.current) throw new Error("The call was canceled.");
-          return data.token;
         },
         mediaDevices: {
           cameraEnabled: false,
@@ -332,11 +347,12 @@ export function NuanceCallCard(props: { halted: boolean }) {
           conversationRef.current = null;
           mintOnce.current = false;
           tokenIssued.current = false;
+          setProviderReady(false);
           setLive(false);
           setMic("Microphone is off.");
           setChangingMic(false);
           setMuted(false);
-          setStatus("The video call ended.");
+          setStatus("The video call ended. Check key and call status before starting another.");
         }
       });
       await conversation.connect();
@@ -387,16 +403,16 @@ export function NuanceCallCard(props: { halted: boolean }) {
             <button type="button" className="min-h-11 rounded-panel border border-line px-4 text-sm" data-testid="nuance-hangup" onClick={() => void hangUp()}>Hang up</button>
           </>
         ) : (
-          <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking} onClick={() => void start()}>Start video call</button>
+          <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking || settlingSession} onClick={() => void start()}>Start video call</button>
         )}
       </div>
-      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking} onClick={() => void checkStatus()}>{checking ? "Checking call status…" : "Check key and call status"}</button>}
+      {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking || settlingSession} onClick={() => void checkStatus()}>{settlingSession ? "Waiting for session request…" : checking ? "Checking call status…" : "Check key and call status"}</button>}
       <details className="mt-4 rounded-panel border border-line p-3">
         <summary className="min-h-11 cursor-pointer text-sm">Key</summary>
       <form className="mt-2" aria-label="Nuance key" onSubmit={(event) => { event.preventDefault(); void saveKey(); }}>
         <label className="text-sm" htmlFor="nuance-key">Nuance API key</label>
-        <input id="nuance-key" disabled={savingKey || live || openingMic} type="password" autoComplete="off" aria-label="Nuance API key" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="Paste a new key" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
-        <button type="submit" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="nuance-save-key" disabled={savingKey || live || openingMic || !keyDraft.trim()}>{savingKey ? "Saving…" : "Save key"}</button>
+        <input id="nuance-key" disabled={savingKey || live || openingMic || settlingSession} type="password" autoComplete="off" aria-label="Nuance API key" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="Paste a new key" className="mt-2 min-h-11 w-full rounded-panel border border-line bg-transparent px-3 text-sm" />
+        <button type="submit" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" data-testid="nuance-save-key" disabled={savingKey || live || openingMic || settlingSession || !keyDraft.trim()}>{savingKey ? "Saving…" : "Save key"}</button>
       </form>
       </details>
     </section>
