@@ -1138,7 +1138,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       setSeparatePlan("");
       id ??= await prepareTurnId("/api/mind/turn", headers, signal);
       if (!mounted.current || planOwner.current !== owner || signal.aborted) return;
-      if (queued && (leftForeground || document.hidden || haltedRef.current || currentPlanContext.current !== queued.context || loadModeInstructions(preferenceStorage).build !== queued.instruction)) {
+      if (haltedRef.current) { setNotice("Emergency stop is on. No planning model request was started."); return; }
+      if (queued && (leftForeground || document.hidden || currentPlanContext.current !== queued.context || loadModeInstructions(preferenceStorage).build !== queued.instruction)) {
         setNotice("The planning context changed. The follow-up is held for review.");
         return;
       }

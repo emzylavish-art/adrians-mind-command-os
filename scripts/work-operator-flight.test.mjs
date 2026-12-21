@@ -39,3 +39,27 @@ test("planning does not dispatch after an emergency stop during operator preflig
   const pending = run("task", [], false); haltedRef.current = true; resolve(null); await pending;
   assert.match(notice, /No planning request was started/);
 });
+
+test("emergency stop during turn preparation prevents the planning model request", async () => {
+  let fn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "planWithGrok") fn = node; if (!fn) ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
+  const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let resolvePrepare, prepared = false, modelCalls = 0, notice = "";
+  const prep = new Promise(resolve => { resolvePrepare = resolve; });
+  const haltedRef = { current: false }, controller = new AbortController();
+  const context = {
+    planFlight: { current: false }, props: { ownerId: "owner", halted: false, operatorCommand: async () => null, composer: { images: [] } },
+    mounted: { current: true }, planOwner: { current: "owner" }, haltedRef, setNotice: value => { notice = value; },
+    withTaskFile: value => value, currentPlanContext: { current: { scope: null } }, activePlan: { current: null }, queuedPlan: { current: null },
+    setPlanning: () => {}, planningController: { current: null }, boundAbortSignal: () => ({ signal: controller.signal, cleanup: () => {} }),
+    workMedia: null, MAX_IMAGES_PER_TURN: 4, chatTurnBody: () => ({}), projectId: null, loadModeInstructions: () => ({}), preferenceStorage: {}, planningTier: null,
+    crypto: { subtle: { digest: async () => new Uint8Array([1]).buffer } }, workStorageKey: () => "plan-key", planAttempts: { current: new Map() },
+    sessionStorage: { getItem: () => null, setItem: () => {} }, getBearerToken: () => "", setLegacyReview: () => {}, setSeparatePlan: () => {},
+    prepareTurnId: () => { prepared = true; return prep; }, consumeMindTurn: () => { modelCalls++; throw new Error("must not dispatch"); },
+  };
+  const run = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
+  const pending = run("task", [], false);
+  for (let i = 0; i < 20 && !prepared; i++) await Promise.resolve();
+  assert.equal(prepared, true, `preparation reached: ${notice}`);
+  haltedRef.current = true; resolvePrepare("turn-id"); await pending;
+  assert.equal(modelCalls, 0); assert.match(notice, /No planning model request was started/);
+});
