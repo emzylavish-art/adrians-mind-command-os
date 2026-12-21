@@ -213,9 +213,15 @@ export async function callConfiguredProvider(input: {
     }
     circuits.admit(circuitKey);
   }
+  // A local dispatch callback runs before any request leaves this process: a
+  // throw here is not an upstream outage and must never report a dispatch.
+  try { input.onDispatch?.(); }
+  catch {
+    circuits?.success(circuitKey);
+    return { dispatched: false, ok: false, text: "", error: input.id + " dispatch could not be recorded locally. Nothing was sent." };
+  }
   let response: Awaited<ReturnType<FetchLike>>;
   try {
-    input.onDispatch?.();
     response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
   } catch (caught) {
     // The caller's own stop is not an outage; a timeout or failed transport is.
@@ -342,9 +348,15 @@ export async function routeSelectedModel(input: {
       }
       circuits.admit(circuitKey);
     }
+    // A local dispatch callback runs before any request leaves this process: a
+    // throw here is not an upstream outage and must never report a dispatch.
+    try { input.onDispatch?.(); }
+    catch {
+      circuits?.success(circuitKey);
+      return { ...route, dispatched: false, ok: false, text: "", error: "The local model dispatch could not be recorded. Nothing was sent.", model: "model unknown" };
+    }
     let response: Awaited<ReturnType<FetchLike>>;
     try {
-      input.onDispatch?.();
       response = await input.fetch(url, { method: "POST", redirect: "error", signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
     } catch (caught) {
       // A caller stop is not an outage; a timeout or failed transport is.

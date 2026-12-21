@@ -107,4 +107,20 @@ describe("local runner breaker", () => {
     assert.equal(refused.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 400 refusal means the runner answered");
   });
+
+  it("a local dispatch callback throw on the ollama route is not an outage and reports dispatched false", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let now = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:cb-local-owner:ollama";
+    const env = { LOCAL_MODEL_URL: "http://127.0.0.1:9400/api/generate" };
+    let calls = 0;
+    const refused = await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      fetch: async () => { calls++; return { ok: true, status: 200, text: async () => JSON.stringify({ response: "hi" }) }; } });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.dispatched, false, "nothing reached the local runner");
+    assert.equal(calls, 0, "a local callback throw must happen before any request");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+  });
 });
