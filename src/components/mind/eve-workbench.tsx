@@ -537,7 +537,7 @@ export function EveWorkbench({
             <section className="rounded-panel border border-line bg-surface p-4">
               <h2 className="flex items-center gap-2 font-semibold"><Globe2 className="size-5" /> Browser sessions</h2>
               {browsers.length === 0 ? (
-                <p className="mt-2 text-sm text-muted">No browser session is recorded. Remote browsing is not running.</p>
+                <p className="mt-2 text-sm text-muted">No browser session is recorded in this workspace. Remote browser status is not confirmed here.</p>
               ) : (
                 <ul className="mt-3 space-y-2">
                   {browsers.map((browser) => (
