@@ -466,8 +466,20 @@ export async function callXaiChat(input: {
     };
     try {
       payload = (await res.json()) as typeof payload;
-    } catch {
-      // A 2xx with an unreadable body is a malformed answer, not an outage.
+    } catch (caught) {
+      // A 2xx with an unreadable body is a malformed answer, not an outage —
+      // unless our own request deadline aborted the body read (an upstream
+      // timeout), which must record a breaker failure like any other timeout.
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        circuits?.failure(circuitKey, { status: null });
+        return unavailable("unreachable", "xAI request timed out. Nothing was persisted as a model reply.", {
+          status: res.status,
+          requestId,
+          latencyMs,
+          model,
+          dispatched: true,
+        });
+      }
       circuits?.success(circuitKey);
       return unavailable("empty_reply", "xAI returned an unreadable body. Nothing was persisted as a model reply.", {
         status: res.status,

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "A primary chat reply whose 2xx status line arrived but whose body read was aborted by the request's own deadline must record a breaker failure, not be released as a half-open trial success.",
+  "constraints": "A malformed 2xx body (SyntaxError/TypeError with no timeout) still closes the trial; transport throws before a status line already fail; 408/429/5xx and non-retryable refusals unchanged.",
+  "sourceOfTruth": "src/lib/mind/legacy-turn.server.ts (completeLegacyModelReply) and src/lib/mind/xai-adapter.ts (callXaiChat) body-read catch; their test files; docs/integrations/resilience.md.",
+  "scope": "Inspect the body-read catch error for TimeoutError in both chat paths and record a failure/timeout refusal in that case; add regression tests plus a control test for a malformed body.",
+  "acceptanceCriteria": [
+    "A 2xx body read aborted with TimeoutError leaves the owner grok breaker open in both legacy-turn and callXaiChat.",
+    "A malformed non-timeout 2xx body still closes a half-open trial.",
+    "All xai-adapter and legacy-turn tests plus tsc pass."
+  ],
+  "implementation": {
+    "summary": "Changed the body-read catch in completeLegacyModelReply and callXaiChat to check for an Error named TimeoutError: on timeout it records circuits.failure(circuitKey, { status: null }) and returns the timeout reply; otherwise it keeps the existing success settlement for malformed 2xx bodies. Added a test in each file that opens the breaker, waits out the cooldown and feeds a 2xx response whose body accessor throws TimeoutError, plus a control test asserting a malformed body still closes the trial.",
+    "files": [
+      "src/lib/mind/legacy-turn.server.ts",
+      "src/lib/mind/legacy-turn.server.test.ts",
+      "src/lib/mind/xai-adapter.ts",
+      "src/lib/mind/xai-adapter.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/xai-adapter.test.ts src/lib/mind/legacy-turn.server.test.ts -> 20 pass, 0 fail",
+    "Pre-fix proof: stash both source files -> not ok 6 and not ok 1 (18 pass, 2 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Only the explicit TimeoutError name is treated as an outage; a generic broken body or abort keeps the documented shape-defect settlement."
+}
