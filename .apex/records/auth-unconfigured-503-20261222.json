@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "objective": "Return an accurate retryable service-unavailable response when hosted Better Auth is deliberately fail-closed because canonical URL or durable Postgres configuration is missing.",
+  "constraints": "Do not enable sign-in, add credentials, mutate production environment variables, database state, cookies or sessions, initiate OAuth, or deploy. Preserve fail-closed hosted authentication and the independent Supabase sign-in path.",
+  "sourceOfTruth": "Production runtime logs on 2026-12-22 for deployment dpl_HL7QRdh3GFwtbQMvuUCTTieShGHw showed GET /api/auth/get-session and GET /api/auth/session failing with the exact hosted Better Auth canonical URL and durable Postgres configuration error. Source: src/lib/auth/server.ts createAuth() and src/routes/api/auth/$.ts SessionResolutionError catch.",
+  "scope": "Replace the generic Error used for the known unconfigured hosted-auth guard with SessionResolutionError(session_unavailable), which the existing auth route maps to HTTP 503. Add a source-contract regression test tying the fail-closed guard to the route's typed status mapping.",
+  "acceptanceCriteria": [
+    "Hosted Better Auth remains disabled when canonical HTTPS URL, durable Postgres and stable signing configuration are absent.",
+    "The unconfigured hosted-auth guard throws SessionResolutionError with code session_unavailable.",
+    "The existing auth route maps that error to HTTP 503 and does not treat the known unavailable state as an unexpected handler crash.",
+    "The regression test fails if either the typed guard or the route status mapping is removed.",
+    "Typecheck, aggregate tests, all unit-test shards, build, migration rehearsal, browser transitions, browser accessibility and APEX engineering gate pass on the exact candidate SHA.",
+    "No production environment, secrets, database, session, provider, OAuth or deployment state is changed."
+  ],
+  "implementation": {
+    "summary": "Use the existing typed SessionResolutionError(session_unavailable) for the explicit hosted auth configuration guard. The existing route catch already maps SessionResolutionError to its status, so this converts the current generic HTTP 500 into an accurate HTTP 503 without weakening the authentication fail-closed boundary. Add a regression contract test.",
+    "files": [
+      "src/lib/auth/server.ts",
+      "src/lib/auth/auth-config.test.ts"
+    ]
+  },
+  "verification": [
+    "Source and test changes pushed to isolated branch fix/auth-unconfigured-503-20261222.",
+    "Draft PR #168 opened; exact-head GitHub Actions verification is running.",
+    "Local Node execution is unavailable in this environment; do not mark tests passed until exact-head CI completes.",
+    "Production runtime evidence is limited to the recorded Vercel function logs; browser screenshot and authenticated flow inspection remain blocked."
+  ],
+  "risks": "This source-only change improves HTTP semantics and log classification but does not restore sign-in. The owner must separately provision the canonical BETTER_AUTH_URL, durable DATABASE_URL/POSTGRES_URL, stable BETTER_AUTH_SECRET and any per-app federated client credentials through an explicitly authorized production configuration change. No such change is included."
+}
