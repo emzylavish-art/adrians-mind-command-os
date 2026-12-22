@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Square, Terminal, WifiOff } from "lucide-react";
 import { KimiPhase4Panel } from "@/components/mind/kimi-phase4-panel";
 import { GitReview, type GitReport } from "@/components/mind/git-review";
+import { companionStatusLabel, parseCompanionStatus, type CompanionState } from "@/components/mind/companion-presentation";
 import { CodeIde } from "@/components/mind/code-ide";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { collectAccountSkillApplications, skillReceiptSummary } from "@/lib/mind/skill-activation";
@@ -36,15 +37,6 @@ import { MAX_IMAGES_PER_TURN } from "@/lib/mind/media/types";
 import { MAX_BUILD_TASK_CHARACTERS } from "@/lib/mind/kimi/build-guidance";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { publicBuildReadError } from "@/lib/mind/kimi/build-storage-error";
-
-type CompanionState = {
-  ok?: boolean;
-  agents?: { id: string; label: string; lastSeenAt: string }[];
-  onlineAgentIds?: string[];
-  hostedBuild?: { id: string; label: string; online: boolean; ready: boolean } | null;
-  detail?: string;
-  error?: string;
-};
 
 type BuildEvent = {
   id: string;
@@ -205,6 +197,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [companion, setCompanion] = useState<CompanionState>({});
+  const companionRequest = useRef(0);
   const [band, setBand] = useState<"actions" | "files" | "message" | "editor">("message");
   const [prompt, setPrompt] = useState("");
   const [queuedTasks, setQueuedTasks] = useComposerDraft(
@@ -308,7 +301,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     () => events.map(updateText).filter(Boolean).join(""),
     [events],
   );
-  const online = (companion.onlineAgentIds?.length ?? 0) > 0;
+  const companionStatus = companionStatusLabel(companion);
+  const online = companionStatus.online;
   const active = job?.status === "queued" || job?.status === "running" || job?.status === "cancel_requested";
   buffersRef.current = buffers;
   const editorText = buffers[selectedFile]?.draft ?? "";
@@ -324,12 +318,14 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const hasWorkspaceSurface = Boolean(job) || panel !== "agent" || workspaceFiles.length > 0;
 
   async function refreshCompanion() {
+    const request = ++companionRequest.current, owner = planOwner.current;
+    const current = () => mounted.current && planOwner.current === owner && companionRequest.current === request;
     try {
       const response = await fetch("/api/mind/pc/status", { credentials: "include", cache: "no-store" });
-      const data = (await response.json()) as CompanionState;
-      setCompanion(data);
+      const data: unknown = await response.json();
+      if (current()) setCompanion(parseCompanionStatus(response.ok, data));
     } catch {
-      setCompanion({ ok: false, error: "Companion status could not be read." });
+      if (current()) setCompanion({ ok: false, error: "Companion status could not be read." });
     }
   }
 
@@ -1048,7 +1044,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     }
     if (agentId && !managed && !expectedBranch && !companion.onlineAgentIds?.includes(agentId)) {
       submittingBuild.current = false;
-      setNotice("The original computer is offline. Reconnect it before running this task.");
+      setNotice("The original computer's online status could not be confirmed. Check its connection before running this task.");
       return;
     }
     const runId = crypto.randomUUID().replaceAll("-", "");
@@ -1463,8 +1459,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       <section className={`intelligence-group flex flex-wrap items-center gap-3 ${online ? "border-success/40" : "border-warning/40"}`} aria-label="Status" hidden={band !== "actions"}>
         <h3 className="w-full">Status</h3>
         {online ? <Activity className="size-5 text-success" aria-hidden="true" /> : <WifiOff className="size-5 text-warning" aria-hidden="true" />}
-        <p className="min-w-0 flex-1 text-sm">{online ? (companion.detail || "Paired computer connected.") : "No paired Build agent is online. Account files are available in the editor."}</p>
-        <span className="rounded-full border border-line px-2 py-1 text-xs">{online ? "Ready to queue" : "Account file editor"}</span>
+        <p className="min-w-0 flex-1 text-sm">{companionStatus.detail}</p>
+        <span className="rounded-full border border-line px-2 py-1 text-xs">{companionStatus.badge}</span>
       </section>
 
       <nav className="intelligence-group" aria-label="Build sections">
