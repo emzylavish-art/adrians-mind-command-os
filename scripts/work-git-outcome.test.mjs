@@ -103,3 +103,15 @@ test("the Git review panel exposes the unconfirmed-outcome gate without disablin
   assert.match(html, /<button type="button" class="[^"]*">Read Git/);
   assert.match(html, /<button type="button" disabled=""[^>]*>Start local Git/);
 });
+
+test("Git evidence wraps long paths and unbroken output within the review panel", async () => {
+  const { createRequire } = await import("node:module"); const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL("../src/components/mind/git-review.tsx", import.meta.url), "utf8");
+  const code = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {}; new Function("require", "exports", code)(require, exports);
+  const React = require("react"), { renderToStaticMarkup } = require("react-dom/server"), noop = () => {};
+  const path = "x".repeat(300), report = { status: ` M ${path}`, diff: path, log: path, untracked: `?? ${path}` };
+  const html = renderToStaticMarkup(React.createElement(exports.GitReview, { report, busy: false, needsReview: false, onAcknowledge: noop, onRead: noop, onInit: noop, onCommit: noop, onBranch: noop, onOpen: noop }));
+  assert.match(html, /max-w-full break-all/); assert.equal((html.match(/\[overflow-wrap:anywhere\]/g) || []).length, 4);
+  assert.ok(html.includes(path));
+});

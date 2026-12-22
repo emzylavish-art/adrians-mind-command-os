@@ -46,6 +46,8 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    states. Build outcomes with execution evidence
    and malformed/contradictory completion status need an authoritative outcome
    contract before they can be represented reliably as completed vs failed. Review
+   The latest clean Account 4 suite and build at `ebb7e60` passed (4,527 tests,
+   six skipped; existing bundling warnings); no deployment or live tool proof.
    Work Git single-flight, project-scoped results, uncertain mutation warnings and
    the session-only acknowledgement gate; browser checks used mocked endpoints. Review terminal approval
    single-flight, exact-command checks, uncertain outcome warnings, acknowledgement
