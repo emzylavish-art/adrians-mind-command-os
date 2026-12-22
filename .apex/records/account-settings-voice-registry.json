@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "objective": "Extend the descriptive settings registry with verified voice-preference persistence contracts while preserving all existing storage and runtime behavior.",
+  "constraints": "Work only on the active Arena branch. Do not merge, deploy, or change production. Do not introduce another preference store, infer cross-device synchronization, reveal transcript data, or change voice UI/provider behavior. Treat stored dictation transcripts as sensitive user content.",
+  "sourceOfTruth": "Current implementations and callers in src/lib/mind/voice-preferences.ts, src/lib/mind/voice/provider-selection.ts, src/lib/mind/voice/route-preferences.ts, src/lib/mind/voice/settings.ts, src/components/mind/voice-provider-settings.tsx, src/components/mind/dictation-settings.tsx, src/components/mind/command-app.tsx, and the Account 1 architecture/settings inventory.",
+  "scope": "Add descriptive registry entries and source-alignment tests for existing account-scoped dictation preferences and transcript history, account voice-stage preferences, owner-keyed voice route preferences, and existing voice behavior settings. Update the architecture inventory to record these verified contracts and remaining settings work. No writer, UI, storage behavior, migration, or cross-device synchronization changes.",
+  "acceptanceCriteria": [
+    "Each new setting definition maps to an existing exported key or verified owner-keyed key function and records actual persistence scope accurately.",
+    "Dictation transcript history is marked sensitive and documented as opt-in, bounded local account-browser content rather than a voice or cloud backup claim.",
+    "Voice stage selection, owner-keyed dictation route selection, and voice behavior settings remain described as separate contracts; no precedence or migration is invented.",
+    "All new overlap links resolve, all definitions retain crossDeviceSync=false, and lookup/category listing remains descriptive and read-only.",
+    "The architecture inventory reflects the expanded partial registry and prioritizes the next settings lifecycle slices without claiming completeness.",
+    "Focused tests, full suite, typecheck, scoped ESLint, diff checks, and APEX staged/base gates pass."
+  ],
+  "implementation": {
+    "summary": "Extended the descriptive settings registry from 9 to 14 entries with five verified voice contracts: account-browser dictation preferences and sensitive transcript history, account voice-provider stages, owner-keyed dictation route preferences, and account voice behavior/device settings. Added contract tests for source-key alignment, owner/device storage boundaries, sensitivity, bounded transcript writes versus legacy rows, and explicit overlap. Updated the Account 1 architecture inventory and continuation handoff to record current merge state and remaining settings/catalog work. No runtime behavior or storage contract changed.",
+    "files": [
+      "src/lib/mind/settings-definitions.ts",
+      "src/lib/mind/settings-definitions.test.ts"
+    ]
+  },
+  "verification": [
+    "Focused settings and related voice contract tests passed: 17 tests, 0 failed.",
+    "Full npm test passed: 4,641 passed, 0 failed, 6 skipped (4,647 total).",
+    "npm run typecheck passed.",
+    "Scoped ESLint passed for src/lib/mind/settings-definitions.ts and src/lib/mind/settings-definitions.test.ts with no warnings after removing an unused import discovered on the first lint run.",
+    "npm run build passed; existing warnings include externalized Node built-ins, oversized chunks, and direct eval in PGlite dependency code.",
+    "APEX staged gate passed with both changed engineering files covered by this task record; APEX base gate and git diff --cached --check passed.",
+    "The first APEX attempt rejected the task record's self-reference and documentation paths as outside the engineering change set; the record now lists only the two changed engineering files and the gate passes.",
+    "GitHub exact-head check suite passed on ebf62a169b89c8dbbdd64a6ff365b44868ec714c in PR #165: APEX, migration rehearsal, repo gates, script/unit tests, build, typecheck, lint report, browser transitions/accessibility/zoom, WebKit, interface inventory, desktop relay, dependency diagnostic, and Vercel status.",
+    "The initial transcript-history assertion was too strict about 'opt in' versus 'opts in'; updated the test to match the implementation wording, then reran focused tests successfully."
+  ],
+  "risks": "This remains a descriptive registry only. Browser-local namespacing does not imply cross-device synchronization. Transcript history contains sensitive content despite being bounded and opt-in. Additional settings surfaces such as providers, notifications, cloud-browser permissions, model routing, account security, and server-backed resource settings remain outside this slice.",
+  "nextAction": "Build the remaining settings lifecycle matrix for model/provider routing, notifications, cloud-browser permissions, resource/security controls, and server-backed settings; retain the current registry as descriptive-only until scope and precedence decisions are approved."
+}

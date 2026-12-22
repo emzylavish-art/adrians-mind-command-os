@@ -2,6 +2,9 @@ import { ACCESSIBILITY_KEY } from "./accessibility-preferences.ts";
 import { INTERFACE_KEY } from "./interface-preferences.ts";
 import { MOTION_KEY } from "./apple-motion.ts";
 import { FAILOVER_KEY, SPEAK_RATE_KEY, THEME_KEY } from "./settings-reset.ts";
+import { TRANSCRIPTS, VOICE_PREFS } from "./voice-preferences.ts";
+import { VOICE_STAGES_KEY } from "./voice/provider-selection.ts";
+import { VOICE_SETTINGS_KEY } from "./voice/settings.ts";
 /**
  * Shared metadata for existing preference stores. This registry describes
  * ownership and persistence; it is not itself a settings store or a claim
@@ -165,6 +168,78 @@ export const SETTINGS_DEFINITIONS = [
     ownerModule: "src/lib/mind/settings-reset.ts",
     runtimeContract: "resetVoice / voice settings reader",
     notes: "Raw localStorage value included because the existing voice reset contract writes it; broader voice preferences have separate stores and are not all inventoried here.",
+  },
+  {
+    id: "voice.dictation-preferences",
+    label: "Dictation behavior and custom dictionary",
+    category: "voice",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: VOICE_PREFS,
+    schemaVersion: 1,
+    crossDeviceSync: false,
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/voice-preferences.ts",
+    runtimeContract: "readVoicePreferences / command-app updateDictationPreferences",
+    notes: "Owner-namespaced in this browser. Covers dictation enablement, language, live transcript display, dictionary phrases, and the opt-in transcript-history switch; it does not persist audio.",
+  },
+  {
+    id: "voice.dictation-history",
+    label: "Saved dictation transcript history",
+    category: "voice",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: TRANSCRIPTS,
+    schemaVersion: 1,
+    crossDeviceSync: false,
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/voice-preferences.ts",
+    runtimeContract: "recordDictation / readTranscripts / DictationSettings clear action",
+    notes: "Sensitive transcript text is stored only when the owner opts in. New writes are truncated to 2,000 characters; the reader keeps up to 20 structurally valid rows but does not length-normalize older stored rows. The owner can clear it from Settings. It is local to this browser/account namespace, not a server backup.",
+  },
+  {
+    id: "voice.provider-stages",
+    label: "Voice input and output provider stages",
+    category: "voice",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: VOICE_STAGES_KEY,
+    schemaVersion: 1,
+    crossDeviceSync: false,
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/voice/provider-selection.ts",
+    runtimeContract: "loadVoiceStages / VoiceProviderSettings",
+    overlaps: ["voice.route-preferences"],
+    notes: "Owner-namespaced provider identifiers and fallback choice; this preference does not contain provider credentials or itself prove a provider is configured. A separate dictation route contract remains in use.",
+  },
+  {
+    id: "voice.route-preferences",
+    label: "Owner-selected dictation speech route",
+    category: "voice",
+    ownerScope: "account-browser",
+    persistence: "local-storage",
+    storageKey: "amcos.voice.route.v1:{encoded-owner}",
+    schemaVersion: 1,
+    crossDeviceSync: false,
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/voice/route-preferences.ts",
+    runtimeContract: "readVoiceRoutePreferences / writeVoiceRoutePreferences / HandyDictation",
+    overlaps: ["voice.provider-stages"],
+    notes: "The localStorage key includes an encoded owner ID; a missing owner uses the shared signed-out fallback. This is a separate dictation route contract and no precedence with voice provider stages is inferred.",
+  },
+  {
+    id: "voice.behavior-settings",
+    label: "Voice activation, speed, and device selection",
+    category: "voice",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: VOICE_SETTINGS_KEY,
+    schemaVersion: 1,
+    crossDeviceSync: false,
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/voice/settings.ts",
+    runtimeContract: "loadVoiceSettings / saveVoiceSettings / SpeakStage",
+    notes: "Owner-namespaced through account preferences. Contains an audio source and microphone device ID; the repository explicitly marks several saved fields unused until live voice support is available.",
   },
 ] as const satisfies readonly SettingDefinition[];
 
