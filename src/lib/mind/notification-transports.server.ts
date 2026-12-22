@@ -119,7 +119,17 @@ export function notificationTransports(
           }
           return providerOutcome(result.status);
         }
-        const receipt: unknown = await result.json().catch(() => null);
+        let receipt: unknown = null;
+        try {
+          receipt = await result.json();
+        } catch (caught) {
+          if (caught instanceof Error && caught.name === "TimeoutError") {
+            // Our own 5 s deadline aborted the receipt read: an upstream timeout,
+            // so record a failure rather than treating the 2xx status as an answer.
+            registry?.failure(NOTIFICATION_EMAIL_CIRCUIT_KEY, { status: null });
+            return "unknown";
+          }
+        }
         const accepted = Boolean(receipt && typeof receipt === "object" && "id" in receipt && typeof receipt.id === "string" && receipt.id);
         // The email service answered 2xx; a missing receipt id is not an outage.
         if (registry) registry.success(NOTIFICATION_EMAIL_CIRCUIT_KEY);
