@@ -258,7 +258,7 @@ describe("recorded reply replacement", () => {
       const out = new SharedAudioOutput();
       const first = out.playMpegBase64("SUQz");
       const second = out.playMpegBase64("SUQz");
-      await first;
+      assert.equal(await first, "interrupted");
       assert.equal(audios[0].paused, true);
       assert.deepEqual(revoked, ["blob:1"]);
       assert.equal(out.isPlaying, true);
@@ -266,7 +266,7 @@ describe("recorded reply replacement", () => {
       await Promise.resolve();
       assert.equal(out.isPlaying, true, "a late failure from the old player must not stop the replacement");
       out.interrupt();
-      await second;
+      assert.equal(await second, "interrupted");
       assert.equal(audios[1].paused, true);
       assert.deepEqual(revoked, ["blob:1", "blob:2"]);
       assert.equal(out.isPlaying, false);
@@ -374,5 +374,30 @@ describe("PCM interruption settlement", () => {
       sources[2].onended?.(); await next;
       assert.equal(ended, 1);
     } finally { globalThis.AudioContext = original; }
+  });
+});
+
+describe("recorded playback completion", () => {
+  it("distinguishes natural endings from interruption and only emits ended for natural completion", async () => {
+    const audios: Array<{ onended: (() => void) | null; onerror: (() => void) | null; play(): Promise<void>; pause(): void; removeAttribute(): void; load(): void }> = [];
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    globalThis.Audio = function () {
+      const audio = { onended: null, onerror: null, play: () => Promise.resolve(), pause() {}, removeAttribute() {}, load() {} };
+      audios.push(audio);
+      return audio;
+    } as unknown as typeof Audio;
+    URL.createObjectURL = () => "blob:fixture"; URL.revokeObjectURL = () => {};
+    try {
+      const out = new SharedAudioOutput(); let endings = 0;
+      out.setEndedListener(() => { endings++; });
+      const first = out.playMpegBase64("SUQz");
+      audios[0].onended?.();
+      assert.equal(await first, "ended"); assert.equal(endings, 1);
+      const second = out.playMpegBase64("SUQz");
+      const lateEnd = audios[1].onended;
+      out.interrupt();
+      assert.equal(await second, "interrupted");
+      lateEnd?.(); assert.equal(endings, 1, "late end must not convert interruption to completion");
+    } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
   });
 });

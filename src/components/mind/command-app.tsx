@@ -5613,6 +5613,7 @@ ${message.content}`;
     let browserReply = outputProvider === "browser" ? replay?.reply ?? "" : "";
     let browserFallbackActive = false;
     let muted = false;
+    let playbackInterrupted = false;
     const current = () => generation === speakGenRef.current && !abort.signal.aborted && turnOwner.current === draftOwner && !wsRef.current.halted;
     if (!speakStageOpenRef.current) {
       const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
@@ -5757,14 +5758,15 @@ ${message.content}`;
             voiceSession.current?.interruptPlayback();
             const volume = Number(preferenceStorage.getItem("adrian-speak-volume") ?? "100");
             try {
-              await sharedAudioOutput.playMpegBase64(audio, {
+              const playback = await sharedAudioOutput.playMpegBase64(audio, {
                 rate: sharedAudioOutput.getReadAloudRate(readSavedSpeechPace(preferenceStorage)),
                 volume: Number.isFinite(volume) ? volume / 100 : 1,
               });
-              voiceReceipt = recordVoicePlayback(voiceReceipt, generation === speakGenRef.current && !abort.signal.aborted ? "played" : "interrupted");
+              playbackInterrupted = playback !== "ended" || generation !== speakGenRef.current || abort.signal.aborted;
+              voiceReceipt = recordVoicePlayback(voiceReceipt, playbackInterrupted ? "interrupted" : "played");
             } catch (cause) { voiceReceipt = recordVoicePlayback(voiceReceipt, abort.signal.aborted ? "interrupted" : "failed"); throw cause; }
             finally { persistVoiceEvidence(); }
-            if (current()) setNotice(spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
+            if (current()) setNotice(playbackInterrupted ? "Playback was interrupted. The reply remains available as text." : spokeProvider ? `${spokeProvider} spoke this reply.` : "The reply was spoken.");
           } finally {
             resumeMicrophone?.();
           }
@@ -5803,7 +5805,7 @@ ${message.content}`;
     setSpeakingMessageId(null);
     setSpeaking(false);
     if (!speechFailed && !wsRef.current.halted) setAvatarPresence("idle");
-    return speechFailed ? { ok: false as const, error: speechError || "The reply was not spoken." } : { ok: true as const, speech: muted ? "muted" as const : "played" as const };
+    return speechFailed ? { ok: false as const, error: speechError || "The reply was not spoken." } : playbackInterrupted ? { ok: false as const, error: "Playback was interrupted. The reply remains available as text." } : { ok: true as const, speech: muted ? "muted" as const : "played" as const };
   }
 
   useEffect(() => () => {

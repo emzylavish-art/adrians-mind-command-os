@@ -68,7 +68,7 @@ function fixture(overrides = {}) {
       cancel: () => { calls.cancel++; }, // Deliberately emits no onend/onerror.
     } }),
     voiceSession: { current: null }, listenMintAbortRef: { current: null }, auxiliaryHistory: { current: null },
-    sharedAudioOutput: { playMpegBase64: async () => {}, getReadAloudRate: (fallback) => fallback },
+    sharedAudioOutput: { playMpegBase64: async () => "ended", getReadAloudRate: (fallback) => fallback },
     reportFailure: (message) => calls.failures.push(message), clearFailure: () => {},
     setFailure: () => {}, classifyHonestFailure: () => null, resolveXaiVoiceId: (value) => value,
     ...overrides,
@@ -222,7 +222,7 @@ test("AA003: browser read-aloud outside Speak preserves saved volume and pace", 
 });
 
 test("temporary read-aloud speed reaches actual browser-speech callback", async () => {
-  const host = fixture({ sharedAudioOutput: { getReadAloudRate: () => 3, playMpegBase64: async () => {} } });
+  const host = fixture({ sharedAudioOutput: { getReadAloudRate: () => 3, playMpegBase64: async () => "ended" } });
   const pending = host.speak("saved answer");
   const utterance = await host.spoken.promise;
   assert.equal(utterance.rate, 3);
@@ -359,5 +359,17 @@ test("SpeakStage only reports playback when confirmed and keeps unanswered draft
     if (scenario === "played") assert.equal(state.notice, "Spoken.");
     else { assert.notEqual(state.notice, "Spoken."); if (scenario === "reply-only") assert.match(state.notice, /Playback completion was not confirmed/); }
     assert.equal(state.line, ["played", "muted", "reply-only"].includes(scenario) ? "" : "question");
+  }
+});
+
+test("interrupted recorded playback is not reported as spoken", async () => {
+  for (const playback of ["ended", "interrupted"]) {
+    const host = fixture({
+      preferenceStorage: { setItem: () => {}, getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "xai" }) : null },
+      sharedAudioOutput: { getReadAloudRate: fallback => fallback, playMpegBase64: async () => playback },
+    });
+    const result = await host.speak("saved answer");
+    if (playback === "ended") assert.deepEqual(result, { ok: true, speech: "played" });
+    else { assert.equal(result.ok, false); assert.match(result.error, /Playback was interrupted/); assert.match(host.calls.notices.at(-1), /Playback was interrupted/); }
   }
 });

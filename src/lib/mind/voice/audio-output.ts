@@ -220,18 +220,18 @@ export class SharedAudioOutput {
     this.htmlAudio = audio;
     this.playing = true;
     this.emitClock();
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<"ended" | "interrupted">((resolve, reject) => {
       let settled = false;
-      const finish = () => {
+      const finish = (outcome: "ended" | "interrupted") => {
         if (settled) return;
         settled = true;
         this.playing = false;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
         URL.revokeObjectURL(url);
-        this.onEnded?.();
+        if (outcome === "ended") this.onEnded?.();
         this.emitClock();
-        resolve();
+        resolve(outcome);
       };
       const fail = (err: Error) => {
         if (settled) return;
@@ -243,12 +243,12 @@ export class SharedAudioOutput {
         this.emitClock();
         reject(err);
       };
-      this.htmlFinish = finish;
+      this.htmlFinish = () => finish("interrupted");
       if (this.stopped) {
-        finish();
+        finish("interrupted");
         return;
       }
-      audio.onended = finish;
+      audio.onended = () => finish("ended");
       audio.ontimeupdate = () => this.emitClock();
       audio.onerror = () => fail(new Error("The browser blocked playback."));
       let played: Promise<void>;
