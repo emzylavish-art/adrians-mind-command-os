@@ -9,7 +9,7 @@ import type { Sql } from "../../db.ts";
 test("Work files are isolated by current account and active project, with revision checks and legacy preservation", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
-  for (const name of ["0002_mind.sql", "0009_kimi_files.sql", "0035_kimi_project_files.sql"]) {
+  for (const name of ["0002_mind.sql", "0009_kimi_files.sql", "0035_kimi_project_files.sql", "0047_kimi_file_write_receipts.sql"]) {
     await db.exec(await readFile(new URL("../../../../migrations/" + name, import.meta.url), "utf8"));
   }
   const adapter = (driver: Pick<PGlite, "query">) => ({

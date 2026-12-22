@@ -5,12 +5,14 @@ import { PGlite } from "@electric-sql/pglite";
 import { reconcileStoredMutation } from "./file-reconciliation.ts";
 import { fileRevision } from "./file-revision.ts";
 import { accountFileOperation } from "./account-workspace.ts";
+import { getWorkspaceFileRevision, persistWorkspaceFileOperation } from "./persist.ts";
 import type { Sql } from "../../db.ts";
 
 test("two signed-in owners with identical file names have independent read, search, edit, and delete results", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(await readFile(new URL("../../../../migrations/0009_kimi_files.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../../migrations/0047_kimi_file_write_receipts.sql", import.meta.url), "utf8"));
   const adapter = (driver: Pick<PGlite, "query">) => ({
     query: async <T>(text: string, params: unknown[]) => (await driver.query<T>(text, params)).rows,
   } as Sql);
@@ -39,6 +41,21 @@ test("two signed-in owners with identical file names have independent read, sear
   assert.equal((await call("user-a", { operation: "rename", path: "notes.txt", to: "moved.txt", confirm: true, expectedRevision: fileRevision("changed") })).status, 200);
   assert.equal((await call("user-b", { operation: "delete", path: "moved.txt", confirm: true, expectedRevision: fileRevision("changed") })).status, 404);
   assert.equal((await call("user-a", { operation: "delete", path: "moved.txt", confirm: true, expectedRevision: fileRevision("changed") })).status, 200);
+  await call("user-a", { operation: "write", path: "aba.txt", content: "A", expectedMissing: true });
+  await call("user-a", { operation: "write", path: "aba.txt", content: "B", expectedContent: "A" });
+  await call("user-a", { operation: "write", path: "aba.txt", content: "A", expectedContent: "B" });
+  const revisionAfterAba = await getWorkspaceFileRevision("user-a", "aba.txt", sql);
+  assert.equal(revisionAfterAba?.generation, 3);
+  const staleAba = await persistWorkspaceFileOperation("user-a", "aba.txt", "stale overwrite", {
+    operationId: "stale-aba-write", expectedRevision: fileRevision("A"), expectedGeneration: 1, expectedMissing: false,
+  }, sql);
+  assert.equal(staleAba.status, "conflict", "same bytes at a later generation must not satisfy a stale precondition");
+  assert.equal((await (await call("user-a", { operation: "read", path: "aba.txt" })).json()).content, "A");
+  assert.equal((await call("user-a", { operation: "rename", path: "aba.txt", to: "aba-renamed.txt", confirm: true, expectedRevision: fileRevision("A") })).status, 200);
+  assert.equal((await getWorkspaceFileRevision("user-a", "aba.txt", sql))?.generation, 4);
+  assert.equal((await getWorkspaceFileRevision("user-a", "aba-renamed.txt", sql))?.generation, 4);
+  assert.equal((await call("user-a", { operation: "delete", path: "aba-renamed.txt", confirm: true, expectedRevision: fileRevision("A") })).status, 200);
+  assert.equal((await getWorkspaceFileRevision("user-a", "aba-renamed.txt", sql))?.generation, 5);
   assert.equal((await (await call("user-b", { operation: "read", path: "notes.txt" })).json()).result.content, "user-b");
   await call("user-a", { operation: "write", path: "recover.txt", content: "reviewed", expectedMissing: true });
   const reconcile = { action: "rename" as const, path: "recover.txt", to: "recovered.txt", expectedRevision: fileRevision("reviewed") };
@@ -46,9 +63,14 @@ test("two signed-in owners with identical file names have independent read, sear
   assert.equal((await reconcileStoredMutation(sql, "user-a", { ...reconcile, expectedRevision: fileRevision("stale") }, () => true)).ok, false);
   assert.equal((await reconcileStoredMutation(sql, "user-a", reconcile, () => true)).ok, true);
   assert.equal((await reconcileStoredMutation(sql, "user-a", reconcile, () => true)).ok, true, "verified repeated reconciliation is harmless");
+  assert.equal((await getWorkspaceFileRevision("user-a", "recover.txt", sql))?.generation, 2);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recover.txt", sql))?.exists, false);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recovered.txt", sql))?.generation, 2);
   assert.equal((await (await call("user-a", { operation: "read", path: "recovered.txt" })).json()).content, "reviewed");
   assert.equal((await reconcileStoredMutation(sql, "user-a", { action: "delete", path: "recovered.txt", expectedRevision: fileRevision("stale") }, () => true)).ok, false);
   assert.equal((await reconcileStoredMutation(sql, "user-a", { action: "delete", path: "recovered.txt", expectedRevision: fileRevision("reviewed") }, () => true)).ok, true);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recovered.txt", sql))?.generation, 3);
+  assert.equal((await getWorkspaceFileRevision("user-a", "recovered.txt", sql))?.exists, false);
   assert.equal((await call("user-a", { operation: "read", path: "recovered.txt" })).status, 404);
   await sql.query("insert into mind_kimi_file(user_id,path,text_copy,bytes) select $1, 'src/deep/file-' || lpad(n::text,4,'0') || '.ts', 'needle', 6 from generate_series(1,1105) as n", ["large-repo"]);
   let cursor: string | undefined;
