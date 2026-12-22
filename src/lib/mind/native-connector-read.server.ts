@@ -30,7 +30,12 @@ async function limitedJson(response: Response): Promise<Record<string, unknown>>
       text += decoder.decode(next.value, { stream: true });
     }
     text += decoder.decode();
-    const json: unknown = JSON.parse(text);
+    let json: unknown;
+    try { json = JSON.parse(text); } catch {
+      // The status line already arrived: an unreadable 2xx body is a shape
+      // defect, not a transport outage, so refuse it as a local ReadError guard.
+      throw new ReadError("The service returned an unexpected response.");
+    }
     if (!json || typeof json !== "object" || Array.isArray(json)) throw new ReadError("The service returned an unexpected response.");
     return json as Record<string, unknown>;
   } finally { reader.releaseLock(); }

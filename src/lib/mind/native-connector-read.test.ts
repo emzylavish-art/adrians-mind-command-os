@@ -192,3 +192,31 @@ test("a local authorization recheck throw after admission is not recorded as an 
   assert.equal(calls, 0, "no request is sent when the authorization recheck throws");
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local recheck throw must not re-open the breaker");
 });
+
+test("a 2xx response with unparseable JSON is a shape guard, not a native-read outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 37_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:" + owner + ":oauth:google_drive";
+  const grant = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");
+  const request = { connector: "google_drive" as const, query: "invoice" };
+  await executeNativeRead(owner, request, grant, "fixture-secret", {
+    stillAuthorized: async () => true, circuits,
+    fetch: (async () => new Response("down", { status: 503 })) as unknown as typeof fetch,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  // Google answers 2xx with a body that is not JSON: the shape defect must
+  // release the half-open trial lease, not count as an upstream outage.
+  const result = await executeNativeRead(owner, request, grant, "fixture-secret", {
+    stillAuthorized: async () => true, circuits,
+    fetch: (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "openidconnect.googleapis.com") return Response.json({ sub: grant.externalAccountId });
+      return new Response("not json at all", { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.text, /unexpected response/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a post-2xx shape defect must not re-open the breaker");
+});
