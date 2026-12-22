@@ -267,3 +267,25 @@ test("a local renewal guard releases a half-open trial lease without overwriting
   assert.notEqual(circuits.snapshot(key)?.state, "open", "the trial lease is resolved, not leaked");
   assert.notEqual(circuits.snapshot(key)?.state, "half-open", "the trial lease is resolved, not leaked");
 });
+
+test("a 2xx token body-read timeout during renewal records an outage instead of a rejection", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-t" });
+  let clock = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:oauth:gmail:timeout";
+  const failing = async () => reply({}, 503);
+  const timedOut = async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    text: async () => "",
+  });
+  const first = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-t", env, fetch: failing, circuits, circuitKey: key, now: clock });
+  assert.equal(first.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const timedOutResult = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-t", env, fetch: timedOut, circuits, circuitKey: key, now: clock });
+  assert.equal(timedOutResult.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a renewal body-read timeout must stay an outage");
+});

@@ -62,7 +62,16 @@ export async function registerHyperbrowserOAuthClient(
     else registry?.success(hyperbrowserRegistrationCircuitKey);
     throw new Error("Hyperbrowser OAuth metadata is unavailable.");
   }
-  const metadata = await metadataResponse.json().catch(() => null) as OAuthMetadata | null;
+  let metadata: OAuthMetadata | null = null;
+  try {
+    metadata = await metadataResponse.json() as OAuthMetadata | null;
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      // Our own 10 s deadline aborted the body read: an upstream timeout.
+      registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+      throw error;
+    }
+  }
   if (!metadata || metadata.issuer !== HYPERBROWSER_OAUTH_ISSUER ||
       metadata.authorization_endpoint !== EXPECTED_AUTHORIZATION_ENDPOINT ||
       metadata.token_endpoint !== EXPECTED_TOKEN_ENDPOINT ||
@@ -94,7 +103,16 @@ export async function registerHyperbrowserOAuthClient(
     else registry?.success(hyperbrowserRegistrationCircuitKey); // The caller stopped us: no outage.
     throw error;
   }
-  const response = await registered.json().catch(() => null) as { client_id?: unknown; token_endpoint_auth_method?: unknown } | null;
+  let response: { client_id?: unknown; token_endpoint_auth_method?: unknown } | null = null;
+  try {
+    response = await registered.json() as { client_id?: unknown; token_endpoint_auth_method?: unknown } | null;
+  } catch (error) {
+    if (registered.ok && error instanceof Error && error.name === "TimeoutError") {
+      // The 2xx status arrived but our own deadline aborted the body read.
+      registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
+      throw error;
+    }
+  }
   if (!registered.ok || !response || typeof response.client_id !== "string" ||
       !response.client_id.trim() || response.client_id.length > 512 ||
       (response.token_endpoint_auth_method && response.token_endpoint_auth_method !== "none")) {

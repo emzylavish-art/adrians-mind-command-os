@@ -257,13 +257,23 @@ export async function exchangeAuthorizationCode(
     circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: `${name} token endpoint could not be reached. Nothing was stored.` };
   }
-  let json = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  let json: Record<string, unknown> | null = null;
+  let bodyTimedOut = false;
+  try {
+    json = (await response.json()) as Record<string, unknown> | null;
+  } catch (caught) {
+    bodyTimedOut = response.ok && caught instanceof Error && caught.name === "TimeoutError";
+  }
   if (json && provider.normalizeTokenJson) {
     json = provider.normalizeTokenJson(json);
   }
   if (!response.ok || !json || typeof json.access_token !== "string") {
     if (circuits) {
-      if (response.status === 429 || response.status >= 500 || response.status === 408) {
+      if (bodyTimedOut) {
+        // The 2xx status arrived but our own 15 s deadline aborted the body
+        // read: an upstream timeout, so record a failure instead of success.
+        circuits.failure(circuitKey, { status: null });
+      } else if (response.status === 429 || response.status >= 500 || response.status === 408) {
         circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       } else if (response.ok) {
         // A 2xx with a missing/unparseable token body is a malformed answer, not

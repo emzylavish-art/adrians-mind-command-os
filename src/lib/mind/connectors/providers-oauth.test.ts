@@ -277,3 +277,38 @@ describe("oauth token exchange circuit breaker", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("oauth token exchange body-read timeout", () => {
+  it("records an outage when the 2xx token body read is aborted by our deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const { exchangeAuthorizationCode, buildAuthorizeUrl, oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+    setConnectorDirectory(mkdtempSync(join(tmpdir(), "mind-oauth-timeout-")));
+    process.env.CONNECTOR_TOKEN_SECRET = "test-secret-for-unit";
+    const provider = getProvider("github");
+    const env = {
+      clientId: "client-id", clientSecret: "client-secret",
+      redirectUri: "http://127.0.0.1:8099/api/mind/oauth/github/callback",
+      authorizeUrl: provider.defaults.authorizeUrl, tokenUrl: "http://mock/token",
+      revokeUrl: provider.defaults.revokeUrl || "http://mock/revoke",
+    };
+    let clock = 6_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = oauthExchangeCircuitKey("github");
+    const failing = async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => "" });
+    const timedOut = async () => ({
+      ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+      text: async () => "",
+    });
+    const stateFor = () => {
+      const started = buildAuthorizeUrl(provider, { ownerId: "timeout-owner", env });
+      assert.equal(started.ok, true);
+      return started.ok ? started.state : "";
+    };
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: failing as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    await exchangeAuthorizationCode(provider, { code: "c", state: stateFor(), env, fetch: timedOut as never, circuits });
+    assert.equal(circuits.snapshot(key)?.state, "open", "a token body-read timeout must stay an outage");
+  });
+});

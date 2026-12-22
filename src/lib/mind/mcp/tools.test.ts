@@ -267,3 +267,28 @@ describe("pc_run_shell allowlist cannot be smuggled past with shell metacharacte
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live Notion answer");
   });
 });
+
+describe("mcp notion read body-read timeout", () => {
+  it("records an outage when the 2xx page body read is aborted by our deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 10_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-mto:oauth:notion";
+    const failing = async () => ({ ok: false, status: 503, json: async () => null });
+    const timedOut = async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    });
+    const input = (fetchImpl: typeof failing) => ({
+      pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", token: "synthetic-token", ownerId: "owner-mto",
+      fetch: fetchImpl as never, circuits, circuitKey: key,
+    });
+    const failed = await notionReadPage(input(failing));
+    assert.equal(failed.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOutResult = await notionReadPage(input(timedOut as unknown as typeof failing));
+    assert.equal(timedOutResult.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  });
+});

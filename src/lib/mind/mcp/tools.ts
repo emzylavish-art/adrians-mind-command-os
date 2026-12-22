@@ -87,7 +87,18 @@ async function notionApi(
     if (circuit) circuit.registry.failure(circuit.key, { status: null });
     return { ok: false, text: "Notion could not be reached. Nothing was changed." };
   }
-  const body = await response.json().catch(() => null);
+  let body: unknown = null;
+  let bodyTimedOut = false;
+  try {
+    body = await response.json();
+  } catch (caught) {
+    bodyTimedOut = response.ok && caught instanceof Error && caught.name === "TimeoutError";
+  }
+  if (bodyTimedOut) {
+    // The 2xx status arrived but our own 15 s deadline aborted the body read.
+    if (circuit) circuit.registry.failure(circuit.key, { status: null });
+    return { ok: false, text: "Notion could not be reached. Nothing was changed." };
+  }
   if (!response.ok) {
     if (circuit) {
       if (response.status === 429 || response.status >= 500 || response.status === 408) {

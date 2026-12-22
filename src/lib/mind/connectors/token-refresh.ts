@@ -114,7 +114,16 @@ export async function resolveOAuthAccessToken(input: {
     try { response = await (input.fetch ?? globalThis.fetch)(env.tokenUrl, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(15_000) }); }
     catch { return transient(null); }
     if (response.status === 429 || response.status >= 500 || response.status === 408) return transient(response.status, response.status === 429 ? response.headers?.get("retry-after") ?? null : null);
-    let json = await response.json().catch(() => null) as Record<string, unknown> | null;
+    let json: Record<string, unknown> | null = null;
+    try {
+      json = await response.json() as Record<string, unknown> | null;
+    } catch (caught) {
+      if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
+        // The 2xx status arrived but our own 15 s deadline aborted the body
+        // read: an upstream timeout, so record a failure rather than a rejection.
+        return transient(null);
+      }
+    }
     if (json && provider.normalizeTokenJson) json = provider.normalizeTokenJson(json);
     if (!response.ok || !json || typeof json.access_token !== "string" || !json.access_token || json.error || json.ok === false) return reject();
     const hints = provider.parseAccount(json);
