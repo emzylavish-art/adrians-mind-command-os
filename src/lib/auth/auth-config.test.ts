@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PREVIEW_CLIENT_ID } from "./preview.ts";
 import { resolveAuthDeployment } from "./auth-config.ts";
+import { readFileSync } from "node:fs";
 
 const hostedDefaults = { GROK_PROJECT_ID: "project-123", VERCEL: "1", VERCEL_ENV: "production" };
 
@@ -102,4 +103,11 @@ test("explicit auth disable wins even when all credentials exist", () => {
   assert.equal(config.enabled, false);
   assert.equal(config.storageReady, true);
   assert.equal(config.federatedConfigured, false);
+});
+
+test("hosted auth without durable storage is surfaced as retryable unavailable", () => {
+  const server = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../../routes/api/auth/$.ts", import.meta.url), "utf8");
+  assert.ok(server.includes('Promise.reject(new SessionResolutionError("session_unavailable"))'));
+  assert.ok(route.includes("if (error instanceof SessionResolutionError) return denied(error.message, error.status);"));
 });
