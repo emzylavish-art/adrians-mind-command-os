@@ -274,6 +274,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [terminalReference, setTerminalReference] = useState<{ id: string; command: string; hosted: boolean } | null>(null);
   const [gitReport, setGitReport] = useState<{ generation: number; report: GitReport } | null>(null);
   const gitFlight = useRef(false);
+  const gitReviewRequired = useRef(false);
+  const [gitNeedsReview, setGitNeedsReview] = useState(false);
   const [terminalBusy, setTerminalBusy] = useState(false);
   const [terminalNeedsReview, setTerminalNeedsReview] = useState(false);
   const terminalFlight = useRef(false);
@@ -604,6 +606,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   async function readGit(init = false) {
     if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (init && gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
     if (init && haltedRef.current) { setFileNotice("Emergency stop is on. Git initialization was not requested."); return; }
     const owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
@@ -616,22 +619,23 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: init ? "git-init" : "git", confirm: init }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
       if (!current()) return;
-      if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
+      if (!response.ok || data.ok !== true) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
       setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Git read finished. Nothing was pushed.");
     } catch {
-      if (current()) { setGitReport(null); setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed."); }
+      if (current()) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setGitReport(null); setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed."); }
     } finally {
       gitFlight.current = false;
       if (sameOwner()) {
         setFileRequests((pending) => pending - 1);
-        if (!current()) setFileNotice(init ? "The Work project changed during Git initialization. Its outcome is unconfirmed; read Git before retrying." : "The Work project changed during the Git read. No status was shown.");
+        if (!current()) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setFileNotice(init ? "The Work project changed during Git initialization. Its outcome is unconfirmed; read Git before retrying." : "The Work project changed during the Git read. No status was shown."); }
       }
     }
   }
 
   async function commitGit(message: string) {
     if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
     if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git commit was requested."); return; }
     const owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
@@ -644,22 +648,23 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-commit", confirm: true, content: message }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
       if (!current()) return;
-      if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
+      if (!response.ok || data.ok !== true) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
       setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Local commit reported success. Read Git to review it.");
     } catch {
-      if (current()) { setGitReport(null); setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying."); }
+      if (current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying."); }
     } finally {
       gitFlight.current = false;
       if (sameOwner()) {
         setFileRequests((pending) => pending - 1);
-        if (!current()) setFileNotice("The Work project changed during the Git commit. Its outcome is unconfirmed; read Git history before retrying.");
+        if (!current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setFileNotice("The Work project changed during the Git commit. Its outcome is unconfirmed; read Git history before retrying."); }
       }
     }
   }
 
   async function branchGit(name: string) {
     if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
     if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git branch change was requested."); return; }
     const owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
@@ -672,16 +677,16 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-branch", confirm: true, to: name }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
       if (!current()) return;
-      if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
+      if (!response.ok || data.ok !== true) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
       setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Local branch change reported success. Read Git to review it.");
     } catch {
-      if (current()) { setGitReport(null); setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying."); }
+      if (current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying."); }
     } finally {
       gitFlight.current = false;
       if (sameOwner()) {
         setFileRequests((pending) => pending - 1);
-        if (!current()) setFileNotice("The Work project changed during the Git branch request. Its outcome is unconfirmed; read Git before retrying.");
+        if (!current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setFileNotice("The Work project changed during the Git branch request. Its outcome is unconfirmed; read Git before retrying."); }
       }
     }
   }
@@ -1727,7 +1732,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               id: item.id, label: eventLabel(item), detail: updateText(item).slice(0, 240), meta: new Date(item.createdAt).toLocaleTimeString(),
             }))} /></div> : <p className="text-sm text-muted">No events yet.</p>)}
             {panel === "changes" && fileNotice ? <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p> : null}
-            {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
+            {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} needsReview={gitNeedsReview} onAcknowledge={() => { gitReviewRequired.current = false; setGitNeedsReview(false); setFileNotice("The previous Git mutation outcome is still unconfirmed. Review Git before repeating an action."); }} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
             {panel === "changes" ? <div className="space-y-2">{changedFiles.map((path) => <div key={path} className="rounded-panel border border-line p-3 text-sm"><FileDiff className="mr-2 inline size-4 text-accent" />{path}<span className="ml-2 text-xs text-muted">written by ACP</span></div>)}{(buildReceipt?.filesChanged || []).filter(change => change.path !== lastDiff?.path).map(change => <details key={change.path} className="rounded-panel border border-line p-3 text-xs"><summary>{change.path} · verified local change</summary><p className="mt-2 whitespace-pre-wrap text-danger">{change.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{change.after}</p></details>)}{lastDiff ? <div className="rounded-panel border border-line p-3 text-xs"><p className="font-semibold">Reviewed save: {lastDiff.path}</p><p className="mt-2 whitespace-pre-wrap text-danger">{lastDiff.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{lastDiff.after}</p></div> : null}{!changedFiles.length && !lastDiff ? <p className="text-sm text-muted">No file-write events have been reported for this session.</p> : null}<p className="text-xs text-muted">Reviewed file saves return before/after content for bounded change review.</p></div> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}

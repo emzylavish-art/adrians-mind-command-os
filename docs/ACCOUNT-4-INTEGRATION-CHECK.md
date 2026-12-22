@@ -44,8 +44,8 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    states. Build outcomes with execution evidence
    and malformed/contradictory completion status need an authoritative outcome
    contract before they can be represented reliably as completed vs failed. Review
-   Work Git single-flight, project-scoped results and uncertain mutation warnings;
-   the double-click browser check used a mocked endpoint. Review terminal approval
+   Work Git single-flight, project-scoped results, uncertain mutation warnings and
+   the session-only acknowledgement gate; browser checks used mocked endpoints. Review terminal approval
    single-flight, exact-command checks, uncertain outcome warnings, acknowledgement
    gate, project-generation binding and session-only
    approval reference. Project-switch races were handler-tested, not live. They do not
