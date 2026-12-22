@@ -271,6 +271,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [terminalHistory, setTerminalHistory] = useState<{ command: string; text: string; ok: boolean }[]>([]);
   const [gitReport, setGitReport] = useState<GitReport | null>(null);
   const [terminalBusy, setTerminalBusy] = useState(false);
+  const terminalFlight = useRef(false);
   const [lastDiff, setLastDiff] = useState<{ path: string; before: string; after: string } | null>(null);
   const [capabilities, setCapabilities] = useState<{ id: string; label: string; status: string; evidence: string }[]>([]);
   const [projects, setProjects] = useState<{ id: string; label: string; cwd: string; instructions: string }[]>([]);
@@ -535,29 +536,47 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function requestTerminalApproval() {
+    if (terminalFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. No terminal approval was requested."); return; }
+    if (terminalApproval) { setFileNotice("Review or discard the existing approval before requesting another."); return; }
     if (!terminalCommand.trim()) { setFileNotice("Enter a terminal command before requesting approval."); return; }
+    const command = terminalCommand.trim(), owner = props.ownerId, scope = currentDraftKey.current;
+    const current = () => mounted.current && planOwner.current === owner && currentDraftKey.current === scope;
+    terminalFlight.current = true;
     setTerminalBusy(true);
     try {
-      const response = await fetch("/api/mind/build/terminal", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: terminalCommand.trim() }) });
+      const response = await fetch("/api/mind/build/terminal", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ command }) });
       const data = (await response.json()) as { ok?: boolean; hosted?: boolean; approval?: { id: string; token: string; command: string }; error?: string };
-      if (!response.ok || !data.ok || !data.approval) { setFileNotice(data.error || "Terminal approval request failed."); return; }
+      if (!current()) return;
+      if (!response.ok || data.ok !== true || typeof data.approval?.id !== "string" || !data.approval.id.trim() || typeof data.approval.token !== "string" || !data.approval.token.trim() || data.approval.command !== command) { setFileNotice(data.error || "Terminal approval could not be verified. Check pending approvals before requesting another."); return; }
       setTerminalApproval({ ...data.approval, hosted: data.hosted === true });
       setFileNotice("Terminal approval created. Review the exact command before approving.");
-    } catch { setFileNotice("Terminal approval request could not reach Adrian OS."); } finally { setTerminalBusy(false); }
+    } catch { if (current()) setFileNotice("Terminal approval response could not be confirmed. Check pending approvals before requesting another."); }
+    finally { terminalFlight.current = false; if (current()) setTerminalBusy(false); }
   }
 
   async function approveTerminal() {
-    if (!terminalApproval) return;
+    if (!terminalApproval || terminalFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. The terminal approval was not submitted."); return; }
+    const approval = terminalApproval, owner = props.ownerId, scope = currentDraftKey.current;
+    const current = () => mounted.current && planOwner.current === owner && currentDraftKey.current === scope;
+    terminalFlight.current = true;
     setTerminalBusy(true);
+    setTerminalApproval(null);
+    setTerminalOutput("");
+    setFileNotice("Approval submitted. Waiting for the terminal result; the outcome is not yet confirmed.");
     try {
-      const response = await fetch(terminalApproval.hosted ? "/api/mind/build/terminal" : "/api/mind/pc/approve", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalId: terminalApproval.id, token: terminalApproval.token, command: terminalApproval.command, confirm: terminalApproval.hosted === true }) });
+      const response = await fetch(approval.hosted ? "/api/mind/build/terminal" : "/api/mind/pc/approve", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalId: approval.id, token: approval.token, command: approval.command, confirm: approval.hosted === true }) });
       const data = (await response.json()) as { ok?: boolean; text?: string; error?: string };
+      if (!current()) return;
+      if (!data || (data.text !== undefined && typeof data.text !== "string") || (data.error !== undefined && typeof data.error !== "string")) { setFileNotice("Terminal response could not be verified. Check terminal or runtime history before issuing the command again; the outcome may be unconfirmed."); return; }
       const text = data.text || data.error || "No terminal output returned.";
       setTerminalOutput(text);
-      setTerminalHistory((prev) => [{ command: terminalApproval.command, text, ok: data.ok === true }, ...prev].slice(0, 8));
-      setFileNotice(data.ok ? "Approved terminal command completed." : data.error || "Approved terminal command failed.");
-      setTerminalApproval(null);
-    } catch { setFileNotice("Terminal approval could not be completed."); } finally { setTerminalBusy(false); }
+      if (!response.ok || data.ok !== true) { setFileNotice(`${data.error || data.text || "Terminal response could not be verified."} Check terminal or runtime history before issuing the command again; the outcome may be unconfirmed.`); return; }
+      setTerminalHistory((prev) => [{ command: approval.command, text, ok: true }, ...prev].slice(0, 8));
+      setFileNotice("The approved terminal command reported completion.");
+    } catch { if (current()) setFileNotice("Terminal outcome is unconfirmed. Check terminal or runtime history before issuing the command again."); }
+    finally { terminalFlight.current = false; if (current()) setTerminalBusy(false); }
   }
 
   async function readGit(init = false) {
@@ -1651,13 +1670,14 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
             {panel === "timeline" && (events.length ? <div className="max-h-96 overflow-auto"><RunActivity label="Build execution activity" rows={events.map(item => ({
               id: item.id, label: eventLabel(item), detail: updateText(item).slice(0, 240), meta: new Date(item.createdAt).toLocaleTimeString(),
             }))} /></div> : <p className="text-sm text-muted">No events yet.</p>)}
+            {panel === "changes" && fileNotice ? <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p> : null}
             {panel === "changes" ? <GitReview report={gitReport} busy={fileBusy} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
             {panel === "changes" ? <div className="space-y-2">{changedFiles.map((path) => <div key={path} className="rounded-panel border border-line p-3 text-sm"><FileDiff className="mr-2 inline size-4 text-accent" />{path}<span className="ml-2 text-xs text-muted">written by ACP</span></div>)}{(buildReceipt?.filesChanged || []).filter(change => change.path !== lastDiff?.path).map(change => <details key={change.path} className="rounded-panel border border-line p-3 text-xs"><summary>{change.path} · verified local change</summary><p className="mt-2 whitespace-pre-wrap text-danger">{change.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{change.after}</p></details>)}{lastDiff ? <div className="rounded-panel border border-line p-3 text-xs"><p className="font-semibold">Reviewed save: {lastDiff.path}</p><p className="mt-2 whitespace-pre-wrap text-danger">{lastDiff.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{lastDiff.after}</p></div> : null}{!changedFiles.length && !lastDiff ? <p className="text-sm text-muted">No file-write events have been reported for this session.</p> : null}<p className="text-xs text-muted">Reviewed file saves return before/after content for bounded change review.</p></div> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}
             {panel === "capabilities" ? <div className="space-y-2">{capabilities.map((item) => <div key={item.id} className="rounded-panel border border-line p-3 text-sm"><div className="flex items-center justify-between gap-2"><span className="font-medium">{item.label}</span><span className="text-xs text-muted">{item.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-muted">{item.evidence}</p></div>)}{!capabilities.length ? <p className="text-sm text-muted">Capability inventory has not loaded.</p> : null}<div className="rounded-panel border border-line p-3 text-xs text-muted"><p>Projects: {storageError || projects.map((project) => project.label).join(", ") || "none"}</p><p>Sessions: {storageError || sessions.map((session) => session.name).join(", ") || "none"}</p><p>Providers: {storageError || providers.map((provider) => `${provider.model}${provider.hasKey ? " (key stored)" : ""} · ${provider.runtimeUse}`).join(", ") || "none"}</p></div></div> : null}
             {panel === "capabilities" ? <KimiPhase4Panel initializeResponse={null} updates={events} /> : null}
-            {panel === "terminal" ? <div className="space-y-3"><input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Requesting…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · hosted workspace</p> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
+            {panel === "terminal" ? <div className="space-y-3">{fileNotice && <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p>}<input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || Boolean(terminalApproval) || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Working…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalApproval(null); setFileNotice("Approval discarded from this view. It may remain pending until it expires; check pending approvals before requesting another."); }} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discard from view</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · {terminalApproval.hosted ? "hosted workspace" : "paired computer"}</p> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
           </section>
         </div>
       </section>
