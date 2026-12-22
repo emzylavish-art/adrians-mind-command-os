@@ -30,3 +30,17 @@ test("activity badge uses the timeline's actual pending and terminal statuses", 
   assert.equal(toolActivityLabel(["failed"]), "Tool activity needs attention");
   assert.equal(toolActivityLabel(["cancelled"]), "Tool activity stopped");
 });
+
+test("long recent-task results remain readable in a keyboard-scrollable rail", () => {
+  const html = renderToStaticMarkup(React.createElement(exports.ChatRailStatusDetails, {
+    agentActivity: { label: "Idle", live: false, percent: 0, total: 0, step: 0, detail: "No tools are running." },
+    recentTasks: [{ id: "1", label: "long-action-name", result: "unbroken".repeat(100) }],
+  }));
+  assert.match(html, /aria-label="Recent task results"/);
+  assert.match(html, /tabindex="0"/);
+  assert.match(html, /overflow-y-auto/);
+  assert.match(html, /\[overflow-wrap:anywhere\]/);
+  assert.match(html, /long-action-name/);
+  assert.match(html, /unbrokenunbroken/);
+  assert.doesNotMatch(html, /truncate|shrink-0/);
+});

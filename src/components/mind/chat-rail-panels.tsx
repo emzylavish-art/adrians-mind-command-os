@@ -53,14 +53,14 @@ export function ChatRailStatusDetails({
       <section className="glass-panel mt-3 rounded-panel p-3 text-sm" data-testid="recent-tasks">
         <p className="font-semibold">Recent Tasks</p>
         {recentTasks.length === 0 && <p className="mt-2 text-xs text-muted">No tasks yet. Actions you take show up here.</p>}
-        <ul className="mt-2 space-y-2">
+        {recentTasks.length > 0 && <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto" tabIndex={0} aria-label="Recent task results">
           {recentTasks.map((task) => (
-            <li key={task.id} className="flex items-start justify-between gap-2 text-xs">
-              <span className="min-w-0 truncate font-medium">{task.label}</span>
-              <span className="shrink-0 text-muted">{task.result}</span>
+            <li key={task.id} className="min-w-0 text-xs [overflow-wrap:anywhere]">
+              <span className="block font-medium">{task.label}</span>
+              <span className="block text-muted">{task.result}</span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </section>
     </>
   );
