@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Fix the production HTTP 500 caused by the Vercel function bundle omitting the skill catalog JSON seed.",
+  "constraints": "Keep the change narrowly scoped to catalog loading. Do not migrate or backfill production data, alter deployment secrets, or claim authentication readiness. Follow the staging-first release plan; no database operation is part of this hotfix.",
+  "sourceOfTruth": "Latest Vercel runtime diagnostics for deployment dpl_5GvUia4EvGaypUvQ1e8UxtpeUtKq reported ENOENT for /var/task/_ssr/skills/catalog.json; repository source is src/lib/mind/skill-forge.server.ts and its seed src/lib/mind/skills/catalog.json.",
+  "scope": "Replace runtime filesystem loading of the bundled seed with a module import so the catalog is included in the server function artifact; preserve catalog parsing and validation behavior.",
+  "acceptanceCriteria": [
+    "The skill catalog seed is included in the built server artifact and no longer requires a runtime filesystem path under _ssr/skills.",
+    "Typecheck, tests, production build, and local production-preview root smoke test pass.",
+    "No database migration, secret value, or production data is changed by this hotfix."
+  ],
+  "implementation": {
+    "summary": "Import the JSON seed as a module and pass it to parseSkillCatalog, eliminating the ENOENT-prone readFileSync at runtime.",
+    "files": [
+      "src/lib/mind/skill-forge.server.ts"
+    ]
+  },
+  "verification": [
+    "npm run typecheck && npm test && npm run build completed successfully (exit code 0); built server bundle contains the catalog seed.",
+    "Local built preview returned HTTP 200 for /; /api/health and /healthz returned 404 because those paths are not defined routes.",
+    "git diff --check passed.",
+    "Latest production diagnostics showed HTTP 500 and ENOENT at /var/task/_ssr/skills/catalog.json; see https://vercel.com/adrian-8a30/adrians-mind/5GvUia4EvGaypUvQ1e8UxtpeUtKq."
+  ],
+  "risks": "Production deployment is not yet verified. Hosted Better Auth has a separate readiness blocker: the runtime reports missing canonical URL and durable Postgres configuration. Authentication and any database migration remain unvalidated; no production migration or secret change is authorized by this hotfix record."
+}
