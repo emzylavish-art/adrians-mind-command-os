@@ -3199,7 +3199,8 @@ const controlsPopoverAnchor = useCallback(() => {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (cursor && !pickerIsCurrent()) return;
-      if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
+      const currentChat = wsRef.current.chats.find((item) => item.id === chat.id);
+      if (epoch !== notionEpoch.current || !currentChat || (workspaceId && currentChat.notionWorkspaceId !== workspaceId)) return;
       const message = confirmed && operationId ? "Notion's write response was lost. The outcome is uncertain. Check the existing operation; do not repeat the append." : "Notion could not be reached. No write was confirmed from this request.";
       const retry = () => {
         void askNotion(chat, text, false, pageId, workspaceId, operationId);
