@@ -28,14 +28,15 @@
     "PASS — Reproduction with a temporary SQLite file confirmed a connection returned by `connect()` remained usable after `with conn:` exited; the reproduction explicitly closed the connection afterward. The regression now asserts the closed connection rejects subsequent queries and separately verifies commit/rollback results.",
     "RECOVERED — The first warning-strict run after the code change exposed one raw stdlib SQLite connection in the old-schema test fixture; the fixture now closes it in `finally`, and both focused and full team suites pass cleanly.",
     "ADAPTED — `python -m unittest team.test_queue team.test_worker` initially failed during import because the scripts import `json_bounds` as a top-level module; reran with `PYTHONPATH=team`, which resolved the path without source changes.",
-    "PASS — `npm run apex:guard` passed for exactly team/queue.py and team/test_queue.py; `git diff --cached --check` and `python -m json.tool .apex/records/2026-12-16-p1-durable-worker-queue-maintenance.json` passed."
+    "PASS — `npm run apex:guard` passed for exactly team/queue.py and team/test_queue.py; `git diff --cached --check` and `python -m json.tool .apex/records/2026-12-16-p1-durable-worker-queue-maintenance.json` passed.",
+    "PASS — Commit 54b0e1ac4c380b8ced592feae078104ef857487a was pushed to origin/dashboard/evolution-5h; git ls-remote confirmed the remote ref equals local HEAD. `git show --check` passed; no merge or deployment was performed."
   ],
-  "risks": "The queue remains local SQLite and the polling worker must be explicitly launched; no hosted worker, deployed process, or live runtime is established. Queue delivery remains at-least-once and external side effects still require idempotency or reconciliation. Callers that use connect() directly without its context manager remain responsible for closing the raw connection. No merge or deployment is authorized or performed.",
+  "risks": "The queue remains local SQLite and the polling worker must be explicitly launched; no hosted worker, deployed process, or live runtime is established. Queue delivery remains at-least-once and external side effects still require idempotency or reconciliation. Callers that use connect() directly without its context manager remain responsible for closing the raw connection. The push reported 45 Dependabot findings on the repository default branch (12 high, 24 moderate, 9 low); that separate dependency set was not audited or changed here. No merge or deployment is authorized or performed.",
   "missionState": {
-    "state": "IN PROGRESS",
-    "phase": "implementation-verified-awaiting-commit-push",
-    "lastSuccessfulAction": "The warning-strict focused queue/worker suite passed 45/45 and the full team suite passed 157/157; manifest validation passed, connection lifecycle regressions passed, and the staged APEX gate plus diff/JSON checks passed.",
+    "state": "COMPLETE",
+    "phase": "verified-committed-and-pushed",
+    "lastSuccessfulAction": "Commit 54b0e1ac4c380b8ced592feae078104ef857487a passed git show --check, was pushed to origin/dashboard/evolution-5h, and the remote ref matched local HEAD. The warning-strict focused queue/worker suite passed 45/45 and the full team suite passed 157/157; manifest validation and the staged APEX gate passed. No merge or deployment.",
     "lastFailedAction": "The first unittest invocation lacked PYTHONPATH=team and failed to import json_bounds; the corrected invocation passed. The first warning-strict post-change run exposed a raw connection in the old-schema test fixture; it was closed in finally and the rerun passed without warnings.",
-    "nextAction": "Commit the reviewed staged changes, push dashboard/evolution-5h, verify the remote SHA, and finalize this record without merging or deploying."
+    "nextAction": "Keep dashboard/evolution-5h unmerged and undeployed. The other open P1 work—permission/spend policy, specialist result validation, and runtime readiness—requires separate scoped tasks."
   }
 }
