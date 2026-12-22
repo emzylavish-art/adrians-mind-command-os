@@ -220,7 +220,18 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
     const write = init.method === "PATCH";
     return { ok: false, error: write ? "Notion did not return a write result. Its outcome is unknown; check the existing operation before any new write." : "Notion could not be reached. Retry this read when the connection recovers.", errorCode: "unavailable", uncertain: write };
   }
-  const body = await response.json().catch(() => null);
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch (caught) {
+    if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
+      // The 2xx status arrived but our own 15 s deadline aborted the body read:
+      // an upstream timeout, so record a breaker failure instead of releasing.
+      circuits?.failure(circuitKey, { status: null });
+      const write = init.method === "PATCH";
+      return { ok: false, error: write ? "Notion did not return a write result. Its outcome is unknown; check the existing operation before any new write." : "Notion could not be reached. Retry this read when the connection recovers.", errorCode: "unavailable", uncertain: write };
+    }
+  }
   if (!response.ok) {
     const status = response.status;
     if (circuits) {

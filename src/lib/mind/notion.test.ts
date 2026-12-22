@@ -312,3 +312,27 @@ describe("notion breaker half-open trial resolution", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live Notion answer, not an outage");
   });
 });
+
+describe("notion body-read timeout", () => {
+  it("records an outage when the 2xx response body read is aborted by the deadline", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 22_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-nto:notion";
+    const failing = (async () => ({ ok: false, status: 503, json: async () => ({ message: "down" }) })) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const timedOut = (async () => ({
+      ok: true, status: 200,
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const run = (fetchImpl: typeof failing) => runNotionTurn({
+      token: "fixture", disabled: false, text: "search Notion for Plans", confirmed: false,
+      pageId: null, fetch: fetchImpl, ownerId: "owner-nto", breaker: { circuits, key },
+    });
+    await run(failing);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOutResult = await run(timedOut);
+    assert.equal(timedOutResult.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  });
+});
