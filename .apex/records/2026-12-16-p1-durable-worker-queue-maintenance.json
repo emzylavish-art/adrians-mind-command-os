@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "objective": "Reconcile the P1 durable-job-storage/worker checklist with the implemented local queue and ensure SQLite queue connections close deterministically when used as context managers.",
+  "constraints": "Work on dashboard/evolution-5h. Preserve atomic claims, lease-token fencing, retry/recovery, cancellation, and worker allowlists. Do not add services, credentials, paid infrastructure, or hosted-worker claims. Do not merge or deploy.",
+  "sourceOfTruth": "Repository at /home/user/adrians-mind-command-os, branch dashboard/evolution-5h, starting HEAD 566ddde446b63c280969ae7cef35abbf1ec29117. The P1 overview in docs/IMPLEMENTATION_BACKLOG.md had a stale unchecked durable-worker item, while its queue-reliability section and implementation already described a completed local SQLite queue. Evidence inspected: team/queue.py, team/worker.py, team/QUEUE.md, docs/PERSISTENT_AGENT_WORKER.md, team/test_queue.py, and team/test_worker.py. Initial focused queue/worker tests passed 43/43 but emitted ResourceWarnings; a minimal reproduction confirmed a connection remained usable after `with connect(...)` exited.",
+  "scope": "Verify the existing queue and explicitly launched polling worker rather than adding a duplicate queue. Correct the stale P1 checkbox with links and the local/not-hosted limitation. Give queue connections a context-manager implementation that commits or rolls back as before and closes on both success and exception; cover closure with regression tests. Keep other P1 work (permission/spend policy, specialist validation, runtime readiness) open.",
+  "acceptanceCriteria": [
+    "The stale P1 durable-job-storage/worker checkbox matches the existing SQLite queue, claim-token-fenced leases, and polling worker; the note does not imply hosted provisioning or a live process.",
+    "Queue connections used with a context manager are deterministically closed after successful completion and after an exception, while transaction commit/rollback behavior remains intact.",
+    "Regression tests cover the new lifecycle behavior, and existing queue/worker semantics remain covered without weakening tests.",
+    "Focused queue/worker tests pass with ResourceWarning treated as an error; inspect the final diff, JSON, whitespace, and staged APEX gate before commit.",
+    "Keep the branch unmerged and undeployed; push only the reviewed task commit and verify the exact remote head."
+  ],
+  "implementation": {
+    "summary": "Reconciled the top-level durable-worker P1 checkbox with the existing local SQLite queue, fenced leases, and explicit polling worker while stating that hosted availability is not established. Added QueueConnection so context-manager exits preserve commit/rollback behavior and always close the SQLite handle. Added success/exception lifecycle regressions and explicitly closed the raw stdlib connection in the legacy-schema fixture. Queue semantics and allowlists are unchanged.",
+    "files": [
+      "team/queue.py",
+      "team/test_queue.py"
+    ],
+    "documentationFiles": [
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "PASS — `PYTHONPATH=team PYTHONWARNINGS=error::ResourceWarning python -m unittest team.test_queue team.test_worker` — 45/45 passed with no ResourceWarnings.",
+    "PASS — `PYTHONWARNINGS=error::ResourceWarning python -m unittest discover -s team -p 'test_*.py'` — 157/157 passed with ResourceWarnings treated as errors.",
+    "PASS — `python team/validate_manifest.py` — validated 17 agents, 17 callable tool declarations, 29 registry entries, and 17 upstream source checkouts.",
+    "PASS — Reproduction with a temporary SQLite file confirmed a connection returned by `connect()` remained usable after `with conn:` exited; the reproduction explicitly closed the connection afterward. The regression now asserts the closed connection rejects subsequent queries and separately verifies commit/rollback results.",
+    "RECOVERED — The first warning-strict run after the code change exposed one raw stdlib SQLite connection in the old-schema test fixture; the fixture now closes it in `finally`, and both focused and full team suites pass cleanly.",
+    "ADAPTED — `python -m unittest team.test_queue team.test_worker` initially failed during import because the scripts import `json_bounds` as a top-level module; reran with `PYTHONPATH=team`, which resolved the path without source changes.",
+    "PASS — `npm run apex:guard` passed for exactly team/queue.py and team/test_queue.py; `git diff --cached --check` and `python -m json.tool .apex/records/2026-12-16-p1-durable-worker-queue-maintenance.json` passed."
+  ],
+  "risks": "The queue remains local SQLite and the polling worker must be explicitly launched; no hosted worker, deployed process, or live runtime is established. Queue delivery remains at-least-once and external side effects still require idempotency or reconciliation. Callers that use connect() directly without its context manager remain responsible for closing the raw connection. No merge or deployment is authorized or performed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "implementation-verified-awaiting-commit-push",
+    "lastSuccessfulAction": "The warning-strict focused queue/worker suite passed 45/45 and the full team suite passed 157/157; manifest validation passed, connection lifecycle regressions passed, and the staged APEX gate plus diff/JSON checks passed.",
+    "lastFailedAction": "The first unittest invocation lacked PYTHONPATH=team and failed to import json_bounds; the corrected invocation passed. The first warning-strict post-change run exposed a raw connection in the old-schema test fixture; it was closed in finally and the rerun passed without warnings.",
+    "nextAction": "Commit the reviewed staged changes, push dashboard/evolution-5h, verify the remote SHA, and finalize this record without merging or deploying."
+  }
+}

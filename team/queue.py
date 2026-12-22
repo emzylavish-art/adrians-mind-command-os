@@ -20,8 +20,18 @@ MAX_RESULT_BYTES = 2_000_000
 MAX_EVENT_DETAILS_BYTES = 64_000
 
 
+class QueueConnection(sqlite3.Connection):
+    """Commit/roll back with a context manager, then release the SQLite handle."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def connect(db_path):
-    connection = sqlite3.connect(str(db_path), timeout=30)
+    connection = sqlite3.connect(str(db_path), timeout=30, factory=QueueConnection)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA busy_timeout=30000")

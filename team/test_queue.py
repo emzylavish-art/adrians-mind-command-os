@@ -18,6 +18,38 @@ class DurableQueueTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_connection_context_manager_commits_and_closes(self):
+        conn = agent_queue.connect(self.db)
+        with conn as active:
+            active.execute("CREATE TABLE context_commit (value INTEGER)")
+            active.execute("INSERT INTO context_commit VALUES (7)")
+        with self.assertRaises(agent_queue.sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+
+        verify = agent_queue.sqlite3.connect(self.db)
+        try:
+            self.assertEqual(verify.execute("SELECT value FROM context_commit").fetchone()[0], 7)
+        finally:
+            verify.close()
+
+    def test_connection_context_manager_rolls_back_and_closes_on_error(self):
+        with agent_queue.connect(self.db) as setup:
+            setup.execute("CREATE TABLE context_rollback (value INTEGER)")
+
+        conn = agent_queue.connect(self.db)
+        with self.assertRaisesRegex(RuntimeError, "abort fixture transaction"):
+            with conn as active:
+                active.execute("INSERT INTO context_rollback VALUES (9)")
+                raise RuntimeError("abort fixture transaction")
+        with self.assertRaises(agent_queue.sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+
+        verify = agent_queue.sqlite3.connect(self.db)
+        try:
+            self.assertEqual(verify.execute("SELECT COUNT(*) FROM context_rollback").fetchone()[0], 0)
+        finally:
+            verify.close()
+
     def test_enqueue_claim_complete_round_trip(self):
         queued = agent_queue.enqueue(self.db, "inventory repo", {"repo": "local"})
         self.assertEqual(queued["status"], "queued")
@@ -225,17 +257,21 @@ class DurableQueueTests(unittest.TestCase):
         self.assertTrue(claimed["claim_token"])
 
     def test_old_schema_migration_preserves_rows_and_is_idempotent(self):
-        with agent_queue.sqlite3.connect(self.db) as conn:
-            conn.executescript("""
-                CREATE TABLE jobs (
-                    id TEXT PRIMARY KEY, task TEXT NOT NULL, payload_json TEXT NOT NULL,
-                    status TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
-                    worker_id TEXT, lease_until REAL, result_json TEXT, error TEXT
-                );
-                INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at)
-                VALUES('legacy-1','preserve','{}','queued',10,10);
-            """)
+        conn = agent_queue.sqlite3.connect(self.db)
+        try:
+            with conn:
+                conn.executescript("""
+                    CREATE TABLE jobs (
+                        id TEXT PRIMARY KEY, task TEXT NOT NULL, payload_json TEXT NOT NULL,
+                        status TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3,
+                        worker_id TEXT, lease_until REAL, result_json TEXT, error TEXT
+                    );
+                    INSERT INTO jobs(id,task,payload_json,status,created_at,updated_at)
+                    VALUES('legacy-1','preserve','{}','queued',10,10);
+                """)
+        finally:
+            conn.close()
         with agent_queue.connect(self.db) as conn:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
             self.assertIn("claim_token", columns)

@@ -14,7 +14,7 @@ This backlog converts the intended system into verifiable engineering work. It i
 ## P1 — Reliable agent execution core
 
 - [x] Define typed task, agent, tool-call, approval, result, and evidence schemas — [runtime contracts, enforced Fleet boundaries, limits, and open trust boundaries](AGENT_EXECUTION_CONTRACTS.md); focused contract tests pass.
-- [ ] Implement durable job storage and a worker that actually polls/claims jobs with leases.
+- [x] Implement durable job storage and a worker that polls/claims jobs with leases — the local SQLite queue, claim-token-fenced leases, and explicitly launched polling worker are implemented ([queue contract](../team/QUEUE.md), [queue](../team/queue.py), [worker](../team/worker.py)). This is repository implementation evidence only; it does not establish that a hosted worker is provisioned or running.
 - [x] Add bounded retry/backoff, enqueue idempotency keys, and expired-lease restart recovery.
 - [x] Add a configurable hard task deadline with graceful termination and forced kill fallback.
 - [x] Add task trace IDs and append-only structured job event logs.
