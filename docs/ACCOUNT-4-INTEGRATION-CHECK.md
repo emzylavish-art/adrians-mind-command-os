@@ -4,7 +4,7 @@ This is a review prompt, not a claim that Account 4 has been merged into main or
 
 ```text
 Account 1: please review the current Account 4 work on
-arena/79e33edb-adrians-mind-command-os through commit 072fd4e (or its actual
+arena/79e33edb-adrians-mind-command-os through commit 59da312 (or its actual
 newer head if the branch has advanced). Work in your own authorized checkout and
 follow your branch rules; do not merge, deploy, or assume this branch is already
 in main. Report the exact commit(s), commands, results, skipped checks, and any
@@ -17,7 +17,7 @@ conflicts. Do not represent mocks or local tools as live provider execution.
 2. Run typecheck, architecture, targeted Account 4 scripts, the full test suite,
    and the production build sequentially where resources require it. Report actual
    results rather than using a historical count as a required expected result.
-   Account 4's clean `npm test` at 072fd4e: 4,508 tests, 4,502 passed, six skipped,
+   Account 4's clean `npm test` at 59da312: 4,509 tests, 4,503 passed, six skipped,
    zero failed/cancelled. This is not proof of external service operation.
 3. Review the shared draft/queue behavior and storage-failure recovery; confirm
    account and conversation isolation, touch/keyboard access and narrow layouts.
@@ -43,7 +43,8 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    and malformed/contradictory completion status need an authoritative outcome
    contract before they can be represented reliably as completed vs failed. Review
    Work terminal approval single-flight, exact-command checks, uncertain outcome
-   warnings and the session-only approval reference. Account 3 should supply a
+   warnings, acknowledgement gate and session-only approval reference. They do not
+   survive reload or establish cancellation. Account 3 should supply a
    durable, owner-scoped operation lookup/reconciliation contract; UI dismissal or
    a lost response is not proof that a dispatched terminal command stopped.
 6. Review the existing TanStack client import-protection warning in the chain
