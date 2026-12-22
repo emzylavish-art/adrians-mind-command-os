@@ -485,7 +485,23 @@ export async function listRegistryTools(
         });
         continue;
       }
-      const listed = await listStdioTools(stdioConfig(server), deps.stdio);
+      let listed: Awaited<ReturnType<typeof listStdioTools>>;
+      try {
+        listed = await listStdioTools(stdioConfig(server), deps.stdio);
+      } catch {
+        // A local throw from the stdio runner (e.g. transport construction)
+        // never produced an answer: release the admitted half-open lease.
+        stdioCircuits?.success(stdioKey);
+        tools.push({
+          serverId: server.id,
+          serverLabel: server.label,
+          name: "(error)",
+          description: "The command server could not be started locally. Nothing was listed.",
+          enabled: true,
+          status: "error",
+        });
+        continue;
+      }
       if (listed.status !== "ok") {
         stdioCircuits?.failure(stdioKey, { status: null });
         tools.push({
@@ -723,7 +739,23 @@ export async function callRegistryTool(input: {
         };
       }
     }
-    const result = await callStdioTool(stdioConfig(server), input.tool, args, input.stdio);
+    let result: Awaited<ReturnType<typeof callStdioTool>>;
+    try {
+      result = await callStdioTool(stdioConfig(server), input.tool, args, input.stdio);
+    } catch {
+      // A local throw from the stdio runner (e.g. transport construction) never
+      // reached an answer: release the admitted half-open lease with a local error.
+      stdioCircuits?.success(stdioKey);
+      return {
+        status: "error",
+        ok: false,
+        serverId: server.id,
+        tool: input.tool,
+        text: "The command server could not be called locally. Nothing was claimed.",
+        transport: null,
+        rpc: null,
+      };
+    }
     if (stdioCircuits) {
       // A tool-level error (isError) or an empty result is still a live server
       // answer; only a missing transport response counts against the breaker.
