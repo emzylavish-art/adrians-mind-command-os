@@ -268,11 +268,12 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [terminalCommand, setTerminalCommand] = useState("");
   const [terminalOutput, setTerminalOutput] = useState("");
   const [terminalApproval, setTerminalApproval] = useState<{ id: string; token: string; command: string; scopeGeneration: number; hosted?: boolean; expiresAt?: string } | null>(null);
-  const terminalScope = useRef({ key: draftKey, generation: 0 });
-  if (terminalScope.current.key !== draftKey) terminalScope.current = { key: draftKey, generation: terminalScope.current.generation + 1 };
+  const workScope = useRef({ key: draftKey, generation: 0 });
+  if (workScope.current.key !== draftKey) workScope.current = { key: draftKey, generation: workScope.current.generation + 1 };
   const [terminalHistory, setTerminalHistory] = useState<{ command: string; text: string; ok: boolean }[]>([]);
   const [terminalReference, setTerminalReference] = useState<{ id: string; command: string; hosted: boolean } | null>(null);
-  const [gitReport, setGitReport] = useState<GitReport | null>(null);
+  const [gitReport, setGitReport] = useState<{ generation: number; report: GitReport } | null>(null);
+  const gitFlight = useRef(false);
   const [terminalBusy, setTerminalBusy] = useState(false);
   const [terminalNeedsReview, setTerminalNeedsReview] = useState(false);
   const terminalFlight = useRef(false);
@@ -545,9 +546,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (terminalNeedsReview) { setFileNotice("The previous terminal outcome is unconfirmed. Review its reference before requesting another approval."); return; }
     if (terminalApproval) { setFileNotice("Review or discard the existing approval before requesting another."); return; }
     if (!terminalCommand.trim()) { setFileNotice("Enter a terminal command before requesting approval."); return; }
-    const command = terminalCommand.trim(), owner = props.ownerId, scope = terminalScope.current.generation;
+    const command = terminalCommand.trim(), owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
-    const current = () => sameOwner() && terminalScope.current.generation === scope;
+    const current = () => sameOwner() && workScope.current.generation === scope;
     terminalFlight.current = true;
     setTerminalBusy(true);
     try {
@@ -571,10 +572,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (!terminalApproval || terminalFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
     if (haltedRef.current) { setFileNotice("Emergency stop is on. The terminal approval was not submitted."); return; }
     if (terminalNeedsReview) { setFileNotice("The previous terminal outcome is unconfirmed. Review its reference before submitting another approval."); return; }
-    if (terminalApproval.scopeGeneration !== terminalScope.current.generation) { setFileNotice("The Work project changed after this approval was prepared. Discard it locally and check pending approvals before requesting another."); return; }
-    const approval = terminalApproval, owner = props.ownerId, scope = terminalScope.current.generation;
+    if (terminalApproval.scopeGeneration !== workScope.current.generation) { setFileNotice("The Work project changed after this approval was prepared. Discard it locally and check pending approvals before requesting another."); return; }
+    const approval = terminalApproval, owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
-    const current = () => sameOwner() && terminalScope.current.generation === scope;
+    const current = () => sameOwner() && workScope.current.generation === scope;
     terminalFlight.current = true;
     setTerminalBusy(true);
     setTerminalApproval(null);
@@ -602,53 +603,86 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function readGit(init = false) {
+    if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (init && haltedRef.current) { setFileNotice("Emergency stop is on. Git initialization was not requested."); return; }
+    const owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    gitFlight.current = true;
     setFileRequests((pending) => pending + 1);
+    setGitReport(null);
     setFileNotice(null);
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: init ? "git-init" : "git", confirm: init }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
+      if (!current()) return;
       if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
-      setGitReport(data);
+      setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Git read finished. Nothing was pushed.");
     } catch {
-      setGitReport(null);
-      setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed.");
+      if (current()) { setGitReport(null); setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed."); }
     } finally {
-      setFileRequests((pending) => pending - 1);
+      gitFlight.current = false;
+      if (sameOwner()) {
+        setFileRequests((pending) => pending - 1);
+        if (!current()) setFileNotice(init ? "The Work project changed during Git initialization. Its outcome is unconfirmed; read Git before retrying." : "The Work project changed during the Git read. No status was shown.");
+      }
     }
   }
 
   async function commitGit(message: string) {
+    if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git commit was requested."); return; }
+    const owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    gitFlight.current = true;
     setFileRequests((pending) => pending + 1);
+    setGitReport(null);
     setFileNotice(null);
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-commit", confirm: true, content: message }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
+      if (!current()) return;
       if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
-      setGitReport(data);
+      setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Local commit reported success. Read Git to review it.");
     } catch {
-      setGitReport(null);
-      setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying.");
+      if (current()) { setGitReport(null); setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying."); }
     } finally {
-      setFileRequests((pending) => pending - 1);
+      gitFlight.current = false;
+      if (sameOwner()) {
+        setFileRequests((pending) => pending - 1);
+        if (!current()) setFileNotice("The Work project changed during the Git commit. Its outcome is unconfirmed; read Git history before retrying.");
+      }
     }
   }
 
   async function branchGit(name: string) {
+    if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git branch change was requested."); return; }
+    const owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    gitFlight.current = true;
     setFileRequests((pending) => pending + 1);
+    setGitReport(null);
     setFileNotice(null);
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-branch", confirm: true, to: name }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
+      if (!current()) return;
       if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
-      setGitReport(data);
+      setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Local branch change reported success. Read Git to review it.");
     } catch {
-      setGitReport(null);
-      setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying.");
+      if (current()) { setGitReport(null); setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying."); }
     } finally {
-      setFileRequests((pending) => pending - 1);
+      gitFlight.current = false;
+      if (sameOwner()) {
+        setFileRequests((pending) => pending - 1);
+        if (!current()) setFileNotice("The Work project changed during the Git branch request. Its outcome is unconfirmed; read Git before retrying.");
+      }
     }
   }
 
@@ -1693,13 +1727,13 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               id: item.id, label: eventLabel(item), detail: updateText(item).slice(0, 240), meta: new Date(item.createdAt).toLocaleTimeString(),
             }))} /></div> : <p className="text-sm text-muted">No events yet.</p>)}
             {panel === "changes" && fileNotice ? <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p> : null}
-            {panel === "changes" ? <GitReview report={gitReport} busy={fileBusy} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
+            {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
             {panel === "changes" ? <div className="space-y-2">{changedFiles.map((path) => <div key={path} className="rounded-panel border border-line p-3 text-sm"><FileDiff className="mr-2 inline size-4 text-accent" />{path}<span className="ml-2 text-xs text-muted">written by ACP</span></div>)}{(buildReceipt?.filesChanged || []).filter(change => change.path !== lastDiff?.path).map(change => <details key={change.path} className="rounded-panel border border-line p-3 text-xs"><summary>{change.path} · verified local change</summary><p className="mt-2 whitespace-pre-wrap text-danger">{change.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{change.after}</p></details>)}{lastDiff ? <div className="rounded-panel border border-line p-3 text-xs"><p className="font-semibold">Reviewed save: {lastDiff.path}</p><p className="mt-2 whitespace-pre-wrap text-danger">{lastDiff.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{lastDiff.after}</p></div> : null}{!changedFiles.length && !lastDiff ? <p className="text-sm text-muted">No file-write events have been reported for this session.</p> : null}<p className="text-xs text-muted">Reviewed file saves return before/after content for bounded change review.</p></div> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}
             {panel === "capabilities" ? <div className="space-y-2">{capabilities.map((item) => <div key={item.id} className="rounded-panel border border-line p-3 text-sm"><div className="flex items-center justify-between gap-2"><span className="font-medium">{item.label}</span><span className="text-xs text-muted">{item.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-muted">{item.evidence}</p></div>)}{!capabilities.length ? <p className="text-sm text-muted">Capability inventory has not loaded.</p> : null}<div className="rounded-panel border border-line p-3 text-xs text-muted"><p>Projects: {storageError || projects.map((project) => project.label).join(", ") || "none"}</p><p>Sessions: {storageError || sessions.map((session) => session.name).join(", ") || "none"}</p><p>Providers: {storageError || providers.map((provider) => `${provider.model}${provider.hasKey ? " (key stored)" : ""} · ${provider.runtimeUse}`).join(", ") || "none"}</p></div></div> : null}
             {panel === "capabilities" ? <KimiPhase4Panel initializeResponse={null} updates={events} /> : null}
-            {panel === "terminal" ? <div className="space-y-3">{fileNotice && <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p>}<input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || terminalNeedsReview || Boolean(terminalApproval) || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Working…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy || terminalApproval.scopeGeneration !== terminalScope.current.generation} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalApproval(null); setFileNotice("Approval discarded from this view. It may remain pending until it expires; check pending approvals before requesting another."); }} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discard from view</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · {terminalApproval.hosted ? "hosted workspace" : "paired computer"}{terminalApproval.scopeGeneration !== terminalScope.current.generation ? " · Work project changed; discard locally and check pending approvals before requesting another." : ""}</p> : null}{terminalReference ? <p className="break-all text-xs text-muted">Last submitted approval reference: {terminalReference.id} · {terminalReference.hosted ? "hosted workspace" : "paired computer"} · <code>{terminalReference.command}</code>. Keep this reference when checking history or asking for support.</p> : null}{terminalNeedsReview ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalNeedsReview(false); setFileNotice("The previous outcome is still unconfirmed. Check its reference before issuing the command again."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the outcome is unconfirmed</button> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
+            {panel === "terminal" ? <div className="space-y-3">{fileNotice && <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p>}<input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || terminalNeedsReview || Boolean(terminalApproval) || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Working…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy || terminalApproval.scopeGeneration !== workScope.current.generation} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalApproval(null); setFileNotice("Approval discarded from this view. It may remain pending until it expires; check pending approvals before requesting another."); }} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discard from view</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · {terminalApproval.hosted ? "hosted workspace" : "paired computer"}{terminalApproval.scopeGeneration !== workScope.current.generation ? " · Work project changed; discard locally and check pending approvals before requesting another." : ""}</p> : null}{terminalReference ? <p className="break-all text-xs text-muted">Last submitted approval reference: {terminalReference.id} · {terminalReference.hosted ? "hosted workspace" : "paired computer"} · <code>{terminalReference.command}</code>. Keep this reference when checking history or asking for support.</p> : null}{terminalNeedsReview ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalNeedsReview(false); setFileNotice("The previous outcome is still unconfirmed. Check its reference before issuing the command again."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the outcome is unconfirmed</button> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
           </section>
         </div>
       </section>

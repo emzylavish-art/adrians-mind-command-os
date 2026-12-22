@@ -10,7 +10,7 @@ function compile(name, context) {
 }
 function fixture(fetch) {
   const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false, scopeGeneration: 0 }, reference: null, review: false, busy: false, calls: 0 };
-  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalNeedsReview: false, terminalFlight: { current: false }, terminalScope: { current: { key: "scope", generation: 0 } }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalNeedsReview: value => { state.review = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
+  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalNeedsReview: false, terminalFlight: { current: false }, workScope: { current: { key: "scope", generation: 0 } }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalNeedsReview: value => { state.review = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
   return { context, state };
 }
 
@@ -78,20 +78,20 @@ test("an unconfirmed terminal outcome blocks new approvals until explicitly ackn
 
 test("an approval prepared for an earlier Work project cannot be submitted after a scope change", async () => {
   const { context, state } = fixture(async () => { throw Error("must not dispatch"); });
-  context.terminalScope.current = { key: "other-project", generation: 1 };
+  context.workScope.current = { key: "other-project", generation: 1 };
   await compile("approveTerminal", context)();
   assert.equal(state.calls, 0); assert.match(state.notice, /project changed/);
-  context.terminalScope.current = { key: "scope", generation: 2 };
+  context.workScope.current = { key: "scope", generation: 2 };
   await compile("approveTerminal", context)();
   assert.equal(state.calls, 0, "returning to the original project must not revive the stale approval");
-  assert.match(file.text, /disabled=\{terminalBusy \|\| terminalApproval\.scopeGeneration !== terminalScope\.current\.generation\}/);
+  assert.match(file.text, /disabled=\{terminalBusy \|\| terminalApproval\.scopeGeneration !== workScope\.current\.generation\}/);
 });
 
 test("a project change during approval request releases the busy indicator and warns about pending approval", async () => {
   let resolve; const response = new Promise(done => { resolve = done; });
   const { context, state } = fixture(() => response); context.terminalApproval = null; state.approval = null;
   const pending = compile("requestTerminalApproval", context)();
-  context.terminalScope.current = { key: "other-project", generation: 1 };
+  context.workScope.current = { key: "other-project", generation: 1 };
   resolve({ ok: true, json: async () => ({ ok: true, approval: { id: "id", token: "token", command: "reviewed command" } }) });
   await pending;
   assert.equal(state.busy, false); assert.equal(state.approval, null); assert.match(state.notice, /approval may still be pending/);
@@ -100,7 +100,7 @@ test("a project change during approval request releases the busy indicator and w
 test("a project change after terminal dispatch retains the reference and gates another approval", async () => {
   let resolve; const response = new Promise(done => { resolve = done; });
   const { context, state } = fixture(() => response); const pending = compile("approveTerminal", context)();
-  context.terminalScope.current = { key: "scope", generation: 2 };
+  context.workScope.current = { key: "scope", generation: 2 };
   resolve({ ok: true, json: async () => ({ ok: true, text: "reported completion" }) });
   await pending;
   assert.equal(state.busy, false); assert.equal(state.review, true); assert.equal(state.reference.id, "id");
