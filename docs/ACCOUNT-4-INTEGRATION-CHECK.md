@@ -45,7 +45,8 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    and malformed/contradictory completion status need an authoritative outcome
    contract before they can be represented reliably as completed vs failed. Review
    Work terminal approval single-flight, exact-command checks, uncertain outcome
-   warnings, acknowledgement gate and session-only approval reference. They do not
+   warnings, acknowledgement gate, project-generation binding and session-only
+   approval reference. Project-switch races were handler-tested, not live. They do not
    survive reload or establish cancellation. Account 3 should supply a
    durable, owner-scoped operation lookup/reconciliation contract; UI dismissal or
    a lost response is not proof that a dispatched terminal command stopped.

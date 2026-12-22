@@ -267,7 +267,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [terminalCommand, setTerminalCommand] = useState("");
   const [terminalOutput, setTerminalOutput] = useState("");
-  const [terminalApproval, setTerminalApproval] = useState<{ id: string; token: string; command: string; hosted?: boolean; expiresAt?: string } | null>(null);
+  const [terminalApproval, setTerminalApproval] = useState<{ id: string; token: string; command: string; scopeGeneration: number; hosted?: boolean; expiresAt?: string } | null>(null);
+  const terminalScope = useRef({ key: draftKey, generation: 0 });
+  if (terminalScope.current.key !== draftKey) terminalScope.current = { key: draftKey, generation: terminalScope.current.generation + 1 };
   const [terminalHistory, setTerminalHistory] = useState<{ command: string; text: string; ok: boolean }[]>([]);
   const [terminalReference, setTerminalReference] = useState<{ id: string; command: string; hosted: boolean } | null>(null);
   const [gitReport, setGitReport] = useState<GitReport | null>(null);
@@ -543,8 +545,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (terminalNeedsReview) { setFileNotice("The previous terminal outcome is unconfirmed. Review its reference before requesting another approval."); return; }
     if (terminalApproval) { setFileNotice("Review or discard the existing approval before requesting another."); return; }
     if (!terminalCommand.trim()) { setFileNotice("Enter a terminal command before requesting approval."); return; }
-    const command = terminalCommand.trim(), owner = props.ownerId, scope = currentDraftKey.current;
-    const current = () => mounted.current && planOwner.current === owner && currentDraftKey.current === scope;
+    const command = terminalCommand.trim(), owner = props.ownerId, scope = terminalScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && terminalScope.current.generation === scope;
     terminalFlight.current = true;
     setTerminalBusy(true);
     try {
@@ -552,18 +555,26 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       const data = (await response.json()) as { ok?: boolean; hosted?: boolean; approval?: { id: string; token: string; command: string }; error?: string };
       if (!current()) return;
       if (!response.ok || data.ok !== true || typeof data.approval?.id !== "string" || !data.approval.id.trim() || typeof data.approval.token !== "string" || !data.approval.token.trim() || data.approval.command !== command) { setFileNotice(data.error || "Terminal approval could not be verified. Check pending approvals before requesting another."); return; }
-      setTerminalApproval({ ...data.approval, hosted: data.hosted === true });
+      setTerminalApproval({ ...data.approval, scopeGeneration: scope, hosted: data.hosted === true });
       setFileNotice("Terminal approval created. Review the exact command before approving.");
     } catch { if (current()) setFileNotice("Terminal approval response could not be confirmed. Check pending approvals before requesting another."); }
-    finally { terminalFlight.current = false; if (current()) setTerminalBusy(false); }
+    finally {
+      terminalFlight.current = false;
+      if (sameOwner()) {
+        setTerminalBusy(false);
+        if (!current()) setFileNotice("The Work project changed while approval was requested. The response was not shown; an approval may still be pending. Check pending approvals before requesting another.");
+      }
+    }
   }
 
   async function approveTerminal() {
     if (!terminalApproval || terminalFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
     if (haltedRef.current) { setFileNotice("Emergency stop is on. The terminal approval was not submitted."); return; }
     if (terminalNeedsReview) { setFileNotice("The previous terminal outcome is unconfirmed. Review its reference before submitting another approval."); return; }
-    const approval = terminalApproval, owner = props.ownerId, scope = currentDraftKey.current;
-    const current = () => mounted.current && planOwner.current === owner && currentDraftKey.current === scope;
+    if (terminalApproval.scopeGeneration !== terminalScope.current.generation) { setFileNotice("The Work project changed after this approval was prepared. Discard it locally and check pending approvals before requesting another."); return; }
+    const approval = terminalApproval, owner = props.ownerId, scope = terminalScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && terminalScope.current.generation === scope;
     terminalFlight.current = true;
     setTerminalBusy(true);
     setTerminalApproval(null);
@@ -581,7 +592,13 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       setTerminalHistory((prev) => [{ command: approval.command, text, ok: true }, ...prev].slice(0, 8));
       setFileNotice("The approved terminal command reported completion.");
     } catch { if (current()) { setTerminalNeedsReview(true); setFileNotice("Terminal outcome is unconfirmed. Check terminal or runtime history before issuing the command again."); } }
-    finally { terminalFlight.current = false; if (current()) setTerminalBusy(false); }
+    finally {
+      terminalFlight.current = false;
+      if (sameOwner()) {
+        setTerminalBusy(false);
+        if (!current()) { setTerminalNeedsReview(true); setFileNotice("The Work project changed after the terminal command was submitted. Its outcome is unconfirmed here; check the saved reference and runtime history before issuing it again."); }
+      }
+    }
   }
 
   async function readGit(init = false) {
@@ -1682,7 +1699,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}
             {panel === "capabilities" ? <div className="space-y-2">{capabilities.map((item) => <div key={item.id} className="rounded-panel border border-line p-3 text-sm"><div className="flex items-center justify-between gap-2"><span className="font-medium">{item.label}</span><span className="text-xs text-muted">{item.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-muted">{item.evidence}</p></div>)}{!capabilities.length ? <p className="text-sm text-muted">Capability inventory has not loaded.</p> : null}<div className="rounded-panel border border-line p-3 text-xs text-muted"><p>Projects: {storageError || projects.map((project) => project.label).join(", ") || "none"}</p><p>Sessions: {storageError || sessions.map((session) => session.name).join(", ") || "none"}</p><p>Providers: {storageError || providers.map((provider) => `${provider.model}${provider.hasKey ? " (key stored)" : ""} · ${provider.runtimeUse}`).join(", ") || "none"}</p></div></div> : null}
             {panel === "capabilities" ? <KimiPhase4Panel initializeResponse={null} updates={events} /> : null}
-            {panel === "terminal" ? <div className="space-y-3">{fileNotice && <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p>}<input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || terminalNeedsReview || Boolean(terminalApproval) || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Working…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalApproval(null); setFileNotice("Approval discarded from this view. It may remain pending until it expires; check pending approvals before requesting another."); }} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discard from view</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · {terminalApproval.hosted ? "hosted workspace" : "paired computer"}</p> : null}{terminalReference ? <p className="break-all text-xs text-muted">Last submitted approval reference: {terminalReference.id} · {terminalReference.hosted ? "hosted workspace" : "paired computer"} · <code>{terminalReference.command}</code>. Keep this reference when checking history or asking for support.</p> : null}{terminalNeedsReview ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalNeedsReview(false); setFileNotice("The previous outcome is still unconfirmed. Check its reference before issuing the command again."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the outcome is unconfirmed</button> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
+            {panel === "terminal" ? <div className="space-y-3">{fileNotice && <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p>}<input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || terminalNeedsReview || Boolean(terminalApproval) || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Working…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy || terminalApproval.scopeGeneration !== terminalScope.current.generation} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalApproval(null); setFileNotice("Approval discarded from this view. It may remain pending until it expires; check pending approvals before requesting another."); }} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discard from view</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · {terminalApproval.hosted ? "hosted workspace" : "paired computer"}{terminalApproval.scopeGeneration !== terminalScope.current.generation ? " · Work project changed; discard locally and check pending approvals before requesting another." : ""}</p> : null}{terminalReference ? <p className="break-all text-xs text-muted">Last submitted approval reference: {terminalReference.id} · {terminalReference.hosted ? "hosted workspace" : "paired computer"} · <code>{terminalReference.command}</code>. Keep this reference when checking history or asking for support.</p> : null}{terminalNeedsReview ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalNeedsReview(false); setFileNotice("The previous outcome is still unconfirmed. Check its reference before issuing the command again."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the outcome is unconfirmed</button> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
           </section>
         </div>
       </section>
