@@ -71,7 +71,21 @@ test("C5 Debug handler does not claim a pause for a malformed result", async () 
   const h = mountedHandlers((async () => Response.json({ ok: true })) as typeof fetch);
   await h.debug();
   assert.equal(h.state.debug, "");
-  assert.match(h.state.notice, /did not confirm a pause/);
+  assert.match(h.state.notice, /response could not be verified/);
+});
+test("C5 Debug validates locals before presenting a historical breakpoint report", async () => {
+  for (const locals of [[null], [{ name: "value" }], [{ name: 7, value: "x" }]]) {
+    const h = mountedHandlers((async () => Response.json({ ok: true, pausedLine: 3, locals })) as typeof fetch);
+    await h.debug();
+    assert.equal(h.state.debug, "");
+    assert.match(h.state.notice, /response could not be verified/);
+    assert.match(h.state.notice, /Check the runtime before retrying/);
+  }
+  const h = mountedHandlers((async () => Response.json({ ok: true, pausedLine: 3, locals: [{ name: "x", value: "1" }] })) as typeof fetch);
+  await h.debug();
+  assert.match(h.state.debug, /Breakpoint reported at line 3/);
+  assert.match(h.state.debug, /Current debugger session status is unconfirmed/);
+  assert.doesNotMatch(h.state.debug, /^Paused at/);
 });
 test("C5 actual Debug handler clears pending on failure and refuses unavailable runtime", async () => {
   let calls = 0;

@@ -245,9 +245,9 @@ export function CodeIde(props: {
         setCompletions(body.completions);
         setToolNotice(body.completions.length ? "" : "No completions returned for the current buffer.");
       } else {
-        if (!Number.isSafeInteger(body.pausedLine) || body.pausedLine! < 1 || !Array.isArray(body.locals)) { setToolNotice("The debugger response did not confirm a pause."); return; }
+        if (!Number.isSafeInteger(body.pausedLine) || body.pausedLine! < 1 || !Array.isArray(body.locals) || !body.locals.every((item) => item && typeof item.name === "string" && typeof item.value === "string")) { setToolNotice("The debugger response could not be verified. Check the runtime before retrying."); return; }
         const locals = body.locals.map((item) => `${item.name} = ${item.value}`).join(", ");
-        setDebugText(`Paused at line ${body.pausedLine}${locals ? `. ${locals}` : ""}`);
+        setDebugText(`Breakpoint reported at line ${body.pausedLine}${locals ? `. ${locals}` : ""}. Current debugger session status is unconfirmed.`);
         setToolNotice("");
       }
     } catch {

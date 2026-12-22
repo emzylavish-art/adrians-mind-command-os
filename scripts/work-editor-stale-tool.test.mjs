@@ -34,7 +34,7 @@ test("late editor results cannot cross a scope change or breakpoint edit", async
     if (scenario === "breakpoint") selection.current = { ...initial, breakLine: 9 };
     resolve({ ok: true, json: async () => ({ ok: true, pausedLine: 3, locals: [] }) });
     await pending; assert.equal(busy, false);
-    if (scenario === "valid") assert.equal(debug, "Paused at line 3");
+    if (scenario === "valid") assert.equal(debug, "Breakpoint reported at line 3. Current debugger session status is unconfirmed.");
     else { assert.equal(debug, ""); if (scenario === "breakpoint") assert.match(notice, /breakpoint changed/); }
   }
 });
