@@ -9,8 +9,8 @@ function compile(name, context) {
   return new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
 }
 function fixture(fetch) {
-  const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false }, busy: false, calls: 0 };
-  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalFlight: { current: false }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
+  const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false }, reference: null, busy: false, calls: 0 };
+  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalFlight: { current: false }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
   return { context, state };
 }
 
@@ -19,7 +19,7 @@ test("terminal approval dispatch is single-flight and a lost response cannot be 
   const { context, state } = fixture(() => pendingResponse); const run = compile("approveTerminal", context);
   const pending = run(); await run(); assert.equal(state.calls, 1); assert.equal(state.approval, null); assert.equal(state.busy, true);
   reject(Error("lost response")); await pending;
-  assert.equal(state.busy, false); assert.equal(state.approval, null); assert.deepEqual(state.history, []);
+  assert.equal(state.busy, false); assert.equal(state.approval, null); assert.deepEqual(state.reference, { id: "id", command: "reviewed command", hosted: false }); assert.deepEqual(state.history, []);
   assert.match(state.notice, /outcome is unconfirmed/); assert.match(state.notice, /history before issuing/);
 });
 
@@ -64,4 +64,5 @@ test("terminal and Git error notices are rendered inside their visible editor pa
   assert.match(source, /panel === "changes" && fileNotice \? <p role="status"/);
   assert.match(source, /terminalApproval\.hosted \? "hosted workspace" : "paired computer"/);
   assert.match(source, /Approval discarded from this view\. It may remain pending/);
+  assert.match(source, /Last submitted approval reference/);
 });
