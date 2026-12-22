@@ -36,6 +36,7 @@ import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 import { ensureDbReady, getPglite, getSql } from "../db";
 import { resolveAuthDeployment } from "./auth-config.ts";
+import { SessionResolutionError } from "./session-resolution.ts";
 import { emailAndPasswordEnabled } from "./email-password";
 import { allowUserCreate, requestHostname } from "./owner-signup";
 import { passkeyConfiguration } from "./passkey-policy";
@@ -188,7 +189,7 @@ function createAuth() {
   // Request-time only: bootstrap after import, and await the preview schema before
   // Better Auth is constructed so a cold start cannot race its own migrations.
   const schemaPromise = !authDeployment.workspacePreview && !authDeployment.storageReady
-    ? Promise.reject(new Error("Hosted Better Auth requires a canonical URL and durable Postgres; sign-in is disabled until deployment configuration is complete."))
+    ? Promise.reject(new SessionResolutionError("session_unavailable"))
     : databaseUrl && "query" in database
       ? readAuthSchemaSupport((sql) => database.query(sql))
       : ensureDbReady().then(async () => {
