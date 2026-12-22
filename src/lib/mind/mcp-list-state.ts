@@ -5,6 +5,7 @@
  * Classification reuses failure-states.ts kinds.
  */
 import { createElement, useState, type ReactNode } from "react";
+import type { WorkerHealthSnapshot as WorkerHealthEvidence } from "./worker-health.ts";
 import { MIND_MODULES, type AgentCapabilityMetadata } from "./module-capabilities.ts";
 import {
   HONEST_FAILURE_MESSAGES,
@@ -477,12 +478,7 @@ export function PcApprovalsListStatusRows({
   });
 }
 
-export type WorkerHealthSnapshot = {
-  state: "offline" | "local";
-  detail: string;
-  localOnly?: boolean;
-  hosted?: boolean;
-};
+export type WorkerHealthSnapshot = WorkerHealthEvidence;
 
 export type WorkerHealthState =
   | { status: "loading" }
@@ -492,12 +488,21 @@ export type WorkerHealthState =
 function isWorkerHealth(value: unknown): value is WorkerHealthSnapshot {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
-  return (row.state === "offline" || row.state === "local") && typeof row.detail === "string" && row.detail.trim().length > 0;
+  const state = row.state;
+  const source = row.source;
+  if (typeof state !== "string" || !["offline", "local", "shared"].includes(state)) return false;
+  if (typeof source !== "string" || !["unknown", "local_schedule_worker", "shared_persistent_worker"].includes(source)) return false;
+  if (state === "local" && source !== "local_schedule_worker") return false;
+  if (state === "shared" && source !== "shared_persistent_worker") return false;
+  return row.runtimeReady === (state !== "offline") &&
+    row.configurationReadiness === "not_checked" &&
+    row.serviceConnectivity === "not_checked" &&
+    typeof row.detail === "string" && row.detail.trim().length > 0;
 }
 
 /**
  * Run one workerHealth probe for the Scheduled panel.
- * Honest offline/local detail is ready; rejected/hung/malformed probes are error (never muted "nothing online").
+ * Honest offline/local/shared detail is ready; rejected, hung, or malformed probes are errors (never muted "nothing online").
  */
 export async function loadWorkerHealthStatus(
   fetchHealth: () => Promise<unknown>,
@@ -519,7 +524,7 @@ export async function loadWorkerHealthStatus(
   }
 }
 
-/** Loading / error rows for Scheduled worker health. Ready detail is rendered by the panel hero. */
+/** Loading, load error, and source-aware runtime status rows for the Scheduled panel. */
 export function WorkerHealthStatusRows({
   state,
   onRetry,
@@ -529,7 +534,35 @@ export function WorkerHealthStatusRows({
   onRetry: () => void;
   onViewLog?: (() => void) | null;
 }) {
-  if (state.status === "ready") return null;
+  if (state.status === "ready") {
+    const health = state.health;
+    const label = health.state === "offline"
+      ? "Worker runtime"
+      : health.state === "local"
+        ? "Local schedule worker"
+        : "Shared persistent-agent worker";
+    const runtimeStatus = health.runtimeReady ? "ready" : "offline";
+    return createElement(
+      "li",
+      {
+        className: "rounded-panel border border-line bg-surface px-4 py-3 text-sm",
+        role: "status",
+        "aria-live": "polite",
+        "data-testid": "worker-health-status",
+        "data-runtime-state": health.state,
+        "data-runtime-source": health.source,
+        "data-runtime-ready": String(health.runtimeReady),
+      },
+      createElement("p", { className: "font-semibold" }, `${label} · ${runtimeStatus}`),
+      createElement("p", { className: "mt-1 text-muted" }, health.detail),
+      createElement(
+        "div",
+        { className: "mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" },
+        createElement("span", { "data-testid": "worker-configuration-readiness" }, `Configuration readiness: ${health.configurationReadiness.replaceAll("_", " ")}`),
+        createElement("span", { "data-testid": "worker-service-connectivity" }, `Service connectivity: ${health.serviceConnectivity.replaceAll("_", " ")}`),
+      ),
+    );
+  }
   return FleetListStatusRowsInner({
     state,
     loadingCopy: WORKER_HEALTH_LOADING_COPY,

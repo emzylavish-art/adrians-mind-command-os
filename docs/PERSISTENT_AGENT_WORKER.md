@@ -8,7 +8,7 @@ This is a separate, long-lived worker process for tasks explicitly queued with `
 - Advances permitted local workspace steps and checkpoints the run after each pass.
 - Runs a model step only when the owner has granted the exact, current one-use approval for that step. Background model dispatch is **free-only**; paid model calls are disabled.
 - Pauses at the configured owner check-in time, duration deadline or model-call limit.
-- Respects the shared emergency stop and writes hosted worker heartbeat/health data.
+- Respects the shared emergency stop and writes shared-database worker heartbeat/health data.
 
 ## Explicit limitations
 
@@ -17,6 +17,16 @@ This is a separate, long-lived worker process for tasks explicitly queued with `
 - Model calls require an exact owner approval for each model step. The worker does not invent or broaden approval.
 - Paid model execution, per-task monetary spend ceilings beyond the existing owner financial policy, self-critique loops and multiday replay are not enabled by this worker.
 - A script being present in GitHub does not mean a worker is running. A hosted process must be provisioned and its heartbeat verified separately.
+
+## Runtime-readiness evidence
+
+The Scheduled panel reports a source-specific worker heartbeat, not a general integration-ready state:
+
+- A fresh local status file identifies the local schedule-worker process.
+- A fresh shared-database row identifies the persistent-agent worker process.
+- A missing, stopped, invalid, or stale heartbeat means runtime readiness is not established.
+
+Configuration readiness and provider/service connectivity are reported as **not checked** by this probe. A shared-database heartbeat does not establish the process's physical hosting location, prove that a provider is reachable, or verify that a task succeeded. The worker runtime and provider connections must be verified independently.
 
 ## Host requirements
 

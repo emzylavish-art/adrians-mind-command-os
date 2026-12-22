@@ -28,15 +28,20 @@ describe("worker loop", () => {
     assert.deepEqual(logs, ["overlap", "pass", "shutdown"]);
   });
 
-  it("reads a local heartbeat and does not treat a stale or hosted flag as online", () => {
+  it("uses trusted source-specific freshness and ignores self-reported hosting flags", () => {
     const now = Date.parse("2026-04-01T12:00:00.000Z");
-    const fresh = interpretWorkerHealth({ running: true, heartbeatAt: "2026-04-01T11:59:30.000Z", hosted: true }, now, 60_000);
+    const fresh = interpretWorkerHealth({ source: "local_schedule_worker", running: true, heartbeatAt: "2026-04-01T11:59:30.000Z" }, now, 60_000);
     assert.equal(fresh.state, "local");
-    assert.equal(fresh.hosted, false);
-    const stale = interpretWorkerHealth({ running: true, heartbeatAt: "2026-04-01T11:00:00.000Z" }, now, 60_000);
+    assert.equal(fresh.runtimeReady, true);
+    const shared = interpretWorkerHealth({ source: "shared_persistent_worker", running: true, heartbeatAt: "2026-04-01T11:59:30.000Z" }, now, 60_000);
+    assert.equal(shared.state, "shared");
+    assert.equal(shared.runtimeReady, true);
+    const untrusted = interpretWorkerHealth({ running: true, heartbeatAt: "2026-04-01T11:59:30.000Z", hosted: true }, now, 60_000);
+    assert.equal(untrusted.state, "offline");
+    const stale = interpretWorkerHealth({ source: "local_schedule_worker", running: true, heartbeatAt: "2026-04-01T11:00:00.000Z" }, now, 60_000);
     assert.equal(stale.state, "offline");
-    const oneShot = interpretWorkerHealth({ running: false, heartbeatAt: "2026-04-01T11:59:30.000Z" }, now, 60_000);
+    const oneShot = interpretWorkerHealth({ source: "local_schedule_worker", running: false, heartbeatAt: "2026-04-01T11:59:30.000Z" }, now, 60_000);
     assert.equal(oneShot.state, "offline");
-    assert.match(interpretWorkerHealth(null, now, 60_000).detail, /background execution is unverified/i);
+    assert.equal(interpretWorkerHealth(null, now, 60_000).runtimeReady, false);
   });
 });

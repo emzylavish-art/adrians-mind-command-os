@@ -68,6 +68,17 @@ const sampleApproval: PcApprovalRow = {
   expiresAt: "2099-01-01T00:00:00.000Z",
 };
 
+function workerHealthPayload(state: "offline" | "local" | "shared", detail: string) {
+  return {
+    state,
+    source: state === "local" ? "local_schedule_worker" : state === "shared" ? "shared_persistent_worker" : "unknown",
+    runtimeReady: state !== "offline",
+    configurationReadiness: "not_checked",
+    serviceConnectivity: "not_checked",
+    detail,
+  };
+}
+
 describe("MCP list: loading / empty / error are distinct", () => {
   it("loading renders a busy status row, never the empty copy or a banner", () => {
     const html = renderServers({ status: "loading" });
@@ -403,28 +414,48 @@ describe("Worker health status: offline vs load error", () => {
     assert.doesNotMatch(html, /failure-banner|failure-retry/);
   });
 
-  it("honest offline detail is ready, not an error banner", async () => {
-    const state = await loadWorkerHealthStatus(async () => ({
-      state: "offline",
-      detail: "No worker process is running. Schedules stay saved. Nothing is running in the background.",
-      localOnly: true,
-      hosted: false,
-    }));
+  it("renders offline runtime readiness as a status row, not a load error", async () => {
+    const state = await loadWorkerHealthStatus(async () => workerHealthPayload("offline", "No fresh heartbeat is available."));
     assert.equal(state.status, "ready");
     if (state.status !== "ready") return;
-    assert.equal(state.health.state, "offline");
-    assert.equal(renderWorkerHealth(state), "");
+    const html = renderWorkerHealth(state);
+    assert.match(html, /data-testid="worker-health-status"/);
+    assert.match(html, /data-runtime-state="offline"/);
+    assert.match(html, /Worker runtime · offline/);
+    assert.match(html, /Configuration readiness: not checked/);
+    assert.match(html, /Service connectivity: not checked/);
+    assert.doesNotMatch(html, /failure-banner/);
   });
 
-  it("honest local worker detail is ready", async () => {
-    const state = await loadWorkerHealthStatus(async () => ({
-      state: "local",
-      detail: "A local worker is polling this machine. It is not a hosted worker.",
-      localOnly: true,
-      hosted: false,
-    }));
+  it("renders a fresh local schedule-worker heartbeat distinctly", async () => {
+    const state = await loadWorkerHealthStatus(async () => workerHealthPayload("local", "Local schedule-worker heartbeat is fresh."));
     assert.equal(state.status, "ready");
-    assert.equal(renderWorkerHealth(state), "");
+    if (state.status !== "ready") return;
+    const html = renderWorkerHealth(state);
+    assert.match(html, /data-runtime-state="local"/);
+    assert.match(html, /data-runtime-source="local_schedule_worker"/);
+    assert.match(html, /Local schedule worker · ready/);
+    assert.match(html, /Service connectivity: not checked/);
+  });
+
+  it("renders a fresh shared persistent-agent heartbeat without claiming provider connectivity", async () => {
+    const state = await loadWorkerHealthStatus(async () => workerHealthPayload("shared", "Shared persistent-agent heartbeat is fresh."));
+    assert.equal(state.status, "ready");
+    if (state.status !== "ready") return;
+    const html = renderWorkerHealth(state);
+    assert.match(html, /data-runtime-state="shared"/);
+    assert.match(html, /data-runtime-source="shared_persistent_worker"/);
+    assert.match(html, /Shared persistent-agent worker · ready/);
+    assert.match(html, /Configuration readiness: not checked/);
+    assert.match(html, /Service connectivity: not checked/);
+  });
+
+  it("rejects a payload that pairs runtime state with the wrong source", async () => {
+    const state = await loadWorkerHealthStatus(async () => ({
+      ...workerHealthPayload("shared", "Forged shared heartbeat."),
+      source: "local_schedule_worker",
+    }));
+    assert.equal(state.status, "error");
   });
 
   it("malformed payload is an error, not offline", async () => {
@@ -440,10 +471,7 @@ describe("Worker health status: offline vs load error", () => {
     const fetcher = () => {
       calls += 1;
       if (calls === 1) return new Promise(() => {});
-      return Promise.resolve({
-        state: "offline" as const,
-        detail: "No worker process is running. Schedules stay saved. Nothing is running in the background.",
-      });
+      return Promise.resolve(workerHealthPayload("offline", "No fresh heartbeat is available."));
     };
     let state = await loadWorkerHealthStatus(fetcher, { timeoutMs: 30 });
     assert.equal(state.status, "error");

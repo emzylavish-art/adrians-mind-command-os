@@ -817,7 +817,7 @@ export function FleetPanel({
           <img src="/brand/logo-mark.jpg" alt="" className="size-8 rounded-lg" />
           <div>
             <h2 className="font-display text-3xl font-bold">Scheduled</h2>
-            <p className="text-sm text-muted">Jobs wait on this device. Nothing runs until you start it.</p>
+            <p className="text-sm text-muted">Saved schedules remain saved. The status below reports worker runtime only; configuration readiness and provider connectivity are not checked here.</p>
           </div>
         </div>
         <ul className="mb-2 space-y-2">

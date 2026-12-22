@@ -21,7 +21,7 @@ This backlog converts the intended system into verifiable engineering work. It i
 - [ ] Complete agent registry policy: explicit permission tiers, spend/model-call budgets, and configurable delegation limits remain open. Agent role/prompt-version/tool allowlist, step budget, and `maxConcurrentRuns` are represented in the local Fleet registry; those fields do not define complete permission or cost policy.
 - [x] Enforce delegation depth and per-agent concurrency in code, not only prompts — depth is bounded by the task schema and executor; `maxConcurrentRuns` (1–4) is checked before local steps, with earlier same-tick admissions included, and before durable external/model claims. Live leases and unresolved claims/outcomes count once per run; unresolved outcomes block alternate local/external/model claims. Durable claims serialize in owner transactions; browser snapshots are not distributed locks.
 - [ ] Implement specialist dispatch and result validation; reject malformed or unsupported claims.
-- [ ] Expose runtime readiness separately from configuration readiness and service connectivity.
+- [ ] Expose runtime readiness separately from configuration readiness and service connectivity — the worker-health slice now reports local schedule-worker or shared persistent-agent heartbeat liveness, with configuration and provider connectivity marked not checked. This does not establish physical hosting or complete the broader readiness contract; see [Persistent Agent Worker](PERSISTENT_AGENT_WORKER.md).
 
 ## P2 — Real integration adapters
 

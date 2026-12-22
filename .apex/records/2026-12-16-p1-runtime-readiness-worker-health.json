@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make the Scheduled panel report worker runtime readiness from trustworthy heartbeat provenance, visibly distinguishing local and shared-database liveness without conflating it with configuration or provider connectivity.",
+  "constraints": "Work on dashboard/evolution-5h from the verified clean HEAD c756efa3a5b29f52b95db8e2a94c034afcecb42c. Preserve the local worker fallback, shared-database heartbeat, timeout/error states, and existing user-facing failure handling. Never infer provider connectivity or physical hosting from a heartbeat. Do not provision services, add credentials, merge, or deploy.",
+  "sourceOfTruth": "Repository at /home/user/adrians-mind-command-os. readLatestWorkerHeartbeat() tags shared-database rows as shared_persistent_worker; readWorkerStatusFile() overrides local JSON metadata with local_schedule_worker. interpretWorkerHealth() fails closed for untrusted sources, invalid/stale/future/missing/stopped heartbeats. The Scheduled panel's WorkerHealthStatusRows renders offline/local/shared results and explicitly labels configuration readiness and service connectivity not checked. The broader P1 readiness backlog checkbox remains open.",
+  "scope": "Add server-derived source tags for shared-database and local-file heartbeats, overriding any source/hosting claims inside local JSON. Interpret fresh local and shared-database heartbeats as distinct runtime states; fail closed for unknown, stale, excessively future, stopped, or malformed signals. Add explicit runtime readiness and serviceConnectivity: not_checked, render offline/local/shared status in the Scheduled panel, and document that this is heartbeat evidence only. Update the P1 backlog with this partial progress but leave the general runtime-readiness item open. Do not modify provider configuration or connectivity checks.",
+  "acceptanceCriteria": [
+    "The shared database reader attaches trusted shared-database provenance; the local-file reader attaches local-file provenance and overrides any self-reported source or hosted flag. Unknown provenance cannot produce a ready runtime state.",
+    "A fresh valid heartbeat reports a distinct local or shared-database runtime state; missing, stopped, invalid, stale, or excessively future heartbeats report offline. The result exposes runtime readiness separately and states that service connectivity is not checked.",
+    "The Scheduled panel visibly renders offline, local, and shared-database health instead of dropping successful probe results, and its copy does not imply all jobs only run on-device.",
+    "Regression tests cover trusted/untrusted provenance, freshness boundaries, local fallback, shared-database heartbeat interpretation, malformed client payloads, and visible UI output.",
+    "Documentation records the limited heartbeat evidence and keeps the broad P1 runtime/configuration/connectivity readiness item open.",
+    "Run focused worker-heartbeat and UI status suites, relevant type/lint checks, APEX staged gate, and final diff review; push the verified feature-branch work and confirm the remote head. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "Implemented source-aware heartbeat interpretation and server-assigned provenance; stale, invalid, future, stopped, missing, or unknown evidence fails closed. The Scheduled panel now displays successful offline/local/shared runtime state and separately labels configuration/service connectivity as not checked. Added regression coverage and updated readiness-limitation documentation.",
+    "files": [
+      "src/components/mind/fleet-panels.tsx",
+      "src/lib/mind/mcp-list-state.test.ts",
+      "src/lib/mind/mcp-list-state.ts",
+      "src/lib/mind/worker-health.test.ts",
+      "src/lib/mind/worker-health.ts",
+      "src/lib/mind/worker-heartbeat.server.test.ts",
+      "src/lib/mind/worker-heartbeat.server.ts",
+      "src/lib/mind/worker-loop.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/IMPLEMENTATION_BACKLOG.md",
+      "docs/PERSISTENT_AGENT_WORKER.md"
+    ]
+  },
+  "verification": [
+    "PASS — Focused tests: NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 src/lib/mind/worker-health.test.ts src/lib/mind/worker-loop.test.ts src/lib/mind/worker-heartbeat.server.test.ts src/lib/mind/mcp-list-state.test.ts; 53/53 tests passed. A temporary TypeScript loader was used because this host is Node 20.20.2 and lacks the repository test runner's --experimental-strip-types support.",
+    "PASS — Focused TypeScript check: ./node_modules/.bin/tsc --noEmit --pretty false -p .tmp-apex-worker-readiness-tsconfig.json; no diagnostics. The temporary config covered all eight changed TypeScript/TSX source and test files plus their imports and was removed after verification. Full npm run typecheck was not rerun because prior repository attempts exhausted Node heap at default and 1,200 MB settings.",
+    "PASS — Targeted ESLint on all eight changed TypeScript/TSX files: 0 errors; 3 react-hooks/exhaustive-deps warnings in unchanged FleetPanel effects at lines 333, 456, and 465.",
+    "PASS — npm run build completed. The build emitted existing broad bundler warnings (externalized Node modules, eval, large chunks, and module directives); no build error occurred.",
+    "PASS — npm run check:architecture; no violations.",
+    "PASS — npm run apex:skill:check; all 11 required discovery entry points verified.",
+    "PASS — python -m json.tool .apex/records/2026-12-16-p1-runtime-readiness-worker-health.json and git diff --check.",
+    "PASS — npm run apex:guard validated the staged change set: all 8 changed engineering files are exactly declared in this record; git diff --cached --check passed. Final staged diff review is complete."
+  ],
+  "risks": "A heartbeat proves only that the reporting worker recently wrote status to its local file or shared database. A shared-database heartbeat does not prove the process's physical host location, app configuration readiness, provider credentials, provider/service connectivity, or successful task execution. The broad P1 readiness item remains open. The full-project test runner and typecheck were not used on this host; focused regression tests and targeted type checking passed. No service was provisioned and no merge or deployment is permitted.",
+  "missionState": {
+    "state": "VERIFIED",
+    "phase": "verification-and-delivery",
+    "lastSuccessfulAction": "Focused regression suites passed 53/53; focused tsc, targeted ESLint (0 errors), production build, architecture check, APEX skill check, staged APEX gate, JSON validation, and whitespace check completed.",
+    "lastFailedAction": "The first focused tsc run found TS2322 source-literal widening in worker-health.ts. Added an explicit WorkerHealthSnapshot source annotation; the targeted tsc rerun passed. Earlier broad grep timeout was avoided with targeted inspection.",
+    "nextAction": "Commit the verified change set, push dashboard/evolution-5h, and confirm the remote head without merging or deploying."
+  }
+}

@@ -88,9 +88,7 @@ export async function readLatestWorkerHeartbeat(sql: Sql): Promise<WorkerFile | 
   if (!heartbeatAt) return null;
   return {
     running: row.running === true,
-    hosted: true,
-    localOnly: false,
-    mode: "persistent-shared-postgres",
+    source: "shared_persistent_worker",
     heartbeatAt,
     lastPassAt: iso(row.last_pass_at),
     owners: Number(row.owners) || 0,
@@ -103,7 +101,7 @@ export async function readLatestWorkerHeartbeat(sql: Sql): Promise<WorkerFile | 
   };
 }
 
-/** Prefer the shared hosted heartbeat; the local file remains the local-worker fallback. */
+/** Prefer the shared persistent-agent heartbeat; the local schedule-worker file remains the fallback. */
 export async function readWorkerStatusFile(): Promise<WorkerFile | null> {
   try {
     const { dbSource, getSql } = await import("../db.ts");
@@ -115,7 +113,10 @@ export async function readWorkerStatusFile(): Promise<WorkerFile | null> {
     // A not-yet-applied heartbeat migration must not be mistaken for a live worker.
   }
   try {
-    return JSON.parse(readFileSync(".data/worker-status.json", "utf8")) as WorkerFile;
+    const local: unknown = JSON.parse(readFileSync(".data/worker-status.json", "utf8"));
+    if (!local || typeof local !== "object" || Array.isArray(local)) return null;
+    // Source is assigned by the server-side file path, never by JSON metadata such as hosted=true.
+    return { ...(local as WorkerFile), source: "local_schedule_worker" };
   } catch {
     return null;
   }

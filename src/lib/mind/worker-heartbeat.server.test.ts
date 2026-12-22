@@ -53,7 +53,7 @@ test("writeWorkerHeartbeat upserts clamped counters and truncates lastError", as
   assert.equal((calls[0].params[11] as string).length, 240);
 });
 
-test("readLatestWorkerHeartbeat returns normalized hosted heartbeat or null", async () => {
+test("readLatestWorkerHeartbeat returns normalized shared-database heartbeat or null", async () => {
   const empty = fakeSql([]);
   assert.equal(await readLatestWorkerHeartbeat(empty.sql), null);
 
@@ -86,9 +86,7 @@ test("readLatestWorkerHeartbeat returns normalized hosted heartbeat or null", as
   const result = await readLatestWorkerHeartbeat(valid.sql);
   assert.deepEqual(result, {
     running: true,
-    hosted: true,
-    localOnly: false,
-    mode: "persistent-shared-postgres",
+    source: "shared_persistent_worker",
     heartbeatAt: "2026-12-15T12:00:00.000Z",
     lastPassAt: "2026-12-15T11:59:30.000Z",
     owners: 2,
@@ -99,6 +97,11 @@ test("readLatestWorkerHeartbeat returns normalized hosted heartbeat or null", as
     passCount: 10,
     lastError: "e".repeat(240),
   });
+  const health = interpretWorkerHealth(result, Date.parse("2026-12-15T12:00:30.000Z"), 90_000);
+  assert.equal(health.state, "shared");
+  assert.equal(health.runtimeReady, true);
+  assert.equal(health.configurationReadiness, "not_checked");
+  assert.equal(health.serviceConnectivity, "not_checked");
 });
 
 test("readWorkerStatusFile reads local status file and returns null when missing or malformed", async () => {
@@ -114,15 +117,20 @@ test("readWorkerStatusFile reads local status file and returns null when missing
 
     writeFileSync(
       join(dir, ".data", "worker-status.json"),
-      JSON.stringify({ running: true, heartbeatAt: "2026-12-15T12:05:00.000Z", localOnly: true }),
+      JSON.stringify({ running: true, heartbeatAt: "2026-12-15T12:05:00.000Z", source: "shared_persistent_worker", hosted: true, localOnly: false }),
     );
     const local = await readWorkerStatusFile();
     assert.equal(local?.running, true);
-    assert.equal(local?.localOnly, true);
+    assert.equal(local?.source, "local_schedule_worker");
+    assert.equal(local?.hosted, true);
     assert.equal(local?.heartbeatAt, "2026-12-15T12:05:00.000Z");
 
     const now = Date.parse("2026-12-15T12:05:30.000Z");
-    assert.equal(interpretWorkerHealth(local, now, 90_000).state, "local");
+    const localHealth = interpretWorkerHealth(local, now, 90_000);
+    assert.equal(localHealth.state, "local");
+    assert.equal(localHealth.runtimeReady, true);
+    assert.equal(localHealth.configurationReadiness, "not_checked");
+    assert.equal(localHealth.serviceConnectivity, "not_checked");
     assert.equal(interpretWorkerHealth(local, now + 120_000, 90_000).state, "offline");
     assert.equal(interpretWorkerHealth(local, now - 60_000, 90_000).state, "offline");
     assert.equal(interpretWorkerHealth(null, now, 90_000).state, "offline");
