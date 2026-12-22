@@ -13,8 +13,8 @@ function mountedHandlers(fetcher: typeof fetch) {
   const body = ts.transpileModule(`
     let props = { selectedId: "A", selected: "A.ts", text: "alpha", busy: false };
     let cursor = 5;
-    const toolAttempt = { current: null }, selection = { current: { id: "A", text: "alpha", cursor } };
-    let debugAllowed = true; const breakLine = 1;
+    let toolScope = "A"; let debugAllowed = true; const breakLine = 1;
+    const toolAttempt = { current: null }, selection = { current: { scope: toolScope, text: "alpha", cursor, breakLine } };
     const state = { completions: [], notice: "", debug: "", busy: false };
     const setToolBusy = value => { state.busy = value; };
     const setToolNotice = value => { state.notice = value; };
@@ -22,7 +22,7 @@ function mountedHandlers(fetcher: typeof fetch) {
     const setDebugText = value => { state.debug = value; };
     ${toolBody}
     return { complete: () => runTool("complete"), debug: () => runTool("debug"), state,
-      select(id, text) { ${resetBody} cursor = text.length; props = { ...props, selectedId: id, selected: id + ".ts", text }; selection.current = { id, text, cursor }; },
+      select(id, text) { ${resetBody} cursor = text.length; props = { ...props, selectedId: id, selected: id + ".ts", text }; toolScope = id; selection.current = { scope: toolScope, text, cursor, breakLine }; },
       move(position) { cursor = position; selection.current.cursor = position; },
       disableDebug() { debugAllowed = false; }
     };
@@ -50,7 +50,7 @@ test("C5 completion uses the cursor position and ignores a late response after i
   h.move(8);
   finish(Response.json({ ok: true, completions: ["alpha"] })); await pending;
   assert.deepEqual(h.state.completions, []);
-  assert.match(h.state.notice, /cursor changed/);
+  assert.match(h.state.notice, /cursor or breakpoint changed/);
 });
 
 test("C5 completion handler clears old results and reports empty or malformed responses", async () => {
