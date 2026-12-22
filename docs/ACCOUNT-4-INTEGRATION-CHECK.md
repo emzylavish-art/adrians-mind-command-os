@@ -27,8 +27,10 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    atomic across queue and draft/attachment storage; approve a shared persistence
    contract before claiming durable recovery.
 4. Verify Speak playback and interruption on supported real devices, with actual
-   output and a real provider where authorized. Account 4's PCM browser probe was
-   silent/muted and its exceptional cases used stubs. Live PCM rate is unchanged.
+   output and a real provider where authorized. Account 4's PCM and recorded-audio
+   browser probes were silent/muted, and exceptional cases used stubs. Recorded
+   playback now distinguishes interruption and stops when muted; test this in the
+   full app and confirm device behavior. Live PCM rate is unchanged.
    Account 1 owns the approved account-scoped numeric playback-rate preference,
    validation and migration from slow/natural/brisk; check the newer pace and
    microphone activation partial-save warnings with session-only storage. The current 0.75–3× selector

@@ -9888,7 +9888,7 @@ ${message.content}`;
         onStopSelected={interruptSpeakPlayback}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };
-          if (muted || volume === 0) browserPlaybackAbort.current?.abort();
+          if (muted || volume === 0) { browserPlaybackAbort.current?.abort(); sharedAudioOutput.stopHtmlAudio(); }
         }}
         onLive={() => {
           setSpeakCall((current) => ({ ...current, error: "" }));

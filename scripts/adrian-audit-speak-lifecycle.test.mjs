@@ -68,7 +68,7 @@ function fixture(overrides = {}) {
       cancel: () => { calls.cancel++; }, // Deliberately emits no onend/onerror.
     } }),
     voiceSession: { current: null }, listenMintAbortRef: { current: null }, auxiliaryHistory: { current: null },
-    sharedAudioOutput: { playMpegBase64: async () => "ended", getReadAloudRate: (fallback) => fallback },
+    sharedAudioOutput: { playMpegBase64: async () => "ended", stopHtmlAudio: () => {}, getReadAloudRate: (fallback) => fallback },
     reportFailure: (message) => calls.failures.push(message), clearFailure: () => {},
     setFailure: () => {}, classifyHonestFailure: () => null, resolveXaiVoiceId: (value) => value,
     ...overrides,
@@ -371,5 +371,21 @@ test("interrupted recorded playback is not reported as spoken", async () => {
     const result = await host.speak("saved answer");
     if (playback === "ended") assert.deepEqual(result, { ok: true, speech: "played" });
     else { assert.equal(result.ok, false); assert.match(result.error, /Playback was interrupted/); assert.match(host.calls.notices.at(-1), /Playback was interrupted/); }
+  }
+});
+
+test("muting an active recorded reply stops playback rather than marking the unheard remainder spoken", async () => {
+  for (const [muted, volume] of [[true, 0.5], [false, 0]]) {
+    const playback = deferred(), started = deferred(); let stops = 0;
+    const host = fixture({
+      preferenceStorage: { setItem: () => {}, getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "xai" }) : null },
+      sharedAudioOutput: { getReadAloudRate: fallback => fallback, playMpegBase64: async () => { started.resolve(); return playback.promise; }, stopHtmlAudio: () => { stops++; playback.resolve("interrupted"); } },
+    });
+    const pending = host.speak("saved answer"); await started.promise;
+    const attribute = find(commandSource, (node) => ts.isJsxAttribute(node) && node.name.getText(commandSource) === "onOutputSettings");
+    const changeOutput = bind(attribute.initializer.expression, commandSource, host.context);
+    changeOutput(muted, volume);
+    const result = await pending;
+    assert.equal(stops, 1); assert.equal(result.ok, false); assert.match(result.error, /Playback was interrupted/);
   }
 });
