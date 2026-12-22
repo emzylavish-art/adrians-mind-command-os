@@ -1020,6 +1020,11 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (submittingBuild.current || active) return;
     submittingBuild.current = true;
     const selectedBuffer = buffersRef.current[selectedFile];
+    if (!selectedBuffer && !runtimeChoice && companion.ok !== true) {
+      submittingBuild.current = false;
+      setNotice("Runtime status could not be confirmed. Refresh status or explicitly select the intended runtime before running this task.");
+      return;
+    }
     if (!selectedBuffer && !runtimeChoice && (companion.onlineAgentIds?.length ?? 0) > 1) {
       submittingBuild.current = false;
       setNotice("Open a file on the intended computer before running this task.");
@@ -1646,7 +1651,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               {companion.hostedBuild && <option value={companion.hostedBuild.id} disabled={!projectId || !companion.hostedBuild.ready}>Isolated hosted Build worker {companion.hostedBuild.ready ? "· ready" : "· unavailable"}</option>}
             </select>
           </label>
-          <p className="text-xs text-muted">{companion.hostedBuild ? "Hosted execution uses a separate project-isolated worker. Account files and runner files are distinct." : "No dedicated hosted coding worker is configured for this account."}</p>
+          <p className="text-xs text-muted">{companion.ok === undefined ? "Checking hosted worker status…" : companion.ok !== true ? "Hosted worker status could not be confirmed." : companion.hostedBuild ? "Hosted execution uses a separate project-isolated worker. Account files and runner files are distinct." : "No dedicated hosted coding worker was reported at the last check."}</p>
           <div className="mt-3 flex gap-2"><input value={cwd} readOnly={Boolean(runtimeChoice && runtimeChoice === companion.hostedBuild?.id)} onChange={(event) => setCwd(event.target.value)} placeholder={projectId ? "Optional approved PC path; blank opens saved project files" : "Optional local path, or leave blank for the hosted workspace"} className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Approved workspace path" /><button type="button" disabled={fileBusy} onClick={() => void browseWorkspace()} className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm disabled:opacity-50"><FolderOpen className="size-4" />{fileBusy ? "Loading…" : "Browse"}</button></div>
           <div className="mt-3 flex flex-wrap gap-2">
           <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search approved workspace" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Workspace search" />

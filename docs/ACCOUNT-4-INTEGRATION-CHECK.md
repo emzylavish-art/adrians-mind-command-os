@@ -48,7 +48,8 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    and malformed/contradictory completion status need an authoritative outcome
    contract before they can be represented reliably as completed vs failed. Review
    Work companion checking/unavailable/reported-online presentation and stale-response
-   guards; browser testing used mocked status, not a paired PC. Review Git
+   guards, including the block on an implicit default runtime when status is
+   unknown; browser testing used mocked status, not a paired PC. Review Git
    single-flight, project-scoped results, uncertain mutation warnings and
    the session-only acknowledgement gate; browser checks used mocked endpoints. Review terminal approval
    single-flight, exact-command checks, uncertain outcome warnings, acknowledgement
