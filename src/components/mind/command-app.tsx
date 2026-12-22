@@ -3101,13 +3101,11 @@ const controlsPopoverAnchor = useCallback(() => {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
-      setResearchCitations(result.citations);
-      setResearchReportQuestion(query);
       if (!result.ok) {
         const message = result.error;
         reportFailure(message, "research_failed", "search", null, "none", null, { operationId, subsystem: "research", stage: "response", operationKind: "generation", retryPolicy: "review", outcome: result.partial ? "partial" : "unknown", provider: result.route?.provider, bindings: { chatId: chat.id, reportId: result.persistence?.reportId, revision: result.route?.configurationRevision }, temporary: chat.temporary });
-        recordToolTurn(chat, query, result.error, undefined, { tool: "web_search", ok: false, action });
-        setResearchNote(result.error);
+        const partialSources = result.partial ? result.citations.map((item) => `- ${item.title} — ${item.url}`) : [];
+        recordToolTurn(chat, query, [message, ...(partialSources.length ? ["Partial sources returned:", ...partialSources] : [])].join("\n"), undefined, { tool: "web_search", ok: false, action });
         return;
       }
       const lines = [
@@ -3115,7 +3113,6 @@ const controlsPopoverAnchor = useCallback(() => {
         ...result.citations.map((item) => `- ${item.title} — ${item.url}`),
       ];
       recordToolTurn(chat, query, lines.join("\n"), undefined, { tool: "web_search", ok: true, action }, result.citations.length ? "web_search" : undefined);
-      setResearchNote(result.summary || "");
       setNotice(`Research kept ${result.citations.length} http(s) citation${result.citations.length === 1 ? "" : "s"}.`);
     } catch {
       if (turnOwner.current !== draftOwner) return;
@@ -3124,7 +3121,6 @@ const controlsPopoverAnchor = useCallback(() => {
       const message = "The search response could not be confirmed. Check research history before retrying; citations may have been saved.";
       reportFailure(message, "research_failed", "search", null, "none", null, { operationId, subsystem: "research", stage: "response", operationKind: "generation", retryPolicy: "review", outcome: "unknown", bindings: { chatId: chat.id }, temporary: chat.temporary });
       recordToolTurn(chat, query, message, undefined, { tool: "web_search", ok: false, action });
-      setResearchNote(message);
     }
   }
 
