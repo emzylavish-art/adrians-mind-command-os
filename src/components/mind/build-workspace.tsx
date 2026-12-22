@@ -286,6 +286,13 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [mode, setMode] = useState<"default" | "plan" | "auto">("default");
   const [buildReceipt, setBuildReceipt] = useState<BuildStoredReceipt | null>(null);
   const [sessionId, setSessionId] = useState("");
+  const sessionRef = useRef(sessionId);
+  sessionRef.current = sessionId;
+  const sessionCloseFlight = useRef(false);
+  const sessionCloseReview = useRef(false);
+  const [sessionCloseBusy, setSessionCloseBusy] = useState(false);
+  const [sessionCloseNeedsReview, setSessionCloseNeedsReview] = useState(false);
+  const [sessionCloseNotice, setSessionCloseNotice] = useState<string | null>(null);
   const planScope = props.ownerId && !props.halted && !props.freeOnly && !sourceChatId
     ? JSON.stringify([props.ownerId, projectId, cwd, branch, mode, planningTier ?? props.sharedTier ?? "Heavy", selectedFile]) : null;
   const planningContext = useMemo(() => ({ scope: planScope, buffers }), [planScope, buffers]);
@@ -1322,16 +1329,31 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function endCodingSession() {
-    if (!sessionId) return;
+    if (!sessionId || sessionCloseFlight.current || sessionCloseReview.current) return;
+    sessionCloseFlight.current = true;
+    setSessionCloseBusy(true);
+    setSessionCloseNotice(null);
+    const generation = workScope.current.generation;
+    const requestedSession = sessionId;
+    const current = () => mounted.current && workScope.current.generation === generation && sessionRef.current === requestedSession;
     try {
-      const response = await fetch("/api/mind/build/session", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close", resumeSessionId: sessionId, expectedOwnerId: props.ownerId }) });
-      const data = (await response.json()) as { ok?: boolean; closed?: boolean; error?: string };
-      if (!response.ok || !data.ok) { setNotice(data.error || "The coding process was not closed."); return; }
-      sessionStorage.removeItem(liveKey);
-      setSessionId("");
-      setNotice(data.closed ? "The coding process for this session was closed." : "No coding process was still running.");
+      const response = await fetch("/api/mind/build/session", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close", resumeSessionId: requestedSession, expectedOwnerId: props.ownerId }) });
+      const data: unknown = await response.json();
+      if (!current()) return;
+      if (!response.ok || !data || typeof data !== "object" || !("ok" in data) || data.ok !== true || !("sessionId" in data) || data.sessionId !== requestedSession || !("closed" in data) || typeof data.closed !== "boolean") throw new Error("Unconfirmed close response");
+      sessionCloseReview.current = true;
+      setSessionCloseNeedsReview(true);
+      setSessionCloseNotice(data.closed
+        ? "The server reports a close was requested for this coding session. Process exit is not confirmed. Keep the session reference and check the runtime before continuing."
+        : "The server did not find this session in its current registry. That does not confirm the process stopped. Keep the session reference and check the runtime before continuing.");
     } catch {
-      setNotice("The coding process could not be closed.");
+      if (!current()) return;
+      sessionCloseReview.current = true;
+      setSessionCloseNeedsReview(true);
+      setSessionCloseNotice("The close outcome is unconfirmed. The request may have reached the server; keep the session reference and check the runtime before continuing.");
+    } finally {
+      sessionCloseFlight.current = false;
+      if (mounted.current) setSessionCloseBusy(false);
     }
   }
 
@@ -1726,7 +1748,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
                 <BuildArtifactLink artifact={buildReceipt.artifact} runId={job.id} projectId={projectId} />
                 <a href={buildRunPath(projectId, job.id)} className="block min-h-11 underline">Open saved Build result</a>
               </div>}
-              {sessionId ? <button type="button" onClick={() => void endCodingSession()} className="min-h-10 rounded-panel border border-line px-3 text-sm">End coding session</button> : null}
+              {sessionId ? <div className="space-y-2"><p className="break-all text-xs text-muted">Coding session reference: {sessionId}</p><button type="button" disabled={sessionCloseBusy || sessionCloseNeedsReview} onClick={() => void endCodingSession()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{sessionCloseBusy ? "Requesting close…" : "End coding session"}</button></div> : null}
+              {sessionCloseNotice ? <p role="status" className="break-words text-sm text-warning">{sessionCloseNotice}</p> : null}
+              {sessionCloseNeedsReview ? <button type="button" disabled={sessionCloseBusy} onClick={() => { sessionCloseReview.current = false; setSessionCloseNeedsReview(false); setSessionCloseNotice("The previous close outcome remains unconfirmed. Check the runtime before requesting another close."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the close outcome is unconfirmed</button> : null}
               {job?.error ? <p className="text-sm text-danger" role="alert">{job.error}</p> : null}
             </> : null}
             {panel === "timeline" && (events.length ? <div className="max-h-96 overflow-auto"><RunActivity label="Build execution activity" rows={events.map(item => ({
