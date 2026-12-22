@@ -9,8 +9,8 @@ function compile(name, context) {
   return new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
 }
 function fixture(fetch) {
-  const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false }, reference: null, busy: false, calls: 0 };
-  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalFlight: { current: false }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
+  const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false }, reference: null, review: false, busy: false, calls: 0 };
+  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalNeedsReview: false, terminalFlight: { current: false }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalNeedsReview: value => { state.review = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
   return { context, state };
 }
 
@@ -20,7 +20,7 @@ test("terminal approval dispatch is single-flight and a lost response cannot be 
   const pending = run(); await run(); assert.equal(state.calls, 1); assert.equal(state.approval, null); assert.equal(state.busy, true);
   reject(Error("lost response")); await pending;
   assert.equal(state.busy, false); assert.equal(state.approval, null); assert.deepEqual(state.reference, { id: "id", command: "reviewed command", hosted: false }); assert.deepEqual(state.history, []);
-  assert.match(state.notice, /outcome is unconfirmed/); assert.match(state.notice, /history before issuing/);
+  assert.equal(state.review, true); assert.match(state.notice, /outcome is unconfirmed/); assert.match(state.notice, /history before issuing/);
 });
 
 test("terminal responses do not turn malformed or failed outcomes into completion", async () => {
@@ -31,8 +31,8 @@ test("terminal responses do not turn malformed or failed outcomes into completio
     resolve({ ok: scenario !== "error", json: async () => scenario === "malformed" ? {} : scenario === "invalid-output" ? { ok: true, text: { unexpected: true } } : scenario === "error" ? { ok: false, error: "Runtime detail" } : { ok: true, text: "fixture output" } });
     await pending;
     if (scenario === "owner-changed") { assert.equal(state.output, ""); assert.deepEqual(state.history, []); continue; }
-    if (scenario === "success") { assert.equal(state.history.length, 1); assert.match(state.notice, /reported completion/); }
-    else { assert.deepEqual(state.history, []); assert.match(state.notice, /outcome may be unconfirmed/); if (scenario === "error") assert.match(state.notice, /Runtime detail/); }
+    if (scenario === "success") { assert.equal(state.review, false); assert.equal(state.history.length, 1); assert.match(state.notice, /reported completion/); }
+    else { assert.equal(state.review, true); assert.deepEqual(state.history, []); assert.match(state.notice, /outcome may be unconfirmed/); if (scenario === "error") assert.match(state.notice, /Runtime detail/); }
   }
 });
 
@@ -65,4 +65,13 @@ test("terminal and Git error notices are rendered inside their visible editor pa
   assert.match(source, /terminalApproval\.hosted \? "hosted workspace" : "paired computer"/);
   assert.match(source, /Approval discarded from this view\. It may remain pending/);
   assert.match(source, /Last submitted approval reference/);
+});
+
+test("an unconfirmed terminal outcome blocks new approvals until explicitly acknowledged", async () => {
+  const { context, state } = fixture(async () => { throw Error("should not dispatch"); });
+  context.terminalNeedsReview = true;
+  await compile("approveTerminal", context)(); assert.equal(state.calls, 0); assert.match(state.notice, /previous terminal outcome is unconfirmed/);
+  context.terminalApproval = null;
+  await compile("requestTerminalApproval", context)(); assert.equal(state.calls, 0); assert.match(state.notice, /previous terminal outcome is unconfirmed/);
+  assert.match(file.text, /I understand the outcome is unconfirmed/);
 });
