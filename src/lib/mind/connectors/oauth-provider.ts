@@ -517,7 +517,16 @@ export async function revocationSucceeded(style: RevokeStyle, response: Awaited<
   if (style === "github_basic") return response.status === 204;
   if (style === "form_token" || style === "notion_basic") return response.status === 200;
   if (style === "slack_auth_revoke") {
-    const result = await response.json().catch(() => null) as { ok?: unknown; revoked?: unknown } | null;
+    let result: { ok?: unknown; revoked?: unknown } | null = null;
+    try {
+      result = await response.json() as { ok?: unknown; revoked?: unknown } | null;
+    } catch (caught) {
+      if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
+        // Our own 10 s deadline aborted the revoke body read: an upstream
+        // timeout, so surface it for the caller's breaker as an outage.
+        throw caught;
+      }
+    }
     return response.status === 200 && result?.ok === true && result.revoked === true;
   }
   return false;

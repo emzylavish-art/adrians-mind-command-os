@@ -289,3 +289,26 @@ test("a 2xx token body-read timeout during renewal records an outage instead of 
   assert.equal(timedOutResult.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "open", "a renewal body-read timeout must stay an outage");
 });
+
+test("a Slack revoke body-read timeout records an outage instead of a reachable answer", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const { oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+  setup();
+  let now = 11_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = oauthExchangeCircuitKey("slack");
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-seed", accountLabel: "slack-team" });
+  const failed = await disconnectProvider(getProvider("slack"), { ownerId: "owner", env, circuits, fetch: async () => reply({}, 503) });
+  assert.equal(failed.revokeOk, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-again", accountLabel: "slack-team" });
+  const timedOut = async () => ({
+    ok: true, status: 200,
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    text: async () => "",
+  });
+  const answer = await disconnectProvider(getProvider("slack"), { ownerId: "owner", env, circuits, fetch: timedOut });
+  assert.equal(answer.revokeOk, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a revoke body-read timeout must stay an outage");
+});
