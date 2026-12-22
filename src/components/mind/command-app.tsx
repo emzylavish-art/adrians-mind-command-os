@@ -3121,7 +3121,7 @@ const controlsPopoverAnchor = useCallback(() => {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
       if (!wsRef.current.chats.some((item) => item.id === chat.id)) return;
-      const message = "The search provider could not be reached. No citations were created.";
+      const message = "The search response could not be confirmed. Check research history before retrying; citations may have been saved.";
       reportFailure(message, "research_failed", "search", null, "none", null, { operationId, subsystem: "research", stage: "response", operationKind: "generation", retryPolicy: "review", outcome: "unknown", bindings: { chatId: chat.id }, temporary: chat.temporary });
       recordToolTurn(chat, query, message, undefined, { tool: "web_search", ok: false, action });
       setResearchNote(message);
