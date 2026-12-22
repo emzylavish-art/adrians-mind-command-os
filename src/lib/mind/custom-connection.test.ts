@@ -1137,3 +1137,66 @@ it("releases a half-open MCP call trial before a local catalogue write throws on
   delete process.env.CONNECTOR_TOKEN_SECRET;
   resetRegistryStoreForTests();
 });
+
+it("a caller abort during a custom connection call or discovery releases the half-open trial instead of recording an outage", async () => {
+  resetRegistryStoreForTests();
+  process.env.CONNECTOR_TOKEN_SECRET = SECRET;
+  const { callCustomConnection } = await import("./custom-connection.ts");
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const db = memoryDb();
+  db.rows.push({
+    user_id: "owner", id: "mcp-abort",
+    record: JSON.stringify({
+      id: "mcp-abort", label: "Abortable", kind: "http", method: "GET", enabled: true,
+      url: "https://mcp.example.test/rpc", protocol: "mcp", state: "ready",
+      operations: [{ name: "status", description: "Status", inputSchema: { type: "object", properties: {} }, compatible: true, revision: "r1", definitionFingerprint: "f".repeat(64) }],
+    }),
+  });
+  let now = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = "owner:owner:mcp:mcp-abort";
+  const d = (extra: Record<string, unknown> = {}) => ({
+    db, userId: "owner", id: "mcp-abort", operation: "status", args: {}, confirmed: true,
+    reviewedRevision: "r1", circuits, circuitKey: key, ...extra,
+  });
+  // Open the breaker with a genuine transport failure.
+  await callCustomConnection(d({ fetch: (async () => { throw new Error("fixture down"); }) as never }) as never);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  // Half-open trial: the caller cancels its own request mid-flight. That says
+  // nothing about the destination, so the trial lease must be released.
+  const controller = new AbortController();
+  const aborted = await callCustomConnection(d({
+    signal: controller.signal,
+    fetch: ((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      setTimeout(() => controller.abort(), 5);
+    })) as never,
+  }) as never);
+  assert.equal(aborted.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort must not re-open the call breaker");
+
+  // Same for MCP discovery: a caller-cancelled initialize releases the trial.
+  now = 30_000_000;
+  db.rows.push({ user_id: "owner", id: "mcp-abort", record: JSON.stringify({
+    id: "mcp-abort", label: "Abortable", kind: "http", enabled: true,
+    url: "https://mcp.example.test/rpc", protocol: "mcp",
+  }) });
+  await refreshMcp(db, "owner", "mcp-abort", {
+    circuits, circuitKey: key, now: () => now,
+    fetch: (async () => { throw new Error("fixture down"); }) as never,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const discoveryController = new AbortController();
+  await refreshMcp(db, "owner", "mcp-abort", {
+    circuits, circuitKey: key, now: () => now, signal: discoveryController.signal,
+    fetch: ((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      setTimeout(() => discoveryController.abort(), 5);
+    })) as never,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort must not re-open the discovery breaker");
+  delete process.env.CONNECTOR_TOKEN_SECRET;
+  resetRegistryStoreForTests();
+});
