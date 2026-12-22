@@ -4,7 +4,7 @@ This is a review prompt, not a claim that Account 4 has been merged into main or
 
 ```text
 Account 1: please review the current Account 4 work on
-arena/79e33edb-adrians-mind-command-os through commit 59da312 (or its actual
+arena/79e33edb-adrians-mind-command-os through commit ab5ef33 (or its actual
 newer head if the branch has advanced). Work in your own authorized checkout and
 follow your branch rules; do not merge, deploy, or assume this branch is already
 in main. Report the exact commit(s), commands, results, skipped checks, and any
@@ -17,8 +17,9 @@ conflicts. Do not represent mocks or local tools as live provider execution.
 2. Run typecheck, architecture, targeted Account 4 scripts, the full test suite,
    and the production build sequentially where resources require it. Report actual
    results rather than using a historical count as a required expected result.
-   Account 4's clean `npm test` at 59da312: 4,509 tests, 4,503 passed, six skipped,
-   zero failed/cancelled. This is not proof of external service operation.
+   Account 4's clean `npm test` at ab5ef33: 4,528 tests, 4,522 passed, six skipped,
+   zero failed/cancelled. Production build passed at ebb7e60 with existing bundling
+   warnings. Neither result proves external service operation.
 3. Review the shared draft/queue behavior and storage-failure recovery; confirm
    account and conversation isolation, touch/keyboard access and narrow layouts.
    Check the Work queue separately; Account 4's browser storage-failure probes used
@@ -39,15 +40,13 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    connector read, approval/denial, failure and per-call receipt attribution; test
    a real Work worker and Nuance call. Intelligence's saved-server-pass UI now
    gates unconfirmed outcomes only in the mounted session; Account 3 should supply
-   an owner-bound operation reference and authoritative recovery contract. Account 4 verified a local notes tool and
-   mocked call/worker states, not those live services. Repeated tool receipts need
+   an owner-bound operation reference and authoritative recovery contract. Account 4
+   verified a local notes tool and mocked call/worker states, not those live services. Repeated tool receipts need
    call-level correlation from Account 3. Review the source-observed duplicate Notion
    request turn and design a single pending turn without losing approval or failure
    states. Build outcomes with execution evidence
    and malformed/contradictory completion status need an authoritative outcome
    contract before they can be represented reliably as completed vs failed. Review
-   The latest clean Account 4 suite and build at `ebb7e60` passed (4,527 tests,
-   six skipped; existing bundling warnings); no deployment or live tool proof.
    Work Git single-flight, project-scoped results, uncertain mutation warnings and
    the session-only acknowledgement gate; browser checks used mocked endpoints. Review terminal approval
    single-flight, exact-command checks, uncertain outcome warnings, acknowledgement
