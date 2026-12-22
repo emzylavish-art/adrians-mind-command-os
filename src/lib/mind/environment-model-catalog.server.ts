@@ -58,7 +58,23 @@ async function readBoundedJson(response: Response): Promise<Record<string, unkno
   if (!response.body) throw new Error("empty");
   const reader = response.body.getReader(), decoder = new TextDecoder(); let raw = "", bytes = 0;
   try {
-    for (;;) { const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength; if (bytes > 8_000_000) throw new Error("size"); raw += decoder.decode(next.value, { stream: true }); }
+    for (;;) {
+      let next: ReadableStreamReadResult<Uint8Array>;
+      try {
+        next = await reader.read();
+      } catch (caught) {
+        // A body read interrupted by our own deadline abort is an upstream
+        // timeout, not an answered malformed reply: tag it so the breaker
+        // records an outage instead of resolving as success on the 2xx line.
+        const name = caught && typeof caught === "object" && "name" in caught ? String((caught as { name?: unknown }).name) : "";
+        if (name === "TimeoutError" || name === "AbortError") throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+        throw caught;
+      }
+      if (next.done) break;
+      bytes += next.value.byteLength;
+      if (bytes > 8_000_000) throw new Error("size");
+      raw += decoder.decode(next.value, { stream: true });
+    }
     raw += decoder.decode(); const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("shape");
     return value as Record<string, unknown>;
@@ -92,6 +108,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
   // True once a provider response returned 2xx: a later shape/size/pagination
   // defect is the provider answering badly, not an unreachable destination.
   let answeredOk = false;
+  let bodyTimedOut = false;
   try {
     const url = new URL(provider === "ollama" ? target.base + "/api/tags" : target.base + (provider === "grok" ? "/language-models" : "/models"));
     if (provider === "gemini") url.searchParams.set("pageSize", "1000");
@@ -130,6 +147,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     }
   } catch (caught) {
     state = "unavailable"; entries = [];
+    bodyTimedOut = caught instanceof Error && caught.name === "TimeoutError";
     const status = caught instanceof Error && /^http:\d{3}$/.test(caught.message) ? Number(caught.message.slice(5)) : null;
     discoveryStatus = status;
     discoveryRetryAfter = caught instanceof Error && "retryAfterHeader" in caught ? (caught as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
@@ -141,7 +159,7 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     // means the provider answered, so a half-open trial resolves rather than
     // staying leased.
     const upstreamOutage = discoveryStatus === null
-      ? !answeredOk // a transport throw is an outage; a bad 2xx body is not
+      ? (bodyTimedOut || !answeredOk) // a transport throw or a body-read timeout is an outage; a bad 2xx body is not
       : discoveryStatus === 429 || discoveryStatus === 408 || discoveryStatus >= 500;
     if (state === "catalogued") deps.circuits.success(circuitKey);
     else if (upstreamOutage) deps.circuits.failure(circuitKey, { status: discoveryStatus, retryAfterHeader: discoveryRetryAfter });

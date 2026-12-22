@@ -232,3 +232,28 @@ test("a 401 discovery refusal and an unreadable shape resolve a half-open discov
   assert.equal(unreadable.ok, false);
   assert.equal(circuits.snapshot("discovery:grok")?.state, "closed", "an unexpected shape from a live provider is not an outage");
 });
+
+test("a 2xx body-read timeout on model discovery counts as an outage, not a trial success", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const f = fixture();
+  let now = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "discovery:grok";
+  await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => now, fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  // The 2xx status line arrives but the body stream breaks with a timeout error:
+  // an upstream timeout mid-body is an outage, unlike a malformed 2xx payload.
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("{"));
+      controller.error(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }));
+    },
+  });
+  const timedOut = await refreshEnvironmentModelCatalog("A", "grok", {
+    ...f.deps, circuits, now: () => now,
+    fetchImpl: (async () => new Response(stream, { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+});
