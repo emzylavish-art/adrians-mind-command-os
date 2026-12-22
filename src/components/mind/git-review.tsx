@@ -33,7 +33,7 @@ export function GitReview({ report, busy, onRead, onInit, onCommit, onBranch, on
         <input value={branch} onChange={(event) => setBranch(event.target.value)} placeholder="local-branch" aria-label="Local branch name" className="min-h-10 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm" />
         <button type="submit" disabled={busy || !branch.trim()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Create local branch</button>
       </form>
-      <p className="text-xs text-muted">{report?.notice || report?.error || "Read-only local Git. It does not commit, push, or deploy."}</p>
+      <p className="text-xs text-muted">{report?.notice || report?.error || "Read Git only inspects the workspace. Commit and branch controls make local changes; these controls do not push or deploy."}</p>
       {files.length ? <div className="flex flex-wrap gap-2">{files.map((path) => <button key={path} type="button" onClick={() => onOpen(path)} className="min-h-10 rounded-panel border border-line px-2 text-xs">{path}</button>)}</div> : null}
       {report?.status ? <pre className="whitespace-pre-wrap font-mono text-xs">{report.status}</pre> : null}
       {report?.untracked ? <pre className="whitespace-pre-wrap font-mono text-xs text-muted">{report.untracked}</pre> : null}

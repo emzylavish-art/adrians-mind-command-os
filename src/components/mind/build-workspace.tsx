@@ -566,10 +566,12 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: init ? "git-init" : "git", confirm: init }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
+      if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
       setGitReport(data);
-      setFileNotice(data.notice || data.error || "Git read finished. Nothing was pushed.");
+      setFileNotice(data.notice || "Git read finished. Nothing was pushed.");
     } catch {
-      setFileNotice("Git status could not be read. Nothing was committed or pushed.");
+      setGitReport(null);
+      setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed.");
     } finally {
       setFileRequests((pending) => pending - 1);
     }
@@ -581,10 +583,12 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-commit", confirm: true, content: message }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
+      if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
       setGitReport(data);
-      setFileNotice(data.notice || data.error || "Local commit finished. Nothing was pushed.");
+      setFileNotice(data.notice || "Local commit reported success. Read Git to review it.");
     } catch {
-      setFileNotice("Local commit could not be completed. Nothing was pushed.");
+      setGitReport(null);
+      setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying.");
     } finally {
       setFileRequests((pending) => pending - 1);
     }
@@ -596,10 +600,12 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-branch", confirm: true, to: name }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
+      if (!response.ok || data.ok !== true) { setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
       setGitReport(data);
-      setFileNotice(data.notice || data.error || "Local branch finished. Nothing was pushed.");
+      setFileNotice(data.notice || "Local branch change reported success. Read Git to review it.");
     } catch {
-      setFileNotice("Local branch could not be created. Nothing was pushed.");
+      setGitReport(null);
+      setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying.");
     } finally {
       setFileRequests((pending) => pending - 1);
     }
