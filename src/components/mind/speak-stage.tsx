@@ -457,21 +457,19 @@ export function SpeakStage(props: {
     setAsking(true);
     setShowTranscript(true);
     setReply("");
-    setNotice(speakerMutedRef.current ? "Adrian is answering. The reply will remain written while the speaker is muted." : "Adrian is answering. The reply will be spoken.");
+    setNotice(speakerMutedRef.current ? "Adrian is answering. The reply will remain written while the speaker is muted." : "Adrian is answering. Playback will be attempted after the reply.");
     try {
       const result = await props.onAsk(text, { canSpeak, showAnswer });
       if (!isCurrent()) return;
       if (result && typeof result === "object") {
         if (result.reply) showAnswer(result.reply);
-        setNotice(result.error ?? (result.speech === "muted" ? "Reply saved. Speaker muted." : result.reply ? "Spoken." : "The reply did not include text."));
-        if (!written && !result.error) clearSentLine();
+        setNotice(result.error ?? (result.speech === "muted" ? (written ? "Reply saved. Speaker muted." : "Speaker muted. No reply was confirmed.") : result.speech === "played" ? "Spoken." : written ? "Reply saved. Playback completion was not confirmed." : "The reply did not include text."));
       } else {
-        setNotice(result ?? "Spoken.");
-        if (!result) clearSentLine();
+        setNotice(result ?? (written ? "Reply saved. Playback completion was not confirmed." : "The reply and playback could not be confirmed."));
       }
     } catch {
       if (!isCurrent()) return;
-      setNotice(written ? "The written reply is saved. Playback did not finish." : "The reply did not finish. Nothing was spoken.");
+      setNotice(written ? "The written reply is saved. Playback did not finish." : "The reply did not finish. Playback could not be confirmed.");
     } finally {
       if (isCurrent()) setAsking(false);
     }

@@ -342,3 +342,22 @@ test("a held push-to-talk microphone takes priority over an arriving live reply"
   assert.equal(host.calls.cloudSpeech, 0);
   assert.equal(host.calls.utterances.length, 0);
 });
+
+test("SpeakStage only reports playback when confirmed and keeps unanswered drafts", async () => {
+  for (const scenario of ["played", "muted", "reply-only", "empty", "legacy-null", "throws"]) {
+    const state = { reply: "", notice: "", line: "question", asking: false };
+    const result = scenario === "played" ? { reply: "answer", speech: "played" } : scenario === "muted" ? { reply: "answer", speech: "muted" } : scenario === "reply-only" ? { reply: "answer" } : scenario === "empty" ? {} : null;
+    const context = {
+      props: { signedIn: true, halted: false, onAsk: async () => { if (scenario === "throws") throw Error("offline"); return result; } },
+      speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 },
+      line: "question", asking: false, callGeneration: { current: 0 }, openRef: { current: true },
+      setAsking: value => { state.asking = value; }, setShowTranscript: () => {}, setReply: value => { state.reply = value; },
+      setNotice: value => { state.notice = value; }, setLine: value => { state.line = typeof value === "function" ? value(state.line) : value; },
+    };
+    await callback(stageSource, "ask", context)();
+    assert.equal(state.asking, false);
+    if (scenario === "played") assert.equal(state.notice, "Spoken.");
+    else { assert.notEqual(state.notice, "Spoken."); if (scenario === "reply-only") assert.match(state.notice, /Playback completion was not confirmed/); }
+    assert.equal(state.line, ["played", "muted", "reply-only"].includes(scenario) ? "" : "question");
+  }
+});
