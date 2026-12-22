@@ -37,7 +37,9 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    is temporary and intentionally does not introduce a new persistence contract.
 5. With valid authorization and Account 3 support, exercise a model-selected tool,
    connector read, approval/denial, failure and per-call receipt attribution; test
-   a real Work worker and Nuance call. Account 4 verified a local notes tool and
+   a real Work worker and Nuance call. Intelligence's saved-server-pass UI now
+   gates unconfirmed outcomes only in the mounted session; Account 3 should supply
+   an owner-bound operation reference and authoritative recovery contract. Account 4 verified a local notes tool and
    mocked call/worker states, not those live services. Repeated tool receipts need
    call-level correlation from Account 3. Review the source-observed duplicate Notion
    request turn and design a single pending turn without losing approval or failure

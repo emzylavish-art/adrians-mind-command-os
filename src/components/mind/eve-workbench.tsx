@@ -113,6 +113,17 @@ export function EveWorkbench({
   const [paperclip, setPaperclip] = useState<PaperclipView | null>(null);
   const [serverNote, setServerNote] = useState<string | null>(null);
   const [serverBusy, setServerBusy] = useState(false);
+  const [serverNeedsReview, setServerNeedsReview] = useState(false);
+  const serverFlight = useRef(false);
+  const serverReview = useRef(false);
+  const serverMounted = useRef(true);
+  const serverScope = useRef({ owner: ownerId, generation: 0 });
+  if (serverScope.current.owner !== ownerId) serverScope.current = { owner: ownerId, generation: serverScope.current.generation + 1 };
+  useEffect(() => {
+    serverMounted.current = true;
+    setServerNote(null); setServerBusy(serverFlight.current); setServerNeedsReview(false); serverReview.current = false;
+    return () => { serverMounted.current = false; };
+  }, [ownerId]);
   const [ask, setAsk] = useState("");
   const [eveBand, setEveBand] = useState<"talk" | "video" | "status" | "pairing" | "tasks" | "figure" | "records">("talk");
   const [askBusy, setAskBusy] = useState(false);
@@ -207,15 +218,27 @@ export function EveWorkbench({
   }
 
   async function stepServerCopy() {
+    if (serverFlight.current || !serverMounted.current || serverScope.current.owner !== ownerId) return;
+    if (serverReview.current) { setServerNote("The previous server-pass outcome is unconfirmed. Check the saved server workspace before acknowledging it."); return; }
+    const scope = serverScope.current.generation;
+    const current = () => serverMounted.current && serverScope.current.owner === ownerId && serverScope.current.generation === scope;
+    serverFlight.current = true;
     setServerBusy(true);
     setServerNote(null);
     try {
       const result = await runDurableCorePass();
-      setServerNote(result.ok ? `${result.message} The open browser workspace was not replaced.` : result.error);
+      if (!current()) return;
+      if (result?.ok === true && typeof result.message === "string" && result.message.trim()) setServerNote(`${result.message} The open browser workspace was not replaced.`);
+      else {
+        serverReview.current = true; setServerNeedsReview(true);
+        const detail = result && "error" in result && typeof result.error === "string" && result.error.trim() ? `${result.error.trim()} ` : "";
+        setServerNote(`${detail}The server-pass outcome is unconfirmed. Check the saved server workspace before retrying.`);
+      }
     } catch {
-      setServerNote("The server pass did not answer. Nothing was marked complete.");
+      if (current()) { serverReview.current = true; setServerNeedsReview(true); setServerNote("The server-pass response was lost. Its outcome is unconfirmed; check the saved server workspace before retrying."); }
     } finally {
-      setServerBusy(false);
+      serverFlight.current = false;
+      if (serverMounted.current) setServerBusy(false);
     }
   }
 
@@ -407,11 +430,12 @@ export function EveWorkbench({
             <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={workspace.halted} onClick={() => onCommand({ type: "step" })}>
               Step local worker
             </button>
-            <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={serverBusy} onClick={() => void stepServerCopy()}>
+            <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={serverBusy || serverNeedsReview} onClick={() => void stepServerCopy()}>
               {serverBusy ? "Stepping server copy…" : "Step saved server copy"}
             </button>
           </div>
           {serverNote ? <p className="mt-2 text-sm text-muted" role="status">{serverNote}</p> : null}
+          {serverNeedsReview ? <button type="button" className="mt-2 min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => { serverReview.current = false; setServerNeedsReview(false); setServerNote("The earlier server-pass outcome is still unconfirmed. Check the saved server workspace before retrying."); }}>I understand the server-pass outcome is unconfirmed</button> : null}
         </section>
 
         <section className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,0.8fr)]" hidden={eveBand !== "tasks" && eveBand !== "figure"}>
