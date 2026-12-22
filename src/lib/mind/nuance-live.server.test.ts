@@ -72,5 +72,7 @@ test("nuanceGet treats a broken body read after the status line as an answer", a
   // The fetch is isolated so a transport throw still records a failure...
   assert.match(source, /let response: Response;\s*try \{\s*response = await fetch\(`\$\{NUANCE_API_URL\}\$\{path\}`,/);
   // ...and the body read settles the lease by status instead of bubbling into that failure catch.
-  assert.match(source, /try \{\s*text = await response\.text\(\);\s*\} catch \{\s*\/\/ The status line arrived[\s\S]*?sharedIntegrationCircuits\.success\(circuitKey\)[\s\S]*?"Nuance returned an unreadable answer\. Nothing was started\."/);
+  assert.match(source, /try \{\s*text = await response\.text\(\);\s*\} catch \(caught\) \{[\s\S]*?caught\.name === "TimeoutError"[\s\S]*?sharedIntegrationCircuits\.failure\(circuitKey, \{ status: null \}\)/);
+  // ...and a non-timeout broken body read settles the lease by status instead of bubbling into that failure catch.
+  assert.match(source, /\/\/ The status line arrived: a broken body read settles like any other answer\.[\s\S]*?sharedIntegrationCircuits\.success\(circuitKey\)[\s\S]*?"Nuance returned an unreadable answer\. Nothing was started\."/);
 });

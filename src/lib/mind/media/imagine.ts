@@ -255,7 +255,13 @@ export async function generateImagineImages(
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      // Our own 60 s deadline aborted the body read: that is an upstream
+      // timeout, not a malformed 2xx answer, so it still pauses the breaker.
+      circuits?.failure(circuitKey, { status: null });
+      return finish({ ok: false, error: "The image generation request timed out. Nothing was returned.", status: 504 });
+    }
     if (response.ok) circuits?.success(circuitKey);
     else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
     else circuits?.success(circuitKey);
@@ -481,7 +487,11 @@ export async function editImagineImage(
   let responseJson: unknown;
   try {
     responseJson = await response.json();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return finish({ ok: false, error: "The image editing request timed out. Nothing was returned.", status: 504 });
+    }
     if (response.ok) circuits?.success(circuitKey);
     else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
     else circuits?.success(circuitKey);

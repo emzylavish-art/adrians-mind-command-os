@@ -348,3 +348,32 @@ describe("imagine half-open trial when the pre-dispatch budget guard throws", ()
     assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the edit trial");
   });
 });
+
+describe("imagine body-read timeout", () => {
+  it("records an outage when a 2xx image response body read is aborted by the deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 14_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:img-timeout:media:imagine";
+    const opts = { skipSpendControls: true, apiKey: "k", circuits, circuitKey: key } as const;
+    const fail = () => generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch });
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers({ "x-request-id": "req-timeout" }),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    await fail();
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const generated = await generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: timedOut });
+    assert.equal(generated.ok, false);
+    assert.match(generated.ok ? "" : generated.error, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a generate body-read timeout must stay an outage");
+    clock += 5_000;
+    await fail();
+    clock += 5_000;
+    const edited = await editImagineImage({ prompt: "make it blue", imageDataUrls: [`data:image/png;base64,${TINY_PNG_B64}`] }, { ...opts, fetchImpl: timedOut });
+    assert.equal(edited.ok, false);
+    assert.match(edited.ok ? "" : edited.error, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "an edit body-read timeout must stay an outage");
+  });
+});

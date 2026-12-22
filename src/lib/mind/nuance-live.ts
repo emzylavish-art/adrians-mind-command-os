@@ -180,7 +180,11 @@ export async function mintNuanceSession(input: {
   let raw = "";
   try {
     raw = await response.text();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "Nuance timed out. Nothing was started.", status: 504 };
+    }
     // The status line arrived: a broken body read settles like any other answer.
     if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) circuits?.success(circuitKey);
     else circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });

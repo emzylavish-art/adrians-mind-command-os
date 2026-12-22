@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "objective": "Every 2xx body-read catch on a breaker-tracked provider call must distinguish our own deadline abort (an upstream timeout, breaker failure) from a malformed body (a shape defect, trial success).",
+  "constraints": "Only an Error named TimeoutError after a 2xx status line becomes a failure; SyntaxError/TypeError/generic broken bodies keep their existing success settlement; transport throws and 408/429/5xx unchanged.",
+  "sourceOfTruth": "The ten provider modules patched here (media/imagine.ts, media/video.ts, image-analyze.ts, adrian-pc.server.ts, nuance-live.ts, nuance-live.server.ts, voice/client-secret.ts, whisper-flow/llm-refine.ts, pc-vision.server.ts, xai-adapter.ts listXaiModels) and their test files.",
+  "scope": "Add a TimeoutError branch to each 2xx body-read catch that records circuits.failure(key, { status: null }) and returns a timeout refusal; add one regression test per module and update the nuance source-shape assertion.",
+  "acceptanceCriteria": [
+    "A 2xx body read aborted with TimeoutError leaves the breaker open in each of the ten modules.",
+    "Malformed non-timeout 2xx bodies still close a half-open trial in those modules.",
+    "All affected test files pass and tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "For each patched catch, bound the thrown error individually and checked caught instanceof Error && caught.name === 'TimeoutError' before the existing settlement, recording failure(circuitKey, { status: null }) and returning a timeout refusal. Added a runtime test per module that opens the circuit with a 503, advances past the cooldown and feeds a 2xx stub whose body accessor throws a TimeoutError; adjusted the nuance-live.server.test.ts source assertion to match the new caught binding.",
+    "files": [
+      "src/lib/mind/media/imagine.ts",
+      "src/lib/mind/media/imagine.test.ts",
+      "src/lib/mind/media/video.ts",
+      "src/lib/mind/media/monetary-dispatch.test.ts",
+      "src/lib/mind/image-analyze.ts",
+      "src/lib/mind/image-analyze.test.ts",
+      "src/lib/mind/adrian-pc.server.ts",
+      "src/lib/mind/adrian-pc.test.ts",
+      "src/lib/mind/nuance-live.ts",
+      "src/lib/mind/nuance-live.test.ts",
+      "src/lib/mind/nuance-live.server.ts",
+      "src/lib/mind/nuance-live.server.test.ts",
+      "src/lib/mind/voice/client-secret.ts",
+      "src/lib/mind/voice/client-secret.test.ts",
+      "src/lib/mind/whisper-flow/llm-refine.ts",
+      "src/lib/mind/whisper-flow/llm-refine.test.ts",
+      "src/lib/mind/pc-vision.server.ts",
+      "src/lib/mind/pc-vision.server.test.ts",
+      "src/lib/mind/xai-adapter.ts",
+      "src/lib/mind/xai-adapter.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test across all affected files -> 9 new assertions green (all suites pass)",
+    "Pre-fix proof: stash all ten source files -> 9 failures across the ten suites",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Only the explicit TimeoutError name is classified as a timeout; a generic broken body or a non-timeout abort keeps the documented shape-defect settlement."
+}

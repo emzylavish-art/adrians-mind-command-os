@@ -280,3 +280,25 @@ describe("xAI adapter body-read timeout", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a malformed 2xx body is a shape defect, not an outage");
   });
 });
+
+describe("xAI adapter model list body-read timeout", () => {
+  it("records an outage when the models body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { listXaiModels } = await import("./xai-adapter.ts");
+    let clock = 35_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { XAI_API_KEY: FAKE_INFERENCE, XAI_MANAGEMENT_KEY: "xai-management-fixture" };
+    const key = "owner:models-timeout:grok";
+    const failing = (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch;
+    await listXaiModels({ env, skipSecretsFile: true, fetchImpl: failing, circuits, circuitKey: key });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers({ "x-request-id": "req-timeout" }),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    const reply = await listXaiModels({ env, skipSecretsFile: true, fetchImpl: timedOut, circuits, circuitKey: key });
+    assert.equal(reply.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  });
+});

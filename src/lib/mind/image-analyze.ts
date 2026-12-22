@@ -68,7 +68,12 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
   let raw = "";
   try {
     raw = await response.text();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      // Our own deadline aborted the body read: an upstream timeout.
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, analyzed: false, provider: "openai", text: "", error: "The vision request timed out. Nothing was invented." };
+    }
     // The status line arrived: a broken body read is a shape defect, not an outage.
     circuits?.success(circuitKey);
     return { ok: false, analyzed: false, provider: "openai", text: "", error: "Vision returned an unreadable reply. Nothing was invented." };

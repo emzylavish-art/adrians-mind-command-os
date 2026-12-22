@@ -76,7 +76,11 @@ export async function mintRealtimeClientSecret(input: {
   let payload: { value?: string; expires_at?: number };
   try {
     payload = (await response.json()) as { value?: string; expires_at?: number };
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "Voice secret service timed out." };
+    }
     // The service answered 2xx; an unreadable body is not a transport outage.
     circuits?.success(circuitKey);
     return { ok: false, error: "Voice secret service returned a response that could not be read." };

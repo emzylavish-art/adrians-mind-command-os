@@ -109,3 +109,24 @@ describe("client-secret half-open trial resolution", () => {
   assert.equal(circuits.snapshot(key)?.state, "closed");
   });
 });
+
+describe("client-secret body-read timeout", () => {
+  it("records an outage when the 2xx body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 61_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-cs-timeout:voice:session";
+    const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    const input = (fetchImpl: typeof fetch) => ({ env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" }, fetchImpl, circuits, circuitKey: key });
+    await mintRealtimeClientSecret(input(reply(503, {})));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOutResult = await mintRealtimeClientSecret(input(timedOut));
+    assert.equal(timedOutResult.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  });
+});

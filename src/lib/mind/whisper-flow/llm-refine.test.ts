@@ -110,3 +110,25 @@ describe("dictation refinement half-open trial resolution", () => {
     assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "closed", "a 404 refusal is a live provider answer");
   });
 });
+
+describe("llm-refine body-read timeout", () => {
+  it("records an outage when the 2xx body read is aborted by the request deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 14_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const fail = () => polishDictationWithXai({
+      text: "hello there", apiKey: "synthetic-key", circuits,
+      fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch,
+    });
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    await fail();
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open");
+    clock += 5_000;
+    const result = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits, fetchImpl: timedOut });
+    assert.equal(result.ok, false);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open", "a body-read timeout must stay an outage");
+  });
+});

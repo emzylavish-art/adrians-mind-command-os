@@ -100,7 +100,11 @@ export async function startOwnerVideo(
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "The video generation request timed out. Nothing was started.", status: 504 };
+    }
     // The status line arrived: settle on it. A 2xx or non-retryable 4xx with an
     // unreadable body is a live answer; only 408/429/5xx are an outage.
     if (circuits) {
@@ -161,7 +165,11 @@ export async function readOwnerVideo(
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "The video status check timed out.", status: 504 };
+    }
     // A 2xx with an unreadable body is a malformed answer, not an outage.
     if (response.ok) circuits?.success(circuitKey);
     else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });

@@ -121,7 +121,15 @@ export async function polishDictationWithXai(input: {
   let payload: { choices?: Array<{ message?: { content?: string } }> };
   try {
     payload = (await response.json()) as typeof payload;
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return {
+        ok: false,
+        error: "Optional LLM refinement timed out. Local refinement was kept.",
+        skipped: true,
+      };
+    }
     circuits?.success(circuitKey);
     return {
       ok: false,

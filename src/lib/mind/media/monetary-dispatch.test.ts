@@ -172,3 +172,31 @@ test("video start releases a half-open trial when the budget reservation step th
   if (!blocked.ok) assert.match(blocked.error, /budget could not be verified/i);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the video trial");
 });
+
+test("video start and status 2xx body-read timeouts record an outage instead of releasing the trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 32_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const timedOut = (async () => ({
+    ok: true, status: 200, headers: new Headers({ "x-request-id": "req-timeout" }),
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  })) as unknown as typeof fetch;
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  const startKey = "owner:vid-tto:media:video";
+  const startFail = () => startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", fetchImpl: failing, circuits });
+  await startFail();
+  assert.equal(circuits.snapshot(startKey)?.state, "open");
+  clock += 5_000;
+  const started = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", circuits, fetchImpl: timedOut });
+  assert.equal(started.ok, false);
+  assert.equal(circuits.snapshot(startKey)?.state, "open", "a video start body-read timeout must stay an outage");
+  clock += 5_000;
+  const statusKey = "owner:vid-tto2:media:video";
+  const statusFail = () => readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", fetchImpl: failing, circuits });
+  await statusFail();
+  assert.equal(circuits.snapshot(statusKey)?.state, "open");
+  clock += 5_000;
+  const polled = await readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", circuits, fetchImpl: timedOut });
+  assert.equal(polled.ok, false);
+  assert.equal(circuits.snapshot(statusKey)?.state, "open", "a video status body-read timeout must stay an outage");
+});

@@ -27,7 +27,11 @@ export function ownerScreenshotReader(owner: string) {
       let payload: { model?: string; output?: { content?: { text?: string }[] }[] };
       try {
         payload = await response.json() as { model?: string; output?: { content?: { text?: string }[] }[] };
-      } catch {
+      } catch (caught) {
+        if (caught instanceof Error && caught.name === "TimeoutError") {
+          sharedIntegrationCircuits.failure(circuitKey, { status: null });
+          return { ok: false, error: "The vision model timed out. Nothing was invented." };
+        }
         // The endpoint answered 2xx: a broken or malformed body is a shape defect, not an outage.
         sharedIntegrationCircuits.success(circuitKey);
         return { ok: false, error: "The vision model returned an unreadable response. Nothing was invented." };

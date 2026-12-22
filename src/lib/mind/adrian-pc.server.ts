@@ -200,7 +200,11 @@ export async function readScreenshotWithGrok(
   let raw = "";
   try {
     raw = await response.text();
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return "The screen was captured. The connected vision model timed out. Nothing was invented.";
+    }
     // The status line arrived: a broken body read on a 2xx or non-retryable 4xx
     // is a shape defect, not an outage; a 408/429/5xx status is still an outage.
     if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) {

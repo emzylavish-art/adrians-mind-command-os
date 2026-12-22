@@ -181,7 +181,11 @@ async function nuanceGet(userId: string, path: string, key: string): Promise<{ o
     let text = "";
     try {
       text = await response.text();
-    } catch {
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        sharedIntegrationCircuits.failure(circuitKey, { status: null });
+        return { ok: false, error: "Nuance timed out. Nothing was started.", status: 504 };
+      }
       // The status line arrived: a broken body read settles like any other answer.
       if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) sharedIntegrationCircuits.success(circuitKey);
       else sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });

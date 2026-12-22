@@ -158,3 +158,36 @@ test("pc vision releases a half-open trial when a local resource-policy block re
     sharedIntegrationCircuits.success(key);
   }
 });
+
+test("pc vision records an outage when the 2xx body read times out", async (t) => {
+  const prior = process.env.XAI_API_KEY;
+  process.env.XAI_API_KEY = "xai-testinvalidkey00000000000001";
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    if (prior === undefined) delete process.env.XAI_API_KEY; else process.env.XAI_API_KEY = prior;
+  });
+  const { sharedIntegrationCircuits } = await import("./integration-resilience.ts");
+  const owner = "pc-vision-timeout-owner";
+  const key = `owner:${owner}:vision:screenshot`;
+  let now = Date.now() + 7 * 60_000;
+  const priorOptions = (sharedIntegrationCircuits as unknown as { options: unknown }).options;
+  (sharedIntegrationCircuits as unknown as { options: unknown }).options = { now: () => now, failureThreshold: 1, cooldownMs: 5_000 };
+  try {
+    sharedIntegrationCircuits.reset();
+    globalThis.fetch = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
+    await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open");
+    now = Date.parse(sharedIntegrationCircuits.snapshot(key)?.openUntil ?? "") + 1;
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    const text = await ownerScreenshotReader(owner)(Buffer.from("png"));
+    assert.match(text, /timed out/i);
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  } finally {
+    (sharedIntegrationCircuits as unknown as { options: unknown }).options = priorOptions;
+    sharedIntegrationCircuits.success(key);
+  }
+});

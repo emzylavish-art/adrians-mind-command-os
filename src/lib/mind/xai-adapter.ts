@@ -333,7 +333,15 @@ export async function listXaiModels(input: {
   let payload: { data?: { id?: string }[] };
   try {
     payload = (await res.json()) as { data?: { id?: string }[] };
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return unavailable("unreachable", "xAI model list request timed out. Nothing was sent.", {
+        status: res.status,
+        requestId: res.headers.get("x-request-id"),
+        latencyMs: Date.now() - started,
+      });
+    }
     // The 2xx status line already arrived: an unreadable body is a shape defect,
     // not an outage, so release a half-open trial lease instead of throwing.
     circuits?.success(circuitKey);
