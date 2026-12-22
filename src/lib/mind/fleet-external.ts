@@ -11,6 +11,42 @@ export type ExternalFleetOutcome =
   | { ok: false; error: string; outcome?: "not_sent" | "rejected" | "unknown"; retryable?: boolean };
 export type ExternalFleetResult = { ok: boolean; error?: string; run?: AgentRun };
 
+function unresolvedOutcome(error: string): ExternalFleetOutcome {
+  return { ok: false, error, outcome: "unknown" };
+}
+
+/** Reject malformed adapter data without converting an uncertain side effect into a safe failure. */
+function normalizeExternalOutcome(value: unknown): ExternalFleetOutcome {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return unresolvedOutcome("The connected adapter returned an invalid result. Reconcile its outcome before another attempt.");
+  const row = value as Record<string, unknown>;
+  if (row.ok === false) {
+    const disposition = row.outcome === "not_sent" || row.outcome === "rejected" ? row.outcome : "unknown";
+    return {
+      ok: false,
+      error: typeof row.error === "string" && row.error.trim() ? row.error.slice(0, 500) : "The connected adapter did not confirm a usable result.",
+      outcome: disposition,
+      ...(typeof row.retryable === "boolean" ? { retryable: row.retryable } : {}),
+    };
+  }
+  if (row.ok !== true) return unresolvedOutcome("The connected adapter returned an invalid result. Reconcile its outcome before another attempt.");
+
+  const modelShape = "provider" in row || "model" in row;
+  const gmailShape = "accountId" in row || "operationId" in row;
+  if (typeof row.text !== "string" || !row.text.trim() || modelShape === gmailShape) {
+    return unresolvedOutcome("The connected adapter returned an invalid success receipt. Reconcile its outcome before another attempt.");
+  }
+  if (modelShape) {
+    if (typeof row.provider !== "string" || !row.provider.trim() || typeof row.model !== "string" || !row.model.trim()) {
+      return unresolvedOutcome("The model adapter returned an invalid provider receipt. Reconcile its outcome before another attempt.");
+    }
+    return { ok: true, text: row.text, provider: row.provider, model: row.model };
+  }
+  if (typeof row.accountId !== "string" || !row.accountId.trim() || typeof row.operationId !== "string" || !row.operationId.trim()) {
+    return unresolvedOutcome("The Gmail adapter returned an invalid operation receipt. Reconcile its outcome before another attempt.");
+  }
+  return { ok: true, text: row.text, accountId: row.accountId, operationId: row.operationId };
+}
+
 /**
  * Durable, owner-scoped dispatch. A crash after claim is an unknown operation,
  * never an expired lease that another worker may silently replay.
@@ -48,8 +84,8 @@ export async function runExternalFleetStep(
     const isolated = { ...current, runs: [{ ...run, state: "queued" as const, workerId: null, leaseUntil: null }] };
     const checked = tickFleet(isolated, {
       now: at, workerId: "external-claim",
-      model: request => { captured = { ...request, action: "model" }; return { ok: false, error: "Dispatch reserved." }; },
-      gmail: request => { captured = request; return { ok: false, error: "Dispatch reserved." }; },
+      model: request => { captured = { ...request, action: "model" }; return { ok: false, error: "Dispatch reserved.", outcome: "not_sent" }; },
+      gmail: request => { captured = request; return { ok: false, error: "Dispatch reserved.", outcome: "not_sent" }; },
     });
     const validated = checked.runs[0]!;
     if (!captured) return { workspace: { ...current, runs: current.runs.map(item => item.id === run.id ? validated : item) }, result: { ok: false, error: validated.error || "This operation did not pass validation.", run: validated } };
@@ -75,8 +111,8 @@ export async function runExternalFleetStep(
   let outcome: ExternalFleetOutcome;
   if (!ready) outcome = { ok: false, error: "Stopped before external dispatch. Nothing was sent.", outcome: "not_sent" };
   else {
-    try { outcome = await deps.execute(claim.request); }
-    catch { outcome = { ok: false, error: "The connected operation stopped after dispatch. Its outcome is unknown; reconcile it before retrying.", outcome: "unknown" }; }
+    try { outcome = normalizeExternalOutcome(await deps.execute(claim.request)); }
+    catch { outcome = unresolvedOutcome("The connected operation stopped after dispatch. Its outcome is unknown; reconcile it before retrying."); }
   }
   const finishedAt = now();
   return updateOwnerWorkspace<ExternalFleetResult>(sql, ownerId, current => {
@@ -84,12 +120,19 @@ export async function runExternalFleetStep(
     if (!saved || saved.externalOperation?.id !== claim.operationId) return { result: { ok: false, error: "The operation result could not be attached to its run. Its dispatch must be reconciled." } };
     const replay = tickFleet(claim.snapshot, {
       now: at, workerId: "external-claim",
-      model: () => outcome.ok && "provider" in outcome ? outcome : { ok: false, error: outcome.ok ? "The provider returned the wrong receipt type." : outcome.error },
-      gmail: () => outcome.ok && "accountId" in outcome ? outcome : { ok: false, error: outcome.ok ? "The mailbox returned the wrong receipt type." : outcome.error },
+      model: () => outcome.ok && "provider" in outcome ? outcome : {
+        ok: false, error: outcome.ok ? "The provider returned the wrong receipt type." : outcome.error,
+        outcome: outcome.ok ? "unknown" : outcome.outcome,
+      },
+      gmail: () => outcome.ok && "accountId" in outcome ? outcome : {
+        ok: false, error: outcome.ok ? "The mailbox returned the wrong receipt type." : outcome.error,
+        outcome: outcome.ok ? "unknown" : outcome.outcome,
+      },
     });
     const applied = replay.runs[0]!;
     const succeeded = outcome.ok && applied.step > claim.original.step;
-    const unknown = !outcome.ok && outcome.outcome === "unknown";
+    const knownFailure = !outcome.ok && (outcome.outcome === "not_sent" || outcome.outcome === "rejected");
+    const unknown = !succeeded && !knownFailure;
     const notSent = !outcome.ok && outcome.outcome === "not_sent";
     const reviewable = notSent && !outcome.ok && outcome.retryable !== false;
     const changed = saved.goal !== claim.original.goal || JSON.stringify(saved.plan) !== JSON.stringify(claim.original.plan) || JSON.stringify(saved.configuration) !== JSON.stringify(claim.original.configuration);

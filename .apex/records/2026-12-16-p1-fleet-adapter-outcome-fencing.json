@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close Fleet unresolved-outcome gaps when a direct or durable adapter throws, omits a safe failure disposition, or returns a malformed success receipt, so uncertain side effects remain capacity-occupying and cannot be replayed through another claim path.",
+  "constraints": "Work only on dashboard/evolution-5h. Preserve allowlists, exact approvals, one-level delegation, spend controls, durable owner transactions, and no-merge/no-deploy boundaries. Do not add providers, credentials, paid infrastructure, or hosted-availability claims. Treat browser/local snapshots as non-atomic. Permission tiers, specialist validation, runtime readiness, live connectivity, and general queue reliability remain out of scope.",
+  "sourceOfTruth": "Repository /home/user/adrians-mind-command-os at branch dashboard/evolution-5h, starting HEAD e1f051ff734453465013cea13c5ed20af7fd20c6. Prior Fleet concurrency work is committed and pushed. The direct tickFleet callers in the browser app, core runtime, and scheduled worker do not currently inject Gmail/model adapters; the production connected Gmail/model route is runExternalFleetStep, which uses tickFleet for validation and receipt application. Host Node is 20.20.2; focused tests use a temporary TypeScript transpile/alias loader that is removed before finalizing.",
+  "scope": "Audit and correct disposition recording for local and durable Fleet adapters. If invocation throws, returns an outcome that is unknown or unspecified, or reports success with an invalid identity/receipt, preserve an unresolved operation marker. Explicit not_sent/rejected outcomes remain known and do not consume an unknown-outcome slot. Ensure durable invalid success receipts are not recorded as safely failed, and prove the marker survives reload, blocks alternate claims, and occupies per-agent capacity. Do not change provider integrations or retry policy outside the claim/outcome fencing boundary.",
+  "acceptanceCriteria": [
+    "A durable adapter success with a wrong selected provider/account, missing operation receipt, wrong receipt type, or otherwise invalid result is classified as unresolved/unknown rather than a replayable failure.",
+    "Direct/local Gmail/model adapters that throw or return an invalid success receipt persist unknown operation evidence; a false result without an explicit not_sent/rejected disposition defaults conservatively to unknown.",
+    "Explicit not_sent and rejected results remain non-unknown and preserve their existing known-refusal behavior.",
+    "Unknown adapter outcomes survive normalization, count as one capacity slot, and block replacement through subsequent local, durable external, or durable model claims before reconciliation.",
+    "Existing approvals, allowlists, one-level delegation, spend controls, and no-merge/no-deploy boundaries remain unchanged.",
+    "Run focused Fleet/local-contract/external/model tests, compatibility checks, focused TypeScript, targeted lint, build as justified, APEX gate, and final diff review."
+  ],
+  "implementation": {
+    "summary": "The replayable-invalid-receipt gap is closed. Local Gmail/model exceptions, unspecified failures, and malformed success receipts now persist externalOperation=unknown; explicit not_sent/rejected dispositions stay known. Durable adapter outputs are shape-checked, false results without a safe disposition default to unknown, and only successful, correctly typed/identified receipts advance the step. Added capacity, reload, duplicate-dispatch, and alternate external/model claim regressions; documented the disposition contract. No provider integration changed.",
+    "files": [
+      "src/lib/mind/fleet-contract.test.ts",
+      "src/lib/mind/fleet-external.test.ts",
+      "src/lib/mind/fleet-external.ts",
+      "src/lib/mind/fleet-model.test.ts",
+      "src/lib/mind/fleet.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md"
+    ]
+  },
+  "verification": [
+    "PASS — starting state verified: branch dashboard/evolution-5h, HEAD e1f051ff734453465013cea13c5ed20af7fd20c6, clean worktree, remote branch previously matched.",
+    "PASS — source/caller review confirmed browser/core/scheduled tickFleet entry points do not inject Gmail/model adapters; the connected route uses durable runExternalFleetStep and replays receipts through tickFleet.",
+    "PASS — skeptical source review located an existing AA216 regression that asserted a mismatched Gmail account receipt as failed with no unresolved evidence; durable external settlement likewise mislabeled invalid success receipts as failed. Local direct exception and malformed-success branches also omitted the unresolved marker.",
+    "PASS — focused Fleet/local-contract/external/model/audit/claim-fence suite: 7 files, 154/154 tests passed under the temporary Node 20 TypeScript loader.",
+    "PASS — 21-file compatibility batch spanning Fleet, editor, runtime, scheduling, persistence, frontier, knowledge, and legacy workspace paths: 264/264 tests passed under the temporary loader.",
+    "PASS — focused TypeScript check with repository tsconfig options covered fleet.ts, fleet-external.ts, and three regression test roots plus imports; no diagnostics. Temporary config removed before finalization.",
+    "PASS — targeted ESLint on all 5 changed TypeScript files; no diagnostics.",
+    "PASS — npm run build completed client and Nitro/server production bundles and copied PGlite runtime assets. Existing warnings included Node-module externalization, direct eval, large chunks, dynamic imports, and module-level directives.",
+    "PASS — final git diff --check and JSON parse; temporary TypeScript loader/config removed. No merge or deployment.",
+    "PASS — staged npm run apex:guard covered exactly 5 engineering files with 6 acceptance criteria and 11 verification entries. No merge or deployment.",
+    "LIMITATION — full-project npm run typecheck is not rerun because prior default and 1,200 MB runs exhausted this host's Node heap; focused TypeScript passes. Node 20.20.2 lacks the repository runner's built-in --experimental-strip-types option, so only the temporary test loader was used."
+  ],
+  "risks": "Conservative unknown classification can keep a run occupying capacity until its actual provider outcome is reconciled. Explicit not_sent/rejected adapter dispositions avoid that only when the adapter can establish them. Direct browser/local workspace snapshots remain non-atomic across tabs/devices. This change does not add a provider reconciliation service or claim that current local runtime entry points inject Gmail/model adapters. No merge or deployment is authorized.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "implementation-and-verification-passed-awaiting-apex-gate",
+    "lastSuccessfulAction": "Implemented direct and durable adapter outcome fencing and regression coverage. Focused tests passed 154/154, the compatibility batch passed 264/264, focused TypeScript and targeted ESLint passed, and npm run build completed with existing warnings.",
+    "lastFailedAction": "The initial staged APEX gate correctly rejected the documentation path in implementation.files because the gate's engineering classifier excludes ordinary docs. Move it to documentationFiles; no code/test failure occurred.",
+    "nextAction": "Pass the staged APEX gate with exactly five engineering files and this record, commit/push the branch, then verify cumulative APEX, remote and clean-worktree state."
+  }
+}

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import type { Workspace } from "./types.ts";
-import { addCustomAgent, approveRunAction, enqueueRun, tickFleet, type AgentRun } from "./fleet.ts";
+import { addCustomAgent, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, tickFleet, type AgentRun } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
-import { runExternalFleetStep } from "./fleet-external.ts";
+import { runExternalFleetStep, type ExternalFleetOutcome } from "./fleet-external.ts";
 import { preserveServerRunAuthority } from "./store.ts";
 
 const NOW = "2026-11-25T12:00:00.000Z";
@@ -13,6 +13,15 @@ function prepared(maxConcurrentRuns = 1) {
   const queued = enqueueRun(made.ws, made.agent.id, "Analyze fixture", NOW); assert.ok(queued.ok);
   const pending = tickFleet(queued.ws, { now: NOW, workerId: "local" });
   return approveRunAction(pending, pending.runs[0]!.id, pending.runs[0]!.pendingApproval!.id, NOW);
+}
+function preparedGmail(maxConcurrentRuns = 1) {
+  const made = addCustomAgent(emptyWorkspace(), { name: "Fixture Mail", tools: ["gmail_send"], instructions: "Send only the reviewed message.", maxConcurrentRuns }, NOW); assert.ok(made.ok);
+  const queued = enqueueRun(made.ws, made.agent.id, "Send the reviewed fixture", NOW); assert.ok(queued.ok);
+  const withInput = { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? {
+    ...run, plan: run.plan.map((step, index) => index === 0 ? { ...step, input: { accountId: "owner@example.test", connectionVersion: NOW, recipients: ["recipient@example.test"], subject: "Fixture", body: "Synthetic message" } } : step),
+  } : run) };
+  const pending = tickFleet(withInput, { now: NOW, workerId: "local" });
+  return approveRunAction(pending, queued.run.id, pending.runs.find(run => run.id === queued.run.id)!.pendingApproval!.id, NOW);
 }
 function database(ws: Workspace) {
   const rows = new Map<string, string>([["owner-a", JSON.stringify(ws)]]);
@@ -54,6 +63,69 @@ test("connected dispatch commits the claim before calling the adapter, then pers
   assert.equal(db.read().runs[0]!.step, 1);
   assert.equal(db.read().runs[0]!.externalOperation!.state, "succeeded");
   assert.equal(db.read().runs[0]!.stepResults![0]!.receipt!.provider, "gemini");
+});
+
+test("invalid successful Gmail receipts and unspecified failures stay unresolved and are not replayed", async () => {
+  const cases: Array<{ label: string; outcome: ExternalFleetOutcome }> = [
+    { label: "wrong selected account", outcome: { ok: true, accountId: "other@example.test", operationId: "provider-id", text: "Accepted" } },
+    { label: "missing operation receipt", outcome: { ok: true, accountId: "owner@example.test", operationId: "", text: "Accepted" } },
+    { label: "wrong successful receipt type", outcome: { ok: true, provider: "gemini", model: "fixture-model", text: "Not a Gmail receipt" } },
+    { label: "unspecified failure disposition", outcome: { ok: false, error: "The adapter did not say whether dispatch occurred." } },
+  ];
+  for (const item of cases) {
+    const ws = preparedGmail(); const db = database(ws); let calls = 0;
+    const deps = { now: () => NOW, stop: async () => "off" as const, execute: async () => { calls++; return item.outcome; } };
+    const first = await runExternalFleetStep(db.sql, "owner-a", input(ws), deps);
+    assert.equal(first.ok, false, item.label);
+    assert.equal(first.run!.externalOperation!.state, "unknown", item.label);
+    assert.equal(hasUnresolvedRunOutcome(first.run!), true, item.label);
+    await runExternalFleetStep(db.sql, "owner-a", input(ws), deps);
+    assert.equal(calls, 1, item.label);
+  }
+});
+
+test("durable model success with wrong provider or missing receipt is unresolved", async () => {
+  const cases: ExternalFleetOutcome[] = [
+    { ok: true, provider: "openai", model: "fixture-model", text: "A provider answered" },
+    { ok: true, provider: "gemini", model: "", text: "A model identifier is missing" },
+  ];
+  for (const outcome of cases) {
+    const ws = prepared(); const db = database(ws);
+    const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), { now: () => NOW, stop: async () => "off", execute: async () => outcome });
+    assert.equal(result.ok, false);
+    assert.equal(result.run!.externalOperation!.state, "unknown");
+    assert.equal(hasUnresolvedRunOutcome(result.run!), true);
+  }
+});
+
+test("explicit external rejection remains a known failed operation", async () => {
+  const ws = preparedGmail(); const db = database(ws);
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW, stop: async () => "off", execute: async () => ({ ok: false, error: "Gmail rejected the request.", outcome: "rejected" }),
+  });
+  assert.equal(result.run!.externalOperation!.state, "failed");
+  assert.equal(hasUnresolvedRunOutcome(result.run!), false);
+});
+
+test("a local unknown adapter outcome blocks a later durable external claim through agent capacity", async () => {
+  const ws = prepared(1); const original = ws.runs[0]!;
+  const uncertain = tickFleet(ws, { now: NOW, workerId: "local-adapter", model: () => { throw Error("response lost"); } });
+  assert.equal(uncertain.runs[0]!.externalOperation?.state, "unknown");
+  const second = enqueueRun(uncertain, original.agentId, "Analyze a second fixture", NOW);
+  assert.ok(second.ok);
+  if (!second.ok) return;
+  const requested = tickFleet({ ...second.ws, runs: [second.run] }, { now: NOW, workerId: "review-second" }).runs[0]!;
+  const withRequest = { ...second.ws, runs: second.ws.runs.map(run => run.id === requested.id ? requested : run) };
+  const approved = approveRunAction(withRequest, requested.id, requested.pendingApproval!.id, NOW);
+  const db = database(approved); let calls = 0;
+  const result = await runExternalFleetStep(db.sql, "owner-a", { runId: requested.id, approvalId: requested.pendingApproval!.id }, {
+    now: () => NOW, stop: async () => "off", execute: async () => { calls++; return success; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /concurrent-run limit/);
+  assert.equal(calls, 0);
+  assert.equal(db.read().runs.find(run => run.id === original.id)!.externalOperation?.state, "unknown");
+  assert.equal(db.read().runs.find(run => run.id === requested.id)!.pendingApproval?.state, "granted");
 });
 
 test("an unknown stop outcome blocks a durable external dispatch without a replacement claim", async () => {

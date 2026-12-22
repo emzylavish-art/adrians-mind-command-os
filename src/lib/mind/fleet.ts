@@ -1301,6 +1301,26 @@ export function haltFleet(ws: Workspace, now?: string): Workspace {
 
 export type BrowserReadObjective = { url: string; goal: string; capability: "read_page" };
 
+type AdapterOutcomeDisposition = "not_sent" | "rejected" | "unknown";
+type LocalAdapterFailure = { ok: false; error: string; outcome?: AdapterOutcomeDisposition };
+
+function adapterOutcomeUnknown(outcome: { outcome?: AdapterOutcomeDisposition }): boolean {
+  // An invoked adapter without an explicit safe disposition may have completed
+  // its side effect even if its receipt was lost or malformed.
+  return outcome.outcome !== "not_sent" && outcome.outcome !== "rejected";
+}
+
+function adapterFailureError(outcome: { error?: unknown }, fallback: string): string {
+  return typeof outcome.error === "string" && outcome.error.trim() ? outcome.error.slice(0, 500) : fallback;
+}
+
+function preserveUnknownAdapterOutcome(run: AgentRun, step: PlanStep, at: string): AgentRun {
+  return {
+    ...run,
+    externalOperation: { id: `${run.id}:${step.id}`, stepId: step.id, state: "unknown", startedAt: at },
+  };
+}
+
 export type TickEnv = {
   runtime?: AgentRun["executionRuntime"];
   now: string;
@@ -1308,8 +1328,8 @@ export type TickEnv = {
   browser?: (url: string, objective: { goal: string; capability: "read_page" }) => { ok: true; title: string; excerpt: string } | { ok: false; error: string };
   search?: (query: string) => { ok: boolean; citations: { id?: string; title: string; url: string; excerpt?: string }[]; error: string };
   /** Adapters must resolve owner credentials and validate capabilities before dispatch. */
-  model?: (request: FleetExternalRequest) => { ok: true; text: string; provider: string; model: string } | { ok: false; error: string };
-  gmail?: (request: FleetExternalRequest & { action: "gmail_read" | "gmail_send"; accountId: string }) => { ok: true; text: string; accountId: string; operationId: string } | { ok: false; error: string };
+  model?: (request: FleetExternalRequest) => { ok: true; text: string; provider: string; model: string } | LocalAdapterFailure;
+  gmail?: (request: FleetExternalRequest & { action: "gmail_read" | "gmail_send"; accountId: string }) => { ok: true; text: string; accountId: string; operationId: string } | LocalAdapterFailure;
   verify?: (run: AgentRun) => { met: boolean; detail: string };
   environment?: "browser" | "local-worker" | "hosted-worker";
 };
@@ -1573,22 +1593,50 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
         claimed = consumeApproval(claimed, at);
         try {
           const outcome = env.gmail({ ...request, action: tool, accountId: step.input.accountId });
-          if (!outcome.ok) return fail(outcome.error);
-          if (outcome.accountId !== step.input.accountId || !outcome.operationId) return fail("The Gmail adapter did not confirm the selected account and operation. Reconcile its outcome before another attempt.");
+          if (!outcome.ok) {
+            if (adapterOutcomeUnknown(outcome)) {
+              claimed = preserveUnknownAdapterOutcome(claimed, step, at);
+              return fail(`${adapterFailureError(outcome, "The Gmail adapter did not confirm the operation.")} Reconcile its outcome before another attempt.`);
+            }
+            return fail(adapterFailureError(outcome, "The Gmail adapter refused the operation before dispatch."));
+          }
+          if (typeof outcome.accountId !== "string" || outcome.accountId !== step.input.accountId
+            || typeof outcome.operationId !== "string" || !outcome.operationId.trim()
+            || typeof outcome.text !== "string" || !outcome.text.trim()) {
+            claimed = preserveUnknownAdapterOutcome(claimed, step, at);
+            return fail("The Gmail adapter returned an invalid account or operation receipt. Reconcile its outcome before another attempt.");
+          }
           event(fleet, claimed.id, at, "tool_result", outcome.text);
           return recordStep(claimed, step, at, outcome.text, [], false, { accountId: outcome.accountId, operationId: outcome.operationId });
-        } catch { return fail("The Gmail adapter threw after dispatch. Its outcome is unknown; reconcile the selected mailbox before another attempt."); }
+        } catch {
+          claimed = preserveUnknownAdapterOutcome(claimed, step, at);
+          return fail("The Gmail adapter threw after dispatch. Its outcome is unknown; reconcile the selected mailbox before another attempt.");
+        }
       }
       if (!env.model) return fail("This worker does not call a model without an attached adapter. Nothing was sent.", "waiting_external");
       if (!request.provider) return fail("Select a provider for this agent before model execution. Nothing was sent.");
       claimed = consumeApproval(claimed, at);
       try {
         const outcome = env.model(request);
-        if (!outcome.ok) return fail(outcome.error);
-        if (outcome.provider !== request.provider || !outcome.model || !outcome.text.trim()) return fail("The model adapter did not return a valid answer with the selected provider identity. No fallback was accepted.");
+        if (!outcome.ok) {
+          if (adapterOutcomeUnknown(outcome)) {
+            claimed = preserveUnknownAdapterOutcome(claimed, step, at);
+            return fail(`${adapterFailureError(outcome, "The model adapter did not confirm a usable result.")} Reconcile its outcome before another attempt.`);
+          }
+          return fail(adapterFailureError(outcome, "The model adapter refused the operation before dispatch."));
+        }
+        if (typeof outcome.provider !== "string" || outcome.provider !== request.provider
+          || typeof outcome.model !== "string" || !outcome.model.trim()
+          || typeof outcome.text !== "string" || !outcome.text.trim()) {
+          claimed = preserveUnknownAdapterOutcome(claimed, step, at);
+          return fail("The model adapter returned an invalid answer or provider receipt. Reconcile its outcome before another attempt; no fallback was accepted.");
+        }
         event(fleet, claimed.id, at, "tool_result", `${outcome.provider} · ${outcome.model}: ${outcome.text}`);
         return recordStep(claimed, step, at, outcome.text, [], false, { provider: outcome.provider, model: outcome.model });
-      } catch { return fail("The model adapter threw after dispatch. A billable outcome may be unknown; inspect the provider receipt before retrying."); }
+      } catch {
+        claimed = preserveUnknownAdapterOutcome(claimed, step, at);
+        return fail("The model adapter threw after dispatch. A billable outcome may be unknown; inspect the provider receipt before retrying.");
+      }
     })();
     admissionRuns[index] = outcome;
     return outcome;

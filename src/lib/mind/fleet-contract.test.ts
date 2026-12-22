@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addCustomAgent, addSchedule, approveRunAction, approveRunBatch, clearFinishedRuns, cancelRun, configureSchedulePolicy, enqueueRun, readFleet, resumeRun, revokeRunApproval, reviewMissedSchedule, runDueSchedules, selectDelegatedAgent, tickFleet, type FleetTool, type TickEnv } from "./fleet.ts";
+import { addCustomAgent, addSchedule, agentRunCapacity, approveRunAction, approveRunBatch, clearFinishedRuns, cancelRun, configureSchedulePolicy, enqueueRun, hasUnresolvedRunOutcome, readFleet, resumeRun, revokeRunApproval, reviewMissedSchedule, runDueSchedules, selectDelegatedAgent, tickFleet, type FleetTool, type TickEnv } from "./fleet.ts";
 import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
@@ -163,14 +163,51 @@ test("AA219/217: the model receives structured sources and records the selected 
   assert.match(ws.runs[0]!.result, /Fixture answer/);
 });
 
-test("AA216: Gmail receipt must identify the exact selected account and operation", () => {
-  let ws = queued(["gmail_send"]);
+test("AA216: an invalid Gmail success receipt stays unresolved, survives reload, and occupies one capacity slot", () => {
+  let ws = queued(["gmail_send"], "Send the reviewed fixture", { maxConcurrentRuns: 1 });
   ws.runs[0]!.plan[0]!.input = { accountId: "owner@example.test", recipients: ["recipient@example.test"], subject: "Fixture", body: "Synthetic message" };
   ws = approve(tick(ws));
   const bad = tick(ws, { gmail: () => ({ ok: true, accountId: "other@example.test", operationId: "id1", text: "Sent" }) });
-  assert.equal(bad.runs[0]!.state, "failed");
+  const failed = bad.runs[0]!;
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.externalOperation?.state, "unknown");
+  assert.equal(hasUnresolvedRunOutcome(failed), true);
+  const missingReceipt = tick(ws, { gmail: () => ({ ok: true, accountId: "owner@example.test", operationId: "", text: "Sent" }) });
+  assert.equal(missingReceipt.runs[0]!.externalOperation?.state, "unknown");
+  const emptyReceipt = tick(ws, { gmail: () => ({ ok: true, accountId: "owner@example.test", operationId: "id1", text: "" }) });
+  assert.equal(emptyReceipt.runs[0]!.externalOperation?.state, "unknown");
   const good = tick(ws, { gmail: () => ({ ok: true, accountId: "owner@example.test", operationId: "id1", text: "Accepted by provider" }) });
   assert.equal(good.runs[0]!.step, 1);
+  assert.equal(good.runs[0]!.externalOperation, undefined);
+
+  const restored = normalizeWorkspace(JSON.parse(JSON.stringify(bad)));
+  assert.equal(restored.runs[0]!.externalOperation?.state, "unknown");
+  assert.equal(agentRunCapacity(restored, restored.agents[0]!.id, NOW).active, 1);
+  const second = enqueueRun(restored, restored.agents[0]!.id, "Send another reviewed fixture", NOW);
+  assert.ok(second.ok);
+  if (!second.ok) return;
+  let calls = 0;
+  const blocked = tick(second.ws, { gmail: () => { calls++; return { ok: true, accountId: "owner@example.test", operationId: "id2", text: "Must not send" }; } });
+  assert.equal(calls, 0);
+  assert.equal(blocked.runs.find(run => run.id === second.run.id)!.state, "queued");
+  assert.deepEqual(agentRunCapacity(blocked, restored.agents[0]!.id, NOW), { available: false, active: 1, limit: 1 });
+});
+
+test("local adapter failures default to unknown; explicit not_sent and rejected dispositions remain known", () => {
+  const ready = () => approve(tick(queued(["model"], "Analyze fixture", { chatProvider: "gemini" })));
+  const thrown = tick(ready(), { model: () => { throw Error("response lost"); } });
+  assert.equal(thrown.runs[0]!.externalOperation?.state, "unknown");
+  assert.match(thrown.runs[0]!.error, /outcome (?:is|may be) unknown/i);
+  const malformed = tick(ready(), { model: () => ({ ok: true, text: "Answer", provider: "openai", model: "fixture-model" }) });
+  assert.equal(malformed.runs[0]!.externalOperation?.state, "unknown");
+  const unspecified = tick(ready(), { model: () => ({ ok: false, error: "Adapter declined without stating whether it dispatched." }) });
+  assert.equal(unspecified.runs[0]!.externalOperation?.state, "unknown");
+
+  for (const outcome of ["not_sent", "rejected"] as const) {
+    const known = tick(ready(), { model: () => ({ ok: false, error: "Known refusal", outcome }) });
+    assert.equal(known.runs[0]!.externalOperation, undefined);
+    assert.equal(hasUnresolvedRunOutcome(known.runs[0]!), false);
+  }
 });
 
 test("AA220/221: the full bounded browser extraction reaches the next step and marks its short preview", () => {

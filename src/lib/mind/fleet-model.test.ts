@@ -96,6 +96,36 @@ test("an unresolved external claim blocks a durable model replacement", async ()
   assert.equal(f.read().runs[0]!.modelOperation, undefined);
 });
 
+test("a local unknown adapter receipt consumes capacity and blocks a durable model claim", async () => {
+  const f = fixture("gemini", 1);
+  const first = f.queued.run;
+  const now = new Date().toISOString();
+  const uncertain = tickFleet(f.queued.ws, { now, workerId: "local-adapter", model: () => { throw Error("connection dropped"); } });
+  const uncertainRun = uncertain.runs.find(run => run.id === first.id)!;
+  assert.equal(uncertainRun.externalOperation?.state, "unknown");
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: uncertain, result: undefined }));
+
+  const second = enqueueRun(uncertain, first.agentId, "Analyze another reviewed fixture");
+  assert.ok(second.ok);
+  if (!second.ok) return;
+  const requested = tickFleet({ ...second.ws, runs: [second.run] }, { now, workerId: "review-second" }).runs[0]!;
+  assert.equal(requested.state, "waiting_approval");
+  const withRequest = { ...second.ws, runs: second.ws.runs.map(run => run.id === requested.id ? requested : run) };
+  const approved = approveRunAction(withRequest, requested.id, requested.pendingApproval!.id, now);
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: approved, result: undefined }));
+
+  const current = f.read();
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: requested.id, expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true,
+  }, { stop: async () => "off", record: async () => {}, call: async () => { calls++; return { ok: true, text: "Must remain queued" }; } });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /concurrent-run limit/);
+  assert.equal(calls, 0);
+  assert.equal(f.read().runs.find(run => run.id === first.id)!.externalOperation?.state, "unknown");
+  assert.equal(f.read().runs.find(run => run.id === requested.id)!.state, "queued");
+});
+
 test("durable model claims admit each configured cap above one", { timeout: 10_000 }, async () => {
   for (const limit of [2, 3, 4]) {
     const f = fixture("gemini", limit);
