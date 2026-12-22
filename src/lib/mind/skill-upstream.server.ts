@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
 import type { SkillSourceWatch } from "./types.ts";
-import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+import { circuitFailureStatus, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
 export const SKILL_SOURCE_CIRCUIT_KEY = "github:skill-source";
 
@@ -49,26 +49,46 @@ async function defaultRequest(url: URL, signal: AbortSignal, lookup = resolveAnd
 function answeredError(message: string): Error {
   return Object.assign(new Error(message), { answered: true });
 }
+type ClassifiedError = Error & { status?: number; retryAfterHeader?: string | null; answered?: boolean; outage?: boolean };
 async function readJson(request: Request, path: string, signal: AbortSignal): Promise<unknown> {
-  const response = await request(apiUrl(path), signal);
+  let response: GithubReply;
+  try {
+    response = await request(apiUrl(path), signal);
+  } catch (error) {
+    // No HTTP status line arrived: a DNS-pin refusal, socket reset, TLS error or
+    // the 20 s budget expiring is a transport outage, never a shape defect.
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outage: true }) as ClassifiedError;
+  }
   let raw = "";
   try {
     raw = await response.text();
-  } catch {
-    // The status line arrived: a broken body read is an answered malformed reply, not an outage.
+  } catch (error) {
+    // The status line arrived: settle on it. The provider's own timeout budget
+    // expiring mid-body is an upstream timeout, not an answered malformed reply.
+    const timedOut = signal.aborted && signal.reason instanceof Error && signal.reason.name === "TimeoutError";
+    if (timedOut) {
+      const timeout = new Error("GitHub skill source read timed out.") as ClassifiedError;
+      timeout.outage = true;
+      throw timeout;
+    }
     throw answeredError("GitHub could not verify this skill source (HTTP " + response.status + ").");
   }
   if (Buffer.byteLength(raw, "utf8") > MAX_RESPONSE_BYTES) throw answeredError("GitHub returned a response that exceeded the size limit.");
   if (response.status === 403 || response.status === 429) {
-    const failure = new Error("GitHub rate limit or access policy blocked this source check. Try again later.") as Error & { status?: number; retryAfterHeader?: string | null };
+    const failure = new Error("GitHub rate limit or access policy blocked this source check. Try again later.") as ClassifiedError;
     failure.status = response.status;
+    failure.outage = true;
     failure.retryAfterHeader = response.status === 429
       ? (response.headers?.get?.("retry-after") ?? response.headers?.get?.("x-ratelimit-reset") ?? null)
       : null;
     throw failure;
   }
   if (response.status === 404) throw new Error("The public GitHub repository, file or commit was not found.");
-  if (!response.ok) throw new Error("GitHub could not verify this skill source (HTTP " + response.status + ").");
+  if (!response.ok) {
+    const failure = new Error("GitHub could not verify this skill source (HTTP " + response.status + ").") as ClassifiedError;
+    failure.status = response.status;
+    throw failure;
+  }
   try { return JSON.parse(raw) as unknown; }
   catch { throw answeredError("GitHub returned invalid source metadata."); }
 }
@@ -155,10 +175,17 @@ export async function inspectPublicGitHubSkillSource(input: PublicSkillSourceReq
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The GitHub skill source check failed.";
-    const failureStatus = error instanceof Error && "status" in error ? (error as Error & { status?: number }).status ?? null : null;
-    const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as Error & { retryAfterHeader?: string | null }).retryAfterHeader ?? null : null;
-    const answered = error instanceof Error && (error as Error & { answered?: boolean }).answered === true;
-    if (circuits && !answered && /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message)) {
+    const failureStatus = error instanceof Error && "status" in error ? (error as ClassifiedError).status ?? null : null;
+    const retryAfterHeader = error instanceof Error && "retryAfterHeader" in error ? (error as ClassifiedError).retryAfterHeader ?? null : null;
+    const answered = error instanceof Error && (error as ClassifiedError).answered === true;
+    const transport = error instanceof Error && (error as ClassifiedError).outage === true;
+    // Explicit classification: an answered shape defect releases the trial; a
+    // transport throw or a 408/429/5xx (plus GitHub's 403 rate limit) is an
+    // outage; any unclassified legacy error keeps the original wording check.
+    const isOutage = transport || (failureStatus !== null
+      ? (failureStatus === 403 || circuitFailureStatus(failureStatus))
+      : /rate limit|HTTP 5\d\d|HTTP 429|size limit|unexpected|invalid|did not return|could not be safely resolved/i.test(message));
+    if (circuits && !answered && isOutage) {
       recordedFailure = true;
       circuits.failure(SKILL_SOURCE_CIRCUIT_KEY, { status: failureStatus, retryAfterHeader });
     }
