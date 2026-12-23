@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "objective": "Add a configurable per-agent one-level delegation fan-out cap, bounded to one or two child runs and pinned to each new Fleet run.",
+  "constraints": "Continue on dashboard/evolution-5h from 5fac342dcf97d9b426a5a74c0f167482d423e50d. The live origin/dashboard/evolution-5h ref was verified at the same commit before work. Preserve Fleet tool allowlists, approvals, one-level delegation, project/memory ceilings, active-run concurrency and outcome-unknown fencing; execution results do not prove objectives. Do not add providers, services, credentials, paid infrastructure, or provider settings. Do not merge or deploy.",
+  "sourceOfTruth": "The Fleet registry currently has per-agent maxConcurrentRuns and a global PLAN_MAX_CHILDREN=2. delegationGoals() is used by assignment, child creation, and delegated evidence validation; enqueueRun() snapshots run configuration and definition. BotBuilder exposes concurrency and tools, but no configurable fan-out. Legacy agents and run snapshots are normalized in readFleet().",
+  "scope": "Introduce maxDelegatedChildren with a hard global maximum of two and choices 1–2 (default two) in the Fleet agent contract, persistence normalization, editor, and run snapshots. Apply the pinned limit consistently when splitting goals, assigning specialists, creating children, and validating parent aggregation. When the goal has more independent parts than the limit, group the remainder into the last child rather than dropping work. Preserve existing depth, authorization, scope, approval, and outcome fences; explicitly keep permission tiers, spend/model-call budgets, general delegation policy, specialist selection, semantic result truth, and broader readiness open.",
+  "acceptanceCriteria": [
+    "AgentDefinitionSchema requires maxDelegatedChildren in the inclusive range 1..2; new templates and custom agents default to 2; legacy or malformed persisted agent/run values normalize to 2.",
+    "BotBuilder exposes only one- and two-child choices, preserves an omitted legacy draft value, and explains that the Delegate tool remains separately required and excess goal parts are grouped rather than discarded.",
+    "New queued runs pin the cap in configuration and definition snapshots. A configuration mismatch stops execution instead of silently adopting a changed fan-out limit.",
+    "Goal splitting, manual assignment, child creation, and delegated-result validation all enforce the same effective limit; malformed or over-cap assignments create no children or accepted parent result.",
+    "The hard one-level bound, Fleet tool allowlists, approvals, project/memory ceilings, per-agent concurrency, outcome-unknown fencing, and unverified objective state remain unchanged.",
+    "Add regressions for schema boundaries, default/legacy normalization, editor display, run snapshot persistence, cap-one goal grouping, exact child count, over-cap assignment rejection, configuration drift, and evidence-based aggregation; update execution/runtime/backlog documentation without closing broader P1 policy.",
+    "Run focused tests, scoped TypeScript, targeted ESLint, production build, architecture/APEX checks, staged APEX coverage, and diff review; commit and push without force, then verify local and remote heads. No merge or deployment."
+  ],
+  "implementation": {
+    "summary": "Implemented maxDelegatedChildren (1–2, default 2) in typed agent records and the editor. New runs pin it in both snapshots; goal splitting, manual assignment, dispatch, and parent evidence validation apply the same bounded cap. Legacy values preserve the prior two-child maximum. Updated docs and regression coverage; broader permissions, cost budgets, specialist policy and semantic truth remain open.",
+    "files": [
+      "src/components/mind/bot-builder.test.ts",
+      "src/components/mind/bot-builder.tsx",
+      "src/components/mind/knowledge-settings.test.ts",
+      "src/lib/mind/agent-account-read-tools.server.test.ts",
+      "src/lib/mind/c2-workspace-recovery.test.ts",
+      "src/lib/mind/fleet-contract.test.ts",
+      "src/lib/mind/fleet-contracts.test.ts",
+      "src/lib/mind/fleet-contracts.ts",
+      "src/lib/mind/fleet.test.ts",
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/frontier/digital-twin.test.ts",
+      "src/lib/mind/frontier/knowledge-graph.test.ts",
+      "src/lib/mind/knowledge.test.ts",
+      "src/lib/mind/store.test.ts",
+      "src/lib/mind/workspace-reconciliation.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md",
+      "docs/AGENT_RUNTIME.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "PASS — Focused Node regression batch using the temporary TypeScript transpile loader: 205/205 tests across Fleet contracts, Fleet execution, approvals/claim fences, bot editor, workspace reconciliation/recovery, knowledge, store, account-read tools, and frontier consumers. The temporary loader was removed.",
+    "PASS — Scoped TypeScript compiler-API check: 15 changed/related root files plus ambient declarations and imports; no diagnostics. Full-project typecheck was not rerun because prior repository evidence records host Node heap exhaustion.",
+    "PASS — Targeted ESLint on every changed .ts/.tsx file; no diagnostics.",
+    "PASS — npm run build completed client, SSR/Nitro, and PGlite asset-copy steps. Existing externalized Node-module, large-chunk, direct-eval, dynamic-import, module-directive, and plugin-timing warnings remain non-fatal.",
+    "PASS — npm run check:architecture reported ok=true and zero violations.",
+    "PASS — npm run apex:skill:check verified all 11 required repository/host discovery entry points, including V3.",
+    "PASS — npm run apex:guard staged gate passed with exact coverage of all 15 changed engineering files; Markdown documentation is tracked separately because it is not classified as engineering by this guard.",
+    "PASS — git diff --cached --check and APEX JSON parsing."
+  ],
+  "risks": "The cap controls only child-run fan-out; it is not a model-call or spend budget, a permission-tier system, or general delegation policy. Legacy default two preserves prior behavior. Grouping parts into one child does not prove that child fulfills the combined objective. Step receipts remain structural evidence, not authenticated producer claims or semantic truth. Full-project typecheck was not run. Existing production-build warnings remain. No provider connectivity, hosted readiness, merge, or deployment is claimed.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "verified-and-apex-gated-awaiting-push",
+    "lastSuccessfulAction": "The 205-test focused batch, scoped TypeScript check, targeted ESLint, production build, architecture check, APEX skill check, staged APEX guard (15 engineering files), and whitespace review passed.",
+    "lastFailedAction": "The first scoped TypeScript pass exposed an optional-limit narrowing issue, which was corrected and rechecked. The first temporary test-loader run missed an extensionless TSX import; the loader was corrected, the full focused rerun passed 205/205, and the loader was removed. The first staged APEX attempt incorrectly listed Markdown docs as engineering files; the exact 15-file engineering list was corrected and the gate passed.",
+    "nextAction": "Review the full staged diff, commit and push without force, then verify local and live remote heads."
+  }
+}

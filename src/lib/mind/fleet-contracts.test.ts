@@ -4,6 +4,7 @@ import {
   AgentDefinitionSchema,
   AgentRunEvidenceSchema,
   MAX_AGENT_CONCURRENT_RUNS,
+  MAX_AGENT_DELEGATED_CHILDREN,
   AgentTaskRecordSchema,
   AgentTaskRequestSchema,
   FleetStepResultSchema,
@@ -56,6 +57,8 @@ describe("fleet execution contracts", () => {
     assert.equal(AgentDefinitionSchema.safeParse(made.agent).success, true);
     assert.equal(made.agent.maxConcurrentRuns, 1);
     assert.equal(AGENT_TEMPLATES.every(template => template.maxConcurrentRuns === 1), true);
+    assert.equal(made.agent.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
+    assert.equal(AGENT_TEMPLATES.every(template => template.maxDelegatedChildren === MAX_AGENT_DELEGATED_CHILDREN), true);
     assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, tools: ["shell_exec"] }).success, false);
 
     const call = { id: "step-1", title: "Open one reviewed page", tool: "browser", dependsOn: [], need: "browser", input: { url: "https://example.test/" }, selection: "goal" };
@@ -96,6 +99,63 @@ describe("fleet execution contracts", () => {
       const changed = editBot(edited.ws, edited.agent.id, { name: "Bounded agent edit", instructions: "Updated", tools: ["list_projects"], maxConcurrentRuns: 2 });
       assert.equal(changed.ok, true);
       if (changed.ok) assert.equal(changed.agent.maxConcurrentRuns, 2);
+    }
+  });
+
+  it("bounds per-agent delegation fan-out, preserves legacy defaults, and pins the limit on queued runs", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "Single-child manager", instructions: "Delegate within the saved cap", tools: ["list_projects", "delegate"], maxDelegatedChildren: 1,
+    }, NOW);
+    assert.equal(made.ok, true);
+    if (!made.ok) return;
+    assert.equal(made.agent.maxDelegatedChildren, 1);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, maxDelegatedChildren: 0 }).success, false);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, maxDelegatedChildren: MAX_AGENT_DELEGATED_CHILDREN + 1 }).success, false);
+    const missingLimit = { ...made.agent };
+    Reflect.deleteProperty(missingLimit, "maxDelegatedChildren");
+    assert.equal(AgentDefinitionSchema.safeParse(missingLimit).success, false);
+    assert.equal(addCustomAgent(emptyWorkspace(), { name: "Invalid", instructions: "", tools: ["delegate"], maxDelegatedChildren: 0 }, NOW).ok, false);
+    const defaulted = addCustomAgent(emptyWorkspace(), { name: "Default manager", instructions: "", tools: ["delegate"] }, NOW);
+    assert.equal(defaulted.ok, true);
+    if (defaulted.ok) assert.equal(defaulted.agent.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
+
+    const legacy = { ...made.agent } as Partial<typeof made.agent>;
+    delete legacy.maxDelegatedChildren;
+    assert.equal(readFleet({ agents: [legacy] }).agents[0]?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
+    assert.equal(readFleet({ agents: [{ ...made.agent, maxDelegatedChildren: 0 }] }).agents[0]?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
+    assert.equal(readFleet({ agents: [{ ...made.agent, maxDelegatedChildren: "1" }] }).agents[0]?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
+
+    const edited = editBot(made.ws, made.agent.id, { name: "Single-child manager edit", instructions: "Updated", tools: ["list_projects", "delegate"] });
+    assert.equal(edited.ok, true);
+    if (edited.ok) {
+      assert.equal(edited.agent.maxDelegatedChildren, 1, "omitting a limit in a legacy editor draft does not reset the saved cap");
+      const widened = editBot(edited.ws, edited.agent.id, { name: "Single-child manager edit", instructions: "Updated", tools: ["list_projects", "delegate"], maxDelegatedChildren: 2 });
+      assert.equal(widened.ok, true);
+      if (widened.ok) assert.equal(widened.agent.maxDelegatedChildren, 2);
+    }
+
+    const queued = enqueueRun(made.ws, made.agent.id, "Alpha and Beta", NOW);
+    assert.equal(queued.ok, true);
+    if (queued.ok) {
+      assert.equal(queued.run.configuration?.maxDelegatedChildren, 1);
+      assert.equal(queued.run.definition?.maxDelegatedChildren, 1);
+      const restored = readFleet(queued.ws).runs[0]!;
+      assert.equal(restored.configuration?.maxDelegatedChildren, 1);
+      assert.equal(restored.definition?.maxDelegatedChildren, 1);
+
+      const legacyAgent = { ...made.agent };
+      Reflect.deleteProperty(legacyAgent, "maxDelegatedChildren");
+      const legacyConfiguration = { ...queued.run.configuration! };
+      Reflect.deleteProperty(legacyConfiguration, "maxDelegatedChildren");
+      const legacyDefinition = { ...queued.run.definition! };
+      Reflect.deleteProperty(legacyDefinition, "maxDelegatedChildren");
+      const legacyRun = readFleet({
+        ...queued.ws,
+        agents: [legacyAgent],
+        runs: [{ ...queued.run, configuration: legacyConfiguration, definition: legacyDefinition }],
+      }).runs[0]!;
+      assert.equal(legacyRun.configuration?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
+      assert.equal(legacyRun.definition?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
     }
   });
 

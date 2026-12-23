@@ -161,6 +161,31 @@ describe("local agent worker", () => {
     assert.match(delegated.text, /list_projects:/, "the aggregate is built from the child's planned step receipt");
   });
 
+  it("enforces a configured one-child fan-out through evidence-based parent aggregation", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "Single-child manager", instructions: "Delegate only within the saved cap.",
+      tools: ["list_projects", "delegate"], maxDelegatedChildren: 1,
+    }, NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    const queued = enqueueRun(made.ws, made.agent.id, "Lake and Dock", NOW);
+    assert.ok(queued.ok);
+    if (!queued.ok) return;
+
+    let ws = queued.ws;
+    for (let minute = 1; minute <= 8; minute += 1) {
+      ws = tick(ws, new Date(Date.parse(NOW) + minute * 60_000).toISOString());
+    }
+    const parent = ws.runs.find((item) => !item.parentId);
+    const children = ws.runs.filter((item) => item.parentId === parent?.id);
+    assert.equal(children.length, 1);
+    assert.equal(children[0]?.goal, "Lake and Dock");
+    assert.equal(parent?.delegations?.length, 1);
+    assert.equal(parent?.state, "completed");
+    assert.equal(parent?.verification?.state, "unverified", "bounded evidence does not establish the objective's truth");
+    assert.match(parent?.stepResults?.find((result) => result.tool === "delegate")?.text ?? "", /list_projects:/);
+  });
+
   it("queues a due schedule and stores connections without secrets", () => {
     const made = addAgentFromTemplate(emptyWorkspace(), "Documents", NOW);
     assert.equal(made.ok, true);
@@ -214,8 +239,10 @@ describe("local agent worker", () => {
     assert.equal(paused.runs.find((item) => item.id === done!.id)?.state, "completed");
   });
 
-  it("caps delegation at two children and records the plan", () => {
-    assert.equal(delegationGoals("Lake and Dock and Pier").length, 2);
+  it("caps delegation at the configured child limit and records the bounded plan", () => {
+    assert.deepEqual(delegationGoals("Lake and Dock and Pier"), ["Lake", "Dock and Pier"]);
+    assert.deepEqual(delegationGoals("Lake and Dock and Pier", 1), ["Lake and Dock and Pier"]);
+    assert.equal(delegationGoals("Lake and Dock and Pier", 0).length, 2, "invalid direct-call limits fall back to the hard maximum");
     let ws = started("Project manager", "Lake and Dock and Pier");
     ws = tick(ws);
     ws = tick(ws, "2026-04-01T12:01:00.000Z");
@@ -248,6 +275,7 @@ describe("local agent worker", () => {
     assert.match(toolCatalog().find((tool) => tool.id === "gmail_read")?.reason ?? "", /does not use a saved Gmail authorization/);
     assert.doesNotMatch(toolCatalog().find((tool) => tool.id === "gmail_send")?.reason ?? "", /No Gmail account is connected/);
     assert.equal(toolCatalog().find((tool) => tool.id === "list_projects")?.available, true);
+    assert.match(toolCatalog().find((tool) => tool.id === "delegate")?.reason ?? "", /configured child-run limit/);
   });
 
   it("finds an agent from the command palette without calling a model", () => {

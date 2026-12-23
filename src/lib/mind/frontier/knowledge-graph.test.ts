@@ -43,6 +43,7 @@ test("buildWorkspaceKnowledgeGraph links entities, excludes temporary chats, and
         memory: "on" as const,
         maxSteps: 4,
         maxConcurrentRuns: 1,
+        maxDelegatedChildren: 2,
         approval: "ask" as const,
         archived: false,
         createdAt: "2026-12-01T00:00:00.000Z",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addCustomAgent, addSchedule, agentRunCapacity, approveRunAction, approveRunBatch, clearFinishedRuns, cancelRun, configureSchedulePolicy, enqueueRun, hasUnresolvedRunOutcome, readFleet, resumeRun, revokeRunApproval, reviewMissedSchedule, runDueSchedules, selectDelegatedAgent, tickFleet, type FleetTool, type TickEnv } from "./fleet.ts";
+import { addCustomAgent, addSchedule, agentRunCapacity, approveRunAction, approveRunBatch, assignDelegation, clearFinishedRuns, cancelRun, configureSchedulePolicy, enqueueRun, hasUnresolvedRunOutcome, readFleet, resumeRun, revokeRunApproval, reviewMissedSchedule, runDueSchedules, selectDelegatedAgent, tickFleet, type FleetTool, type TickEnv } from "./fleet.ts";
 import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 
@@ -287,6 +287,36 @@ test("AA108/213: delegation chooses a matching specialist only within the parent
   const escalated = { ...research.agent, tools: ["web_search", "gmail_send"] as FleetTool[] };
   assert.equal(selectDelegatedAgent([escalated], parent, "Research sources").id, parent.id);
   assert.equal(selectDelegatedAgent([{ ...research.agent, projectId: "other-project" }], parent, "Research sources").id, parent.id);
+});
+
+test("AA240: the per-agent child-run cap governs assignment, dispatch, and pinned configuration", () => {
+  const ws = queued(["list_projects", "delegate"], "Alpha and Beta", { maxDelegatedChildren: 1 });
+  const parent = ws.runs[0]!;
+  assert.equal(parent.configuration?.maxDelegatedChildren, 1);
+  assert.equal(parent.definition?.maxDelegatedChildren, 1);
+  assert.equal(assignDelegation(ws, parent.id, 1, parent.agentId).runs[0]?.delegations, undefined, "assignment controls cannot target a child slot above the cap");
+
+  const overassigned = {
+    ...ws,
+    runs: ws.runs.map(run => run.id === parent.id ? {
+      ...run,
+      delegations: [
+        { agentId: parent.agentId, goal: "Alpha", allowedTools: ["list_projects"] as FleetTool[], maxSteps: 2 },
+        { agentId: parent.agentId, goal: "Beta", allowedTools: ["list_projects"] as FleetTool[], maxSteps: 2 },
+      ],
+    } : run),
+  };
+  const refusedWorkspace = tick(tick(overassigned));
+  const refused = refusedWorkspace.runs.find(run => run.id === parent.id)!;
+  assert.equal(refused.state, "failed");
+  assert.match(refused.error, /assignments do not match/i);
+  assert.equal(refusedWorkspace.runs.filter(run => run.parentId === parent.id).length, 0, "an over-cap assignment creates no children");
+
+  const drifted = { ...ws, agents: ws.agents.map(agent => agent.id === parent.agentId ? { ...agent, maxDelegatedChildren: 2 } : agent) };
+  const driftedResult = tick(drifted);
+  assert.equal(driftedResult.runs.find(run => run.id === parent.id)?.state, "failed");
+  assert.match(driftedResult.runs.find(run => run.id === parent.id)?.error ?? "", /configuration changed/i);
+  assert.equal(driftedResult.runs.some(run => run.parentId === parent.id), false, "a queued run does not silently adopt a different fan-out cap");
 });
 
 test("AA225: persisted step evidence must bind to one exact run, plan step, and planned tool", () => {

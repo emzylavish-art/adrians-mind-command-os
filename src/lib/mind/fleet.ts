@@ -15,6 +15,7 @@ import {
   FleetToolCallSchema,
   FLEET_TOOL_IDS,
   MAX_AGENT_CONCURRENT_RUNS,
+  MAX_AGENT_DELEGATED_CHILDREN,
   RunApprovalSchema,
   RunCompletionSchema,
   RunVerificationSchema,
@@ -49,6 +50,7 @@ export type AgentDefinition = {
   memory: "off" | "on";
   maxSteps: number;
   maxConcurrentRuns: number;
+  maxDelegatedChildren: number;
   approval: "ask" | "automatic";
   archived: boolean;
   createdAt: string;
@@ -79,7 +81,7 @@ export type RunStepResult = {
   recordIds?: string[];
 };
 
-export type RunDefinition = Pick<AgentDefinition, "version" | "tools" | "projectId" | "memory" | "approval" | "maxSteps">;
+export type RunDefinition = Pick<AgentDefinition, "version" | "tools" | "projectId" | "memory" | "approval" | "maxSteps" | "maxDelegatedChildren">;
 export type RunCompletion = { execution: "finished" | "budget_exhausted" | "no_results"; objective: "unverified"; evidence: string[] };
 export type AgentRun = {
   id: string;
@@ -128,7 +130,7 @@ export type AgentRun = {
   modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string; approvalId?: string };
 };
 
-export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds">;
+export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds" | "maxDelegatedChildren">;
 export type RunApproval = {
   id: string;
   tool: FleetTool;
@@ -291,7 +293,13 @@ const TERMINAL = new Set<RunState>(["completed", "failed", "canceled"]);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HTTP = /^https?:\/\/\S+$/i;
 const PIN_KINDS = new Set(["project", "agent", "chat", "file"]);
-export const PLAN_MAX_CHILDREN = 2;
+export const PLAN_MAX_CHILDREN = MAX_AGENT_DELEGATED_CHILDREN;
+
+function maxDelegatedChildrenForRun(run: AgentRun): number {
+  const limits = [run.configuration?.maxDelegatedChildren, run.definition?.maxDelegatedChildren]
+    .filter((limit): limit is number => typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 1 && limit <= PLAN_MAX_CHILDREN);
+  return limits.length ? Math.min(...limits) : PLAN_MAX_CHILDREN;
+}
 
 function needOf(tool: FleetTool): PlanNeed {
   if (tool === "web_search") return "search";
@@ -332,11 +340,14 @@ export function buildTaskPlan(goal: string, tools: FleetTool[]): PlanStep[] {
     }));
 }
 
-/** Independent pieces of one goal. Capped so delegation cannot fan out. */
-export function delegationGoals(goal: string): string[] {
+/** Independent pieces of one goal, bounded by the agent's configured child-run fan-out. */
+export function delegationGoals(goal: string, maxChildren = PLAN_MAX_CHILDREN): string[] {
+  const limit = Number.isSafeInteger(maxChildren) && maxChildren >= 1
+    ? Math.min(PLAN_MAX_CHILDREN, maxChildren)
+    : PLAN_MAX_CHILDREN;
   const parts = goal.split(/\s+and\s+/i).map((part) => part.trim()).filter(Boolean);
-  const goals = parts.length > PLAN_MAX_CHILDREN
-    ? [...parts.slice(0, PLAN_MAX_CHILDREN - 1), parts.slice(PLAN_MAX_CHILDREN - 1).join(" and ")]
+  const goals = parts.length > limit
+    ? [...parts.slice(0, limit - 1), parts.slice(limit - 1).join(" and ")]
     : parts;
   return goals.length > 0 ? goals : [goal.trim().slice(0, 2000)];
 }
@@ -367,21 +378,21 @@ export function toolCatalog(): { id: FleetTool; name: string; available: boolean
     { id: "gmail_read", name: "Gmail read", available: false, reason: "This worker does not use a saved Gmail authorization. Nothing is read from this tool." },
     { id: "gmail_send", name: "Gmail send", available: false, reason: "This worker does not use a saved Gmail authorization. A send still asks first. Nothing is sent from this tool." },
     { id: "model", name: "Model", available: false, reason: "This worker does not call a model." },
-    { id: "delegate", name: "Delegate", available: true, reason: "Splits one goal into at most two child runs, one level deep. It does not call a model." },
+    { id: "delegate", name: "Delegate", available: true, reason: "Creates up to the bot's configured child-run limit (at most two), one level deep. It does not call a model." },
   ];
 }
 
 export const AGENT_TEMPLATES: (Omit<AgentDefinition, "id" | "createdAt" | "updatedAt" | "version" | "archived" | "projectId"> & { templateId: string })[] = [
-  { templateId: "builtin:personal-assistant", name: "Personal assistant", description: "Reads projects, chats, and notes on this device.", role: "assistant", instructions: "Use only the granted local reads.", tools: ["list_projects", "list_chats", "search_notes"], memory: "off", maxSteps: 6, maxConcurrentRuns: 1, approval: "automatic" },
-  { templateId: "builtin:research", name: "Research", description: "Searches notes, then a configured search provider. It does not invent citations.", role: "research", instructions: "Stop when search is not configured.", tools: ["search_notes", "web_search"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, approval: "ask" },
-  { templateId: "builtin:browser-operator", name: "Browser operator", description: "Opens one approved http(s) page when a browser driver is attached.", role: "browser", instructions: "Do not browse without approval.", tools: ["browser"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "ask" },
-  { templateId: "builtin:coding", name: "Coding", description: "Lists projects on this device. It does not edit the repository.", role: "coding", instructions: "Do not claim a code change.", tools: ["list_projects"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
-  { templateId: "builtin:email", name: "Email", description: "Reads or sends mail only after a mailbox is connected and a send is approved.", role: "email", instructions: "Never send without approval.", tools: ["gmail_read", "gmail_send"], memory: "off", maxSteps: 3, maxConcurrentRuns: 1, approval: "ask" },
-  { templateId: "builtin:project-manager", name: "Project manager", description: "Lists work, then delegates one level to the same agent without repeating delegation.", role: "manager", instructions: "Delegate once.", tools: ["list_projects", "delegate"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, approval: "automatic" },
-  { templateId: "builtin:documents", name: "Documents", description: "Searches notes on this device.", role: "documents", instructions: "Stay inside notes.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
-  { templateId: "builtin:data-analysis", name: "Data analysis", description: "Searches notes. It does not invent charts or totals.", role: "data", instructions: "Report only note text.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
-  { templateId: "builtin:knowledge", name: "Knowledge", description: "Lists projects and searches notes the owner already saved.", role: "knowledge", instructions: "Do not search the web.", tools: ["list_projects", "search_notes"], memory: "on", maxSteps: 4, maxConcurrentRuns: 1, approval: "automatic" },
-  { templateId: "builtin:content", name: "Content", description: "Searches notes for source material. It does not generate images or video.", role: "content", instructions: "Do not call a media API.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, approval: "automatic" },
+  { templateId: "builtin:personal-assistant", name: "Personal assistant", description: "Reads projects, chats, and notes on this device.", role: "assistant", instructions: "Use only the granted local reads.", tools: ["list_projects", "list_chats", "search_notes"], memory: "off", maxSteps: 6, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:research", name: "Research", description: "Searches notes, then a configured search provider. It does not invent citations.", role: "research", instructions: "Stop when search is not configured.", tools: ["search_notes", "web_search"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "ask" },
+  { templateId: "builtin:browser-operator", name: "Browser operator", description: "Opens one approved http(s) page when a browser driver is attached.", role: "browser", instructions: "Do not browse without approval.", tools: ["browser"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "ask" },
+  { templateId: "builtin:coding", name: "Coding", description: "Lists projects on this device. It does not edit the repository.", role: "coding", instructions: "Do not claim a code change.", tools: ["list_projects"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:email", name: "Email", description: "Reads or sends mail only after a mailbox is connected and a send is approved.", role: "email", instructions: "Never send without approval.", tools: ["gmail_read", "gmail_send"], memory: "off", maxSteps: 3, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "ask" },
+  { templateId: "builtin:project-manager", name: "Project manager", description: "Lists work, then delegates one level to the same agent without repeating delegation.", role: "manager", instructions: "Delegate once.", tools: ["list_projects", "delegate"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:documents", name: "Documents", description: "Searches notes on this device.", role: "documents", instructions: "Stay inside notes.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:data-analysis", name: "Data analysis", description: "Searches notes. It does not invent charts or totals.", role: "data", instructions: "Report only note text.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:knowledge", name: "Knowledge", description: "Lists projects and searches notes the owner already saved.", role: "knowledge", instructions: "Do not search the web.", tools: ["list_projects", "search_notes"], memory: "on", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:content", name: "Content", description: "Searches notes for source material. It does not generate images or video.", role: "content", instructions: "Do not call a media API.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
 ];
 
 function stamp(now?: string) {
@@ -402,6 +413,7 @@ function configurationOf(agent: AgentDefinition): RunConfiguration {
   return {
     version: agent.version, instructions: agent.instructions, tools: [...agent.tools],
     projectId: agent.projectId, memory: agent.memory, approval: agent.approval,
+    maxDelegatedChildren: agent.maxDelegatedChildren,
     chatProvider: agent.chatProvider ?? null, chatTier: agent.chatTier ?? null,
     knowledge: agent.knowledge ?? "",
     knowledgeDocumentIds: [...(agent.knowledgeDocumentIds ?? [])].sort(),
@@ -415,6 +427,8 @@ function readConfiguration(value: unknown): RunConfiguration | undefined {
     instructions: typeof value.instructions === "string" ? value.instructions.slice(0, 2000) : "",
     tools: toolList(value.tools), projectId: typeof value.projectId === "string" ? value.projectId : null,
     memory: value.memory === "on" ? "on" : "off", approval: value.approval === "ask" ? "ask" : "automatic",
+    maxDelegatedChildren: typeof value.maxDelegatedChildren === "number" && Number.isSafeInteger(value.maxDelegatedChildren)
+      && value.maxDelegatedChildren >= 1 && value.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? value.maxDelegatedChildren : PLAN_MAX_CHILDREN,
     ...normalizeBotModel(value), knowledge: normalizeBotKnowledge(value.knowledge).knowledge,
     knowledgeDocumentIds: Array.isArray(value.knowledgeDocumentIds) ? [...new Set(value.knowledgeDocumentIds.filter((id): id is string => typeof id === "string" && id.length <= 200))].slice(0, 100).sort() : [],
   };
@@ -592,6 +606,8 @@ export function readFleet(input: unknown): FleetShape {
         maxSteps: typeof row.maxSteps === "number" && Number.isFinite(row.maxSteps) ? Math.min(20, Math.max(1, Math.floor(row.maxSteps))) : 4,
         maxConcurrentRuns: typeof row.maxConcurrentRuns === "number" && Number.isSafeInteger(row.maxConcurrentRuns)
           && row.maxConcurrentRuns >= 1 && row.maxConcurrentRuns <= MAX_AGENT_CONCURRENT_RUNS ? row.maxConcurrentRuns : 1,
+        maxDelegatedChildren: typeof row.maxDelegatedChildren === "number" && Number.isSafeInteger(row.maxDelegatedChildren)
+          && row.maxDelegatedChildren >= 1 && row.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? row.maxDelegatedChildren : PLAN_MAX_CHILDREN,
         approval: row.approval === "ask" ? "ask" : "automatic",
         archived: row.archived === true,
         createdAt: typeof row.createdAt === "string" && row.createdAt ? row.createdAt.slice(0, 80) : stamp(),
@@ -804,7 +820,9 @@ function readApprovals(value: unknown): LegacyRunApproval[] {
 function readRunDefinition(value: unknown): RunDefinition | undefined {
   if (!isRecord(value) || !Number.isInteger(value.version) || !Array.isArray(value.tools)) return undefined;
   return { version: value.version as number, tools: toolList(value.tools), projectId: typeof value.projectId === "string" ? value.projectId : null,
-    memory: value.memory === "on" ? "on" : "off", approval: value.approval === "automatic" ? "automatic" : "ask", maxSteps: typeof value.maxSteps === "number" ? Math.max(1, Math.min(20, Math.floor(value.maxSteps))) : 4 };
+    memory: value.memory === "on" ? "on" : "off", approval: value.approval === "automatic" ? "automatic" : "ask", maxSteps: typeof value.maxSteps === "number" ? Math.max(1, Math.min(20, Math.floor(value.maxSteps))) : 4,
+    maxDelegatedChildren: typeof value.maxDelegatedChildren === "number" && Number.isSafeInteger(value.maxDelegatedChildren)
+      && value.maxDelegatedChildren >= 1 && value.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? value.maxDelegatedChildren : PLAN_MAX_CHILDREN };
 }
 function readCompletion(value: unknown): RunCompletion | undefined {
   if (!isRecord(value) || !["finished", "budget_exhausted", "no_results"].includes(String(value.execution))) return undefined;
@@ -834,7 +852,7 @@ function readOccurrences(value: unknown): ScheduleOccurrence[] {
 }
 
 function snapshotDefinition(agent: AgentDefinition): RunDefinition {
-  return { version: agent.version, tools: [...agent.tools], projectId: agent.projectId, memory: agent.memory, approval: agent.approval, maxSteps: agent.maxSteps };
+  return { version: agent.version, tools: [...agent.tools], projectId: agent.projectId, memory: agent.memory, approval: agent.approval, maxSteps: agent.maxSteps, maxDelegatedChildren: agent.maxDelegatedChildren };
 }
 
 function readPlan(value: unknown): PlanStep[] {
@@ -894,6 +912,7 @@ export type BotDraft = {
   instructions: string;
   tools: FleetTool[];
   maxConcurrentRuns?: number;
+  maxDelegatedChildren?: number;
   description?: string;
   projectId?: string | null;
   chatProvider?: string | null;
@@ -923,6 +942,10 @@ export function addCustomAgent(
   if (!Number.isInteger(maxConcurrentRuns) || maxConcurrentRuns < 1 || maxConcurrentRuns > MAX_AGENT_CONCURRENT_RUNS) {
     return { ok: false, error: `Choose a concurrent-run limit from 1 to ${MAX_AGENT_CONCURRENT_RUNS}.` };
   }
+  const maxDelegatedChildren = input.maxDelegatedChildren === undefined ? PLAN_MAX_CHILDREN : input.maxDelegatedChildren;
+  if (!Number.isInteger(maxDelegatedChildren) || maxDelegatedChildren < 1 || maxDelegatedChildren > PLAN_MAX_CHILDREN) {
+    return { ok: false, error: `Choose a delegated child-run limit from 1 to ${PLAN_MAX_CHILDREN}.` };
+  }
   const at = stamp(now);
   const telegramUsername = telegramBotUsername(input.telegramUsername);
   if (input.telegramUsername?.trim() && !telegramUsername) return { ok: false, error: "Use a Telegram bot username of 5–32 letters, numbers, or underscores ending in bot." };
@@ -940,6 +963,7 @@ export function addCustomAgent(
     memory: "off",
     maxSteps: Math.min(8, Math.max(1, tools.length)),
     maxConcurrentRuns,
+    maxDelegatedChildren,
     approval: tools.some((tool) => tool === "browser" || tool === "gmail_send") ? "ask" : "automatic",
     archived: false,
     createdAt: at,
@@ -975,6 +999,7 @@ export function editBot(ws: Workspace, id: string, draft: BotDraft): ReturnType<
     approval: original.approval === "ask" ? "ask" as const : checked.agent.approval,
     maxSteps: checked.agent.maxSteps,
     maxConcurrentRuns: draft.maxConcurrentRuns === undefined ? original.maxConcurrentRuns : checked.agent.maxConcurrentRuns,
+    maxDelegatedChildren: draft.maxDelegatedChildren === undefined ? original.maxDelegatedChildren : checked.agent.maxDelegatedChildren,
     updatedAt: checked.agent.updatedAt,
     version: original.version + 1,
   };
@@ -1195,7 +1220,7 @@ export function assignDelegation(ws: Workspace, runId: string, index: number, ag
     if (run.id !== runId || run.depth > 0 || run.step > 0 || run.state !== "queued") return run;
     const chosen = ws.agents.find((item) => item.id === agentId && !item.archived);
     if (!chosen) return run;
-    const goals = delegationGoals(run.goal);
+    const goals = delegationGoals(run.goal, maxDelegatedChildrenForRun(run));
     if (!goals[index]) return run;
     const assignments = goals.map((goal, i) => run.delegations?.[i] || { agentId: run.agentId, goal, allowedTools: (run.configuration?.tools ?? []).filter(tool => tool !== "delegate"), maxSteps: run.maxSteps });
     assignments[index] = { agentId, goal: goals[index], allowedTools: chosen.tools.filter((tool) => tool !== "delegate"), maxSteps: Math.min(run.maxSteps, chosen.maxSteps) };
@@ -1446,7 +1471,7 @@ type ValidatedDelegatedEvidence = {
 
 /** Validate each completed child against its exact assignment, bounded plan, and complete step receipts. */
 function validatedDelegatedEvidence(parent: AgentRun, children: AgentRun[]): ValidatedDelegatedEvidence | undefined {
-  const goals = delegationGoals(parent.goal);
+  const goals = delegationGoals(parent.goal, maxDelegatedChildrenForRun(parent));
   const configuration = parent.configuration;
   const expectedAssignments = parent.delegations;
   if (!configuration || !expectedAssignments || expectedAssignments.length !== goals.length
@@ -1615,7 +1640,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
         if (claimed.depth >= 1) return fail("Delegated runs cannot delegate again.");
         const kids = [...fleet.runs, ...extra].filter((item) => item.parentId === claimed.id);
         if (kids.length === 0) {
-          const goals = delegationGoals(claimed.goal);
+          const goals = delegationGoals(claimed.goal, maxDelegatedChildrenForRun(claimed));
           if (claimed.delegations !== undefined && claimed.delegations.length !== goals.length) return fail("The saved delegation assignments do not match the expected child set.");
           const childTools = agent.tools.filter(item => item !== "delegate");
           if (!childTools.length) return fail("Delegation has no permitted child capability. Choose a read or analysis tool before queueing.");
