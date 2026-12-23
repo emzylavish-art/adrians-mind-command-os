@@ -187,7 +187,7 @@ test("C5 AA016 exact review and cancellation stay attached to the originating dr
   assert.match(mcp, /JSON\.stringify\(\[draftOwner, chat\.id, chat\.temporary\]\)/);
   assert.match(mcp, /setDraftInScope\(scope/);
   assert.match(app, /aria-label="Exact action to approve"/);
-  assert.match(app, /pending\.cancel\?\.\(\); setPending\(null\)/);
+  assert.match(app, /claimedApprovals\.add\(pending\); setPending\(null\); pending\.cancel\?\.\(\)/);
 });
 
 
