@@ -4052,6 +4052,270 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("recovers cleanly via VoiceTransportController reconnect after unexpected mid-utterance / mid-barge-in WebSocket drop (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        "server/pipecat/ws_server.py",
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --mode pipecat --real-local --hands-free did not bind in time");
+
+      let socketsOpened = 0;
+      let activeRealWs: WebSocket | null = null;
+      const playbackRates: (number | undefined)[] = [];
+      let playbackInterrupts = 0;
+      let isPlaying = false;
+
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return isPlaying;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          isPlaying = true;
+        },
+        interrupt() {
+          playbackInterrupts += 1;
+          isPlaying = false;
+        },
+        dispose() {
+          isPlaying = false;
+        },
+      };
+
+      let phase: "pre" | "dropped" | "reconnect_wait" | "turn2" | "bargein_wait" | "recovery" = "pre";
+      const preChunks: Array<{ bytes: number; rate: number }> = [];
+      const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+      const recoveryChunks: Array<{ bytes: number; rate: number }> = [];
+      const droppedInterruptedEvents: Array<{ id: string | null; ackMs: number | null }> = [];
+      const negotiatedHistory: Array<number | null> = [];
+      let postReconnectBargeAck: { id: string | null; ackMs: number | null } | null = null;
+
+      let resolveInitialAck: (() => void) | null = null;
+      let resolvePreReady: (() => void) | null = null;
+      let resolveDroppedOff: (() => void) | null = null;
+      let resolveReconnectAck: (() => void) | null = null;
+      let resolveTurn2Ready: (() => void) | null = null;
+      let resolvePostBargeAck: (() => void) | null = null;
+      let resolveRecoveryReady: (() => void) | null = null;
+
+      const ctrl = new VoiceTransportController(
+        {
+          onState: (s) => {
+            if (phase === "dropped" && !s.active && s.phase === "off") {
+              resolveDroppedOff?.();
+              resolveDroppedOff = null;
+            }
+          },
+          onNegotiatedWireSampleRateChange: (sr) => {
+            negotiatedHistory.push(sr);
+          },
+          onWireConfig: (sr) => {
+            if (phase === "pre" && sr === 8_000) {
+              resolveInitialAck?.();
+              resolveInitialAck = null;
+            } else if (phase === "reconnect_wait" && sr === 8_000) {
+              resolveReconnectAck?.();
+              resolveReconnectAck = null;
+            }
+          },
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "pre") {
+              preChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (preChunks.length >= 4) {
+                resolvePreReady?.();
+                resolvePreReady = null;
+              }
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 4) {
+                resolveTurn2Ready?.();
+                resolveTurn2Ready = null;
+              }
+            } else if (phase === "recovery") {
+              recoveryChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (recoveryChunks.length >= 2) {
+                resolveRecoveryReady?.();
+                resolveRecoveryReady = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phase === "dropped" || phase === "reconnect_wait") {
+              droppedInterruptedEvents.push({ ...info });
+            } else if (phase === "bargein_wait" && info.id === "bi-post-reconnect-487") {
+              postReconnectBargeAck = info;
+              resolvePostBargeAck?.();
+              resolvePostBargeAck = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "whisper_loop",
+          pipecatWsUrl: `ws://127.0.0.1:${port}/ws`,
+          wireSampleRate: 8_000,
+          allowFallback: false,
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            connectTimeoutMs: 5_000,
+            socketFactory: (url: string) => {
+              socketsOpened += 1;
+              const realWs = new WebSocket(url);
+              activeRealWs = realWs;
+              return realWs as unknown as PipecatSocketLike;
+            },
+          },
+        },
+      );
+
+      // Connect Socket #1 at 8 kHz narrowband in whisper_loop mode
+      const initAckP = new Promise<void>((r) => {
+        resolveInitialAck = r;
+      });
+      await ctrl.start();
+      await initAckP;
+      assert.equal(ctrl.isActive, true);
+      assert.equal(socketsOpened, 1);
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+
+      // Turn 1: stream live Piper TTS at 8 kHz
+      const preReadyP = new Promise<void>((r) => {
+        resolvePreReady = r;
+      });
+      assert.equal(
+        ctrl.sendText("Count slowly from one to twenty in full English words."),
+        true,
+      );
+      await preReadyP;
+      assert.ok(preChunks.length >= 4, "expected >=4 Turn-1 8 kHz frames");
+      assert.ok(
+        preChunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all Turn-1 frames must be 640 B @ 8000 Hz",
+      );
+
+      // Fire barge-in and immediately drop Socket #1 mid-utterance / mid-barge-in
+      const droppedOffP = new Promise<void>((r) => {
+        resolveDroppedOff = r;
+      });
+      const interruptsBeforeDrop = playbackInterrupts;
+      phase = "dropped";
+      assert.equal(ctrl.sendBargeIn("bi-pre-drop-487"), "bi-pre-drop-487");
+      activeRealWs!.close();
+      await droppedOffP;
+
+      assert.equal(ctrl.isActive, false, "controller must report inactive after unexpected WS drop");
+      assert.equal(ctrl.negotiatedWireSampleRate, null, "negotiatedWireSampleRate must reset to null on drop");
+      assert.ok(playbackInterrupts > interruptsBeforeDrop, "drop + barge-in must interrupt playback");
+
+      // Reconnect on the same VoiceTransportController (Socket #2)
+      const reconnectAckP = new Promise<void>((r) => {
+        resolveReconnectAck = r;
+      });
+      phase = "reconnect_wait";
+      await ctrl.start();
+      await reconnectAckP;
+
+      assert.equal(ctrl.isActive, true);
+      assert.equal(socketsOpened, 2, "reconnect must open Socket #2");
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000, "wire.config 8000 Hz must renegotiate cleanly on Socket #2");
+      assert.equal(
+        droppedInterruptedEvents.some((ev) => ev.id === "bi-pre-drop-487"),
+        false,
+        `orphaned pre-drop barge-in ID must not leak across reconnect, got ${JSON.stringify(droppedInterruptedEvents)}`,
+      );
+      assert.ok(
+        negotiatedHistory.includes(null) && negotiatedHistory[negotiatedHistory.length - 1] === 8_000,
+        `expected negotiatedWireSampleRate history to reset to null and recover to 8000, got ${JSON.stringify(negotiatedHistory)}`,
+      );
+
+      // Turn 2: verify clean live Piper TTS streaming at 8 kHz after reconnect
+      const pbCountBeforeTurn2 = playbackRates.length;
+      const turn2ReadyP = new Promise<void>((r) => {
+        resolveTurn2Ready = r;
+      });
+      phase = "turn2";
+      assert.equal(
+        ctrl.sendText("Count slowly from one to fifteen in full English words."),
+        true,
+      );
+      await turn2ReadyP;
+      assert.ok(turn2Chunks.length >= 4, "expected >=4 Turn-2 8 kHz frames after reconnect");
+      assert.ok(
+        turn2Chunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all Turn-2 frames must be 640 B @ 8000 Hz",
+      );
+      const turn2PlaybackRates = playbackRates.slice(pbCountBeforeTurn2);
+      assert.ok(
+        turn2PlaybackRates.length >= 4 && turn2PlaybackRates.every((r) => r === 8_000),
+        `all Turn-2 LivePlayback calls must be 8000 Hz, got ${JSON.stringify(turn2PlaybackRates.slice(0, 6))}`,
+      );
+
+      // Post-reconnect mid-TTS barge-in (< 500 ms) + Turn-3 recovery on Socket #2
+      const postBargeP = new Promise<void>((r) => {
+        resolvePostBargeAck = r;
+      });
+      phase = "bargein_wait";
+      assert.equal(ctrl.sendBargeIn("bi-post-reconnect-487"), "bi-post-reconnect-487");
+      await postBargeP;
+      assert.ok(
+        postReconnectBargeAck && postReconnectBargeAck.ackMs !== null && postReconnectBargeAck.ackMs < 500,
+        `expected post-reconnect barge-in ack < 500 ms, got ${JSON.stringify(postReconnectBargeAck)}`,
+      );
+
+      const recoveryP = new Promise<void>((r) => {
+        resolveRecoveryReady = r;
+      });
+      phase = "recovery";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await recoveryP;
+      assert.ok(recoveryChunks.length >= 2, "expected >=2 Turn-3 8 kHz recovery frames after post-reconnect barge-in");
+      assert.ok(
+        recoveryChunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all Turn-3 recovery frames must be 640 B @ 8000 Hz",
+      );
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+      assert.equal(socketsOpened, 2);
+    } finally {
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {

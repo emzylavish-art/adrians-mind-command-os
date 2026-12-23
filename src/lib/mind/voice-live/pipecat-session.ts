@@ -207,7 +207,8 @@ export class PipecatVoiceSession {
       ws.binaryType = "arraybuffer";
       this.ws = ws;
       ws.addEventListener("message", (event) => {
-        void this.handleMessage(event as MessageEvent);
+        if (this.stopped || this.ws !== ws) return;
+        void this.handleMessage(ws, event as MessageEvent);
       });
 
       await withTimeout(
@@ -459,8 +460,8 @@ export class PipecatVoiceSession {
     this.playback?.interrupt();
   }
 
-  private async handleMessage(event: MessageEvent) {
-    if (this.stopped) return;
+  private async handleMessage(ws: PipecatSocketLike, event: MessageEvent) {
+    if (this.stopped || this.ws !== ws) return;
     const raw = event.data;
 
     if (typeof raw === "string") {
@@ -477,6 +478,7 @@ export class PipecatVoiceSession {
     let pcm = toArrayBuffer(raw);
     if (!pcm && typeof Blob !== "undefined" && raw instanceof Blob) {
       pcm = await raw.arrayBuffer();
+      if (this.stopped || this.ws !== ws) return;
     }
     if (!pcm || pcm.byteLength === 0) return;
 

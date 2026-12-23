@@ -642,6 +642,78 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("ignores delayed JSON events and binary PCM frames emitted by a stale closed WebSocket after reconnect", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const interruptedEvents: Array<{ id: string | null; ackMs: number | null }> = [];
+    const wireConfigs: number[] = [];
+    const modeAcks: PipelineMode[] = [];
+    const receivedAudio: number[] = [];
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {
+        onInterrupted: (info) => interruptedEvents.push(info),
+        onWireConfig: (sr) => wireConfigs.push(sr),
+        onPipelineMode: (m) => modeAcks.push(m),
+        onAudioChunk: (buf) => receivedAudio.push(buf.byteLength),
+      },
+      {
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    const sock1 = sockets[0]!;
+    sock1.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.equal(session.negotiatedSampleRate, 16_000);
+
+    // Unexpected close on sock1
+    sock1.close();
+    assert.equal(session.isActive, false);
+
+    // Delayed events from dead sock1 while disconnected must be ignored
+    sock1.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    sock1.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    sock1.emitJson({ type: "interrupted", id: "bi-stale-487" });
+    sock1.emitBinary(new Uint8Array(1280).buffer);
+    assert.deepEqual(wireConfigs, [16_000]);
+    assert.deepEqual(modeAcks, []);
+    assert.deepEqual(interruptedEvents, []);
+    assert.deepEqual(receivedAudio, []);
+    assert.equal(session.currentPhase, "off");
+
+    // Reconnect on sock2
+    assert.equal(await session.start(), true);
+    const sock2 = sockets[1]!;
+    sock2.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    sock2.emitJson({ type: "pipeline.mode", mode: "pipecat" });
+
+    // Delayed events from old sock1 after sock2 is active must still be ignored
+    sock1.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    sock1.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    sock1.emitJson({ type: "interrupted", id: "bi-stale-487-post" });
+    sock1.emitBinary(new Uint8Array(640).buffer);
+    assert.equal(session.negotiatedSampleRate, 16_000);
+    assert.equal(session.mode, "pipecat");
+    assert.deepEqual(wireConfigs, [16_000, 16_000]);
+    assert.deepEqual(modeAcks, ["pipecat"]);
+    assert.deepEqual(interruptedEvents, []);
+    assert.deepEqual(receivedAudio, []);
+
+    // Active sock2 audio still delivers cleanly
+    sock2.emitBinary(new Uint8Array(1280).buffer);
+    assert.deepEqual(receivedAudio, [1280]);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {
