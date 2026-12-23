@@ -186,6 +186,19 @@ test("pc vision records an outage when the 2xx body read times out", async (t) =
     const text = await ownerScreenshotReader(owner)(Buffer.from("png"));
     assert.match(text, /timed out/i);
     assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+
+    now = Date.parse(sharedIntegrationCircuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalized = await ownerScreenshotReader(owner, { signal: controller.signal })(Buffer.from("png"));
+    assert.match(normalized, /timed out/i);
+    assert.equal(sharedIntegrationCircuits.snapshot(key)?.state, "open", "normalized abort reason must reopen the half-open vision circuit");
   } finally {
     (sharedIntegrationCircuits as unknown as { options: unknown }).options = priorOptions;
     sharedIntegrationCircuits.success(key);

@@ -2,7 +2,7 @@ import { externalResourceCall } from "./external-resource-call.server.ts";
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 
 /** Website-side authorization only; this does not alter the installed companion or its controls. */
-export function ownerScreenshotReader(owner: string) {
+export function ownerScreenshotReader(owner: string, options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {}) {
   return async (png: Buffer): Promise<string> => {
     if (!owner?.trim()) return "Sign in is required. The screenshot was not sent.";
     if (!png?.length) return "No screenshot image was provided. Nothing was sent.";
@@ -17,7 +17,9 @@ export function ownerScreenshotReader(owner: string) {
       return "Vision is paused after repeated upstream failures. The screenshot was not sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".";
     }
     const result = await externalResourceCall({ owner, provider: "xai-vision", unknownTokens: true, model }, async () => {
-      const response = await fetch("https://api.x.ai/v1/responses", { method: "POST", redirect: "error", signal: AbortSignal.timeout(25_000), headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ model, max_output_tokens: 1024, input: [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}` }, { type: "input_text", text: "Describe only what is visible in this screenshot. Do not guess hidden content." }] }] }) });
+      const deadline = AbortSignal.timeout(25_000);
+      const requestSignal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+      const response = await (options.fetchImpl ?? fetch)("https://api.x.ai/v1/responses", { method: "POST", redirect: "error", signal: requestSignal, headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ model, max_output_tokens: 1024, input: [{ role: "user", content: [{ type: "input_image", image_url: `data:image/png;base64,${png.toString("base64")}` }, { type: "input_text", text: "Describe only what is visible in this screenshot. Do not guess hidden content." }] }] }) });
       if (!response.ok) {
         if (response.status === 429 || response.status >= 500 || response.status === 408) sharedIntegrationCircuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
         // A non-retryable refusal still means the vision endpoint answered.
@@ -28,7 +30,9 @@ export function ownerScreenshotReader(owner: string) {
       try {
         payload = await response.json() as { model?: string; output?: { content?: { text?: string }[] }[] };
       } catch (caught) {
-        if (caught instanceof Error && caught.name === "TimeoutError") {
+        const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+          (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+        if (timedOut) {
           sharedIntegrationCircuits.failure(circuitKey, { status: null });
           return { ok: false, error: "The vision model timed out. Nothing was invented." };
         }
