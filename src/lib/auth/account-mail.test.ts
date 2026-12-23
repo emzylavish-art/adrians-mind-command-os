@@ -66,14 +66,20 @@ describe("account mail circuit breaker", () => {
     assert.equal(calls, 3);
   });
 
-  it("a successful send closes the circuit; a 4xx refusal is not counted as an outage", async () => {
+  it("a successful send closes the circuit; a 4xx refusal is not counted as an outage and its body is canceled", async () => {
     const circuits = new CircuitRegistry({ failureThreshold: 2, cooldownMs: 30_000 });
     const ok = (async () => response(200)) as unknown as typeof fetch;
     assert.equal(await sendAccountMail(config, "verify", "o@example.com", "tok-ok", { fetch: ok, circuits }), true);
     assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.consecutiveFailures, 0);
 
-    const bad = (async () => response(422, {})) as unknown as typeof fetch;
+    let canceled = false;
+    const refusal = new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("refusal details")); },
+      cancel() { canceled = true; },
+    }), { status: 422 });
+    const bad = (async () => refusal) as unknown as typeof fetch;
     assert.equal(await sendAccountMail(config, "verify", "o@example.com", "tok-bad", { fetch: bad, circuits }), false);
+    assert.equal(canceled, true, "unread refusal response body is canceled");
     assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed");
   });
 

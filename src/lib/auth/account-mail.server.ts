@@ -34,7 +34,10 @@ async function readReceipt(response: Response): Promise<{ id?: unknown } | null>
       chunks.push(value);
     }
   } catch {
+    await reader.cancel().catch(() => undefined);
     return null;
+  } finally {
+    try { reader.releaseLock(); } catch { /* already released by the runtime */ }
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
@@ -89,6 +92,9 @@ export async function sendAccountMail(
     // A 2xx means Resend answered even if the receipt is malformed or oversized;
     // circuit state was settled before this bounded, fail-closed parse.
     receipt = await readReceipt(response);
+  } else {
+    // Do not leave an unread refusal stream holding a socket or pooled connection.
+    await response.body?.cancel().catch(() => undefined);
   }
   return typeof receipt?.id === "string" && receipt.id.length > 0;
 }
