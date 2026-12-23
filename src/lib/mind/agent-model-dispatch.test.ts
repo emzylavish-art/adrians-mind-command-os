@@ -70,6 +70,25 @@ async function run(controller: ReturnType<typeof adapter>, goal = "List the curr
 }
 function reply(text = "Fixture answer") { return Response.json({ model: "grok-fixture-reported", choices: [{ message: { content: text } }], usage: { prompt_tokens: 20, completion_tokens: 4, cost: 0.001 } }, { headers: { "x-request-id": "provider-fixture-receipt" } }); }
 
+test("agent model response streaming is canceled when the configured byte cap is crossed", async () => {
+  const id = await owner();
+  let canceled = false;
+  let pulls = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array(pulls === 1 ? 2_000_000 : 1));
+      if (pulls === 2) controller.enqueue(new Uint8Array(100_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const controller = adapter(id, { fetchImpl: async () => new Response(stream, { status: 200 }) });
+  await assert.rejects(controller.model({ messages: [{ role: "user", content: "Answer" }], signal: signal() }), /could not be confirmed/i);
+  assert.equal(pulls, 2);
+  assert.equal(canceled, true);
+  assert.equal(controller.finish({ ok: false, text: "", log: [] }).modelRounds[0]?.state, "unknown");
+});
+
 test("text-only model routes do not require tool support or send any tool definitions", async () => {
   const id = await owner();
   let requirements: { images: number; outputTokens: number; tools: boolean } | null = null;

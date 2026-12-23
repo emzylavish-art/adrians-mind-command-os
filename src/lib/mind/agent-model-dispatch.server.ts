@@ -6,6 +6,35 @@ import { resolveXaiInferenceApiKey } from "./xai-adapter.ts";
 import { executeCustomAgentRound, validateCustomAgentProviderSelection } from "./ai-provider-config.server.ts";
 import { circuitDecision, circuitFailureStatus, sharedProviderCircuits, type CircuitRegistry } from "./integration-resilience.ts";
 
+const MAX_AGENT_MODEL_RESPONSE_BYTES = 2_000_000;
+
+async function readBoundedAgentResponse(response: Response): Promise<unknown> {
+  const contentLength = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AGENT_MODEL_RESPONSE_BYTES) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error("The agent model response exceeded the configured size limit.");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return response.json();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_AGENT_MODEL_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("The agent model response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
+
 type GuardResult = { ok: true } | { ok: false; error: string };
 type ModelOptions = { model: string; temperature: number; max_tokens: number; reasoning_effort?: "low" | "medium" | "high" | "xhigh" };
 export type AgentProvider = "xai" | "groq" | "openai" | "openrouter" | "custom";
@@ -223,7 +252,7 @@ export function createBudgetedAgentModel(input: {
         if (!response.ok) { receipt.state = "failed"; throw new Error("The agent model request failed (HTTP " + response.status + "). No substitute model was called."); }
         let payload: unknown;
         try {
-          payload = await response.json();
+          payload = await readBoundedAgentResponse(response);
         } catch (caught) {
           // A 2xx with an unreadable body is a malformed answer, not an outage —
           // unless our own request deadline aborted the body read (an upstream
