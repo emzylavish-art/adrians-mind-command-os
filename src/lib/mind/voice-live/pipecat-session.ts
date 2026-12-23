@@ -37,7 +37,9 @@ import { bufferToBase64, LiveMicStream } from "./mic-stream.ts";
 import { createLivePlayback, type LivePlayback } from "./playback.ts";
 import {
   ConnectTimeoutError,
+  MIC_START_TIMEOUT_MS,
   WS_OPEN_TIMEOUT_MS,
+  isAbortError,
   withTimeout,
 } from "./connect-timeout.ts";
 
@@ -128,6 +130,7 @@ export class PipecatVoiceSession {
   private negotiatedWireSampleRate: number | null = null;
   private wireConfigPending = false;
   private flight: FlightGate = createFlightGate();
+  private connectAbort: AbortController | null = null;
   private cancelBudget: CancelBudget = createCancelBudget();
   private assistantSpeakingStartedAt: number | null = null;
   private activeUtteranceId: string | null = null;
@@ -201,9 +204,14 @@ export class PipecatVoiceSession {
 
     const url = this.deps.url ?? DEFAULT_PIPECAT_WS_URL;
     const timeoutMs = this.deps.connectTimeoutMs ?? WS_OPEN_TIMEOUT_MS;
+    const abortController = new AbortController();
+    this.connectAbort = abortController;
+    let localWs: PipecatSocketLike | null = null;
+    let localMic: LiveMicStream | null = null;
 
     try {
       const ws = this.createSocket(url);
+      localWs = ws;
       ws.binaryType = "arraybuffer";
       this.ws = ws;
       ws.addEventListener("message", (event) => {
@@ -249,9 +257,10 @@ export class PipecatVoiceSession {
         timeoutMs,
         "ws",
         `Pipecat WebSocket open timed out (${url})`,
+        abortController.signal,
       );
 
-      if (!isCurrentFlight(this.flight, generation) || this.stopped) {
+      if (!isCurrentFlight(this.flight, generation) || this.stopped || this.ws !== ws) {
         try {
           ws.close();
         } catch {
@@ -263,7 +272,7 @@ export class PipecatVoiceSession {
       this.sendWireConfig(this.wireSampleRate);
 
       if (!this.deps.skipMic) {
-        this.mic = new LiveMicStream(
+        const mic = new LiveMicStream(
           {
             onPcm16: (pcm) => this.sendPcm16(pcm),
             onLevel: (lvl) => this.handleMicLevel(lvl),
@@ -274,7 +283,31 @@ export class PipecatVoiceSession {
           },
           { sampleRate: this.wireSampleRate },
         );
-        await this.mic.start();
+        localMic = mic;
+        this.mic = mic;
+        await withTimeout(
+          mic.start(),
+          MIC_START_TIMEOUT_MS,
+          "mic-start",
+          "Pipecat microphone start timed out",
+          abortController.signal,
+        );
+      }
+
+      if (!isCurrentFlight(this.flight, generation) || this.stopped || this.ws !== ws) {
+        if (localMic) {
+          try {
+            localMic.stop();
+          } catch {
+            /* ignore */
+          }
+        }
+        try {
+          ws.close();
+        } catch {
+          /* ignore */
+        }
+        return false;
       }
 
       if (this.deps.playback) {
@@ -286,6 +319,25 @@ export class PipecatVoiceSession {
       this.setPhase(this.muted ? "muted" : "listening");
       return true;
     } catch (err) {
+      if (!isCurrentFlight(this.flight, generation) || this.stopped || isAbortError(err)) {
+        if (localMic) {
+          try {
+            localMic.stop();
+          } catch {
+            /* ignore */
+          }
+          if (this.mic === localMic) this.mic = null;
+        }
+        if (localWs) {
+          try {
+            localWs.close();
+          } catch {
+            /* ignore */
+          }
+          if (this.ws === localWs) this.ws = null;
+        }
+        return false;
+      }
       const msg =
         err instanceof ConnectTimeoutError
           ? `Pipecat connection timed out (${err.phase})`
@@ -297,6 +349,9 @@ export class PipecatVoiceSession {
       this.handlers.onError?.(msg);
       return false;
     } finally {
+      if (this.connectAbort === abortController) {
+        this.connectAbort = null;
+      }
       endFlight(this.flight, generation);
     }
   }
@@ -314,6 +369,15 @@ export class PipecatVoiceSession {
 
   stop() {
     this.stopped = true;
+    if (this.flight.inflight) {
+      this.flight.generation += 1;
+      this.flight.inflight = false;
+    }
+    const abort = this.connectAbort;
+    this.connectAbort = null;
+    if (abort) {
+      abort.abort();
+    }
     this.cleanupTransport();
     this.muted = false;
     this.resetTransientState();

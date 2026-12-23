@@ -769,6 +769,64 @@ describe("PipecatVoiceSession (unit)", () => {
     session.stop();
     assert.ok(states.some((s) => s.phase === "off" && s.muted === false));
   });
+
+  it("aborts in-flight handshake cleanly on stop() without error, allows immediate retry, and ignores stale socket events", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const errors: string[] = [];
+    const phases: string[] = [];
+    const session = new PipecatVoiceSession(
+      {
+        onState: (s) => phases.push(s.phase),
+        onError: (msg) => errors.push(msg),
+      },
+      {
+        skipMic: true,
+        connectTimeoutMs: 5_000,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          return s;
+        },
+      },
+    );
+
+    // Start handshake #1 (never opens yet — simulates slow 4G handshake)
+    const start1 = session.start();
+    assert.equal(sockets.length, 1);
+    assert.equal(session.currentPhase, "connecting");
+
+    // Cancel mid-handshake via stop()
+    session.stop();
+    assert.equal(await start1, false);
+    assert.equal(session.currentPhase, "off");
+    assert.equal(session.isActive, false);
+    assert.deepEqual(errors, []);
+    assert.ok(!phases.includes("error"), `unexpected error phase: ${JSON.stringify(phases)}`);
+
+    // Immediate retry must NOT be blocked by the previous flight or timeout
+    const start2 = session.start();
+    assert.equal(sockets.length, 2);
+    assert.equal(session.currentPhase, "connecting");
+
+    // Stale socket #1 firing late open/close must not clobber socket #2
+    sockets[0]!.openNow();
+    sockets[0]!.close();
+    assert.equal(session.currentPhase, "connecting");
+
+    // Socket #2 opens normally
+    sockets[1]!.openNow();
+    assert.equal(await start2, true);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.isActive, true);
+    assert.deepEqual(errors, []);
+
+    const frame = new Uint8Array([1, 2, 3, 4]).buffer;
+    assert.equal(session.sendPcm16(frame), true);
+    assert.equal(sockets[1]!.sentBinary.length, 1);
+    assert.equal(sockets[0]!.sentBinary.length, 0);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

@@ -504,6 +504,135 @@ describe("VoiceTransportController", () => {
 
     assert.deepEqual(history, [16_000, null, 8_000, null, 8_000, null, 8_000, null]);
   });
+
+  it("cancels in-flight Pipecat handshake cleanly on end(), setPipelineMode(), and setPipecatWsUrl() without spurious fallback or errors", async () => {
+    const errors: string[] = [];
+    const notices: string[] = [];
+    const xaiCalls: string[] = [];
+    const createdUrls: string[] = [];
+    const deferredStarts: Array<{
+      url: string;
+      handlers: PipecatSessionHandlers;
+      resolve: (ok: boolean) => void;
+      stopped: boolean;
+    }> = [];
+
+    const ctrl = new VoiceTransportController(
+      {
+        onError: (m) => errors.push(m),
+        onNotice: (m) => notices.push(m),
+      },
+      {
+        pipelineMode: "pipecat",
+        pipecatWsUrl: "ws://127.0.0.1:8765/ws",
+        allowFallback: true,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: (handlers, deps) => {
+          const url = deps.url ?? "";
+          createdUrls.push(url);
+          let active = false;
+          let entry: (typeof deferredStarts)[number] | null = null;
+          return {
+            get isActive() {
+              return active;
+            },
+            get mode() {
+              return "pipecat" as const;
+            },
+            get currentPhase() {
+              return active ? ("connecting" as const) : ("off" as const);
+            },
+            start() {
+              active = true;
+              handlers.onState?.({
+                phase: "connecting",
+                uiAttr: "connecting",
+                label: "Connecting",
+                level: 0,
+                muted: false,
+                error: null,
+                active: true,
+                modeBadge: "Direct",
+              });
+              return new Promise<boolean>((resolve) => {
+                entry = { url, handlers, resolve, stopped: false };
+                deferredStarts.push(entry);
+              });
+            },
+            stop() {
+              active = false;
+              if (entry && !entry.stopped) {
+                entry.stopped = true;
+                entry.resolve(false);
+              }
+            },
+            setMuted() {},
+            sendText() {
+              return false;
+            },
+            setPipelineMode() {
+              return false;
+            },
+            sendBargeIn() {
+              return null;
+            },
+          };
+        },
+        createXaiSession: (handlers, deps) => {
+          const x = makeFakeXai(handlers, deps.speaker!);
+          const origStart = x.start.bind(x);
+          x.start = async () => {
+            xaiCalls.push("start");
+            return origStart();
+          };
+          return x;
+        },
+      },
+    );
+
+    // (a) end() while connecting must NOT trigger allowFallback -> xai_realtime or error/notice
+    const p1 = ctrl.start();
+    assert.equal(deferredStarts.length, 1);
+    assert.equal(ctrl.isActive, true);
+    ctrl.end();
+    await p1;
+    assert.equal(xaiCalls.length, 0);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(notices, []);
+    assert.equal(ctrl.transport, "pipecat");
+
+    // (b) setPipelineMode("xai_realtime") while connecting must start xAI exactly once with no fallback notice
+    const p2 = ctrl.start();
+    assert.equal(deferredStarts.length, 2);
+    const modeRes = await ctrl.setPipelineMode("xai_realtime");
+    await p2;
+    assert.equal(modeRes.transport, "xai_realtime");
+    assert.equal(modeRes.fallbackReason, null);
+    assert.equal(xaiCalls.length, 1);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(notices, []);
+    ctrl.end();
+
+    // (c) setPipecatWsUrl() while connecting must cancel old URL cleanly, ignore stale session callbacks, and connect to new URL without xAI fallback
+    await ctrl.setPipelineMode("pipecat");
+    const p3 = ctrl.start();
+    assert.equal(deferredStarts.length, 3);
+    const switchP = ctrl.setPipecatWsUrl("ws://127.0.0.1:8766/ws");
+    assert.equal(deferredStarts.length, 4);
+    // Late error from superseded session #3 must be ignored
+    deferredStarts[2]!.handlers.onError?.("stale session #3 error");
+    // Resolve new URL session #4 as connected
+    deferredStarts[3]!.resolve(true);
+    await Promise.all([p3, switchP]);
+    assert.equal(ctrl.pipecatWsUrl, "ws://127.0.0.1:8766/ws");
+    assert.equal(ctrl.transport, "pipecat");
+    assert.equal(xaiCalls.length, 1);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(notices, []);
+    assert.deepEqual(createdUrls, ["ws://127.0.0.1:8765/ws", "ws://127.0.0.1:8766/ws"]);
+
+    ctrl.end();
+  });
 });
 
 describe("VoiceTransportController (live loopback against server/pipecat/ws_server.py)", () => {

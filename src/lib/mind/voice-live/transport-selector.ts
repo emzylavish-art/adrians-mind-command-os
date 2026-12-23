@@ -331,6 +331,7 @@ export class VoiceTransportController {
   private currentPipecatWsUrl: string;
   private currentWireSampleRate: PipecatWireSampleRate;
   private currentNegotiatedWireSampleRate: number | null = null;
+  private startGeneration = 0;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
@@ -415,6 +416,7 @@ export class VoiceTransportController {
     const session = factory(
       {
         onState: (next) => {
+          if (this.pipecatSession !== session) return;
           setLiveVoiceOccupied(next.active);
           if (!next.active) {
             this.pipecatMuted = false;
@@ -428,6 +430,7 @@ export class VoiceTransportController {
           });
         },
         onPipelineMode: (serverMode) => {
+          if (this.pipecatSession !== session) return;
           if (
             this.activeTransport === "pipecat" &&
             serverMode !== this.requestedMode
@@ -438,21 +441,26 @@ export class VoiceTransportController {
           this.emitResolution();
         },
         onUserTranscript: (text) => {
+          if (this.pipecatSession !== session) return;
           this.lastUserTranscript = text;
           this.handlers.onUserTranscript?.(text);
         },
         onAudioChunk: (pcm16, sampleRate) => {
+          if (this.pipecatSession !== session) return;
           this.handlers.onAudioChunk?.(pcm16, sampleRate);
         },
         onInterrupted: (info) => {
+          if (this.pipecatSession !== session) return;
           this.handlers.onInterrupted?.(info);
         },
         onWireConfig: (sampleRate) => {
+          if (this.pipecatSession !== session) return;
           if (sampleRate !== this.currentWireSampleRate) return;
           this.setNegotiatedWireSampleRate(sampleRate);
           this.handlers.onWireConfig?.(sampleRate);
         },
         onError: (msg) => {
+          if (this.pipecatSession !== session) return;
           this.lastPipecatError = msg;
           if (!this.deps.allowFallback) {
             this.handlers.onError?.(msg);
@@ -504,6 +512,7 @@ export class VoiceTransportController {
   }
 
   async start(): Promise<void> {
+    const gen = ++this.startGeneration;
     this.fallbackReason = null;
     this.lastPipecatError = null;
     const targetTransport = transportForPipelineMode(this.requestedMode);
@@ -516,6 +525,12 @@ export class VoiceTransportController {
 
       const pipecat = this.ensurePipecatSession();
       const ok = await pipecat.start();
+      if (gen !== this.startGeneration) {
+        if (ok && (this.pipecatSession !== pipecat || this.activeTransport !== "pipecat")) {
+          pipecat.stop();
+        }
+        return;
+      }
       if (ok) {
         if (this.requestedMode === "whisper_loop") {
           pipecat.setPipelineMode("whisper_loop");
@@ -601,6 +616,7 @@ export class VoiceTransportController {
   }
 
   end(notice?: string): void {
+    this.startGeneration += 1;
     this.pipecatMuted = false;
     this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
@@ -660,11 +676,13 @@ export class VoiceTransportController {
     }
     const wasActiveOnPipecat =
       this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    this.startGeneration += 1;
     this.pipecatMuted = false;
     this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
-      this.pipecatSession.stop();
+      const oldSession = this.pipecatSession;
       this.pipecatSession = null;
+      oldSession.stop();
     }
     this.currentPipecatWsUrl = valid;
     if (wasActiveOnPipecat) {
@@ -693,10 +711,12 @@ export class VoiceTransportController {
     if (wasActiveOnPipecat && this.pipecatSession?.setWireSampleRate?.(valid)) {
       return this.currentWireSampleRate;
     }
+    this.startGeneration += 1;
     this.pipecatMuted = false;
     if (this.pipecatSession) {
-      this.pipecatSession.stop();
+      const oldSession = this.pipecatSession;
       this.pipecatSession = null;
+      oldSession.stop();
     }
     if (wasActiveOnPipecat) {
       await this.start();
