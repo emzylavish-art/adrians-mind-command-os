@@ -497,9 +497,10 @@ export class PipecatVoiceSession {
       }
       case "wire.config": {
         if (typeof ev.sample_rate === "number" && Number.isFinite(ev.sample_rate) && ev.sample_rate > 0) {
-          if (this.wireConfigPending && ev.sample_rate !== this.currentWireSampleRate) {
-            // Stale ack from a superseded in-flight setWireSampleRate() call;
-            // keep suppressing pre-ack audio until the latest requested rate is acked.
+          if (ev.sample_rate !== this.currentWireSampleRate) {
+            // Ignore any stale or out-of-order wire.config ack whose sample_rate does
+            // not match the active requested rate — both while wireConfigPending is true
+            // and after it has cleared — so negotiatedWireSampleRate cannot regress.
             break;
           }
           this.wireConfigPending = false;

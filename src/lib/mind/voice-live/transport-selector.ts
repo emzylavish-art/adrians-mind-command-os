@@ -439,6 +439,7 @@ export class VoiceTransportController {
           this.handlers.onInterrupted?.(info);
         },
         onWireConfig: (sampleRate) => {
+          if (sampleRate !== this.currentWireSampleRate) return;
           this.setNegotiatedWireSampleRate(sampleRate);
           this.handlers.onWireConfig?.(sampleRate);
         },

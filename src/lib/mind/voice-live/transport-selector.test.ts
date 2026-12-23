@@ -825,19 +825,24 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       const real = new WebSocket(url);
       real.binaryType = "arraybuffer";
       const timers = new Set<ReturnType<typeof setTimeout>>();
+      const sendQueue: Array<() => void> = [];
+      const recvQueue: Array<() => void> = [];
       let nextSendAt = 0;
       let nextRecvAt = 0;
       const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
-        const now = Date.now();
+        const queue = dir === "send" ? sendQueue : recvQueue;
+        queue.push(fn);
+        const now = performance.now();
         const target = now + nextJitterMs();
         const deliverAt =
           dir === "send"
             ? (nextSendAt = Math.max(nextSendAt, target))
             : (nextRecvAt = Math.max(nextRecvAt, target));
-        const delay = Math.max(0, deliverAt - now);
+        const delay = Math.max(0, Math.ceil(deliverAt - now));
         const id = setTimeout(() => {
           timers.delete(id);
-          fn();
+          const nextFn = queue.shift();
+          nextFn?.();
         }, delay);
         timers.add(id);
       };
