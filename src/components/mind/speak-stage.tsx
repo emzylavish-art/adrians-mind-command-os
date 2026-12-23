@@ -239,11 +239,15 @@ export function SpeakStage(props: {
     props.onOutputSettings?.(speakerMuted, volume / 100);
     sharedAudioOutput.setOutputVolume(speakerMuted ? 0 : volume / 100);
     sharedAudioOutput.setPcmRate(rate === "slow" ? 0.85 : rate === "brisk" ? 1.15 : 1);
+  }, [props.open, speakerMuted, volume, rate]);
+
+  useEffect(() => {
+    if (!props.open) return;
     return () => {
       sharedAudioOutput.setOutputVolume(1);
       sharedAudioOutput.setPcmRate(1);
     };
-  }, [props.open, speakerMuted, volume, rate]);
+  }, [props.open]);
 
   useEffect(() => {
     if (props.minimized || !videoRef.current || !streamRef.current) return;
@@ -409,9 +413,10 @@ export function SpeakStage(props: {
   function chooseVolume(next: number) {
     const level = Math.min(100, Math.max(0, next));
     setVolume(level);
+    sharedAudioOutput.setOutputVolume(speakerMutedRef.current ? 0 : level / 100);
     props.onOutputSettings?.(speakerMutedRef.current, level / 100);
     try { preferenceStorage.setItem("adrian-speak-volume", String(level)); } catch { /* private mode */ }
-    setNotice(level === 0 ? "Speaker volume is off." : `Speaker volume is ${level}.`);
+    setNotice(level === 0 ? "Speaker volume is set to zero. Live audio may continue silently and resume if volume is raised." : speakerMutedRef.current ? `Speaker volume is set to ${level}; output remains muted.` : `Speaker volume is ${level}.`);
   }
 
   function chooseActivation(next: ActivationId) {
@@ -432,13 +437,14 @@ export function SpeakStage(props: {
     speakerMutedRef.current = next;
     if (next) outputGeneration.current++;
     setSpeakerMuted(next);
+    sharedAudioOutput.setOutputVolume(next ? 0 : volume / 100);
     props.onOutputSettings?.(next, volume / 100);
     if (next && !props.onOutputSettings) props.onStopSelected?.();
     if (next) {
       try { window.speechSynthesis?.cancel(); }
       catch { setNotice("Browser speech cancellation could not be confirmed. Check your device audio before continuing."); return; }
     }
-    setNotice(next ? "Speaker muted for this call." : "Speaker on.");
+    setNotice(next ? "Speaker output is set to mute. Live audio may continue silently and resume if unmuted." : "Speaker on.");
   }
 
   async function ask() {

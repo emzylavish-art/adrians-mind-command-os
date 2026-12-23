@@ -410,11 +410,29 @@ test("speaker toggle reports a thrown browser cancellation without claiming mute
   const toggle = callback(stageSource, "toggleSpeaker", {
     speakerMuted: false, speakerMutedRef: { current: false }, outputGeneration: { current: 0 },
     setSpeakerMuted: () => {}, props: { onOutputSettings: (...args) => output.push(args) }, volume: 75,
+    sharedAudioOutput: { setOutputVolume: () => {} },
     window: { speechSynthesis: { cancel: () => { throw new Error("device error"); } } },
     setNotice: (message) => notices.push(message),
   });
   toggle();
   assert.deepEqual(output, [[true, 0.75]]);
   assert.match(notices.at(-1), /cancellation could not be confirmed/i);
-  assert.ok(!notices.includes("Speaker muted for this call."));
+  assert.ok(!notices.some(message => /Speaker output is set to mute/.test(message)));
+});
+
+test("speaker and volume controls apply output gain before notifying their parent", () => {
+  const events = [], sharedAudioOutput = { setOutputVolume: value => events.push(['gain',value]) };
+  const props = { onOutputSettings: (muted, volume) => events.push(['parent',muted,volume]) };
+  const toggle = callback(stageSource, "toggleSpeaker", { speakerMuted: false, speakerMutedRef: { current: false }, outputGeneration: { current: 0 }, setSpeakerMuted: () => {}, props, volume: 75, sharedAudioOutput, window: { speechSynthesis: { cancel: () => {} } }, setNotice: () => {} });
+  toggle(); assert.deepEqual(events.slice(0,2), [['gain',0],['parent',true,0.75]]);
+  events.length=0;
+  const chooseVolume = callback(stageSource, "chooseVolume", { speakerMutedRef: { current: true }, setVolume: () => {}, props, sharedAudioOutput, preferenceStorage: { setItem: () => {} }, setNotice: () => {} });
+  chooseVolume(25); assert.deepEqual(events.slice(0,2), [['gain',0],['parent',true,0.25]]);
+});
+
+test("changing output settings does not restore full gain in effect cleanup", () => {
+  const effects=[]; function visit(node) { if (ts.isCallExpression(node) && node.expression.getText(stageSource)==='useEffect' && node.arguments[1]?.getText(stageSource)==='[props.open, speakerMuted, volume, rate]') effects.push(node.arguments[0]); ts.forEachChild(node,visit); } visit(stageSource); assert.equal(effects.length,1);
+  const events=[], context={props:{open:true,onOutputSettings:()=>{}},speakerMuted:true,volume:50,rate:'natural',sharedAudioOutput:{setOutputVolume:v=>events.push(v),setPcmRate:()=>{}}};
+  const cleanup=bind(effects[0],stageSource,context)();
+  assert.equal(cleanup,undefined); assert.deepEqual(events,[0]);
 });
