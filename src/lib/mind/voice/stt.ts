@@ -48,9 +48,11 @@ export async function transcribeWavBytes(input: {
   let payload: { text?: string; duration?: number };
   try {
     payload = (await response.json()) as { text?: string; duration?: number };
-  } catch {
-    // The 2xx status line arrived: an unreadable body is an answered malformed
-    // reply, not an outage, so the stage breaker releases its trial.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      return { ok: false, code: "network_failure", error: "Speech-to-text timed out while reading the transcript. Nothing was transcribed." };
+    }
+    // Other unreadable 2xx bodies are answered malformed replies, not outages.
     return { ok: false, code: "provider_rejected", error: "Speech-to-text returned a response that could not be read." };
   }
   const text = (payload.text || "").trim();

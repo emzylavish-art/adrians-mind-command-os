@@ -102,9 +102,11 @@ export async function openAiTranscribe(input: {
   let payload: { text?: string };
   try {
     payload = (await res.json()) as { text?: string };
-  } catch {
-    // The 2xx status line arrived: an unreadable body is an answered malformed
-    // reply, not a transport outage, so the stage breaker closes its trial.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      return { ok: false, code: "network_failure", error: "OpenAI transcription timed out while reading the transcript." };
+    }
+    // Other unreadable 2xx bodies are answered malformed replies, not outages.
     return { ok: false, code: "provider_rejected", error: "OpenAI transcription returned a response that could not be read." };
   }
   const text = (payload.text || "").trim();
