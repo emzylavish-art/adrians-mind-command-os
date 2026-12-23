@@ -140,7 +140,7 @@ export const runDurableCorePass = createServerFn({ method: "POST" })
 /** Explicit one-call model stage; background polling never grants a paid budget. */
 export const runFleetModelStep = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((input: { ownerId?: string; expectedRevision?: string; runId: string; freeOnly?: boolean; allowPaid?: boolean }) => input)
+  .validator((input: { ownerId?: string; expectedRevision?: string; approvalId?: string; runId: string; freeOnly?: boolean; allowPaid?: boolean }) => input)
   .handler(async ({ data, context }) => {
     if (data.ownerId !== context.userId) return { ok: false as const, error: "The signed-in account changed. Nothing ran." };
     if (!await allowMindRequest("fleet_model", context.userId, 6)) return { ok: false as const, error: "Too many model steps. Wait a minute." };

@@ -40,6 +40,26 @@ test("only a successful inference records inference proof and 429 records a boun
   assert.equal(success.ok, true); assert.match(f.updates.at(-1)!.query, /inference_verified_at=now/); assert.equal(f.updates.at(-1)?.params[2], "actual");
 });
 
+test("custom provider dispatch rechecks owner authorization after provider preflight", async () => {
+  const f = fixture();
+  let checks = 0;
+  let dispatches = 0;
+  const result = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "A bounded answer" }], undefined, {
+    ...f,
+    beforeDispatch: async () => { checks++; return false; },
+    onDispatch: () => { dispatches++; },
+    request: async (_row, _path, _init, _stream, onDispatch, beforeDispatch) => {
+      if (beforeDispatch && !await beforeDispatch()) throw new Error("Authorization changed before provider dispatch.");
+      onDispatch?.();
+      return { status: 200, text: JSON.stringify({ choices: [{ message: { content: "Must not be returned" } }] }), requestId: "never-sent" };
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, false);
+  assert.equal(checks, 1);
+  assert.equal(dispatches, 0);
+});
+
 test("credential rotation preserves connection id and clears previous inference evidence", async t => {
   const prior = process.env.CONNECTOR_TOKEN_SECRET; process.env.CONNECTOR_TOKEN_SECRET = "synthetic-regression-secret";
   t.after(() => { if (prior === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = prior; });

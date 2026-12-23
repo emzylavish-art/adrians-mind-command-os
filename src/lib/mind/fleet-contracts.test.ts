@@ -5,6 +5,7 @@ import {
   AgentRunEvidenceSchema,
   MAX_AGENT_CONCURRENT_RUNS,
   MAX_AGENT_DELEGATED_CHILDREN,
+  MAX_AGENT_MODEL_CALLS,
   AgentTaskRecordSchema,
   AgentTaskRequestSchema,
   FleetStepResultSchema,
@@ -59,6 +60,8 @@ describe("fleet execution contracts", () => {
     assert.equal(AGENT_TEMPLATES.every(template => template.maxConcurrentRuns === 1), true);
     assert.equal(made.agent.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
     assert.equal(AGENT_TEMPLATES.every(template => template.maxDelegatedChildren === MAX_AGENT_DELEGATED_CHILDREN), true);
+    assert.equal(made.agent.maxModelCalls, MAX_AGENT_MODEL_CALLS);
+    assert.equal(AGENT_TEMPLATES.every(template => template.maxModelCalls === MAX_AGENT_MODEL_CALLS), true);
     assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, tools: ["shell_exec"] }).success, false);
 
     const call = { id: "step-1", title: "Open one reviewed page", tool: "browser", dependsOn: [], need: "browser", input: { url: "https://example.test/" }, selection: "goal" };
@@ -157,6 +160,62 @@ describe("fleet execution contracts", () => {
       assert.equal(legacyRun.configuration?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
       assert.equal(legacyRun.definition?.maxDelegatedChildren, MAX_AGENT_DELEGATED_CHILDREN);
     }
+  });
+
+  it("bounds and pins a per-agent model-call ceiling with safe legacy defaults", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "Budgeted model agent", instructions: "Use approved model steps only", tools: ["list_projects", "model"],
+      chatProvider: "gemini", maxModelCalls: 0,
+    }, NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    assert.equal(made.agent.maxModelCalls, 0);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, maxModelCalls: -1 }).success, false);
+    assert.equal(AgentDefinitionSchema.safeParse({ ...made.agent, maxModelCalls: MAX_AGENT_MODEL_CALLS + 1 }).success, false);
+    const missing = { ...made.agent };
+    Reflect.deleteProperty(missing, "maxModelCalls");
+    assert.equal(AgentDefinitionSchema.safeParse(missing).success, false);
+    assert.equal(addCustomAgent(emptyWorkspace(), { name: "Invalid cap", instructions: "", tools: ["model"], maxModelCalls: MAX_AGENT_MODEL_CALLS + 1 }, NOW).ok, false);
+
+    const defaulted = addCustomAgent(emptyWorkspace(), { name: "Default cap", instructions: "", tools: ["model"] }, NOW);
+    assert.ok(defaulted.ok);
+    if (defaulted.ok) assert.equal(defaulted.agent.maxModelCalls, MAX_AGENT_MODEL_CALLS);
+    const legacy = { ...made.agent } as Partial<typeof made.agent>;
+    delete legacy.maxModelCalls;
+    assert.equal(readFleet({ agents: [legacy] }).agents[0]?.maxModelCalls, MAX_AGENT_MODEL_CALLS);
+    assert.equal(readFleet({ agents: [{ ...made.agent, maxModelCalls: -1 }] }).agents[0]?.maxModelCalls, MAX_AGENT_MODEL_CALLS);
+    assert.equal(readFleet({ agents: [{ ...made.agent, maxModelCalls: "0" }] }).agents[0]?.maxModelCalls, MAX_AGENT_MODEL_CALLS);
+
+    const edited = editBot(made.ws, made.agent.id, { name: "Budgeted model agent edit", instructions: "Updated", tools: ["list_projects", "model"] });
+    assert.ok(edited.ok);
+    if (!edited.ok) return;
+    assert.equal(edited.agent.maxModelCalls, 0, "omitting the cap in an older draft preserves the saved value");
+    const raised = editBot(edited.ws, edited.agent.id, { name: "Budgeted model agent edit", instructions: "Updated", tools: ["list_projects", "model"], maxModelCalls: 1 });
+    assert.ok(raised.ok);
+    if (!raised.ok) return;
+    assert.equal(raised.agent.maxModelCalls, 1);
+
+    const noModelGoal = enqueueRun(made.ws, made.agent.id, "List projects", NOW);
+    assert.ok(noModelGoal.ok);
+    if (!noModelGoal.ok) return;
+    assert.equal(noModelGoal.run.configuration?.maxModelCalls, 0);
+    assert.equal(noModelGoal.run.definition?.maxModelCalls, 0);
+    const restored = readFleet(noModelGoal.ws).runs[0]!;
+    assert.equal(restored.configuration?.maxModelCalls, 0);
+    assert.equal(restored.definition?.maxModelCalls, 0);
+    assert.equal(enqueueRun(made.ws, made.agent.id, "Analyze these notes", NOW).ok, false);
+
+    const legacyConfiguration = { ...noModelGoal.run.configuration! };
+    Reflect.deleteProperty(legacyConfiguration, "maxModelCalls");
+    const legacyDefinition = { ...noModelGoal.run.definition! };
+    Reflect.deleteProperty(legacyDefinition, "maxModelCalls");
+    const legacyRun = readFleet({
+      ...noModelGoal.ws,
+      agents: [legacy],
+      runs: [{ ...noModelGoal.run, configuration: legacyConfiguration, definition: legacyDefinition }],
+    }).runs[0]!;
+    assert.equal(legacyRun.configuration?.maxModelCalls, MAX_AGENT_MODEL_CALLS);
+    assert.equal(legacyRun.definition?.maxModelCalls, MAX_AGENT_MODEL_CALLS);
   });
 
   it("validates one-use approvals, typed results, and unverified completion evidence", () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
-import { claimFleetModelStep, completeFleetModelStep, type FleetModelRequest } from "./fleet.ts";
+import { claimFleetModelStep, completeFleetModelStep, reconcileFleetModelOperation, type AgentRun, type FleetModelDispatchEvidence, type FleetModelResolution, type FleetModelRequest } from "./fleet.ts";
 import { readHaltState } from "./halt.server.ts";
 import { snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import { writeUsageReceipt } from "./usage-ledger.server.ts";
@@ -12,14 +12,15 @@ import { isLocalConsultRunner } from "./model-consult.ts";
 import type { ModelTier } from "./model-tiers.ts";
 import { NEMOTRON_MODEL } from "./provider-call.ts";
 
-export type FleetModelInput = { runId: string; expectedRevision?: string; freeOnly?: boolean; allowPaid?: boolean };
+export type FleetModelInput = { runId: string; expectedRevision?: string; approvalId?: string; freeOnly?: boolean; allowPaid?: boolean };
 type ModelResult = { ok: boolean; error?: string; text: string; model?: string; usage?: ModelUsage | null; requestId?: string | null };
 export type FleetModelDependencies = {
   stop: (owner: string) => Promise<"on" | "off" | "unknown">;
-  call: (owner: string, provider: string, text: string, dispatched: () => void, signal: AbortSignal, options: { tier?: ModelTier; operationId: string; freeOnly: boolean }) => Promise<ModelResult>;
+  call: (owner: string, provider: string, text: string, dispatched: () => void, signal: AbortSignal, options: { tier?: ModelTier; operationId: string; freeOnly: boolean; authorizeDispatch: () => Promise<boolean> }) => Promise<ModelResult>;
   record: (sql: Sql, owner: string, receipt: UsageReceipt) => Promise<void>;
+  now?: () => string;
 };
-type Result = { ok: false; error: string; conflict?: boolean } | { ok: true; ws: Workspace; workspace: Workspace; revision: string; message: string };
+type Result = { ok: false; error: string; conflict?: boolean } | { ok: true; ws: Workspace; workspace: Workspace; revision: string; message: string; dispatched: boolean };
 
 /** Recheck the exact owner-bound operation without creating another durable claim. */
 function fleetClaimBinding(run: Workspace["runs"][number]): string {
@@ -32,6 +33,13 @@ async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: Fleet
     if (!run || ws.halted || run.state !== "waiting_external" || run.modelOperation?.id !== request.operationId
       || run.modelOperation.state !== "claimed" || run.modelOperation.provider !== request.provider
       || run.modelOperation.approvalId !== request.approvalId || fleetClaimBinding(run) !== binding) return { result: false };
+    if (run.persistent?.enabled) {
+      const deadline = Date.parse(run.persistent.deadlineAt);
+      const checkIn = Date.parse(run.persistent.nextCheckInAt);
+      const checkedAt = Date.parse(now);
+      if (run.executionTarget !== "hosted-worker" || !Number.isFinite(checkedAt)
+        || !Number.isFinite(deadline) || deadline <= checkedAt || !Number.isFinite(checkIn) || checkIn <= checkedAt) return { result: false };
+    }
     const consumedGrant = run.approvalHistory?.find(grant => grant.id === request.approvalId && grant.state === "consumed");
     if (!consumedGrant || consumedGrant.tool !== "model" || consumedGrant.stepId !== run.plan[run.step]?.id) return { result: false };
     // Revalidate the exact one-use approval against the current agent and run.
@@ -55,19 +63,31 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   if (!sql.transaction) return { ok: false, error: "Shared execution transactions are unavailable. Nothing ran." };
   if (await deps.stop(owner) !== "off") return { ok: false, error: "Emergency stop is on or unconfirmed. Nothing ran." };
   const operationId = `fleet:${randomUUID()}`;
-  const now = new Date().toISOString();
-  const claimed = await updateOwnerWorkspace<{ ok: true; request: FleetModelRequest; chatId: string; binding: string } | { ok: false; error: string; conflict?: boolean }>(sql, owner, (ws, raw) => {
+  const now = deps.now?.() ?? new Date().toISOString();
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return { ok: false, error: "The model-call timestamp could not be verified. Nothing ran." };
+  const claimed = await updateOwnerWorkspace<{ ok: true; request: FleetModelRequest; chatId: string; binding: string; freeOnly: boolean } | { ok: false; error: string; conflict?: boolean }>(sql, owner, (ws, raw) => {
     if (!input.expectedRevision || input.expectedRevision !== snapshotRevision(raw)) return { result: { ok: false, conflict: true, error: "Synchronize the reviewed run before making a model call." } };
     const run = ws.runs.find((item) => item.id === input.runId);
+    if (input.approvalId && run?.pendingApproval?.id !== input.approvalId) return { result: { ok: false, error: "The exact reviewed model authorization changed. Review the saved run again." } };
     const provider = run?.execution?.provider;
+    const persistentFreeOnly = run?.persistent?.enabled === true;
+    if (persistentFreeOnly) {
+      const deadline = Date.parse(run.persistent!.deadlineAt);
+      const checkIn = Date.parse(run.persistent!.nextCheckInAt);
+      if (run.executionTarget !== "hosted-worker" || !Number.isFinite(deadline) || deadline <= nowMs) return { result: { ok: false, error: "The persistent-run duration limit expired or its hosted target changed. No model call was dispatched." } };
+      if (!Number.isFinite(checkIn) || checkIn <= nowMs) return { result: { ok: false, error: "Persistent owner check-in is due. Review the run before another model call." } };
+      if (input.freeOnly === false || input.allowPaid === true) return { result: { ok: false, error: "Persistent runs are free-only. Paid model dispatch is not authorized for this run." } };
+    }
+    const freeOnly = persistentFreeOnly || input.freeOnly !== false || input.allowPaid !== true;
     const verifiedFree = provider === "nemotron"
       || (provider === "openrouter" && isOpenRouterFreeModel(process.env.OPENROUTER_MODEL || ""))
       || (provider === "ollama" && isLocalConsultRunner(process.env.LOCAL_MODEL_URL));
-    if (!verifiedFree && (input.freeOnly !== false || input.allowPaid !== true)) return { result: { ok: false, error: "This model requires an explicit one-call budget and free-only mode off. Nothing was sent." } };
+    if (!verifiedFree && freeOnly) return { result: { ok: false, error: "This model requires an explicit one-call budget and free-only mode off. Nothing was sent." } };
     const claim = claimFleetModelStep(ws, input.runId, operationId, now);
     if (!claim.ok) return { result: claim };
     if (!run) return { result: { ok: false, error: "The reviewed run is unavailable." } };
-    return { workspace: claim.ws, result: { ok: true, request: claim.request, chatId: run.chatId || `run:${input.runId}`, binding: fleetClaimBinding(run) } };
+    return { workspace: claim.ws, result: { ok: true, request: claim.request, chatId: run.chatId || `run:${input.runId}`, binding: fleetClaimBinding(run), freeOnly } };
   });
   if (!claimed.ok) return claimed;
   const request = claimed.request;
@@ -99,7 +119,10 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
       }).catch(() => stopController.abort(new Error("Emergency stop could not be checked."))).finally(() => { checkingStop = false; });
     }, 1_000);
     try {
-      answer = await deps.call(owner, request.provider, prompt, () => { dispatched = true; }, AbortSignal.any([AbortSignal.timeout(60_000), stopController.signal]), { tier: request.tier || undefined, operationId, freeOnly: input.freeOnly !== false || input.allowPaid !== true });
+      answer = await deps.call(owner, request.provider, prompt, () => { dispatched = true; }, AbortSignal.any([AbortSignal.timeout(60_000), stopController.signal]), {
+        tier: request.tier || undefined, operationId, freeOnly: claimed.freeOnly,
+        authorizeDispatch: () => fleetClaimStillAuthorized(sql, owner, request, claimed.binding, new Date().toISOString()),
+      });
       // A transport success without usable assistant text is not a verified run result.
       // Keep the dispatch/accounting evidence, but use the same success predicate as settlement.
       if (answer.ok && !answer.text.trim()) {
@@ -118,7 +141,8 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   const stop = await deps.stop(owner);
   return updateOwnerWorkspace<Result>(sql, owner, (ws) => {
     const next = completeFleetModelStep({ ...ws, halted: ws.halted || stop !== "off" }, request, { ...answer, provider: request.provider, error, dispatched }, new Date().toISOString());
-    return { workspace: next, result: { ok: true, ws: next, workspace: next, revision: snapshotRevision(next), message: answer.ok ? "The selected provider returned one agent answer." : dispatched ? "Provider outcome unconfirmed; the call was not repeated." : error } };
+    return { workspace: next, result: { ok: true, ws: next, workspace: next, revision: snapshotRevision(next), dispatched,
+      message: answer.ok ? "The selected provider returned one agent answer." : dispatched ? "Provider outcome unconfirmed; the call was not repeated." : error } };
   });
 }
 
@@ -129,5 +153,49 @@ export async function runFleetModelStepForUser(owner: string, input: FleetModelI
     return await executeFleetModelStep(await getSql(), owner, input, { stop: readHaltState, call: callFleetProvider, record: writeUsageReceipt });
   } catch {
     return { ok: false, error: "The model step could not be completed. Check its run receipt before trying again." };
+  }
+}
+
+export type FleetModelReconciliationResult = { ok: false; error: string } | { ok: true; run: AgentRun; message: string };
+const MODEL_USAGE_OUTCOMES = new Set(["unconfirmed", "rejected_before_dispatch", "completed"]);
+
+function parseModelDispatchEvidence(value: unknown, operationId: string): { valid: true; evidence?: FleetModelDispatchEvidence } | { valid: false } {
+  let row = value;
+  if (typeof row === "string") {
+    try { row = JSON.parse(row) as unknown; } catch { return { valid: false }; }
+  }
+  if (!row || typeof row !== "object" || Array.isArray(row)) return { valid: false };
+  const receipt = row as Record<string, unknown>;
+  if (receipt.operationId !== operationId || receipt.stage !== "agent" || typeof receipt.dispatched !== "boolean"
+    || typeof receipt.outcome !== "string" || !MODEL_USAGE_OUTCOMES.has(receipt.outcome)
+    || receipt.outcome === "completed" && receipt.dispatched !== true
+    || receipt.outcome === "rejected_before_dispatch" && receipt.dispatched !== false) return { valid: false };
+  return { valid: true, evidence: { outcome: receipt.outcome, dispatched: receipt.dispatched } };
+}
+
+/** Owner-reviewed resolution; reads any durable provider receipt but never calls a provider. */
+export async function reconcileFleetModelStep(
+  sql: Sql,
+  owner: string,
+  input: { runId: string; operationId: string; disposition: FleetModelResolution },
+  now = new Date().toISOString(),
+): Promise<FleetModelReconciliationResult> {
+  if (!sql.transaction) return { ok: false, error: "Shared reconciliation transactions are unavailable. The operation remains fenced." };
+  if (!owner || !input.runId || !input.operationId) return { ok: false, error: "Select the saved run and exact operation before reconciliation." };
+  try {
+    return await updateOwnerWorkspace<FleetModelReconciliationResult>(sql, owner, async (ws, _raw, tx) => {
+      const rows = await tx<{ payload: unknown }>`select payload from mind_usage_ledger where user_id=${owner} and operation_id=${input.operationId} and stage='agent' limit 1`;
+      let evidence: FleetModelDispatchEvidence | undefined;
+      if (rows[0]) {
+        const parsed = parseModelDispatchEvidence(rows[0].payload, input.operationId);
+        if (!parsed.valid) return { result: { ok: false, error: "The saved provider receipt is malformed. Keep the operation fenced and inspect the owner usage ledger." } };
+        evidence = parsed.evidence;
+      }
+      const resolved = reconcileFleetModelOperation(ws, input.runId, input.operationId, input.disposition, now, evidence);
+      if (!resolved.ok) return { result: resolved };
+      return { workspace: resolved.workspace, result: { ok: true, run: resolved.run, message: resolved.message } };
+    });
+  } catch {
+    return { ok: false, error: "The saved run or provider receipt could not be reconciled. No replacement call was started." };
   }
 }

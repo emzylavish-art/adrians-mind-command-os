@@ -21,6 +21,8 @@ import {
   approveRunBatch,
   clearFinishedRuns,
   hasUnresolvedRunOutcome,
+  maxModelCallsForRun,
+  modelCallsUsedForRun,
   revokeRunApproval,
   configureSchedulePolicy,
   reviewMissedSchedule,
@@ -196,6 +198,8 @@ export function FleetPanel({
   const [runMailBody, setRunMailBody] = useState("");
   const [connectedRunId, setConnectedRunId] = useState<string | null>(null);
   const connectedRunInFlight = useRef(false);
+  const [reconcileRunId, setReconcileRunId] = useState<string | null>(null);
+  const reconcileRunInFlight = useRef(false);
   const connectedGeneration = useRef(0);
   const [batchApprovalIds, setBatchApprovalIds] = useState<string[]>([]);
   const [jobName, setJobName] = useState("");
@@ -415,6 +419,39 @@ export function FleetPanel({
     } finally {
       connectedRunInFlight.current = false;
       if (generation === connectedGeneration.current) setConnectedRunId(null);
+    }
+  }
+
+  async function reconcileModelOperation(runId: string, operationId: string, disposition: "confirmed_not_sent" | "confirmed_dispatched_no_result") {
+    if (reconcileRunInFlight.current) return;
+    const notSent = disposition === "confirmed_not_sent";
+    const confirmation = notSent
+      ? "Only continue if you checked this exact operation in the selected provider's activity and confirmed the request was not received. No call will be made now; resuming later requires fresh approval. Reconcile it as NOT SENT?"
+      : "Only continue if you checked this exact operation in provider activity and confirmed it was received but no usable reply can be recovered. This closes the run and consumes its per-run call slot; it does not clear any financial reservation. Reconcile it as SENT WITHOUT A RESULT?";
+    if (!window.confirm(confirmation)) return;
+    reconcileRunInFlight.current = true;
+    setReconcileRunId(runId);
+    const generation = connectedGeneration.current;
+    const bearer = getBearerToken();
+    try {
+      const response = await fetch("/api/mind/fleet/reconcile-model", {
+        method: "POST", credentials: "include",
+        headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+        body: JSON.stringify({ runId, operationId, disposition, confirm: "reconcile-model-outcome" }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const result = await response.json() as { ok?: boolean; error?: string; message?: string; run?: unknown };
+      if (generation !== connectedGeneration.current || bearer !== getBearerToken()) return;
+      const returned = result.run ? readFleet({ runs: [result.run] }).runs[0] : undefined;
+      if (result.ok && returned?.id === runId) {
+        setWs(prev => prev.runs.some(run => run.id === runId) ? { ...prev, runs: prev.runs.map(run => run.id === runId ? returned : run) } : prev);
+      }
+      setNote(result.ok ? result.message || "The model operation was reconciled; review the saved run before continuing." : result.error || "Reconciliation was not confirmed. The operation remains fenced.");
+    } catch {
+      if (generation === connectedGeneration.current) setNote("The reconciliation response was lost. Refresh the saved run before choosing again; this route never retries the provider call.");
+    } finally {
+      reconcileRunInFlight.current = false;
+      if (generation === connectedGeneration.current) setReconcileRunId(null);
     }
   }
 
@@ -747,6 +784,20 @@ export function FleetPanel({
               <div className="mt-2 flex flex-wrap gap-2">
                 {(run.state === "queued" || run.state === "running") ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => pauseRun(prev, run.id))}>Pause</button> : null}
                 {hasUnresolvedRunOutcome(run) && <p className="self-center text-sm text-muted">Review the existing operation before retrying.</p>}
+                {run.modelOperation && ["claimed", "uncertain"].includes(run.modelOperation.state) && <details className="mt-2 basis-full rounded-panel border border-danger/40 p-3">
+                  <summary className="min-h-11 cursor-pointer py-2 font-semibold">Reconcile uncertain model operation</summary>
+                  <p className="text-sm text-muted">Provider · {run.modelOperation.provider} · operation · <code className="break-all">{run.modelOperation.id}</code></p>
+                  <p className="mt-1 text-sm text-muted">Fleet allowance · {modelCallsUsedForRun(run)} of {maxModelCallsForRun(run)} calls reserved or used. Check this exact operation in provider activity before choosing. {run.modelOperation.state === "claimed" ? "A live claim is protected for two minutes; if no final provider receipt exists, wait and refresh before reconciling." : "This result is unconfirmed and will not be retried automatically."}</p>
+                  <p className="mt-1 text-xs text-muted">This only changes Fleet's call-count state. Any unknown financial reservation remains separate and must be reviewed in Spending controls. If you cannot verify the outcome, leave it fenced.</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" disabled={reconcileRunId !== null || connectedRunId === run.id} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void reconcileModelOperation(run.id, run.modelOperation!.id, "confirmed_not_sent")}>
+                      {reconcileRunId === run.id ? "Reconciling…" : "I verified it was not sent"}
+                    </button>
+                    <button type="button" disabled={reconcileRunId !== null || connectedRunId === run.id} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void reconcileModelOperation(run.id, run.modelOperation!.id, "confirmed_dispatched_no_result")}>
+                      {reconcileRunId === run.id ? "Reconciling…" : "I verified it was sent; no reply is recoverable"}
+                    </button>
+                  </div>
+                </details>}
                 {(run.state === "paused" || run.state === "waiting_external") && !hasUnresolvedRunOutcome(run) ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => resumeRun(prev, run.id))}>{run.state === "waiting_external" ? "Retry this step" : "Resume"}</button> : null}
                 {!["completed", "failed", "canceled"].includes(run.state) ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => cancelRun(prev, run.id))}>Stop run</button> : null}
                 {run.state === "waiting_approval" && run.pendingApproval?.state === "requested" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => approveRunAction(prev, run.id, run.pendingApproval!.id))}>Approve this action once</button> : null}

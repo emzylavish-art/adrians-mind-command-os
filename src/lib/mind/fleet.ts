@@ -16,6 +16,7 @@ import {
   FLEET_TOOL_IDS,
   MAX_AGENT_CONCURRENT_RUNS,
   MAX_AGENT_DELEGATED_CHILDREN,
+  MAX_AGENT_MODEL_CALLS,
   RunApprovalSchema,
   RunCompletionSchema,
   RunVerificationSchema,
@@ -51,6 +52,7 @@ export type AgentDefinition = {
   maxSteps: number;
   maxConcurrentRuns: number;
   maxDelegatedChildren: number;
+  maxModelCalls: number;
   approval: "ask" | "automatic";
   archived: boolean;
   createdAt: string;
@@ -81,7 +83,7 @@ export type RunStepResult = {
   recordIds?: string[];
 };
 
-export type RunDefinition = Pick<AgentDefinition, "version" | "tools" | "projectId" | "memory" | "approval" | "maxSteps" | "maxDelegatedChildren">;
+export type RunDefinition = Pick<AgentDefinition, "version" | "tools" | "projectId" | "memory" | "approval" | "maxSteps" | "maxDelegatedChildren" | "maxModelCalls">;
 export type RunCompletion = { execution: "finished" | "budget_exhausted" | "no_results"; objective: "unverified"; evidence: string[] };
 export type AgentRun = {
   id: string;
@@ -127,10 +129,19 @@ export type AgentRun = {
   scheduledAt?: string;
   execution?: { provider: string | null; tier: ModelTier | null; instructions: string; knowledge: string; projectId: string | null; memory: "on" | "off" };
   delegations?: { agentId: string; goal: string; allowedTools: FleetTool[]; maxSteps: number }[];
-  modelOperation?: { id: string; state: "claimed" | "uncertain" | "completed"; provider: string; model?: string; approvalId?: string };
+  modelOperation?: {
+    id: string;
+    state: "claimed" | "uncertain" | "completed" | "reconciled_not_sent" | "reconciled_dispatched";
+    provider: string;
+    model?: string;
+    approvalId?: string;
+    /** Persisted persistent-run accounting already includes this unresolved or reconciled dispatch. */
+    budgetCounted?: boolean;
+    reconciliation?: { disposition: "confirmed_not_sent" | "confirmed_dispatched_no_result"; at: string };
+  };
 };
 
-export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds" | "maxDelegatedChildren">;
+export type RunConfiguration = Pick<AgentDefinition, "version" | "instructions" | "tools" | "projectId" | "memory" | "approval" | "chatProvider" | "chatTier" | "knowledge" | "knowledgeDocumentIds" | "maxDelegatedChildren" | "maxModelCalls">;
 export type RunApproval = {
   id: string;
   tool: FleetTool;
@@ -301,6 +312,25 @@ function maxDelegatedChildrenForRun(run: AgentRun): number {
   return limits.length ? Math.min(...limits) : PLAN_MAX_CHILDREN;
 }
 
+/** The strictest live, pinned, or persistent-run limit wins. */
+export function maxModelCallsForRun(run: AgentRun, agentLimit?: number): number {
+  const limits = [run.configuration?.maxModelCalls, run.definition?.maxModelCalls, run.persistent?.maxModelCalls, agentLimit]
+    .filter((limit): limit is number => typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0 && limit <= MAX_AGENT_MODEL_CALLS);
+  return limits.length ? Math.min(...limits) : MAX_AGENT_MODEL_CALLS;
+}
+
+/** Confirmed receipts, persistent checkpoints, and unresolved durable claims reserve run slots. */
+export function modelCallsUsedForRun(run: AgentRun): number {
+  const receiptCount = run.stepResults?.filter((result) => result.tool === "model").length ?? 0;
+  const persistedCount = run.persistent?.modelCallsUsed;
+  const accountedCount = Math.max(receiptCount, typeof persistedCount === "number" && Number.isSafeInteger(persistedCount) && persistedCount >= 0 ? persistedCount : 0);
+  const modelExternal = run.externalOperation && run.externalOperation.stepId === run.plan[run.step]?.id && run.plan[run.step]?.tool === "model"
+    && (run.externalOperation.state === "dispatching" || run.externalOperation.state === "unknown");
+  const reservesSlot = run.modelOperation && (run.modelOperation.state === "claimed" || run.modelOperation.state === "uncertain" || run.modelOperation.state === "reconciled_dispatched");
+  const claimAlreadyCheckpointed = !!run.persistent && run.modelOperation?.budgetCounted === true && accountedCount > receiptCount;
+  return accountedCount + ((reservesSlot || modelExternal) && !claimAlreadyCheckpointed ? 1 : 0);
+}
+
 function needOf(tool: FleetTool): PlanNeed {
   if (tool === "web_search") return "search";
   if (tool === "browser") return "browser";
@@ -383,16 +413,16 @@ export function toolCatalog(): { id: FleetTool; name: string; available: boolean
 }
 
 export const AGENT_TEMPLATES: (Omit<AgentDefinition, "id" | "createdAt" | "updatedAt" | "version" | "archived" | "projectId"> & { templateId: string })[] = [
-  { templateId: "builtin:personal-assistant", name: "Personal assistant", description: "Reads projects, chats, and notes on this device.", role: "assistant", instructions: "Use only the granted local reads.", tools: ["list_projects", "list_chats", "search_notes"], memory: "off", maxSteps: 6, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
-  { templateId: "builtin:research", name: "Research", description: "Searches notes, then a configured search provider. It does not invent citations.", role: "research", instructions: "Stop when search is not configured.", tools: ["search_notes", "web_search"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "ask" },
-  { templateId: "builtin:browser-operator", name: "Browser operator", description: "Opens one approved http(s) page when a browser driver is attached.", role: "browser", instructions: "Do not browse without approval.", tools: ["browser"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "ask" },
-  { templateId: "builtin:coding", name: "Coding", description: "Lists projects on this device. It does not edit the repository.", role: "coding", instructions: "Do not claim a code change.", tools: ["list_projects"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
-  { templateId: "builtin:email", name: "Email", description: "Reads or sends mail only after a mailbox is connected and a send is approved.", role: "email", instructions: "Never send without approval.", tools: ["gmail_read", "gmail_send"], memory: "off", maxSteps: 3, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "ask" },
-  { templateId: "builtin:project-manager", name: "Project manager", description: "Lists work, then delegates one level to the same agent without repeating delegation.", role: "manager", instructions: "Delegate once.", tools: ["list_projects", "delegate"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
-  { templateId: "builtin:documents", name: "Documents", description: "Searches notes on this device.", role: "documents", instructions: "Stay inside notes.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
-  { templateId: "builtin:data-analysis", name: "Data analysis", description: "Searches notes. It does not invent charts or totals.", role: "data", instructions: "Report only note text.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
-  { templateId: "builtin:knowledge", name: "Knowledge", description: "Lists projects and searches notes the owner already saved.", role: "knowledge", instructions: "Do not search the web.", tools: ["list_projects", "search_notes"], memory: "on", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
-  { templateId: "builtin:content", name: "Content", description: "Searches notes for source material. It does not generate images or video.", role: "content", instructions: "Do not call a media API.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, approval: "automatic" },
+  { templateId: "builtin:personal-assistant", name: "Personal assistant", description: "Reads projects, chats, and notes on this device.", role: "assistant", instructions: "Use only the granted local reads.", tools: ["list_projects", "list_chats", "search_notes"], memory: "off", maxSteps: 6, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
+  { templateId: "builtin:research", name: "Research", description: "Searches notes, then a configured search provider. It does not invent citations.", role: "research", instructions: "Stop when search is not configured.", tools: ["search_notes", "web_search"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "ask" },
+  { templateId: "builtin:browser-operator", name: "Browser operator", description: "Opens one approved http(s) page when a browser driver is attached.", role: "browser", instructions: "Do not browse without approval.", tools: ["browser"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "ask" },
+  { templateId: "builtin:coding", name: "Coding", description: "Lists projects on this device. It does not edit the repository.", role: "coding", instructions: "Do not claim a code change.", tools: ["list_projects"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
+  { templateId: "builtin:email", name: "Email", description: "Reads or sends mail only after a mailbox is connected and a send is approved.", role: "email", instructions: "Never send without approval.", tools: ["gmail_read", "gmail_send"], memory: "off", maxSteps: 3, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "ask" },
+  { templateId: "builtin:project-manager", name: "Project manager", description: "Lists work, then delegates one level to the same agent without repeating delegation.", role: "manager", instructions: "Delegate once.", tools: ["list_projects", "delegate"], memory: "off", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
+  { templateId: "builtin:documents", name: "Documents", description: "Searches notes on this device.", role: "documents", instructions: "Stay inside notes.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
+  { templateId: "builtin:data-analysis", name: "Data analysis", description: "Searches notes. It does not invent charts or totals.", role: "data", instructions: "Report only note text.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
+  { templateId: "builtin:knowledge", name: "Knowledge", description: "Lists projects and searches notes the owner already saved.", role: "knowledge", instructions: "Do not search the web.", tools: ["list_projects", "search_notes"], memory: "on", maxSteps: 4, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
+  { templateId: "builtin:content", name: "Content", description: "Searches notes for source material. It does not generate images or video.", role: "content", instructions: "Do not call a media API.", tools: ["search_notes"], memory: "off", maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: PLAN_MAX_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, approval: "automatic" },
 ];
 
 function stamp(now?: string) {
@@ -413,7 +443,7 @@ function configurationOf(agent: AgentDefinition): RunConfiguration {
   return {
     version: agent.version, instructions: agent.instructions, tools: [...agent.tools],
     projectId: agent.projectId, memory: agent.memory, approval: agent.approval,
-    maxDelegatedChildren: agent.maxDelegatedChildren,
+    maxDelegatedChildren: agent.maxDelegatedChildren, maxModelCalls: agent.maxModelCalls,
     chatProvider: agent.chatProvider ?? null, chatTier: agent.chatTier ?? null,
     knowledge: agent.knowledge ?? "",
     knowledgeDocumentIds: [...(agent.knowledgeDocumentIds ?? [])].sort(),
@@ -429,6 +459,8 @@ function readConfiguration(value: unknown): RunConfiguration | undefined {
     memory: value.memory === "on" ? "on" : "off", approval: value.approval === "ask" ? "ask" : "automatic",
     maxDelegatedChildren: typeof value.maxDelegatedChildren === "number" && Number.isSafeInteger(value.maxDelegatedChildren)
       && value.maxDelegatedChildren >= 1 && value.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? value.maxDelegatedChildren : PLAN_MAX_CHILDREN,
+    maxModelCalls: typeof value.maxModelCalls === "number" && Number.isSafeInteger(value.maxModelCalls)
+      && value.maxModelCalls >= 0 && value.maxModelCalls <= MAX_AGENT_MODEL_CALLS ? value.maxModelCalls : MAX_AGENT_MODEL_CALLS,
     ...normalizeBotModel(value), knowledge: normalizeBotKnowledge(value.knowledge).knowledge,
     knowledgeDocumentIds: Array.isArray(value.knowledgeDocumentIds) ? [...new Set(value.knowledgeDocumentIds.filter((id): id is string => typeof id === "string" && id.length <= 200))].slice(0, 100).sort() : [],
   };
@@ -545,6 +577,27 @@ function readExternalOperation(value: unknown): AgentRun["externalOperation"] {
   return parsed.success ? parsed.data : { id, stepId, state: "unknown", startedAt };
 }
 
+function readModelOperation(value: unknown): AgentRun["modelOperation"] {
+  if (!isRecord(value) || typeof value.id !== "string" || !value.id.trim() || value.id.length > 240
+    || typeof value.provider !== "string" || !value.provider.trim() || value.provider.length > 120) return undefined;
+  const known = ["claimed", "uncertain", "completed", "reconciled_not_sent", "reconciled_dispatched"] as const;
+  let state = known.includes(value.state as typeof known[number]) ? value.state as typeof known[number] : "uncertain";
+  const rawReconciliation = isRecord(value.reconciliation) ? value.reconciliation : undefined;
+  const disposition: "confirmed_not_sent" | "confirmed_dispatched_no_result" | undefined = rawReconciliation?.disposition === "confirmed_not_sent"
+    ? "confirmed_not_sent" : rawReconciliation?.disposition === "confirmed_dispatched_no_result" ? "confirmed_dispatched_no_result" : undefined;
+  const at = typeof rawReconciliation?.at === "string" && rawReconciliation.at.length <= 80 ? rawReconciliation.at : undefined;
+  const validReconciliation = disposition && at ? { disposition, at } : undefined;
+  if (state === "reconciled_not_sent" && validReconciliation?.disposition !== "confirmed_not_sent"
+    || state === "reconciled_dispatched" && validReconciliation?.disposition !== "confirmed_dispatched_no_result") state = "uncertain";
+  return {
+    id: value.id, provider: value.provider, state,
+    ...(typeof value.model === "string" && value.model.length <= 120 ? { model: value.model } : {}),
+    ...(typeof value.approvalId === "string" && value.approvalId.length <= 200 ? { approvalId: value.approvalId } : {}),
+    ...(value.budgetCounted === true ? { budgetCounted: true } : {}),
+    ...(validReconciliation ? { reconciliation: validReconciliation } : {}),
+  };
+}
+
 function readAgentRunEvidence(runId: string, row: Record<string, unknown>, plan: PlanStep[]) {
   const verification = readVerification(row.verification);
   const completion = readCompletion(row.completion);
@@ -608,6 +661,8 @@ export function readFleet(input: unknown): FleetShape {
           && row.maxConcurrentRuns >= 1 && row.maxConcurrentRuns <= MAX_AGENT_CONCURRENT_RUNS ? row.maxConcurrentRuns : 1,
         maxDelegatedChildren: typeof row.maxDelegatedChildren === "number" && Number.isSafeInteger(row.maxDelegatedChildren)
           && row.maxDelegatedChildren >= 1 && row.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? row.maxDelegatedChildren : PLAN_MAX_CHILDREN,
+        maxModelCalls: typeof row.maxModelCalls === "number" && Number.isSafeInteger(row.maxModelCalls)
+          && row.maxModelCalls >= 0 && row.maxModelCalls <= MAX_AGENT_MODEL_CALLS ? row.maxModelCalls : MAX_AGENT_MODEL_CALLS,
         approval: row.approval === "ask" ? "ask" : "automatic",
         archived: row.archived === true,
         createdAt: typeof row.createdAt === "string" && row.createdAt ? row.createdAt.slice(0, 80) : stamp(),
@@ -671,7 +726,7 @@ export function readFleet(input: unknown): FleetShape {
           memory: row.execution.memory === "on" ? "on" : "off",
         } : undefined,
         delegations: row.delegations === undefined ? undefined : readDelegations(row.delegations),
-        modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined, approvalId: typeof row.modelOperation.approvalId === "string" ? row.modelOperation.approvalId : undefined } : undefined,
+        modelOperation: readModelOperation(row.modelOperation),
         approvals: readApprovals(row.approvals),
         configuration: readConfiguration(row.configuration),
         stepResults: evidence.stepResults,
@@ -822,7 +877,9 @@ function readRunDefinition(value: unknown): RunDefinition | undefined {
   return { version: value.version as number, tools: toolList(value.tools), projectId: typeof value.projectId === "string" ? value.projectId : null,
     memory: value.memory === "on" ? "on" : "off", approval: value.approval === "automatic" ? "automatic" : "ask", maxSteps: typeof value.maxSteps === "number" ? Math.max(1, Math.min(20, Math.floor(value.maxSteps))) : 4,
     maxDelegatedChildren: typeof value.maxDelegatedChildren === "number" && Number.isSafeInteger(value.maxDelegatedChildren)
-      && value.maxDelegatedChildren >= 1 && value.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? value.maxDelegatedChildren : PLAN_MAX_CHILDREN };
+      && value.maxDelegatedChildren >= 1 && value.maxDelegatedChildren <= PLAN_MAX_CHILDREN ? value.maxDelegatedChildren : PLAN_MAX_CHILDREN,
+    maxModelCalls: typeof value.maxModelCalls === "number" && Number.isSafeInteger(value.maxModelCalls)
+      && value.maxModelCalls >= 0 && value.maxModelCalls <= MAX_AGENT_MODEL_CALLS ? value.maxModelCalls : MAX_AGENT_MODEL_CALLS };
 }
 function readCompletion(value: unknown): RunCompletion | undefined {
   if (!isRecord(value) || !["finished", "budget_exhausted", "no_results"].includes(String(value.execution))) return undefined;
@@ -852,7 +909,7 @@ function readOccurrences(value: unknown): ScheduleOccurrence[] {
 }
 
 function snapshotDefinition(agent: AgentDefinition): RunDefinition {
-  return { version: agent.version, tools: [...agent.tools], projectId: agent.projectId, memory: agent.memory, approval: agent.approval, maxSteps: agent.maxSteps, maxDelegatedChildren: agent.maxDelegatedChildren };
+  return { version: agent.version, tools: [...agent.tools], projectId: agent.projectId, memory: agent.memory, approval: agent.approval, maxSteps: agent.maxSteps, maxDelegatedChildren: agent.maxDelegatedChildren, maxModelCalls: agent.maxModelCalls };
 }
 
 function readPlan(value: unknown): PlanStep[] {
@@ -913,6 +970,7 @@ export type BotDraft = {
   tools: FleetTool[];
   maxConcurrentRuns?: number;
   maxDelegatedChildren?: number;
+  maxModelCalls?: number;
   description?: string;
   projectId?: string | null;
   chatProvider?: string | null;
@@ -946,6 +1004,10 @@ export function addCustomAgent(
   if (!Number.isInteger(maxDelegatedChildren) || maxDelegatedChildren < 1 || maxDelegatedChildren > PLAN_MAX_CHILDREN) {
     return { ok: false, error: `Choose a delegated child-run limit from 1 to ${PLAN_MAX_CHILDREN}.` };
   }
+  const maxModelCalls = input.maxModelCalls === undefined ? MAX_AGENT_MODEL_CALLS : input.maxModelCalls;
+  if (!Number.isInteger(maxModelCalls) || maxModelCalls < 0 || maxModelCalls > MAX_AGENT_MODEL_CALLS) {
+    return { ok: false, error: `Choose a per-run model-call limit from 0 to ${MAX_AGENT_MODEL_CALLS}.` };
+  }
   const at = stamp(now);
   const telegramUsername = telegramBotUsername(input.telegramUsername);
   if (input.telegramUsername?.trim() && !telegramUsername) return { ok: false, error: "Use a Telegram bot username of 5–32 letters, numbers, or underscores ending in bot." };
@@ -964,6 +1026,7 @@ export function addCustomAgent(
     maxSteps: Math.min(8, Math.max(1, tools.length)),
     maxConcurrentRuns,
     maxDelegatedChildren,
+    maxModelCalls,
     approval: tools.some((tool) => tool === "browser" || tool === "gmail_send") ? "ask" : "automatic",
     archived: false,
     createdAt: at,
@@ -1000,6 +1063,7 @@ export function editBot(ws: Workspace, id: string, draft: BotDraft): ReturnType<
     maxSteps: checked.agent.maxSteps,
     maxConcurrentRuns: draft.maxConcurrentRuns === undefined ? original.maxConcurrentRuns : checked.agent.maxConcurrentRuns,
     maxDelegatedChildren: draft.maxDelegatedChildren === undefined ? original.maxDelegatedChildren : checked.agent.maxDelegatedChildren,
+    maxModelCalls: draft.maxModelCalls === undefined ? original.maxModelCalls : checked.agent.maxModelCalls,
     updatedAt: checked.agent.updatedAt,
     version: original.version + 1,
   };
@@ -1126,6 +1190,10 @@ export function enqueueRun(ws: Workspace, agentId: string, goal: string, now?: s
   if (ws.runs.length >= 200) return { ok: false, error: "Too many runs are stored on this device." };
   const unavailable = explicitGoalTools(text).filter(tool => !agent.tools.includes(tool));
   if (unavailable.length) return { ok: false, error: `This goal requires ${unavailable.join(", ")}. Choose a bot with the required permission. The bot has no substitute workflow for this request.` };
+  const plan = buildTaskPlan(text, agent.tools);
+  if (plan.filter((step) => step.tool === "model").length > agent.maxModelCalls) {
+    return { ok: false, error: "This goal's plan exceeds the agent's saved model-call limit. Raise the reviewed limit or choose a goal that does not require model calls." };
+  }
   const at = stamp(now);
   const run: AgentRun = {
     id: runId,
@@ -1145,7 +1213,7 @@ export function enqueueRun(ws: Workspace, agentId: string, goal: string, now?: s
     stepResults: [],
     approvalHistory: [],
     verification: { state: "unverified", detail: "The requested objective has not been verified." },
-    plan: buildTaskPlan(text, agent.tools),
+    plan,
     definition: snapshotDefinition(agent),
     executionRuntime: runId.startsWith("scheduled:") ? "scheduled-local" : "browser-local",
     result: "",
@@ -1454,6 +1522,7 @@ function recordStep(run: AgentRun, step: PlanStep, at: string, text: string, sou
 }
 
 function validRunPlan(run: AgentRun, agent: AgentDefinition): boolean {
+  if (run.plan.filter((step) => step.tool === "model").length > maxModelCallsForRun(run, agent.maxModelCalls)) return false;
   const seen = new Set<string>();
   return run.plan.length > 0 && run.plan.every((step) => {
     if (!step.id || seen.has(step.id) || !agent.tools.includes(step.tool) || (run.configuration && !run.configuration.tools.includes(step.tool)) || (run.delegationScope && !run.delegationScope.tools.includes(step.tool)) || step.dependsOn.some(id => !seen.has(id))) return false;
@@ -1507,7 +1576,8 @@ function validatedDelegatedEvidence(parent: AgentRun, children: AgentRun[]): Val
       || requested.allowedTools.length !== allowedTools.length
       || requested.allowedTools.some((tool) => !allowedTools.includes(tool))) return undefined;
     if (child.maxSteps !== requested.maxSteps || child.maxSteps < 1 || child.maxSteps > parent.maxSteps
-      || child.plan.length > child.maxSteps) return undefined;
+      || child.plan.length > child.maxSteps
+      || child.plan.filter((step) => step.tool === "model").length > maxModelCallsForRun(child)) return undefined;
 
     const expectedPlan = buildTaskPlan(goal.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
     if (!expectedPlan.length || JSON.stringify(child.plan) !== JSON.stringify(expectedPlan)
@@ -1596,6 +1666,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
       const removedTool = claimed.plan.slice(claimed.step).find(step => !agent.tools.includes(step.tool));
       if (agent.projectId && !ws.projects.some(project => project.id === agent.projectId)) return fail("The scoped project is unavailable. No operation was dispatched.", "paused");
       if (removedTool && claimed.configuration?.tools.includes(removedTool.tool)) return fail(`The bot no longer permits ${removedTool.tool}. The removed capability was not used.`, "paused");
+      if (claimed.plan.filter((step) => step.tool === "model").length > maxModelCallsForRun(claimed, agent.maxModelCalls)) return fail("The saved plan exceeds the agent's model-call limit. No model step was dispatched.");
       if (!validRunPlan(claimed, agent)) return fail("The saved plan is invalid or requests a capability this agent no longer has. Queue a reviewed replacement.");
       const currentConfiguration = configurationOf(agent);
       // A queued plan pins step order. Permission checks compare the capability set.
@@ -1622,6 +1693,16 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
       }
       const step = claimed.plan[claimed.step]!;
       const tool = step.tool;
+      if (tool === "model" && modelCallsUsedForRun(claimed) >= maxModelCallsForRun(claimed, agent.maxModelCalls)) {
+        const used = modelCallsUsedForRun(claimed);
+        claimed = {
+          ...claimed,
+          completion: { execution: "budget_exhausted", objective: "unverified", evidence: (claimed.stepResults ?? []).map((result) => result.id) },
+          ...(claimed.persistent ? { persistent: { ...claimed.persistent, modelCallsUsed: used, pauseReason: "model_call_limit" as const, lastCheckpointAt: at } } : {}),
+        };
+        const error = "The saved model-call limit was reached before this step. No additional model call was started; review the unfinished task.";
+        return fail(error, claimed.persistent ? "paused" : "failed");
+      }
       if (step.dependsOn.some(id => !claimed.stepResults?.some(result => result.stepId === id))) return fail("A required step result is missing. This step was not dispatched.");
       const dependent = step.inputFrom && claimed.stepResults?.find(result => result.stepId === step.inputFrom!.stepId);
       const stepQuery = step.inputFrom ? (step.inputFrom.field === "recordIds" ? dependent?.recordIds?.join(" ") : dependent?.text) : claimed.goal;
@@ -1653,10 +1734,12 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
             const allowedTools = specialist.tools.filter(tool => tool !== "delegate" && agent.tools.includes(tool) && (!assignment || assignment.allowedTools.includes(tool)));
             const plan = buildTaskPlan(part.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
             if (!plan.length || explicitGoalTools(part).some(tool => tool !== "delegate" && !allowedTools.includes(tool))) return fail("The specialist lacks the required capability within the parent's authorization.");
+            if (plan.filter((step) => step.tool === "model").length > specialist.maxModelCalls) return fail("The specialist's saved model-call limit does not cover this delegated plan.");
             if (plan.some(step => step.tool === "model") && (specialist.chatProvider !== agent.chatProvider || specialist.chatTier !== agent.chatTier)) return fail("The specialist does not use the reviewed model route.");
             const child: AgentRun = {
               ...claimed, id: nid("run"), parentId: claimed.id, depth: 1, goal: part, state: "queued", step: 0,
-              agentId: specialist.id, configuration: configurationOf(specialist), maxSteps: Math.min(specialist.maxSteps, claimed.maxSteps, assignment?.maxSteps ?? claimed.maxSteps),
+              agentId: specialist.id, agentVersion: specialist.version, configuration: configurationOf(specialist), definition: snapshotDefinition(specialist),
+              maxSteps: Math.min(specialist.maxSteps, claimed.maxSteps, assignment?.maxSteps ?? claimed.maxSteps),
               delegationScope: { tools: allowedTools, projectId: agent.projectId, memory: agent.memory },
               workerId: null, leaseUntil: null, result: "", error: "", createdAt: at, updatedAt: at,
               approvedActions: [], pendingApproval: undefined, approvalHistory: [], stepResults: [],
@@ -1998,8 +2081,12 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   const step = run.plan[run.step];
   if (run.step >= run.maxSteps || !["queued", "waiting_external"].includes(run.state) || step?.tool !== "model" || !agent.tools.includes("model")) return { ok: false, error: "This run has no permitted model step." };
   if (run.configuration && JSON.stringify(run.configuration) !== JSON.stringify(configurationOf(agent))) return { ok: false, error: "The reviewed agent configuration changed before execution." };
-  if (run.modelOperation) return { ok: false, error: "This model operation already started. Reconcile its outcome before creating new work." };
+  if (run.modelOperation?.state === "reconciled_dispatched") return { ok: false, error: "This operation was reconciled as dispatched without a usable result. It cannot be repeated; queue a new run for another reviewed call." };
+  if (run.modelOperation && !["completed", "reconciled_not_sent"].includes(run.modelOperation.state)) return { ok: false, error: "This model operation already started. Reconcile its outcome before creating new work." };
   if (hasUnresolvedRunOutcome(run)) return { ok: false, error: "An earlier dispatch outcome is unresolved. Reconcile it before creating new work." };
+  const modelLimit = maxModelCallsForRun(run, agent.maxModelCalls);
+  if (run.plan.filter((item) => item.tool === "model").length > modelLimit) return { ok: false, error: "The saved plan exceeds the agent's model-call limit. Review a replacement plan before dispatch." };
+  if (modelCallsUsedForRun(run) >= modelLimit) return { ok: false, error: "The saved model-call limit is exhausted. No model operation was claimed." };
   const capacity = agentRunCapacity(ws, agent.id, now, run.id);
   if (!capacity.available) return { ok: false, error: `Agent concurrent-run limit reached (${capacity.active}/${capacity.limit}). Wait for an active run to finish.` };
   if (!run.execution?.provider || !run.agentVersion || run.agentVersion !== agent.version) return { ok: false, error: "Review the agent provider and revision before starting its model step." };
@@ -2031,4 +2118,108 @@ export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest
     const updated = recordStep(run, run.plan[run.step]!, now, outcome.text, [], false, { provider: outcome.provider, model: outcome.model, operationId: request.operationId });
     return { ...updated, state: paused ? "paused" as const : "queued" as const, error: "", updatedAt: now, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model } };
   }) };
+}
+
+export const FLEET_MODEL_RECONCILIATION_DELAY_MS = 2 * 60_000;
+export type FleetModelResolution = "confirmed_not_sent" | "confirmed_dispatched_no_result";
+export type FleetModelDispatchEvidence = { outcome: string; dispatched: boolean };
+
+/** Resolve an uncertain durable claim only after the owner checked provider activity. */
+export function reconcileFleetModelOperation(
+  ws: Workspace,
+  runId: string,
+  operationId: string,
+  disposition: FleetModelResolution,
+  now = stamp(),
+  dispatchEvidence?: FleetModelDispatchEvidence,
+): { ok: true; workspace: Workspace; run: AgentRun; message: string } | { ok: false; error: string } {
+  if (!runId.trim() || runId.length > 200 || !operationId.trim() || operationId.length > 240
+    || !["confirmed_not_sent", "confirmed_dispatched_no_result"].includes(disposition)) {
+    return { ok: false, error: "Select a saved run, exact model operation and supported reconciliation outcome." };
+  }
+  const atMs = Date.parse(now);
+  if (!Number.isFinite(atMs)) return { ok: false, error: "The reconciliation timestamp is invalid. No run state changed." };
+  const fleet = readFleet(ws);
+  const run = fleet.runs.find(item => item.id === runId);
+  if (!run) return { ok: false, error: "This run is not saved for the signed-in owner." };
+  const operation = run.modelOperation;
+  if (!operation || operation.id !== operationId) {
+    return { ok: false, error: "The exact model operation is no longer unresolved. Refresh the run before making another choice." };
+  }
+  if (operation.state === "reconciled_not_sent" || operation.state === "reconciled_dispatched") {
+    if (operation.reconciliation?.disposition !== disposition) return { ok: false, error: "This model operation was already reconciled with a different outcome." };
+    return { ok: true, workspace: ws, run, message: "This exact model operation was already reconciled. No provider call was started." };
+  }
+  if (operation.state !== "claimed" && operation.state !== "uncertain") {
+    return { ok: false, error: "The exact model operation is already settled. Refresh the run before making another choice." };
+  }
+  const step = run.plan[run.step];
+  const consumedGrant = operation.approvalId && run.approvalHistory?.find(grant => grant.id === operation.approvalId);
+  if (step?.tool !== "model" || !run.execution?.provider || operation.provider !== run.execution.provider
+    || !consumedGrant || consumedGrant.state !== "consumed" || consumedGrant.tool !== "model" || consumedGrant.stepId !== step.id
+    || run.stepResults?.some(result => result.stepId === step.id)) {
+    return { ok: false, error: "The saved claim, provider, step or one-use approval no longer agrees. Keep the operation fenced and inspect the run." };
+  }
+  if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") {
+    return { ok: false, error: "A separate external operation is still unresolved. Reconcile that operation first." };
+  }
+  if (dispatchEvidence && (dispatchEvidence.outcome === "completed" && !dispatchEvidence.dispatched
+    || dispatchEvidence.outcome === "rejected_before_dispatch" && dispatchEvidence.dispatched)) {
+    return { ok: false, error: "The saved provider receipt contradicts its dispatch flag. Keep the operation fenced and inspect the usage ledger." };
+  }
+  const confirmedDispatch = dispatchEvidence?.dispatched === true;
+  const confirmedNotSent = dispatchEvidence?.outcome === "rejected_before_dispatch" && dispatchEvidence.dispatched === false;
+  if (disposition === "confirmed_not_sent" && confirmedDispatch) {
+    return { ok: false, error: "The saved provider receipt records a dispatch. It cannot be reconciled as not sent." };
+  }
+  if (disposition === "confirmed_dispatched_no_result" && confirmedNotSent) {
+    return { ok: false, error: "The saved provider receipt confirms a pre-dispatch refusal. It cannot be reconciled as dispatched." };
+  }
+  if (operation.state === "claimed" && !confirmedDispatch && !confirmedNotSent) {
+    const claimedAt = Date.parse(run.updatedAt);
+    if (!Number.isFinite(claimedAt) || atMs - claimedAt < FLEET_MODEL_RECONCILIATION_DELAY_MS) {
+      return { ok: false, error: "This model claim may still be running. Wait at least two minutes after its saved claim time, then refresh and check provider activity before reconciling." };
+    }
+  }
+
+  const receiptCount = run.stepResults?.filter(result => result.tool === "model").length ?? 0;
+  const persistedCount = run.persistent?.modelCallsUsed;
+  const accountedCount = Math.max(receiptCount, typeof persistedCount === "number" && Number.isSafeInteger(persistedCount) && persistedCount >= 0 ? persistedCount : 0);
+  const persistentIncludesClaim = !!run.persistent && operation.budgetCounted === true && accountedCount > receiptCount;
+  const reconciledOperation: NonNullable<AgentRun["modelOperation"]> = {
+    id: operation.id,
+    provider: operation.provider,
+    state: disposition === "confirmed_not_sent" ? "reconciled_not_sent" : "reconciled_dispatched",
+    ...(operation.model ? { model: operation.model } : {}),
+    ...(operation.approvalId ? { approvalId: operation.approvalId } : {}),
+    ...(disposition === "confirmed_dispatched_no_result" && run.persistent ? { budgetCounted: true } : {}),
+    reconciliation: { disposition, at: now },
+  };
+  const modelOperation = reconciledOperation;
+  let persistent = run.persistent;
+  if (persistent) {
+    const modelCallsUsed = disposition === "confirmed_not_sent"
+      ? Math.max(receiptCount, accountedCount - (persistentIncludesClaim ? 1 : 0))
+      : modelCallsUsedForRun({ ...run, modelOperation: reconciledOperation });
+    persistent = { ...persistent, modelCallsUsed, lastCheckpointAt: now };
+  }
+  const canceled = run.state === "canceled";
+  const nextRun: AgentRun = {
+    ...run,
+    state: canceled ? "canceled" : disposition === "confirmed_not_sent" ? "paused" : "failed",
+    modelOperation,
+    persistent,
+    stopDispatchOutcome: disposition === "confirmed_not_sent" ? (run.stepResults?.length ? "confirmed_result" : "not_dispatched") : undefined,
+    pendingApproval: undefined,
+    approvedActions: [],
+    workerId: null,
+    leaseUntil: null,
+    updatedAt: now,
+    error: disposition === "confirmed_not_sent"
+      ? "The owner reconciled this model operation as not sent. No call slot was consumed. Resume only to request fresh approval before another attempt."
+      : "The owner reconciled this model operation as dispatched, but no usable reply was recovered. Its per-run call slot remains consumed; this run is closed without retry. Start a new run for another reviewed call.",
+  };
+  event(fleet, run.id, now, "model_outcome_reconciled", `${operationId} · ${disposition}`);
+  const workspace = withFleet(ws, { ...fleet, runs: fleet.runs.map(item => item.id === run.id ? nextRun : item) });
+  return { ok: true, workspace, run: nextRun, message: nextRun.error };
 }

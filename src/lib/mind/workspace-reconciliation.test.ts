@@ -220,7 +220,7 @@ test("missing-ancestor tool settings have an explicit resolvable conflict instea
 });
 
 test("security-sensitive concurrent agent edits do not create an unreviewed combination", () => {
-  const agent = { id: "a", name: "Agent", version: 1, role: "documents" as const, description: "", instructions: "reviewed", tools: ["list_projects" as const], projectId: null, memory: "off" as const, maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: 2, approval: "ask" as const, archived: false, createdAt: project.createdAt, updatedAt: project.createdAt };
+  const agent = { id: "a", name: "Agent", version: 1, role: "documents" as const, description: "", instructions: "reviewed", tools: ["list_projects" as const], projectId: null, memory: "off" as const, maxSteps: 2, maxConcurrentRuns: 1, maxDelegatedChildren: 2, maxModelCalls: 8, approval: "ask" as const, archived: false, createdAt: project.createdAt, updatedAt: project.createdAt };
   const before = { ...emptyWorkspace(), agents: [agent] };
   const remote = { ...before, agents: [{ ...agent, instructions: "new procedure" }] };
   const local = { ...before, agents: [{ ...agent, approval: "automatic" as const, maxConcurrentRuns: 3, maxDelegatedChildren: 1 }] };

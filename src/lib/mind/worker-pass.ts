@@ -1,5 +1,5 @@
 import type { Sql } from "../db.ts";
-import { haltFleet, runDueSchedules, scheduleOwnerId, tickFleet, type AgentRun, type ScheduleAdmissionOutcome, type ScheduleJob } from "./fleet.ts";
+import { haltFleet, maxModelCallsForRun, modelCallsUsedForRun, runDueSchedules, scheduleOwnerId, tickFleet, type AgentRun, type ScheduleAdmissionOutcome, type ScheduleJob } from "./fleet.ts";
 import { clockZone } from "./schedule-clock.ts";
 import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
@@ -222,13 +222,19 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
             persistent: { ...policy, pauseReason: "owner_check_in" as const, lastCheckpointAt: now },
             error: "Owner check-in is due. Review progress before resuming.", updatedAt: now };
         }
-        const modelCount = run.stepResults?.filter(result => result.tool === "model" && result.status === "success").length ?? policy.modelCallsUsed;
-        if (run.plan[run.step]?.tool === "model" && modelCount >= policy.maxModelCalls) {
+        const modelCount = modelCallsUsedForRun(run);
+        const modelLimit = maxModelCallsForRun(run, current.agents.find(agent => agent.id === run.agentId)?.maxModelCalls);
+        const operationReservesBudget = run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain" || run.modelOperation?.state === "reconciled_dispatched";
+        const unresolvedModelClaim = run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
+        const checkpointedOperation = operationReservesBudget
+          ? { ...run.modelOperation!, budgetCounted: true }
+          : run.modelOperation;
+        if (run.plan[run.step]?.tool === "model" && modelCount >= modelLimit && !unresolvedModelClaim) {
           return { ...run, state: "paused" as const, workerId: null, leaseUntil: null,
             persistent: { ...policy, modelCallsUsed: modelCount, pauseReason: "model_call_limit" as const, lastCheckpointAt: now },
-            error: "Persistent model-call limit reached. Review the task before authorizing more calls.", updatedAt: now };
+            error: "Persistent or per-agent model-call limit reached. Review the unfinished task before authorizing more calls.", updatedAt: now };
         }
-        return { ...run, persistent: { ...policy, modelCallsUsed: modelCount } };
+        return { ...run, modelOperation: checkpointedOperation, persistent: { ...policy, modelCallsUsed: modelCount } };
       });
       const active = eligible.filter(run => run.persistent?.enabled && run.executionTarget === "hosted-worker" && !terminal.has(run.state) && run.state !== "paused");
       const beforeById = new Map(active.map(run => [run.id, run]));
@@ -272,13 +278,18 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
         runId: run.id, expectedRevision: snapshotRevision(raw), freeOnly: true, allowPaid: false,
       });
       if (!result.ok) { summary.failed++; break; }
+      if (!result.dispatched) { summary.failed++; break; }
       summary.modelsDispatched++;
       summary.ran++;
       await updateOwnerWorkspace(sql, owner.user_id, current => ({
         workspace: { ...current, runs: current.runs.map(item => item.id === run.id && item.persistent
-          ? { ...item, persistent: { ...item.persistent,
-              modelCallsUsed: item.stepResults?.filter(step => step.tool === "model" && step.status === "success").length ?? item.persistent.modelCallsUsed,
-              lastCheckpointAt: now } }
+          ? { ...item,
+              ...(item.modelOperation && ["claimed", "uncertain", "reconciled_dispatched"].includes(item.modelOperation.state)
+                ? { modelOperation: { ...item.modelOperation, budgetCounted: true } }
+                : {}),
+              persistent: { ...item.persistent,
+                modelCallsUsed: modelCallsUsedForRun(item),
+                lastCheckpointAt: now } }
           : item) },
         result: undefined,
       }));

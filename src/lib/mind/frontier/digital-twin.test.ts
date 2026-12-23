@@ -9,7 +9,7 @@ test("simulateWorkspaceTwin computes counterfactual diff without mutating input 
     agents: [
       {
         id: "a1", name: "OpsBot", description: "", role: "ops", instructions: "", version: 1,
-        tools: ["list_projects" as const], projectId: null, memory: "off" as const, maxSteps: 6, maxConcurrentRuns: 1, maxDelegatedChildren: 2,
+        tools: ["list_projects" as const], projectId: null, memory: "off" as const, maxSteps: 6, maxConcurrentRuns: 1, maxDelegatedChildren: 2, maxModelCalls: 8,
         approval: "ask" as const, archived: false, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
       },
     ],

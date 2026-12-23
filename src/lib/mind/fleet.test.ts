@@ -6,6 +6,7 @@ import {
   assignDelegation,
   claimFleetModelStep,
   completeFleetModelStep,
+  modelCallsUsedForRun,
   addConnection,
   addCustomAgent,
   editBot,
@@ -511,13 +512,126 @@ describe("C5 pinned fleet contracts", () => {
     assert.equal(claim.request.provider, "gemini");
     assert.equal(claim.request.instructions, "Fixture distinctive instruction");
     assert.equal(claim.request.maxCalls, 1);
+    assert.equal(modelCallsUsedForRun(claim.ws.runs.find(run => run.id === queued.run.id)!), 1, "a durable claim reserves one per-run slot");
     assert.equal(claimFleetModelStep(claim.ws, queued.run.id, "operation-2", NOW).ok, false);
-    const wrong = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "grok", text: "wrong" }, NOW);
+    const wrong = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "grok", text: "wrong", dispatched: true }, NOW);
     assert.equal(wrong.runs[0].result, "");
-    const right = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "gemini", model: "fixture", text: "verified fixture answer" }, NOW);
+    assert.equal(wrong.runs[0].modelOperation?.state, "uncertain");
+    assert.equal(modelCallsUsedForRun(wrong.runs[0]!), 1, "an uncertain dispatch remains reserved and cannot be replayed");
+    const right = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "gemini", model: "fixture", text: "verified fixture answer", dispatched: true }, NOW);
     assert.equal(right.runs[0].result, "verified fixture answer");
     assert.equal(right.runs[0].step, 1);
+    assert.equal(modelCallsUsedForRun(right.runs[0]!), 1, "the confirmed receipt consumes one call without double counting the claim");
+    const notSent = completeFleetModelStep(claim.ws, claim.request, { ok: false, provider: "gemini", error: "Stopped before provider dispatch", dispatched: false }, NOW);
+    assert.equal(notSent.runs[0].modelOperation, undefined);
+    assert.equal(modelCallsUsedForRun(notSent.runs[0]!), 0, "a known pre-dispatch refusal releases the reserved slot");
   });
+
+  it("enforces a zero model-call budget during planning and before either local or durable dispatch", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "No-model budget", instructions: "Do not call a model", tools: ["list_projects", "model"],
+      chatProvider: "gemini", maxModelCalls: 0,
+    }, NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    assert.equal(enqueueRun(made.ws, made.agent.id, "Analyze these notes", NOW).ok, false, "planning does not queue a model goal with a zero-call cap");
+    const queued = enqueueRun(made.ws, made.agent.id, "List projects", NOW);
+    assert.ok(queued.ok);
+    if (!queued.ok) return;
+    const tampered = {
+      ...queued.ws,
+      runs: queued.ws.runs.map(run => run.id === queued.run.id ? { ...run, plan: buildTaskPlan("Analyze these notes", ["model"]) } : run),
+    };
+    let localCalls = 0;
+    const blockedLocal = tickFleet(tampered, { now: NOW, workerId: "model-budget-test", model: () => {
+      localCalls++;
+      return { ok: true, text: "Must not dispatch", provider: "gemini", model: "fixture" };
+    } });
+    assert.equal(localCalls, 0);
+    assert.equal(blockedLocal.runs[0]?.state, "failed");
+    assert.match(blockedLocal.runs[0]?.error ?? "", /model-call limit/);
+    const blockedDurable = claimFleetModelStep(tampered, queued.run.id, "must-not-claim", NOW);
+    assert.equal(blockedDurable.ok, false);
+    if (!blockedDurable.ok) assert.match(blockedDurable.error, /model-call limit/);
+    assert.equal(tampered.runs[0]?.modelOperation, undefined);
+  });
+
+  it("counts sequential model receipts against one pinned per-run budget", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "Two-call budget", instructions: "Use the approved model route", tools: ["model", "list_projects"],
+      chatProvider: "gemini", maxModelCalls: 2,
+    }, NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    const queued = enqueueRun(made.ws, made.agent.id, "Draft a bounded answer", NOW);
+    assert.ok(queued.ok);
+    if (!queued.ok) return;
+    const step = queued.run.plan[0]!;
+    const plan = [
+      { ...step, id: "step-1", dependsOn: [] },
+      { ...step, id: "step-2", dependsOn: ["step-1"] },
+    ];
+    const planned = { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? { ...run, plan } : run) };
+    const firstReview = tickFleet(planned, { now: NOW, workerId: "first-model-review" });
+    const firstApproval = firstReview.runs[0]!.pendingApproval!;
+    const firstGrant = approveRunAction(firstReview, queued.run.id, firstApproval.id, NOW);
+    const firstClaim = claimFleetModelStep(firstGrant, queued.run.id, "model-operation-1", NOW);
+    assert.equal(firstClaim.ok, true);
+    if (!firstClaim.ok) return;
+    const firstReceipt = completeFleetModelStep(firstClaim.ws, firstClaim.request, {
+      ok: true, provider: "gemini", text: "First bounded answer", dispatched: true,
+    }, NOW);
+    assert.equal(modelCallsUsedForRun(firstReceipt.runs[0]!), 1);
+
+    const secondReview = tickFleet(firstReceipt, { now: LATER, workerId: "second-model-review" });
+    const secondApproval = secondReview.runs[0]!.pendingApproval!;
+    const secondGrant = approveRunAction(secondReview, queued.run.id, secondApproval.id, LATER);
+    const secondClaim = claimFleetModelStep(secondGrant, queued.run.id, "model-operation-2", LATER);
+    assert.equal(secondClaim.ok, true, "a completed operation can be replaced by the next separately approved model step");
+    if (!secondClaim.ok) return;
+    assert.equal(modelCallsUsedForRun(secondClaim.ws.runs[0]!), 2, "the second durable claim reserves the final slot");
+    const secondReceipt = completeFleetModelStep(secondClaim.ws, secondClaim.request, {
+      ok: true, provider: "gemini", text: "Second bounded answer", dispatched: true,
+    }, LATER);
+    assert.equal(modelCallsUsedForRun(secondReceipt.runs[0]!), 2);
+    assert.equal(secondReceipt.runs[0]?.step, 2);
+    const persistentReceipt = {
+      ...secondReceipt.runs[0]!,
+      persistent: { enabled: true as const, startedAt: NOW, deadlineAt: LATER, checkInMinutes: 15 as const,
+        nextCheckInAt: LATER, maxModelCalls: 2, modelCallsUsed: 2, freeOnly: true as const, lastCheckpointAt: LATER },
+    };
+    assert.equal(modelCallsUsedForRun(persistentReceipt), 2, "persistent checkpoint and confirmed receipts are not double-counted");
+  });
+
+  it("counts a durable model external-operation claim as one reserved call until a receipt replaces it", () => {
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "External model budget", instructions: "Use the selected route", tools: ["model"], chatProvider: "gemini", maxModelCalls: 2,
+    }, NOW);
+    assert.ok(made.ok);
+    if (!made.ok) return;
+    const queued = enqueueRun(made.ws, made.agent.id, "Draft one bounded answer", NOW);
+    assert.ok(queued.ok);
+    if (!queued.ok) return;
+    const run = queued.run;
+    const pendingExternal = {
+      ...run,
+      externalOperation: { id: "external-model-operation", stepId: run.plan[run.step]!.id, state: "dispatching" as const, startedAt: NOW },
+    };
+    assert.equal(modelCallsUsedForRun(pendingExternal), 1, "the durable claim reserves a model slot before response processing");
+    assert.equal(modelCallsUsedForRun({ ...pendingExternal, externalOperation: { ...pendingExternal.externalOperation!, state: "unknown" } }), 1,
+      "an unresolved sent-or-unknown model outcome keeps that slot reserved");
+    const withReceipt = {
+      ...pendingExternal,
+      step: 1,
+      stepResults: [{ id: `${run.id}:${run.plan[0]!.id}`, stepId: run.plan[0]!.id, tool: "model" as const, at: NOW,
+        status: "success" as const, text: "A provider answer", output: "A provider answer", originalLength: 17, truncated: false, sources: [] }],
+      externalOperation: { ...pendingExternal.externalOperation!, state: "succeeded" as const },
+    };
+    assert.equal(modelCallsUsedForRun(withReceipt), 1, "a confirmed receipt replaces the reservation without double-counting");
+    assert.equal(modelCallsUsedForRun({ ...pendingExternal, externalOperation: { ...pendingExternal.externalOperation!, state: "not_sent" } }), 0,
+      "a known-unsent model operation releases its reserved slot");
+  });
+
   it("refuses a second distinct model claim for an agent at its concurrency limit", () => {
     const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", NOW);
     assert.ok(made.ok);

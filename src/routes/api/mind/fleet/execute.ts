@@ -8,6 +8,9 @@ import { allowMindRequest } from "@/lib/mind/limits";
 import { readHaltState } from "@/lib/mind/halt.server";
 import { runExternalFleetStep } from "@/lib/mind/fleet-external";
 import { executeConnectedFleetStep } from "@/lib/mind/fleet-connected-adapters.server";
+import { runFleetModelStepForUser } from "@/lib/mind/fleet-model.server";
+import { normalizeWorkspace } from "@/lib/mind/workspace";
+import { readSnapshot, snapshotRevision } from "@/lib/mind/store";
 import { readJsonObjectBody } from "@/lib/mind/request-body";
 
 function reply(data: unknown, status = 200) {
@@ -33,7 +36,25 @@ export const Route = createFileRoute("/api/mind/fleet/execute")({
     }
     const input = { runId: data.runId, approvalId: data.approvalId };
     try {
-      const result = await runExternalFleetStep(await getSql(), owner, input, { stop: () => readHaltState(owner), execute: operation => executeConnectedFleetStep(owner, operation) });
+      const sql = await getSql();
+      const raw = await readSnapshot(sql, owner);
+      const saved = raw ? normalizeWorkspace(raw) : null;
+      const run = saved?.runs.find(item => item.id === input.runId);
+      if (run?.plan[run.step]?.tool === "model") {
+        if (run.persistent?.enabled) return reply({ ok: false, run, error: "Persistent model steps are dispatched only by the hosted worker after its free-only, check-in and duration gates." }, 409);
+        const model = await runFleetModelStepForUser(owner, {
+          runId: input.runId,
+          approvalId: input.approvalId,
+          expectedRevision: snapshotRevision(raw),
+          freeOnly: false,
+          allowPaid: true,
+        });
+        const returned = model.ok ? model.workspace.runs.find(item => item.id === input.runId) : undefined;
+        const completed = !!model.ok && returned?.modelOperation?.state === "completed";
+        const message = model.ok ? model.message : model.error;
+        return reply({ ok: completed, ...(returned ? { run: returned } : {}), ...(completed ? { message } : { error: message || "The model step did not return a confirmed answer." }) }, completed ? 200 : 409);
+      }
+      const result = await runExternalFleetStep(sql, owner, input, { stop: () => readHaltState(owner), execute: operation => executeConnectedFleetStep(owner, operation) });
       return reply(result, result.ok ? 200 : 409);
     } catch { return reply({ ok: false, error: "The execution receipt could not be read or saved. Check the run before any replacement; no automatic retry will occur." }, 503); }
   } } },

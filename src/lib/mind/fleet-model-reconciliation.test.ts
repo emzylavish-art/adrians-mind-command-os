@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Sql } from "../db.ts";
+import {
+  addCustomAgent,
+  approveRunAction,
+  claimFleetModelStep,
+  completeFleetModelStep,
+  enqueueRun,
+  hasUnresolvedRunOutcome,
+  modelCallsUsedForRun,
+  reconcileFleetModelOperation,
+  resumeRun,
+  tickFleet,
+} from "./fleet.ts";
+import { reconcileFleetModelStep } from "./fleet-model.server.ts";
+import { preserveServerRunAuthority } from "./store.ts";
+import { emptyWorkspace } from "./workspace.ts";
+import type { Workspace } from "./types.ts";
+
+const NOW = "2026-12-16T12:00:00.000Z";
+const LATER = "2026-12-16T12:03:00.000Z";
+
+function uncertainRun(maxModelCalls = 1) {
+  const made = addCustomAgent(emptyWorkspace(), {
+    name: "Reconciliation fixture", instructions: "Use the reviewed provider only", tools: ["model"],
+    chatProvider: "gemini", maxModelCalls,
+  }, NOW);
+  if (!made.ok) throw Error(made.error);
+  const queued = enqueueRun(made.ws, made.agent.id, "Draft one bounded answer", NOW);
+  if (!queued.ok) throw Error(queued.error);
+  const reviewed = tickFleet(queued.ws, { now: NOW, workerId: "reviewer" });
+  const request = reviewed.runs[0]!.pendingApproval!;
+  const approved = approveRunAction(reviewed, queued.run.id, request.id, NOW);
+  const claim = claimFleetModelStep(approved, queued.run.id, "fleet:fixture-operation", NOW);
+  if (!claim.ok) throw Error(claim.error);
+  const ws = completeFleetModelStep(claim.ws, claim.request, {
+    ok: false, provider: "gemini", error: "Provider response was lost", dispatched: true,
+  }, NOW);
+  assert.equal(ws.runs[0]!.modelOperation?.state, "uncertain");
+  return { ws, run: ws.runs[0]!, agentId: made.agent.id };
+}
+
+function database(ws: Workspace, receipt?: unknown) {
+  let snapshot = JSON.stringify(ws);
+  const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const query = strings.join(" ");
+    if (query.includes("select payload from mind_snapshot")) return [{ payload: JSON.parse(snapshot) }];
+    if (query.includes("select payload from mind_usage_ledger")) return receipt === undefined ? [] : [{ payload: receipt }];
+    if (query.includes("insert into mind_snapshot") && values.length === 2) snapshot = String(values[1]);
+    return [];
+  }) as Sql;
+  sql.query = async () => [];
+  let tail = Promise.resolve();
+  sql.transaction = async fn => {
+    const previous = tail;
+    let release!: () => void;
+    tail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try { return await fn(sql); } finally { release(); }
+  };
+  return { sql, read: () => JSON.parse(snapshot) as Workspace };
+}
+
+test("owner reconciliation as not-sent releases the reserved slot and requires fresh approval", () => {
+  const fixture = uncertainRun(2);
+  const withUnknownStop = {
+    ...fixture.ws,
+    runs: fixture.ws.runs.map(run => ({ ...run, stopDispatchOutcome: "outcome_unknown" as const })),
+  };
+  const result = reconcileFleetModelOperation(withUnknownStop, fixture.run.id, "fleet:fixture-operation", "confirmed_not_sent", LATER);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.run.modelOperation?.state, "reconciled_not_sent");
+  assert.equal(result.run.modelOperation?.reconciliation?.disposition, "confirmed_not_sent");
+  assert.equal(result.run.state, "paused");
+  assert.equal(result.run.stopDispatchOutcome, "not_dispatched");
+  assert.equal(hasUnresolvedRunOutcome(result.run), false);
+  assert.equal(modelCallsUsedForRun(result.run), 0);
+  const resumedSnapshot = { ...result.run, state: "queued" as const, modelOperation: undefined };
+  const preservedResume = preserveServerRunAuthority([result.run], [resumedSnapshot])[0]!;
+  assert.equal(preservedResume.state, "queued", "the server-owned not-sent resolution permits an explicit resume");
+  assert.equal(preservedResume.modelOperation?.state, "reconciled_not_sent", "client snapshots cannot erase the reconciliation receipt");
+
+  const resumed = resumeRun(result.workspace, fixture.run.id, LATER);
+  const freshReview = tickFleet(resumed, { now: LATER, workerId: "fresh-review" });
+  const freshApproval = freshReview.runs[0]!.pendingApproval!;
+  assert.notEqual(freshApproval.id, fixture.run.approvalHistory?.[0]?.id);
+  const freshGrant = approveRunAction(freshReview, fixture.run.id, freshApproval.id, LATER);
+  const freshClaim = claimFleetModelStep(freshGrant, fixture.run.id, "fleet:second-operation", LATER);
+  assert.equal(freshClaim.ok, true, "a confirmed not-sent operation can proceed only through a new exact approval and claim");
+});
+
+test("owner reconciliation as dispatched closes the run and permanently consumes the slot", () => {
+  const fixture = uncertainRun(1);
+  const result = reconcileFleetModelOperation(fixture.ws, fixture.run.id, "fleet:fixture-operation", "confirmed_dispatched_no_result", LATER);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.run.modelOperation?.state, "reconciled_dispatched");
+  assert.equal(result.run.modelOperation?.reconciliation?.disposition, "confirmed_dispatched_no_result");
+  assert.equal(result.run.state, "failed");
+  assert.equal(hasUnresolvedRunOutcome(result.run), false);
+  assert.equal(modelCallsUsedForRun(result.run), 1);
+  assert.deepEqual(preserveServerRunAuthority([result.run], [{ ...result.run, state: "queued", modelOperation: undefined }])[0], result.run,
+    "a client snapshot cannot reopen a reconciled dispatched operation");
+
+  const tamperedForDefenseInDepth = {
+    ...result.workspace,
+    runs: result.workspace.runs.map(run => run.id === fixture.run.id ? { ...run, state: "queued" as const } : run),
+  };
+  const retry = claimFleetModelStep(tamperedForDefenseInDepth, fixture.run.id, "fleet:must-not-replay", LATER);
+  assert.equal(retry.ok, false);
+  if (!retry.ok) assert.match(retry.error, /cannot be repeated/);
+});
+
+test("a stale claimed operation waits for the execution window unless a final provider receipt exists", () => {
+  const fixture = uncertainRun();
+  const claimed = {
+    ...fixture.ws,
+    runs: fixture.ws.runs.map(run => ({
+      ...run,
+      modelOperation: run.modelOperation ? { ...run.modelOperation, state: "claimed" as const } : undefined,
+    })),
+  };
+  const tooSoon = reconcileFleetModelOperation(claimed, fixture.run.id, "fleet:fixture-operation", "confirmed_not_sent", "2026-12-16T12:00:30.000Z");
+  assert.equal(tooSoon.ok, false);
+  if (!tooSoon.ok) assert.match(tooSoon.error, /Wait at least two minutes/);
+  const finalNotSentReceipt = reconcileFleetModelOperation(
+    claimed, fixture.run.id, "fleet:fixture-operation", "confirmed_not_sent", "2026-12-16T12:00:30.000Z",
+    { outcome: "rejected_before_dispatch", dispatched: false },
+  );
+  assert.equal(finalNotSentReceipt.ok, true, "a durable final pre-dispatch receipt is sufficient to resolve early");
+});
+
+test("provider dispatch evidence cannot be reconciled against its recorded disposition", () => {
+  const fixture = uncertainRun();
+  const malformedSuccess = reconcileFleetModelOperation(
+    fixture.ws, fixture.run.id, "fleet:fixture-operation", "confirmed_dispatched_no_result", LATER,
+    { outcome: "completed", dispatched: false },
+  );
+  assert.equal(malformedSuccess.ok, false);
+  if (!malformedSuccess.ok) assert.match(malformedSuccess.error, /contradicts its dispatch flag/);
+  const dispatchedConflict = reconcileFleetModelOperation(
+    fixture.ws, fixture.run.id, "fleet:fixture-operation", "confirmed_not_sent", LATER,
+    { outcome: "unconfirmed", dispatched: true },
+  );
+  assert.equal(dispatchedConflict.ok, false);
+  if (!dispatchedConflict.ok) assert.match(dispatchedConflict.error, /records a dispatch/);
+  const refusedConflict = reconcileFleetModelOperation(
+    fixture.ws, fixture.run.id, "fleet:fixture-operation", "confirmed_dispatched_no_result", LATER,
+    { outcome: "rejected_before_dispatch", dispatched: false },
+  );
+  assert.equal(refusedConflict.ok, false);
+  if (!refusedConflict.ok) assert.match(refusedConflict.error, /confirms a pre-dispatch refusal/);
+});
+
+test("persistent-run checkpoints release a confirmed non-dispatch and count a confirmed dispatch once", () => {
+  const fixture = uncertainRun();
+  const persistent = {
+    ...fixture.run,
+    persistent: {
+      enabled: true as const, startedAt: NOW, deadlineAt: "2026-12-16T13:00:00.000Z", checkInMinutes: 15 as const,
+      nextCheckInAt: "2026-12-16T12:15:00.000Z", maxModelCalls: 1, modelCallsUsed: 1, freeOnly: true as const, lastCheckpointAt: NOW,
+    },
+    modelOperation: { ...fixture.run.modelOperation!, budgetCounted: true },
+  };
+  const ws = { ...fixture.ws, runs: fixture.ws.runs.map(run => run.id === persistent.id ? persistent : run) };
+  const notSent = reconcileFleetModelOperation(ws, persistent.id, "fleet:fixture-operation", "confirmed_not_sent", LATER);
+  assert.equal(notSent.ok, true);
+  if (!notSent.ok) return;
+  assert.equal(notSent.run.persistent?.modelCallsUsed, 0);
+  assert.equal(modelCallsUsedForRun(notSent.run), 0);
+
+  const dispatched = reconcileFleetModelOperation(ws, persistent.id, "fleet:fixture-operation", "confirmed_dispatched_no_result", LATER);
+  assert.equal(dispatched.ok, true);
+  if (!dispatched.ok) return;
+  assert.equal(dispatched.run.persistent?.modelCallsUsed, 1);
+  assert.equal(modelCallsUsedForRun(dispatched.run), 1, "the checkpoint marker prevents double-counting the unresolved operation");
+});
+
+test("durable reconciliation reads provider receipts, blocks contradictions and persists an owner decision", async () => {
+  const fixture = uncertainRun();
+  const impossibleReceipt = { operationId: "fleet:fixture-operation", stage: "agent", outcome: "completed", dispatched: false };
+  const malformedDb = database(fixture.ws, impossibleReceipt);
+  const malformed = await reconcileFleetModelStep(malformedDb.sql, "owner-a", {
+    runId: fixture.run.id, operationId: "fleet:fixture-operation", disposition: "confirmed_dispatched_no_result",
+  }, LATER);
+  assert.equal(malformed.ok, false);
+  if (!malformed.ok) assert.match(malformed.error, /receipt is malformed/);
+  assert.equal(malformedDb.read().runs[0]!.modelOperation?.state, "uncertain");
+
+  const dispatchedReceipt = { operationId: "fleet:fixture-operation", stage: "agent", outcome: "completed", dispatched: true };
+  const db = database(fixture.ws, dispatchedReceipt);
+  const rejected = await reconcileFleetModelStep(db.sql, "owner-a", {
+    runId: fixture.run.id, operationId: "fleet:fixture-operation", disposition: "confirmed_not_sent",
+  }, LATER);
+  assert.equal(rejected.ok, false);
+  assert.equal(db.read().runs[0]!.modelOperation?.state, "uncertain");
+
+  const accepted = await reconcileFleetModelStep(db.sql, "owner-a", {
+    runId: fixture.run.id, operationId: "fleet:fixture-operation", disposition: "confirmed_dispatched_no_result",
+  }, LATER);
+  assert.equal(accepted.ok, true);
+  assert.equal(db.read().runs[0]!.state, "failed");
+  assert.equal(db.read().runs[0]!.modelOperation?.state, "reconciled_dispatched");
+});

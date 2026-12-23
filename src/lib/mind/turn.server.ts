@@ -1387,7 +1387,7 @@ async function validateHelperConfiguration(userId: string, id: string, text: str
   return selected;
 }
 
-export async function callFleetProvider(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { operationId: string; tier?: import("./model-tiers.ts").ModelTier; freeOnly: boolean }): Promise<ConsultReply> {
+export async function callFleetProvider(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { operationId: string; tier?: import("./model-tiers.ts").ModelTier; freeOnly: boolean; authorizeDispatch: () => Promise<boolean> }): Promise<ConsultReply> {
   const model = id === "grok" ? resolveModelTier(options.tier ?? "Expert", requestText, process.env).model : undefined;
   const configured = await validateHelperConfiguration(userId, id, requestText, model);
   if (!configured.ok) return { ok: false, text: "", error: configured.error };
@@ -1396,19 +1396,32 @@ export async function callFleetProvider(userId: string, id: string, requestText:
   if (options.freeOnly && !free) return { ok: false, text: "", error: "This route has no verified free price for the selected model." };
   const context = dispatchContext({ operationId: options.operationId, provider: financialProviderId(configured.provider), model: configured.model,
     stage: "agent", args: { text: requestText, model: configured.model, system: ADRIAN_MIND_IDENTITY }, textOnly: true });
+  const authorizeDispatch = async (): Promise<boolean> => {
+    if (signal.aborted || await readHaltState(userId) !== "off") return false;
+    return options.authorizeDispatch();
+  };
   signal.throwIfAborted();
+  if (!await authorizeDispatch()) return { ok: false, text: "", error: "The exact reviewed model operation is no longer authorized. Nothing was sent." };
   const reservation = await reserveOwnerDispatch(userId, undefined, undefined, context);
   if (!reservation.ok) return { ok: false, text: "", error: reservation.error };
   return runSettledDispatch(userId, reservation.reservationId, async () => {
     let dispatched = false;
-    if (signal.aborted || await readHaltState(userId) !== "off") return { ok: false, text: "", error: "Execution stopped before the provider call.", dispatched };
-    const answer = await askConnectedModule(userId, id, requestText, () => { dispatched = true; onDispatch(); }, signal, { freeOnly: options.freeOnly, model });
+    if (!await authorizeDispatch()) return { ok: false, text: "", error: "Execution stopped or the reviewed model operation changed before provider dispatch.", dispatched };
+    const answer = await askConnectedModule(userId, id, requestText, () => { dispatched = true; onDispatch(); }, signal, {
+      freeOnly: options.freeOnly, model, authorizeDispatch,
+    });
     return { ...answer, dispatched };
   });
 }
 
-async function askConnectedModule(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { freeOnly?: boolean; model?: string } = {}): Promise<ConsultReply> {
-  const transport: typeof fetch = (...args) => {
+async function askConnectedModule(userId: string, id: string, requestText: string, onDispatch: () => void, signal: AbortSignal, options: { freeOnly?: boolean; model?: string; authorizeDispatch?: () => Promise<boolean> } = {}): Promise<ConsultReply> {
+  const beforeDispatch = async (): Promise<boolean> => {
+    signal.throwIfAborted();
+    if (await readHaltState(userId) !== "off") return false;
+    return options.authorizeDispatch ? options.authorizeDispatch() : true;
+  };
+  const transport: typeof fetch = async (...args) => {
+    if (!await beforeDispatch()) throw new Error("The reviewed model operation is no longer authorized. Nothing was sent.");
     signal.throwIfAborted();
     onDispatch();
     return fetch(...args);
@@ -1419,7 +1432,7 @@ async function askConnectedModule(userId: string, id: string, requestText: strin
     const result = await executeCustomChat(userId, chosen, [
       { role: "system", content: ADRIAN_MIND_IDENTITY },
       { role: "user", content: requestText },
-    ], signal, { onDispatch, freeOnly: options.freeOnly });
+    ], signal, { onDispatch, beforeDispatch, freeOnly: options.freeOnly });
     return { ok: result.ok, text: result.ok ? result.text : "", ...(!result.ok ? { error: result.error } : {}), model: result.model, provider: result.provider, usage: result.usage, requestId: result.requestId, responseId: result.responseId, actualCostMicros: result.actualCostMicros, currency: result.currency };
   }
   if (id === "grok") {

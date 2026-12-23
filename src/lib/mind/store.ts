@@ -43,8 +43,13 @@ export function preserveServerRunAuthority(current: AgentRun[], incoming: AgentR
     const authority = stored.get(run.id);
     if (!authority) return { ...run, externalOperation: undefined, modelOperation: undefined };
     // Model claims are issued by the owner transaction. Client snapshots cannot
-    // clear an in-flight claim, advance its step or forge a completion.
-    if (authority.modelOperation && (authority.modelOperation.state !== "completed" || run.step < authority.step)) {
+    // clear an in-flight claim, advance its step or forge a completion. A
+    // reconciled not-sent claim may be resumed, but cannot advance until a new
+    // server-side claim/receipt exists; a sent-without-result resolution stays closed.
+    if (authority.modelOperation?.state === "reconciled_dispatched") return authority;
+    const settledModelOperation = authority.modelOperation?.state === "completed" || authority.modelOperation?.state === "reconciled_not_sent";
+    if (authority.modelOperation && (!settledModelOperation || run.step < authority.step
+      || authority.modelOperation.state === "reconciled_not_sent" && run.step !== authority.step)) {
       return { ...authority, state: run.state === "canceled" || run.state === "paused" ? run.state : authority.state };
     }
     run = { ...run, modelOperation: authority.modelOperation };

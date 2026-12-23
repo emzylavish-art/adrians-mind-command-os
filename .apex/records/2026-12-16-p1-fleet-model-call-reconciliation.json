@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "objective": "Enforce Fleet's per-agent model-call ceiling per run and finish owner-authenticated reconciliation for uncertain durable model operations without replaying provider calls.",
+  "constraints": "Work on dashboard/evolution-5h. Do not merge or deploy. Keep the 0–8 per-run model-call ceiling distinct from token, price, rolling-period, or across-run spend controls. Preserve exact one-use approval, server-owned operation state, persistent-run free-only/check-in/duration gates, and the shared monetary reservation/settlement path. Reconciliation must never call or retry a provider and must not clear unknown financial reservations.",
+  "sourceOfTruth": "Repository /home/user/adrians-mind-command-os on dashboard/evolution-5h, starting HEAD 5ee18a2ad62dcb05bbcd4e6729463fa8bbef7685 (fetched origin/dashboard/evolution-5h matched this HEAD). Fleet model-call accounting and operation reconciliation are in src/lib/mind/fleet.ts and src/lib/mind/fleet-model.server.ts; authenticated endpoints are in src/routes/api/mind/fleet/execute.ts and reconcile-model.ts; UI is in src/components/mind/fleet-panels.tsx; durable authority/checkpoint logic is in src/lib/mind/store.ts and worker-pass.ts. The host is Node 20.20.2; its built-in test runner lacks the repository's --experimental-strip-types and this version lacks node:module.registerHooks.",
+  "scope": "Complete the already-started per-agent maxModelCalls control (0–8, default/legacy fallback 8) and uncertain durable model-operation follow-up. Count receipts, persistent checkpoints, and in-flight claims without double-counting; owner-verified not-sent releases the run-call slot, pauses for fresh approval, and leaves the step unchanged; confirmed dispatch with no recoverable reply consumes the slot and closes the run. Add same-origin/session-authenticated, rate-limited owner reconciliation with exact operation/evidence binding, add a non-replaying Fleet model execution branch for the exact approved step, recheck one-use approval and persistent-run gates at the provider transport boundary, expose explicit owner confirmation controls, preserve monetary reservation behavior, update docs and generated route registration, then complete scoped validation and the branch-specific APEX/commit/push workflow. No merge or deployment.",
+  "acceptanceCriteria": [
+    "Agent model-call ceilings are bounded 0–8, default and legacy fallback to 8, are pinned to each run, and the strictest live-agent, run, and persistent limit blocks an over-limit plan or dispatch before a provider call.",
+    "Model-call accounting counts verified receipts and unresolved durable model claims once; persistent checkpoints reconcile without double-counting, and a proven pre-dispatch refusal releases its reserved call slot.",
+    "A verified confirmed_not_sent reconciliation is owner-scoped to the exact saved run, operation, provider, step, and consumed approval; it never calls a provider, leaves the step unchanged, pauses the run, and requires a fresh approval before a later attempt.",
+    "A confirmed_dispatched_no_result reconciliation consumes the per-run call slot, records a durable reconciliation receipt, closes the run against replay, and preserves any unknown monetary reservation.",
+    "The reconciliation endpoint checks same-origin requests, authenticated owner identity, exact confirmation and bounded input, and rate limits; contradictory or malformed operation receipts fail closed.",
+    "Normal Fleet model execution carries the exact approval ID, respects persistent free-only/check-in/duration policy, rechecks server authority at the transport boundary after async provider preflight, and continues to use the shared monetary reservation/settlement path.",
+    "Fleet UI presents provider operation evidence and explicit owner confirmation for both reconciliation outcomes, with no automatic retry or implied provider result.",
+    "Regression coverage and runtime documentation cover slot release/consumption, exact approval and operation binding, provider evidence conflicts, persistent checkpoint behavior, dispatch-boundary authorization changes, and the separation from monetary reservations.",
+    "Run focused tests, scoped typecheck, lint, architecture and production build checks, APEX skill and staged APEX gates, and diff review; commit and push only to dashboard/evolution-5h after verifying remote ancestry. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "Added and wired per-agent 0–8 Fleet model-call limits plus durable owner reconciliation for uncertain model dispatches. The route is registered in TanStack's generated route tree; provider dispatch revalidates the exact consumed approval at the transport boundary; persistent runs remain free-only and subject to server-side check-in/duration gates. The latest focused batch passed 150/150; scoped TypeScript passed 26 changed/ambient roots excluding route modules and generated routeTree (which pull the full app graph); production build, changed-file ESLint, architecture check, APEX skill validation and whitespace check passed. The staged APEX gate passed for exactly 27 engineering files; commit/push are pending.",
+    "files": [
+      "src/components/mind/bot-builder.test.ts",
+      "src/components/mind/bot-builder.tsx",
+      "src/components/mind/fleet-panels.tsx",
+      "src/components/mind/knowledge-settings.test.ts",
+      "src/lib/mind/agent-account-read-tools.server.test.ts",
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts",
+      "src/lib/mind/fleet-contracts.test.ts",
+      "src/lib/mind/fleet-contracts.ts",
+      "src/lib/mind/fleet-model-reconciliation.test.ts",
+      "src/lib/mind/fleet-model.server.ts",
+      "src/lib/mind/fleet-model.test.ts",
+      "src/lib/mind/fleet.test.ts",
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/frontier/digital-twin.test.ts",
+      "src/lib/mind/frontier/knowledge-graph.test.ts",
+      "src/lib/mind/knowledge.test.ts",
+      "src/lib/mind/server.ts",
+      "src/lib/mind/store.test.ts",
+      "src/lib/mind/store.ts",
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/worker-pass.test.ts",
+      "src/lib/mind/worker-pass.ts",
+      "src/lib/mind/workspace-reconciliation.test.ts",
+      "src/routeTree.gen.ts",
+      "src/routes/api/mind/fleet/execute.ts",
+      "src/routes/api/mind/fleet/reconcile-model.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md",
+      "docs/AGENT_RUNTIME.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "PASS — focused TypeScript regression batch under the temporary transpile-only loader: 13 source test files, 150/150 assertions passed, including Fleet model dispatch, owner reconciliation, persistent-worker checkpoints, provider preflight, workspace authority, the model-call cap, editor contracts, and frontier/knowledge compatibility.",
+    "PASS — scoped TypeScript compiler-API check: 26 changed/ambient roots plus imports, no diagnostics. Route modules and generated routeTree were excluded from this bounded program because the routeTree pulls the full application graph; the route files were included in the successful production build.",
+    "PASS — npm run build completed the client and Nitro/server production bundles, generated src/routeTree.gen.ts with /api/mind/fleet/reconcile-model, and copied PGlite runtime assets. Existing Node-module externalization, chunk-size, direct-eval, dynamic-import, and module-directive warnings remain.",
+    "PASS — targeted ESLint on changed TypeScript/TSX files: zero errors; two existing react-hooks dependency warnings in src/components/mind/fleet-panels.tsx.",
+    "PASS — npm run check:architecture reported zero violations.",
+    "PASS — npm run apex:skill:check verified 11 repository/host discovery entry points.",
+    "PASS — git diff --check reported no whitespace errors.",
+    "PASS — git fetch verified the remote dashboard/evolution-5h branch is at the starting HEAD 5ee18a2ad62dcb05bbcd4e6729463fa8bbef7685; local and fetched remote had no divergence before this task commit.",
+    "LIMITATION — full-project npm run typecheck was not completed. The first bounded compiler program including routeTree exhausted Node's default heap near 925 MB; the successful scoped program excluded routeTree and route modules. The production build transpiled and bundled those routes successfully.",
+    "LIMITATION — Node 20.20.2 cannot run the repository's normal --experimental-strip-types test runner and cannot import node:module.registerHooks from the existing knowledge-settings test. The final 150-test batch used a temporary transpile loader and excluded that registerHooks-based file; prior pre-reconciliation validation had exercised the compatibility fixture.",
+    "PASS — npm run apex:guard (staged) passed; exactly 27 engineering files are covered by this task record, with 9 acceptance criteria and 12 verification entries.",
+    "PENDING — commit and push to dashboard/evolution-5h after final staged-diff review; do not merge or deploy."
+  ],
+  "risks": "Full-project typechecking remains constrained by the host Node heap; this task used a bounded scoped check and a successful production build instead. The existing knowledge-settings test requires a newer Node module-hook API than this host provides, though a compatibility fixture passed during earlier pre-reconciliation validation. No live provider, hosted-worker availability, or monetary outcome is asserted. Provider reconciliation requires an owner to verify activity; if the owner cannot establish the exact outcome, the claim must remain fenced. No merge or deployment is part of this task.",
+  "missionState": {
+    "state": "ACTIVE",
+    "phase": "verified-staged-pre-commit",
+    "lastSuccessfulAction": "Latest 13-file focused batch passed 150/150; 26-root scoped TypeScript check, production build, changed-file ESLint, architecture check, APEX skill check, diff whitespace check, remote ancestry verification, and the staged APEX gate passed.",
+    "lastFailedAction": "A scoped compiler program that included generated src/routeTree.gen.ts exhausted the default Node heap; the following bounded check excluded route modules and routeTree and passed.",
+    "nextAction": "Review the staged diff, commit and push to dashboard/evolution-5h, verify local/remote heads, then finalize this record. Do not merge or deploy."
+  }
+}

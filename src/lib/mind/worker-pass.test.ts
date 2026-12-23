@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, addSchedule, enqueueRun, enqueuePersistentRun, type ScheduleJob } from "./fleet.ts";
+import { addAgentFromTemplate, addSchedule, approveRunAction, claimFleetModelStep, enqueueRun, enqueuePersistentRun, tickFleet, type ScheduleJob } from "./fleet.ts";
 import type { Workspace } from "./types.ts";
 import { claimSchedules, runLocalSchedulePass, runWorkerPass, runPersistentAgentPass } from "./worker-pass.ts";
 import { emptyWorkspace } from "./workspace.ts";
@@ -218,6 +218,64 @@ describe("hosted persistent agent pass", () => {
     assert.equal(saved.runs[0]?.pendingApproval?.tool, "model");
     assert.equal(saved.runs[0]?.pendingApproval?.state, "requested");
     assert.equal(saved.runs[0]?.stepResults?.length, 0);
+  });
+
+  it("uses the stricter per-agent model-call limit for persistent runs before any claim", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0]!.tools = ["model"];
+    made.ws.agents[0]!.chatProvider = "gemini";
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "Draft a bounded answer", { durationHours: 1, checkInMinutes: 15, maxModelCalls: 4 }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const limited = {
+      ...persistent.ws,
+      agents: persistent.ws.agents.map(agent => agent.id === made.agent.id ? { ...agent, maxModelCalls: 0 } : agent),
+    };
+    const { sql, snaps } = db([{ userId: "limited-model-owner", ws: limited }]);
+    const result = await runPersistentAgentPass(sql, "2026-04-01T12:00:30.000Z", "hosted-worker", async () => "off");
+    assert.equal(result.modelsDispatched, 0);
+    const saved = JSON.parse(snaps.get("limited-model-owner")!) as Workspace;
+    assert.equal(saved.runs[0]?.state, "paused");
+    assert.equal(saved.runs[0]?.persistent?.pauseReason, "model_call_limit");
+    assert.match(saved.runs[0]?.error ?? "", /model-call limit/);
+    assert.equal(saved.runs[0]?.step, 0);
+    assert.equal(saved.runs[0]?.modelOperation, undefined);
+  });
+
+  it("checkpoints an unresolved model claim as one reserved persistent-run slot without replay", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", now);
+    if (!made.ok) throw Error(made.error);
+    made.ws.agents[0] = { ...made.agent, tools: ["model"], chatProvider: "openrouter", maxModelCalls: 1 };
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "Draft a bounded answer", {
+      durationHours: 1, checkInMinutes: 15, maxModelCalls: 1,
+    }, undefined, now);
+    if (!persistent.ok) throw Error(persistent.error);
+    const review = tickFleet(persistent.ws, {
+      now: "2026-04-01T12:00:30.000Z", workerId: "hosted-review", runtime: "scheduled-local", environment: "hosted-worker",
+    });
+    const pending = review.runs[0]?.pendingApproval;
+    if (!pending) throw Error("The persistent model step did not request owner approval.");
+    const approved = approveRunAction(review, persistent.run.id, pending.id, "2026-04-01T12:00:30.000Z");
+    const claimed = claimFleetModelStep(approved, persistent.run.id, "claimed-persistent-model", "2026-04-01T12:00:30.000Z");
+    if (!claimed.ok) throw Error(claimed.error);
+    const { sql, snaps } = db([{ userId: "claimed-model-owner", ws: claimed.ws }]);
+
+    const first = await runPersistentAgentPass(sql, "2026-04-01T12:01:00.000Z", "hosted-worker", async () => "off");
+    assert.equal(first.modelsDispatched, 0);
+    const savedFirst = JSON.parse(snaps.get("claimed-model-owner")!) as Workspace;
+    assert.equal(savedFirst.runs[0]?.state, "waiting_external");
+    assert.equal(savedFirst.runs[0]?.persistent?.modelCallsUsed, 1);
+    assert.equal(savedFirst.runs[0]?.modelOperation?.state, "claimed");
+    assert.equal(savedFirst.runs[0]?.modelOperation?.budgetCounted, true);
+    assert.equal(savedFirst.runs[0]?.persistent?.pauseReason, undefined, "an unresolved provider claim stays fenced rather than being mislabeled as a completed-budget pause");
+
+    const second = await runPersistentAgentPass(sql, "2026-04-01T12:02:00.000Z", "hosted-worker", async () => "off");
+    assert.equal(second.modelsDispatched, 0);
+    const savedSecond = JSON.parse(snaps.get("claimed-model-owner")!) as Workspace;
+    assert.equal(savedSecond.runs[0]?.persistent?.modelCallsUsed, 1, "the same unresolved claim is not double-counted on later passes");
+    assert.equal(savedSecond.runs[0]?.modelOperation?.state, "claimed");
   });
 
   it("honors emergency stop and never starts persistent work while halted", async () => {

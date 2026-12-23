@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, approveRunAction, enqueueRun, tickFleet, type AgentRun } from "./fleet.ts";
+import { addAgentFromTemplate, approveRunAction, enqueueRun, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import type { Workspace } from "./types.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 
-function fixture(provider = "gemini", maxConcurrentRuns = 1) {
+function fixture(provider = "gemini", maxConcurrentRuns = 1, maxModelCalls = 8) {
   const at = new Date().toISOString();
   const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", at);
   if (!made.ok) throw Error(made.error);
-  made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider, maxConcurrentRuns };
+  made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider, maxConcurrentRuns, maxModelCalls };
   const queued = enqueueRun(made.ws, made.agent.id, "Use my exact instruction");
   if (!queued.ok) throw Error(queued.error);
   const requested = tickFleet(queued.ws, { now: at, workerId: "review-fixture" });
@@ -55,6 +55,54 @@ test("direct model dispatch refuses a run without an exact, current approval", a
   assert.equal(result.ok, false);
   assert.equal(calls, 0);
   assert.equal(f.read().runs[0].modelOperation, undefined);
+});
+
+test("an explicit stale approval ID cannot authorize the current durable model claim", async () => {
+  const f = fixture();
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, approvalId: "another-owner-approved-a-different-step", expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off", record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Must not be called" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /exact reviewed model authorization changed/);
+  assert.equal(calls, 0);
+  assert.equal(f.read().runs[0]!.modelOperation, undefined);
+});
+
+test("a model claim is revalidated at the provider boundary after owner authorization changes", async () => {
+  const f = fixture();
+  let adapterCalls = 0;
+  let providerRequests = 0;
+  let authorizedAtBoundary: boolean | undefined;
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, approvalId: f.queued.run.pendingApproval!.id,
+    expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off", record: async () => {},
+    call: async (_owner, _provider, _text, dispatched, _signal, options) => {
+      adapterCalls++;
+      const paused = pauseRun(f.read(), f.queued.run.id);
+      await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: paused, result: undefined }));
+      authorizedAtBoundary = await options.authorizeDispatch();
+      if (authorizedAtBoundary) {
+        providerRequests++;
+        dispatched();
+        return { ok: true, text: "Must not be sent after pause" };
+      }
+      return { ok: false, text: "", error: "The run was paused before provider dispatch." };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(adapterCalls, 1);
+  assert.equal(authorizedAtBoundary, false);
+  assert.equal(providerRequests, 0);
+  assert.equal(result.dispatched, false);
+  assert.equal(f.read().runs[0]!.state, "paused");
+  assert.equal(f.read().runs[0]!.step, 0);
+  assert.equal(f.read().runs[0]!.modelOperation, undefined);
 });
 
 test("an unknown stop outcome blocks durable model dispatch before provider invocation", async () => {
@@ -312,7 +360,9 @@ test("C5 two workers claim one model operation and record its actual provider us
   const results = await Promise.all([executeFleetModelStep(f.sql, "owner", input, deps), executeFleetModelStep(f.sql, "owner", input, deps)]);
   assert.equal(calls, 1);
   assert.equal(results.filter((result) => result.ok).length, 1);
+  assert.equal(results.find((result) => result.ok)?.dispatched, true);
   assert.equal(f.read().runs[0].result, "Fixture provider answered");
+  assert.equal(modelCallsUsedForRun(f.read().runs[0]!), 1, "a confirmed provider receipt consumes exactly one run call");
   assert.equal(f.read().runs[0].pendingApproval, undefined);
   assert.equal(f.read().runs[0].approvalHistory?.at(-1)?.state, "consumed");
   assert.equal(f.read().runs[0].modelOperation?.approvalId, f.queued.run.pendingApproval?.id);
@@ -321,17 +371,124 @@ test("C5 two workers claim one model operation and record its actual provider us
 });
 
 test("C5 free-only and unconfirmed provider results cannot trigger a paid fallback or replay", async () => {
-  const f = fixture();
+  const f = fixture("gemini", 1, 1);
   let calls = 0;
   const deps = { stop: async () => "off" as const, record: async () => {}, call: async (_owner: string, _provider: string, _text: string, dispatch: () => void) => { calls++; dispatch(); throw Error("fixture connection lost"); } };
   const input = { runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), allowPaid: true, freeOnly: true };
   assert.equal((await executeFleetModelStep(f.sql, "owner", input, deps)).ok, false);
   assert.equal(calls, 0);
-  assert.equal((await executeFleetModelStep(f.sql, "owner", { ...input, freeOnly: false }, deps)).ok, true);
+  const dispatchedResult = await executeFleetModelStep(f.sql, "owner", { ...input, freeOnly: false }, deps);
+  assert.equal(dispatchedResult.ok, true);
+  if (dispatchedResult.ok) assert.equal(dispatchedResult.dispatched, true);
   const current = f.read();
   assert.equal(current.runs[0].modelOperation?.state, "uncertain");
-  await executeFleetModelStep(f.sql, "owner", { ...input, freeOnly: false, expectedRevision: snapshotRevision(current) }, deps);
+  assert.equal(modelCallsUsedForRun(current.runs[0]!), 1, "an uncertain dispatch reserves its per-run slot");
+  const retry = await executeFleetModelStep(f.sql, "owner", { ...input, freeOnly: false, expectedRevision: snapshotRevision(current) }, deps);
+  assert.equal(retry.ok, false);
   assert.equal(calls, 1);
+});
+
+test("a known pre-dispatch refusal releases the claimed model-call slot", async () => {
+  const f = fixture("gemini", 1, 1);
+  let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off",
+    record: async () => {},
+    call: async () => { calls++; return { ok: false, text: "", error: "Financial policy refused dispatch." }; },
+  });
+  assert.equal(result.ok, true, "the durable refusal receipt is saved on the run");
+  if (result.ok) assert.equal(result.dispatched, false);
+  assert.equal(calls, 1, "the adapter was checked, but it did not invoke the provider transport");
+  const run = f.read().runs[0]!;
+  assert.equal(run.modelOperation, undefined);
+  assert.equal(modelCallsUsedForRun(run), 0, "known-not-sent work does not consume a provider-call budget");
+});
+
+test("persistent model calls cannot opt into paid dispatch and honor check-in and duration gates", async () => {
+  const f = fixture("nemotron", 1, 1);
+  const now = f.queued.run.createdAt;
+  const later = new Date(Date.parse(now) + 60 * 60_000).toISOString();
+  const persistent = {
+    enabled: true as const, startedAt: now, deadlineAt: later, checkInMinutes: 15 as const,
+    nextCheckInAt: new Date(Date.parse(now) + 15 * 60_000).toISOString(), maxModelCalls: 1,
+    modelCallsUsed: 0, freeOnly: true as const, lastCheckpointAt: now,
+  };
+  const hosted = {
+    ...f.queued.ws,
+    runs: f.queued.ws.runs.map(run => run.id === f.queued.run.id ? { ...run, executionTarget: "hosted-worker" as const, persistent } : run),
+  };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: hosted, result: undefined }));
+  let calls = 0;
+  const current = f.read();
+  const paid = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, approvalId: current.runs[0]!.pendingApproval!.id,
+    expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off", record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Must remain free-only" }; }, now: () => now,
+  });
+  assert.equal(paid.ok, false);
+  assert.match(paid.error ?? "", /Persistent runs are free-only/);
+  assert.equal(calls, 0);
+  assert.equal(f.read().runs[0]!.modelOperation, undefined);
+
+  const due = {
+    ...f.read(),
+    runs: f.read().runs.map(run => run.id === f.queued.run.id ? {
+      ...run, persistent: { ...persistent, nextCheckInAt: now },
+    } : run),
+  };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: due, result: undefined }));
+  const dueCurrent = f.read();
+  const blocked = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, approvalId: dueCurrent.runs[0]!.pendingApproval!.id,
+    expectedRevision: snapshotRevision(dueCurrent), freeOnly: true, allowPaid: false,
+  }, {
+    stop: async () => "off", record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Must wait for owner check-in" }; }, now: () => now,
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error ?? "", /owner check-in is due/);
+  assert.equal(calls, 0);
+
+  const expired = {
+    ...f.read(),
+    runs: f.read().runs.map(run => run.id === f.queued.run.id ? {
+      ...run, persistent: { ...persistent, deadlineAt: now },
+    } : run),
+  };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: expired, result: undefined }));
+  const expiredCurrent = f.read();
+  const durationBlocked = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, approvalId: expiredCurrent.runs[0]!.pendingApproval!.id,
+    expectedRevision: snapshotRevision(expiredCurrent), freeOnly: true, allowPaid: false,
+  }, {
+    stop: async () => "off", record: async () => {},
+    call: async () => { calls++; return { ok: true, text: "Must stay within the deadline" }; }, now: () => now,
+  });
+  assert.equal(durationBlocked.ok, false);
+  assert.match(durationBlocked.error ?? "", /duration limit expired/);
+  assert.equal(calls, 0);
+
+  const ready = { ...f.read(), runs: f.read().runs.map(run => run.id === f.queued.run.id ? { ...run, persistent } : run) };
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: ready, result: undefined }));
+  const readyCurrent = f.read();
+  const freeOnly = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, approvalId: readyCurrent.runs[0]!.pendingApproval!.id,
+    expectedRevision: snapshotRevision(readyCurrent), freeOnly: true, allowPaid: false,
+  }, {
+    stop: async () => "off", record: async () => {},
+    call: async (_owner, _provider, _prompt, dispatched, _signal, options) => {
+      assert.equal(options.freeOnly, true);
+      calls++; dispatched(); return { ok: true, text: "Free-only persistent answer", model: "fixture-free" };
+    }, now: () => now,
+  });
+  assert.equal(freeOnly.ok, true);
+  if (freeOnly.ok) assert.equal(freeOnly.dispatched, true);
+  assert.equal(calls, 1);
+  assert.equal(f.read().runs[0]!.step, 1);
 });
 
 test("C5 a changed or unknown stop aborts active model transport and never replays the uncertain call", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { addCustomAgent, editBot, toolCatalog, type AgentDefinition, type DeploymentRecord, type BotDraft } from "@/lib/mind/fleet";
-import { MAX_AGENT_CONCURRENT_RUNS, MAX_AGENT_DELEGATED_CHILDREN } from "@/lib/mind/fleet-contracts";
+import { MAX_AGENT_CONCURRENT_RUNS, MAX_AGENT_DELEGATED_CHILDREN, MAX_AGENT_MODEL_CALLS } from "@/lib/mind/fleet-contracts";
 import { BOT_PROVIDERS } from "@/lib/mind/bot-model";
 import { normalizeBotKnowledge } from "@/lib/mind/bot-model";
 import { MODEL_TIERS } from "@/lib/mind/model-tiers";
@@ -11,7 +11,7 @@ import { OpenClawLocalAgent } from "./openclaw-local-agent";
 const fields = "mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3 py-2 text-sm";
 const secondary = "bot-control min-h-11 rounded-panel border px-3 text-sm";
 const primary = "bot-control bot-control--primary min-h-11 rounded-panel border px-4 text-sm font-semibold";
-const blank = (): BotDraft => ({ name: "", description: "", instructions: "", tools: ["list_projects"], maxConcurrentRuns: 1, maxDelegatedChildren: MAX_AGENT_DELEGATED_CHILDREN, projectId: null });
+const blank = (): BotDraft => ({ name: "", description: "", instructions: "", tools: ["list_projects"], maxConcurrentRuns: 1, maxDelegatedChildren: MAX_AGENT_DELEGATED_CHILDREN, maxModelCalls: MAX_AGENT_MODEL_CALLS, projectId: null });
 
 export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, focusBotId, onDeploy, onPin, ownerKey, accessToken, catalogModels = [] }: {
   ws: Workspace;
@@ -50,6 +50,7 @@ export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, foc
       tools: [...bot.tools],
       maxConcurrentRuns: bot.maxConcurrentRuns ?? 1,
       maxDelegatedChildren: bot.maxDelegatedChildren ?? MAX_AGENT_DELEGATED_CHILDREN,
+      maxModelCalls: bot.maxModelCalls ?? MAX_AGENT_MODEL_CALLS,
       projectId: bot.projectId,
       chatProvider: bot.chatProvider ?? null,
       chatTier: bot.chatTier ?? null,
@@ -176,6 +177,12 @@ export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, foc
               </select>
               <span className="mt-1 block text-xs text-muted">Caps the child runs created by one delegation step; the Delegate tool must also be selected. Extra goal parts are grouped into the last child, not discarded. Delegation remains one level deep.</span>
             </label>
+            <label className="block text-sm">Maximum model calls per run
+              <select aria-label="Maximum model calls per run" data-testid="agent-model-call-limit" value={draft.maxModelCalls ?? MAX_AGENT_MODEL_CALLS} onChange={(event) => change({ maxModelCalls: Number(event.target.value) })} className={fields}>
+                {Array.from({ length: MAX_AGENT_MODEL_CALLS + 1 }, (_, limit) => <option key={limit} value={limit}>{limit}</option>)}
+              </select>
+              <span className="mt-1 block text-xs text-muted">Limits model steps in each run; zero disables model steps. This is not a token, price, or across-run spend budget. The model tool allowlist and exact approval still apply.</span>
+            </label>
             <div className="grid gap-2 sm:grid-cols-2">
               {tools.map((tool) => (
                 <label key={tool.id} className="flex min-h-11 items-start gap-3 rounded-panel border border-line p-3 text-sm">
@@ -208,7 +215,7 @@ export function BotBuilder({ ws, setWs, onChat, onRun, onSchedule, onSelect, foc
               <div className="min-w-0">
                 <h4 className="break-words font-semibold">{bot.name}</h4>
                 <p className="break-words text-sm text-muted">{bot.description}</p>
-                <p className="mt-1 text-xs text-muted">Version {bot.version} · {bot.tools.length} run tools · up to {bot.maxConcurrentRuns} active run{bot.maxConcurrentRuns === 1 ? "" : "s"}{bot.tools.includes("delegate") ? ` · up to ${bot.maxDelegatedChildren} delegated child run${bot.maxDelegatedChildren === 1 ? "" : "s"}` : ""}{scheduled > 0 ? ` · ${scheduled} enabled schedules` : ""}</p>
+                <p className="mt-1 text-xs text-muted">Version {bot.version} · {bot.tools.length} run tools · up to {bot.maxConcurrentRuns} active run{bot.maxConcurrentRuns === 1 ? "" : "s"}{bot.tools.includes("delegate") ? ` · up to ${bot.maxDelegatedChildren} delegated child run${bot.maxDelegatedChildren === 1 ? "" : "s"}` : ""}{bot.tools.includes("model") ? ` · up to ${bot.maxModelCalls} model call${bot.maxModelCalls === 1 ? "" : "s"} per run` : ""}{scheduled > 0 ? ` · ${scheduled} enabled schedules` : ""}</p>
                 <p className="mt-1 text-xs text-muted">{bot.chatProvider || bot.chatTier ? `New chats use ${bot.chatProvider ?? "Chat’s provider"} · ${bot.chatTier ?? "Chat’s tier"}` : "New chats use Chat’s selected model."}</p>
                 {bot.telegramUsername && <p className="mt-1 text-xs text-muted">Telegram username · @{bot.telegramUsername}</p>}
                 {bot.knowledge ? <p className="mt-1 text-xs text-muted">New chats copy this note.</p> : null}

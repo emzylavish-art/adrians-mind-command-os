@@ -61,6 +61,7 @@ type StoredProvider = {
 export type AiProviderDependencies = {
   freeOnly?: boolean;
   onDispatch?: () => void;
+  beforeDispatch?: () => Promise<boolean>;
   sql?: Sql;
   request?: typeof requestProvider;
   decrypt?: (ciphertext: string) => string | null;
@@ -293,12 +294,15 @@ async function requestProvider(
   init: RequestInit,
   stream?: { kind: AiWireProtocol; onDelta: (text: string) => void },
   onDispatch?: () => void,
+  beforeDispatch?: () => Promise<boolean>,
 ): Promise<{ status: number; text: string; requestId: string | null; retryAfter?: string | null; answer?: ParsedAnswer; receipt?: ProviderReceipt; observedModel?: string }> {
   const checked = baseUrl(row.base_url);
   if (!checked.ok) throw new Error("The saved provider endpoint is not valid.");
   const url = new URL(checked.value + "/" + path);
   const pin = await resolveAndPinMcpHostname(url.hostname);
   if (!pin.ok) throw new Error("The provider hostname is not publicly reachable.");
+  init.signal?.throwIfAborted();
+  if (beforeDispatch && !await beforeDispatch()) throw new Error("The reviewed model operation or its permitted context changed. Nothing was sent; review the run again.");
   init.signal?.throwIfAborted();
   onDispatch?.();
   const response = await pinnedHttpFetch(url, pin.pinnedAddress, pin.hostname, {
@@ -607,7 +611,7 @@ export async function executeCustomChat(
       headers: request.headers,
       body: request.body,
       signal,
-    }, deps.onDelta ? { kind, onDelta: deps.onDelta } : undefined, mark);
+    }, deps.onDelta ? { kind, onDelta: deps.onDelta } : undefined, mark, deps.beforeDispatch);
     let payload: Record<string, unknown> | null = null;
     try { const value: unknown = JSON.parse(res.text); if (value && typeof value === "object" && !Array.isArray(value)) payload = value as Record<string, unknown>; } catch { /* Stream receipts and HTTP headers can still carry observed usage. */ }
     if (!dispatched) mark(); // Injected transports may return an HTTP receipt directly.
