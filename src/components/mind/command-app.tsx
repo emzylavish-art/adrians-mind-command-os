@@ -1320,7 +1320,7 @@ const controlsPopoverAnchor = useCallback(() => {
   const voiceActiveRef = useRef(false);
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
   const sessionCallbacksRef = useRef({
-    pageStopFailed: false,
+    pageStopFailed: false, claimedApprovals: new WeakSet<object>(),
     serverCapture: { generation: 0, pending: false, interrupted: false },
     cancelDictation: (_announce?: boolean): boolean | void => undefined,
     stopVoiceSession: (): boolean | void => undefined,
@@ -2760,22 +2760,22 @@ const controlsPopoverAnchor = useCallback(() => {
   }, []);
 
   function confirmPending() {
-    if (!pending) return;
+    if (!pending || sessionCallbacksRef.current.claimedApprovals.has(pending)) return; sessionCallbacksRef.current.claimedApprovals.add(pending);
     const decision = decide({
       autonomy: active?.autonomy ?? autonomy,
       kind: pending.kind,
-      halted: ws.halted,
+      halted: wsRef.current.halted,
       approvalToken: approvalTokenFor(pending.id),
       expectedToken: approvalTokenFor(pending.id),
     });
     if (decision.decision !== "allow") {
       setError(decision.reason);
-      pending.cancel?.();
       setPending(null);
+      pending.cancel?.();
       return;
     }
-    pending.run();
     setPending(null);
+    pending.run();
   }
 
   function recordToolTurn(chat: Chat, text: string, reply: string, mutate?: (prev: Workspace) => Workspace, meta?: { tool: string; ok: boolean; action: "chat" | "voice" }, completedWorkflow?: WorkflowKind, includeUser = true) {
@@ -2852,7 +2852,7 @@ const controlsPopoverAnchor = useCallback(() => {
         confirm: true,
         available: true,
         unavailableReason: "",
-        run: () => ({ ok: true, text: "Due schedules were queued on this device. No model was called." }),
+        run: () => ({ ok: true, text: "A local due-schedule check was requested. Eligible schedules may or may not be queued; check schedules and activity for results. No model was called." }),
       },
       {
         id: "notion",
@@ -3032,7 +3032,7 @@ const controlsPopoverAnchor = useCallback(() => {
                 settleIntent(chat, text, source, action);
               });
             }
-            setNotice(again.status === "completed" ? "The confirmed action finished on this device. Hosted realtime is not connected." : again.text);
+            setNotice(again.status === "completed" ? (toolId === "run_due_schedules" ? "Local schedule check requested. Check schedules and activity for results; hosted execution is unconfirmed." : "The confirmed action finished on this device. Hosted realtime is not connected.") : again.text);
           },
         });
         return true;
@@ -9781,13 +9781,13 @@ ${message.content}`;
         </Overlay>
       )}
       {pending && (
-        <Overlay labelledBy="approval-required-title" onDismiss={() => { pending.cancel?.(); setPending(null); }}>
+        <Overlay labelledBy="approval-required-title" onDismiss={() => { if (sessionCallbacksRef.current.claimedApprovals.has(pending)) return; sessionCallbacksRef.current.claimedApprovals.add(pending); setPending(null); pending.cancel?.(); }}>
           <h3 id="approval-required-title" className="font-display text-2xl font-bold">Approval required</h3>
           <p className="mt-2 text-sm font-semibold">{pending.label}</p>
           <p className="mt-1 text-sm text-muted">{pending.detail} Automatic mode does not approve this.</p>
           {pending.review && <pre tabIndex={0} aria-label="Exact action to approve" className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-panel border border-line p-3 text-xs">{JSON.stringify(pending.review, null, 2)}</pre>}
           <div className="mt-3 flex gap-2">
-            <button type="button" className="min-h-11 flex-1 rounded-panel border border-line" onClick={() => { pending.cancel?.(); setPending(null); }}>Deny</button>
+            <button type="button" className="min-h-11 flex-1 rounded-panel border border-line" onClick={() => { if (sessionCallbacksRef.current.claimedApprovals.has(pending)) return; sessionCallbacksRef.current.claimedApprovals.add(pending); setPending(null); pending.cancel?.(); }}>Deny</button>
             <button type="button" className="min-h-11 flex-1 rounded-panel bg-accent font-semibold text-accent-ink" onClick={confirmPending}>{pending.confirm}</button>
           </div>
         </Overlay>
