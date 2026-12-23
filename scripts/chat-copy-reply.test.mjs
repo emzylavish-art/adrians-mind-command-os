@@ -42,3 +42,15 @@ test("pending copies are serialized and old-chat results are ignored", async () 
   const next = f.copy("y", "message", "new"); resolves[2](); await next;
   assert.deepEqual(f.copied, { id: "y", kind: "message" });
 });
+
+test("owner remount and hook cleanup suppress old clipboard feedback", async () => {
+  const app = readFileSync(new URL("../src/components/mind/command-app.tsx", import.meta.url), "utf8");
+  assert.match(app, /<ChatPane\s+key=\{JSON\.stringify\(\[draftOwner\]\)\}/);
+  let effect; function visitEffect(child) { if (ts.isCallExpression(child) && child.expression.getText(file) === "useEffect" && child.arguments[1]?.getText(file) === "[chatId]") effect = child.arguments[0]; ts.forEachChild(child, visitEffect); }
+  visitEffect(file); assert.ok(effect);
+  const effectJs = ts.transpileModule(`const target = ${effect.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let resolve; const f = fixture({ writeText: () => new Promise((r) => { resolve = r; }) });
+  const cleanup = new Function("copyScope", "setCopiedReply", "setCopyError", `${effectJs}; return target;`)(f.scope, () => {}, () => {})();
+  const pending = f.copy("x", "partial", "old owner"); cleanup(); resolve(); await pending;
+  assert.equal(f.copied, null); assert.equal(f.error, null);
+});

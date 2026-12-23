@@ -8096,6 +8096,7 @@ ${message.content}`;
           {view === "chat" && notionPreview && notionPreview.owner === draftOwner && notionPreview.chatId === active?.id && <NotionPreviewPanel text={notionPreview.text} onDismiss={() => setNotionPreview(null)} />}
           {view === "chat" && (
             <ChatPane
+              key={JSON.stringify([draftOwner])}
               workspaceCards={operator.cardsForReceipt}
               shouldSubmit={(event) => submitOnKey(event, interfaceSettings.prefs.sendKey)}
               chatSettingsOpen={chatSettingsOpen}
