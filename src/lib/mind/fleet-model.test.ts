@@ -7,11 +7,14 @@ import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import type { UsageReceipt } from "./usage-ledger.ts";
 
-function fixture(provider = "gemini") {
+function fixture(provider = "gemini", withSavedContext = false) {
   const at = new Date().toISOString();
   const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", at);
   if (!made.ok) throw Error(made.error);
-  made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider };
+  made.ws.agents[0] = { ...made.ws.agents[0], instructions: "Answer with fixture evidence", tools: ["model"], chatProvider: provider,
+    ...(withSavedContext ? { knowledge: "Private agent knowledge" } : {}) };
+  if (withSavedContext) made.ws.memories.push({ id: "saved-memory", scope: "global", projectId: null, chatId: null,
+    text: "Private owner memory", source: "owner", createdAt: at, updatedAt: at, archived: false, versions: [] });
   const queued = enqueueRun(made.ws, made.agent.id, "Use my exact instruction");
   if (!queued.ok) throw Error(queued.error);
   const requested = tickFleet(queued.ws, { now: at, workerId: "review-fixture" });
@@ -22,9 +25,11 @@ function fixture(provider = "gemini") {
   if (!approvedRun || approvedRun.pendingApproval?.state !== "granted") throw Error("The exact model-step approval was not granted.");
   const reviewed = { ...queued, ws: approved, run: approvedRun };
   let snapshot = JSON.stringify(reviewed.ws);
+  let memoryPolicy: { suspended: boolean; revision: number; updated_at: string } | null = null;
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join(" ");
     if (query.includes("select payload")) return [{ payload: JSON.parse(snapshot) }];
+    if (query.includes("from mind_memory_policy")) return memoryPolicy ? [memoryPolicy] : [];
     if (query.includes("insert into mind_snapshot") && values.length === 2) snapshot = String(values[1]);
     return [];
   }) as Sql;
@@ -37,7 +42,10 @@ function fixture(provider = "gemini") {
     await prior;
     try { return await fn(sql); } finally { release(); }
   };
-  return { sql, queued: reviewed, read: () => JSON.parse(snapshot) };
+  return {
+    sql, queued: reviewed, read: () => JSON.parse(snapshot),
+    suspendMemory: () => { memoryPolicy = { suspended: true, revision: 1, updated_at: new Date().toISOString() }; },
+  };
 }
 
 test("direct model dispatch refuses a run without an exact, current approval", async () => {
@@ -54,6 +62,30 @@ test("direct model dispatch refuses a run without an exact, current approval", a
   assert.equal(result.ok, false);
   assert.equal(calls, 0);
   assert.equal(f.read().runs[0].modelOperation, undefined);
+});
+
+test("server-side memory suspension blocks saved memory and agent knowledge at both model preflight boundaries", async () => {
+  for (const suspendOnSecondStopRead of [false, true]) {
+    const f = fixture("gemini", true);
+    let stopReads = 0;
+    let calls = 0;
+    const result = await executeFleetModelStep(f.sql, "owner", {
+      runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+    }, {
+      stop: async () => {
+        stopReads++;
+        if (!suspendOnSecondStopRead || stopReads === 2) f.suspendMemory();
+        return "off";
+      },
+      record: async () => {},
+      call: async () => { calls++; return { ok: true, text: "Must not receive suspended context" }; },
+    });
+    assert.equal(result.ok, true);
+    if (result.ok) assert.match(result.message, /Memory was suspended for this account/);
+    assert.equal(calls, 0);
+    assert.match(f.read().runs[0].error, /Memory was suspended for this account/);
+    assert.equal(f.read().runs[0].modelOperation, undefined);
+  }
 });
 
 test("expired model approval is refused before provider dispatch", async () => {

@@ -2,7 +2,7 @@ import { NotificationPreferenceFields } from "./notification-preference-fields";
 import type { Workspace } from "@/lib/mind/types";
 import type { PreferenceStorage } from "@/lib/mind/account-preferences";
 import { useBrowserNotices } from "./browser-notices";
-import { workspaceNotices, isQuietHour, notificationIds, readNotificationPreferences, type NotificationPreferences } from "@/lib/mind/notifications";
+import { NOTIFICATION_PREFERENCES_KEY, workspaceNotices, isQuietHour, notificationIds, readNotificationPreferences, type NotificationPreferences } from "@/lib/mind/notifications";
 import { useState, useMemo, useEffect } from "react";
 import { Activity, Bell, CalendarClock, CheckCheck, FileSearch, Image, ListChecks, X } from "lucide-react";
 import type { WorkspaceNotice } from "@/lib/mind/notifications";
@@ -105,7 +105,7 @@ export function useWorkspaceInbox(ws: Workspace, researchHistory: Parameters<typ
   const { read: localRead, dismissed: localDismissed, preferences: notificationPreferences } = noticeState;
   useEffect(() => {
     setStoredNotices(loadNoticeState());
-    const keys = ["notifications.read.v1", "notifications.dismissed.v1", "notifications.preferences.v1"]
+    const keys = ["notifications.read.v1", "notifications.dismissed.v1", NOTIFICATION_PREFERENCES_KEY]
       .map(key => preferenceStorage.keyFor?.(key));
     function sync(event: StorageEvent) {
       if (event.key === null || keys.includes(event.key)) setStoredNotices(loadNoticeState());
@@ -130,7 +130,7 @@ export function useWorkspaceInbox(ws: Workspace, researchHistory: Parameters<typ
   function markNoticesRead(ids: string[]) { markNotices("read", ids); }
   function changeNotificationPreferences(next: NotificationPreferences) {
     setStoredNotices({ ...noticeState, preferences: next });
-    try { preferenceStorage.setItem("notifications.preferences.v1", JSON.stringify(next)); } catch { setNotice("Notification preferences apply for this session; browser storage is unavailable."); }
+    try { preferenceStorage.setItem(NOTIFICATION_PREFERENCES_KEY, JSON.stringify(next)); } catch { setNotice("Notification preferences apply for this session; browser storage is unavailable."); }
   }
 
   return { notifications, unreadNoticeCount, notificationPreferences, readNotices, dismissedNotices, browserNotices, markNotices, markNoticesRead, changeNotificationPreferences, notificationSyncError: shared.error };

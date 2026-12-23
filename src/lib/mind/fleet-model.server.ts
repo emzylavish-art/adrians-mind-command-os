@@ -11,6 +11,7 @@ import { isOpenRouterFreeModel } from "./provider-catalog.ts";
 import { isLocalConsultRunner } from "./model-consult.ts";
 import type { ModelTier } from "./model-tiers.ts";
 import { NEMOTRON_MODEL } from "./provider-call.ts";
+import { assertOwnerMemoryDispatch } from "./memory/policy.server.ts";
 
 export type FleetModelInput = { runId: string; expectedRevision?: string; freeOnly?: boolean; allowPaid?: boolean };
 type ModelResult = { ok: boolean; error?: string; text: string; model?: string; usage?: ModelUsage | null; requestId?: string | null };
@@ -26,14 +27,21 @@ function fleetClaimBinding(run: Workspace["runs"][number]): string {
   return JSON.stringify([run.step, run.plan[run.step], run.maxSteps, run.execution, run.configuration, run.chatId]);
 }
 
-async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: FleetModelRequest, binding: string, now: string): Promise<boolean> {
-  return updateOwnerWorkspace(sql, owner, (ws) => {
+async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: FleetModelRequest, binding: string, now: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const usesSavedContext = request.notes.length > 0 || Boolean(request.knowledge.trim());
+  const authorized = await updateOwnerWorkspace(sql, owner, async (ws, _raw, tx) => {
+    const memoryAccess = await assertOwnerMemoryDispatch(owner, usesSavedContext, tx);
+    if (!memoryAccess.ok) return { result: memoryAccess };
     const run = ws.runs.find((item) => item.id === request.runId);
     if (!run || ws.halted || run.state !== "waiting_external" || run.modelOperation?.id !== request.operationId
       || run.modelOperation.state !== "claimed" || run.modelOperation.provider !== request.provider
-      || run.modelOperation.approvalId !== request.approvalId || fleetClaimBinding(run) !== binding) return { result: false };
+      || run.modelOperation.approvalId !== request.approvalId || fleetClaimBinding(run) !== binding) {
+      return { result: { ok: false as const, error: "The reviewed model operation or its permitted context changed. Nothing was sent; review the run again." } };
+    }
     const consumedGrant = run.approvalHistory?.find(grant => grant.id === request.approvalId && grant.state === "consumed");
-    if (!consumedGrant || consumedGrant.tool !== "model" || consumedGrant.stepId !== run.plan[run.step]?.id) return { result: false };
+    if (!consumedGrant || consumedGrant.tool !== "model" || consumedGrant.stepId !== run.plan[run.step]?.id) {
+      return { result: { ok: false as const, error: "The reviewed model operation or its permitted context changed. Nothing was sent; review the run again." } };
+    }
     // Revalidate the exact one-use approval against the current agent and run.
     // Reconstruct only the consumed grant on a temporary copy; do not persist it.
     const reviewed = claimFleetModelStep({
@@ -46,8 +54,11 @@ async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: Fleet
         modelOperation: undefined,
       } : item),
     }, run.id, request.operationId, now);
-    return { result: reviewed.ok && JSON.stringify(reviewed.request) === JSON.stringify(request) };
+    return { result: reviewed.ok && JSON.stringify(reviewed.request) === JSON.stringify(request)
+      ? { ok: true as const }
+      : { ok: false as const, error: "The reviewed model operation or its permitted context changed. Nothing was sent; review the run again." } };
   });
+  return authorized;
 }
 
 /** Claim is durable before dispatch. An interrupted claim is never automatically replayed. */
@@ -78,11 +89,13 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   const initial: UsageReceipt = { id: `${operationId}/agent`, operationId, stage: "agent", channel: "agent", chatId: claimed.chatId, at: now, provider: request.provider === "nemotron" ? "openrouter" : request.provider, requestedModel: request.provider === "nemotron" ? NEMOTRON_MODEL : undefined, model: "model unknown", requestId: null, promptTokens: null, completionTokens: null, outcome: "unconfirmed", dispatched: false };
   try {
     await deps.record(sql, owner, initial);
-    if (!await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now)) throw new Error("The reviewed model operation or its permitted context changed. Nothing was sent; review the run again.");
+    const initialPreflight = await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now);
+    if (!initialPreflight.ok) throw new Error(initialPreflight.error);
     if (await deps.stop(owner) !== "off") throw new Error("Stopped before provider dispatch.");
     // The authoritative stop read may yield while the owner pauses the run or revokes context.
-    // Revalidate the same claim at the handler boundary; the adapter must also fence its own awaits.
-    if (!await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now)) throw new Error("The reviewed model operation or its permitted context changed. Nothing was sent; review the run again.");
+    // Revalidate the same claim and account memory policy at the handler boundary.
+    const finalPreflight = await fleetClaimStillAuthorized(sql, owner, request, claimed.binding, now);
+    if (!finalPreflight.ok) throw new Error(finalPreflight.error);
     const prompt = [
       "Perform this bounded agent task. Return an answer from the provided context; no external tools are authorized by this request.",
       `Agent instructions:\n${request.instructions}`,

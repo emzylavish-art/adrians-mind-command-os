@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
 import { mergeWorkspaceEdits } from "./workspace-edits.ts";
-import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
+import { addMemory, deleteMemory, emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { readControl, readSnapshot, snapshotRevision, snapshotTooLarge, writeControl, writeSnapshot, writeWorkspaceChanges, writeSnapshotDelta } from "./store.ts";
 import { createWorkspaceDelta } from "./workspace-delta.ts";
 import { planWorkspaceChanges } from "./workspace-changes.ts";
@@ -60,6 +60,33 @@ function memorySql() {
 }
 
 describe("mind store", () => {
+  it("keeps memory deletion tombstones authoritative across stale full snapshots and resource updates", async () => {
+    const { sql } = memorySql();
+    const original = addMemory(emptyWorkspace(), {
+      scope: "global", projectId: null, chatId: null, text: "Owner-approved preference", source: "owner",
+    });
+    const deletedId = original.memories[0]!.id;
+    await writeSnapshot(sql, "owner", original);
+
+    const beforeDelete = normalizeWorkspace(await readSnapshot(sql, "owner"));
+    const deleted = deleteMemory(beforeDelete, deletedId);
+    const deletedRevision = await writeSnapshot(sql, "owner", deleted, snapshotRevision(beforeDelete));
+    assert.ok(deletedRevision);
+
+    const staleFull = await writeSnapshot(sql, "owner", original, deletedRevision!);
+    assert.ok(staleFull);
+    let saved = normalizeWorkspace(await readSnapshot(sql, "owner"));
+    assert.deepEqual(saved.memories, []);
+    assert.ok(saved.deletedMemoryIds?.includes(deletedId));
+
+    const staleUpdate = planWorkspaceChanges(saved, original);
+    const updated = await writeWorkspaceChanges(sql, "owner", staleUpdate, snapshotRevision(await readSnapshot(sql, "owner")));
+    assert.ok(updated);
+    saved = normalizeWorkspace(await readSnapshot(sql, "owner"));
+    assert.deepEqual(saved.memories, []);
+    assert.ok(saved.deletedMemoryIds?.includes(deletedId));
+  });
+
   it("saves and reloads one owner's snapshot without returning another owner's rows", async () => {
     const { sql } = memorySql();
     const mine = emptyWorkspace();
