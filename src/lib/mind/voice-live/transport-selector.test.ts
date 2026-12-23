@@ -712,4 +712,222 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       proc.kill("SIGTERM");
     }
   });
+
+  it("streams 8 kHz narrowband PCM16 over simulated phone-4G jitter, propagates 8 kHz playback rate, and honors sub-1s barge-in + Turn 2 recovery", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        wsServerPy,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--mode",
+        "whisper_loop",
+        "--real-local",
+        "--wire-sample-rate",
+        "8000",
+        "--no-warmup",
+      ],
+      {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+          VS_ECHO_GUARD: "off",
+        },
+      },
+    );
+
+    // Deterministic seeded PRNG for loopback-emulated 4G phone jitter (25..55 ms one-way)
+    let seed = 467;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+
+    // TCP/WebSocket-accurate FIFO jitter proxy (preserves stream order while adding 25..55 ms one-way jitter)
+    const jitterSocketFactory = (url: string) => {
+      const real = new WebSocket(url);
+      real.binaryType = "arraybuffer";
+      const timers = new Set<ReturnType<typeof setTimeout>>();
+      let nextSendAt = 0;
+      let nextRecvAt = 0;
+      const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+        const now = Date.now();
+        const target = now + nextJitterMs();
+        const deliverAt =
+          dir === "send"
+            ? (nextSendAt = Math.max(nextSendAt, target))
+            : (nextRecvAt = Math.max(nextRecvAt, target));
+        const delay = Math.max(0, deliverAt - now);
+        const id = setTimeout(() => {
+          timers.delete(id);
+          fn();
+        }, delay);
+        timers.add(id);
+      };
+      return {
+        get readyState() {
+          return real.readyState;
+        },
+        get binaryType() {
+          return real.binaryType;
+        },
+        set binaryType(v: string) {
+          real.binaryType = v as BinaryType;
+        },
+        send(data: string | ArrayBuffer | Uint8Array) {
+          scheduleFifo(() => {
+            if (real.readyState === WebSocket.OPEN) {
+              real.send(data);
+            }
+          }, "send");
+        },
+        close(code?: number, reason?: string) {
+          for (const id of timers) clearTimeout(id);
+          timers.clear();
+          real.close(code, reason);
+        },
+        addEventListener(type: string, listener: (ev: MessageEvent | Event) => void) {
+          if (type === "message") {
+            real.addEventListener("message", (ev) => {
+              scheduleFifo(() => listener(ev), "recv");
+            });
+          } else {
+            real.addEventListener(type, listener as EventListener);
+          }
+        },
+      };
+    };
+
+    try {
+      const ready = await waitForPort(port, 20_000);
+      assert.equal(ready, true, "ws_server.py --real-local --wire-sample-rate 8000 failed to listen");
+
+      let turn1Bytes = 0;
+      let postAckBytes = 0;
+      let recoveryBytes = 0;
+      let acked = false;
+      let recoveryStarted = false;
+      let lastAck: { id: string | null; ackMs: number | null } | null = null;
+      const chunkRates = new Set<number>();
+      const playbackRates: (number | undefined)[] = [];
+      let playbackInterrupts = 0;
+      let resolveFirstAudio: (() => void) | null = null;
+      let resolveAck: (() => void) | null = null;
+      let resolveRecovery: (() => void) | null = null;
+
+      const fakePlayback = {
+        speaker: new LiveSpeakerGain(1),
+        isPlaying: false,
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          this.isPlaying = true;
+        },
+        interrupt() {
+          playbackInterrupts += 1;
+          this.isPlaying = false;
+        },
+        reset() {
+          this.isPlaying = false;
+        },
+      };
+
+      const ctrl = new VoiceTransportController(
+        {
+          onAudioChunk: (buf, sampleRate) => {
+            chunkRates.add(sampleRate);
+            if (recoveryStarted) {
+              recoveryBytes += buf.byteLength;
+              if (recoveryBytes > 0) resolveRecovery?.();
+            } else if (acked) {
+              postAckBytes += buf.byteLength;
+            } else {
+              turn1Bytes += buf.byteLength;
+              if (turn1Bytes > 0) resolveFirstAudio?.();
+            }
+          },
+          onInterrupted: (info) => {
+            if (info.id === "phone-8k-bi-1") {
+              acked = true;
+              lastAck = info;
+              resolveAck?.();
+            }
+          },
+        },
+        {
+          pipelineMode: "whisper_loop",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          allowFallback: false,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: {
+            wireSampleRate: 8_000,
+            skipMic: true,
+            playback: fakePlayback,
+            socketFactory: jitterSocketFactory,
+          },
+        },
+      );
+
+      await ctrl.start();
+      assert.equal(ctrl.isActive, true);
+      assert.equal(ctrl.transport, "pipecat");
+      assert.equal(ctrl.mode, "whisper_loop");
+
+      // Turn 1: stream real 8 kHz narrowband PiperTTS PCM16 audio under simulated 4G jitter
+      const firstAudioP = new Promise<void>((r) => {
+        resolveFirstAudio = r;
+      });
+      assert.equal(ctrl.sendText("Count slowly from one to twelve in words."), true);
+      await firstAudioP;
+      assert.ok(turn1Bytes > 0, "expected real 8 kHz PiperTTS PCM16 audio bytes");
+      assert.deepEqual([...chunkRates], [8_000]);
+      assert.ok(playbackRates.length > 0 && playbackRates.every((r) => r === 8_000));
+
+      // Mid-TTS barge-in: local playback must cut synchronously and server ack must stay < 1000 ms
+      const interruptsBefore = playbackInterrupts;
+      const ackP = new Promise<void>((r) => {
+        resolveAck = r;
+      });
+      assert.equal(ctrl.sendBargeIn("phone-8k-bi-1"), "phone-8k-bi-1");
+      assert.equal(playbackInterrupts, interruptsBefore + 1, "expected immediate local playback interrupt");
+      await ackP;
+      assert.ok(lastAck);
+      assert.equal(lastAck!.id, "phone-8k-bi-1");
+      assert.ok(
+        lastAck!.ackMs !== null && lastAck!.ackMs < 1_000,
+        `expected sub-1s barge-in ack under 4G jitter, got ${lastAck!.ackMs} ms`,
+      );
+
+      // Verify zero stale post-ack audio leaks over 150 ms jitter window
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(postAckBytes, 0, `expected 0 post-ack stale bytes, got ${postAckBytes}`);
+
+      // Turn 2 recovery over 8 kHz wire with simulated jitter
+      recoveryStarted = true;
+      const recoveryP = new Promise<void>((r) => {
+        resolveRecovery = r;
+      });
+      assert.equal(ctrl.sendText("Say ready."), true);
+      await recoveryP;
+      assert.ok(recoveryBytes > 0, "expected Turn 2 recovery 8 kHz audio bytes");
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+    } finally {
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });

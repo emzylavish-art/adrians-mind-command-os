@@ -434,7 +434,7 @@ export class PipecatVoiceSession {
 
     this.handlers.onAudioChunk?.(pcm, this.wireSampleRate);
     if (this.playback) {
-      void this.playback.playDeltaBase64(bufferToBase64(pcm)).catch(() => {
+      void this.playback.playDeltaBase64(bufferToBase64(pcm), this.wireSampleRate).catch(() => {
         /* ignore playback failures when audio output is unavailable/blocked */
       });
     }

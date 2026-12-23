@@ -109,7 +109,7 @@ export class LiveSpeakerGain {
     sharedAudioOutput.interrupt();
   }
 
-  async playPcm16Base64(b64: string) {
+  async playPcm16Base64(b64: string, sampleRate: number = REALTIME_SAMPLE_RATE) {
     if (!b64) return;
     this.stopped = false;
     const { ctx, gain } = this.ensure();
@@ -118,7 +118,9 @@ export class LiveSpeakerGain {
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 2));
     if (!samples.length) return;
-    const buffer = ctx.createBuffer(1, samples.length, REALTIME_SAMPLE_RATE);
+    const rate =
+      Number.isFinite(sampleRate) && sampleRate >= 8_000 ? sampleRate : REALTIME_SAMPLE_RATE;
+    const buffer = ctx.createBuffer(1, samples.length, rate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++) channel[i] = samples[i]! / 32768;
     const source = ctx.createBufferSource();

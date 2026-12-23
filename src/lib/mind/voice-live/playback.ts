@@ -6,7 +6,7 @@
 import { LiveSpeakerGain, readStoredVolume } from "./speaker-gain.ts";
 
 export type LivePlayback = {
-  playDeltaBase64: (b64: string) => Promise<void>;
+  playDeltaBase64: (b64: string, sampleRate?: number) => Promise<void>;
   interrupt: () => void;
   get isPlaying(): boolean;
   reset: () => void;
@@ -21,9 +21,9 @@ export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
     );
   return {
     speaker: sp,
-    async playDeltaBase64(b64: string) {
+    async playDeltaBase64(b64: string, sampleRate?: number) {
       if (!b64) return;
-      await sp.playPcm16Base64(b64);
+      await sp.playPcm16Base64(b64, sampleRate);
     },
     interrupt() {
       sp.interrupt();

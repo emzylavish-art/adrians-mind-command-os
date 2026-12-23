@@ -367,8 +367,8 @@ export class VoiceTransportController {
           this.lastUserTranscript = text;
           this.handlers.onUserTranscript?.(text);
         },
-        onAudioChunk: (pcm16) => {
-          this.handlers.onAudioChunk?.(pcm16);
+        onAudioChunk: (pcm16, sampleRate) => {
+          this.handlers.onAudioChunk?.(pcm16, sampleRate);
         },
         onInterrupted: (info) => {
           this.handlers.onInterrupted?.(info);
