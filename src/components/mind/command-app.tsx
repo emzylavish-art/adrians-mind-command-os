@@ -1985,6 +1985,23 @@ const controlsPopoverAnchor = useCallback(() => {
     setNotionPreview(null);
     setNotionQuery(""); setNotionPages([]); setNotionNote(null);
   }, [draftOwner]);
+  useEffect(() => {
+    setNotion(null);
+    if (!ready) return;
+    let active = true, request = 0;
+    const load = (report = true) => {
+      const epoch = notionEpoch.current, sequence = ++request;
+      const current = () => active && epoch === notionEpoch.current && sequence === request && turnOwner.current === draftOwner;
+      void notionStatus().then((status) => { if (current()) setNotion((previous) => current() ? previous ?? status : previous); }).catch((caught) => {
+        if (!current()) return;
+        const text = caught instanceof Error ? `${caught.name} ${caught.message}` : String(caught ?? "");
+        if (/unauthorized|sign in/i.test(text)) { setNotion((previous) => current() ? previous ?? { state: "disconnected", detail: "Sign in is required. Notion is not connected until you sign in." } : previous); return; }
+        if (report) reportFailureRef.current("Notion status could not be read. Its connection state is unknown.", "notion_status_failed", "notion:status", () => { if (current()) load(false); });
+      });
+    };
+    load();
+    return () => { active = false; request++; };
+  }, [ready, draftOwner]);
   useEffect(() => { dismissNotionSelection(); setNotionPreview(null); }, [activeId, view]);
   function dismissNotionSelection() {
     notionSearchRequest.current.picker++;
@@ -2220,21 +2237,6 @@ const controlsPopoverAnchor = useCallback(() => {
     window.addEventListener("focus", loadMindStatus);
     const refreshVisibleMetadata = () => { if (document.visibilityState === "visible") loadMindStatus(); };
     document.addEventListener("visibilitychange", refreshVisibleMetadata);
-    notionStatus()
-      .then((status) => { if (active) setNotion(status); })
-      .catch((caught) => {
-        if (!active) return;
-        const text = caught instanceof Error ? `${caught.name} ${caught.message}` : String(caught ?? "");
-        if (/unauthorized|sign in/i.test(text)) {
-          setNotion({ state: "disconnected", detail: "Sign in is required. Notion is not connected until you sign in." });
-          return;
-        }
-        setNotion(null);
-        const message = "Notion status could not be read. Its connection state is unknown.";
-        reportFailureRef.current(message, "notion_status_failed", "notion:status", () => {
-          void notionStatus().then((status) => { if (active) setNotion(status); }).catch(() => undefined);
-        });
-      });
     const loadMcpLists = () => {
       if (!active) return;
       const loadRegistry = () => {

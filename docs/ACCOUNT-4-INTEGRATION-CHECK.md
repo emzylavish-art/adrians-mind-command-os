@@ -94,3 +94,5 @@ Work coding browser follow-up: panel navigation is now read-only, starting is ex
 Work task indicator: the editor panel now uses the last reported job state rather than a green settled icon for absent or failed jobs. Check live worker state transitions and process-exit semantics separately; simulated tests are not live execution evidence.
 
 Speak gain follow-up: mute/volume callbacks now set shared gain synchronously, and changing settings no longer restores full gain during effect cleanup. Real AudioContext with silent PCM in mobile Chromium held gain at zero; PCM continued and may resume when unmuted. No physical/provider audio tested. Review gain reset when Speak closes or hands off to a live overlay, and define the mute lifetime contract before claiming a live-call stop.
+
+Notion status follow-up: review owner/disconnect epoch and request-generation guards, retry invalidation, and queued state-updater scope checks. Simulated races cover stale status/failure, owner switch and unmount; no actual OAuth disconnect, account switch or live Notion check was performed. Server-side OAuth remains Account 3's responsibility.
