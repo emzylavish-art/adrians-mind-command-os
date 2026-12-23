@@ -80,18 +80,20 @@ export async function openAiTranscribe(input: {
   language?: string;
   mime?: string;
   fetchImpl: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<SttResult> {
   const form = new FormData();
   const copy = new Uint8Array(input.bytes);
   form.append("file", new Blob([copy], { type: input.mime || "audio/webm" }), input.filename || "speak.webm");
   form.append("model", OPENAI_STT_MODEL);
   if (input.language) form.append("language", input.language);
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let res: Response;
   try {
     res = await input.fetchImpl(OPENAI_STT_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: requestSignal,
       headers: { authorization: `Bearer ${input.apiKey}` },
       body: form,
     });
@@ -103,7 +105,9 @@ export async function openAiTranscribe(input: {
   try {
     payload = (await res.json()) as { text?: string };
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       return { ok: false, code: "network_failure", error: "OpenAI transcription timed out while reading the transcript." };
     }
     // Other unreadable 2xx bodies are answered malformed replies, not outages.

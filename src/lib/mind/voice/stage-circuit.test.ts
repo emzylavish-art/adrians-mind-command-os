@@ -271,6 +271,30 @@ test("xAI and OpenAI transcription body deadlines count as network failures", as
   };
   await run("stt-timeout-xai", () => transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl: timeoutReply }));
   await run("stt-timeout-openai", () => openAiTranscribe({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl: timeoutReply }));
+  for (const [owner, transcribe] of [
+    ["stt-timeout-xai", (signal: AbortSignal, fetchImpl: typeof fetch) => transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl, signal })],
+    ["stt-timeout-openai", (signal: AbortSignal, fetchImpl: typeof fetch) => openAiTranscribe({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl, signal })],
+  ] as const) {
+    const key = voiceStageKey(owner, "stt");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const admission = admitVoiceStage(circuits, owner, "stt");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) continue;
+    const result = await transcribe(controller.signal, normalizedAbort);
+    assert.equal(result.ok, false);
+    if (result.ok) throw new Error("Expected transcription timeout failure");
+    assert.equal(result.code, "network_failure");
+    admission.finish({ ok: result.ok, error: result.error, code: result.code });
+    assert.equal(circuits.snapshot(key)?.state, "open", "a normalized timeout must reopen the half-open STT trial");
+  }
 });
 
 test("xAI and OpenAI speech body deadlines reopen half-open TTS breakers", async () => {
