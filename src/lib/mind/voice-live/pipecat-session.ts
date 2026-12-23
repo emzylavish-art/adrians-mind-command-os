@@ -348,6 +348,9 @@ export class PipecatVoiceSession {
           "Pipecat microphone start timed out",
           abortController.signal,
         );
+        if (this.muted) {
+          mic.setMuted(true);
+        }
       }
 
       if (!isCurrentFlight(this.flight, generation) || this.stopped || this.ws !== ws) {
@@ -480,6 +483,7 @@ export class PipecatVoiceSession {
   }
 
   setMuted(next: boolean) {
+    if (this.phase === "off" || this.phase === "error") return;
     this.muted = next;
     this.mic?.setMuted(next);
     if (this.phase === "listening" && next) {
@@ -595,6 +599,7 @@ export class PipecatVoiceSession {
   }
 
   private handleMicLevel(lvl: number) {
+    if (this.muted) return;
     const nowMs = this.now();
     const next = throttleLiveLevel(this.lastLevelAt, nowMs, lvl);
     if (!next.emit) return;

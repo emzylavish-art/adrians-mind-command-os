@@ -279,7 +279,9 @@ export type XaiSessionLike = Pick<
   | "toggleMute"
   | "sendText"
   | "attachImageContext"
->;
+> & {
+  setMuted?: (next: boolean) => void;
+};
 
 export type VoiceTransportHandlers = {
   onState?: (state: LiveVoicePublicState) => void;
@@ -463,6 +465,7 @@ export class VoiceTransportController {
         onTryAgainExhausted: (reason) => {
           if (this.pipecatSession !== session) return;
           if (this.activeTransport !== "pipecat") return;
+          this.pipecatMuted = false;
           this.lastPipecatError = reason;
           if (this.deps.allowFallback) {
             const gen = this.startGeneration;
@@ -602,14 +605,23 @@ export class VoiceTransportController {
     await this.start();
   }
 
-  toggleMute(): void {
+  setMuted(next: boolean): void {
+    if (!this.isActive) return;
     if (this.activeTransport === "pipecat") {
-      const session = this.ensurePipecatSession();
-      this.pipecatMuted = !this.pipecatMuted;
-      session.setMuted(this.pipecatMuted);
+      this.pipecatMuted = next;
+      this.pipecatSession?.setMuted(next);
       return;
     }
-    this.ensureXaiSession().toggleMute();
+    this.xaiSession?.setMuted?.(next);
+  }
+
+  toggleMute(): void {
+    if (!this.isActive) return;
+    if (this.activeTransport === "pipecat") {
+      this.setMuted(!this.pipecatMuted);
+      return;
+    }
+    this.xaiSession?.toggleMute();
   }
 
   sendText(text: string): boolean {

@@ -1046,6 +1046,74 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("guards setMuted() when inactive, preserves mute across 1013 retry backoffs, and clears mute on 1013 exhaustion", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const exhausted: string[] = [];
+    const session = new PipecatVoiceSession(
+      {
+        onTryAgainExhausted: (reason) => exhausted.push(reason),
+      },
+      {
+        url: "ws://127.0.0.1:8765",
+        wireSampleRate: 16_000,
+        skipMic: true,
+        socketFactory: () => {
+          const sock = new FakePipecatSocket();
+          sockets.push(sock);
+          queueMicrotask(() => sock.openNow());
+          return sock as unknown as PipecatSocketLike;
+        },
+      },
+    );
+
+    // A. setMuted(true) while "off" must be a no-op and never leak into start()
+    session.setMuted(true);
+    assert.equal(session.getPublicState().muted, false);
+    assert.equal(await session.start(), true);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.getPublicState().muted, false);
+
+    // B. 1013 close -> setMuted(true) mid-backoff -> retried socket opens directly into "muted"
+    sockets[0]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    session.setMuted(true);
+    assert.equal(session.getPublicState().muted, true);
+
+    await new Promise((r) => setTimeout(r, 95));
+    assert.equal(sockets.length, 2);
+    assert.equal(session.currentPhase, "muted");
+    assert.equal(session.getPublicState().muted, true);
+    assert.equal(session.sendPcm16(new Uint8Array(640)), false, "muted session must block PCM16 sends");
+
+    // Unmuting transitions to listening and resumes PCM16 sends
+    session.setMuted(false);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.getPublicState().muted, false);
+    assert.equal(session.sendPcm16(new Uint8Array(640)), true);
+    session.stop();
+
+    // C. setMuted(true) mid-1013 backoff followed by 1013 exhaustion clears muted state cleanly
+    assert.equal(await session.start(), true);
+    const startIdx = sockets.length - 1;
+    sockets[startIdx]!.close(1013);
+    session.setMuted(true);
+    assert.equal(session.getPublicState().muted, true);
+    for (let retryIdx = 1; retryIdx <= 3; retryIdx += 1) {
+      await new Promise((r) => setTimeout(r, 85));
+      sockets[startIdx + retryIdx]!.close(1013);
+    }
+    assert.equal(session.currentPhase, "off");
+    assert.equal(session.getPublicState().muted, false);
+    assert.equal(exhausted.length, 1);
+
+    // Fresh start() after exhaustion starts unmuted in "listening"
+    assert.equal(await session.start(), true);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.getPublicState().muted, false);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {
