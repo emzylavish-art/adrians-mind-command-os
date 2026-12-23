@@ -22,6 +22,27 @@ describe("image analysis", () => {
     assert.match(result.error, /Nothing was analyzed/);
   });
 
+  it("cancels oversized vision response streams before parsing partial model text", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 500_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(20_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await analyzeImage({
+      name: "dock.jpg", bytes: 100, imageBase64, visionKey: "vision-key",
+      fetch: async () => ({ ok: true, status: 200, text: async () => "", body: stream }),
+    });
+    assert.equal(result.analyzed, false);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+    assert.match(result.error, /oversized reply/i);
+  });
+
   it("returns only the provider text and does not invent a reply on failure", async () => {
     const ok = await analyzeImage({
       name: "dock.png",
