@@ -563,5 +563,6 @@ export function getSettingDefinition(id: string): SettingDefinition | undefined 
 }
 
 export function listSettingDefinitions(category?: SettingDefinition["category"]): readonly SettingDefinition[] {
-  return category ? SETTINGS_DEFINITIONS.filter((definition) => definition.category === category) : SETTINGS_DEFINITIONS;
+  if (!category) return SETTINGS_DEFINITIONS;
+  return Object.freeze(SETTINGS_DEFINITIONS.filter((definition) => definition.category === category));
 }

@@ -80,6 +80,9 @@ test("registry lookup and category listing remain descriptive and source definit
   assert.equal(getSettingDefinition("missing.setting"), undefined);
   assert.ok(listSettingDefinitions("appearance").every((definition) => definition.category === "appearance"));
   assert.equal(Object.isFrozen(listSettingDefinitions()), true);
+  const appearanceDefinitions = listSettingDefinitions("appearance");
+  assert.equal(Object.isFrozen(appearanceDefinitions), true);
+  assert.throws(() => { (appearanceDefinitions as unknown as string[]).push("corrupted"); }, TypeError);
   const protectedDefinition = getSettingDefinition("voice.provider-stages");
   assert.ok(protectedDefinition && Object.isFrozen(protectedDefinition));
   assert.ok(protectedDefinition?.overlaps && Object.isFrozen(protectedDefinition.overlaps));
