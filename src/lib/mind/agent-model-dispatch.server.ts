@@ -228,7 +228,9 @@ export function createBudgetedAgentModel(input: {
           // A 2xx with an unreadable body is a malformed answer, not an outage —
           // unless our own request deadline aborted the body read (an upstream
           // timeout), which must record a breaker failure like any other timeout.
-          if (caught instanceof Error && caught.name === "TimeoutError") circuits?.failure(circuitKey, { status: null });
+          const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+            (linked.aborted && linked.reason instanceof Error && linked.reason.name === "TimeoutError");
+          if (timedOut) circuits?.failure(circuitKey, { status: null });
           else circuits?.success(circuitKey);
           throw caught;
         }

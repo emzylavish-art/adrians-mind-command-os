@@ -54,8 +54,8 @@ async function owner(changes: Partial<FinancialPolicy> = {}) {
   }, sql), { ok: true });
   return id;
 }
-function adapter(ownerId: string, overrides: AgentDispatchDependencies = {}, identity: { operationId?: string; taskId?: string; projectId?: string } = {}) {
-  return createBudgetedAgentModel({ ownerId, apiKey: key, signal: signal(), options, operationId: `agent-run-${++serial}`, projectId: "project-fixture", ...identity }, {
+function adapter(ownerId: string, overrides: AgentDispatchDependencies = {}, identity: { operationId?: string; taskId?: string; projectId?: string } = {}, dispatchSignal: AbortSignal = signal()) {
+  return createBudgetedAgentModel({ ownerId, apiKey: key, signal: dispatchSignal, options, operationId: `agent-run-${++serial}`, projectId: "project-fixture", ...identity }, {
     halt: async () => "off", memory: async () => ({ ok: true }), catalogue: async () => ({ ok: true }), resolveKey: () => ({ ok: true, key }),
     reserve: (id, context) => reserveOwnerDispatch(id, sql, NOW, context),
     settle: (id, reservationId, receipt) => settleOwnerDispatch(id, reservationId, receipt, sql),
@@ -648,6 +648,30 @@ test("a saved-BYOK agent callback throw leaves the round not_sent instead of an 
   } finally {
     if (prior === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = prior;
   }
+});
+
+test("an agent body abort normalized to TypeError retains its TimeoutError breaker outcome", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  circuits.failure(circuitKey, { status: 503 });
+  now += 6_000;
+  const controller = new AbortController();
+  const dispatch = adapter(id, {
+    circuits, now: () => now,
+    fetchImpl: (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch,
+  }, {}, controller.signal);
+  const result = await run(dispatch);
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open", "normalized body abort with TimeoutError reason must reopen the trial");
 });
 
 test("an agent body-read timeout records an outage instead of a reachable answer", async () => {
