@@ -71,11 +71,12 @@ async function notionApi(
   circuit?: { registry: CircuitRegistry; key: string },
 ): Promise<{ ok: true; body: unknown } | { ok: false; text: string }> {
   let response: Awaited<ReturnType<NotionFetch>>;
+  const requestSignal = init.signal ?? AbortSignal.timeout(15_000);
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
       redirect: "error",
-      signal: init.signal ?? AbortSignal.timeout(15_000),
+      signal: requestSignal,
       headers: {
         Authorization: `Bearer ${token}`,
         "Notion-Version": NOTION_VERSION,
@@ -92,7 +93,8 @@ async function notionApi(
   try {
     body = await response.json();
   } catch (caught) {
-    bodyTimedOut = response.ok && caught instanceof Error && caught.name === "TimeoutError";
+    bodyTimedOut = response.ok && ((caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError"));
   }
   if (bodyTimedOut) {
     // The 2xx status arrived but our own 15 s deadline aborted the body read.
@@ -123,6 +125,7 @@ export async function notionReadPage(input: {
   fetch?: NotionFetch;
   circuits?: CircuitRegistry;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<ToolResult> {
   const token = input.token ?? await resolveNotionTokenPersistent(input.ownerId);
   if (!token) {
@@ -149,7 +152,7 @@ export async function notionReadPage(input: {
   }
   const circuit = circuits ? { registry: circuits, key: circuitKey } : undefined;
   const fetchImpl = input.fetch ?? (globalThis.fetch as NotionFetch);
-  const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET" }, circuit);
+  const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET", signal: input.signal }, circuit);
   if (!blocks.ok) return { ok: false, status: "error", text: blocks.text };
   const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
   if (!body || !Array.isArray(body.results)) {
