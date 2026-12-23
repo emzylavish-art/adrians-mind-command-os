@@ -6,6 +6,41 @@ type Sender = NonNullable<ReturnType<typeof accountMailConfiguration>>;
 
 /** Process-wide key: account mail runs before any owner session exists. */
 export const ACCOUNT_MAIL_CIRCUIT_KEY = "account-mail:resend";
+const MAX_ACCOUNT_MAIL_RECEIPT_BYTES = 16_384;
+
+async function readReceipt(response: Response): Promise<{ id?: unknown } | null> {
+  const declared = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > MAX_ACCOUNT_MAIL_RECEIPT_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    // Lightweight injected responses in tests may implement only json(). Real
+    // fetch responses have a body stream and always take the bounded path below.
+    try { return await response.json() as { id?: unknown } | null; } catch { return null; }
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_ACCOUNT_MAIL_RECEIPT_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try { return JSON.parse(new TextDecoder().decode(bytes)) as { id?: unknown } | null; } catch { return null; }
+}
 
 export async function sendAccountMail(
   config: Sender,
@@ -51,12 +86,9 @@ export async function sendAccountMail(
   }
   let receipt: { id?: unknown } | null = null;
   if (response.ok) {
-    try {
-      receipt = await response.json() as { id?: unknown } | null;
-    } catch {
-      // A broken 2xx body is a shape defect, not an outage; the trial was settled above.
-      receipt = null;
-    }
+    // A 2xx means Resend answered even if the receipt is malformed or oversized;
+    // circuit state was settled before this bounded, fail-closed parse.
+    receipt = await readReceipt(response);
   }
   return typeof receipt?.id === "string" && receipt.id.length > 0;
 }

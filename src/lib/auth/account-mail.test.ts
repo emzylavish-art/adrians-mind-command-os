@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CircuitRegistry } from "../mind/integration-resilience.ts";
-import type { CircuitRegistry as CircuitRegistryType } from "../mind/integration-resilience.ts";
 
 // The module is plain TS; import with a fixed deterministic registry per test.
 import { sendAccountMail, ACCOUNT_MAIL_CIRCUIT_KEY } from "./account-mail.server.ts";
@@ -17,6 +16,40 @@ function response(status: number, body: unknown = { id: "email_1" }) {
 }
 
 describe("account mail circuit breaker", () => {
+  it("keeps password-reset tokens in the fragment so browsers do not send them in the URL request", async () => {
+    const payloads: Record<string, unknown>[] = [];
+    const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
+      payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return response(200);
+    }) as typeof fetch;
+    const token = "R".repeat(32);
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", token, { fetch: fetcher, circuits: new CircuitRegistry() }), true);
+    const text = String(payloads[0]?.text ?? "");
+    const link = text.split(/\s+/).find(part => part.startsWith("https://app.example.com/login?"));
+    assert.ok(link);
+    const url = new URL(link!);
+    assert.equal(url.pathname, "/login");
+    assert.equal(url.searchParams.get("recover"), "1");
+    assert.equal(url.searchParams.has("reset"), false);
+    assert.equal(new URLSearchParams(url.hash.slice(1)).get("reset"), token);
+  });
+
+  it("builds email-verification links from the configured origin and fixed callback", async () => {
+    const payloads: Record<string, unknown>[] = [];
+    const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
+      payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return response(200);
+    }) as typeof fetch;
+    const token = "verify-token-fixture";
+    assert.equal(await sendAccountMail(config, "verify", "o@example.com", token, { fetch: fetcher, circuits: new CircuitRegistry() }), true);
+    const text = String(payloads[0]?.text ?? "");
+    const link = text.split(/\s+/).find(part => part.startsWith("https://app.example.com/api/auth/verify-email?"));
+    assert.ok(link);
+    const url = new URL(link!);
+    assert.equal(url.searchParams.get("token"), token);
+    assert.equal(url.searchParams.get("callbackURL"), "https://app.example.com/?section=settings&pane=sessions");
+  });
+
   it("records a 429/5xx failure and pauses sends without calling Resend while open", async () => {
     const circuits = new CircuitRegistry({ failureThreshold: 3, cooldownMs: 30_000 });
     let calls = 0;
@@ -60,6 +93,17 @@ describe("account mail circuit breaker", () => {
     const receiptless = (async () => response(200, {})) as unknown as typeof fetch;
     assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-4", { fetch: receiptless, circuits }), false);
     assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a receipt-less 2xx still means Resend answered");
+  });
+
+  it("an oversized 2xx receipt is rejected within a bound and still releases a half-open trial", async () => {
+    let clock = 4_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const failing = (async () => response(503)) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-size-a", { fetch: failing, circuits }), false);
+    clock = Date.parse(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+    const oversized = (async () => new Response("x".repeat(20_000), { status: 200 })) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-size-b", { fetch: oversized, circuits }), false);
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a 2xx response is answered even when its receipt is unusable");
   });
 
   it("a 2xx whose body breaks mid-read releases a half-open trial without recording an outage", async () => {
