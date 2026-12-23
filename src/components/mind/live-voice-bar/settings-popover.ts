@@ -68,6 +68,65 @@ export function formatPipelineTransportStatus(input: {
   };
 }
 
+export type PipecatWsUrlValidation =
+  | { ok: true; url: string }
+  | { ok: false; error: string };
+
+export function validatePipecatWsUrl(raw: string): PipecatWsUrlValidation {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Enter a ws:// or wss:// endpoint URL." };
+  }
+  if (!/^wss?:\/\//i.test(trimmed)) {
+    return { ok: false, error: "URL must start with ws:// or wss://." };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname) {
+      return { ok: false, error: "URL must include a hostname." };
+    }
+    return { ok: true, url: trimmed };
+  } catch {
+    return { ok: false, error: "Enter a valid WebSocket URL." };
+  }
+}
+
+export type PipecatHealthUiState =
+  | { status: "idle" }
+  | { status: "checking"; url: string }
+  | { status: "ok"; url: string; latencyMs: number }
+  | { status: "error"; url: string; error: string; latencyMs?: number };
+
+export type FormattedPipecatHealthStatus = {
+  label: string;
+  tone: "idle" | "checking" | "ok" | "error";
+  detail: string | null;
+};
+
+export function formatPipecatHealthStatus(
+  state: PipecatHealthUiState,
+): FormattedPipecatHealthStatus {
+  if (state.status === "idle") {
+    return { label: "Not tested", tone: "idle", detail: null };
+  }
+  if (state.status === "checking") {
+    return { label: "Checking...", tone: "checking", detail: state.url };
+  }
+  if (state.status === "ok") {
+    return {
+      label: `Reachable (${state.latencyMs} ms)`,
+      tone: "ok",
+      detail: state.url,
+    };
+  }
+  const detail = state.error.trim() || "Connection failed";
+  return {
+    label: "Unreachable",
+    tone: "error",
+    detail,
+  };
+}
+
 export function shouldCloseSettingsOnEscape(key: string, settingsOpen: boolean): boolean {
   return settingsOpen && key === "Escape";
 }

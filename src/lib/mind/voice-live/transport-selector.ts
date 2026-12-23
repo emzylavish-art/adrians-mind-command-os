@@ -101,6 +101,121 @@ export function writeStoredPipecatWsUrl(
   return valid;
 }
 
+export type PipecatWsHealthResult =
+  | { ok: true; url: string; latencyMs: number }
+  | { ok: false; url: string; latencyMs: number; error: string };
+
+/**
+ * Probe reachability of a Pipecat WebSocket endpoint by performing a real
+ * WebSocket handshake and closing cleanly on open.
+ */
+export async function probePipecatWsHealth(
+  url: string,
+  options: { timeoutMs?: number; WebSocketImpl?: typeof WebSocket } = {},
+): Promise<PipecatWsHealthResult> {
+  const trimmed = url.trim();
+  if (!/^wss?:\/\//i.test(trimmed)) {
+    return {
+      ok: false,
+      url: trimmed,
+      latencyMs: 0,
+      error: "URL must start with ws:// or wss://",
+    };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname) {
+      return { ok: false, url: trimmed, latencyMs: 0, error: "URL is missing a hostname." };
+    }
+  } catch {
+    return { ok: false, url: trimmed, latencyMs: 0, error: "Invalid WebSocket URL." };
+  }
+
+  const WsCtor =
+    options.WebSocketImpl ??
+    (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
+  if (!WsCtor) {
+    return {
+      ok: false,
+      url: trimmed,
+      latencyMs: 0,
+      error: "WebSocket is unavailable in this runtime.",
+    };
+  }
+
+  const timeoutMs = Math.max(200, options.timeoutMs ?? 3_000);
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const elapsed = () =>
+    Math.max(
+      0,
+      Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt),
+    );
+
+  return new Promise<PipecatWsHealthResult>((resolve) => {
+    let settled = false;
+    let ws: WebSocket;
+    const finish = (res: PipecatWsHealthResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = setTimeout(() => {
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
+      finish({
+        ok: false,
+        url: trimmed,
+        latencyMs: elapsed(),
+        error: `Timed out after ${timeoutMs} ms`,
+      });
+    }, timeoutMs);
+
+    try {
+      ws = new WsCtor(trimmed);
+    } catch (caught) {
+      finish({
+        ok: false,
+        url: trimmed,
+        latencyMs: elapsed(),
+        error: caught instanceof Error ? caught.message : "Failed to construct WebSocket.",
+      });
+      return;
+    }
+
+    ws.addEventListener("open", () => {
+      const latencyMs = elapsed();
+      try {
+        ws.close(1000, "health-check");
+      } catch {
+        /* ignore */
+      }
+      finish({ ok: true, url: trimmed, latencyMs });
+    });
+
+    ws.addEventListener("error", () => {
+      finish({
+        ok: false,
+        url: trimmed,
+        latencyMs: elapsed(),
+        error: "WebSocket connection refused or failed.",
+      });
+    });
+
+    ws.addEventListener("close", (ev) => {
+      finish({
+        ok: false,
+        url: trimmed,
+        latencyMs: elapsed(),
+        error: `Closed before open (code ${ev.code || 1006})`,
+      });
+    });
+  });
+}
+
 export type PipecatSessionLike = Pick<
   PipecatVoiceSession,
   | "isActive"
@@ -171,6 +286,7 @@ export class VoiceTransportController {
   private pipecatMuted = false;
   private lastUserTranscript = "";
   private lastPipecatError: string | null = null;
+  private currentPipecatWsUrl: string;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
@@ -183,6 +299,9 @@ export class VoiceTransportController {
     this.requestedMode = deps.pipelineMode ?? "xai_realtime";
     this.activeMode = this.requestedMode;
     this.activeTransport = transportForPipelineMode(this.requestedMode);
+    const trimmedUrl = deps.pipecatWsUrl?.trim();
+    this.currentPipecatWsUrl =
+      trimmedUrl && /^wss?:\/\//i.test(trimmedUrl) ? trimmedUrl : DEFAULT_PIPECAT_WS_URL;
   }
 
   get resolution(): VoiceTransportResolution {
@@ -200,6 +319,10 @@ export class VoiceTransportController {
 
   get transport(): VoiceTransportKind {
     return this.activeTransport;
+  }
+
+  get pipecatWsUrl(): string {
+    return this.currentPipecatWsUrl;
   }
 
   get isActive(): boolean {
@@ -225,7 +348,7 @@ export class VoiceTransportController {
     const factory =
       this.deps.createPipecatSession ??
       ((h, d) => new PipecatVoiceSession(h, d));
-    const url = this.deps.pipecatWsUrl ?? DEFAULT_PIPECAT_WS_URL;
+    const url = this.currentPipecatWsUrl;
     const playback = this.deps.pipecatDeps?.playback ?? createLivePlayback(this.speaker);
     const session = factory(
       {
@@ -322,7 +445,7 @@ export class VoiceTransportController {
 
       const reason =
         this.lastPipecatError ??
-        `Pipecat WebSocket unavailable (${this.deps.pipecatWsUrl ?? DEFAULT_PIPECAT_WS_URL})`;
+        `Pipecat WebSocket unavailable (${this.currentPipecatWsUrl})`;
 
       if (this.deps.allowFallback) {
         this.fallbackReason = reason;
@@ -441,5 +564,29 @@ export class VoiceTransportController {
     this.activeTransport = nextTransport;
     this.emitResolution();
     return this.resolution;
+  }
+
+  /**
+   * Update the Pipecat WebSocket endpoint URL at runtime.
+   * Resets any cached Pipecat session so the next start connects to the new URL,
+   * and reconnects immediately if a Pipecat session is currently active.
+   */
+  async setPipecatWsUrl(nextUrl: string): Promise<string> {
+    const trimmed = nextUrl.trim();
+    const valid = /^wss?:\/\//i.test(trimmed) ? trimmed : DEFAULT_PIPECAT_WS_URL;
+    if (valid === this.currentPipecatWsUrl) {
+      return this.currentPipecatWsUrl;
+    }
+    const wasActiveOnPipecat =
+      this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    if (this.pipecatSession) {
+      this.pipecatSession.stop();
+      this.pipecatSession = null;
+    }
+    this.currentPipecatWsUrl = valid;
+    if (wasActiveOnPipecat) {
+      await this.start();
+    }
+    return this.currentPipecatWsUrl;
   }
 }

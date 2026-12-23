@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   VoiceTransportController,
   pipelineModeBadge,
+  probePipecatWsHealth,
   PIPELINE_MODE_STORAGE_KEY,
   PIPECAT_WS_URL_STORAGE_KEY,
   readStoredPipelineMode,
@@ -403,6 +404,42 @@ describe("VoiceTransportController", () => {
 
     ctrl.end();
   });
+
+  it("updates Pipecat WS URL at runtime and reconnects active Pipecat session cleanly", async () => {
+    const createdUrls: string[] = [];
+    const fakes: ReturnType<typeof makeFakePipecat>[] = [];
+    const speaker = new LiveSpeakerGain(1);
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        pipecatWsUrl: "ws://127.0.0.1:8765/ws",
+        speaker,
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        createPipecatSession: (h, d) => {
+          createdUrls.push(d.url ?? "");
+          const fake = makeFakePipecat(h, { startOk: true });
+          fakes.push(fake);
+          return fake;
+        },
+        createXaiSession: (h) => makeFakeXai(h, speaker),
+      },
+    );
+
+    assert.equal(ctrl.pipecatWsUrl, "ws://127.0.0.1:8765/ws");
+    await ctrl.start();
+    assert.deepEqual(createdUrls, ["ws://127.0.0.1:8765/ws"]);
+
+    const updated = await ctrl.setPipecatWsUrl("  ws://127.0.0.1:9765/ws  ");
+    assert.equal(updated, "ws://127.0.0.1:9765/ws");
+    assert.equal(ctrl.pipecatWsUrl, "ws://127.0.0.1:9765/ws");
+    assert.ok(fakes[0].calls.includes("stop"));
+    assert.deepEqual(createdUrls, ["ws://127.0.0.1:8765/ws", "ws://127.0.0.1:9765/ws"]);
+    assert.equal(ctrl.isActive, true);
+
+    ctrl.end();
+  });
 });
 
 describe("VoiceTransportController (live loopback against server/pipecat/ws_server.py)", () => {
@@ -631,5 +668,48 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
     assert.deepEqual(xaiFake.calls, ["start"]);
 
     ctrl.end();
+  });
+
+  it("probePipecatWsHealth measures real WS reachability against live ws_server.py and rejects unreachable/invalid URLs", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    // Invalid scheme rejected immediately
+    const invalid = await probePipecatWsHealth("http://127.0.0.1:8765/ws");
+    assert.equal(invalid.ok, false);
+    if (!invalid.ok) {
+      assert.match(invalid.error, /ws:\/\//i);
+    }
+
+    // Unreachable local port fails honestly
+    const closedPort = await findFreePort();
+    const closedRes = await probePipecatWsHealth(`ws://127.0.0.1:${closedPort}/ws`, {
+      timeoutMs: 1_500,
+    });
+    assert.equal(closedRes.ok, false);
+
+    // Live stub ws_server.py responds with ok: true and measured latencyMs
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [wsServerPy, "--host", "127.0.0.1", "--port", String(port)],
+      { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    try {
+      const ready = await waitForPort(port, 15_000);
+      assert.equal(ready, true, "ws_server.py did not bind in time");
+      const okRes = await probePipecatWsHealth(`ws://127.0.0.1:${port}/ws`, {
+        timeoutMs: 3_000,
+      });
+      assert.equal(okRes.ok, true, `expected health ok, got ${JSON.stringify(okRes)}`);
+      if (okRes.ok) {
+        assert.equal(okRes.url, `ws://127.0.0.1:${port}/ws`);
+        assert.ok(okRes.latencyMs >= 0 && okRes.latencyMs < 3_000);
+      }
+    } finally {
+      proc.kill("SIGTERM");
+    }
   });
 });

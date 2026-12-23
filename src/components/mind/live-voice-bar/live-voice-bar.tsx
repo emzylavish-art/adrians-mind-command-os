@@ -37,8 +37,11 @@ import {
 } from "./frame-capture";
 import {
   PIPELINE_MODE_OPTIONS,
+  formatPipecatHealthStatus,
   formatPipelineTransportStatus,
   shouldCloseSettingsOnEscape,
+  validatePipecatWsUrl,
+  type PipecatHealthUiState,
 } from "./settings-popover";
 import "./mobile-nav-clearance.css";
 
@@ -88,6 +91,9 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const [attachMsg, setAttachMsg] = useState<string | null>(null);
   const [screenOn, setScreenOn] = useState(false);
   const [voiceMode, setVoiceMode] = useState<VoiceRoutingMode>(() => getVoiceMode());
+  const [wsUrlDraft, setWsUrlDraft] = useState(() => live.pipecatWsUrl);
+  const [wsUrlError, setWsUrlError] = useState<string | null>(null);
+  const [wsHealth, setWsHealth] = useState<PipecatHealthUiState>({ status: "idle" });
   const [voiceChoice, setVoiceChoice] = useState<XaiBuiltinVoice>(() =>
     readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage),
   );
@@ -400,6 +406,41 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     activeTransport: live.activeTransport,
     fallbackReason: live.fallbackReason,
   });
+  const wsHealthStatus = formatPipecatHealthStatus(wsHealth);
+
+  const onSaveWsUrl = async () => {
+    const validated = validatePipecatWsUrl(wsUrlDraft);
+    if (!validated.ok) {
+      setWsUrlError(validated.error);
+      return;
+    }
+    setWsUrlError(null);
+    const saved = await live.setPipecatWsUrl(validated.url);
+    setWsUrlDraft(saved);
+    setWsHealth({ status: "idle" });
+  };
+
+  const onCheckWsHealth = async () => {
+    const validated = validatePipecatWsUrl(wsUrlDraft);
+    if (!validated.ok) {
+      setWsUrlError(validated.error);
+      setWsHealth({ status: "error", url: wsUrlDraft.trim(), error: validated.error });
+      return;
+    }
+    setWsUrlError(null);
+    setWsHealth({ status: "checking", url: validated.url });
+    const res = await live.checkPipecatHealth(validated.url);
+    if (res.ok) {
+      setWsHealth({ status: "ok", url: res.url, latencyMs: res.latencyMs });
+    } else {
+      setWsHealth({
+        status: "error",
+        url: res.url,
+        error: res.error,
+        latencyMs: res.latencyMs,
+      });
+    }
+  };
 
   const settingsPopover = settingsOpen ? (
     <div
@@ -449,6 +490,64 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
         <p className="mt-1 text-[11px] text-zinc-400" data-testid="live-voice-bar-transport-label">
           Transport: {pipelineStatus.transportLabel}
         </p>
+        <div className="mt-2 space-y-1.5" data-testid="live-voice-bar-ws-config">
+          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+            <label htmlFor="live-voice-pipecat-ws-url">Pipecat WS URL</label>
+            <span
+              data-testid="live-voice-bar-ws-health-status"
+              data-health-tone={wsHealthStatus.tone}
+              className={
+                wsHealthStatus.tone === "ok"
+                  ? "font-medium text-emerald-300"
+                  : wsHealthStatus.tone === "error"
+                    ? "font-medium text-amber-300"
+                    : "text-zinc-400"
+              }
+            >
+              {wsHealthStatus.label}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <input
+              id="live-voice-pipecat-ws-url"
+              type="url"
+              value={wsUrlDraft}
+              onChange={(e) => {
+                setWsUrlDraft(e.target.value);
+                if (wsUrlError) setWsUrlError(null);
+              }}
+              placeholder="ws://127.0.0.1:8765/ws"
+              data-testid="live-voice-bar-ws-url-input"
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-zinc-950/80 px-2 py-1 text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="live-voice-bar-ws-url-save"
+              onClick={() => void onSaveWsUrl()}
+              className="rounded-lg border border-white/10 bg-white/10 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-white/15"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              data-testid="live-voice-bar-ws-health-btn"
+              disabled={wsHealth.status === "checking"}
+              onClick={() => void onCheckWsHealth()}
+              className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+            >
+              Test
+            </button>
+          </div>
+          {wsUrlError ? (
+            <p className="text-[11px] text-amber-300" role="alert" data-testid="live-voice-bar-ws-url-error">
+              {wsUrlError}
+            </p>
+          ) : wsHealthStatus.tone === "error" && wsHealthStatus.detail ? (
+            <p className="text-[11px] text-amber-300" role="status" data-testid="live-voice-bar-ws-health-detail">
+              {wsHealthStatus.detail}
+            </p>
+          ) : null}
+        </div>
         {pipelineStatus.fallbackMessage ? (
           <p
             className="mt-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200"

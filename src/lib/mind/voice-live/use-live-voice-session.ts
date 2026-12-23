@@ -12,10 +12,13 @@ import type { LiveSessionDeps, MintSecretResult } from "./live-session.ts";
 import type { PipelineMode } from "./pipecat-session.ts";
 import {
   VoiceTransportController,
+  probePipecatWsHealth,
   readStoredPipecatWsUrl,
   readStoredPipelineMode,
   transportForPipelineMode,
+  writeStoredPipecatWsUrl,
   writeStoredPipelineMode,
+  type PipecatWsHealthResult,
   type VoiceTransportResolution,
 } from "./transport-selector.ts";
 import { phaseToLabel, phaseToUiAttr, type LiveVoicePublicState } from "./types.ts";
@@ -55,6 +58,10 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [volume, setVolume] = useState(() =>
     readStoredVolume(typeof localStorage === "undefined" ? null : localStorage),
+  );
+  const [pipecatWsUrl, setPipecatWsUrlState] = useState(() =>
+    options.pipecatWsUrl ??
+    readStoredPipecatWsUrl(typeof localStorage === "undefined" ? null : localStorage),
   );
   const [transportResolution, setTransportResolution] =
     useState<VoiceTransportResolution>(() => ({
@@ -174,6 +181,27 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     [ensureSession],
   );
 
+  const setPipecatWsUrl = useCallback(
+    async (nextUrl: string): Promise<string> => {
+      const saved = writeStoredPipecatWsUrl(
+        nextUrl,
+        typeof localStorage === "undefined" ? null : localStorage,
+      );
+      setPipecatWsUrlState(saved);
+      if (sessionRef.current) {
+        return sessionRef.current.setPipecatWsUrl(saved);
+      }
+      return saved;
+    },
+    [],
+  );
+
+  const checkPipecatHealth = useCallback(
+    (urlOverride?: string): Promise<PipecatWsHealthResult> =>
+      probePipecatWsHealth(urlOverride ?? pipecatWsUrl),
+    [pipecatWsUrl],
+  );
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -216,6 +244,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     requestedPipelineMode: transportResolution.requestedMode,
     activeTransport: transportResolution.transport,
     fallbackReason: transportResolution.fallbackReason,
+    pipecatWsUrl,
     pressMic,
     toggle,
     start,
@@ -225,6 +254,8 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     setOutputVolume,
     sendText,
     setPipelineMode,
+    setPipecatWsUrl,
+    checkPipecatHealth,
     sessionRef,
     lastTranscript: () => sessionRef.current?.lastTranscript ?? "",
   };

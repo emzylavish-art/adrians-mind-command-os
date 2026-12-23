@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   PIPELINE_MODE_OPTIONS,
+  formatPipecatHealthStatus,
   formatPipelineTransportStatus,
   shouldCloseSettingsOnEscape,
   shouldCloseSettingsOnOutsideClick,
+  validatePipecatWsUrl,
 } from "./settings-popover.ts";
 
 describe("live-voice settings popover", () => {
@@ -112,6 +114,60 @@ describe("live-voice settings popover", () => {
     assert.equal(
       status.fallbackMessage,
       "Fallback from Pipecat to Direct: Pipecat WS unavailable at ws://127.0.0.1:8765/ws",
+    );
+  });
+
+  it("validates Pipecat WebSocket URLs strictly", () => {
+    assert.deepEqual(validatePipecatWsUrl("  ws://127.0.0.1:8765/ws  "), {
+      ok: true,
+      url: "ws://127.0.0.1:8765/ws",
+    });
+    assert.deepEqual(validatePipecatWsUrl("wss://voice.local:9443/ws"), {
+      ok: true,
+      url: "wss://voice.local:9443/ws",
+    });
+    assert.equal(validatePipecatWsUrl("").ok, false);
+    assert.equal(validatePipecatWsUrl("http://127.0.0.1:8765/ws").ok, false);
+    assert.equal(validatePipecatWsUrl("ws://").ok, false);
+  });
+
+  it("formats Pipecat WS health status across idle, checking, ok, and error states", () => {
+    assert.deepEqual(formatPipecatHealthStatus({ status: "idle" }), {
+      label: "Not tested",
+      tone: "idle",
+      detail: null,
+    });
+    assert.deepEqual(
+      formatPipecatHealthStatus({ status: "checking", url: "ws://127.0.0.1:8765/ws" }),
+      {
+        label: "Checking...",
+        tone: "checking",
+        detail: "ws://127.0.0.1:8765/ws",
+      },
+    );
+    assert.deepEqual(
+      formatPipecatHealthStatus({
+        status: "ok",
+        url: "ws://127.0.0.1:8765/ws",
+        latencyMs: 14,
+      }),
+      {
+        label: "Reachable (14 ms)",
+        tone: "ok",
+        detail: "ws://127.0.0.1:8765/ws",
+      },
+    );
+    assert.deepEqual(
+      formatPipecatHealthStatus({
+        status: "error",
+        url: "ws://127.0.0.1:9999/ws",
+        error: "WebSocket connection refused or failed.",
+      }),
+      {
+        label: "Unreachable",
+        tone: "error",
+        detail: "WebSocket connection refused or failed.",
+      },
     );
   });
 });
