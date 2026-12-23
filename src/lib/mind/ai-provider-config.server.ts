@@ -369,7 +369,10 @@ async function requestProvider(
   let text = "";
   try {
     text = await response.text();
-  } catch {
+  } catch (caught) {
+    // A body read aborted by our request deadline is still a transport outage;
+    // only other unreadable 2xx bodies count as a provider shape defect.
+    if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
     throw answeredError("The provider returned an unreadable response.");
   }
   if (text.length > 8_000_000) throw answeredError("The provider response exceeded the allowed size.");

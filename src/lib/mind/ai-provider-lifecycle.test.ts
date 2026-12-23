@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import { discoverAiModels, executeCustomChat, executeCustomAgentRound, rotateAiProviderKey, validateCustomProviderSelection, validateCustomAgentProviderSelection, aiProviderSpeechCredential } from "./ai-provider-config.server.ts";
@@ -612,4 +613,23 @@ test("a local provider endpoint guard releases the custom and discovery trials w
   const refreshed = await discoverAiModels("owner", id, { ...discovery, circuits: discoveryCircuits, circuitKey: discoveryKey, now: () => now });
   assert.equal(refreshed.ok, false);
   assert.equal(discoveryCircuits.snapshot(discoveryKey)?.state, "closed", "discovery releases the trial for a local endpoint guard");
+});
+
+test("provider 2xx body-read timeouts remain transport failures for the custom breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const source = readFileSync(new URL("./ai-provider-config.server.ts", import.meta.url), "utf8");
+  assert.match(source, /catch \(caught\) \{\s*\/\/ A body read aborted[\s\S]*?if \(caught instanceof Error && caught.name === "TimeoutError"\) throw caught;/,
+    "requestProvider must not relabel its own body-read deadline as an answered 2xx shape defect");
+
+  let now = 20_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  circuits.failure(key, { status: 503 });
+  now += 6_000;
+  const timedOut = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...fixture(), circuits, now: () => now,
+    request: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "the failed half-open body-read attempt must reopen the breaker");
 });
