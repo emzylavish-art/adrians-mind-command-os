@@ -78,6 +78,27 @@ describe("createXaiLiveBrainAdapter", () => {
     assert.doesNotMatch(JSON.stringify(proof), /xai-secret-do-not-leak/);
   });
 
+  it("caps live Grok response bytes while streaming and cancels an oversized body", async () => {
+    let canceled = false;
+    let reads = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 1_000_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(100_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const adapter = createXaiLiveBrainAdapter({ apiKey: "xai-secret", fetchImpl: async () => new Response(stream, { status: 200 }) });
+    const result = await adapter.dispatch(baseTask);
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, true);
+    assert.equal(result.failureType, "dom-break");
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+    assert.match(adapter.lastProof()?.reason ?? "", /size limit/i);
+  });
+
   it("classifies 401 and 429 failures honestly and leaves proof unverified", async () => {
     for (const [status, expected] of [[401, "auth-expired"], [429, "cap-hit"]] as const) {
       const adapter = createXaiLiveBrainAdapter({
