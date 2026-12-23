@@ -38,9 +38,9 @@ test("nuanceGet releases a half-open trial on a non-retryable refusal and record
   const { dirname, join } = await import("node:path");
   const { fileURLToPath } = await import("node:url");
   const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "nuance-live.server.ts"), "utf8");
-  assert.match(source, /if \(!response\.ok\) \{\s*if \(response\.status === 429 \|\| response\.status >= 500 \|\| response\.status === 408\) sharedIntegrationCircuits\.failure\(circuitKey[^}]*\}\);\s*else sharedIntegrationCircuits\.success\(circuitKey\);/);
+  assert.match(source, /if \(!response\.ok\) \{\s*if \(response\.status === 429 \|\| response\.status >= 500 \|\| response\.status === 408\) circuits\.failure\(circuitKey[^}]*\}\);\s*else circuits\.success\(circuitKey\);/);
   // 408/429/5xx and transport throws still count as failures; a 400/401/404 does not.
-  assert.match(source, /catch \{\s*sharedIntegrationCircuits\.failure\(circuitKey, \{ status: null \}\);/);
+  assert.match(source, /catch \{\s*circuits\.failure\(circuitKey, \{ status: null \}\);/);
 });
 
 test("nuance live trials settle on a 2xx body that breaks mid-read", async () => {
@@ -70,9 +70,35 @@ test("nuanceGet treats a broken body read after the status line as an answer", a
   const { fileURLToPath } = await import("node:url");
   const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "nuance-live.server.ts"), "utf8");
   // The fetch is isolated so a transport throw still records a failure...
-  assert.match(source, /let response: Response;\s*try \{\s*response = await fetch\(`\$\{NUANCE_API_URL\}\$\{path\}`,/);
+  assert.match(source, /let response: Response;\s*try \{\s*response = await fetchImpl\(`\$\{NUANCE_API_URL\}\$\{path\}`,/);
   // ...and the body read settles the lease by status instead of bubbling into that failure catch.
-  assert.match(source, /try \{\s*text = await response\.text\(\);\s*\} catch \(caught\) \{[\s\S]*?caught\.name === "TimeoutError"[\s\S]*?sharedIntegrationCircuits\.failure\(circuitKey, \{ status: null \}\)/);
+  assert.match(source, /try \{\s*text = await response\.text\(\);\s*\} catch \(caught\) \{[\s\S]*?requestSignal\.reason\.name === "TimeoutError"[\s\S]*?circuits\.failure\(circuitKey, \{ status: null \}\)/);
   // ...and a non-timeout broken body read settles the lease by status instead of bubbling into that failure catch.
-  assert.match(source, /\/\/ The status line arrived: a broken body read settles like any other answer\.[\s\S]*?sharedIntegrationCircuits\.success\(circuitKey\)[\s\S]*?"Nuance returned an unreadable answer\. Nothing was started\."/);
+  assert.match(source, /\/\/ The status line arrived: a broken body read settles like any other answer\.[\s\S]*?circuits\.success\(circuitKey\)[\s\S]*?"Nuance returned an unreadable answer\. Nothing was started\."/);
+});
+
+test("nuanceGet keeps a normalized body abort with TimeoutError reason as an outage", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { nuanceGet } = await import("./nuance-live.server.ts");
+  let clock = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const owner = "nuance-body-timeout-owner";
+  const key = "owner:" + owner + ":nuance:session";
+  await nuanceGet(owner, "/conversations/active", "synthetic-key", {
+    circuits, fetchImpl: (async () => new Response("down", { status: 503 })) as typeof fetch,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const controller = new AbortController();
+  const normalized = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    text: async () => {
+      controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const result = await nuanceGet(owner, "/conversations/active", "synthetic-key", { circuits, fetchImpl: normalized, signal: controller.signal });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.status, 504);
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout reopens the half-open Nuance trial");
 });
