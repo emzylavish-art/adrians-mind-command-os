@@ -545,6 +545,18 @@ export function ChatPane({
         <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen}>
            <summary onClick={(event) => { event.preventDefault(); onChatSettingsToggle(!chatSettingsOpen); }}>Chat settings</summary>
             <ChatConnectionsRail connectedServices={connectedServices} systemStatus={systemStatus} />
+            <details className="rail-pack">
+              <summary>Tool and workspace activity</summary>
+              <section className="glass-panel rounded-panel p-3 text-sm" data-testid="agent-activity-live">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold">Tool activity in this chat</p>
+                  <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase text-muted">
+                    {toolTimeline.length ? toolActivityLabel(toolTimeline.map((row) => row.status)) : "Idle"}
+                  </span>
+                </div>
+              </section>
+              <div data-testid="chat-activity-detail"><ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} /></div>
+            </details>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
            <div className="mt-2">
@@ -1117,18 +1129,6 @@ export function ChatPane({
           <MemoryChatToggle memory={memoryChoice} onChange={onMemoryChange} disabled={!active || busy || halted} />
           <p className="mt-2 text-xs text-muted">Off means this chat cannot read or save notes.</p>
         </section>
-        </details>
-        <details className="rail-pack">
-          <summary>Activity</summary>
-          <section className="glass-panel rounded-panel p-3 text-sm" data-testid="agent-activity-live">
-          <div className="flex items-center justify-between gap-2">
-            <p className="font-semibold">Agent Activity</p>
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-semibold uppercase text-muted">
-              {toolTimeline.length ? toolActivityLabel(toolTimeline.map((row) => row.status)) : "Idle"}
-            </span>
-          </div>
-        </section>
-        <ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} />
         </details>
         <section className="glass-panel rounded-panel p-3 text-sm">
           <p className="font-semibold">{active?.title ?? "New session"}</p>

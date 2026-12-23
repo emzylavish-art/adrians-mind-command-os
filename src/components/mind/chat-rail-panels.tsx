@@ -51,9 +51,10 @@ export function ChatRailStatusDetails({
         {agentActivity.total === 0 ? agentActivity.detail : `Step ${agentActivity.step} of ${agentActivity.total}: ${agentActivity.detail} Progress counts finished steps, including unsuccessful ones.`}
       </p>
       <section className="glass-panel mt-3 rounded-panel p-3 text-sm" data-testid="recent-tasks">
-        <p className="font-semibold">Recent Tasks</p>
-        {recentTasks.length === 0 && <p className="mt-2 text-xs text-muted">No tasks yet. Actions you take show up here.</p>}
-        {recentTasks.length > 0 && <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto" tabIndex={0} aria-label="Recent task results">
+        <p className="font-semibold">Recent workspace activity</p>
+        <p className="mt-1 text-xs text-muted">Recent audit entries across this workspace, not just this chat.</p>
+        {recentTasks.length === 0 && <p className="mt-2 text-xs text-muted">No recent workspace activity is recorded.</p>}
+        {recentTasks.length > 0 && <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto" tabIndex={0} aria-label="Recent workspace activity results">
           {recentTasks.map((task) => (
             <li key={task.id} className="min-w-0 text-xs [overflow-wrap:anywhere]">
               <span className="block font-medium">{task.label}</span>

@@ -36,7 +36,8 @@ test("long recent-task results remain readable in a keyboard-scrollable rail", (
     agentActivity: { label: "Idle", live: false, percent: 0, total: 0, step: 0, detail: "No tools are running." },
     recentTasks: [{ id: "1", label: "long-action-name", result: "unbroken".repeat(100) }],
   }));
-  assert.match(html, /aria-label="Recent task results"/);
+  assert.match(html, /aria-label="Recent workspace activity results"/);
+  assert.match(html, /Recent audit entries across this workspace, not just this chat/);
   assert.match(html, /tabindex="0"/);
   assert.match(html, /overflow-y-auto/);
   assert.match(html, /\[overflow-wrap:anywhere\]/);
@@ -53,4 +54,13 @@ test("connections rail keeps MCP check and failure states visible without showin
     const html = renderToStaticMarkup(React.createElement(output.ChatConnectionsRail, { connectedServices: [{name:"MCP",state,tone:"muted"},{name:"Gmail",state:"Not connected",tone:"danger"}], systemStatus: {rows:[]} }));
     assert.match(html, /<summary>Connections<\/summary>/); assert.ok(html.includes(state)); assert.doesNotMatch(html, /Gmail|Not connected/);
   }
+});
+
+test("chat settings exposes the activity disclosure and prevents audit evidence line-clamping", () => {
+  const pane = readFileSync(new URL("../src/components/mind/chat-pane.tsx", import.meta.url), "utf8");
+  const settings = pane.slice(pane.indexOf('<details id="thread-chat-settings"'), pane.indexOf('data-testid="conversation-scroll-area"'));
+  assert.match(settings, /Tool and workspace activity/);
+  assert.match(settings, /<ChatRailStatusDetails agentActivity=\{agentActivity\} recentTasks=\{recentTasks\}/);
+  const css = readFileSync(new URL("../src/components/mind/gpt-shell.css", import.meta.url), "utf8");
+  assert.match(css, /\.rail-pack \[data-testid="chat-activity-detail"\] \.text-xs\s*\{[^}]*-webkit-line-clamp:\s*unset;[^}]*overflow:\s*visible/s);
 });
