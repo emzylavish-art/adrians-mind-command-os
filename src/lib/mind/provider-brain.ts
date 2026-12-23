@@ -961,7 +961,22 @@ export class ProviderRouter {
         this.#audit.append({ taskId: task.id, providerId, kind: "zero-spend-blocked", payload: { taskType: task.taskType } });
         continue;
       }
-      const quote = await brain.estimateCost({ ...task, providerId });
+      let quote: CostEstimate | null;
+      try {
+        quote = await brain.estimateCost({ ...task, providerId });
+      } catch {
+        if (task.signal?.aborted) {
+          this.#audit.append({ taskId: task.id, providerId, kind: "task-dispatch-canceled", payload: { dispatched: false } });
+          return { status: "blocked", reason: "Task was canceled before provider dispatch." };
+        }
+        blockReason = `Provider ${providerId} could not provide a safe pre-dispatch cost estimate. Nothing was sent.`;
+        this.#audit.append({ taskId: task.id, providerId, kind: "cost-estimate-failed", payload: { reason: "adapter-error" } });
+        continue;
+      }
+      if (task.signal?.aborted) {
+        this.#audit.append({ taskId: task.id, providerId, kind: "task-dispatch-canceled", payload: { dispatched: false } });
+        return { status: "blocked", reason: "Task was canceled before provider dispatch." };
+      }
       if (paid && !quote) { blockReason = `Provider ${providerId} did not provide a pre-dispatch cost estimate.`; continue; }
       const estimate = quote ?? { amount: 0, currency: this.#cost.currency };
       if (estimate.currency !== this.#cost.currency || !finiteNonNegative(estimate.amount)) { blockReason = `Provider ${providerId} returned an invalid or mismatched cost estimate.`; continue; }

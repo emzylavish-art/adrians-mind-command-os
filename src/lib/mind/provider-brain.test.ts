@@ -372,6 +372,26 @@ test("same-provider mutex serializes while separate provider locks remain indepe
   assert.equal(mutex.queueDepth("a"), 0);
 });
 
+test("router fails closed when cost estimation throws before provider dispatch", async () => {
+  let calls = 0;
+  const brain = new ProviderBrain("quote-failure", {
+    probe: async () => okProbe(),
+    dispatch: async () => { calls++; return { ok: true, rawResponse: { text: "should not dispatch" } }; },
+    healthCheck: async () => ({ reachable: true, contractValid: true }),
+    estimateCost: async () => { throw new Error("local estimate unavailable"); },
+  });
+  await brain.wake();
+  const router = new ProviderRouter({ ownerId: "owner-1", brains: [brain], fallbacks: { read: ["quote-failure"] }, costCircuitBreaker: new CostCircuitBreaker({ currency: "USD", dailyCeiling: 10 }) });
+  let result: Awaited<ReturnType<typeof router.dispatch>> | undefined;
+  let threw = false;
+  try { result = await router.dispatch(task({ providerId: undefined })); } catch { threw = true; }
+  assert.equal(threw, false, "a local quote failure must be a handled refusal, not an escaped router exception");
+  assert.equal(result?.status, "blocked");
+  assert.match(result?.reason ?? "", /cost estimate/i);
+  assert.equal(calls, 0, "the provider is never called without a safe cost estimate");
+  assert.equal(router.deadLetters.list().length, 0, "local quote failure is not a provider dead letter");
+});
+
 test("router skips providers below twenty-percent quota and chooses the next healthy brain", async () => {
   const first = makeBrain("first", new DryRunBrainAdapter({ probe: okProbe({ usage: { remainingPercent: 19 } }) }));
   const second = makeBrain("second");

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "ProviderRouter must safely handle adapter cost-estimation exceptions before provider dispatch instead of rejecting the entire router request.",
+  "constraints": "No provider request without a safe estimate, no cost reservation before a valid quote, no dead-letter outage for local quote failures, and preserve normal fallback evaluation for other eligible providers.",
+  "sourceOfTruth": "src/lib/mind/provider-brain.ts; src/lib/mind/provider-brain.test.ts; docs/integrations/resilience.md.",
+  "scope": "Catch provider estimateCost failures in ProviderRouter, record a safe audit event, continue candidate evaluation, and return a handled blocked result if no candidate can proceed.",
+  "acceptanceCriteria": [
+    "A thrown estimateCost is converted into a safe refusal and does not escape ProviderRouter.dispatch.",
+    "The provider is never dispatched and no dead-letter outage is recorded for the local quote failure.",
+    "Provider Brain tests, TypeScript and APEX pass."
+  ],
+  "implementation": {
+    "summary": "ProviderRouter now catches cost quotation failures before the reservation/dispatch boundary, records a redacted cost-estimate-failed audit event, and safely evaluates the next eligible candidate. If none can proceed it returns blocked with no provider request or outage dead letter. Caller abort during quotation is separately returned as blocked cancellation.",
+    "files": [
+      "src/lib/mind/provider-brain.ts",
+      "src/lib/mind/provider-brain.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-brain.test.ts -> 48 pass, 0 fail",
+    "Pre-fix proof: thrown quote error escaped ProviderRouter.dispatch (regression assertion failed).",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Quote failures may prevent a candidate from being used, but this fails closed before any paid or external provider request."
+}
