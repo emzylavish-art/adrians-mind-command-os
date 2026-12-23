@@ -2791,7 +2791,7 @@ const controlsPopoverAnchor = useCallback(() => {
     setPending(null);
   }
 
-  function recordToolTurn(chat: Chat, text: string, reply: string, mutate?: (prev: Workspace) => Workspace, meta?: { tool: string; ok: boolean; action: "chat" | "voice" }, completedWorkflow?: WorkflowKind) {
+  function recordToolTurn(chat: Chat, text: string, reply: string, mutate?: (prev: Workspace) => Workspace, meta?: { tool: string; ok: boolean; action: "chat" | "voice" }, completedWorkflow?: WorkflowKind, includeUser = true) {
     if (turnOwner.current !== draftOwner || !wsRef.current.chats.some((item) => item.id === chat.id)) return;
     const at = new Date().toISOString();
     const userMsg = { id: crypto.randomUUID(), role: "user" as const, content: text, at };
@@ -2803,7 +2803,7 @@ const controlsPopoverAnchor = useCallback(() => {
       const base = mutate ? mutate(prev) : prev;
       const title = !current.messages.length && current.title === chat.title ? text.replace(/\s+/g, " ").slice(0, 48) : current.title;
       const chats = base.chats.map((item) => item.id === chat.id
-        ? { ...current, title, messages: [...current.messages, userMsg, { ...assistant, workflowKind: completedWorkflow && learningEnabled(preferenceStorage) ? captureWorkflow(chat, account?.id ?? null, completedWorkflow, current) : undefined }] }
+        ? { ...current, title, messages: [...current.messages, ...(includeUser ? [userMsg] : []), { ...assistant, workflowKind: completedWorkflow && learningEnabled(preferenceStorage) ? captureWorkflow(chat, account?.id ?? null, completedWorkflow, current) : undefined }] }
         : item);
       return pushAudit({ ...base, chats }, "tool_turn", meta?.tool ?? chat.id, meta ? `${meta.action} ${meta.ok ? "completed" : "failed"}` : "no model");
     });
@@ -2946,16 +2946,19 @@ const controlsPopoverAnchor = useCallback(() => {
       }
       return await askMcp(chat, text) ?? "Check the MCP review or result in the conversation.";
     },
-    async notion(text, workspaceId) {
+    async notion(text, workspaceId, chatId) {
       if (!draftOwner || draftOwner === "dev-user") return "Sign in to use the owner-scoped Notion connection.";
-      let chat = active;
+      let chat = chatId ? wsRef.current.chats.find(item => item.id === chatId) ?? null : active;
+      if (chatId && !chat) return "The original conversation is no longer available. Notion was not called.";
       if (!chat) {
         const made = createChat(wsRef.current, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
         chat = made.chat;
         wsRef.current = { ...wsRef.current, chats: [made.chat, ...wsRef.current.chats] };
         setWs(prev => ({ ...prev, chats: [made.chat, ...prev.chats] }));
         setActiveId(chat.id);
+        setView("chat");
       }
+      recordToolTurn(chat, text, "Notion request started. Search results will appear here; page writes still require exact-page confirmation.");
       void askNotion(chat, text, false, null, workspaceId ?? chat.notionWorkspaceId);
       return "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation."; 
     },
@@ -3077,6 +3080,7 @@ const controlsPopoverAnchor = useCallback(() => {
       return true;
     }
     if (intent.kind === "notion") {
+      recordToolTurn(chat, text, "Notion request started. Search results will appear here; page writes still require exact-page confirmation.");
       void askNotion(chat, text);
       return true;
     }
@@ -3185,7 +3189,7 @@ const controlsPopoverAnchor = useCallback(() => {
         const needsSetup = result.recovery === "reconnect" || result.recovery === "permissions" || result.recovery === "workspace_removed" || result.recovery === "page_unavailable";
         const retry = needsSetup ? null : () => { void askNotion(chat, text, false, pageId, workspaceId, savedId); };
         reportFailure(message, "notion_operation_failed", "notion", retry, needsSetup ? "setup" : result.needsConfirmation ? "none" : "retry");
-        recordToolTurn(chat, text, message, undefined, { tool: "notion", ok: false, action: "chat" });
+        recordToolTurn(chat, text, message, undefined, { tool: "notion", ok: false, action: "chat" }, undefined, false);
         return;
       }
       if (result.operationId ?? operationId) setWs((prev) => closeRecovery(prev, (result.operationId ?? operationId)!, "resolved"));
@@ -3194,7 +3198,7 @@ const controlsPopoverAnchor = useCallback(() => {
       if (lines.length && epoch === notionEpoch.current) {
         setNotionPreview({ owner: draftOwner, chatId: chat.id, text: lines.join("\n") });
       }
-      recordToolTurn(chat, text, writeReceipt || result.error || "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined);
+      recordToolTurn(chat, text, writeReceipt || result.error || "Notion completed the request. Retrieved content is shown only in the current preview.", undefined, undefined, result.action === "read" && result.content ? "notion_read" : undefined, false);
     } catch {
       if (turnOwner.current !== draftOwner) return;
       setBusy(false);
@@ -4051,15 +4055,16 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
       if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
       if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
       if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
       const receipt = attempt.receipt;
       if (receipt !== null) {
         setDraft(current => current === draft ? "" : current); setNotice(receipt);
-        if (active && !/\bmcp tools?\b/i.test(text) && !(/\bnotion\b/i.test(text) && /\b(search|find|read|open|show|append|add|update|write)\b/i.test(text))) recordToolTurn(active, text, receipt);
-        else if (!active && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
+        const notionStarted = receipt === "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.";
+        if (active && !/\bmcp tools?\b/i.test(text) && !notionStarted) recordToolTurn(active, text, receipt);
+        else if (!active && !notionStarted && receipt && operator.isToolRequest(text) && turnOwner.current === draftOwner) {
           const source = wsRef.current;
           const { chat } = createChat(source, { memory: memoryChoice, autonomy, temporary, projectId: projectChoice || null, personalityId: defaultPersonalityId });
           wsRef.current = { ...source, chats: [chat, ...source.chats] };
@@ -4424,14 +4429,14 @@ ${message.content}`;
       return;
     }
     if (!file && !images.length) {
-      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId });
+      const attempt = await operator.executeComposer(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
       if (turnOwner.current !== draftOwner || attempt.status === "stale") return;
       if (attempt.status === "busy") { setNotice("The previous command is still being checked. Your draft is unchanged."); return; }
       if (attempt.status === "error") { setError("The command outcome could not be confirmed. Check activity before retrying; your draft is unchanged."); return; }
       const receipt = attempt.receipt;
       if (receipt !== null) {
         setDraft(current => current === draft ? "" : current); setNotice(receipt);
-        if (active && !/\bmcp tools?\b/i.test(text)) recordToolTurn(active, text, receipt);
+        if (active && !/\bmcp tools?\b/i.test(text) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(active, text, receipt);
         return;
       }
     }
@@ -5442,8 +5447,8 @@ ${message.content}`;
       setNotice("That Intelligence thread is gone. Open a new one.");
       return false;
     }
-    const receipt = await operator.execute(text, { notionWorkspaceId: chat.notionWorkspaceId });
-    if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text)) recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
+    const receipt = await operator.execute(text, { notionWorkspaceId: chat.notionWorkspaceId, chatId: chat.id });
+    if (receipt !== null) { if (!/\bmcp tools?\b/i.test(text) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(chat, text, receipt); setNotice(receipt); return true; }
     setActiveId(id);
     setView("code");
     setNotice("Intelligence is answering.");
@@ -5516,9 +5521,9 @@ ${message.content}`;
     const scope = pinnedSpeakScope?.owner === draftOwner ? pinnedSpeakScope : null;
     if (!options?.answerRequest) {
       const pinnedThread = wsRef.current.chats.find(item => item.id === (scope ? scope.chatId ?? liveThread.current?.id : activeId));
-      const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId });
+      const receipt = await operator.execute(transcript, { notionWorkspaceId: pinnedThread?.notionWorkspaceId, chatId: pinnedThread?.id });
       if (receipt !== null) {
-        if (pinnedThread && !/\bmcp tools?\b/i.test(transcript)) recordToolTurn(pinnedThread, transcript, receipt);
+        if (pinnedThread && !/\bmcp tools?\b/i.test(transcript) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(pinnedThread, transcript, receipt);
         return { ok: true as const, text: receipt };
       }
     }
@@ -9940,7 +9945,7 @@ ${message.content}`;
         stopOverlayMic={() => void listen({ mode: "stop" })}
         onUserTranscript={async (text) => {
           appendLiveTranscript("user", text);
-          const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId });
+          const receipt = await operator.execute(text, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
           if (receipt && currentVoiceScope.current === voiceScope) {
             appendLiveTranscript("assistant", receipt, undefined, "local-tool", "workspace");
             setNotice(receipt);
@@ -9952,9 +9957,9 @@ ${message.content}`;
         onChatSend={async (text) => {
           const clipped = text.trim().slice(0, 8000);
           if (!clipped) return;
-          const receipt = await operator.execute(clipped);
+          const receipt = await operator.execute(clipped, { notionWorkspaceId: active?.notionWorkspaceId, chatId: active?.id });
           if (receipt !== null) {
-            if (active && !/\bmcp tools?\b/i.test(clipped)) recordToolTurn(active, clipped, receipt);
+            if (active && !/\bmcp tools?\b/i.test(clipped) && receipt !== "Notion request started in this conversation. Search results will appear here; page writes still require exact-page confirmation.") recordToolTurn(active, clipped, receipt);
             setNotice(receipt);
             return;
           }

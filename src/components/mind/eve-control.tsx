@@ -75,7 +75,7 @@ export function useEveControl(options: {
   github: (text: string, owner: string) => Promise<string>;
   web: (query: string) => Promise<string>;
   mcp: (text: string) => Promise<string>;
-  notion: (text: string, workspaceId?: string) => Promise<string>;
+  notion: (text: string, workspaceId?: string, chatId?: string) => Promise<string>;
   setting: (name: string, enabled: boolean) => void;
   notice: (message: string) => void;
 }) {
@@ -138,7 +138,7 @@ export function useEveControl(options: {
     } catch { return "The tool response could not be verified. The outcome may be unknown; check the connection and activity before retrying."; }
   }
 
-  async function execute(raw: string, scope?: { notionWorkspaceId?: string }): Promise<string | null> {
+  async function execute(raw: string, scope?: { notionWorkspaceId?: string; chatId?: string }): Promise<string | null> {
     const create = /^create (?:a )?tool ([a-z0-9][a-z0-9 -]{0,59}) (?:to|using) (.+)$/i.exec(raw.trim());
     const saved = /^(?:use|run) (?:saved|my) tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
     const forget = /^remove saved tool ([a-z0-9][a-z0-9 -]{0,59})$/i.exec(raw.trim());
@@ -147,7 +147,7 @@ export function useEveControl(options: {
     if (notionRequest) {
       if (options.halted) return "Emergency stop is on. Notion was not called.";
       if (!options.owner || options.owner === "dev-user") return "Sign in to use the owner-scoped Notion connection.";
-      return options.notion(raw, scope?.notionWorkspaceId);
+      return options.notion(raw, scope?.notionWorkspaceId, scope?.chatId);
     }
     const action = operatorTool(raw);
     if (create || saved || show || action || forget) {
@@ -266,7 +266,7 @@ export function useEveControl(options: {
     }
     return null;
   }
-  async function executeComposer(raw: string, scope?: { notionWorkspaceId?: string }) {
+  async function executeComposer(raw: string, scope?: { notionWorkspaceId?: string; chatId?: string }) {
     const owner = options.owner;
     if (composerFlight.current?.owner === owner) return { status: "busy" as const };
     const token = {};
