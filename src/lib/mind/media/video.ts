@@ -38,7 +38,7 @@ function errorMessage(body: unknown, status: number, fallback: string): string {
 
 export async function startOwnerVideo(
   input: { prompt: string; duration?: number; aspectRatio?: VideoSettings["aspectRatio"]; resolution?: VideoSettings["resolution"] },
-  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; operationId?: string; taskId?: string; projectId?: string; reserve?: ReserveDispatch; settle?: SettleDispatch; circuits?: CircuitRegistry | null } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; operationId?: string; taskId?: string; projectId?: string; reserve?: ReserveDispatch; settle?: SettleDispatch; circuits?: CircuitRegistry | null; signal?: AbortSignal } = {},
 ): Promise<VideoStartResult> {
   const normalized = normalizeVideoPrompt(input.prompt);
   if (!normalized.ok) return { ok: false, error: normalized.error, status: 400, dispatched: false };
@@ -74,12 +74,13 @@ export async function startOwnerVideo(
   let providerRequestId: string | null = null;
   try {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let response: Response;
   try {
     response = await fetchImpl(VIDEO_START_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -101,7 +102,9 @@ export async function startOwnerVideo(
   try {
     body = await response.json();
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       circuits?.failure(circuitKey, { status: null });
       return { ok: false, error: "The video generation request timed out. Nothing was started.", status: 504 };
     }
@@ -136,7 +139,7 @@ export async function startOwnerVideo(
 
 export async function readOwnerVideo(
   requestId: string,
-  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; circuits?: CircuitRegistry | null } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; circuits?: CircuitRegistry | null; signal?: AbortSignal } = {},
 ): Promise<VideoStatusResult> {
   if (!REQUEST_ID.test(requestId)) return { ok: false, error: "That video request is not recognized.", status: 400 };
   const apiKey = options.apiKey ?? resolveVideoApiKey();
@@ -151,12 +154,13 @@ export async function readOwnerVideo(
     return { ok: false, error: "Video status is paused after repeated upstream failures. Nothing was queried. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
   }
   const fetchImpl = options.fetchImpl ?? fetch;
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
   let response: Response;
   try {
     response = await fetchImpl(`https://api.x.ai/v1/videos/${encodeURIComponent(requestId)}`, {
       redirect: "error",
       headers: { authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(20_000),
+      signal: requestSignal,
     });
   } catch {
     circuits?.failure(circuitKey, { status: null });
@@ -166,7 +170,9 @@ export async function readOwnerVideo(
   try {
     body = await response.json();
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       circuits?.failure(circuitKey, { status: null });
       return { ok: false, error: "The video status check timed out.", status: 504 };
     }

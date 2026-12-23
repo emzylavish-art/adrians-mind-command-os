@@ -190,6 +190,19 @@ test("video start and status 2xx body-read timeouts record an outage instead of 
   const started = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", circuits, fetchImpl: timedOut });
   assert.equal(started.ok, false);
   assert.equal(circuits.snapshot(startKey)?.state, "open", "a video start body-read timeout must stay an outage");
+  clock = Date.parse(circuits.snapshot(startKey)?.openUntil ?? "") + 1;
+  const startController = new AbortController();
+  const normalizedStart = (async () => ({
+    ok: true, status: 200, headers: new Headers({ "x-request-id": "req-normalized" }),
+    json: async () => {
+      startController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const normalizedStarted = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", circuits, fetchImpl: normalizedStart, signal: startController.signal });
+  assert.equal(normalizedStarted.ok, false);
+  assert.match(normalizedStarted.error, /timed out/i);
+  assert.equal(circuits.snapshot(startKey)?.state, "open", "normalized start timeout must reopen the half-open circuit");
   clock += 5_000;
   const statusKey = "owner:vid-tto2:media:video";
   const statusFail = () => readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", fetchImpl: failing, circuits });
@@ -199,4 +212,17 @@ test("video start and status 2xx body-read timeouts record an outage instead of 
   const polled = await readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", circuits, fetchImpl: timedOut });
   assert.equal(polled.ok, false);
   assert.equal(circuits.snapshot(statusKey)?.state, "open", "a video status body-read timeout must stay an outage");
+  clock = Date.parse(circuits.snapshot(statusKey)?.openUntil ?? "") + 1;
+  const statusController = new AbortController();
+  const normalizedStatus = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => {
+      statusController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const normalizedPoll = await readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", circuits, fetchImpl: normalizedStatus, signal: statusController.signal });
+  assert.equal(normalizedPoll.ok, false);
+  assert.match(normalizedPoll.error, /timed out/i);
+  assert.equal(circuits.snapshot(statusKey)?.state, "open", "normalized status timeout must reopen the half-open circuit");
 });
