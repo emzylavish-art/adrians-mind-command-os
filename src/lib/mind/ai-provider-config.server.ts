@@ -331,6 +331,42 @@ function isLocalProviderGuard(error: unknown): boolean {
   return error instanceof Error && (error as Error & { localGuard?: boolean }).localGuard === true;
 }
 
+export async function readBoundedProviderResponseText(response: {
+  headers?: { get(name: string): string | null };
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
+  text: () => Promise<string>;
+}, maxBytes = 8_000_000): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 32_000_000) throw new Error("Invalid provider response byte limit");
+  const reader = response.body?.getReader();
+  const contentLength = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("The provider response exceeded the allowed size.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error("The provider response exceeded the allowed size.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("The provider response exceeded the allowed size.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
+
 async function requestProvider(
   row: StoredProvider,
   path: string,
@@ -369,14 +405,15 @@ async function requestProvider(
   const answeredError = (message: string) => Object.assign(new Error(message), { answered: answeredStatus });
   let text = "";
   try {
-    text = await response.text();
+    text = await readBoundedProviderResponseText(response);
   } catch (caught) {
     // A body read aborted by our request deadline is still a transport outage;
-    // only other unreadable 2xx bodies count as a provider shape defect.
+    // only other unreadable/oversize bodies count as provider shape defects.
     if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
-    throw answeredError("The provider returned an unreadable response.");
+    throw answeredError(caught instanceof Error && caught.message.includes("exceeded the allowed size")
+      ? "The provider response exceeded the allowed size."
+      : "The provider returned an unreadable response.");
   }
-  if (text.length > 8_000_000) throw answeredError("The provider response exceeded the allowed size.");
   return { status: response.status, text, requestId: response.headers.get("x-request-id"), retryAfter: response.headers.get("retry-after") };
 }
 

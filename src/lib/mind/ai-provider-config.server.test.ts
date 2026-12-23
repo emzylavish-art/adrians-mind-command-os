@@ -10,6 +10,7 @@ import {
   executeCustomChat,
   listAiProviderDependencies,
   listAiProviders,
+  readBoundedProviderResponseText,
   recordModelExecution,
   rotateAiProviderKey,
   saveAiProvider,
@@ -28,6 +29,22 @@ function fakeSql() {
   } as unknown as Sql;
   return { sql, queries };
 }
+
+test("custom-provider response reader caps streaming bytes and cancels without buffering the remainder", async () => {
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 2 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(50_000));
+    },
+    cancel() { canceled = true; },
+  });
+  await assert.rejects(readBoundedProviderResponseText(new Response(stream), 2), /exceeded the allowed size/i);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
 
 test("canonicalProviderBase maps official web console URLs to API bases", () => {
   assert.equal(canonicalProviderBase("https://platform.openai.com/api-keys"), "https://api.openai.com/v1");
