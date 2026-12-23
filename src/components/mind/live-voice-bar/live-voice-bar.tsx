@@ -13,8 +13,10 @@ import {
   REALTIME_NATIVE_INPUT_IMAGE,
   SCREEN_FRAME_INTERVAL_MS,
   createScreenFrameDispatcher,
+  dispatchAskSubmit,
   dispatchTextFileAttachment,
   dispatchVisionAttachment,
+  ensureLiveSession,
   validateAttachment,
 } from "@/lib/mind/voice-live/attachments";
 import { barRootStyle } from "@/lib/mind/voice-live/bar-state";
@@ -107,12 +109,14 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const liveStateRef = useRef({
     active: live.active,
     phase: live.state.phase,
+    pressMic: live.pressMic,
     sendText: live.sendText,
     attachImageContext: live.attachImageContext,
   });
   liveStateRef.current = {
     active: live.active,
     phase: live.state.phase,
+    pressMic: live.pressMic,
     sendText: live.sendText,
     attachImageContext: live.attachImageContext,
   };
@@ -176,16 +180,20 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   }, [settingsOpen]);
 
   const ensureLive = useCallback(async () => {
-    if (live.active) return true;
-    if (props.isOverlayMicOpen()) props.stopOverlayMic();
-    live.pressMic();
-    await new Promise((r) => setTimeout(r, 50));
-    return true;
-  }, [live, props]);
+    return ensureLiveSession({
+      getLiveState: () => ({
+        active: liveStateRef.current.active,
+        phase: liveStateRef.current.phase,
+      }),
+      pressMic: () => liveStateRef.current.pressMic(),
+      isOverlayMicOpen: props.isOverlayMicOpen,
+      stopOverlayMic: props.stopOverlayMic,
+    });
+  }, [props.isOverlayMicOpen, props.stopOverlayMic]);
 
   const pushVisionFallback = useCallback(
     async (jpegBase64: string, caption: string) => {
-      if (!live.active) {
+      if (!liveStateRef.current.active) {
         props.onNotice?.(
           "Not live yet — starting live voice, then attaching via chat/vision fallback (realtime has no native input_image).",
         );
@@ -218,36 +226,27 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
         jpegBase64,
         caption,
         analysis,
-        sendText: live.sendText,
-        attachImageContext: live.attachImageContext,
+        sendText: (text) => liveStateRef.current.sendText(text),
+        attachImageContext: (jpeg, cap) => liveStateRef.current.attachImageContext(jpeg, cap),
         onChatAttachText: props.onChatAttachText,
         onNotice: props.onNotice,
       });
     },
-    [ensureLive, live, props],
+    [ensureLive, props.onChatAttachText, props.onNotice],
   );
 
   const onAskSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const text = ask.trim();
-    if (!text) return;
-    if (inCall && live.state.phase !== "connecting" && live.state.phase !== "reconnecting") {
-      const ok = live.sendText(text);
-      if (ok) {
-        setAsk("");
-        props.onNotice?.("Sent into the live session.");
-        return;
-      }
-      props.onError?.("Could not send into the live session. Sending via chat instead.");
-    } else if (live.state.phase === "connecting" || live.state.phase === "reconnecting") {
-      props.onNotice?.("Live voice is still connecting — sending via normal chat so your message is not lost.");
-    }
-    if (!props.onChatSend) {
-      props.onError?.("Chat send is unavailable.");
-      return;
-    }
-    props.onChatSend(text);
-    setAsk("");
+    dispatchAskSubmit({
+      rawText: ask,
+      active: liveStateRef.current.active,
+      phase: liveStateRef.current.phase,
+      sendText: (text) => liveStateRef.current.sendText(text),
+      onChatSend: props.onChatSend,
+      clearAsk: () => setAsk(""),
+      onNotice: props.onNotice,
+      onError: props.onError,
+    });
   };
 
   const startSpeak = () => {
@@ -281,9 +280,16 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
       props.onNotice?.(msg);
       return;
     }
-    if (!live.active) {
+    if (!liveStateRef.current.active) {
       props.onNotice?.("Starting live voice for screen share…");
-      await ensureLive();
+      const started = await ensureLive();
+      if (!started.ok) {
+        opened.stream.getTracks().forEach((t) => t.stop());
+        const msg = "Could not start live voice for screen share.";
+        setAttachMsg(msg);
+        props.onError?.(msg);
+        return;
+      }
     }
     const screenDispatcher = createScreenFrameDispatcher({
       getLiveState: () => ({

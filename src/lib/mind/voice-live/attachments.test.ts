@@ -5,6 +5,9 @@ import {
   buildVisionFallbackPrompt,
   createFrameGate,
   createScreenFrameDispatcher,
+  dispatchAskSubmit,
+  ensureLiveSession,
+  isLivePhaseReadyForSend,
   dispatchTextFileAttachment,
   isScreenFramePhaseReady,
   SCREEN_FRAME_PROMPT,
@@ -357,5 +360,214 @@ describe("live-voice attachments", () => {
     dispatcher.reset();
     assert.deepEqual(dispatcher.dispatch("frameB"), { sent: true, dropped: 1 });
     assert.equal(sent.length, 3);
+  });
+
+  it("ensureLiveSession avoids blind 50ms races, double-pressMic during connecting/1013, and stale multi-frame closures", async () => {
+    for (const ready of ["listening", "muted", "user_speaking", "thinking", "assistant_speaking", "interrupted"] as const) {
+      assert.equal(isLivePhaseReadyForSend(ready), true);
+    }
+    for (const notReady of ["off", "error", "connecting", "reconnecting"] as const) {
+      assert.equal(isLivePhaseReadyForSend(notReady), false);
+    }
+
+    let pressCount = 0;
+    const rAlready = await ensureLiveSession({
+      getLiveState: () => ({ active: true, phase: "listening" }),
+      pressMic: () => { pressCount++; },
+      sleep: async () => {},
+    });
+    assert.deepEqual(rAlready, { ok: true, status: "already_ready", phase: "listening", started: false });
+    assert.equal(pressCount, 0);
+
+    let active = false;
+    let phase: "off" | "connecting" | "reconnecting" | "listening" | "error" = "off";
+    let overlayStopped = 0;
+    let clock = 0;
+    let polls = 0;
+    const rStart = await ensureLiveSession({
+      getLiveState: () => ({ active, phase }),
+      pressMic: () => {
+        pressCount++;
+        active = true;
+        phase = "connecting";
+      },
+      isOverlayMicOpen: () => true,
+      stopOverlayMic: () => { overlayStopped++; },
+      timeoutMs: 500,
+      pollMs: 25,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        polls++;
+        if (polls >= 3) phase = "listening";
+      },
+    });
+    assert.deepEqual(rStart, { ok: true, status: "ready", phase: "listening", started: true });
+    assert.equal(pressCount, 1);
+    assert.equal(overlayStopped, 1);
+
+    // Subsequent video frames see liveStateRef already ready and never pressMic again
+    const rFrame2 = await ensureLiveSession({
+      getLiveState: () => ({ active, phase }),
+      pressMic: () => { pressCount++; },
+      sleep: async () => {},
+    });
+    assert.deepEqual(rFrame2, { ok: true, status: "already_ready", phase: "listening", started: false });
+    assert.equal(pressCount, 1);
+
+    // Already in 1013 reconnecting backoff -> does NOT call pressMic
+    active = true;
+    phase = "reconnecting";
+    clock = 0;
+    let reconnPolls = 0;
+    const rReconn = await ensureLiveSession({
+      getLiveState: () => ({ active, phase }),
+      pressMic: () => { pressCount++; },
+      timeoutMs: 200,
+      pollMs: 25,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        reconnPolls++;
+        if (reconnPolls === 2) phase = "listening";
+      },
+    });
+    assert.deepEqual(rReconn, { ok: true, status: "ready", phase: "listening", started: false });
+    assert.equal(pressCount, 1);
+
+    // Still connecting at timeout -> ok:true, status:"connecting"
+    active = true;
+    phase = "reconnecting";
+    clock = 0;
+    const rTimeout = await ensureLiveSession({
+      getLiveState: () => ({ active, phase }),
+      pressMic: () => { pressCount++; },
+      timeoutMs: 60,
+      pollMs: 25,
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+    });
+    assert.deepEqual(rTimeout, { ok: true, status: "connecting", phase: "reconnecting", started: false });
+
+    // Start fails (connecting -> error/off) -> ok:false, status:"failed"
+    active = false;
+    phase = "off";
+    clock = 0;
+    let failPolls = 0;
+    const rFail = await ensureLiveSession({
+      getLiveState: () => ({ active, phase }),
+      pressMic: () => {
+        pressCount++;
+        active = true;
+        phase = "connecting";
+      },
+      timeoutMs: 500,
+      pollMs: 25,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        failPolls++;
+        if (failPolls === 1) {
+          active = false;
+          phase = "error";
+        }
+      },
+    });
+    assert.deepEqual(rFail, { ok: false, status: "failed", phase: "error", started: true });
+    assert.equal(pressCount, 2);
+  });
+
+  it("dispatchAskSubmit routes live vs chat cleanly across listening, connecting, 1013 reconnecting, send_failed, and missing chat", () => {
+    const liveSent: string[] = [];
+    const chatSent: string[] = [];
+    const notices: string[] = [];
+    const errors: string[] = [];
+    let cleared = 0;
+
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: "   ",
+        active: true,
+        phase: "listening",
+        sendText: (t) => { liveSent.push(t); return true; },
+        onChatSend: (t) => chatSent.push(t),
+        clearAsk: () => { cleared++; },
+      }),
+      { outcome: "empty" },
+    );
+    assert.equal(cleared, 0);
+
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: "  check latency  ",
+        active: true,
+        phase: "listening",
+        sendText: (t) => { liveSent.push(t); return true; },
+        onChatSend: (t) => chatSent.push(t),
+        clearAsk: () => { cleared++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { outcome: "live", text: "check latency" },
+    );
+    assert.deepEqual(liveSent, ["check latency"]);
+    assert.equal(cleared, 1);
+
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: "hello during connect",
+        active: true,
+        phase: "connecting",
+        sendText: () => true,
+        onChatSend: (t) => chatSent.push(t),
+        clearAsk: () => { cleared++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { outcome: "chat", text: "hello during connect", reason: "connecting" },
+    );
+    assert.match(notices[1], /still connecting/);
+
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: "hello during 1013",
+        active: true,
+        phase: "reconnecting",
+        sendText: () => true,
+        onChatSend: (t) => chatSent.push(t),
+        clearAsk: () => { cleared++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { outcome: "chat", text: "hello during 1013", reason: "reconnecting" },
+    );
+    assert.match(notices[2], /reconnecting/);
+
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: "fallback turn",
+        active: true,
+        phase: "listening",
+        sendText: () => false,
+        onChatSend: (t) => chatSent.push(t),
+        clearAsk: () => { cleared++; },
+        onError: (m) => errors.push(m),
+      }),
+      { outcome: "chat", text: "fallback turn", reason: "send_failed" },
+    );
+    assert.deepEqual(chatSent, ["hello during connect", "hello during 1013", "fallback turn"]);
+    assert.match(errors[0], /Sending via chat instead/);
+    assert.equal(cleared, 4);
+
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: "keep my draft",
+        active: false,
+        phase: "off",
+        sendText: () => false,
+        clearAsk: () => { cleared++; },
+        onError: (m) => errors.push(m),
+      }),
+      { outcome: "unavailable", text: "keep my draft", reason: "inactive" },
+    );
+    assert.equal(cleared, 4);
+    assert.match(errors[1], /Chat send is unavailable/);
   });
 });

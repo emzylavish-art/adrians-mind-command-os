@@ -260,3 +260,151 @@ export function createScreenFrameDispatcher(params: {
     },
   };
 }
+
+/**
+ * Whether the live voice session phase is connected and ready to accept an
+ * outbound text turn (excludes "off", "error", "connecting", and "reconnecting"
+ * such as 1013 retry backoffs).
+ */
+export function isLivePhaseReadyForSend(phase: LiveVoicePhase): boolean {
+  return (
+    phase !== "off" &&
+    phase !== "error" &&
+    phase !== "connecting" &&
+    phase !== "reconnecting"
+  );
+}
+
+export type EnsureLiveStatus = "already_ready" | "ready" | "connecting" | "failed";
+
+export type EnsureLiveResult = {
+  ok: boolean;
+  status: EnsureLiveStatus;
+  phase: LiveVoicePhase;
+  started: boolean;
+};
+
+/**
+ * Ensure a live voice session is active without stale React closures, blind
+ * fixed sleeps, or accidental double-`pressMic()` cancellation during an
+ * in-progress handshake or `1013` reconnect backoff.
+ */
+export async function ensureLiveSession(params: {
+  getLiveState: () => { active: boolean; phase: LiveVoicePhase };
+  pressMic: () => void;
+  isOverlayMicOpen?: () => boolean;
+  stopOverlayMic?: () => void;
+  timeoutMs?: number;
+  pollMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}): Promise<EnsureLiveResult> {
+  const timeoutMs = Math.max(0, params.timeoutMs ?? 1500);
+  const pollMs = Math.max(1, params.pollMs ?? 25);
+  const sleep = params.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = params.now ?? Date.now;
+
+  const initial = params.getLiveState();
+  if (initial.active && isLivePhaseReadyForSend(initial.phase)) {
+    return { ok: true, status: "already_ready", phase: initial.phase, started: false };
+  }
+
+  let started = false;
+  let sawConnecting = initial.phase === "connecting" || initial.phase === "reconnecting";
+  if (!initial.active && !sawConnecting) {
+    if (params.isOverlayMicOpen?.()) params.stopOverlayMic?.();
+    params.pressMic();
+    started = true;
+  }
+
+  const deadline = now() + timeoutMs;
+  let polled = false;
+  while (true) {
+    const cur = params.getLiveState();
+    if (cur.phase === "connecting" || cur.phase === "reconnecting") {
+      sawConnecting = true;
+    }
+    if (cur.active && isLivePhaseReadyForSend(cur.phase)) {
+      return { ok: true, status: "ready", phase: cur.phase, started };
+    }
+    if (polled) {
+      if (cur.phase === "error") {
+        return { ok: false, status: "failed", phase: "error", started };
+      }
+      if (sawConnecting && !cur.active && cur.phase === "off") {
+        return { ok: false, status: "failed", phase: "off", started };
+      }
+    }
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(pollMs, remaining));
+    polled = true;
+  }
+
+  const finalState = params.getLiveState();
+  if (finalState.active && isLivePhaseReadyForSend(finalState.phase)) {
+    return { ok: true, status: "ready", phase: finalState.phase, started };
+  }
+  if (finalState.active || finalState.phase === "connecting" || finalState.phase === "reconnecting") {
+    return { ok: true, status: "connecting", phase: finalState.phase, started };
+  }
+  return { ok: false, status: "failed", phase: finalState.phase, started };
+}
+
+export type AskSubmitFallbackReason = "inactive" | "connecting" | "reconnecting" | "send_failed";
+
+export type AskSubmitResult =
+  | { outcome: "empty" }
+  | { outcome: "live"; text: string }
+  | { outcome: "chat"; text: string; reason: AskSubmitFallbackReason }
+  | { outcome: "unavailable"; text: string; reason: AskSubmitFallbackReason };
+
+/**
+ * Route a composer text submission into the live voice session when connected
+ * and ready, or cleanly fall back to normal chat during inactive, connecting,
+ * `1013` reconnecting, or transport send-failure states.
+ */
+export function dispatchAskSubmit(params: {
+  rawText: string;
+  active: boolean;
+  phase: LiveVoicePhase;
+  sendText: (text: string) => boolean;
+  onChatSend?: (text: string) => void;
+  clearAsk?: () => void;
+  onNotice?: (message: string) => void;
+  onError?: (message: string) => void;
+}): AskSubmitResult {
+  const text = params.rawText.trim();
+  if (!text) return { outcome: "empty" };
+
+  let reason: AskSubmitFallbackReason = "inactive";
+  if (params.active && isLivePhaseReadyForSend(params.phase)) {
+    const ok = params.sendText(text);
+    if (ok) {
+      params.clearAsk?.();
+      params.onNotice?.("Sent into the live session.");
+      return { outcome: "live", text };
+    }
+    reason = "send_failed";
+    if (params.onChatSend) {
+      params.onError?.("Could not send into the live session. Sending via chat instead.");
+    }
+  } else if (params.phase === "connecting" || params.phase === "reconnecting") {
+    reason = params.phase;
+    if (params.onChatSend) {
+      params.onNotice?.(
+        params.phase === "reconnecting"
+          ? "Live voice is reconnecting — sending via normal chat so your message is not lost."
+          : "Live voice is still connecting — sending via normal chat so your message is not lost.",
+      );
+    }
+  }
+
+  if (!params.onChatSend) {
+    params.onError?.("Chat send is unavailable.");
+    return { outcome: "unavailable", text, reason };
+  }
+  params.onChatSend(text);
+  params.clearAsk?.();
+  return { outcome: "chat", text, reason };
+}

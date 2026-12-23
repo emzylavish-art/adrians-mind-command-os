@@ -2598,3 +2598,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 473.8 ms, `pipecat_ws` 68.1 ms, `whisper_loop` 5.4 ms, `xai_realtime` 0.7 ms, `whisper_loop_fast` 46.3 ms).
 - **Honest scope note**: Cycle 498 screen-frame dispatcher tests run in Node without a mounted React DOM or live browser `getDisplayMedia` capture; the live loopback tests inside the 89-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.5% < 90%; not pushed).
+
+### Cycle 499 (20261223T220700Z) — `ensureLiveSession`, `pushVisionFallback`, `toggleScreen`, and `dispatchAskSubmit` Race Hardening
+- **Fixes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    1. Added `isLivePhaseReadyForSend(phase)`, `ensureLiveSession(params)`, and `dispatchAskSubmit(params)`.
+    2. `ensureLiveSession()` replaces the blind 50 ms `setTimeout` + stale React closure in `live-voice-bar.tsx`: reads live `{ active, phase }` via getter, skips `pressMic()` when already ready or already in `"connecting"` / `"reconnecting"` (preventing accidental cancellation during `1013` retry backoffs or multi-frame video loops), polls cleanly until ready or bounded timeout, and returns `{ ok: false, status: "failed" }` if startup transitions to `"error"` / `"off"`.
+    3. `dispatchAskSubmit()` centralizes composer text routing into live vs normal chat across `listening`, `connecting`, `1013` `reconnecting` (distinct notice), `send_failed` fallback, and missing `onChatSend` (`"unavailable"`, preserving draft text).
+  - `src/components/mind/live-voice-bar/live-voice-bar.tsx`:
+    1. Added `pressMic` to `liveStateRef` and wired `ensureLive()`, `pushVisionFallback()`, `toggleScreen()`, and `onAskSubmit()` through `liveStateRef.current`, `ensureLiveSession()`, and `dispatchAskSubmit()`.
+    2. Hardened `toggleScreen()` to check `liveStateRef.current.active` after `openScreenStream()` resolves and stop captured `MediaStream` tracks if `ensureLive()` returns `ok: false` (preventing leaked screen-share tracks).
+- **Tests**:
+  - `src/lib/mind/voice-live/attachments.test.ts`: Added 2 deterministic unit tests (`live-voice attachments` suite **5.51 ms**, 9/9 passed) covering `isLivePhaseReadyForSend()`, `ensureLiveSession()` (already ready, off->connecting->listening, multi-frame loop without double `pressMic()`, `1013` reconnecting guard, timeout while connecting, startup failure), and `dispatchAskSubmit()` (empty, live, connecting, `1013` reconnecting, `send_failed`, missing `onChatSend`).
+- **Verification**:
+  - `node --test --experimental-strip-types src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **91/91 passed across 9 suites in 85.17 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 527.3 ms, `pipecat_ws` 14.0 ms, `whisper_loop` 4.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 49.2 ms).
+- **Honest scope note**: Cycle 499 `ensureLiveSession` and `dispatchAskSubmit` tests run in Node without a mounted React DOM or live browser `getDisplayMedia` capture; the live loopback tests inside the 91-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.6% < 90%; not pushed).
