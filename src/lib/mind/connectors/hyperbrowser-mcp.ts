@@ -15,6 +15,14 @@ export const HYPERBROWSER_REGISTRY_PREFIX = "oauth-hyperbrowser-";
 const EXPECTED_AUTHORIZATION_ENDPOINT = "https://app.hyperbrowser.ai/oauth/authorize";
 const EXPECTED_TOKEN_ENDPOINT = "https://app.hyperbrowser.ai/oauth/token";
 const EXPECTED_REGISTRATION_ENDPOINT = "https://app.hyperbrowser.ai/oauth/reg";
+function oauthRequestSignal(callerSignal?: AbortSignal): AbortSignal {
+  const deadline = AbortSignal.timeout(10_000);
+  return callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
+}
+function isTimeoutFailure(error: unknown, signal: AbortSignal): boolean {
+  return (error instanceof Error && error.name === "TimeoutError") ||
+    (signal.aborted && signal.reason instanceof Error && signal.reason.name === "TimeoutError");
+}
 
 type OAuthMetadata = {
   issuer?: string;
@@ -29,6 +37,7 @@ export async function registerHyperbrowserOAuthClient(
   redirectUri: string,
   fetchImpl: typeof fetch = fetch,
   circuits?: CircuitRegistry | null,
+  callerSignal?: AbortSignal,
 ): Promise<string> {
   const redirect = new URL(redirectUri);
   if (redirect.protocol !== "https:" && !(redirect.protocol === "http:" && ["localhost", "127.0.0.1"].includes(redirect.hostname))) {
@@ -43,12 +52,13 @@ export async function registerHyperbrowserOAuthClient(
     throw new Error("Hyperbrowser sign-in is paused after repeated upstream failures. Nothing was registered. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
   }
   let metadataResponse: Response;
+  const metadataSignal = oauthRequestSignal(callerSignal);
   try {
     metadataResponse = await fetchImpl(HYPERBROWSER_OAUTH_METADATA_URL, {
       headers: { accept: "application/json" },
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(10_000),
+      signal: metadataSignal,
     });
   } catch (error) {
     // The request may have failed before any upstream contact (DNS, abort); the
@@ -66,7 +76,7 @@ export async function registerHyperbrowserOAuthClient(
   try {
     metadata = await metadataResponse.json() as OAuthMetadata | null;
   } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") {
+    if (isTimeoutFailure(error, metadataSignal)) {
       // Our own 10 s deadline aborted the body read: an upstream timeout.
       registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
       throw error;
@@ -82,13 +92,14 @@ export async function registerHyperbrowserOAuthClient(
     throw new Error(metadata ? "Hyperbrowser OAuth metadata did not match its trusted issuer." : "Hyperbrowser OAuth metadata is unavailable.");
   }
   let registered: Response;
+  const registrationSignal = oauthRequestSignal(callerSignal);
   try {
     registered = await fetchImpl(EXPECTED_REGISTRATION_ENDPOINT, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+    signal: registrationSignal,
     body: JSON.stringify({
       client_name: "Adrian's Mind OS",
       redirect_uris: [redirect.toString()],
@@ -107,7 +118,7 @@ export async function registerHyperbrowserOAuthClient(
   try {
     response = await registered.json() as { client_id?: unknown; token_endpoint_auth_method?: unknown } | null;
   } catch (error) {
-    if (registered.ok && error instanceof Error && error.name === "TimeoutError") {
+    if (registered.ok && isTimeoutFailure(error, registrationSignal)) {
       // The 2xx status arrived but our own deadline aborted the body read.
       registry?.failure(hyperbrowserRegistrationCircuitKey, { status: null });
       throw error;
