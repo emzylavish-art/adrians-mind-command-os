@@ -65,7 +65,7 @@ export type PipecatServerEvent =
   | { type: "tts.start"; utterance_id?: string | null }
   | { type: "tts.chunk_played"; utterance_id?: string | null }
   | { type: "tts.end"; utterance_id?: string | null }
-  | { type: "interrupted"; id?: string | null }
+  | { type: "interrupted"; id?: string | null; source?: string | null }
   | { type: string; [key: string]: unknown };
 
 export type PipecatInterruptedInfo = {
@@ -555,21 +555,25 @@ export class PipecatVoiceSession {
       }
       case "interrupted": {
         const id = typeof ev.id === "string" ? ev.id : null;
+        const source =
+          typeof ev.source === "string" && ev.source.length > 0 ? ev.source : null;
         let ackMs: number | null = null;
         if (id && this.pendingBargeIns.has(id)) {
           ackMs = Math.max(0, this.now() - this.pendingBargeIns.get(id)!);
           this.pendingBargeIns.delete(id);
-        } else if (this.pendingBargeIns.size > 0) {
+        } else if (!source && this.pendingBargeIns.size > 0) {
           const [firstKey, startedAt] = this.pendingBargeIns.entries().next().value!;
           ackMs = Math.max(0, this.now() - startedAt);
           this.pendingBargeIns.delete(firstKey);
         }
         this.playback?.interrupt();
-        this.dropAudioUntilNextTurn = false;
+        if (this.pendingBargeIns.size === 0) {
+          this.dropAudioUntilNextTurn = false;
+        }
         this.assistantSpeakingStartedAt = null;
         this.activeUtteranceId = null;
         this.handlers.onInterrupted?.({ id, ackMs });
-        if (this.phase !== "off") {
+        if (this.phase !== "off" && this.pendingBargeIns.size === 0) {
           this.setPhase(this.muted ? "muted" : "listening");
         }
         break;

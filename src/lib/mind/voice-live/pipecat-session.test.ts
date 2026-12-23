@@ -503,6 +503,66 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("does not let source-tagged mode_switch/acoustic interrupted events consume pending explicit barge-in IDs or re-open audio drop", async () => {
+    let sock: FakePipecatSocket | null = null;
+    let fakeNow = 1000;
+    const interruptedEvents: Array<{ id: string | null; ackMs: number | null }> = [];
+    const receivedAudio: number[] = [];
+
+    const session = new PipecatVoiceSession(
+      {
+        onInterrupted: (info) => interruptedEvents.push(info),
+        onAudioChunk: (pcm) => receivedAudio.push(pcm.byteLength),
+      },
+      {
+        url: "ws://local/ws",
+        skipMic: true,
+        now: () => fakeNow,
+        socketFactory: () => {
+          sock = new FakePipecatSocket();
+          queueMicrotask(() => sock?.openNow());
+          return sock;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+
+    // Send mode switch immediately followed by explicit barge-in
+    assert.equal(session.setPipelineMode("whisper_loop"), true);
+    const bid = session.sendBargeIn("bi-guard-485");
+    assert.equal(bid, "bi-guard-485");
+    assert.equal(session.currentPhase, "interrupted");
+
+    // Server emits source="mode_switch" first, then source="acoustic", then a stale binary frame
+    fakeNow = 1025;
+    sock!.emitJson({ type: "interrupted", source: "mode_switch" });
+    assert.equal(session.currentPhase, "interrupted", "phase must stay interrupted while explicit barge-in is pending");
+    sock!.emitJson({ type: "interrupted", source: "acoustic" });
+    assert.equal(session.currentPhase, "interrupted");
+
+    // Stale audio frame arriving before explicit barge-in ack must still be dropped
+    sock!.emitBinary(new Uint8Array(640).buffer);
+    assert.equal(receivedAudio.length, 0, "stale audio before explicit barge-in ack must be dropped");
+
+    // Now the real explicit barge-in ack arrives
+    fakeNow = 1070;
+    sock!.emitJson({ type: "interrupted", id: "bi-guard-485" });
+    assert.equal(session.currentPhase, "listening");
+
+    assert.equal(interruptedEvents.length, 3);
+    assert.deepEqual(interruptedEvents[0], { id: null, ackMs: null });
+    assert.deepEqual(interruptedEvents[1], { id: null, ackMs: null });
+    assert.deepEqual(interruptedEvents[2], { id: "bi-guard-485", ackMs: 70 });
+
+    // Audio after explicit barge-in ack + tts.start flows normally
+    sock!.emitJson({ type: "tts.start", utterance_id: "u-after" });
+    sock!.emitBinary(new Uint8Array(640).buffer);
+    assert.deepEqual(receivedAudio, [640]);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {
