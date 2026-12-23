@@ -172,6 +172,7 @@ export type ScheduleModelAssistResult = {
 export type ScheduleModelAssistDependencies = {
   isLocal?: (url: string | undefined) => boolean;
   route?: (input: Parameters<typeof routeSelectedModel>[0]) => ReturnType<typeof routeSelectedModel>;
+  authorizeSavedContext?: () => Promise<{ ok: true } | { ok: false; error: string }>;
 };
 
 export async function modelAssistScheduleDiscovery(
@@ -236,6 +237,14 @@ export async function modelAssistScheduleDiscovery(
     if (provider === "openrouter" && !isOpenRouterFreeModel(modelName)) {
       errors.push(modelName + ": schedule review only permits free OpenRouter models");
       continue;
+    }
+    if (dependencies.authorizeSavedContext) {
+      try {
+        const access = await dependencies.authorizeSavedContext();
+        if (!access.ok) return { state, inputFingerprint: null, changed: false };
+      } catch {
+        return { state, inputFingerprint: null, changed: false };
+      }
     }
     try {
       const response = await (dependencies.route ?? routeSelectedModel)({

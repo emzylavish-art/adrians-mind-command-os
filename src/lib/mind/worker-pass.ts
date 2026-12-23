@@ -5,6 +5,7 @@ import { readHaltState } from "./halt.server.ts";
 import { scheduleOccurrences } from "./schedule-policy.ts";
 import { readSnapshot, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import { runFleetModelStepForUser } from "./fleet-model.server.ts";
+import { assertOwnerMemoryDispatch } from "./memory/policy.server.ts";
 import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
 import { refreshScheduleDiscovery, scheduleModelReviewWindowActive } from "./schedule-intelligence.ts";
 import { modelAssistScheduleDiscovery, scheduleModelInputFingerprint, type ScheduleModelAssistResult } from "./schedule-intelligence-model.server.ts";
@@ -231,7 +232,9 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
   const modelUpdates = new Map<string, ScheduleModelAssistResult>();
   await Promise.all(modelCandidates.map(async candidate => {
     if (await readStop(candidate.userId) !== "off") return;
-    const result = await modelAssistScheduleDiscovery(candidate.workspace, now);
+    const result = await modelAssistScheduleDiscovery(candidate.workspace, now, process.env, {
+      authorizeSavedContext: () => assertOwnerMemoryDispatch(candidate.userId, true, sql),
+    });
     if (!result.changed || !result.inputFingerprint || await readStop(candidate.userId) !== "off") return;
     modelUpdates.set(candidate.userId, result);
   }));

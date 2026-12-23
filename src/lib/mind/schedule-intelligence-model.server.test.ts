@@ -56,6 +56,59 @@ test("model review execution enforces expiry even when called outside worker can
   assert.equal(routed, false);
 });
 
+test("model-assisted schedule discovery fails closed when account memory privacy is suspended", async () => {
+  const workspace = workspaceWithMessages();
+  let routeCalls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    authorizeSavedContext: async () => ({ ok: false, error: "suspended" }),
+    route: async () => { routeCalls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(routeCalls, 0);
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+  assert.deepEqual(result.state, workspace.scheduleDiscovery);
+});
+
+test("model-assisted schedule discovery fails closed when account memory policy storage is unavailable", async () => {
+  const workspace = workspaceWithMessages();
+  let routeCalls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    authorizeSavedContext: async () => { throw new Error("private driver details"); },
+    route: async () => { routeCalls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(routeCalls, 0);
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+  assert.deepEqual(result.state, workspace.scheduleDiscovery);
+});
+
+test("model-assisted schedule fallback rechecks account memory privacy before every provider request", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings.fallbackModels = ["adrian-local-fallback"];
+  let policyChecks = 0;
+  let routeCalls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    authorizeSavedContext: async () => ++policyChecks === 1 ? { ok: true } : { ok: false, error: "suspended after first attempt" },
+    route: async () => {
+      routeCalls++;
+      return { ok: false, error: "temporary provider failure" } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.equal(policyChecks, 2);
+  assert.equal(routeCalls, 1, "the fallback must not receive saved conversation context after suspension");
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+});
+
 test("model review uses conversation summaries to retain older cross-chat source messages", async () => {
   const workspace = workspaceWithMessages();
   const start = Date.parse(now) - 120 * 60_000;
