@@ -12,6 +12,7 @@ import {
   MAX_VIDEO_FRAMES,
   REALTIME_NATIVE_INPUT_IMAGE,
   SCREEN_FRAME_INTERVAL_MS,
+  createScreenFrameDispatcher,
   dispatchTextFileAttachment,
   dispatchVisionAttachment,
   validateAttachment,
@@ -103,6 +104,18 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   );
 
   const screenRef = useRef<FrameStreamHandle | null>(null);
+  const liveStateRef = useRef({
+    active: live.active,
+    phase: live.state.phase,
+    sendText: live.sendText,
+    attachImageContext: live.attachImageContext,
+  });
+  liveStateRef.current = {
+    active: live.active,
+    phase: live.state.phase,
+    sendText: live.sendText,
+    attachImageContext: live.attachImageContext,
+  };
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -272,11 +285,18 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
       props.onNotice?.("Starting live voice for screen share…");
       await ensureLive();
     }
+    const screenDispatcher = createScreenFrameDispatcher({
+      getLiveState: () => ({
+        active: liveStateRef.current.active,
+        phase: liveStateRef.current.phase,
+      }),
+      sendText: (text) => liveStateRef.current.sendText(text),
+      attachImageContext: (jpeg, caption) => liveStateRef.current.attachImageContext(jpeg, caption),
+    });
     const handle = await startMediaFrameStream(
       opened.stream,
       async (b64) => {
-        void b64;
-        if (live.active) live.sendText("(Live screen frame received — describe if relevant.)");
+        screenDispatcher.dispatch(b64);
       },
       SCREEN_FRAME_INTERVAL_MS,
     );

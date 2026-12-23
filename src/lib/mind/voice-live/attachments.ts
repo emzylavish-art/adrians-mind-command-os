@@ -4,6 +4,8 @@
  * callers must use chat/vision fallback.
  */
 
+import type { LiveVoicePhase } from "./types.ts";
+
 export const MAX_ATTACH_BYTES = 4_000_000;
 export const MAX_TEXT_FILE_CHARS = 4_000;
 export const MAX_VIDEO_FRAMES = 8;
@@ -180,4 +182,81 @@ export function dispatchTextFileAttachment(params: {
       : `Attached ${params.fileName} to normal chat (live was off).`,
   );
   return { deliveredTo: "chat", payload };
+}
+
+export const SCREEN_FRAME_PROMPT = "(Live screen frame received — describe if relevant.)";
+
+export type ScreenFrameSkipReason =
+  | "empty"
+  | "inactive"
+  | "phase_busy"
+  | "inflight"
+  | "unchanged"
+  | "send_failed";
+
+export type ScreenFrameDispatchResult =
+  | { sent: true; dropped: number }
+  | { sent: false; reason: ScreenFrameSkipReason; dropped: number };
+
+/**
+ * Only dispatch periodic screen frames while the live session is open and idle
+ * (`"listening"` or `"muted"`). Avoids spamming during `"connecting"` /
+ * `"reconnecting"` (including 1013 retry backoffs) or interrupting active turns.
+ */
+export function isScreenFramePhaseReady(phase: LiveVoicePhase): boolean {
+  return phase === "listening" || phase === "muted";
+}
+
+/**
+ * Stateful, ref-friendly dispatcher for periodic live screen-share frames.
+ * - Reads live `active` / `phase` via getter on every frame (prevents stale React closures).
+ * - Gates concurrent sends with `FrameGate` (`beginFrame` / `endFrame`).
+ * - Skips identical consecutive frames so a static screen does not flood the speak path.
+ * - Passes the captured JPEG to `attachImageContext(b64)` with no caption (no double-send).
+ */
+export function createScreenFrameDispatcher(params: {
+  gate?: FrameGate;
+  getLiveState: () => { active: boolean; phase: LiveVoicePhase };
+  sendText: (text: string) => boolean;
+  attachImageContext?: (jpegBase64: string, caption?: string) => ImageContextResult;
+  prompt?: string;
+}): {
+  readonly gate: FrameGate;
+  dispatch: (jpegBase64: string) => ScreenFrameDispatchResult;
+  reset: () => void;
+} {
+  const gate = params.gate ?? createFrameGate();
+  const prompt = params.prompt ?? SCREEN_FRAME_PROMPT;
+  let lastSentFrame: string | null = null;
+
+  return {
+    gate,
+    dispatch(jpegBase64: string): ScreenFrameDispatchResult {
+      if (!jpegBase64) return { sent: false, reason: "empty", dropped: gate.dropped };
+      const { active, phase } = params.getLiveState();
+      if (!active) return { sent: false, reason: "inactive", dropped: gate.dropped };
+      if (!isScreenFramePhaseReady(phase)) {
+        return { sent: false, reason: "phase_busy", dropped: gate.dropped };
+      }
+      if (jpegBase64 === lastSentFrame) {
+        return { sent: false, reason: "unchanged", dropped: gate.dropped };
+      }
+      if (!beginFrame(gate)) {
+        return { sent: false, reason: "inflight", dropped: gate.dropped };
+      }
+      try {
+        const ok = params.sendText(prompt);
+        if (!ok) return { sent: false, reason: "send_failed", dropped: gate.dropped };
+        lastSentFrame = jpegBase64;
+        params.attachImageContext?.(jpegBase64);
+        return { sent: true, dropped: gate.dropped };
+      } finally {
+        endFrame(gate);
+      }
+    },
+    reset() {
+      lastSentFrame = null;
+      gate.inflight = false;
+    },
+  };
 }

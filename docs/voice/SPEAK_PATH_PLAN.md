@@ -2582,3 +2582,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live` and `live-voice-bar`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 520.8 ms, `pipecat_ws` 15.2 ms, `whisper_loop` 4.1 ms, `xai_realtime` 0.9 ms, `whisper_loop_fast` 149.5 ms).
 - **Honest scope note**: Cycle 497 attachment and hook tests run in Node without a mounted React DOM; the live loopback tests inside the 88-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.2% < 90%; not pushed).
+
+### Cycle 498 (20261223T214029Z) — Screen-Share Frame Dispatcher Hardening (Stale Closure, Phase/1013 Guard, FrameGate & Static-Frame Dedupe)
+- **Fixes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    1. Added `SCREEN_FRAME_PROMPT`, `isScreenFramePhaseReady(phase)`, and `createScreenFrameDispatcher(params)`.
+    2. `isScreenFramePhaseReady()` permits periodic screen frames only in `"listening"` and `"muted"`, preventing screen frames from spamming `sendText` during `"connecting"` / `"reconnecting"` (including `1013` retry backoffs) or interrupting active turns (`"user_speaking"`, `"thinking"`, `"assistant_speaking"`, `"interrupted"`).
+    3. `createScreenFrameDispatcher()` reads `active` / `phase` via a live getter on every frame (eliminating stale React closures), enforces `FrameGate` (`beginFrame` / `endFrame`), deduplicates unchanged consecutive JPEG frames (without poisoning the cache on `send_failed`), and forwards accepted frames to `attachImageContext(jpegBase64)` with `caption: undefined` (preserving single-turn delivery).
+  - `src/components/mind/live-voice-bar/live-voice-bar.tsx`:
+    1. Added `liveStateRef` synced each render (`active`, `phase`, `sendText`, `attachImageContext`) and wired `toggleScreen()`'s `startMediaFrameStream` callback to `createScreenFrameDispatcher`, fixing the bug where starting screen share while live was off captured `live.active === false` permanently and discarded captured frames.
+- **Tests**:
+  - `src/lib/mind/voice-live/attachments.test.ts`: Added unit test (**1.01 ms**; `live-voice attachments` suite **12.62 ms**) covering `isScreenFramePhaseReady()`, empty/inactive skips, late live activation without stale closure, `"connecting"` / `"reconnecting"` / `"assistant_speaking"` / `"thinking"` phase guards, `send_failed` retryability, static-frame dedupe, `FrameGate` contention drop counting, `"muted"` delivery, and `reset()`.
+- **Verification**:
+  - `node --test --experimental-strip-types src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **89/89 passed across 9 suites in 93.12 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 473.8 ms, `pipecat_ws` 68.1 ms, `whisper_loop` 5.4 ms, `xai_realtime` 0.7 ms, `whisper_loop_fast` 46.3 ms).
+- **Honest scope note**: Cycle 498 screen-frame dispatcher tests run in Node without a mounted React DOM or live browser `getDisplayMedia` capture; the live loopback tests inside the 89-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.5% < 90%; not pushed).

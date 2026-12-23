@@ -4,7 +4,10 @@ import {
   beginFrame,
   buildVisionFallbackPrompt,
   createFrameGate,
+  createScreenFrameDispatcher,
   dispatchTextFileAttachment,
+  isScreenFramePhaseReady,
+  SCREEN_FRAME_PROMPT,
   dispatchVisionAttachment,
   endFrame,
   REALTIME_NATIVE_INPUT_IMAGE,
@@ -276,5 +279,83 @@ describe("live-voice attachments", () => {
     assert.equal(chat.length, 2);
     assert.equal(chat[1].name, "log.txt");
     assert.match(notices[2], /live was off/);
+  });
+
+  it("createScreenFrameDispatcher guards connecting/1013/busy phases, avoids stale active closures, dedupes static frames, and enforces FrameGate", () => {
+    let active = false;
+    let phase: "off" | "connecting" | "reconnecting" | "listening" | "user_speaking" | "thinking" | "assistant_speaking" | "muted" | "error" = "off";
+    let transportReady = false;
+    const sent: string[] = [];
+    const attached: Array<{ jpeg: string; caption: string | undefined }> = [];
+
+    const dispatcher = createScreenFrameDispatcher({
+      getLiveState: () => ({ active, phase }),
+      sendText: (text) => {
+        if (!transportReady) return false;
+        sent.push(text);
+        return true;
+      },
+      attachImageContext: (jpeg, caption) => {
+        attached.push({ jpeg, caption });
+        return { native: false, captionSent: false, note: "fallback" };
+      },
+    });
+
+    // Ready phase predicate
+    assert.equal(isScreenFramePhaseReady("listening"), true);
+    assert.equal(isScreenFramePhaseReady("muted"), true);
+    for (const busy of ["off", "connecting", "reconnecting", "user_speaking", "thinking", "assistant_speaking", "interrupted", "error"] as const) {
+      assert.equal(isScreenFramePhaseReady(busy), false);
+    }
+
+    // 1. Empty frame or inactive session -> skipped
+    assert.deepEqual(dispatcher.dispatch(""), { sent: false, reason: "empty", dropped: 0 });
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "inactive", dropped: 0 });
+
+    // 2. Live starts after dispatcher was created (no stale closure!), but still connecting / 1013 reconnecting -> phase_busy
+    active = true;
+    phase = "connecting";
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "phase_busy", dropped: 0 });
+    phase = "reconnecting";
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "phase_busy", dropped: 0 });
+
+    // 3. Active turn phases (user_speaking, thinking, assistant_speaking) -> phase_busy (never interrupts speak path)
+    phase = "assistant_speaking";
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "phase_busy", dropped: 0 });
+    phase = "thinking";
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "phase_busy", dropped: 0 });
+    assert.equal(sent.length, 0);
+
+    // 4. Listening, but transport temporarily rejects sendText -> send_failed and does NOT poison dedupe cache
+    phase = "listening";
+    transportReady = false;
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "send_failed", dropped: 0 });
+    assert.equal(sent.length, 0);
+
+    // 5. Transport opens -> frameA now succeeds once, passes JPEG to attachImageContext without caption
+    transportReady = true;
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: true, dropped: 0 });
+    assert.deepEqual(sent, [SCREEN_FRAME_PROMPT]);
+    assert.deepEqual(attached, [{ jpeg: "frameA", caption: undefined }]);
+
+    // 6. Static screen (same base64) -> deduped as unchanged
+    assert.deepEqual(dispatcher.dispatch("frameA"), { sent: false, reason: "unchanged", dropped: 0 });
+    assert.equal(sent.length, 1);
+
+    // 7. FrameGate contention -> dropped count increments
+    dispatcher.gate.inflight = true;
+    assert.deepEqual(dispatcher.dispatch("frameB"), { sent: false, reason: "inflight", dropped: 1 });
+    dispatcher.gate.inflight = false;
+
+    // 8. Muted mic while sharing screen with new frame -> succeeds
+    phase = "muted";
+    assert.deepEqual(dispatcher.dispatch("frameB"), { sent: true, dropped: 1 });
+    assert.equal(sent.length, 2);
+    assert.deepEqual(attached[1], { jpeg: "frameB", caption: undefined });
+
+    // 9. Reset clears dedupe cache
+    dispatcher.reset();
+    assert.deepEqual(dispatcher.dispatch("frameB"), { sent: true, dropped: 1 });
+    assert.equal(sent.length, 3);
   });
 });
