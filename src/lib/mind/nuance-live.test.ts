@@ -208,4 +208,17 @@ test("a Nuance mint whose 2xx body read times out records an outage", async () =
   const timedOutResult = await mintNuanceSession(input(timedOut));
   assert.equal(timedOutResult.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const controller = new AbortController();
+  const normalizedAbort = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    text: async () => {
+      controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const normalized = await mintNuanceSession({ ...input(normalizedAbort), signal: controller.signal });
+  assert.equal(normalized.ok, false);
+  assert.match(normalized.error, /timed out/i);
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized body timeout must reopen the half-open Nuance circuit");
 });
