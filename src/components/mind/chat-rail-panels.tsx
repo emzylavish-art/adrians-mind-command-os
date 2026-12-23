@@ -74,7 +74,7 @@ export function ChatConnectionsRail({
   connectedServices: Array<{ name: string; state: string; tone: string }>;
   systemStatus: { rows: Array<{ name: string; state: string; ok: boolean }> };
 }) {
-  const visibleServices = connectedServices.filter((item) => item.tone === "ok" || item.name === "MCP");
+  const visibleServices = connectedServices.filter((item) => item.tone === "ok" || item.name === "MCP" || item.name === "Notion");
   if (!visibleServices.length && !systemStatus.rows.some((row) => row.ok)) return null;
   return (
     <details className="rail-pack">

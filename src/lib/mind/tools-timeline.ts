@@ -129,8 +129,12 @@ export function connectedServicesRail(input: {
         : { name: "Grok", state: "Checking", tone: "muted" as const };
   const notion =
     input.notionState === "connected"
-      ? { name: "Notion", state: "Connected", tone: "ok" as const }
-      : { name: "Notion", state: "Not connected", tone: "danger" as const };
+      ? { name: "Notion", state: "Setup reported; access unverified", tone: "muted" as const }
+      : input.notionState === "disconnected"
+        ? { name: "Notion", state: "Disconnected", tone: "danger" as const }
+        : input.notionState === "unconfigured"
+          ? { name: "Notion", state: "Not configured", tone: "danger" as const }
+          : { name: "Notion", state: "Status unavailable", tone: "muted" as const };
   return [
     grok,
     notion,

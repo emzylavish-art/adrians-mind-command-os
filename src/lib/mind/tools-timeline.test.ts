@@ -99,3 +99,12 @@ it("MCP rail distinguishes list state from a connection result", () => {
   assert.equal(mcp("ready", true)?.state, "Saved ready; reachability unverified");
   assert.equal(mcp("ready", true)?.tone, "muted");
 });
+
+it("Notion rail reports setup without claiming live access or interpreting missing status as disconnection", () => {
+  const notion = (state: string | null) => connectedServicesRail({ grokConfigured: null, mcpConnected: false, notionState: state }).find(item => item.name === "Notion");
+  assert.deepEqual(notion("connected"), { name: "Notion", state: "Setup reported; access unverified", tone: "muted" });
+  assert.equal(notion("disconnected")?.state, "Disconnected");
+  assert.equal(notion("unconfigured")?.state, "Not configured");
+  assert.equal(notion(null)?.state, "Status unavailable");
+  assert.equal(notion("unexpected")?.state, "Status unavailable");
+});
