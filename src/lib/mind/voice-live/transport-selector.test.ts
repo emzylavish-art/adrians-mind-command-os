@@ -5452,6 +5452,353 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("falls back to xAI Realtime on bounded 1013 exhaustion when allowFallback is true, and negotiates mid-1013-backoff setWireSampleRate(8000) live under 4G FIFO jitter (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const srv = net.createServer();
+    const port = await new Promise<number>((resolve, reject) => {
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
+      });
+    });
+
+    const proc = spawn(
+      venvPython,
+      [
+        wsServerPy,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+      ],
+      {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+      },
+    );
+
+    let seed = 492;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+    const schedule = (fn: () => void, ms: number) => {
+      const id = setTimeout(() => {
+        allTimers.delete(id);
+        fn();
+      }, ms);
+      allTimers.add(id);
+    };
+
+    let blockerWs: WebSocket | null = null;
+    try {
+      assert.equal(await waitForPort(port, 20_000), true, "ws_server.py did not open TCP port");
+
+      const makeJitterSocketFactory = (on1013?: () => void) => {
+        return (url: string): PipecatSocketLike => {
+          const real = new WebSocket(url);
+          real.binaryType = "arraybuffer";
+          const listeners = new Map<string, Set<(ev: unknown) => void>>();
+          const emit = (type: string, ev: unknown) => {
+            const set = listeners.get(type);
+            if (!set) return;
+            for (const fn of [...set]) fn(ev);
+          };
+          let sendChainAt = Date.now();
+          let recvChainAt = Date.now();
+          const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+            const now = Date.now();
+            const prev = dir === "send" ? sendChainAt : recvChainAt;
+            const target = Math.max(now + nextJitterMs(), prev);
+            if (dir === "send") sendChainAt = target;
+            else recvChainAt = target;
+            schedule(fn, Math.max(0, target - now));
+          };
+          real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv"));
+          real.addEventListener("message", (ev) => scheduleFifo(() => emit("message", ev), "recv"));
+          real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+          real.addEventListener("close", (ev) => {
+            if (ev.code === 1013) on1013?.();
+            scheduleFifo(() => emit("close", { code: ev.code, reason: ev.reason }), "recv");
+          });
+          return {
+            get readyState() {
+              return real.readyState;
+            },
+            get binaryType() {
+              return real.binaryType;
+            },
+            set binaryType(v: string) {
+              real.binaryType = v as BinaryType;
+            },
+            send(data: string | ArrayBuffer | Uint8Array) {
+              const payload =
+                typeof data === "string"
+                  ? data
+                  : data instanceof Uint8Array
+                    ? new Uint8Array(data)
+                    : data.slice(0);
+              scheduleFifo(() => {
+                if (real.readyState === WebSocket.OPEN) real.send(payload);
+              }, "send");
+            },
+            close(code?: number, reason?: string) {
+              try {
+                real.close(code, reason);
+              } catch {
+                /* ignore */
+              }
+            },
+            addEventListener(type: string, listener: (ev: unknown) => void) {
+              let set = listeners.get(type);
+              if (!set) {
+                set = new Set();
+                listeners.set(type, set);
+              }
+              set.add(listener);
+            },
+            removeEventListener(type: string, listener: (ev: unknown) => void) {
+              listeners.get(type)?.delete(listener);
+            },
+          };
+        };
+      };
+
+      // Phase A: Hold server slot with blockerWs; allowFallback: true must fall back to xai_realtime on bounded 1013 exhaustion
+      blockerWs = new WebSocket(`ws://127.0.0.1:${port}`);
+      await new Promise<void>((resolve, reject) => {
+        blockerWs!.addEventListener("open", () => resolve(), { once: true });
+        blockerWs!.addEventListener("error", () => reject(new Error("blockerWs failed")), { once: true });
+      });
+
+      let fallback1013Count = 0;
+      let xaiStarts = 0;
+      const notices: string[] = [];
+      const resolutions: VoiceTransportResolution[] = [];
+      let resolveFallbackDone: (() => void) | null = null;
+      const fallbackDoneP = new Promise<void>((r) => {
+        resolveFallbackDone = r;
+      });
+
+      const fallbackCtrl = new VoiceTransportController(
+        {
+          onNotice: (msg) => notices.push(msg),
+          onTransportChange: (res) => resolutions.push(res),
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          wireSampleRate: 16_000,
+          allowFallback: true,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: {
+            skipMic: true,
+            socketFactory: makeJitterSocketFactory(() => {
+              fallback1013Count += 1;
+            }),
+          },
+          createXaiSession: (handlers) => {
+            const fake = makeFakeXai(handlers);
+            const origStart = fake.start.bind(fake);
+            fake.start = async () => {
+              xaiStarts += 1;
+              await origStart();
+              resolveFallbackDone?.();
+            };
+            return fake;
+          },
+        },
+      );
+
+      await fallbackCtrl.start();
+      await fallbackDoneP;
+
+      assert.equal(fallback1013Count, 4, `expected 4 genuine 1013 closes before fallback, got ${fallback1013Count}`);
+      assert.equal(xaiStarts, 1, "xai_realtime fallback must start exactly once after 1013 exhaustion");
+      assert.equal(fallbackCtrl.transport, "xai_realtime");
+      assert.equal(fallbackCtrl.mode, "xai_realtime");
+      assert.ok(fallbackCtrl.resolution.fallbackReason && /1013/.test(fallbackCtrl.resolution.fallbackReason));
+      assert.ok(notices.some((n) => /falling back to xAI Realtime/i.test(n)));
+      assert.ok(resolutions.some((r) => r.transport === "xai_realtime" && r.fallbackReason !== null));
+      fallbackCtrl.end();
+
+      // Phase B: Trigger one 1013 close, call ctrl.setWireSampleRate(8000) mid-1013-backoff (without tearing down session),
+      // release blockerWs, and verify live 8 kHz Piper TTS + mid-TTS barge-in + Turn-2 recovery
+      let backoff1013Count = 0;
+      let socketsOpenedB = 0;
+      const negotiatedRatesB: (number | null)[] = [];
+      const turn1Chunks: Array<{ bytes: number; rate: number }> = [];
+      const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+      let bargeAck: { id: string; ackMs: number | null } | null = null;
+      let phaseB: "wait_1013" | "wait_8k" | "turn1" | "barge" | "turn2" = "wait_1013";
+      let resolveFirst1013: (() => void) | null = null;
+      let resolveAck8k: (() => void) | null = null;
+      let resolveTurn1: (() => void) | null = null;
+      let resolveBarge: (() => void) | null = null;
+      let resolveTurn2: (() => void) | null = null;
+
+      const baseFactoryB = makeJitterSocketFactory(() => {
+        backoff1013Count += 1;
+        if (backoff1013Count === 1 && resolveFirst1013) {
+          const fn = resolveFirst1013;
+          resolveFirst1013 = null;
+          fn();
+        }
+      });
+
+      const playbackRatesB: number[] = [];
+      const fakePlaybackB = {
+        playDeltaBase64: async (_b64: string, sampleRate?: number) => {
+          playbackRatesB.push(sampleRate ?? 0);
+        },
+        interrupt: () => {},
+        close: () => {},
+      };
+
+      const recoveryCtrl = new VoiceTransportController(
+        {
+          onNegotiatedWireSampleRateChange: (sr) => {
+            negotiatedRatesB.push(sr);
+            if (phaseB === "wait_8k" && sr === 8_000 && resolveAck8k) {
+              const fn = resolveAck8k;
+              resolveAck8k = null;
+              fn();
+            }
+          },
+          onAudioChunk: (buf, sr) => {
+            if (phaseB === "turn1") {
+              turn1Chunks.push({ bytes: buf.byteLength, rate: sr });
+              if (turn1Chunks.length >= 4 && resolveTurn1) {
+                const fn = resolveTurn1;
+                resolveTurn1 = null;
+                fn();
+              }
+            } else if (phaseB === "turn2") {
+              turn2Chunks.push({ bytes: buf.byteLength, rate: sr });
+              if (turn2Chunks.length >= 2 && resolveTurn2) {
+                const fn = resolveTurn2;
+                resolveTurn2 = null;
+                fn();
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phaseB === "barge" && resolveBarge) {
+              bargeAck = { id: info.id, ackMs: info.ackMs };
+              const fn = resolveBarge;
+              resolveBarge = null;
+              fn();
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          wireSampleRate: 16_000,
+          allowFallback: false,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlaybackB,
+            socketFactory: (url) => {
+              socketsOpenedB += 1;
+              return baseFactoryB(url);
+            },
+          },
+        },
+      );
+
+      const first1013P = new Promise<void>((r) => {
+        resolveFirst1013 = r;
+      });
+      await recoveryCtrl.start();
+      await first1013P;
+      // Wait briefly for FIFO-delayed close event to put session into connecting backoff
+      await new Promise((r) => setTimeout(r, 65));
+
+      phaseB = "wait_8k";
+      const ack8kP = new Promise<void>((r) => {
+        resolveAck8k = r;
+      });
+      // Switch wireSampleRate to 8000 Hz mid-1013 backoff (must NOT tear down/recreate session)
+      assert.equal(await recoveryCtrl.setWireSampleRate(8_000), 8_000);
+
+      // Release blockerWs so the next retry succeeds directly at 8000 Hz
+      const blockerClosedP = new Promise<void>((r) =>
+        blockerWs!.addEventListener("close", () => r(), { once: true }),
+      );
+      blockerWs.close(1000, "release-slot-492");
+      await blockerClosedP;
+      blockerWs = null;
+
+      await ack8kP;
+      assert.equal(recoveryCtrl.negotiatedWireSampleRate, 8_000);
+      assert.ok(socketsOpenedB <= 4, `expected <= 4 sockets with in-place mid-backoff rate switch, got ${socketsOpenedB}`);
+
+      // Live 8 kHz Piper TTS turn
+      const turn1P = new Promise<void>((r) => {
+        resolveTurn1 = r;
+      });
+      phaseB = "turn1";
+      assert.equal(recoveryCtrl.sendText("Count slowly from one to fifteen in full English words."), true);
+      await turn1P;
+      assert.ok(turn1Chunks.length >= 4 && turn1Chunks.every((c) => c.rate === 8_000 && c.bytes === 640));
+      assert.ok(playbackRatesB.length >= 4 && playbackRatesB.every((r) => r === 8_000));
+
+      // Mid-TTS barge-in (< 500 ms) + Turn-2 recovery at 8 kHz
+      const bargeP = new Promise<void>((r) => {
+        resolveBarge = r;
+      });
+      phaseB = "barge";
+      assert.equal(recoveryCtrl.sendBargeIn("bi-mid-backoff-492"), "bi-mid-backoff-492");
+      await bargeP;
+      assert.ok(
+        bargeAck && bargeAck.ackMs !== null && bargeAck.ackMs < 500,
+        `expected barge-in ack < 500 ms, got ${JSON.stringify(bargeAck)}`,
+      );
+
+      const turn2P = new Promise<void>((r) => {
+        resolveTurn2 = r;
+      });
+      phaseB = "turn2";
+      assert.equal(recoveryCtrl.sendText("Say ok."), true);
+      await turn2P;
+      assert.ok(turn2Chunks.length >= 2 && turn2Chunks.every((c) => c.rate === 8_000 && c.bytes === 640));
+
+      recoveryCtrl.end();
+      assert.equal(recoveryCtrl.isActive, false);
+    } finally {
+      if (blockerWs && blockerWs.readyState !== WebSocket.CLOSED) {
+        try {
+          blockerWs.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {

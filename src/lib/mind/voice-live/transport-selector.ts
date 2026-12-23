@@ -459,6 +459,29 @@ export class VoiceTransportController {
           this.setNegotiatedWireSampleRate(sampleRate);
           this.handlers.onWireConfig?.(sampleRate);
         },
+        onTryAgainExhausted: (reason) => {
+          if (this.pipecatSession !== session) return;
+          if (this.activeTransport !== "pipecat") return;
+          this.lastPipecatError = reason;
+          if (this.deps.allowFallback) {
+            const gen = this.startGeneration;
+            this.fallbackReason = reason;
+            this.activeTransport = "xai_realtime";
+            this.activeMode = "xai_realtime";
+            this.emitResolution();
+            this.handlers.onNotice?.(
+              `Pipecat unavailable (${reason}); falling back to xAI Realtime.`,
+            );
+            const xai = this.ensureXaiSession();
+            void Promise.resolve(xai.start()).then(() => {
+              if (gen !== this.startGeneration) {
+                xai.end();
+              }
+            });
+            return;
+          }
+          this.handlers.onNotice?.(`Pipecat server busy (${reason}).`);
+        },
         onError: (msg) => {
           if (this.pipecatSession !== session) return;
           this.lastPipecatError = msg;

@@ -937,6 +937,58 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("fires onTryAgainExhausted on bounded 1013 exhaustion and preserves setWireSampleRate called mid-1013 backoff", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const exhaustedReasons: string[] = [];
+    const errors: string[] = [];
+    const session = new PipecatVoiceSession(
+      {
+        onTryAgainExhausted: (reason) => exhaustedReasons.push(reason),
+        onError: (msg) => errors.push(msg),
+      },
+      {
+        url: "ws://127.0.0.1:8765",
+        wireSampleRate: 16_000,
+        skipMic: true,
+        socketFactory: () => {
+          const sock = new FakePipecatSocket();
+          sockets.push(sock);
+          queueMicrotask(() => sock.openNow());
+          return sock as unknown as PipecatSocketLike;
+        },
+      },
+    );
+
+    // A. Bounded 1013 exhaustion fires onTryAgainExhausted once (after off) with zero onError
+    assert.equal(await session.start(), true);
+    sockets[0]!.close(1013);
+    for (let retryIdx = 1; retryIdx <= 3; retryIdx += 1) {
+      await new Promise((r) => setTimeout(r, 85));
+      sockets[retryIdx]!.close(1013);
+    }
+    assert.equal(session.currentPhase, "off");
+    assert.equal(exhaustedReasons.length, 1);
+    assert.match(exhaustedReasons[0]!, /1013/);
+    assert.deepEqual(errors, []);
+
+    // B. setWireSampleRate(8000) called during 1013 retry backoff (phase === "connecting", ws === null)
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 5);
+    sockets[4]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    assert.equal(session.setWireSampleRate(8_000), true);
+    assert.equal(session.wireSampleRate, 8_000);
+    await new Promise((r) => setTimeout(r, 95));
+    assert.equal(sockets.length, 6);
+    assert.equal(session.currentPhase, "listening");
+    const retriedSent = sockets[5]!.sentText.map((raw) => JSON.parse(raw));
+    assert.deepEqual(retriedSent[0], { type: "wire.config", sample_rate: 8_000 });
+    sockets[5]!.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    assert.equal(session.negotiatedSampleRate, 8_000);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

@@ -84,6 +84,7 @@ export type PipecatSessionHandlers = {
   onAudioChunk?: (pcm16: ArrayBuffer, sampleRate: number) => void;
   onInterrupted?: (info: PipecatInterruptedInfo) => void;
   onServerEvent?: (event: PipecatServerEvent) => void;
+  onTryAgainExhausted?: (reason: string) => void;
   onError?: (message: string) => void;
 };
 
@@ -267,10 +268,15 @@ export class PipecatVoiceSession {
                 }
               }
               this.playback?.interrupt();
-              const canRetry1013 =
+              const is1013BeforeNegotiation =
                 closeCode === WS_CLOSE_TRY_AGAIN_LATER &&
-                this.negotiatedWireSampleRate === null &&
+                this.negotiatedWireSampleRate === null;
+              const canRetry1013 =
+                is1013BeforeNegotiation &&
                 this.tryAgainRetries < MAX_TRY_AGAIN_RETRIES;
+              const exhausted1013 =
+                is1013BeforeNegotiation &&
+                this.tryAgainRetries >= MAX_TRY_AGAIN_RETRIES;
               this.resetTransientState();
               if (canRetry1013) {
                 this.tryAgainRetries += 1;
@@ -287,6 +293,11 @@ export class PipecatVoiceSession {
                 this.desiredPipelineMode = null;
                 this.muted = false;
                 this.setPhase("off");
+                if (exhausted1013) {
+                  this.handlers.onTryAgainExhausted?.(
+                    `Pipecat server busy (1013 Try Again Later) after ${MAX_TRY_AGAIN_RETRIES} retries`,
+                  );
+                }
               }
             }
           });
@@ -482,6 +493,12 @@ export class PipecatVoiceSession {
    */
   setWireSampleRate(sampleRate: number): boolean {
     if (sampleRate !== 16_000 && sampleRate !== 8_000) return false;
+    if (this.phase === "connecting" && (!this.ws || this.ws.readyState !== 1)) {
+      this.currentWireSampleRate = sampleRate;
+      this.negotiatedWireSampleRate = null;
+      this.wireConfigPending = true;
+      return true;
+    }
     if (!this.ws || this.ws.readyState !== 1) return false;
     if (
       sampleRate === this.currentWireSampleRate &&
