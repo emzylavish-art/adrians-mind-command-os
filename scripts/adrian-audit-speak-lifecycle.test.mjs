@@ -296,7 +296,7 @@ test("turn controls allow recording and stopping while the speaker is muted", ()
   const disabled = control.openingElement.attributes.properties.find((prop) => prop.name?.getText(stageSource) === "disabled");
   for (const selectedBusy of [true, false]) {
     assert.equal(bind(disabled.initializer.expression, stageSource, {
-      props: { selectedBusy }, connecting: false, recordingPending: false, asking: false, speakerMuted: true,
+      props: { selectedBusy }, connecting: false, recordingPending: false, asking: false, speakerMuted: true, tabReview: false,
     }), false);
   }
 });
@@ -423,10 +423,10 @@ test("speaker toggle reports a thrown browser cancellation without claiming mute
 test("speaker and volume controls apply output gain before notifying their parent", () => {
   const events = [], sharedAudioOutput = { setOutputVolume: value => events.push(['gain',value]) };
   const props = { onOutputSettings: (muted, volume) => events.push(['parent',muted,volume]) };
-  const toggle = callback(stageSource, "toggleSpeaker", { speakerMuted: false, speakerMutedRef: { current: false }, outputGeneration: { current: 0 }, setSpeakerMuted: () => {}, props, volume: 75, sharedAudioOutput, window: { speechSynthesis: { cancel: () => {} } }, setNotice: () => {} });
+  const toggle = callback(stageSource, "toggleSpeaker", { speechCutRef: { current: false }, speakerMuted: false, speakerMutedRef: { current: false }, outputGeneration: { current: 0 }, setSpeakerMuted: () => {}, props, volume: 75, sharedAudioOutput, window: { speechSynthesis: { cancel: () => {} } }, setNotice: () => {} });
   toggle(); assert.deepEqual(events.slice(0,2), [['gain',0],['parent',true,0.75]]);
   events.length=0;
-  const chooseVolume = callback(stageSource, "chooseVolume", { speakerMutedRef: { current: true }, setVolume: () => {}, props, sharedAudioOutput, preferenceStorage: { setItem: () => {} }, setNotice: () => {} });
+  const chooseVolume = callback(stageSource, "chooseVolume", { speechCutRef: { current: false }, volume: 75, speakerMutedRef: { current: true }, setVolume: () => {}, props, sharedAudioOutput, preferenceStorage: { setItem: () => {} }, setNotice: () => {} });
   chooseVolume(25); assert.deepEqual(events.slice(0,2), [['gain',0],['parent',true,0.25]]);
 });
 
@@ -442,10 +442,10 @@ test("Speak emergency control still requests protection when local cleanup throw
     const calls = []; let notice = "";
     const step = (name) => () => { calls.push(name); if (failing === name) throw Error("fixture failure"); };
     const cut = callback(stageSource, "cutSpeech", {
-      speechCutRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 },
+      speechCutRef: { current: false }, speechCutReason: { current: null }, tabReviewRef: { current: false }, setTabReview: () => {}, haltedRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 },
       stopVideo: step("video"), sharedAudioOutput: { interrupt: step("audio") },
       props: { onStopSelected: step("selected"), onEmergencyStop: step("protection") },
-      window: { speechSynthesis: { cancel: step("browser") } }, setReply: () => {}, setConnecting: () => {}, setNotice: (value) => { notice = value; },
+      window: { speechSynthesis: { cancel: step("browser") } }, setReply: () => {}, setConnecting: () => {}, setAsking: () => {}, setNotice: (value) => { notice = value; },
     });
     cut("owner"); assert.deepEqual(calls, ["video", "audio", "selected", "browser", "protection"]);
     assert.match(notice, /stop requested/i); assert.match(notice, /local stop action failed/i); assert.match(notice, /not independently confirmed/i);
@@ -471,9 +471,9 @@ test("Speak emergency control does not claim a missing or throwing protection ca
   for (const onEmergencyStop of [undefined, () => { throw Error("fixture failure"); }]) {
     let notice = "";
     const cut = callback(stageSource, "cutSpeech", {
-      speechCutRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 },
+      speechCutRef: { current: false }, speechCutReason: { current: null }, tabReviewRef: { current: false }, setTabReview: () => {}, haltedRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 },
       stopVideo: () => {}, sharedAudioOutput: { interrupt: () => {} }, props: { onEmergencyStop },
-      window: { speechSynthesis: { cancel: () => {} } }, setReply: () => {}, setConnecting: () => {}, setNotice: (value) => { notice = value; },
+      window: { speechSynthesis: { cancel: () => {} } }, setReply: () => {}, setConnecting: () => {}, setAsking: () => {}, setNotice: (value) => { notice = value; },
     });
     cut("owner"); assert.match(notice, /could not be requested/); assert.match(notice, /shutdown are unconfirmed/);
   }
@@ -557,4 +557,63 @@ test("Speak personality feedback distinguishes current chat selection from persi
     assert.equal(updates, activeId ? 1 : 0); assert.doesNotMatch(notice, /is saved/);
     assert.match(notice, activeId ? /Workspace saving is separate/ : /No active chat was changed/);
   }
+});
+
+test("returning to a cached page releases only the tab interruption, without restarting voice", () => {
+  const effect = find(stageSource, node => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[0]?.getText(stageSource).includes('window.addEventListener("pageshow", restore)'));
+  const handlers = new Map(), ref = { current: null }, cut = { current: false }, halted = { current: false }, notices = [], requested = [];
+  const context = { props: { open: true }, speechCutReason: ref, speechCutRef: cut, tabReviewRef: { current: false }, haltedRef: halted, setNotice: value => notices.push(value), cutSpeechRef: { current: reason => { requested.push(reason); ref.current = reason; cut.current = true; } }, window: { addEventListener: (name, fn) => handlers.set(name, fn), removeEventListener: name => handlers.delete(name) } };
+  const cleanup = bind(effect.arguments[0], stageSource, context)();
+  handlers.get("pagehide")(); assert.equal(cut.current, true); handlers.get("pageshow")();
+  assert.equal(cut.current, false); assert.equal(ref.current, null); assert.deepEqual(requested, ["tab"]); assert.match(notices.at(-1), /Nothing restarts automatically/);
+  ref.current = "owner"; cut.current = true; handlers.get("pageshow")(); assert.equal(cut.current, true);
+  ref.current = "tab"; halted.current = true; handlers.get("pageshow")(); assert.equal(cut.current, true);
+  cleanup(); assert.equal(handlers.size, 0);
+});
+
+test("an owner stop reason is not replaced by a later page hide", () => {
+  const context = { speechCutRef: { current: false }, speechCutReason: { current: null }, tabReviewRef: { current: false }, setTabReview: () => {}, haltedRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 }, stopVideo: () => {}, sharedAudioOutput: { interrupt: () => {} }, props: { onEmergencyStop: () => {} }, window: { speechSynthesis: { cancel: () => {} } }, setReply: () => {}, setConnecting: () => {}, setAsking: () => {}, setNotice: () => {} };
+  const cut = callback(stageSource, "cutSpeech", context); cut("owner"); cut("tab"); assert.equal(context.speechCutReason.current, "owner");
+});
+
+test("confirmed local release clears an owner interruption but an active stop does not", () => {
+  const effect = find(stageSource, node => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[1]?.getText(stageSource) === "[props.halted]" && node.arguments[0]?.getText(stageSource).includes("previousHalted.current"));
+  const context = { props: { halted: true }, previousHalted: { current: true }, speechCutReason: { current: "owner" }, speechCutRef: { current: true }, tabReviewRef: { current: false }, setNotice: () => {} };
+  const apply = bind(effect.arguments[0], stageSource, context); apply(); assert.equal(context.speechCutRef.current, true);
+  context.props.halted = false; apply(); assert.equal(context.speechCutRef.current, false); assert.equal(context.speechCutReason.current, null);
+});
+
+test("failed tab cleanup remains gated on return and acknowledgment is not reconciliation", () => {
+  const effect = find(stageSource, node => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[0]?.getText(stageSource).includes('window.addEventListener("pageshow", restore)'));
+  const handlers = new Map(), reason = { current: "tab" }, cut = { current: true }, review = { current: true }, halted = { current: false }, notices = [];
+  const context = { props: { open: true }, speechCutReason: reason, speechCutRef: cut, tabReviewRef: review, haltedRef: halted, setNotice: value => notices.push(value), cutSpeechRef: { current: () => {} }, window: { addEventListener: (name, fn) => handlers.set(name, fn), removeEventListener: name => handlers.delete(name) } };
+  bind(effect.arguments[0], stageSource, context)(); handlers.get("pageshow")();
+  assert.equal(cut.current, true); assert.equal(review.current, true); assert.match(notices.at(-1), /shutdown remains unconfirmed/);
+  const button = find(stageSource, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(stageSource) === "button" && node.getText(stageSource).includes("I checked my devices; allow a manual retry"));
+  const attr = button.openingElement.attributes.properties.find(node => ts.isJsxAttribute(node) && node.name.text === "onClick"); assert.ok(attr?.initializer?.expression);
+  const acknowledge = bind(attr.initializer.expression, stageSource, { ...context, setTabReview: () => {} });
+  halted.current = true; acknowledge(); assert.equal(cut.current, true);
+  halted.current = false; acknowledge(); assert.equal(cut.current, false); assert.equal(review.current, false); assert.match(notices.at(-1), /does not stop a device/);
+});
+
+test("release after failed owner cleanup preserves the manual review gate", () => {
+  const effect = find(stageSource, node => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[1]?.getText(stageSource) === "[props.halted]" && node.arguments[0]?.getText(stageSource).includes("previousHalted.current"));
+  const notices = [], context = { props: { halted: false }, previousHalted: { current: true }, speechCutReason: { current: "owner" }, speechCutRef: { current: true }, tabReviewRef: { current: true }, setNotice: value => notices.push(value) };
+  bind(effect.arguments[0], stageSource, context)(); assert.equal(context.speechCutRef.current, true); assert.equal(context.speechCutReason.current, "tab"); assert.match(notices[0], /unconfirmed/);
+});
+
+test("unconfirmed interruption blocks new Speak dispatches and mic unmute but permits mute", async () => {
+  let actions = 0;
+  const context = { line: "question", props: { onAsk: () => { actions++; }, signedIn: true, halted: false, freeOnly: false, live: false, selectedBusy: false, recording: false, onMicMute: () => { actions++; } }, asking: false, connecting: false, recordingPending: false, speechCutRef: { current: true }, setNotice: () => {} };
+  await callback(stageSource, "ask", context)(); await callback(stageSource, "startLive", context)(); await callback(stageSource, "startRecording", context)(); assert.equal(actions, 0);
+  const variable = find(stageSource, node => ts.isVariableDeclaration(node) && node.name.getText(stageSource) === "micProps");
+  const micProps = bind(variable.initializer, stageSource, { ...context, activation: "default" });
+  micProps.onMute(false); assert.equal(actions, 0); micProps.onMute(true); assert.equal(actions, 1);
+});
+
+test("unconfirmed media shutdown blocks unmute and volume increases", () => {
+  const calls = [], notices = [];
+  const context = { speechCutRef: { current: true }, speakerMuted: true, speakerMutedRef: { current: true }, volume: 50, outputGeneration: { current: 0 }, setSpeakerMuted: value => calls.push(["muted", value]), setVolume: value => calls.push(["volume", value]), sharedAudioOutput: { setOutputVolume: value => calls.push(["gain", value]) }, props: { onOutputSettings: () => {} }, preferenceStorage: { setItem: () => {} }, window: { speechSynthesis: { cancel: () => {} } }, setNotice: value => notices.push(value) };
+  callback(stageSource, "toggleSpeaker", context)(); callback(stageSource, "chooseVolume", context)(80);
+  assert.deepEqual(calls, []); assert.match(notices[0], /before unmuting/); assert.match(notices[1], /before raising volume/);
 });

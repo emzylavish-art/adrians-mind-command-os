@@ -179,10 +179,17 @@ export function SpeakStage(props: {
   const [volume, setVolume] = useState(100);
   const [recordingPending, setRecordingPending] = useState(false);
   const speechCutRef = useRef(false);
+  const speechCutReason = useRef<"owner" | "tab" | null>(null);
+  const tabReviewRef = useRef(false);
+  const [tabReview, setTabReview] = useState(false);
+  const haltedRef = useRef(Boolean(props.halted));
+  haltedRef.current = Boolean(props.halted);
+  const previousHalted = useRef(Boolean(props.halted));
   const cutSpeechRef = useRef<(reason: "owner" | "tab") => void>(() => undefined);
 
   function cutSpeech(reason: "owner" | "tab") {
     speechCutRef.current = true;
+    if (reason === "owner" || speechCutReason.current !== "owner") speechCutReason.current = reason;
     callGeneration.current++;
     mediaGeneration.current++;
     let cleanupFailed = false;
@@ -190,14 +197,16 @@ export function SpeakStage(props: {
       try { stop(); } catch { cleanupFailed = true; }
     }
     setReply("");
-    setConnecting(false);
+    setConnecting(false); setAsking(false);
     let stopRequestFailed = false;
     if (reason === "owner") {
       if (!props.onEmergencyStop) stopRequestFailed = true;
       else try { props.onEmergencyStop(); } catch { stopRequestFailed = true; }
     }
+    if (cleanupFailed || stopRequestFailed) { tabReviewRef.current = true; setTabReview(true); }
+    if (stopRequestFailed && !haltedRef.current) speechCutReason.current = "tab";
     setNotice(reason === "tab"
-      ? "Speech stop requested as the tab closes. Audio and capture shutdown are not confirmed."
+      ? "Speech stop requested as the page leaves. Audio and capture shutdown are not confirmed."
       : stopRequestFailed ? "Emergency stop could not be requested here. Check protection status immediately. Audio and capture shutdown are unconfirmed."
         : `Emergency stop requested. Check protection status; audio and capture shutdown are not independently confirmed.${cleanupFailed ? " A local stop action failed." : ""}`);
   }
@@ -205,22 +214,39 @@ export function SpeakStage(props: {
   cutSpeechRef.current = cutSpeech;
 
   function clearStop() {
-    speechCutRef.current = false;
+    speechCutRef.current = tabReviewRef.current;
+    speechCutReason.current = tabReviewRef.current ? "tab" : null;
     setReply("");
-    setNotice(null);
+    setNotice(tabReviewRef.current ? "Media shutdown remains unconfirmed. Check your devices before allowing a manual retry." : null);
     props.onClearStop?.();
   }
 
   useEffect(() => {
     if (!props.open) return;
     const cut = () => cutSpeechRef.current("tab");
+    const restore = () => {
+      if (speechCutReason.current !== "tab" || haltedRef.current) return;
+      if (tabReviewRef.current) { setNotice("Media shutdown remains unconfirmed. Check your devices before allowing a manual retry."); return; }
+      speechCutReason.current = null; speechCutRef.current = false;
+      setNotice("Speak was interrupted while the page was away. Nothing restarts automatically; start again when ready.");
+    };
     window.addEventListener("pagehide", cut);
     window.addEventListener("beforeunload", cut);
+    window.addEventListener("pageshow", restore);
     return () => {
       window.removeEventListener("pagehide", cut);
       window.removeEventListener("beforeunload", cut);
+      window.removeEventListener("pageshow", restore);
     };
   }, [props.open]);
+
+  useEffect(() => {
+    if (previousHalted.current && !props.halted) {
+      speechCutReason.current = tabReviewRef.current ? "tab" : null; speechCutRef.current = tabReviewRef.current;
+      if (tabReviewRef.current) setNotice("Media shutdown remains unconfirmed. Check your devices before allowing a manual retry.");
+    }
+    previousHalted.current = Boolean(props.halted);
+  }, [props.halted]);
 
   useEffect(() => {
     if (!props.open) { setReadAloudRate("saved"); return; }
@@ -323,7 +349,7 @@ export function SpeakStage(props: {
       if (tryStopVideo()) setNotice(null);
       return;
     }
-    if (!tryStopVideo()) return;
+    if (speechCutRef.current || !tryStopVideo()) return;
     const generation = ++mediaGeneration.current;
     const opened = next === "camera" ? await openCameraStream() : await openScreenStream();
     if (generation !== mediaGeneration.current || !openRef.current) {
@@ -365,7 +391,7 @@ export function SpeakStage(props: {
   async function startLive() {
     if (props.freeOnly) { setNotice("Free-only mode keeps xAI realtime voice off."); return; }
     if (!props.signedIn) { props.onSignIn(); return; }
-    if (props.halted || connecting || props.live || props.selectedBusy || asking) return;
+    if (speechCutRef.current || props.halted || connecting || props.live || props.selectedBusy || asking) return;
     const generation = callGeneration.current;
     setNotice(null);
     setConnecting(true);
@@ -381,7 +407,7 @@ export function SpeakStage(props: {
   }
 
   async function startRecording() {
-    if (recordingPending || props.recording || props.live || connecting || props.halted) return;
+    if (speechCutRef.current || recordingPending || props.recording || props.live || connecting || props.halted) return;
     const generation = mediaGeneration.current;
     setRecordingPending(true);
     try {
@@ -434,6 +460,7 @@ export function SpeakStage(props: {
 
   function chooseVolume(next: number) {
     const level = Math.min(100, Math.max(0, next));
+    if (speechCutRef.current && level > volume) { setNotice("Media shutdown is unconfirmed. Check your devices before raising volume."); return; }
     setVolume(level);
     sharedAudioOutput.setOutputVolume(speakerMutedRef.current ? 0 : level / 100);
     props.onOutputSettings?.(speakerMutedRef.current, level / 100);
@@ -456,6 +483,7 @@ export function SpeakStage(props: {
 
   function toggleSpeaker() {
     const next = !speakerMuted;
+    if (!next && speechCutRef.current) { setNotice("Media shutdown is unconfirmed. Check your devices before unmuting."); return; }
     speakerMutedRef.current = next;
     if (next) outputGeneration.current++;
     setSpeakerMuted(next);
@@ -472,7 +500,7 @@ export function SpeakStage(props: {
   async function ask() {
     const submitted = line;
     const text = submitted.trim() || (props.attachments?.length ? "Describe the attached image." : "");
-    if (!text || !props.onAsk || asking || props.selectedBusy || props.halted) return;
+    if (!text || !props.onAsk || asking || props.selectedBusy || props.halted || speechCutRef.current) return;
     if (!props.signedIn) { props.onSignIn(); return; }
     const generation = callGeneration.current, output = outputGeneration.current;
     const isCurrent = () => openRef.current && generation === callGeneration.current && !speechCutRef.current;
@@ -511,7 +539,7 @@ export function SpeakStage(props: {
   const attachedNames = props.attachments?.map((item) => item.name) ?? [];
   const transcript = [props.heard && `You: ${props.heard}`, (reply || props.spoken) && `Adrian: ${reply || props.spoken}`].filter(Boolean).join("\n");
 
-  const micProps = { push: activation === "push", live: Boolean(props.live), muted: props.micMuted, paused: Boolean(props.playbackPaused), onMute: props.onMicMute };
+  const micProps = { push: activation === "push", live: Boolean(props.live), muted: props.micMuted, paused: Boolean(props.playbackPaused), onMute: (muted: boolean) => { if (!muted && speechCutRef.current) return; props.onMicMute(muted); } };
   if (props.minimized) return createPortal(<>
     {props.operatorControls}
     <SpeakFloat status={status} reply={reply || props.spoken || ""}
@@ -573,7 +601,7 @@ export function SpeakStage(props: {
             </div>
           </section>
         ) : null}
-        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) props.onStopSelected?.(); else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
+        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) props.onStopSelected?.(); else if (speechCutRef.current) return; else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
         <label className="mx-auto mt-3 flex max-w-md flex-wrap items-center justify-center gap-2 text-sm">Read-aloud speed
           <select aria-label="Read-aloud speed" className="min-h-11 rounded-panel border border-line bg-bg px-2 text-fg" value={readAloudRate} onChange={(event) => {
             const next = event.target.value;
@@ -583,14 +611,19 @@ export function SpeakStage(props: {
           <span className="text-xs text-muted">Until Speak closes. Recorded replies only; browser speech changes on the next reply and may limit speed. Live calls are unchanged.</span>
         </label>
         {!props.live && props.selectedRoute && <p className="speak-call__transcript">{props.selectedRoute}. One recorded turn uses these selected stages. Playback and transcription are reported separately.</p>}
-        {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
+        {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
         {props.answerReceipt && <p className="speak-call__transcript">Answer from {props.answerReceipt}</p>}
         {props.callError && <p className="speak-call__transcript" role="alert">{props.callError}</p>}
         {props.recovery && <div className="speak-call__transcript" data-testid="speak-stage-recovery">
           {notice !== props.recovery.message && <p role="status">{props.recovery.message}</p>}
-          {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
+          {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { if (speechCutRef.current) return; setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
         </div>}
         {notice && !settingsOpen && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
+        {tabReview && !props.halted && speechCutReason.current === "tab" && <button type="button" className="min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => {
+          if (haltedRef.current || speechCutReason.current !== "tab") return;
+          tabReviewRef.current = false; setTabReview(false); speechCutReason.current = null; speechCutRef.current = false;
+          setNotice("Previous media shutdown remains unconfirmed. Acknowledgement does not stop a device; retry only after checking it.");
+        }}>I checked my devices; allow a manual retry</button>}
         {(showTranscript || props.recovery) && transcript && <p className="speak-call__transcript" data-testid="speak-transcript">{transcript}</p>}
       </section>
       <div className="speak-call__dock">
@@ -608,7 +641,7 @@ export function SpeakStage(props: {
       <form className="speak-call__bar" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
         <button type="button" aria-label="Add a file" onClick={() => fileRef.current?.click()}><Plus /></button>
         <input aria-label="Ask Anything" placeholder="Ask Anything" value={line} onChange={(event) => setLine(event.target.value)} />
-        {(line.trim() || attachedNames.length > 0) && <button type="submit" aria-label="Send to Adrian" disabled={asking || props.selectedBusy || props.halted}><ArrowUp /></button>}
+        {(line.trim() || attachedNames.length > 0) && <button type="submit" aria-label="Send to Adrian" disabled={asking || props.selectedBusy || props.halted || tabReview}><ArrowUp /></button>}
         <button type="button" className="speak-call__end" aria-label="End call" onClick={endCall}><PhoneOff /></button>
       </form>
       {attachedNames.length > 0 ? (
@@ -648,7 +681,7 @@ export function SpeakStage(props: {
           <div className="speak-sheet__rates" role="group" aria-label="Speaking pace">
             {RATES.map((item) => <button key={item.id} type="button" aria-pressed={rate === item.id} onClick={() => chooseRate(item.id)}>{item.label}</button>)}
           </div>
-          {props.onKeepRecording && <button type="button" disabled={!props.signedIn || props.halted || connecting || props.live || props.recording || recordingPending} onClick={() => void startRecording()}>Record this tab separately</button>}
+          {props.onKeepRecording && <button type="button" disabled={!props.signedIn || props.halted || tabReview || connecting || props.live || props.recording || recordingPending} onClick={() => void startRecording()}>Record this tab separately</button>}
           {!props.signedIn ? <button type="button" onClick={props.onSignIn}>Sign in to start the live call</button> : null}
         </section>
       ) : null}
