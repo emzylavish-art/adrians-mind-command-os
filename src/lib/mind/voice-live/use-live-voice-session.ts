@@ -1,5 +1,6 @@
 /**
- * React hook wrapping LiveVoiceSession for the persistent live-voice bar.
+ * React hook wrapping VoiceTransportController (Pipecat primary / whisper-loop
+ * and xAI Realtime) for the persistent live-voice bar.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -7,7 +8,16 @@ import { createVoiceClientSecret } from "../server.ts";
 import { getVoiceMode } from "../voice/mode-store.ts";
 import { readStoredVoiceChoice } from "../voice/voices.ts";
 import { formatVoiceClientError } from "../voice/errors.ts";
-import { LiveVoiceSession, type LiveSessionDeps, type MintSecretResult } from "./live-session.ts";
+import type { LiveSessionDeps, MintSecretResult } from "./live-session.ts";
+import type { PipelineMode } from "./pipecat-session.ts";
+import {
+  VoiceTransportController,
+  readStoredPipecatWsUrl,
+  readStoredPipelineMode,
+  transportForPipelineMode,
+  writeStoredPipelineMode,
+  type VoiceTransportResolution,
+} from "./transport-selector.ts";
 import { phaseToLabel, phaseToUiAttr, type LiveVoicePublicState } from "./types.ts";
 import { isLiveVoiceOccupied } from "./occupancy.ts";
 import { readStoredVolume } from "./speaker-gain.ts";
@@ -24,21 +34,37 @@ const OFF_STATE: LiveVoicePublicState = {
 };
 
 export type UseLiveVoiceSessionOptions = {
+  pipelineMode?: PipelineMode;
+  pipecatWsUrl?: string;
+  allowFallback?: boolean;
   isOverlayMicOpen?: () => boolean;
   onUserTranscript?: (text: string) => void;
   onAssistantTranscript?: (text: string) => void;
   onError?: (message: string) => void;
   onNotice?: (message: string) => void;
+  onTransportChange?: (resolution: VoiceTransportResolution) => void;
   mintSecret?: LiveSessionDeps["mintSecret"];
 };
 
 export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
+  const initialMode: PipelineMode =
+    options.pipelineMode ??
+    readStoredPipelineMode(typeof localStorage === "undefined" ? null : localStorage);
+
   const [state, setState] = useState<LiveVoicePublicState>(OFF_STATE);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [volume, setVolume] = useState(() =>
     readStoredVolume(typeof localStorage === "undefined" ? null : localStorage),
   );
-  const sessionRef = useRef<LiveVoiceSession | null>(null);
+  const [transportResolution, setTransportResolution] =
+    useState<VoiceTransportResolution>(() => ({
+      requestedMode: initialMode,
+      activeMode: initialMode,
+      transport: transportForPipelineMode(initialMode),
+      fallbackReason: null,
+    }));
+
+  const sessionRef = useRef<VoiceTransportController | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
@@ -61,20 +87,29 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         }
       });
 
-    const session = new LiveVoiceSession(
+    const storage = typeof localStorage === "undefined" ? null : localStorage;
+    const session = new VoiceTransportController(
       {
         onState: (next) => setState(next),
         onUserTranscript: (text) => optionsRef.current.onUserTranscript?.(text),
         onAssistantTranscript: (text) => optionsRef.current.onAssistantTranscript?.(text),
         onError: (message) => optionsRef.current.onError?.(message),
         onNotice: (message) => optionsRef.current.onNotice?.(message),
+        onTransportChange: (res) => {
+          setTransportResolution(res);
+          optionsRef.current.onTransportChange?.(res);
+        },
       },
       {
+        pipelineMode:
+          optionsRef.current.pipelineMode ?? readStoredPipelineMode(storage),
+        pipecatWsUrl:
+          optionsRef.current.pipecatWsUrl ?? readStoredPipecatWsUrl(storage),
+        allowFallback: optionsRef.current.allowFallback ?? false,
         mintSecret: mint,
         isOverlayMicOpen: () => optionsRef.current.isOverlayMicOpen?.() ?? false,
         getMode: () => getVoiceMode(),
-        getVoiceId: () =>
-          readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage),
+        getVoiceId: () => readStoredVoiceChoice(storage),
       },
     );
     sessionRef.current = session;
@@ -104,8 +139,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const toggleSpeaker = useCallback(() => {
     const session = ensureSession();
-    const next = session.speaker.toggleMute();
-    setSpeakerMuted(next);
+    setSpeakerMuted(session.speaker.toggleMute());
   }, [ensureSession]);
 
   const setOutputVolume = useCallback(
@@ -125,6 +159,17 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       const session = ensureSession();
       if (!session.isActive) return false;
       return session.sendText(text);
+    },
+    [ensureSession],
+  );
+
+  const setPipelineMode = useCallback(
+    (next: PipelineMode) => {
+      writeStoredPipelineMode(
+        next,
+        typeof localStorage === "undefined" ? null : localStorage,
+      );
+      return ensureSession().setPipelineMode(next);
     },
     [ensureSession],
   );
@@ -167,6 +212,9 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     active: state.active || isLiveVoiceOccupied(),
     error: state.error,
     modeBadge: state.modeBadge,
+    pipelineMode: transportResolution.activeMode,
+    activeTransport: transportResolution.transport,
+    fallbackReason: transportResolution.fallbackReason,
     pressMic,
     toggle,
     start,
@@ -175,6 +223,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     toggleSpeaker,
     setOutputVolume,
     sendText,
+    setPipelineMode,
     sessionRef,
     lastTranscript: () => sessionRef.current?.lastTranscript ?? "",
   };
