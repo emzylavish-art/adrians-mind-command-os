@@ -37,6 +37,18 @@ function stateTone(value: string): string {
   return "border-line bg-surface-2 text-muted";
 }
 
+function taskStatusCounts(runs: ReadonlyArray<{ state: string }>) {
+  const counts = { queued: 0, running: 0, approval: 0, external: 0, cancelRequested: 0 };
+  for (const run of runs) {
+    if (run.state === "queued") counts.queued++;
+    else if (run.state === "running") counts.running++;
+    else if (run.state === "waiting_approval") counts.approval++;
+    else if (run.state === "waiting_external") counts.external++;
+    else if (run.state === "cancel_requested") counts.cancelRequested++;
+  }
+  return { ...counts, total: counts.queued + counts.running + counts.approval + counts.external + counts.cancelRequested };
+}
+
 type PaperclipView = {
   state: "not_configured" | "unavailable" | "connected";
   message: string;
@@ -96,11 +108,8 @@ export function EveWorkbench({
   const visibleRuns = runs.slice(0, 12);
   const events = [...workspace.runEvents].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 12);
   const browsers = [...workspace.browserSessions].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 4);
-  const activeRuns = workspace.runs.filter((run) => run.state === "queued" || run.state === "running" || run.state === "waiting_approval" || run.state === "waiting_external");
-  const queued = workspace.runs.filter((run) => run.state === "queued").length;
-  const running = workspace.runs.filter((run) => run.state === "running").length;
+  const taskCounts = taskStatusCounts(workspace.runs);
   const failedRuns = workspace.runs.filter((run) => run.state === "failed").length;
-  const waiting = workspace.runs.filter((run) => run.state === "waiting_approval").length;
   const agents = workspace.agents.filter((agent) => !agent.archived);
   const firstAgentId = agents[0]?.id ?? "";
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -384,9 +393,10 @@ export function EveWorkbench({
 
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Workbench status" hidden={eveBand !== "status"}>
           <div className="rounded-panel border border-line bg-surface p-4">
-            <p className="text-xs uppercase tracking-wide text-muted">Active tasks</p>
-            <p className="mt-2 text-3xl font-semibold tabular-nums">{activeRuns.length}</p>
-            <p className="mt-1 text-xs text-muted">{queued} queued · {running} running · {waiting} awaiting approval</p>
+            <p className="text-xs uppercase tracking-wide text-muted">Open task records</p>
+            <p className="mt-2 text-3xl font-semibold tabular-nums">{taskCounts.total}</p>
+            <p className="mt-1 text-xs text-muted">{taskCounts.queued} queued · {taskCounts.running} running · {taskCounts.approval} awaiting approval · {taskCounts.external} waiting on an external step · {taskCounts.cancelRequested} cancellation requested</p>
+            <p className="mt-1 text-xs text-muted">These are workspace records; an external step or cancellation may still be unconfirmed.</p>
           </div>
           <div className="rounded-panel border border-line bg-surface p-4">
             <p className="text-xs uppercase tracking-wide text-muted">Failed tasks</p>
