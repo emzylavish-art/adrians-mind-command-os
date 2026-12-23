@@ -204,7 +204,7 @@ import { readStoredCharacterId } from "@/lib/mind/characters";
 import { noteSpokenText, readAvatarSession, setAvatarPresence } from "@/lib/mind/avatar/session";
 import { applyWorkbenchCommand } from "@/lib/mind/workbench-command";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
-import { appendDictationText, blobToBase64, createDictationRecorder, type DictationRecorder } from "@/lib/mind/voice/dictation";
+import { appendDictationText, blobToBase64, createDictationRecorder, type DictationRecorder, type DictationSetupError } from "@/lib/mind/voice/dictation";
 import {
   createDictationMachine,
   DICTATION_SILENCE_PEAK,
@@ -6193,8 +6193,8 @@ ${message.content}`;
       commitDictation({ type: "start" });
       dictationBaseRef.current = draftRef.current;
       setNotice(`Dictation input is ${inputProvider}. Speak, then press Mic again. Audio goes only to that selected input provider; the transcript is inserted without sending a chat message.`);
-    } catch {
-      const current = capture.generation === generation && turnOwner.current === draftOwner && currentVoiceScope.current === voiceScope;
+    } catch (error) {
+      const current = capture.generation === generation && turnOwner.current === draftOwner && currentVoiceScope.current === voiceScope; if (!recorder && (error as DictationSetupError | null)?.cleanupRecorder) recorder = Object.assign((error as DictationSetupError).cleanupRecorder, { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId, projectId: active?.projectId ?? null });
       if (recorder) { if (!serverDictationRef.current) serverDictationRef.current = recorder; stopServerDictation(); }
       if (!current) return;
       commitDictation({ type: "stop_error", message: "This browser could not record. Nothing was transcribed." });

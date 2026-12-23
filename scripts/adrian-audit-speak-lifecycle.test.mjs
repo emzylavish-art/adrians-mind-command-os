@@ -768,3 +768,12 @@ test("emergency stop requests both dictation cleanups even if either fails", asy
     assert.equal(notices.at(-1).includes("Voice shutdown could not be confirmed"), failed !== "none");
   }
 });
+
+test("failed recorder setup retains an acquired stream if cleanup remains unconfirmed", async () => {
+  const calls = [], notices = [], capture = { generation: 0, pending: false, interrupted: false }, ref = { current: null };
+  const cleanupRecorder = { cancel: () => { calls.push("cancel"); throw Error("fixture"); }, stream: { getTracks: () => [{ stop: () => { calls.push("track"); throw Error("fixture"); } }] } };
+  const context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: ref, dictationRef: { current: { phase: "idle" } }, dictationPrefsRef: { current: { enabled: true } }, loadVoiceStages: () => ({ inputProvider: "handy" }), preferenceStorage: {}, draftOwner: "owner", turnOwner: { current: "owner" }, currentFreeOnly: { current: false }, wsRef: { current: { halted: false } }, overlayOpenRef: { current: false }, voiceActiveRef: { current: false }, voiceSession: { current: null }, isLiveVoiceOccupied: () => false, interruptSpeakPlayback: () => {}, createDictationRecorder: async () => { throw { cleanupRecorder }; }, currentVoiceScope: { current: "scope" }, voiceScope: "scope", active: null, crypto: { randomUUID: () => "operation" }, setNotice: value => notices.push(value), setError: () => {}, commitDictation: value => calls.push(value.type), dictationBaseRef: { current: "" }, draftRef: { current: "" } };
+  context.stopServerDictation = callback(commandSource, "stopServerDictation", context);
+  await callback(commandSource, "startServerDictation", context)();
+  assert.equal(ref.current, cleanupRecorder); assert.deepEqual(calls, ["cancel", "track", "stop_error"]); assert.equal(capture.pending, false); assert.equal(capture.interrupted, true); assert.match(notices.at(-1), /shutdown is unconfirmed/);
+});
