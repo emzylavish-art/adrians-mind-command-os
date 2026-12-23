@@ -116,6 +116,29 @@ describe("createXaiLiveBrainAdapter", () => {
     assert.match(adapter.lastProof()?.reason ?? "", /timed out.*reading the response/i);
   });
 
+  it("does not classify a caller-aborted 2xx body read as a provider outage", async () => {
+    const caller = new AbortController();
+    const adapter = createXaiLiveBrainAdapter({
+      apiKey: "xai-secret",
+      fetchImpl: async (_url, init) => {
+        const signal = init?.signal as AbortSignal;
+        return {
+          ok: true,
+          status: 200,
+          json: () => new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(new TypeError("The response stream was aborted.")), { once: true });
+            setImmediate(() => caller.abort(new Error("caller canceled probe")));
+          }),
+        } as unknown as Response;
+      },
+    });
+    const result = await adapter.dispatch({ ...baseTask, signal: caller.signal });
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, true);
+    assert.equal(result.failureType, "unknown", "caller cancellation is neither a provider outage nor a malformed reply");
+    assert.match(adapter.lastProof()?.reason ?? "", /canceled by its caller/i);
+  });
+
   it("rejects empty assistant text and malformed JSON as dom-break failures", async () => {
     const empty = createXaiLiveBrainAdapter({
       apiKey: "xai-secret",

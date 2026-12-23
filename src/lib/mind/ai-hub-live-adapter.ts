@@ -179,7 +179,8 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
       try {
         payload = await response.json();
       } catch (caught) {
-        const timedOut = controller.signal.aborted || (caught instanceof Error && caught.name === "TimeoutError");
+        const callerAborted = task.signal?.aborted === true && !controller.signal.aborted;
+        const timedOut = !callerAborted && (controller.signal.aborted || (caught instanceof Error && caught.name === "TimeoutError"));
         proof = {
           verified: false,
           provider: "grok",
@@ -187,13 +188,13 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
           httpStatus: response.status,
           latencyMs,
           preview: null,
-          reason: timedOut ? `Live Grok probe timed out after ${timeoutMs} ms while reading the response.` : "Live Grok probe returned invalid JSON.",
+          reason: callerAborted ? "Live Grok probe was canceled by its caller before a verified reply." : timedOut ? `Live Grok probe timed out after ${timeoutMs} ms while reading the response.` : "Live Grok probe returned invalid JSON.",
         };
         return {
           ok: false,
           dispatched: true,
           httpStatus: response.status,
-          failureType: timedOut ? "outage" : "dom-break",
+          failureType: callerAborted ? "unknown" : timedOut ? "outage" : "dom-break",
           rawResponse: { error: proof.reason },
         };
       }
@@ -240,7 +241,8 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
       };
     } catch (error) {
       const latencyMs = Date.now() - started;
-      const aborted = error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+      const callerAborted = task.signal?.aborted === true && !controller.signal.aborted;
+      const aborted = !callerAborted && (controller.signal.aborted || (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")));
       proof = {
         verified: false,
         provider: "grok",
@@ -248,12 +250,12 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
         httpStatus: null,
         latencyMs,
         preview: null,
-        reason: aborted ? `Live Grok probe timed out after ${timeoutMs} ms.` : "Live Grok probe could not reach api.x.ai.",
+        reason: callerAborted ? "Live Grok probe was canceled by its caller before a verified reply." : aborted ? `Live Grok probe timed out after ${timeoutMs} ms.` : "Live Grok probe could not reach api.x.ai.",
       };
       return {
         ok: false,
         dispatched: true,
-        failureType: "outage",
+        failureType: callerAborted ? "unknown" : "outage",
         rawResponse: { error: proof.reason },
       };
     } finally {
