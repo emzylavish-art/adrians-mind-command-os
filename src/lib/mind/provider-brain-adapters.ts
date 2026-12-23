@@ -233,7 +233,31 @@ export interface ClaudeCodeRunnerResult { exitCode: number; stdout: string; stde
 export interface ClaudeCodeRunner {
   /** Host adapter must invoke the official CLI without a shell and must not export or copy OAuth tokens. */
   run(args: string[], signal?: AbortSignal): Promise<ClaudeCodeRunnerResult>;
-  authenticationStatus(): Promise<"authenticated" | "unauthenticated" | "unknown">;
+  authenticationStatus(signal?: AbortSignal): Promise<"authenticated" | "unauthenticated" | "unknown">;
+}
+
+async function withProviderDeadline<T>(timeoutMs: number, operation: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  let removeParentAbort: () => void = () => {};
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const reason = new DOMException("Claude Code CLI operation timed out.", "TimeoutError");
+      controller.abort(reason);
+      reject(reason);
+    }, timeoutMs);
+  });
+  const canceled = parent ? new Promise<never>((_resolve, reject) => {
+    const onAbort = () => reject(parent.reason instanceof Error ? parent.reason : new DOMException("Claude Code CLI operation canceled.", "AbortError"));
+    if (parent.aborted) onAbort();
+    else {
+      parent.addEventListener("abort", onAbort, { once: true });
+      removeParentAbort = () => parent.removeEventListener("abort", onAbort);
+    }
+  }) : new Promise<never>(() => undefined);
+  try { return await Promise.race([operation(signal), timeout, canceled]); }
+  finally { clearTimeout(timer!); removeParentAbort(); }
 }
 
 /** Off-device Claude Code adapter. Authentication remains inside the user's official CLI installation. */
@@ -241,14 +265,20 @@ export class ClaudeCodeCliAdapter implements ProviderBrainAdapter {
   #runner: ClaudeCodeRunner;
   #model: string;
   #now: () => number;
-  constructor(input: { runner: ClaudeCodeRunner; model?: string; now?: () => number }) {
+  #timeoutMs: number;
+  constructor(input: { runner: ClaudeCodeRunner; model?: string; now?: () => number; timeoutMs?: number }) {
     this.#runner = input.runner;
     this.#model = input.model ?? "default";
     this.#now = input.now ?? Date.now;
+    this.#timeoutMs = input.timeoutMs ?? 8_000;
+    if (!Number.isSafeInteger(this.#timeoutMs) || this.#timeoutMs < 10 || this.#timeoutMs > 60_000) throw new Error("Invalid Claude Code CLI timeout");
   }
   async probe(): Promise<AdapterProbe> {
     try {
-      const [version, auth] = await Promise.all([this.#runner.run(["--version"]), this.#runner.authenticationStatus()]);
+      const [version, auth] = await withProviderDeadline(this.#timeoutMs, signal => Promise.all([
+        this.#runner.run(["--version"], signal),
+        this.#runner.authenticationStatus(signal),
+      ]));
       if (version.exitCode !== 0) return { reachable: false, contractValid: false, failureType: "outage", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" } };
       if (auth !== "authenticated") return { reachable: true, contractValid: false, failureType: "auth-expired", capabilities: { models: [], agenticSurfaces: {}, usage: {}, currency: "USD" }, raw: { authentication: auth } };
       return { reachable: true, contractValid: true, capabilities: { models: [this.#model], selectedModel: this.#model, agenticSurfaces: { "code-execution": true, "file-write": true, "browser-agent": false, "web-search": false }, usage: {}, currency: "USD", metadata: { transport: "official-claude-code-cli", probedAt: this.#now() } } };
@@ -257,13 +287,21 @@ export class ClaudeCodeCliAdapter implements ProviderBrainAdapter {
     }
   }
   async healthCheck() {
-    const auth = await this.#runner.authenticationStatus();
-    return { reachable: auth !== "unknown", contractValid: auth === "authenticated", challengeDetected: auth === "unauthenticated", detail: auth === "authenticated" ? "Official Claude Code CLI authentication is available." : "Claude Code CLI requires local owner re-authentication." };
+    try {
+      const auth = await withProviderDeadline(this.#timeoutMs, signal => this.#runner.authenticationStatus(signal));
+      return { reachable: auth !== "unknown", contractValid: auth === "authenticated", challengeDetected: auth === "unauthenticated", detail: auth === "authenticated" ? "Official Claude Code CLI authentication is available." : "Claude Code CLI requires local owner re-authentication." };
+    } catch {
+      return { reachable: false, contractValid: false, detail: "Claude Code CLI health check exceeded its deadline or failed." };
+    }
   }
   async dispatch(task: BrainTask): Promise<AdapterDispatchResult> {
     if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { canceled: true } };
     try {
-      const result = await this.#runner.run(["-p", task.prompt, "--output-format", "json", "--model", this.#model], task.signal);
+      const result = await withProviderDeadline(
+        this.#timeoutMs,
+        signal => this.#runner.run(["-p", task.prompt, "--output-format", "json", "--model", this.#model], signal),
+        task.signal,
+      );
       if (task.signal?.aborted) return { ok: false, dispatched: true, failureType: "unknown", rawResponse: { canceled: true } };
       if (result.exitCode !== 0) return { ok: false, dispatched: true, failureType: "outage", rawResponse: { exitCode: result.exitCode, stderr: (result.stderr ?? "").slice(0, 4000) } };
       let rawResponse: unknown = result.stdout.slice(0, 1_000_000);

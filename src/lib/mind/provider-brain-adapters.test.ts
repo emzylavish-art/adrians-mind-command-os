@@ -170,6 +170,29 @@ test("Claude Code caller cancellation is unknown and never classified as a CLI o
   assert.equal(calls, 1);
 });
 
+test("Claude Code CLI probes, health checks and dispatch all enforce bounded deadlines", async () => {
+  const { ClaudeCodeCliAdapter } = await import("./provider-brain-adapters.ts");
+  const never = <T>() => new Promise<T>(() => undefined);
+  const runner = {
+    run: async () => never<{ exitCode: number; stdout: string }>(),
+    authenticationStatus: async () => never<"authenticated" | "unauthenticated" | "unknown">(),
+  };
+  const adapter = new ClaudeCodeCliAdapter({ runner, timeoutMs: 20 });
+  const started = Date.now();
+  const probe = await adapter.probe();
+  assert.equal(probe.failureType, "outage");
+  assert.equal(probe.contractValid, false);
+  assert.ok(Date.now() - started < 500, "a hung local CLI must not block provider wake indefinitely");
+  const health = await adapter.healthCheck();
+  assert.equal(health.reachable, false);
+  assert.equal(health.contractValid, false);
+  const dispatch = await adapter.dispatch({ ownerId: "owner", id: "timeout", providerId: "claude-code", taskType: "code", prompt: "inspect", riskTier: "low", sessionId: "s", policyVersion: 1 });
+  assert.equal(dispatch.ok, false);
+  assert.equal(dispatch.dispatched, true);
+  assert.equal(dispatch.failureType, "outage");
+  assert.deepEqual(dispatch.rawResponse, { error: "Claude Code CLI operation timed out." });
+});
+
 test("Claude Code adapter blocks dispatch when its official CLI is not authenticated", async () => {
   const adapter = new (await import("./provider-brain-adapters.ts")).ClaudeCodeCliAdapter({
     runner: { run: async () => ({ exitCode: 0, stdout: "2.0.0" }), authenticationStatus: async () => "unauthenticated" },
