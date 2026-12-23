@@ -322,4 +322,27 @@ test("xAI and OpenAI speech body deadlines reopen half-open TTS breakers", async
     admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error, status: result.ok ? undefined : result.status ?? null });
     assert.equal(circuits.snapshot(key)?.state, "open", "speech body timeout must reopen trial");
   }
+  for (const [owner, speak] of [
+    ["tts-timeout-xai", (signal: AbortSignal, fetchImpl: typeof fetch) => callXaiTts({ text: "hello", apiKey: "k", fetchImpl, signal })],
+    ["tts-timeout-openai", (signal: AbortSignal, fetchImpl: typeof fetch) => openAiSpeech({ text: "hello", apiKey: "k", fetchImpl, signal })],
+  ] as const) {
+    const key = voiceStageKey(owner, "tts");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      arrayBuffer: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const admission = admitVoiceStage(circuits, owner, "tts");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) continue;
+    const result = await speak(controller.signal, normalizedAbort);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /timed out/i);
+    admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error });
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open TTS trial");
+  }
 });

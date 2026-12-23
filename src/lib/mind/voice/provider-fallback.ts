@@ -47,13 +47,15 @@ export async function openAiSpeech(input: {
   text: string;
   apiKey: string;
   fetchImpl: typeof fetch;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; audio: string } | { ok: false; error: string; status?: number; retryAfterHeader?: string | null }> {
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
   let res: Response;
   try {
     res = await input.fetchImpl(OPENAI_TTS_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(20_000),
+      signal: requestSignal,
       headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
       body: JSON.stringify({ model: OPENAI_TTS_MODEL, voice: OPENAI_TTS_VOICE, input: input.text }),
     });
@@ -65,7 +67,9 @@ export async function openAiSpeech(input: {
   try {
     bytes = await readCappedBytes(res, 2_000_000);
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") return { ok: false, error: "OpenAI speech timed out while reading audio." };
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) return { ok: false, error: "OpenAI speech timed out while reading audio." };
     // A non-timeout body failure is an answered malformed reply.
     bytes = null;
   }

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "xAI and OpenAI text-to-speech successful responses whose capped audio reads normalize deadline aborts into another error type must still be classified as timeouts when the effective request signal carries TimeoutError.",
+  "constraints": "Preserve 20-second timeouts, audio size/format validation, ordinary malformed 2xx as answered failures, and no playback after failed audio retrieval.",
+  "sourceOfTruth": "src/lib/mind/voice/tts-call.ts callXaiTts; src/lib/mind/voice/provider-fallback.ts openAiSpeech; src/lib/mind/voice/stage-circuit.test.ts; docs/integrations/resilience.md.",
+  "scope": "Add optional caller signal composed with existing per-provider 20-second deadlines, pass effective signals to fetch, and inspect effective TimeoutError reason in capped-byte body read catches; verify half-open voice-stage settlement for both providers.",
+  "acceptanceCriteria": [
+    "A normalized audio arrayBuffer TypeError with TimeoutError reason produces timeout wording for xAI and reopens its half-open TTS circuit.",
+    "Same normalized body abort behavior for OpenAI TTS.",
+    "Direct body TimeoutError and ordinary unreadable audio semantics, focused tests, and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "callXaiTts and openAiSpeech now accept optional AbortSignal and compose it with their existing 20-second deadline. The effective signal is passed to fetch and checked in audio-read catches so normalized TypeError with TimeoutError reason returns provider-specific timeout failure. Added half-open normalized abort tests for both providers.",
+    "files": [
+      "src/lib/mind/voice/tts-call.ts",
+      "src/lib/mind/voice/provider-fallback.ts",
+      "src/lib/mind/voice/stage-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/voice/stage-circuit.test.ts src/lib/mind/voice/tts-call.test.ts src/lib/mind/voice/provider-fallback.test.ts -> 23 pass, 0 fail",
+    "Pre-fix proof: restore prior TTS implementations -> normalized audio body returns generic unplayable error and test fails (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Signal support is optional and additive; no audio is played on a failed body read and no repeat synthesis request is introduced."
+}
