@@ -3147,13 +3147,14 @@ const controlsPopoverAnchor = useCallback(() => {
         const spaces = await listNotionWorkspaces();
         if (turnOwner.current !== draftOwner) return;
         setBusy(false);
-        if (epoch !== notionEpoch.current || !wsRef.current.chats.some((c) => c.id === chat.id)) return;
+        if (epoch !== notionEpoch.current || !wsRef.current.chats.some((c) => c.id === chat.id && !c.notionWorkspaceId)) return;
         const target = spaces.find((space) => space.active);
         if (!target) { setError("Choose a connected Notion workspace in Plugins before using Notion here."); return; }
         setPending({ id: target.id, kind: "notion-workspace", label: "Use Notion workspace",
           detail: `Use ${target.name} for Notion requests in this conversation?`, confirm: "Use workspace",
           run: () => {
-            setWs((prev) => ({ ...prev, chats: prev.chats.map((item) => item.id === chat.id ? { ...item, notionWorkspaceId: target.id } : item) }));
+            if (turnOwner.current !== draftOwner || epoch !== notionEpoch.current || !wsRef.current.chats.some((item) => item.id === chat.id && !item.notionWorkspaceId)) return;
+            setWs((prev) => turnOwner.current !== draftOwner || epoch !== notionEpoch.current ? prev : ({ ...prev, chats: prev.chats.map((item) => item.id === chat.id && !item.notionWorkspaceId ? { ...item, notionWorkspaceId: target.id } : item) }));
             void askNotion(chat, text, false, null, target.id);
           },
         });

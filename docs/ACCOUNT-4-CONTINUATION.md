@@ -163,3 +163,6 @@
 
 ### Speak page-return checkpoint
 Local pagehide cleanup now preserves an explicit device-review gate on failure and blocks new activity/unmute until acknowledgment; acknowledgment does not establish device shutdown. Verified with 49 targeted tests, typecheck, architecture, lint (93 warnings), and synthetic mobile page-event/throwing-cancellation browser mocks (axe zero, no overflow). Real BFCache, devices and remote stop remain unverified. Earlier full suite/build at `a8ad8ff` do not include this patch.
+
+### Notion workspace approval scope
+Guard discovery and approval against changed owner, connection epoch, deleted chat or an already-selected workspace; queued updater also rechecks. 13 targeted tests, typecheck, architecture and changed-file lint passed (nine existing warnings). No live Notion/account switching; request dispatch and local state persistence remain non-atomic. Historical duplicate-turn issue was addressed in `5d04700`; see Chat queue. Snapshot reopened at base: saved 86 restored files in retained recovery stash and confirmed each blob matches pushed `33225b1`, then fast-forwarded and reinstalled dependencies. An interrupted mixed-tree full-suite attempt is not valid evidence.

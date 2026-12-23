@@ -48,3 +48,33 @@ test("a failed workspace discovery still reports its error when no workspace was
   await run({ id: "chat", notionWorkspaceId: null }, "find page");
   assert.equal(failures.length, 1); assert.match(failures[0][1].message, /Notion could not be reached/);
 });
+
+test("Notion workspace discovery approval cannot cross owner, disconnect, deletion or workspace changes", async () => {
+  for (const scenario of ["same", "owner", "disconnect", "deleted", "workspace", "updater-owner", "updater-workspace"]) {
+    const turnOwner = { current: "owner" }, notionEpoch = { current: 0 };
+    const wsRef = { current: { chats: [{ id: "chat", notionWorkspaceId: null }] } };
+    let pending, update, commands = 0;
+    const context = { turnOwner, notionEpoch, draftOwner: "owner", wsRef, notionSearchRequest: { current: { picker: 0 } }, currentVoiceScope: { current: "chat" }, setBusy: () => {}, setError: () => {}, listNotionWorkspaces: async () => [{ id: "workspace", name: "Space", active: true }], setPending: value => { pending = value; }, setWs: fn => { update = fn; }, notionCommand: async () => { commands++; return { ok: true, action: "read", pages: [], content: "" }; }, setNotion: () => {}, recordToolTurn: () => {} };
+    const run = new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
+    await run({ id: "chat", notionWorkspaceId: null }, "find page"); assert.ok(pending);
+    if (scenario === "owner") turnOwner.current = "other";
+    if (scenario === "disconnect") notionEpoch.current++;
+    if (scenario === "deleted") wsRef.current.chats = [];
+    if (scenario === "workspace") wsRef.current.chats[0].notionWorkspaceId = "other";
+    pending.run(); await Promise.resolve();
+    if (["owner", "disconnect", "deleted", "workspace"].includes(scenario)) { assert.equal(update, undefined, scenario); assert.equal(commands, 0, scenario); continue; }
+    assert.equal(commands, 1, scenario);
+    if (scenario === "updater-owner") turnOwner.current = "other";
+    if (scenario === "updater-workspace") wsRef.current.chats[0].notionWorkspaceId = "other";
+    const next = update(wsRef.current);
+    assert.equal(next.chats[0].notionWorkspaceId, scenario === "same" ? "workspace" : scenario === "updater-workspace" ? "other" : null, scenario);
+  }
+});
+
+test("workspace discovery does not offer stale selection after another workspace is chosen", async () => {
+  let resolve, pending; const turnOwner = { current: "owner" }, notionEpoch = { current: 0 }, wsRef = { current: { chats: [{ id: "chat", notionWorkspaceId: null }] } };
+  const context = { turnOwner, notionEpoch, draftOwner: "owner", wsRef, notionSearchRequest: { current: { picker: 0 } }, currentVoiceScope: { current: "chat" }, setBusy: () => {}, setError: () => {}, listNotionWorkspaces: () => new Promise(r => { resolve = r; }), setPending: value => { pending = value; } };
+  const run = new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
+  const request = run({ id: "chat", notionWorkspaceId: null }, "find page"); wsRef.current.chats[0].notionWorkspaceId = "other"; resolve([{ id: "workspace", active: true }]); await request;
+  assert.equal(pending, undefined);
+});
