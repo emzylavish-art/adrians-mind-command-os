@@ -196,6 +196,7 @@ export async function exchangeAuthorizationCode(
     env?: OAuthProviderEnv;
     fetch?: FetchLike;
     circuits?: CircuitRegistry | null;
+    signal?: AbortSignal;
   },
 ): Promise<{ ok: true; public: ConnectionPublic } | { ok: false; error: string }> {
   const env = input.env ?? provider.readEnv();
@@ -251,8 +252,9 @@ export async function exchangeAuthorizationCode(
     return { ok: false, error: `${name} token endpoint is paused after repeated upstream failures. Nothing was stored. Try again explicitly after ${admitted.retryAt ?? "the cooldown"}.` };
   }
   let response: Awaited<ReturnType<FetchLike>>;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   try {
-    response = await fetchImpl(env.tokenUrl, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000), headers, body });
+    response = await fetchImpl(env.tokenUrl, { method: "POST", redirect: "error", signal: requestSignal, headers, body });
   } catch {
     circuits?.failure(circuitKey, { status: null });
     return { ok: false, error: `${name} token endpoint could not be reached. Nothing was stored.` };
@@ -262,7 +264,8 @@ export async function exchangeAuthorizationCode(
   try {
     json = (await response.json()) as Record<string, unknown> | null;
   } catch (caught) {
-    bodyTimedOut = response.ok && caught instanceof Error && caught.name === "TimeoutError";
+    bodyTimedOut = response.ok && ((caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError"));
   }
   if (json && provider.normalizeTokenJson) {
     json = provider.normalizeTokenJson(json);

@@ -312,3 +312,43 @@ describe("oauth token exchange body-read timeout", () => {
     assert.equal(circuits.snapshot(key)?.state, "open", "a token body-read timeout must stay an outage");
   });
 });
+
+it("a normalized OAuth token body abort reopens its half-open circuit", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const { exchangeAuthorizationCode, buildAuthorizeUrl, oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+  setConnectorDirectory(mkdtempSync(join(tmpdir(), "mind-oauth-normalized-timeout-")));
+  process.env.CONNECTOR_TOKEN_SECRET = "test-secret-for-unit";
+  const provider = getProvider("github");
+  const env = {
+    clientId: "client-id", clientSecret: "client-secret",
+    redirectUri: "http://127.0.0.1:8099/api/mind/oauth/github/callback",
+    authorizeUrl: provider.defaults.authorizeUrl, tokenUrl: "http://mock/token",
+    revokeUrl: provider.defaults.revokeUrl || "http://mock/revoke",
+  };
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = oauthExchangeCircuitKey("github");
+  const stateFor = () => {
+    const started = buildAuthorizeUrl(provider, { ownerId: "normalized-timeout-owner", env });
+    assert.equal(started.ok, true);
+    return started.ok ? started.state : "";
+  };
+  await exchangeAuthorizationCode(provider, {
+    code: "c", state: stateFor(), env, circuits,
+    fetch: (async () => ({ ok: false, status: 503, json: async () => ({}), text: async () => "" })) as never,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const controller = new AbortController();
+  await exchangeAuthorizationCode(provider, {
+    code: "c", state: stateFor(), env, circuits, signal: controller.signal,
+    fetch: (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      }, text: async () => "",
+    })) as never,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open", "a normalized timeout must reopen the half-open token-exchange trial");
+});
