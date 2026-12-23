@@ -51,6 +51,71 @@ test("missing credentials block before dispatch and 429 is classified as cap-hit
   assert.equal(result.failureType, "cap-hit");
 });
 
+test("a task canceled before dispatch never reaches the provider", async () => {
+  const caller = new AbortController();
+  caller.abort(new Error("canceled before dispatch"));
+  let calls = 0;
+  const adapter = new OfficialProviderApiAdapter({
+    preset: PROVIDER_API_PRESETS.openai,
+    credentials,
+    fetcher: async () => { calls++; return response({}); },
+  });
+  const result = await adapter.dispatch({ ownerId: "owner", id: "pre-canceled", providerId: "openai", taskType: "read", prompt: "hello", riskTier: "low", sessionId: "s", policyVersion: 1, signal: caller.signal });
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, false);
+  assert.equal(result.failureType, "unknown");
+  assert.deepEqual(result.rawResponse, { canceled: true });
+  assert.equal(calls, 0);
+});
+
+test("caller cancellation during a provider body read is unknown, not a provider outage", async () => {
+  const caller = new AbortController();
+  const adapter = new OfficialProviderApiAdapter({
+    preset: PROVIDER_API_PRESETS.openai,
+    credentials,
+    fetcher: async (_url, init = {}) => {
+      const signal = init.signal as AbortSignal;
+      return {
+        ok: true,
+        status: 200,
+        text: () => new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new TypeError("The response stream was aborted.")), { once: true });
+          setImmediate(() => caller.abort(new Error("caller canceled")));
+        }),
+      } as unknown as Response;
+    },
+  });
+  const result = await adapter.dispatch({ ownerId: "owner", id: "cancel", providerId: "openai", taskType: "read", prompt: "hello", riskTier: "low", sessionId: "s", policyVersion: 1, signal: caller.signal });
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, true);
+  assert.equal(result.failureType, "unknown");
+  assert.deepEqual(result.rawResponse, { error: "Provider API request canceled by caller" });
+});
+
+test("the adapter's own body-read deadline remains an outage with normalized abort errors", async () => {
+  const adapter = new OfficialProviderApiAdapter({
+    preset: PROVIDER_API_PRESETS.openai,
+    credentials,
+    timeoutMs: 1_000,
+    fetcher: async (_url, init = {}) => {
+      const signal = init.signal as AbortSignal;
+      return {
+        ok: true,
+        status: 200,
+        text: () => new Promise((_resolve, reject) => {
+          if (signal.aborted) reject(new TypeError("The response stream was aborted."));
+          else signal.addEventListener("abort", () => reject(new TypeError("The response stream was aborted.")), { once: true });
+        }),
+      } as unknown as Response;
+    },
+  });
+  const result = await adapter.dispatch({ ownerId: "owner", id: "timeout", providerId: "openai", taskType: "read", prompt: "hello", riskTier: "low", sessionId: "s", policyVersion: 1 });
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, true);
+  assert.equal(result.failureType, "outage");
+  assert.deepEqual(result.rawResponse, { error: "Provider API request timed out" });
+});
+
 test("adapter rejects non-TLS remote endpoints and never puts credentials in URLs", async () => {
   assert.throws(() => new OfficialProviderApiAdapter({ preset: { ...PROVIDER_API_PRESETS.openai, baseUrl: "http://example.com" }, credentials }));
   const adapter = new OfficialProviderApiAdapter({ preset: PROVIDER_API_PRESETS.openai, credentials, fetcher: async url => { assert.equal(new URL(String(url)).search, ""); return response({ data: [{ id: "gpt" }] }); } });

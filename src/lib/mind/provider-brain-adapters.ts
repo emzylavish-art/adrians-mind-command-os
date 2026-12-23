@@ -35,6 +35,8 @@ export interface ProviderRate {
   inputPerMillion: number;
   outputPerMillion: number;
 }
+type ProviderRequestFailure = Error & { callerAborted?: true; providerTimeout?: true };
+
 export interface OfficialApiAdapterOptions {
   preset: ProviderApiPreset;
   credentials: ProviderCredentialSource;
@@ -94,7 +96,12 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
   async #request(path: string, init: RequestInit, credential: string | null): Promise<{ response: Response; body: Record<string, unknown> | null }> {
     const url = new URL(path.replace(/^\/+/, ""), this.#preset.baseUrl.endsWith("/") ? this.#preset.baseUrl : this.#preset.baseUrl + "/");
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(new Error("Provider API request timed out")), this.#timeoutMs);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      timedOut = true;
+      controller.abort(new DOMException("Provider API request timed out", "TimeoutError"));
+    }, this.#timeoutMs);
     const upstream = init.signal;
     const abort = () => controller.abort(upstream?.reason);
     if (upstream?.aborted) abort(); else upstream?.addEventListener("abort", abort, { once: true });
@@ -108,6 +115,10 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
         catch { body = { message: text.slice(0, 2000) }; }
       }
       return { response, body };
+    } catch (caught) {
+      if (upstream?.aborted) throw Object.assign(new Error("Provider API request canceled by caller"), { callerAborted: true }) as ProviderRequestFailure;
+      if (timedOut) throw Object.assign(new Error("Provider API request timed out"), { providerTimeout: true }) as ProviderRequestFailure;
+      throw caught;
     } finally {
       clearTimeout(timeout);
       upstream?.removeEventListener("abort", abort);
@@ -183,6 +194,7 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
         endpoint = "chat/completions";
         body = { model, messages: [{ role: "user", content: task.prompt }], ...(tools.length ? { tools: tools.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.parameters } })), tool_choice: "auto" } : {}) };
     }
+    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { canceled: true } };
     try {
       const { response, body: result } = await this.#request(endpoint, { method: "POST", body: JSON.stringify(body), signal: task.signal }, credential);
       const usageValue = result?.usageMetadata ?? result?.usage;
@@ -193,7 +205,8 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
       const failureType = response.status === 401 || response.status === 403 ? "auth-expired" : response.status === 402 || response.status === 429 ? "cap-hit" : response.status >= 500 ? "outage" : undefined;
       return { ok: response.ok, dispatched: true, httpStatus: response.status, ...(failureType ? { failureType } : {}), rawResponse: { provider: this.id, model, result, usage }, cost, currency: this.#preset.currency };
     } catch (error) {
-      return { ok: false, dispatched: true, failureType: task.signal?.aborted ? "outage" : "outage", rawResponse: { error: error instanceof Error ? error.message : "Provider API request failed" } };
+      const callerAborted = Boolean(error && typeof error === "object" && "callerAborted" in error && error.callerAborted === true);
+      return { ok: false, dispatched: true, failureType: callerAborted ? "unknown" : "outage", rawResponse: { error: error instanceof Error ? error.message : "Provider API request failed" } };
     }
   }
 
