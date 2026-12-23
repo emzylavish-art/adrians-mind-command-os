@@ -42,19 +42,26 @@ export async function sendAccountMail(
     circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: null });
     return false;
   }
-  if (response.status === 429 || response.status >= 500 || response.status === 408) {
-    circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
-  } else {
-    // Any other answer (a non-retryable refusal or a 2xx receipt) means Resend
-    // responded, so release any half-open trial lease.
-    circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+  if (!response.ok) {
+    if (response.status === 429 || response.status >= 500 || response.status === 408) {
+      circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    } else {
+      // A non-retryable refusal means Resend answered, so release a trial lease.
+      circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+    }
   }
   let receipt: { id?: unknown } | null = null;
   if (response.ok) {
     try {
       receipt = await response.json() as { id?: unknown } | null;
-    } catch {
-      // A broken 2xx body is a shape defect, not an outage; the trial was settled above.
+      circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        circuits.failure(ACCOUNT_MAIL_CIRCUIT_KEY, { status: null });
+      } else {
+        // A broken 2xx body is a shape defect, not an outage.
+        circuits.success(ACCOUNT_MAIL_CIRCUIT_KEY);
+      }
       receipt = null;
     }
   }
