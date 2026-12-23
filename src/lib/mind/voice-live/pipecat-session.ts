@@ -130,6 +130,7 @@ export class PipecatVoiceSession {
   private error: string | null = null;
   private pipelineMode: PipelineMode = "pipecat";
   private requestedPipelineMode: PipelineMode | null = null;
+  private desiredPipelineMode: PipelineMode | null = null;
   private currentWireSampleRate: number;
   private negotiatedWireSampleRate: number | null = null;
   private wireConfigPending = false;
@@ -283,6 +284,7 @@ export class PipecatVoiceSession {
                 }, TRY_AGAIN_RETRY_DELAY_MS);
               } else {
                 this.tryAgainRetries = 0;
+                this.desiredPipelineMode = null;
                 this.muted = false;
                 this.setPhase("off");
               }
@@ -305,6 +307,10 @@ export class PipecatVoiceSession {
       }
 
       this.sendWireConfig(this.wireSampleRate);
+      if (this.desiredPipelineMode !== null) {
+        this.requestedPipelineMode = this.desiredPipelineMode;
+        ws.send(JSON.stringify({ type: "pipeline.mode", mode: this.desiredPipelineMode }));
+      }
 
       if (!this.deps.skipMic) {
         const mic = new LiveMicStream(
@@ -406,6 +412,7 @@ export class PipecatVoiceSession {
     this.stopped = true;
     this.clearTryAgainTimer();
     this.tryAgainRetries = 0;
+    this.desiredPipelineMode = null;
     if (this.flight.inflight) {
       this.flight.generation += 1;
       this.flight.inflight = false;
@@ -450,7 +457,13 @@ export class PipecatVoiceSession {
 
   /** Request a runtime pipeline.mode switch on the Pipecat server. */
   setPipelineMode(mode: PipelineMode): boolean {
-    if (!this.ws || this.ws.readyState !== 1) return false;
+    if (!this.ws || this.ws.readyState !== 1) {
+      if (this.phase === "connecting") {
+        this.desiredPipelineMode = mode;
+      }
+      return false;
+    }
+    this.desiredPipelineMode = mode;
     this.requestedPipelineMode = mode;
     this.ws.send(JSON.stringify({ type: "pipeline.mode", mode }));
     return true;

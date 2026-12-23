@@ -5112,6 +5112,346 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("exhausts bounded 1013 retries cleanly when server slot is held and recovers narrowband 8 kHz whisper_loop across rapid reconnect burst under 4G FIFO jitter (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const wsUrl = `ws://127.0.0.1:${port}`;
+    const proc = spawn(
+      venvPython,
+      [
+        "server/pipecat/ws_server.py",
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    let seed = 491;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+    let blockerWs: WebSocket | null = null;
+
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --mode pipecat --real-local --hands-free did not bind in time");
+
+      // Phase A: Hold the single-client server slot with a real blocker WebSocket
+      blockerWs = new WebSocket(wsUrl);
+      await new Promise<void>((resolve, reject) => {
+        blockerWs!.addEventListener("open", () => resolve(), { once: true });
+        blockerWs!.addEventListener("error", () => reject(new Error("blocker WS failed to open")), { once: true });
+      });
+
+      const realSockets: WebSocket[] = [];
+      let socketsOpened = 0;
+      let close1013Count = 0;
+      const surfacedErrors: string[] = [];
+      const observedPhases: string[] = [];
+      const negotiatedRates: (number | null)[] = [];
+      const playbackRates: (number | undefined)[] = [];
+      let isPlaying = false;
+
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return isPlaying;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          isPlaying = true;
+        },
+        interrupt() {
+          isPlaying = false;
+        },
+        dispose() {
+          isPlaying = false;
+        },
+      };
+
+      let phase: "exhaust" | "burst_wait" | "turn1" | "bargein_wait" | "turn2" = "exhaust";
+      const turn1Chunks: Array<{ bytes: number; rate: number }> = [];
+      const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+      let bargeAck: { id: string | null; ackMs: number | null } | null = null;
+      let lastServerMode: string | null = null;
+
+      let resolveExhaustOff: (() => void) | null = null;
+      let resolveBurstReady: (() => void) | null = null;
+      let resolveTurn1Ready: (() => void) | null = null;
+      let resolveBargeAck: (() => void) | null = null;
+      let resolveTurn2Ready: (() => void) | null = null;
+
+      const checkBurstReady = () => {
+        if (
+          phase === "burst_wait" &&
+          ctrl.negotiatedWireSampleRate === 8_000 &&
+          lastServerMode === "whisper_loop" &&
+          resolveBurstReady
+        ) {
+          const fn = resolveBurstReady;
+          resolveBurstReady = null;
+          fn();
+        }
+      };
+
+      const jitterSocketFactory = (url: string): PipecatSocketLike => {
+        socketsOpened += 1;
+        const real = new WebSocket(url);
+        real.binaryType = "arraybuffer";
+        realSockets.push(real);
+
+        const sendQueue: Array<() => void> = [];
+        const recvQueue: Array<() => void> = [];
+        let nextSendAt = 0;
+        let nextRecvAt = 0;
+        const listeners = new Map<string, Set<(ev: unknown) => void>>();
+        const emit = (type: string, ev: unknown) => {
+          const set = listeners.get(type);
+          if (!set) return;
+          for (const fn of set) fn(ev);
+        };
+        const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+          const queue = dir === "send" ? sendQueue : recvQueue;
+          queue.push(fn);
+          const now = performance.now();
+          const target = now + nextJitterMs();
+          const deliverAt =
+            dir === "send"
+              ? (nextSendAt = Math.max(nextSendAt, target))
+              : (nextRecvAt = Math.max(nextRecvAt, target));
+          const delay = Math.max(0, Math.ceil(deliverAt - now));
+          const id = setTimeout(() => {
+            allTimers.delete(id);
+            const nextFn = queue.shift();
+            nextFn?.();
+          }, delay);
+          allTimers.add(id);
+        };
+
+        real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv"));
+        real.addEventListener("message", (ev) => {
+          const data = ev.data;
+          scheduleFifo(() => emit("message", { data }), "recv");
+        });
+        real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+        real.addEventListener("close", (ev) => {
+          if (ev.code === 1013) close1013Count += 1;
+          scheduleFifo(() => emit("close", { code: ev.code, reason: ev.reason }), "recv");
+        });
+
+        return {
+          get readyState() {
+            return real.readyState;
+          },
+          set binaryType(val: string) {
+            real.binaryType = val as BinaryType;
+          },
+          get binaryType() {
+            return real.binaryType;
+          },
+          send(data: string | ArrayBuffer | ArrayBufferView) {
+            const copy =
+              typeof data === "string"
+                ? data
+                : data instanceof ArrayBuffer
+                  ? data.slice(0)
+                  : new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+            scheduleFifo(() => {
+              if (real.readyState === WebSocket.OPEN) {
+                real.send(copy);
+              }
+            }, "send");
+          },
+          close(code?: number, reason?: string) {
+            try {
+              real.close(code, reason);
+            } catch {
+              /* ignore */
+            }
+          },
+          addEventListener(type: string, listener: (ev: unknown) => void) {
+            let set = listeners.get(type);
+            if (!set) {
+              set = new Set();
+              listeners.set(type, set);
+            }
+            set.add(listener);
+          },
+        };
+      };
+
+      const ctrl = new VoiceTransportController(
+        {
+          onState: (s) => {
+            observedPhases.push(s.phase);
+            if (phase === "exhaust" && s.phase === "off" && close1013Count >= 4 && resolveExhaustOff) {
+              const fn = resolveExhaustOff;
+              resolveExhaustOff = null;
+              fn();
+            }
+          },
+          onError: (m) => surfacedErrors.push(m),
+          onTransportChange: (res) => {
+            lastServerMode = res.activeMode;
+            checkBurstReady();
+          },
+          onNegotiatedWireSampleRateChange: (rate) => {
+            negotiatedRates.push(rate);
+            checkBurstReady();
+          },
+          onAudioChunk: (pcm16, sampleRate) => {
+            if (phase === "turn1") {
+              turn1Chunks.push({ bytes: pcm16.byteLength, rate: sampleRate });
+              if (turn1Chunks.length >= 4 && resolveTurn1Ready) {
+                const fn = resolveTurn1Ready;
+                resolveTurn1Ready = null;
+                fn();
+              }
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm16.byteLength, rate: sampleRate });
+              if (turn2Chunks.length >= 2 && resolveTurn2Ready) {
+                const fn = resolveTurn2Ready;
+                resolveTurn2Ready = null;
+                fn();
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phase === "bargein_wait") {
+              bargeAck = { id: info.id, ackMs: info.ackMs };
+              if (resolveBargeAck) {
+                const fn = resolveBargeAck;
+                resolveBargeAck = null;
+                fn();
+              }
+            }
+          },
+        },
+        {
+          pipelineMode: "whisper_loop",
+          pipecatWsUrl: wsUrl,
+          wireSampleRate: 8_000,
+          allowFallback: false,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            socketFactory: jitterSocketFactory,
+          },
+        },
+      );
+
+      // 1. Start while server slot is held: expect initial + 3 retries = 4 genuine 1013 closes, then clean "off"
+      const exhaustP = new Promise<void>((r) => {
+        resolveExhaustOff = r;
+      });
+      await ctrl.start();
+      await exhaustP;
+
+      assert.equal(close1013Count, 4, `expected 4 genuine 1013 closes (initial + 3 retries), got ${close1013Count}`);
+      assert.equal(socketsOpened, 4, `expected exactly 4 sockets before exhaustion, got ${socketsOpened}`);
+      assert.equal(ctrl.isActive, false, "controller must be inactive after 1013 retry exhaustion");
+      assert.equal(observedPhases[observedPhases.length - 1], "off");
+
+      // Confirm no infinite retry loop
+      await new Promise((r) => setTimeout(r, 140));
+      assert.equal(socketsOpened, 4, "no 5th socket may open after bounded 1013 exhaustion");
+      assert.deepEqual(surfacedErrors, [], `bounded 1013 exhaustion must not surface errors, got ${JSON.stringify(surfacedErrors)}`);
+
+      // Phase B: Release blocker slot and wait for server to clear
+      const blockerClosedP = new Promise<void>((r) => blockerWs!.addEventListener("close", () => r(), { once: true }));
+      blockerWs.close(1000, "slot-cleared");
+      await blockerClosedP;
+      blockerWs = null;
+      await new Promise((r) => setTimeout(r, 80));
+
+      // Rapid back-to-back reconnect burst: start() -> setPipecatWsUrl() -> setWireSampleRate(16000 -> 8000) -> setPipelineMode(whisper_loop)
+      const burstReadyP = new Promise<void>((r) => {
+        resolveBurstReady = r;
+      });
+      phase = "burst_wait";
+      lastServerMode = null;
+      await ctrl.start();
+      await ctrl.setPipecatWsUrl(`${wsUrl}?burst=1`);
+      await ctrl.setWireSampleRate(16_000);
+      await ctrl.setWireSampleRate(8_000);
+      await ctrl.setPipelineMode("whisper_loop");
+      checkBurstReady();
+      await burstReadyP;
+
+      assert.equal(ctrl.isActive, true);
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+      assert.deepEqual(surfacedErrors, [], `expected zero errors across reconnect burst, got ${JSON.stringify(surfacedErrors)}`);
+
+      // Turn 1: live Piper TTS at 8 kHz phone-width (640 B frames) in whisper_loop mode
+      const turn1ReadyP = new Promise<void>((r) => {
+        resolveTurn1Ready = r;
+      });
+      phase = "turn1";
+      assert.equal(ctrl.sendText("Count slowly from one to fifteen in full English words."), true);
+      await turn1ReadyP;
+      assert.ok(turn1Chunks.length >= 4 && turn1Chunks.every((c) => c.rate === 8_000 && c.bytes === 640));
+      assert.ok(playbackRates.length >= 4 && playbackRates.every((r) => r === 8_000));
+
+      // Mid-TTS barge-in (< 500 ms) + Turn-2 recovery at 8 kHz
+      const bargeP = new Promise<void>((r) => {
+        resolveBargeAck = r;
+      });
+      phase = "bargein_wait";
+      assert.equal(ctrl.sendBargeIn("bi-post-1013-491"), "bi-post-1013-491");
+      await bargeP;
+      assert.ok(
+        bargeAck && bargeAck.ackMs !== null && bargeAck.ackMs < 500,
+        `expected barge-in ack < 500 ms after 1013 recovery, got ${JSON.stringify(bargeAck)}`,
+      );
+
+      const turn2ReadyP = new Promise<void>((r) => {
+        resolveTurn2Ready = r;
+      });
+      phase = "turn2";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await turn2ReadyP;
+      assert.ok(turn2Chunks.length >= 2 && turn2Chunks.every((c) => c.rate === 8_000 && c.bytes === 640));
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+    } finally {
+      if (blockerWs && blockerWs.readyState !== WebSocket.CLOSED) {
+        try {
+          blockerWs.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {

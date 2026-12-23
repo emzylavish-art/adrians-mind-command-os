@@ -876,6 +876,67 @@ describe("PipecatVoiceSession (unit)", () => {
     assert.equal(sockets.length, 3, "stop() during 1013 backoff must not open another socket");
     assert.equal(session.currentPhase, "off");
   });
+
+  it("exhausts bounded 1013 retries cleanly into off state and preserves desired pipeline.mode across 1013 retry", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const phases: string[] = [];
+    const errors: string[] = [];
+    const modes: string[] = [];
+
+    const session = new PipecatVoiceSession(
+      {
+        onState: (s) => phases.push(s.phase),
+        onError: (m) => errors.push(m),
+        onPipelineMode: (m) => modes.push(m),
+      },
+      {
+        url: "ws://127.0.0.1:8765",
+        wireSampleRate: 8_000,
+        skipMic: true,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    // 1. Bounded 1013 exhaustion: initial + 3 retries = 4 sockets, then clean "off" with no infinite loop
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 1);
+    sockets[0]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    for (let retryIdx = 1; retryIdx <= 3; retryIdx += 1) {
+      await new Promise((r) => setTimeout(r, 85));
+      assert.equal(sockets.length, retryIdx + 1, `expected retry socket #${retryIdx + 1}`);
+      sockets[retryIdx]!.close(1013);
+    }
+    assert.equal(session.currentPhase, "off", "4th consecutive 1013 must exhaust into off state");
+    assert.equal(session.isActive, false);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(sockets.length, 4, "exhausted 1013 retries must not open a 5th socket");
+    assert.deepEqual(errors, [], "bounded 1013 exhaustion must not surface an error event");
+
+    // 2. Clean recovery + desiredPipelineMode preserved across 1013 retry and mid-connecting switch
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 5);
+    assert.equal(session.setPipelineMode("whisper_loop"), true);
+    sockets[4]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    await new Promise((r) => setTimeout(r, 95));
+    assert.equal(sockets.length, 6);
+    assert.equal(session.currentPhase, "listening");
+    const retriedSent = sockets[5]!.sentText.map((raw) => JSON.parse(raw));
+    assert.deepEqual(retriedSent[0], { type: "wire.config", sample_rate: 8_000 });
+    assert.deepEqual(retriedSent[1], { type: "pipeline.mode", mode: "whisper_loop" });
+    sockets[5]!.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    sockets[5]!.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    assert.equal(session.mode, "whisper_loop");
+    assert.deepEqual(modes, ["whisper_loop"]);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {
