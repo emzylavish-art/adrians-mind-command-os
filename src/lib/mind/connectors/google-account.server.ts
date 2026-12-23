@@ -56,7 +56,20 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
         }
         return null;
       }
-      const identity = identityFromGoogleUserinfo(await response.json().catch(() => null));
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch (caught) {
+        // Keep an explicit body TimeoutError distinct from ordinary malformed
+        // 2xx JSON; some transports surface the reader timeout before the local
+        // deadline signal itself has fired.
+        if (caught instanceof Error && caught.name === "TimeoutError") {
+          timedOut = true;
+          reportTimeout();
+          return null;
+        }
+      }
+      const identity = identityFromGoogleUserinfo(payload);
       if (controller.signal.aborted) {
         reportTimeout();
         return null;

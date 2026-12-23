@@ -55,6 +55,20 @@ describe("google userinfo circuit breaker", () => {
 });
 
 describe("google userinfo timeout trial settlement", () => {
+  it("records a body TimeoutError during a half-open trial even before the local deadline signal fires", async () => {
+    let clock = 14_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    await googleAccountIdentity("synthetic-token", stub(503, {}, { calls: 0 }), 1_000, circuits);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open");
+    clock += 5_000;
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The body read timed out"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    assert.equal(await googleAccountIdentity("synthetic-token", timedOut, 1_000, circuits), null);
+    assert.equal(circuits.snapshot(googleUserinfoCircuitKey)?.state, "open", "body TimeoutError reopens trial independently of local abort timer");
+  });
+
   it("records a failure when our own deadline fires during a half-open trial", async () => {
     let clock = 15_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
