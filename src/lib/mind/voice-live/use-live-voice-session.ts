@@ -213,6 +213,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     error: state.error,
     modeBadge: state.modeBadge,
     pipelineMode: transportResolution.activeMode,
+    requestedPipelineMode: transportResolution.requestedMode,
     activeTransport: transportResolution.transport,
     fallbackReason: transportResolution.fallbackReason,
     pressMic,

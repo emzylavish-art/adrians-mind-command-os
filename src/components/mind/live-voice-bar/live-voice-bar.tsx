@@ -35,7 +35,11 @@ import {
   startMediaFrameStream,
   type FrameStreamHandle,
 } from "./frame-capture";
-import { shouldCloseSettingsOnEscape } from "./settings-popover";
+import {
+  PIPELINE_MODE_OPTIONS,
+  formatPipelineTransportStatus,
+  shouldCloseSettingsOnEscape,
+} from "./settings-popover";
 import "./mobile-nav-clearance.css";
 
 export type LiveVoiceBarProps = {
@@ -390,6 +394,12 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
 
   const style = barRootStyle(live.level) as CSSProperties;
   const muted = live.muted || uiAttr === "muted";
+  const pipelineStatus = formatPipelineTransportStatus({
+    pipelineMode: live.pipelineMode,
+    requestedPipelineMode: live.requestedPipelineMode,
+    activeTransport: live.activeTransport,
+    fallbackReason: live.fallbackReason,
+  });
 
   const settingsPopover = settingsOpen ? (
     <div
@@ -403,6 +413,52 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
         listening={uiAttr === "listening" || uiAttr === "user-speaking" || uiAttr === "assistant-speaking"}
         onToggle={() => setVoiceMode(setVoiceModeStore(toggleVoiceMode(voiceMode)))}
       />
+      <div className="mt-3" data-testid="live-voice-bar-pipeline-section">
+        <div className="mb-1.5 flex items-center justify-between text-[11px] text-zinc-400">
+          <span>Speak pipeline</span>
+          <span data-testid="live-voice-bar-pipeline-badge" className="font-medium text-zinc-200">
+            {pipelineStatus.badge}
+          </span>
+        </div>
+        <div
+          role="group"
+          aria-label="Speak pipeline mode"
+          className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-zinc-950/70 p-1"
+        >
+          {PIPELINE_MODE_OPTIONS.map((opt) => {
+            const selected = live.pipelineMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`live-voice-bar-pipeline-${opt.id}`}
+                aria-pressed={selected}
+                title={opt.subtitle}
+                onClick={() => void live.setPipelineMode(opt.id)}
+                className={`rounded-lg px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                  selected
+                    ? "bg-white/15 text-white"
+                    : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1 text-[11px] text-zinc-400" data-testid="live-voice-bar-transport-label">
+          Transport: {pipelineStatus.transportLabel}
+        </p>
+        {pipelineStatus.fallbackMessage ? (
+          <p
+            className="mt-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200"
+            role="status"
+            data-testid="live-voice-bar-fallback-reason"
+          >
+            {pipelineStatus.fallbackMessage}
+          </p>
+        ) : null}
+      </div>
       <div className="mt-3">
         <VoicePicker
           value={voiceChoice}
@@ -576,6 +632,8 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
       className="live-voice-bar live-voice-control"
       data-live-voice={uiAttr}
       data-state={uiAttr}
+      data-pipeline-mode={live.pipelineMode}
+      data-voice-transport={live.activeTransport}
       data-testid="live-voice-bar"
       role="region"
       aria-label={`Live voice bar — ${live.label}`}
@@ -703,6 +761,11 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
       {attachMsg ? (
         <p className="px-3 text-xs text-amber-300" role="alert" data-testid="live-voice-bar-attach-msg">
           {attachMsg}
+        </p>
+      ) : null}
+      {pipelineStatus.fallbackMessage ? (
+        <p className="px-3 text-xs text-amber-300" role="status" data-testid="live-voice-bar-fallback-banner">
+          {pipelineStatus.fallbackMessage}
         </p>
       ) : null}
       {live.error ? (
