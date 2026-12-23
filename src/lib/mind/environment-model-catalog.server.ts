@@ -12,6 +12,7 @@ export type EnvironmentCatalogDeps = {
   sql?: Sql;
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
   now?: () => number;
   /** Optional circuit registry; a breaker pauses repeated failed discovery refreshes. */
   circuits?: CircuitRegistry;
@@ -54,7 +55,7 @@ export async function listEnvironmentModelCatalogs(ownerId: string, deps: Enviro
   });
 }
 
-async function readBoundedJson(response: Response): Promise<Record<string, unknown>> {
+async function readBoundedJson(response: Response, signal?: AbortSignal): Promise<Record<string, unknown>> {
   if (!response.body) throw new Error("empty");
   const reader = response.body.getReader(), decoder = new TextDecoder(); let raw = "", bytes = 0;
   try {
@@ -67,7 +68,8 @@ async function readBoundedJson(response: Response): Promise<Record<string, unkno
         // timeout, not an answered malformed reply: tag it so the breaker
         // records an outage instead of resolving as success on the 2xx line.
         const name = caught && typeof caught === "object" && "name" in caught ? String((caught as { name?: unknown }).name) : "";
-        if (name === "TimeoutError" || name === "AbortError") throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+        const timeoutSignal = signal?.aborted === true && signal.reason instanceof Error && signal.reason.name === "TimeoutError";
+        if (name === "TimeoutError" || name === "AbortError" || timeoutSignal) throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
         throw caught;
       }
       if (next.done) break;
@@ -116,14 +118,15 @@ export async function refreshEnvironmentModelCatalog(ownerId: string, providerRa
     const seenPages = new Set<string>();
     for (let page = 0; page < 8; page++) {
       if (seenPages.has(url.href)) throw new Error("pagination"); seenPages.add(url.href);
-      const response = await (deps.fetchImpl ?? fetch)(url.href, { method: "GET", headers: provider === "ollama" ? {} : modelDiscoveryHeaders(providerWireProtocol(target.base), target.key), redirect: "manual", signal: AbortSignal.timeout(15_000) });
+      const requestSignal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
+      const response = await (deps.fetchImpl ?? fetch)(url.href, { method: "GET", headers: provider === "ollama" ? {} : modelDiscoveryHeaders(providerWireProtocol(target.base), target.key), redirect: "manual", signal: requestSignal });
       if (!response.ok) {
         const failure = new Error(`http:${response.status}`) as Error & { retryAfterHeader?: string | null };
         failure.retryAfterHeader = response.status === 429 ? response.headers?.get("retry-after") ?? null : null;
         throw failure;
       }
       answeredOk = true;
-      const payload = await readBoundedJson(response);
+      const payload = await readBoundedJson(response, requestSignal);
       const listed = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.models) ? payload.models : null;
       if (!listed) throw new Error("shape");
       for (const raw of listed) {

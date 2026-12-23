@@ -233,6 +233,30 @@ test("a 401 discovery refusal and an unreadable shape resolve a half-open discov
   assert.equal(circuits.snapshot("discovery:grok")?.state, "closed", "an unexpected shape from a live provider is not an outage");
 });
 
+test("model discovery timeout signal survives a normalized response stream error", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const f = fixture();
+  let now = 8_500_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "discovery:grok";
+  await refreshEnvironmentModelCatalog("A", "grok", { ...f.deps, circuits, now: () => now, fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  const controller = new AbortController();
+  const body = new ReadableStream<Uint8Array>({
+    pull(stream) {
+      controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+      stream.error(new TypeError("The operation was aborted"));
+    },
+  });
+  const result = await refreshEnvironmentModelCatalog("A", "grok", {
+    ...f.deps, circuits, now: () => now, signal: controller.signal,
+    fetchImpl: (async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a normalized body abort with TimeoutError reason must reopen the trial");
+});
+
 test("a 2xx body-read timeout on model discovery counts as an outage, not a trial success", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   const f = fixture();

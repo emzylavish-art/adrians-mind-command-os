@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "An environment model discovery 2xx body read whose stream abort is normalized into another error type must still count as an outage when the effective request signal carries TimeoutError.",
+  "constraints": "Ordinary malformed, oversize, pagination, or other unreadable 2xx catalogues remain answered shape defects and resolve half-open trials; non-timeout caller cancellation is not classified as a timeout.",
+  "sourceOfTruth": "src/lib/mind/environment-model-catalog.server.ts readBoundedJson and refreshEnvironmentModelCatalog; src/lib/mind/environment-model-catalog.test.ts; docs/integrations/resilience.md.",
+  "scope": "Carry the effective request AbortSignal into bounded model-catalogue body reading and normalize timeout-reason aborts as TimeoutError; allow a caller signal for explicit cancellation; test half-open breaker recovery with a normalized TypeError.",
+  "acceptanceCriteria": [
+    "A normalized TypeError while the request signal has TimeoutError reason reopens the half-open model-discovery circuit.",
+    "Existing direct TimeoutError and ordinary unreadable-2xx behavior remain correct.",
+    "Focused catalog tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "EnvironmentCatalogDeps now accepts an optional signal; discovery combines it with the existing per-request 15-second deadline. readBoundedJson inspects that effective signal when a reader throws and preserves timeout identity for the existing bodyTimedOut/circuit logic. Added a deterministic stream test that aborts the caller signal with TimeoutError and then throws TypeError.",
+    "files": [
+      "src/lib/mind/environment-model-catalog.server.ts",
+      "src/lib/mind/environment-model-catalog.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/environment-model-catalog.test.ts -> 16 pass, 0 fail",
+    "Pre-fix proof: stash server implementation -> not ok 15 (15 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Signal composition does not change the existing 15-second timeout; caller cancellations only become outages when their abort reason is explicitly TimeoutError."
+}
