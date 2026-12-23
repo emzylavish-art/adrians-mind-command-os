@@ -8,6 +8,7 @@ import {
   performDeepResearch,
   performSearch,
   planDeepQueries,
+  readBoundedSearchResponse,
   runResearch,
   SEARCH_TIMEOUT_REPLY,
   searchConfigError,
@@ -16,6 +17,22 @@ import {
 } from "./research.ts";
 
 describe("research gate", () => {
+  it("bounds search response bytes while streaming and cancels the oversized remainder", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 2 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(40_000));
+      },
+      cancel() { canceled = true; },
+    });
+    await assert.rejects(readBoundedSearchResponse(new Response(stream), 2), /exceeded the configured size limit/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("refuses a query without searching or citing", () => {
     const result = runResearch("Toledo Bend waterfront");
     assert.equal(result.ok, false);

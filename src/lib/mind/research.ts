@@ -111,6 +111,42 @@ export const DEFAULT_SEARCH_TIMEOUT_MS = 15_000;
 /** Overall deep-research budget across all queries (ms). Override with MIND_SEARCH_DEEP_TIMEOUT_MS. */
 export const DEFAULT_DEEP_SEARCH_TIMEOUT_MS = 45_000;
 export const MAX_SEARCH_RESPONSE_BYTES = 500_000;
+
+export async function readBoundedSearchResponse(response: {
+  headers?: { get(name: string): string | null };
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
+  text: () => Promise<string>;
+}, maxBytes = MAX_SEARCH_RESPONSE_BYTES): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 10_000_000) throw new Error("Invalid search response byte limit");
+  const reader = response.body?.getReader();
+  const contentLength = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Search response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("Search response exceeded the configured size limit.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Search response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
 export const SEARCH_TIMEOUT_REPLY = "Search timed out. No citations were created.";
 
 function readBudgetMs(raw: string | undefined, fallback: number): number {
@@ -352,7 +388,7 @@ async function performSingleSearch(input: {
     }
     let raw: string;
     try {
-      raw = await response.text();
+      raw = await readBoundedSearchResponse(response);
     } catch (caught) {
       if (isTimeoutAbort(bound.signal, caught) || isTimeoutAbort(bound.signal, bound.signal.reason)) {
         // The deadline expired while reading an admitted body: that timeout is an
@@ -362,14 +398,13 @@ async function performSingleSearch(input: {
       }
       // The status line already arrived: settle the trial on what the provider answered
       // instead of leaving the half-open lease held after a body-read interruption.
+      if (caught instanceof Error && caught.message.includes("Search response exceeded the configured size limit")) {
+        circuits?.success(circuitKey);
+        return { ok: false, configured: true, citations: [], error: "The search provider returned a result that is too large. No citations were created." };
+      }
       if (response.status === 429 || response.status >= 500 || response.status === 408) circuits?.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
       else circuits?.success(circuitKey);
       return { ok: false, configured: true, citations: [], error: "The search provider returned an unreadable result. No citations were created." };
-    }
-    if (Buffer.byteLength(raw, "utf8") > MAX_SEARCH_RESPONSE_BYTES) {
-      // The provider answered 2xx; an oversize body is not a transport outage.
-      circuits?.success(circuitKey);
-      return { ok: false, configured: true, citations: [], error: "The search provider returned a result that is too large. No citations were created." };
     }
     let payload: unknown;
     try {
