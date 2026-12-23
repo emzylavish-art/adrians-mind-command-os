@@ -1482,19 +1482,24 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
         const real = new WebSocket(url);
         real.binaryType = "arraybuffer";
         const timers = new Set<ReturnType<typeof setTimeout>>();
+        const sendQueue: Array<() => void> = [];
+        const recvQueue: Array<() => void> = [];
         let nextSendAt = 0;
         let nextRecvAt = 0;
         const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
-          const now = Date.now();
+          const queue = dir === "send" ? sendQueue : recvQueue;
+          queue.push(fn);
+          const now = performance.now();
           const target = now + nextJitterMs();
           const deliverAt =
             dir === "send"
               ? (nextSendAt = Math.max(nextSendAt, target))
               : (nextRecvAt = Math.max(nextRecvAt, target));
-          const delay = Math.max(0, deliverAt - now);
+          const delay = Math.max(0, Math.ceil(deliverAt - now));
           const id = setTimeout(() => {
             timers.delete(id);
-            fn();
+            const nextFn = queue.shift();
+            nextFn?.();
           }, delay);
           timers.add(id);
         };
@@ -1736,6 +1741,318 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       assert.equal(ctrl.negotiatedWireSampleRate, null);
       assert.equal(socketsOpened, 1);
       assert.deepEqual(negotiatedHistory, [16_000, null, 16_000, null]);
+    } finally {
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
+
+  it("switches pipeline.mode to whisper_loop + wire.config to 8 kHz mid-utterance in-place with 0 reconnects (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        "server/pipecat/ws_server.py",
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --real-local --hands-free did not bind in time");
+
+      let socketsOpened = 0;
+      const observedServerModes: string[] = [];
+      const negotiatedHistory: (number | null)[] = [];
+      const surfacedWireConfigs: number[] = [];
+      const resolutions: VoiceTransportResolution[] = [];
+      const playbackRates: (number | undefined)[] = [];
+      let playbackInterrupts = 0;
+      let isPlaying = false;
+
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return isPlaying;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          isPlaying = true;
+        },
+        interrupt() {
+          playbackInterrupts += 1;
+          isPlaying = false;
+        },
+        close() {
+          isPlaying = false;
+        },
+      };
+
+      const countingSocketFactory = (url: string) => {
+        socketsOpened += 1;
+        const real = new WebSocket(url);
+        real.binaryType = "arraybuffer";
+        real.addEventListener("message", (ev) => {
+          if (typeof ev.data === "string") {
+            try {
+              const parsed = JSON.parse(ev.data) as { type?: string; mode?: string };
+              if (parsed.type === "pipeline.mode" && typeof parsed.mode === "string") {
+                observedServerModes.push(parsed.mode);
+              }
+            } catch {
+              // ignore non-JSON frames
+            }
+          }
+        });
+        return real as unknown as import("./pipecat-session.ts").PipecatSocketLike;
+      };
+
+      type Phase = "pre" | "pending" | "turn2" | "bargein_wait" | "recovery";
+      let phase: Phase = "pre";
+      const preChunks: { bytes: number; rate: number }[] = [];
+      const pendingLeaked: { bytes: number; rate: number }[] = [];
+      const turn2Chunks: { bytes: number; rate: number }[] = [];
+      const recoveryChunks: { bytes: number; rate: number }[] = [];
+      let switchSentAt = 0;
+      let wireAckMs = -1;
+      let modeAckMs = -1;
+      let gotModeWhisper = false;
+      let gotWire8k = false;
+      let lastBargeInAck: { id: string | null; ackMs: number | null } | null = null;
+
+      let resolveInitialAck: (() => void) | null = null;
+      let resolvePreReady: (() => void) | null = null;
+      let resolveCombinedAck: (() => void) | null = null;
+      let resolveTurn2Ready: (() => void) | null = null;
+      let resolveBargeInAck: (() => void) | null = null;
+      let resolveRecoveryReady: (() => void) | null = null;
+
+      const maybeFinishCombinedAck = () => {
+        if (phase === "pending" && gotModeWhisper && gotWire8k) {
+          resolveCombinedAck?.();
+          resolveCombinedAck = null;
+        }
+      };
+
+      const ctrl = new VoiceTransportController(
+        {
+          onTransportChange: (res) => {
+            resolutions.push(res);
+            if (phase === "pending" && res.activeMode === "whisper_loop" && observedServerModes.includes("whisper_loop")) {
+              if (!gotModeWhisper) {
+                gotModeWhisper = true;
+                modeAckMs = performance.now() - switchSentAt;
+                maybeFinishCombinedAck();
+              }
+            }
+          },
+          onNegotiatedWireSampleRateChange: (sr) => {
+            negotiatedHistory.push(sr);
+          },
+          onWireConfig: (sr) => {
+            surfacedWireConfigs.push(sr);
+            if (phase === "pre" && sr === 16_000) {
+              resolveInitialAck?.();
+              resolveInitialAck = null;
+            } else if (phase === "pending" && sr === 8_000) {
+              gotWire8k = true;
+              wireAckMs = performance.now() - switchSentAt;
+              maybeFinishCombinedAck();
+            }
+          },
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "pre") {
+              preChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (preChunks.length >= 4) {
+                resolvePreReady?.();
+                resolvePreReady = null;
+              }
+            } else if (phase === "pending") {
+              pendingLeaked.push({ bytes: pcm.byteLength, rate: sr });
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 4) {
+                resolveTurn2Ready?.();
+                resolveTurn2Ready = null;
+              }
+            } else if (phase === "recovery") {
+              recoveryChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (recoveryChunks.length >= 2) {
+                resolveRecoveryReady?.();
+                resolveRecoveryReady = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            lastBargeInAck = info;
+            if (phase === "bargein_wait") {
+              resolveBargeInAck?.();
+              resolveBargeInAck = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}/ws`,
+          wireSampleRate: 16_000,
+          allowFallback: false,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            connectTimeoutMs: 5_000,
+            socketFactory: countingSocketFactory,
+          },
+        },
+      );
+
+      const initialAckP = new Promise<void>((r) => {
+        resolveInitialAck = r;
+      });
+      await ctrl.start();
+      await initialAckP;
+
+      assert.equal(ctrl.isActive, true);
+      assert.equal(socketsOpened, 1);
+      assert.equal(ctrl.mode, "pipecat");
+      assert.equal(ctrl.wireSampleRate, 16_000);
+      assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+
+      // Turn 1: stream a multi-frame utterance in pipecat mode at 16 kHz
+      const preReadyP = new Promise<void>((r) => {
+        resolvePreReady = r;
+      });
+      assert.equal(
+        ctrl.sendText("Count slowly from one to twenty in full English words."),
+        true,
+      );
+      await preReadyP;
+      assert.ok(preChunks.length >= 4, "expected >=4 pre-switch 16 kHz frames");
+      assert.ok(
+        preChunks.every((c) => c.rate === 16_000 && c.bytes === 1280),
+        "all pre-switch chunks must be 1280 B @ 16000 Hz",
+      );
+
+      // Combined mid-utterance switch: pipecat -> whisper_loop AND 16 kHz -> 8 kHz in-place
+      const combinedAckP = new Promise<void>((r) => {
+        resolveCombinedAck = r;
+      });
+      phase = "pending";
+      const interruptsBefore = playbackInterrupts;
+      switchSentAt = performance.now();
+      const res = await ctrl.setPipelineMode("whisper_loop");
+      assert.equal(res.activeMode, "whisper_loop");
+      assert.equal(res.transport, "pipecat");
+      assert.equal(await ctrl.setWireSampleRate(8_000), 8_000);
+      assert.equal(ctrl.negotiatedWireSampleRate, null);
+      assert.ok(
+        playbackInterrupts > interruptsBefore,
+        "combined mid-utterance switch must interrupt active playback immediately",
+      );
+
+      await combinedAckP;
+      assert.equal(socketsOpened, 1, "combined switch must stay on the same WebSocket (0 reconnects)");
+      assert.equal(ctrl.isActive, true);
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.resolution.activeMode, "whisper_loop");
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+      assert.ok(
+        observedServerModes.includes("whisper_loop"),
+        `expected server to announce pipeline.mode=whisper_loop, got ${JSON.stringify(observedServerModes)}`,
+      );
+      assert.deepEqual(surfacedWireConfigs, [16_000, 8_000]);
+      assert.equal(
+        pendingLeaked.length,
+        0,
+        `expected 0 leaked pre-ack frames during combined switch, got ${pendingLeaked.length}`,
+      );
+      assert.ok(
+        wireAckMs >= 0 && wireAckMs < 500,
+        `expected wire.config 8 kHz ack < 500 ms, got ${wireAckMs.toFixed(1)} ms`,
+      );
+      assert.ok(
+        modeAckMs >= 0 && modeAckMs < 500,
+        `expected pipeline.mode whisper_loop ack < 500 ms, got ${modeAckMs.toFixed(1)} ms`,
+      );
+
+      // Turn 2: stream a multi-frame utterance in whisper_loop mode at 8 kHz phone-width
+      const turn2ReadyP = new Promise<void>((r) => {
+        resolveTurn2Ready = r;
+      });
+      const pbCountBeforeTurn2 = playbackRates.length;
+      phase = "turn2";
+      assert.equal(
+        ctrl.sendText("Count slowly from one to fifteen in full English words."),
+        true,
+      );
+      await turn2ReadyP;
+      assert.ok(turn2Chunks.length >= 4, "expected >=4 Turn-2 8 kHz frames in whisper_loop mode");
+      assert.ok(
+        turn2Chunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        `all Turn-2 chunks must be 640 B @ 8000 Hz, got ${JSON.stringify(turn2Chunks.slice(0, 4))}`,
+      );
+      const turn2PlaybackRates = playbackRates.slice(pbCountBeforeTurn2);
+      assert.ok(turn2PlaybackRates.length >= 4, "expected Turn-2 LivePlayback calls");
+      assert.ok(
+        turn2PlaybackRates.every((r) => r === 8_000),
+        `all Turn-2 LivePlayback calls must be 8000 Hz, got ${JSON.stringify(turn2PlaybackRates.slice(0, 6))}`,
+      );
+
+      // Mid-TTS barge-in in whisper_loop @ 8 kHz
+      const bargeInAckP = new Promise<void>((r) => {
+        resolveBargeInAck = r;
+      });
+      phase = "bargein_wait";
+      const bargeInId = ctrl.sendBargeIn("ctrl-mode-wire-bi");
+      assert.equal(bargeInId, "ctrl-mode-wire-bi");
+      await bargeInAckP;
+      assert.ok(
+        lastBargeInAck && lastBargeInAck.ackMs !== null && lastBargeInAck.ackMs < 500,
+        `expected barge-in ack < 500 ms, got ${JSON.stringify(lastBargeInAck)}`,
+      );
+
+      // Turn 3: clean recovery in whisper_loop @ 8 kHz on the same WebSocket
+      const recoveryP = new Promise<void>((r) => {
+        resolveRecoveryReady = r;
+      });
+      phase = "recovery";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await recoveryP;
+      assert.ok(recoveryChunks.length >= 2, "expected Turn-3 recovery frames at 8 kHz");
+      assert.ok(
+        recoveryChunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all Turn-3 recovery frames must be 640 B @ 8000 Hz",
+      );
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+      assert.equal(ctrl.negotiatedWireSampleRate, null);
+      assert.equal(socketsOpened, 1);
+      assert.deepEqual(negotiatedHistory, [16_000, null, 8_000, null]);
+      assert.ok(resolutions.some((r) => r.activeMode === "whisper_loop"));
     } finally {
       proc.kill("SIGTERM");
       await new Promise((r) => proc.once("exit", r));
