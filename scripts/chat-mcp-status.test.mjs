@@ -35,3 +35,14 @@ test("Chat passes the list state through and exposes connection details in chat 
   const styles = readFileSync(new URL("../src/components/mind/conversation-style-settings.tsx", import.meta.url), "utf8");
   assert.match(styles, /<h2 className="text-sm font-semibold">Browse built-in styles<\/h2>/);
 });
+
+test("saved MCP UI distinguishes stored readiness from a fresh handshake or verified empty list", () => {
+  assert.match(source, /const mcpBoard = savedMcpPresentation\(mcpSavedListState, mcpServers\)/);
+  assert.match(source, /saved ready status reflects stored tool definitions, not current reachability/);
+  assert.match(source, /No saved servers were reported; list completeness is unconfirmed/);
+  assert.match(source, /server\.state === "connected" \? "Saved ready; reachability unverified"/);
+  const board = readFileSync(new URL("../src/components/mind/service-board.tsx", import.meta.url), "utf8");
+  assert.match(board, /"API token present", "Saved ready"/);
+  assert.match(board, /Saved ready · reachability unverified/);
+  assert.match(board, /state === "Sign in required"/);
+});

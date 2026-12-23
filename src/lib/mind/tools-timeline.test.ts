@@ -95,6 +95,7 @@ it("MCP rail distinguishes list state from a connection result", () => {
   assert.deepEqual(mcp("loading", true), { name: "MCP", state: "Checking saved servers", tone: "muted" });
   assert.equal(mcp("error", true)?.state, "Status unavailable");
   assert.equal(mcp("unauthenticated", true)?.state, "Sign in to check");
-  assert.equal(mcp("ready", false)?.state, "No connected server reported");
-  assert.equal(mcp("ready", true)?.state, "Connected");
+  assert.equal(mcp("ready", false)?.state, "No ready server reported");
+  assert.equal(mcp("ready", true)?.state, "Saved ready; reachability unverified");
+  assert.equal(mcp("ready", true)?.tone, "muted");
 });

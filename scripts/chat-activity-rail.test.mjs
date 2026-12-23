@@ -50,7 +50,7 @@ test("connections rail keeps MCP check and failure states visible without showin
   let rail; function visitRail(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "ChatConnectionsRail") rail = node; if (!rail) ts.forEachChild(node, visitRail); } visitRail(file); assert.ok(rail);
   const js = ts.transpileModule(`export ${rail.getText(file)}`, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
   const output = {}; new Function("require", "exports", js)(require, output);
-  for (const state of ["Checking saved servers", "Status unavailable", "Sign in to check", "No connected server reported"]) {
+  for (const state of ["Checking saved servers", "Status unavailable", "Sign in to check", "No ready server reported", "Saved ready; reachability unverified"]) {
     const html = renderToStaticMarkup(React.createElement(output.ChatConnectionsRail, { connectedServices: [{name:"MCP",state,tone:"muted"},{name:"Gmail",state:"Not connected",tone:"danger"}], systemStatus: {rows:[]} }));
     assert.match(html, /<summary>Connections<\/summary>/); assert.ok(html.includes(state)); assert.doesNotMatch(html, /Gmail|Not connected/);
   }

@@ -22,7 +22,7 @@ import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO, savedMcpPresentation } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
@@ -6770,14 +6770,7 @@ ${message.content}`;
     return item.text.toLowerCase().includes(memoryQuery.trim().toLowerCase());
   });
   const memoryBytes = ws.memories.reduce((sum, item) => sum + new TextEncoder().encode(item.text).length, 0);
-  const mcpBoard =
-    mcpSavedListState.status === "loading"
-      ? { state: "Checking", detail: "Loading MCP servers…" }
-      : mcpSavedListState.status === "error"
-        ? { state: "Unavailable", detail: mcpSavedListState.message }
-        : mcpServers.some((server) => server.state === "connected")
-          ? { state: "Connected", detail: `${mcpServers.filter((server) => server.state === "connected").length} MCP server answered. Tools are only the ones it returned.` }
-          : { state: "Not connected", detail: mcpServers.find((server) => server.error)?.error || "No MCP server has answered a handshake. Nothing is called." };
+  const mcpBoard = savedMcpPresentation(mcpSavedListState, mcpServers);
   closeVoiceOverlayRef.current = closeVoiceOverlay;
   sessionCallbacksRef.current.cancelDictation = cancelBrowserDictation;
   const shortcutHandler = useRef<(id: ShortcutAction, event: KeyboardEvent) => boolean>(() => false);
@@ -8718,7 +8711,7 @@ ${message.content}`;
                 }}
               >
                 <h3 className="font-semibold">MCP server</h3>
-                <p className="mt-1 text-sm text-muted">The token stays on the server. Connected means the server answered initialize and tools/list.</p>
+                <p className="mt-1 text-sm text-muted">The token stays on the server. A saved ready status reflects stored tool definitions, not current reachability.</p>
                 <label className="mt-3 block text-sm">Connection name<input value={mcpLabel} onChange={(event) => setMcpLabel(event.target.value)} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3" /></label>
                 <label className="mt-3 block text-sm">Server URL<input type="url" required pattern="https://.+" title="Enter an HTTPS URL" value={mcpUrl} onChange={(event) => { setMcpUrl(event.target.value); setMcpToken(""); }} placeholder="https://example.com/mcp" aria-label="MCP server address" className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3" /></label>
                 <label className="mt-3 block text-sm">Access token (optional)<input value={mcpToken} onChange={(event) => setMcpToken(event.target.value)} type="password" autoComplete="off" className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-3" /></label>
@@ -8727,8 +8720,8 @@ ${message.content}`;
                   {mcpSavedListState.status === "ready" && mcpServers.map((server) => (
                     <li tabIndex={-1} ref={focusConnection} id={`connection-${server.id}`} key={server.id} className="rounded-panel border border-line px-3 py-2 text-sm">
                       <span className="font-semibold">{server.label}</span>
-                      <span className="ml-2 text-muted">{server.host} · {server.state}</span>
-                      <p className="text-muted">{server.error || server.tools.map((tool) => tool.name).join(", ") || "No tools returned."}</p>
+                      <span className="ml-2 text-muted">{server.host} · {server.state === "connected" ? "Saved ready; reachability unverified" : server.state}</span>
+                      <p className="text-muted">{server.error || server.tools.map((tool) => tool.name).join(", ") || "No saved tool definitions reported."}</p>
                       <ul className="mt-2 space-y-1">
                         {server.tools.map((tool) => (
                           <li key={tool.name}>
@@ -8748,7 +8741,7 @@ ${message.content}`;
                       </button>
                     </li>
                   ))}
-                  <McpListStatusRows
+                  {mcpSavedListState.status === "ready" && mcpSavedListState.servers.length === 0 ? <li className="text-sm text-muted">No saved servers were reported; list completeness is unconfirmed.</li> : <McpListStatusRows
                     state={mcpSavedListState}
                     onRetry={() => mcpSavedRetryRef.current?.()}
                     onViewLog={() => {
@@ -8756,7 +8749,7 @@ ${message.content}`;
                       setActivityQuery("");
                       setNavOpen(false);
                     }}
-                  />
+                  />}
                 </ul>
               </form>
               </details>

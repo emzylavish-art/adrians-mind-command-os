@@ -19,6 +19,7 @@ export const PRODUCT_LOGO: Record<string, string> = {
   docs: "/brand/logos/docs.svg",
 };
 
+export { savedMcpPresentation } from "./mcp-presentation";
 export { useChatReplyCopy } from "./use-chat-reply-copy";
 export { toolActivityLabel, unambiguousToolReceiptIds } from "./tool-activity-label";
 export { LONG_TEXT_PASTE_THRESHOLD } from "@/lib/mind/long-text-capture";

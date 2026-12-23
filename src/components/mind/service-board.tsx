@@ -347,9 +347,9 @@ export function ServiceBoard({
     {(() => {
       const readyState = (state: string) => state === "Connected";
       const rows = services.filter((service) => catalogBand(service.name) !== "Models");
-      const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state.includes("review access");
+      const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state === "Sign in required" || state.includes("review access");
       const connected = rows.filter((service) => (readyState(service.state) || oauthByName[service.name]?.state === "connected") && catalogBand(service.name) !== "Models");
-      const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present"].includes(service.state));
+      const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present", "Saved ready"].includes(service.state));
       const waiting = rows.filter((service) => !connected.includes(service) && !configured.includes(service) && !unresolved(service.state));
       const needsSetupCount = waiting.filter((service) => !["Off", "Setup unavailable"].includes(service.state)).length;
       const needle = catalogQuery.trim().toLowerCase();
@@ -391,7 +391,7 @@ export function ServiceBoard({
             <div id="owner-service-board" className="service-board plugin-links plugin-connections-scroll">
               {connected.filter(matchesSearch).map((service) => renderService(service))}
               {foundMcp.map((server) => <article key={server.id} className="plugin-link">
-                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/connected|ready|active/i.test(server.state)?"connected":/error|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state} · {server.tools.length} supported tools</span></div></div>
+                <div className="plugin-link__main"><ConnectionMark host={server.host} label={server.label} /><div className="min-w-0"><p className="font-semibold break-words">{server.label}</p><span className="plugin-link__state" data-state={/error|failed|unavailable|revoked|expired/i.test(server.state)?"error":"setup"}>{server.state === "connected" ? "Saved ready · reachability unverified" : server.state} · {server.tools.length} saved tool definitions</span></div></div>
                 <button className="min-h-11 text-accent" onClick={() => openSavedRow("connection-" + server.id)}>Review tools</button>
               </article>)}
             </div>
@@ -404,7 +404,7 @@ export function ServiceBoard({
             if (action === "unavailable") return <span className="text-xs text-muted">{status?.detail || "Setup unavailable"}</span>;
             return <button type="button" className="min-h-11 font-semibold text-accent" disabled={busy !== null} onClick={() => connectOauth(name)}>{action === "reconnect" ? "Reconnect" : "Connect"}</button>;
           }} />}</div>
-          {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Credentials or tokens are present. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
+          {configured.length > 0 && <section className="intelligence-group" aria-label="Configured but not verified"><h3>Configured · awaiting verification</h3><p className="text-sm text-muted">Configuration is saved. This is not proof of a successful live connection.</p><div className="service-board plugin-links">{configured.filter(matchesSearch).map(renderService)}</div></section>}
           {owner && owner !== "dev-user" && <section className="intelligence-group" aria-label="Hyperbrowser cloud browser" data-testid="hyperbrowser-cloud-browser">
             <h3>Hyperbrowser cloud browser</h3>
             <p className="mb-3 text-sm text-muted">Connect your Hyperbrowser API key to use hosted browser sessions without running a browser worker or VPS. Account authorization and live session health are shown separately.</p>
