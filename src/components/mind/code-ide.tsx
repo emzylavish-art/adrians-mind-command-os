@@ -13,6 +13,17 @@ import { inspectCodeBuffer, resolveKnownDependency, type CodeBufferSource } from
 import "./code-ide-navigation.css";
 import { normalizeBuildSelection, type BuildEditorSelection } from "@/lib/mind/kimi/build-review";
 
+type DebugCapability = { owner: string | undefined; generation: number; status: "checking" | "reported" | "unavailable" | "sign-in"; debug: boolean; reason: string };
+
+function debuggerCapability(owner: string | undefined, generation: number, status: number, value: unknown): DebugCapability {
+  if (status === 401) return { owner, generation, status: "sign-in", debug: false, reason: "Sign in to check debugger availability." };
+  if (status >= 200 && status < 300 && value && typeof value === "object") {
+    const body = value as Record<string, unknown>;
+    if (body.ok === true && typeof body.debug === "boolean" && typeof body.reason === "string" && body.reason.trim()) return { owner, generation, status: "reported", debug: body.debug, reason: body.reason };
+  }
+  return { owner, generation, status: "unavailable", debug: false, reason: "Debugger availability could not be verified. Retry the check." };
+}
+
 type IdeFile = { path: string; bytes: number };
 
 type TreeNode = {
@@ -183,7 +194,11 @@ export function CodeIde(props: {
   const [debugText, setDebugText] = useState("");
   const [toolNotice, setToolNotice] = useState("");
   const [breakLine, setBreakLine] = useState(3);
-  const [debugCapability, setDebugCapability] = useState<{ debug: boolean; reason: string }>({ debug: false, reason: "Checking debugger availability…" });
+  const capabilityScope = useRef({ owner: props.ownerId, generation: 0 });
+  if (capabilityScope.current.owner !== props.ownerId) capabilityScope.current = { owner: props.ownerId, generation: capabilityScope.current.generation + 1 };
+  const [debugCapability, setDebugCapability] = useState<DebugCapability>({ owner: props.ownerId, generation: 0, status: "checking", debug: false, reason: "Checking debugger availability…" });
+  const [debugCheckAttempt, setDebugCheckAttempt] = useState(0);
+  const visibleDebugCapability = debugCapability.generation === capabilityScope.current.generation ? debugCapability : { status: "checking" as const, debug: false, reason: "Checking debugger availability…" };
   const [toolBusy, setToolBusy] = useState(false);
   const toolAttempt = useRef<AbortController | null>(null);
   const cursor = normalizeBuildSelection(props.selection, props.text.length)?.head ?? 0;
@@ -191,17 +206,19 @@ export function CodeIde(props: {
   const selection = useRef({ scope: toolScope, text: props.text, cursor, breakLine });
   selection.current = { scope: toolScope, text: props.text, cursor, breakLine };
   useEffect(() => {
-    const controller = new AbortController();
-    setDebugCapability({ debug: false, reason: "Checking debugger availability…" });
+    const controller = new AbortController(), generation = capabilityScope.current.generation;
+    const current = () => !controller.signal.aborted && capabilityScope.current.generation === generation;
+    setDebugCapability({ owner: props.ownerId, generation, status: "checking", debug: false, reason: "Checking debugger availability…" });
     void fetch("/api/mind/build/ide", {
       method: "POST", credentials: "include", headers: { "content-type": "application/json" },
-      signal: controller.signal, body: JSON.stringify({ action: "capabilities" }),
+      signal: controller.signal, body: JSON.stringify({ action: "capabilities", expectedOwnerId: props.ownerId }),
     }).then(async (response) => {
-      const body = await response.json() as { ok?: boolean; debug?: boolean; reason?: string; error?: string };
-      if (!controller.signal.aborted) setDebugCapability({ debug: response.ok && body.ok === true && body.debug === true, reason: body.reason || body.error || "Debugger availability could not be verified." });
-    }).catch(() => { if (!controller.signal.aborted) setDebugCapability({ debug: false, reason: "Debugger availability could not be verified. Reload to check again." }); });
+      const body: unknown = await response.json().catch(() => null);
+      if (current()) setDebugCapability((previous) => current() ? debuggerCapability(props.ownerId, generation, response.status, body) : previous);
+    }).catch(() => { if (current()) setDebugCapability((previous) => current() ? debuggerCapability(props.ownerId, generation, 0, null) : previous); });
     return () => controller.abort();
-  }, [props.ownerId]);
+  }, [props.ownerId, debugCheckAttempt]);
+
   useEffect(() => {
     toolAttempt.current?.abort();
     toolAttempt.current = null;
@@ -214,7 +231,7 @@ export function CodeIde(props: {
   // Results describe the buffer submitted to the tool, not subsequent edits.
   useEffect(() => { setCompletions([]); setDebugText(""); }, [props.text, cursor]);
   const debugAllowed = canDebugFile({
-    capability: debugCapability.debug, selected: Boolean(props.selected),
+    capability: visibleDebugCapability.debug, selected: Boolean(props.selected),
     hosted: props.tabs.find((tab) => tab.id === props.selectedId)?.workspace === "hosted",
     dirty, busy: props.busy || toolBusy,
   });
@@ -314,9 +331,10 @@ export function CodeIde(props: {
             Breakpoint line
             <input aria-label="Breakpoint line" type="number" min={1} value={breakLine} onChange={(event) => setBreakLine(Number(event.target.value) || 1)} />
           </label>
-          <button type="button" disabled={!debugAllowed} title={debugCapability.reason} onClick={() => void runTool("debug")}>Debug</button>
+          <button type="button" disabled={!debugAllowed} title={visibleDebugCapability.reason} onClick={() => void runTool("debug")}>Debug</button>
         </div>
-        {!debugCapability.debug ? <p className="code-ide-empty" role="status">{debugCapability.reason}</p> : null}
+        {!visibleDebugCapability.debug ? <p className="code-ide-empty" role="status">{visibleDebugCapability.reason}</p> : null}
+        {visibleDebugCapability.status === "unavailable" && <button type="button" className="min-h-11 px-3 text-sm" onClick={() => setDebugCheckAttempt((attempt) => attempt + 1)}>Retry debugger check</button>}
         {completions.length || debugText || toolNotice ? <div className="code-ide-results">
           {completions.length ? <ul data-testid="completions">{completions.map((name) => <li key={name}>{name}</li>)}</ul> : null}
           {debugText ? <p data-testid="debug-pause">{debugText}</p> : null}
