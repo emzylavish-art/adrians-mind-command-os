@@ -503,3 +503,46 @@ test("emergency stop reports a voice cleanup failure returned without throwing",
   await callback(commandSource, "pressEmergencyStop", context)();
   assert.equal(wsRef.current.halted, true); assert.match(sync.at(-1).detail, /Voice shutdown could not be confirmed/);
 });
+
+test("video shutdown attempts every track and retains the stream if one fails", () => {
+  const calls = [], stream = { getTracks: () => [{ stop: () => { calls.push("first"); throw Error("fixture"); } }, { stop: () => calls.push("second") }] };
+  const context = { streamRef: { current: stream }, videoRef: { current: { srcObject: stream } }, setSource: value => calls.push(value) };
+  const stop = callback(stageSource, "stopVideo", context);
+  assert.throws(stop, /shutdown could not be confirmed/); assert.deepEqual(calls, ["first", "second"]);
+  assert.equal(context.streamRef.current, stream); assert.equal(context.videoRef.current.srcObject, stream);
+});
+
+test("end call still closes after video cleanup failure and warns on either failure", () => {
+  const calls = [], notices = [];
+  const context = { stopVideo: () => { calls.push("stop"); throw Error("fixture"); }, props: { onClose: () => calls.push("close"), onCleanupFailure: () => calls.push("warning") }, setNotice: value => notices.push(value) };
+  const end = callback(stageSource, "endCall", context); end(); assert.deepEqual(calls, ["stop", "close", "warning"]);
+  context.props.onClose = () => { throw Error("close failed"); }; end(); assert.match(notices.at(-1), /could not close/);
+});
+
+test("closing Speak still requests voice stop after playback interruption fails", () => {
+  const calls = [], notices = [];
+  const context = { liveThread: { current: null }, voiceScope: "scope", view: "chat", setActiveId: () => {}, interruptSpeakPlayback: () => { calls.push("playback"); throw Error("fixture"); }, speakStageOpenRef: { current: true }, setSpeakStageOpen: value => calls.push(["open", value]), setPinnedSpeakScope: () => {}, overlayOpenRef: { current: false }, listen: options => { calls.push(options.mode); }, setNotice: value => notices.push(value) };
+  callback(commandSource, "closeSpeakStage", context)();
+  assert.deepEqual(calls, ["playback", ["open", false], "stop"]); assert.equal(context.speakStageOpenRef.current, false); assert.match(notices.at(-1), /shutdown could not be confirmed/);
+});
+
+test("closing voice overlay does not claim an unconfirmed shutdown succeeded", () => {
+  let notice = "";
+  const context = { overlayOpenRef: { current: true }, setVoiceOverlayOpen: () => {}, setOverlayPhase: () => {}, setOverlayError: () => {}, setOverlayNotice: () => {}, holdInterruptedRef: { current: true }, clearStageTimeout: () => {}, bargeRef: { current: null }, createBargeInState: () => ({}), stopVoiceSession: () => false, setNotice: value => { notice = value; } };
+  callback(commandSource, "closeVoiceOverlay", context)(); assert.match(notice, /shutdown could not be confirmed/); assert.doesNotMatch(notice, /session stopped/);
+});
+
+test("Speak close cleanup continues and reports errors if video shutdown throws", () => {
+  const effect = find(stageSource, node => ts.isCallExpression(node) && node.expression.getText(stageSource) === "useEffect" && node.arguments[0]?.getText(stageSource).includes("const opener = document.activeElement"));
+  const calls = [];
+  const context = { props: { open: true, onStopSelected: () => calls.push("audio"), onCleanupFailure: () => calls.push("warning") }, document: { activeElement: null }, HTMLElement: class {}, callGeneration: { current: 0 }, mediaGeneration: { current: 0 }, stopVideo: () => { calls.push("video"); throw Error("fixture"); }, setSettingsOpen: () => {}, setConnecting: () => {}, setAsking: () => {}, setRecordingPending: () => {}, setReply: () => {}, setNotice: () => {}, setSpeakerMuted: () => {}, speakerMutedRef: { current: true }, outputGeneration: { current: 0 } };
+  const cleanup = bind(effect.arguments[0], stageSource, context)(); cleanup();
+  assert.deepEqual(calls, ["video", "audio", "warning"]); assert.equal(context.speakerMutedRef.current, false);
+});
+
+test("voice stop paths do not claim an unconfirmed session closed", () => {
+  const text = commandSource.getFullText();
+  assert.match(text, /const stopped = stopVoiceSession\(\);\s*listenGuardRef\.current\.end\(\);\s*const message = stopped \?/);
+  assert.match(text, /if \(!stopVoiceSession\(\)\) \{ setOverlayNotice\("Voice shutdown is unconfirmed/);
+  assert.match(text, /onCleanupFailure=\{\(\) => setNotice\("Speak closed, but media shutdown could not be confirmed/);
+});

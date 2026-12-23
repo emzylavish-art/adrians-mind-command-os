@@ -123,6 +123,7 @@ export function SpeakStage(props: {
   selectedInputProvider?: string;
   selectedOutputProvider?: string;
   onStopSelected?: () => void;
+  onCleanupFailure?: () => void;
   onOutputSettings?: (muted: boolean, volume: number) => void;
   onVoice: (voice: XaiBuiltinVoice) => void;
   playbackPaused?: boolean;
@@ -261,10 +262,21 @@ export function SpeakStage(props: {
   }, [props.minimized]);
 
   function stopVideo() {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setSource("none");
+    let failed = false;
+    streamRef.current?.getTracks().forEach((track) => { try { track.stop(); } catch { failed = true; } });
+    if (!failed) { streamRef.current = null; if (videoRef.current) videoRef.current.srcObject = null; setSource("none"); }
+    if (failed) throw new Error("Video capture shutdown could not be confirmed.");
+  }
+
+  function tryStopVideo(): boolean {
+    try { stopVideo(); return true; } catch { setNotice("Camera or screen shutdown could not be confirmed. Check the device before continuing."); return false; }
+  }
+
+  function endCall() {
+    let failed = false;
+    try { stopVideo(); } catch { failed = true; }
+    try { props.onClose(); } catch { setNotice("Speak could not close. Check camera, microphone and audio before continuing."); return; }
+    if (failed) props.onCleanupFailure?.();
   }
 
   useEffect(() => {
@@ -280,7 +292,8 @@ export function SpeakStage(props: {
     return () => {
       callGeneration.current++;
       mediaGeneration.current++;
-      stopVideo();
+      let cleanupFailed = false;
+      try { stopVideo(); } catch { cleanupFailed = true; }
       setSettingsOpen(false);
       setConnecting(false);
       setAsking(false);
@@ -290,7 +303,8 @@ export function SpeakStage(props: {
       setSpeakerMuted(false);
       speakerMutedRef.current = false;
       outputGeneration.current++;
-      props.onStopSelected?.();
+      try { props.onStopSelected?.(); } catch { cleanupFailed = true; }
+      if (cleanupFailed) props.onCleanupFailure?.();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [props.open]);
@@ -306,11 +320,10 @@ export function SpeakStage(props: {
 
   async function show(next: "camera" | "screen") {
     if (source === next) {
-      stopVideo();
-      setNotice(null);
+      if (tryStopVideo()) setNotice(null);
       return;
     }
-    stopVideo();
+    if (!tryStopVideo()) return;
     const generation = ++mediaGeneration.current;
     const opened = next === "camera" ? await openCameraStream() : await openScreenStream();
     if (generation !== mediaGeneration.current || !openRef.current) {
@@ -324,8 +337,7 @@ export function SpeakStage(props: {
     streamRef.current = opened.stream;
     opened.stream.getVideoTracks()[0]?.addEventListener("ended", () => {
       if (streamRef.current !== opened.stream) return;
-      stopVideo();
-      setNotice(next === "screen" ? "Screen share ended." : "Camera ended.");
+      if (tryStopVideo()) setNotice(next === "screen" ? "Screen share ended." : "Camera ended.");
     });
     if (videoRef.current) {
       videoRef.current.srcObject = opened.stream;
@@ -506,7 +518,7 @@ export function SpeakStage(props: {
       onRestore={() => props.onMinimize?.(false)} controls={<>
         {props.live && <SpeakMicrophone {...micProps} compact />}
         <button type="button" onClick={toggleSpeaker}>{speakerMuted ? "Unmute speaker" : "Mute speaker"}</button>
-        <button type="button" onClick={() => { stopVideo(); props.onClose(); }}>End call</button>
+        <button type="button" onClick={endCall}>End call</button>
       </>} />
   </>, document.body);
 
@@ -597,7 +609,7 @@ export function SpeakStage(props: {
         <button type="button" aria-label="Add a file" onClick={() => fileRef.current?.click()}><Plus /></button>
         <input aria-label="Ask Anything" placeholder="Ask Anything" value={line} onChange={(event) => setLine(event.target.value)} />
         {(line.trim() || attachedNames.length > 0) && <button type="submit" aria-label="Send to Adrian" disabled={asking || props.selectedBusy || props.halted}><ArrowUp /></button>}
-        <button type="button" className="speak-call__end" aria-label="End call" onClick={() => { stopVideo(); props.onClose(); }}><PhoneOff /></button>
+        <button type="button" className="speak-call__end" aria-label="End call" onClick={endCall}><PhoneOff /></button>
       </form>
       {attachedNames.length > 0 ? (
         <div className="speak-call__attachments" data-testid="speak-attachments" aria-label="Speak attachments">

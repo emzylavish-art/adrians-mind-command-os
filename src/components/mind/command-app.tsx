@@ -1320,7 +1320,7 @@ const controlsPopoverAnchor = useCallback(() => {
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
   const sessionCallbacksRef = useRef({
     cancelDictation: (_announce?: boolean): void => undefined,
-    stopVoiceSession: (): void => undefined,
+    stopVoiceSession: (): boolean | void => undefined,
     setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
   });
   const turnGen = useRef(0);
@@ -1746,9 +1746,9 @@ const controlsPopoverAnchor = useCallback(() => {
       const session = voiceSession.current;
       if (!session?.isCapturing) return;
       // Mic unplugged / device change while listening — stop cleanly, no stuck Listening.
-      sessionCallbacksRef.current.stopVoiceSession();
-      setError("The microphone changed or was removed. Voice capture stopped.");
-      setNotice("The microphone changed or was removed. Voice capture stopped.");
+      const stopped = sessionCallbacksRef.current.stopVoiceSession() !== false;
+      const message = stopped ? "The microphone changed or was removed. Voice stop was requested; device shutdown is not independently confirmed." : "The microphone changed or was removed. Voice shutdown could not be confirmed; check the device.";
+      setError(message); setNotice(message);
     };
     devices.addEventListener("devicechange", onDeviceChange);
     return () => devices.removeEventListener("devicechange", onDeviceChange);
@@ -2428,8 +2428,8 @@ const controlsPopoverAnchor = useCallback(() => {
         void listenRef.current({ mode: "start" });
       },
       stop: () => {
-        stopVoiceSession();
-        setNotice("Voice capture stopped.");
+        const stopped = stopVoiceSession();
+        setNotice(stopped ? "Voice capture stop requested. Device shutdown is not independently confirmed." : "Voice shutdown could not be confirmed. Check the microphone and audio.");
       },
       isListening: () =>
         Boolean(
@@ -6251,8 +6251,8 @@ ${message.content}`;
     holdInterruptedRef.current = false;
     clearStageTimeout();
     bargeRef.current = createBargeInState();
-    stopVoiceSession();
-    setNotice("Voice mode closed. Realtime session stopped.");
+    const stopped = stopVoiceSession();
+    setNotice(stopped ? "Voice mode closed. Realtime stop was requested; remote shutdown is not independently confirmed." : "Voice mode closed, but voice shutdown could not be confirmed. Check the microphone and audio.");
   }
 
   function clearOverlayFlag() {
@@ -6323,11 +6323,13 @@ ${message.content}`;
   function closeSpeakStage() {
     if (liveThread.current?.scope === voiceScope && view === "chat") setActiveId(liveThread.current.id);
     liveThread.current = null;
-    interruptSpeakPlayback();
+    let playbackStopFailed = false;
+    try { interruptSpeakPlayback(); } catch { playbackStopFailed = true; }
     speakStageOpenRef.current = false;
     setSpeakStageOpen(false);
     setPinnedSpeakScope(null);
     if (!overlayOpenRef.current) void listen({ mode: "stop" });
+    if (playbackStopFailed) setNotice("Speak closed, but playback shutdown could not be confirmed. Check device audio.");
   }
 
   function interruptVoiceOverlay() {
@@ -6372,7 +6374,7 @@ ${message.content}`;
       setOverlayNotice(LIVE_VOICE_BUSY_MESSAGE);
       return;
     }
-    stopVoiceSession();
+    if (!stopVoiceSession()) { setOverlayNotice("Voice shutdown is unconfirmed. Check the microphone and audio before retrying."); return; }
     overlayOpenRef.current = true;
     setVoiceOverlayOpen(true);
     setOverlayError(null);
@@ -6398,12 +6400,13 @@ ${message.content}`;
       return;
     }
     if (action === "stop") {
-      stopVoiceSession();
+      const stopped = stopVoiceSession();
       listenGuardRef.current.end();
-      setNotice("Voice capture stopped.");
+      const message = stopped ? "Voice capture stop requested. Device and remote shutdown are not independently confirmed." : "Voice shutdown could not be confirmed. Check the microphone and audio.";
+      setNotice(message);
       if (overlayOpenRef.current) {
         setOverlayPhase("idle");
-        setOverlayNotice("Voice capture stopped.");
+        setOverlayNotice(message);
       }
       return;
     }
@@ -9900,6 +9903,7 @@ ${message.content}`;
         selectedInputProvider={voiceInputLabel}
         selectedOutputProvider={voiceOutputLabel}
         onStopSelected={interruptSpeakPlayback}
+        onCleanupFailure={() => setNotice("Speak closed, but media shutdown could not be confirmed. Check the camera, microphone and audio.")}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };
           if (muted || volume === 0) { browserPlaybackAbort.current?.abort(); sharedAudioOutput.stopHtmlAudio(); }
