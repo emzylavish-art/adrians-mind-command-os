@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import { redactSecrets, appendStorageAudit, setStorageAuditPath, readAuditRaw } from "./audit.ts";
 import { setStorageAccountsConfigPath } from "./config.ts";
 import { setStorageConnectorDirectory } from "./credentials.ts";
@@ -17,6 +17,7 @@ import {
   DROPBOX_FORBIDDEN_OPS,
   ONEDRIVE_FORBIDDEN_OPS,
 } from "./providers/index.ts";
+import { readStorageJson } from "./types.ts";
 import type { StorageProvider, StorageService } from "./types.ts";
 import { dirname, join as pathJoin } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -335,11 +336,12 @@ describe("storage rotation policy", () => {
     const key = "owner:u-body:storage:google_drive";
     const providers = mockProviders({ quotas: {} });
     const drive = providers.google_drive;
-    let mode: "outage" | "malformed" = "outage";
+    let mode: "outage" | "malformed" | "timeout" = "outage";
     providers.google_drive = {
       ...drive,
       async upload() {
         if (mode === "outage") throw new Error("Google Drive upload returned 503");
+        if (mode === "timeout") throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
         throw new StorageMalformedReplyError("Google Drive upload returned an unreadable reply.");
       },
     };
@@ -358,6 +360,13 @@ describe("storage rotation policy", () => {
     mode = "malformed";
     await storeMedia(input, deps);
     assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx upload reply is an answer, not an outage");
+    mode = "outage";
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    mode = "timeout";
+    await storeMedia(input, deps);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read TimeoutError is a transport outage");
   });
 
   it("fails honestly with storage_full when every connected account is near cap", async () => {
@@ -803,4 +812,10 @@ describe("storage rotation breaker settlement on local bookkeeping failures", ()
     if (next.ok) assert.equal(next.service, "google_drive");
     assert.equal(dropboxUploads, before, "the upload was not repeated into the alternate destination");
   });
+});
+
+test("storage JSON reader preserves body-read timeouts for outage classification", async () => {
+  const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  await assert.rejects(() => readStorageJson("Drive upload", { json: async () => { throw timeout; } }), error => error === timeout);
+  await assert.rejects(() => readStorageJson("Drive upload", { json: async () => { throw new TypeError("body stream broke"); } }), error => error instanceof Error && error.name === "StorageMalformedReplyError");
 });

@@ -147,7 +147,10 @@ export class StorageMalformedReplyError extends Error {
 export async function readStorageJson<T>(prefix: string, response: { json(): Promise<unknown> }): Promise<T> {
   try {
     return (await response.json()) as T;
-  } catch {
+  } catch (caught) {
+    // A request deadline expiring while the body is read is transport failure;
+    // only non-timeout unreadable 2xx bodies are malformed answered replies.
+    if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
     throw new StorageMalformedReplyError(`${prefix} returned an unreadable reply.`);
   }
 }
