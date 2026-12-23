@@ -134,18 +134,14 @@ export async function createDictationRecorder(options?: {
     },
     stop: () =>
       new Promise((resolve, reject) => {
-        if (recorder.state === "inactive") {
-          resolve({ blob: new Blob([], { type: mimeType }), mime: mimeType });
-          return;
-        }
-        stopResolve = resolve;
-        try {
-          recorder.stop();
-        } catch (error) {
-          reject(error);
-        }
-        for (const track of stream.getTracks()) track.stop();
-        void audioCtx?.close();
+        const inactive = recorder.state === "inactive";
+        if (!inactive) stopResolve = resolve;
+        let failure: unknown;
+        if (!inactive) { try { recorder.stop(); } catch (error) { failure = error; } }
+        try { stopAcquiredTracks(stream); } catch (error) { failure ??= error; }
+        try { void audioCtx?.close().catch(() => undefined); } catch (error) { failure ??= error; }
+        if (failure) { stopResolve = null; reject(failure); return; }
+        if (inactive) resolve({ blob: new Blob([], { type: mimeType }), mime: mimeType });
       }),
     cancel: () => {
       try {
@@ -153,9 +149,11 @@ export async function createDictationRecorder(options?: {
       } catch {
         /* ignore */
       }
-      for (const track of stream.getTracks()) track.stop();
-      void audioCtx?.close();
+      let failure: unknown;
+      try { stopAcquiredTracks(stream); } catch (error) { failure = error; }
+      try { void audioCtx?.close().catch(() => undefined); } catch (error) { failure ??= error; }
       chunks.length = 0;
+      if (failure) throw failure;
     },
     getLevel: () => {
       if (!analyser) return 0;

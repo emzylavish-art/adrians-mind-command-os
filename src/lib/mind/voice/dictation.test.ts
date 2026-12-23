@@ -50,3 +50,32 @@ describe("recorder setup cleanup", () => {
     finally { globalThis.MediaRecorder = previous; }
   });
 });
+
+describe("recorder track cleanup", () => {
+  it("stops acquired tracks even when the recorder is already inactive", async () => {
+    const { createDictationRecorder } = await import("./dictation.ts");
+    const previous = globalThis.MediaRecorder;
+    globalThis.MediaRecorder = class { state = "inactive"; ondataavailable = null; onstop = null; constructor() {} } as unknown as typeof MediaRecorder;
+    const calls: string[] = []; const stream = { getTracks: () => [{ stop: () => calls.push("first") }, { stop: () => calls.push("second") }] } as unknown as MediaStream;
+    try { const recorder = await createDictationRecorder({ getUserMedia: async () => stream, mimeType: "audio/webm" }); const result = await recorder.stop(); assert.equal(result.blob.size, 0); assert.deepEqual(calls, ["first", "second"]); }
+    finally { globalThis.MediaRecorder = previous; }
+  });
+
+  it("attempts every track and rejects inactive stop when a track throws", async () => {
+    const { createDictationRecorder } = await import("./dictation.ts");
+    const previous = globalThis.MediaRecorder;
+    globalThis.MediaRecorder = class { state = "inactive"; ondataavailable = null; onstop = null; constructor() {} } as unknown as typeof MediaRecorder;
+    const calls: string[] = []; const stream = { getTracks: () => [{ stop: () => { calls.push("first"); throw Error("fixture"); } }, { stop: () => calls.push("second") }] } as unknown as MediaStream;
+    try { const recorder = await createDictationRecorder({ getUserMedia: async () => stream, mimeType: "audio/webm" }); await assert.rejects(recorder.stop(), /shutdown could not be confirmed/); assert.deepEqual(calls, ["first", "second"]); calls.length = 0; assert.throws(() => recorder.cancel(), /shutdown could not be confirmed/); assert.deepEqual(calls, ["first", "second"]); }
+    finally { globalThis.MediaRecorder = previous; }
+  });
+
+  it("attempts all tracks when stopping an active recorder throws", async () => {
+    const { createDictationRecorder } = await import("./dictation.ts");
+    const previous = globalThis.MediaRecorder;
+    globalThis.MediaRecorder = class { state = "recording"; ondataavailable = null; onstop = null; constructor() {} stop() { throw Error("recorder stop failed"); } } as unknown as typeof MediaRecorder;
+    const calls: string[] = []; const stream = { getTracks: () => [{ stop: () => calls.push("first") }, { stop: () => calls.push("second") }] } as unknown as MediaStream;
+    try { const recorder = await createDictationRecorder({ getUserMedia: async () => stream, mimeType: "audio/webm" }); await assert.rejects(recorder.stop(), /recorder stop failed/); assert.deepEqual(calls, ["first", "second"]); }
+    finally { globalThis.MediaRecorder = previous; }
+  });
+});
