@@ -239,7 +239,7 @@ export class ProviderBrain implements BrainModule {
       rawResponse,
     });
     if (!this.#awake || this.#state !== "alive") return noDispatch(this.#state === "dead" ? "outage" : "unknown", { dispatched: false, reason: "Provider is not awake and healthy." });
-    if (task.signal?.aborted) return noDispatch("outage", { dispatched: false, canceled: true, reason: "Task was canceled before provider dispatch." });
+    if (task.signal?.aborted) return noDispatch("unknown", { dispatched: false, canceled: true, reason: "Task was canceled before provider dispatch." });
     const injection = inspectUntrustedText(task.prompt);
     if (injection.detected) return noDispatch("injection-detected", { dispatched: false, reason: "Prompt blocked by the inbound content filter.", matches: injection.matches });
     try {
@@ -247,7 +247,7 @@ export class ProviderBrain implements BrainModule {
       if (task.signal?.aborted) return {
         capabilityMap: this.capabilityMap, sessionState: this.#state,
         costEstimate: { amount: finiteNonNegative(result.cost) ? result.cost : finiteNonNegative(task.estimatedCost) ? task.estimatedCost : 0, currency: result.currency || task.currency || this.#capabilityMap.currency || this.#currency, ...(finiteNonNegative(result.executorCost) ? { executorAmount: result.executorCost, executorCurrency: result.executorCurrency || this.#currency } : {}) },
-        failureType: "outage", rawResponse: { dispatched: true, canceled: true, rawResponse: result.rawResponse },
+        failureType: "unknown", rawResponse: { dispatched: true, canceled: true, rawResponse: result.rawResponse },
       };
       const inboundInjection = result.ok ? inspectUntrustedText(providerText(result.rawResponse)) : { detected: false, matches: [] as string[] };
       const classified = result.failureType ?? classifyFailure(result.rawResponse, result.httpStatus);
@@ -267,6 +267,13 @@ export class ProviderBrain implements BrainModule {
         rawResponse: result.rawResponse,
       };
     } catch (error) {
+      if (task.signal?.aborted) return {
+        capabilityMap: this.capabilityMap,
+        sessionState: this.#state,
+        costEstimate: { amount: finiteNonNegative(task.estimatedCost) ? task.estimatedCost : 0, currency: task.currency || this.#capabilityMap.currency || this.#currency },
+        failureType: "unknown",
+        rawResponse: { dispatched: true, canceled: true, error: error instanceof Error ? error.message : "Provider adapter canceled." },
+      };
       const failureType = classifyFailure(error);
       return noDispatch(failureType === "unknown" ? "outage" : failureType, { dispatched: true, error: error instanceof Error ? error.message : "Provider adapter failed." });
     }
@@ -900,6 +907,10 @@ export class ProviderRouter {
       this.#audit.append({ taskId: task.id, providerId: task.providerId, kind: "task-dispatch-blocked", payload: { reason: "owner-mismatch" } });
       return { status: "blocked", reason: "Task owner does not match the authenticated router owner." };
     }
+    if (task.signal?.aborted) {
+      this.#audit.append({ taskId: task.id, providerId: task.providerId, kind: "task-dispatch-canceled", payload: { dispatched: false } });
+      return { status: "blocked", reason: "Task was canceled before provider dispatch." };
+    }
     const contentCheck = inspectUntrustedText(task.prompt);
     if (contentCheck.detected) return { status: "blocked", reason: "Prompt-injection filter blocked the request." };
     const permission = this.#permissions.decide({ providerId: task.providerId ?? "router", action: task.taskType, tier: task.riskTier, sessionId: task.sessionId, policyVersion: task.policyVersion });
@@ -978,6 +989,17 @@ export class ProviderRouter {
         } else {
           this.#cost.release(reservation.reservationId);
           settled = true;
+        }
+        if (task.signal?.aborted) {
+          const canceledResult: BrainCallResult = {
+            ...result,
+            failureType: "unknown",
+            rawResponse: { dispatched: wasDispatched, canceled: true, rawResponse: result.rawResponse },
+          };
+          this.#audit.append({ taskId: task.id, providerId, kind: "task-dispatch-canceled", payload: { dispatched: wasDispatched } });
+          return wasDispatched
+            ? { status: "failed", providerId, result: canceledResult, reason: "Caller canceled after provider dispatch; the outcome is unknown and no fallback was attempted." }
+            : { status: "blocked", reason: "Task was canceled before provider dispatch." };
         }
         if (result.failureType === "unknown" && result.sessionState === "alive") {
           this.#audit.append({ taskId: task.id, providerId, kind: "task-dispatch-completed", payload: { cost: result.costEstimate, sessionState: result.sessionState } });
