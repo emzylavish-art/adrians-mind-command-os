@@ -29,14 +29,15 @@
     "PASS — npm run build completed; existing bundler warnings about externalized Node modules, direct eval, large chunks, and module directives remain.",
     "PASS — npm run check:architecture, npm run apex:skill:check (11 discovery entry points), JSON validation, and git diff --check.",
     "PASS — node scripts/apex-guard.mjs --staged validated the exact staged set: 3 engineering files are exactly covered by this record (5 acceptance criteria; 7 verification entries).",
-    "PASS — Reviewed the staged source, tests, documentation, and APEX record diffs; no whitespace errors. Final commit/push and remote-head confirmation remain pending. Do not merge or deploy."
+    "PASS — Reviewed the staged source, tests, documentation, and APEX record diffs; temporary verification helpers were removed and no whitespace errors remain.",
+    "PASS — Commit dc948591aaca77f071825b343b0f6cdca1e9a7f0 was pushed to origin/dashboard/evolution-5h; git ls-remote confirmed the remote branch head exactly matched. No merge or deployment occurred."
   ],
   "risks": "Browser throttling and device suspension can still delay timers; focus and visibility restoration recheck immediately, but no browser-only interval proves continuous worker liveness. The server heartbeat remains liveness evidence only, not provider connectivity, task success, physical host location, or configuration readiness. Broad P1 readiness remains open.",
   "missionState": {
-    "state": "VERIFIED — READY TO PUSH",
-    "phase": "delivery",
-    "lastSuccessfulAction": "Focused tests passed 56/56; scoped TypeScript passed; targeted ESLint had 0 errors (2 existing warnings); production build, architecture check, APEX skill check, staged APEX gate, JSON validation, and diff whitespace checks all passed. Final staged diff reviewed; temporary helpers removed.",
+    "state": "COMPLETE",
+    "phase": "complete",
+    "lastSuccessfulAction": "Focused tests passed 56/56; scoped TypeScript passed; targeted ESLint had 0 errors (2 existing warnings); production build, architecture check, APEX skill check, staged APEX gate, JSON validation, and diff whitespace checks all passed. Commit dc948591aaca77f071825b343b0f6cdca1e9a7f0 was pushed to origin/dashboard/evolution-5h and the remote head matched.",
     "lastFailedAction": "Two broad recursive greps timed out; targeted inspection was sufficient. The first focused tsc runs caught TypeScript control-flow narrowing in the deferred-callback test; a mutable callback ref and non-narrowing length assertion fixed it, and the final scoped tsc passed.",
-    "nextAction": "Commit and push dashboard/evolution-5h, verify the remote head matches the new commit, and leave the broader P1 runtime/configuration/connectivity readiness item open. Do not merge or deploy."
+    "nextAction": "No further action for this scoped slice. Keep the broader P1 runtime/configuration/connectivity readiness item open; do not merge or deploy."
   }
 }
