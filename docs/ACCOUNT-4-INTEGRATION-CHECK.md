@@ -98,3 +98,5 @@ Speak gain follow-up: mute/volume callbacks now set shared gain synchronously, a
 Notion status follow-up: review owner/disconnect epoch and request-generation guards, retry invalidation, and queued state-updater scope checks. Simulated races cover stale status/failure, owner switch and unmount; no actual OAuth disconnect, account switch or live Notion check was performed. Server-side OAuth remains Account 3's responsibility.
 
 Chat activity follow-up: verify the Chat settings disclosure at mobile and desktop widths; it separates the current chat's tool status from workspace-wide audit entries and bypasses the old two-line evidence clamp. Local `search_notes` and audit visibility were tested, not connected/model-selected tools or third-party execution.
+
+Intelligence receipt follow-up: review EVE's account receipt checking/sign-in/unavailable/empty distinctions and delayed-list merge. Mobile 500 state was intercepted, not a live store; desktop and real account receipt writes remain to verify. No in-place list retry was added.

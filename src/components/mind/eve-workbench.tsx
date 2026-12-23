@@ -49,6 +49,16 @@ function taskStatusCounts(runs: ReadonlyArray<{ state: string }>) {
   return { ...counts, total: counts.queued + counts.running + counts.approval + counts.external + counts.cancelRequested };
 }
 
+type EveReceipt = { id: string; state: string; action: string; detail: string };
+type ReceiptListStatus = "checking" | "ready" | "sign-in" | "unavailable";
+
+function parseEveReceipts(body: unknown): EveReceipt[] | null {
+  if (!body || typeof body !== "object") return null;
+  const value = body as Record<string, unknown>;
+  if (value.ok !== true || !Array.isArray(value.receipts)) return null;
+  return value.receipts.every((row: unknown) => row && typeof row === "object" && ["id", "state", "action", "detail"].every((key) => typeof (row as Record<string, unknown>)[key] === "string")) ? value.receipts as EveReceipt[] : null;
+}
+
 type PaperclipView = {
   state: "not_configured" | "unavailable" | "connected";
   message: string;
@@ -166,7 +176,8 @@ export function EveWorkbench({
     setAsk(""); setAskReply(null); setAskBusy(false);
     return () => { askRequest.current++; askFlight.current = false; };
   }, [ownerId]);
-  const [receipts, setReceipts] = useState<Array<{ id: string; state: string; action: string; detail: string }>>([]);
+  const [receipts, setReceipts] = useState<EveReceipt[]>([]);
+  const [receiptListStatus, setReceiptListStatus] = useState<ReceiptListStatus>("checking");
   const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
   const pairedComputer = pairingStatus === "paired";
   useEffect(() => {
@@ -189,25 +200,26 @@ export function EveWorkbench({
   useEffect(() => {
     let canceled = false;
     setReceipts([]);
+    setReceiptListStatus(ownerId ? "checking" : "sign-in");
     if (!ownerId) return () => { canceled = true; };
     void fetch("/api/mind/receipts", {
-      method: "POST",
-      credentials: "include",
-      cache: "no-store",
+      method: "POST", credentials: "include", cache: "no-store",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ operation: "list" }),
     })
-      .then((response) => {
-        if (response.status === 401 || response.status === 403) return null;
-        return response.ok ? response.json() : null;
+      .then(async (response) => {
+        if (response.status === 401) return { status: "sign-in" as const, rows: null };
+        if (!response.ok) return { status: "unavailable" as const, rows: null };
+        const rows = parseEveReceipts(await response.json());
+        return { status: rows ? "ready" as const : "unavailable" as const, rows };
       })
-      .then((body: { ok?: boolean; receipts?: Array<{ id: string; state: string; action: string; detail: string }> } | null) => {
-        if (!canceled && body?.ok !== false && Array.isArray(body?.receipts)) setReceipts(body.receipts);
+      .then(({ status, rows }) => {
+        if (canceled) return;
+        if (rows) setReceipts((current) => canceled ? current : [...current, ...rows.filter((row) => !current.some((item) => item.id === row.id))].slice(0, 8));
+        setReceiptListStatus(status);
       })
-      .catch(() => undefined);
-    return () => {
-      canceled = true;
-    };
+      .catch(() => { if (!canceled) setReceiptListStatus("unavailable"); });
+    return () => { canceled = true; };
   }, [ownerId]);
 
   const refreshPaperclip = useCallback(async (manual = false) => {
@@ -400,7 +412,8 @@ export function EveWorkbench({
           </div>
           <div className="mt-3" data-testid="eve-receipts">
             <p className="text-xs uppercase tracking-wide text-muted">Receipts</p>
-            {receipts.length === 0 ? <p className="mt-1 text-sm text-muted">No receipt available yet. Receipts appear here when the account store saves them.</p> : receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
+            <p className="mt-1 text-sm text-muted" role="status">{receiptListStatus === "checking" ? "Checking account receipts…" : receiptListStatus === "sign-in" ? "Sign in to check account receipts." : receiptListStatus === "unavailable" ? "Account receipts could not be checked. The list may be incomplete." : receipts.length === 0 ? "No account receipts were reported." : "Recent account receipts"}</p>
+            {receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
           </div>
           {codeThreads.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2" aria-label="Recent coding threads">
