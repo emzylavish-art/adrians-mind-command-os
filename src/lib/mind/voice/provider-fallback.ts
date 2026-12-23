@@ -137,8 +137,11 @@ export async function openAiDirectChat(input: {
   let payload: { model?: unknown; choices?: { message?: { content?: string } }[] };
   try {
     payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  } catch {
-    // A 2xx with an unreadable body still means OpenAI answered.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      return { ok: false, error: "OpenAI chat timed out while reading the response." };
+    }
+    // A non-timeout 2xx body defect still means OpenAI answered.
     return { ok: false, error: "OpenAI chat returned a response that could not be read." };
   }
   const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
@@ -259,7 +262,10 @@ export async function directChatWithFallback(input: {
       let payload: { model?: unknown; choices?: { message?: { content?: string } }[] };
       try {
         payload = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      } catch {
+      } catch (caught) {
+        if (caught instanceof Error && caught.name === "TimeoutError") {
+          return { ok: false, error: "xAI chat timed out while reading the response. Nothing was substituted.", provider: null };
+        }
         return { ok: false, error: "xAI chat returned a response that could not be read.", provider: null };
       }
       const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
@@ -273,7 +279,7 @@ export async function directChatWithFallback(input: {
   }
   if (input.fallbackProvider !== "openai" || !input.openaiKey) return { ok: false, error: "The selected xAI chat route is unavailable. No alternative was called.", provider: null };
   const second = await openAiDirectChat({ messages: input.messages, apiKey: input.openaiKey ?? "", fetchImpl });
-  if (!second.ok) return { ok: false, error: honestBoth("sent"), provider: null,
+  if (!second.ok) return { ok: false, error: /timed out/i.test(second.error) ? second.error : honestBoth("sent"), provider: null,
     ...(second.status !== undefined ? { status: second.status } : {}),
     ...(second.retryAfterHeader !== undefined ? { retryAfterHeader: second.retryAfterHeader } : {}) };
   return { ok: true, text: second.text, model: second.model, provider: "OpenAI" };

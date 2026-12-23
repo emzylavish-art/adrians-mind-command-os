@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Voice-call direct chat must preserve a TimeoutError from xAI or OpenAI 2xx response JSON reads so the owning provider breaker recognizes a timeout outage rather than an answered malformed response.",
+  "constraints": "Non-timeout malformed bodies remain answered; xAI auth-rejection fallback policy, no implicit provider switching, and safe error redaction remain unchanged.",
+  "sourceOfTruth": "src/lib/mind/voice/provider-fallback.ts openAiDirectChat and directChatWithFallback; src/lib/mind/voice/call.server.ts answer breaker classification; src/lib/mind/voice/provider-fallback.test.ts; docs/integrations/resilience.md.",
+  "scope": "Return timeout-specific errors from xAI/OpenAI direct chat body reads, preserve OpenAI fallback timeout diagnostics, and add tests for both paths.",
+  "acceptanceCriteria": [
+    "xAI direct-chat body TimeoutError remains recognizable as timed out.",
+    "OpenAI fallback body TimeoutError remains recognizable after fallback wrapper handling.",
+    "Voice direct-chat tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Both direct-chat JSON body catches now detect TimeoutError and return explicit timeout wording; directChatWithFallback preserves a timed-out OpenAI fallback error rather than replacing it with a generic both-providers failure. Added coverage for primary xAI and fallback OpenAI.",
+    "files": [
+      "src/lib/mind/voice/provider-fallback.ts",
+      "src/lib/mind/voice/provider-fallback.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/voice/provider-fallback.test.ts src/lib/mind/voice/stage-circuit.test.ts -> 23 pass, 0 fail",
+    "Pre-fix proof: stash provider-fallback.ts -> not ok 1 new direct-chat timeout test (22 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "In the current voice-call route, xAI direct chat has no automatic fallback; when explicit fallback is used elsewhere, timeout wording remains intact and no replay is introduced."
+}
