@@ -287,6 +287,52 @@ test("matching repeated owner reconciliation remains idempotent", async () => {
   assert.deepEqual(db.read(), savedAfterFirst);
 });
 
+test("concurrent conflicting owner dispositions linearize to one persisted reconciliation", async () => {
+  const fixture = uncertainRun();
+  const db = database(fixture.ws);
+  const [notSent, dispatched] = await Promise.all([
+    reconcileFleetModelStep(db.sql, "owner-a", {
+      runId: fixture.run.id,
+      operationId: "fleet:fixture-operation",
+      disposition: "confirmed_not_sent",
+    }, LATER),
+    reconcileFleetModelStep(db.sql, "owner-a", {
+      runId: fixture.run.id,
+      operationId: "fleet:fixture-operation",
+      disposition: "confirmed_dispatched_no_result",
+    }, LATER),
+  ]);
+  assert.equal(Number(notSent.ok) + Number(dispatched.ok), 1);
+  const acceptedDisposition = notSent.ok ? "confirmed_not_sent" : "confirmed_dispatched_no_result";
+  const saved = db.read();
+  const run = saved.runs.find(item => item.id === fixture.run.id)!;
+  assert.equal(run.modelOperation?.reconciliation?.disposition, acceptedDisposition);
+  assert.equal(run.modelOperation?.state, acceptedDisposition === "confirmed_not_sent" ? "reconciled_not_sent" : "reconciled_dispatched");
+  assert.equal(run.state, acceptedDisposition === "confirmed_not_sent" ? "paused" : "failed");
+  assert.equal(saved.runEvents.filter(event => event.runId === run.id && event.kind === "model_outcome_reconciled").length, 1);
+});
+
+test("concurrent matching owner dispositions are idempotent and persist one transition", async () => {
+  const fixture = uncertainRun();
+  const db = database(fixture.ws);
+  const input = {
+    runId: fixture.run.id,
+    operationId: "fleet:fixture-operation",
+    disposition: "confirmed_not_sent" as const,
+  };
+  const results = await Promise.all([
+    reconcileFleetModelStep(db.sql, "owner-a", input, LATER),
+    reconcileFleetModelStep(db.sql, "owner-a", input, LATER),
+  ]);
+  assert.equal(results.every(result => result.ok), true);
+  const saved = db.read();
+  const run = saved.runs.find(item => item.id === fixture.run.id)!;
+  assert.equal(run.modelOperation?.reconciliation?.disposition, "confirmed_not_sent");
+  assert.equal(run.modelOperation?.state, "reconciled_not_sent");
+  assert.equal(run.state, "paused");
+  assert.equal(saved.runEvents.filter(event => event.runId === run.id && event.kind === "model_outcome_reconciled").length, 1);
+});
+
 test("durable reconciliation reads provider receipts, blocks contradictions and persists an owner decision", async () => {
   const fixture = uncertainRun();
   const impossibleReceipt = { operationId: "fleet:fixture-operation", stage: "agent", outcome: "completed", dispatched: false };

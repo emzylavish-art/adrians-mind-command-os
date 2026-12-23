@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Prove that simultaneous owner reconciliation submissions for the same Fleet model operation are linearized so conflicting dispositions cannot both succeed or persist.",
+  "constraints": "Work on dashboard/evolution-5h from fetched origin HEAD dbf1a8cd389a664fbceb408e0194797c6a5ff452. Preserve owner-scoped updateOwnerWorkspace serialization, exact operation/approval binding, no-provider/no-replay behavior, and existing disposition rules. Do not change production execution, provider behavior, schema, budgets, permissions, or database infrastructure. Do not merge or deploy.",
+  "sourceOfTruth": "Repository /home/user/adrians-mind-command-os. Durable reconciliation calls reconcileFleetModelStep in src/lib/mind/fleet-model.server.ts, which performs the decision inside updateOwnerWorkspace in src/lib/mind/store.ts; core operation state transitions are in src/lib/mind/fleet.ts and the owner-transaction test database fixture is in src/lib/mind/fleet-model-reconciliation.test.ts. Local branch dashboard/evolution-5h started clean and synchronized with origin at dbf1a8cd389a664fbceb408e0194797c6a5ff452.",
+  "scope": "Add deterministic concurrent regression coverage using the existing serialized owner-transaction fixture. Race opposing confirmed_not_sent and confirmed_dispatched_no_result decisions for one owner/run/operation and require exactly one accepted terminal outcome plus one persisted reconciliation event. Race matching same-disposition retries and require idempotent success with one persisted transition/event. Do not change production code; no provider or live database calls.",
+  "acceptanceCriteria": [
+    "Two simultaneous opposite dispositions for the same exact operation cannot both succeed; exactly one terminal disposition/state and one reconciliation event persist.",
+    "Two simultaneous identical dispositions remain idempotent, both may report success, but only one state transition/event persists.",
+    "The regression tests use the existing owner-transaction serialization contract and invoke no provider, database service, or external side effect.",
+    "Focused reconciliation/Fleet tests, scoped typecheck, targeted lint, staged APEX guard, and push to dashboard/evolution-5h pass; do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "Added two deterministic Promise.all regressions to the existing serialized owner-transaction fixture. Concurrent opposite decisions produce exactly one accepted terminal resolution and one reconciliation event; concurrent identical decisions both return success but persist only one resolution/event. No production code was changed and neither test calls a provider or external database.",
+    "files": [
+      "src/lib/mind/fleet-model-reconciliation.test.ts"
+    ]
+  },
+  "verification": [
+    "PASS — Verified clean synchronized branch at dbf1a8cd389a664fbceb408e0194797c6a5ff452 before editing; inspected updateOwnerWorkspace's owner lock and the serialized test SQL fixture.",
+    "PASS — Focused six-file durable/core regression batch: NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 src/lib/mind/fleet-model-reconciliation.test.ts src/lib/mind/fleet-model.test.ts src/lib/mind/fleet.test.ts src/lib/mind/fleet-external.test.ts src/lib/mind/workspace-reconciliation.test.ts src/routes/api/mind/fleet/-reconcile-model.test.ts — 118/118 passed, including the two concurrent regressions.",
+    "PASS — Scoped TypeScript compiler-API check of src/lib/mind/fleet.ts, src/lib/mind/fleet-model-reconciliation.test.ts, and src/lib/mind/fleet-model.server.ts plus imported dependencies: no diagnostics.",
+    "PASS — npx eslint src/lib/mind/fleet.ts src/lib/mind/fleet-model-reconciliation.test.ts completed with exit 0.",
+    "PASS — git diff --check reported no whitespace errors.",
+    "ENVIRONMENT NOTE — Node v20.20.2 does not support --experimental-strip-types. Tests were run with a disposable local TypeScript loader. Initial incomplete loader variants failed during route-test module loading (missing @/ alias/server-suffix resolution or applying JSX parsing to .ts); those were harness failures before the affected route assertions ran. The corrected loader resolved aliases and only enabled JSX for .tsx, the full six-file batch passed 118/118, and the loader was removed.",
+    "PASS — npm run apex:guard --staged passed; exactly one engineering file is covered by this record, with 4 acceptance criteria and 8 verification entries.",
+    "PENDING — commit/push to dashboard/evolution-5h, fresh fetch, and remote-head verification. No merge or deployment."
+  ],
+  "risks": "The test fixture's in-memory promise queue deterministically exercises the existing serialized owner-transaction contract; it is not a live PostgreSQL row-lock/isolation test. No production code, provider call, live database, schema, or external side effect was used. No merge or deployment.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "concurrent-regressions-apex-pass-awaiting-push",
+    "lastSuccessfulAction": "Two concurrent owner-reconciliation regressions passed in the six-file batch (118/118); scoped TypeScript, targeted ESLint, whitespace, JSON, and staged APEX checks passed.",
+    "lastFailedAction": "Initial local Node loader attempts could not load the route test because the host is Node 20 and the temporary loader had incomplete alias/JSX handling. No test assertion failed in those attempts; after correcting the disposable loader, the full batch passed 118/118.",
+    "nextAction": "Commit and push only to dashboard/evolution-5h, then fetch and verify the remote head. Do not merge or deploy."
+  }
+}
