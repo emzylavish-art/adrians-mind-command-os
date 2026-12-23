@@ -62,10 +62,12 @@ function makeFakePlayback() {
   let interrupts = 0;
   let playing = false;
   const deltas: string[] = [];
+  const rates: Array<number | undefined> = [];
   const playback: LivePlayback = {
-    async playDeltaBase64(b64: string) {
+    async playDeltaBase64(b64: string, sampleRate?: number) {
       playing = true;
       deltas.push(b64);
+      rates.push(sampleRate);
     },
     interrupt() {
       interrupts += 1;
@@ -85,6 +87,7 @@ function makeFakePlayback() {
       return interrupts;
     },
     deltas,
+    rates,
   };
 }
 
@@ -346,6 +349,54 @@ describe("PipecatVoiceSession (unit)", () => {
     assert.equal(session.setWireSampleRate(44_100), false);
     session.stop();
   });
+
+  it("ignores stale wire.config ack during rapid back-to-back 16k -> 8k -> 16k switch", async () => {
+    let sock: FakePipecatSocket | null = null;
+    const chunks: Array<{ bytes: number; rate: number }> = [];
+    const acks: number[] = [];
+    const pb = makeFakePlayback();
+    const session = new PipecatVoiceSession(
+      {
+        onAudioChunk: (pcm, sr) => chunks.push({ bytes: pcm.byteLength, rate: sr }),
+        onWireConfig: (sr) => acks.push(sr),
+      },
+      {
+        skipMic: true,
+        wireSampleRate: 16_000,
+        playback: pb.playback,
+        socketFactory: () => {
+          sock = new FakePipecatSocket();
+          queueMicrotask(() => sock?.openNow());
+          return sock;
+        },
+      },
+    );
+    assert.equal(await session.start(), true);
+    sock!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+
+    // Fire 8 kHz then immediately 16 kHz before the 8 kHz ack arrives
+    assert.equal(session.setWireSampleRate(8_000), true);
+    assert.equal(session.setWireSampleRate(16_000), true);
+    assert.equal(session.wireSampleRate, 16_000);
+    assert.equal(session.negotiatedSampleRate, null);
+
+    // Stale 8 kHz ack arrives first: must NOT clear wireConfigPending or accept 8 kHz frames
+    sock!.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    assert.equal(session.negotiatedSampleRate, null);
+    sock!.emitBinary(new Uint8Array(640).buffer);
+    assert.equal(chunks.length, 0);
+    assert.equal(pb.rates.length, 0);
+
+    // Latest 16 kHz ack arrives: audio resumes at 16000 Hz
+    sock!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.equal(session.negotiatedSampleRate, 16_000);
+    sock!.emitBinary(new Uint8Array(1280).buffer);
+    assert.deepEqual(chunks, [{ bytes: 1280, rate: 16_000 }]);
+    assert.deepEqual(pb.rates, [16_000]);
+    assert.deepEqual(acks, [16_000, 16_000]);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {
@@ -568,6 +619,201 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
         session.sendText("Say hello.");
         await recoveryP;
         assert.ok(recoveryBytes > 0, "expected recovery turn PCM16 audio bytes");
+
+        session.stop();
+      } finally {
+        await stopChild(proc);
+      }
+    },
+  );
+
+  it(
+    "switches wireSampleRate 16k -> 8k mid-utterance over live --real-local --hands-free WS with 0 reconnects and aligned playback rate",
+    { skip: !hasLocalPython, timeout: 35_000 },
+    async () => {
+      const port = await getFreePort();
+      const proc = spawn(
+        venvPython,
+        [
+          wsServerPy,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--mode",
+          "pipecat",
+          "--real-local",
+          "--hands-free",
+          "--no-warmup",
+        ],
+        {
+          cwd: repoRoot,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            VS_VAD: "silero",
+            VS_WHISPER_STT: "faster",
+            VS_WHISPER_LLM: "llama",
+            VS_WHISPER_TTS: "piper",
+          },
+        },
+      );
+
+      try {
+        assert.equal(
+          await waitForPort(port, 20_000),
+          true,
+          "ws_server.py --real-local --hands-free did not open TCP port",
+        );
+
+        let socketCount = 0;
+        let phase: "pre" | "pending" | "post" | "turn2" = "pre";
+        const preChunks: Array<{ bytes: number; rate: number }> = [];
+        const pendingChunks: Array<{ bytes: number; rate: number }> = [];
+        const postChunks: Array<{ bytes: number; rate: number }> = [];
+        const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+        const ackedRates: number[] = [];
+        let switchSentAt = 0;
+        let switchAckMs: number | null = null;
+        let resolveInitialAck: (() => void) | null = null;
+        let resolvePreReady: (() => void) | null = null;
+        let resolveSwitchAck: (() => void) | null = null;
+        let resolvePostReady: (() => void) | null = null;
+        let resolveTurn2Ready: (() => void) | null = null;
+
+        const pb = makeFakePlayback();
+        let pbCountBeforeSwitch = 0;
+        let pbCountAtAck = 0;
+
+        const session = new PipecatVoiceSession(
+          {
+            onWireConfig: (sr) => {
+              ackedRates.push(sr);
+              if (sr === 16_000 && phase === "pre") {
+                resolveInitialAck?.();
+              } else if (sr === 8_000 && phase === "pending") {
+                switchAckMs = performance.now() - switchSentAt;
+                pbCountAtAck = pb.rates.length;
+                phase = "post";
+                resolveSwitchAck?.();
+              }
+            },
+            onAudioChunk: (buf, sr) => {
+              if (phase === "pre") {
+                preChunks.push({ bytes: buf.byteLength, rate: sr });
+                if (preChunks.length >= 4) resolvePreReady?.();
+              } else if (phase === "pending") {
+                pendingChunks.push({ bytes: buf.byteLength, rate: sr });
+              } else if (phase === "post") {
+                postChunks.push({ bytes: buf.byteLength, rate: sr });
+                if (postChunks.length >= 4) resolvePostReady?.();
+              } else if (phase === "turn2") {
+                turn2Chunks.push({ bytes: buf.byteLength, rate: sr });
+                if (turn2Chunks.length >= 2) resolveTurn2Ready?.();
+              }
+            },
+          },
+          {
+            url: `ws://127.0.0.1:${port}`,
+            wireSampleRate: 16_000,
+            skipMic: true,
+            playback: pb.playback,
+            socketFactory: (url) => {
+              socketCount += 1;
+              return new WebSocket(url) as unknown as PipecatSocketLike;
+            },
+          },
+        );
+
+        const initialAckP = new Promise<void>((r) => {
+          resolveInitialAck = r;
+        });
+        assert.equal(await session.start(), true);
+        await initialAckP;
+        assert.equal(socketCount, 1);
+        assert.equal(session.negotiatedSampleRate, 16_000);
+
+        // Start a long TTS utterance at 16 kHz
+        const preReadyP = new Promise<void>((r) => {
+          resolvePreReady = r;
+        });
+        assert.equal(
+          session.sendText("Count slowly from one to twenty in full English words."),
+          true,
+        );
+        await preReadyP;
+        assert.ok(preChunks.length >= 4, "expected pre-switch 16 kHz PCM16 frames");
+        assert.ok(
+          preChunks.every((c) => c.rate === 16_000),
+          "all pre-switch chunks must report 16000 Hz",
+        );
+
+        // Switch 16 kHz -> 8 kHz mid-utterance without reconnecting
+        const switchAckP = new Promise<void>((r) => {
+          resolveSwitchAck = r;
+        });
+        const postReadyP = new Promise<void>((r) => {
+          resolvePostReady = r;
+        });
+        phase = "pending";
+        pbCountBeforeSwitch = pb.rates.length;
+        const interruptsBefore = pb.interrupts;
+        switchSentAt = performance.now();
+        assert.equal(session.setWireSampleRate(8_000), true);
+        assert.equal(pb.interrupts, interruptsBefore + 1, "playback must interrupt immediately on wire switch");
+
+        await switchAckP;
+        assert.equal(socketCount, 1, "must stay on the same WebSocket (0 reconnects)");
+        assert.equal(session.isActive, true);
+        assert.equal(session.negotiatedSampleRate, 8_000);
+        assert.ok(
+          switchAckMs !== null && switchAckMs < 250,
+          `expected mid-utterance wire.config ack < 250 ms, got ${switchAckMs}`,
+        );
+        assert.equal(
+          pendingChunks.length,
+          0,
+          `expected 0 pre-ack leaked chunks, got ${pendingChunks.length}`,
+        );
+        assert.equal(
+          pbCountAtAck,
+          pbCountBeforeSwitch,
+          "no stale pre-ack audio may reach playback",
+        );
+
+        // Verify post-switch audio continues streaming on the same utterance at 8 kHz
+        await postReadyP;
+        assert.ok(postChunks.length >= 4, "expected post-switch 8 kHz PCM16 frames");
+        assert.ok(
+          postChunks.every((c) => c.rate === 8_000),
+          "all post-switch chunks must report 8000 Hz",
+        );
+        assert.ok(
+          postChunks.every((c) => c.bytes === 640),
+          `expected 640 B (40 ms @ 8 kHz) wire frames post-switch, got ${postChunks.map((c) => c.bytes).join(",")}`,
+        );
+        const postPlaybackRates = pb.rates.slice(pbCountAtAck);
+        assert.ok(postPlaybackRates.length >= 4, "expected post-switch playback calls");
+        assert.ok(
+          postPlaybackRates.every((r) => r === 8_000),
+          `all post-switch playback calls must use 8000 Hz, got ${postPlaybackRates.join(",")}`,
+        );
+
+        // Verify Turn 2 recovery at 8 kHz after barge-in on the same WebSocket
+        session.sendBargeIn("ts-mid-switch-bi-1");
+        phase = "turn2";
+        const turn2ReadyP = new Promise<void>((r) => {
+          resolveTurn2Ready = r;
+        });
+        assert.equal(session.sendText("Say hello."), true);
+        await turn2ReadyP;
+        assert.ok(turn2Chunks.length >= 2, "expected Turn 2 PCM16 frames at 8 kHz");
+        assert.ok(
+          turn2Chunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+          "Turn 2 frames must remain 640 B @ 8000 Hz",
+        );
+        assert.equal(socketCount, 1, "still 0 reconnects through Turn 2");
+        assert.deepEqual(ackedRates, [16_000, 8_000]);
 
         session.stop();
       } finally {
