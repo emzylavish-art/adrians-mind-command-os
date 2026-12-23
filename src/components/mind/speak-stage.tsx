@@ -123,6 +123,7 @@ export function SpeakStage(props: {
   selectedInputProvider?: string;
   selectedOutputProvider?: string;
   onStopSelected?: () => void;
+  onStopCapture?: () => boolean;
   onCleanupFailure?: () => void;
   onOutputSettings?: (muted: boolean, volume: number) => void;
   onVoice: (voice: XaiBuiltinVoice) => void;
@@ -195,6 +196,9 @@ export function SpeakStage(props: {
     let cleanupFailed = false;
     for (const stop of [stopVideo, () => sharedAudioOutput.interrupt(), () => props.onStopSelected?.(), () => window.speechSynthesis?.cancel()]) {
       try { stop(); } catch { cleanupFailed = true; }
+    }
+    if (reason === "tab") {
+      try { if (props.onStopCapture ? !props.onStopCapture() : props.live || connecting) cleanupFailed = true; } catch { cleanupFailed = true; }
     }
     setReply("");
     setConnecting(false); setAsking(false);
@@ -375,7 +379,7 @@ export function SpeakStage(props: {
   }
 
   async function attachFrame() {
-    if (!props.onAttachImage || !videoRef.current || !streamRef.current || props.halted) return;
+    if (!props.onAttachImage || !videoRef.current || !streamRef.current || props.halted || speechCutRef.current) return;
     const generation = mediaGeneration.current;
     try {
       const jpeg = canvasJpeg(videoRef.current);
@@ -630,7 +634,7 @@ export function SpeakStage(props: {
       <details className="mx-2 mb-2 max-h-[34dvh] overflow-auto rounded-panel border border-line bg-surface p-2 text-fg"><summary className="min-h-10 cursor-pointer py-2 text-sm">Browser activity and screenshots</summary>{props.browserActivity}</details>
       <div className="speak-call__pills" aria-label="Call controls">
         <button type="button" aria-label="Camera" aria-pressed={source === "camera"} disabled={props.halted} onClick={() => void show("camera")}><Camera /></button>
-        {source !== "none" && <button type="button" disabled={props.halted || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
+        {source !== "none" && <button type="button" disabled={props.halted || tabReview || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
         <button type="button" disabled={props.halted} aria-label="Screen share" aria-pressed={source === "screen"} onClick={() => void show("screen")}><MonitorUp /></button>
         <button type="button" aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"} aria-pressed={speakerMuted} onClick={toggleSpeaker}>{speakerMuted ? <VolumeX /> : <Volume2 />}</button>
         <SpeakMicrophone {...micProps} />

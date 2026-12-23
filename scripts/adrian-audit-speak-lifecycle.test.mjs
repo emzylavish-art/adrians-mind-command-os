@@ -617,3 +617,39 @@ test("unconfirmed media shutdown blocks unmute and volume increases", () => {
   callback(stageSource, "toggleSpeaker", context)(); callback(stageSource, "chooseVolume", context)(80);
   assert.deepEqual(calls, []); assert.match(notices[0], /before unmuting/); assert.match(notices[1], /before raising volume/);
 });
+
+test("page visibility cleanup independently stops voice and dictation and records unconfirmed shutdown", () => {
+  const decl = find(commandSource, node => ts.isVariableDeclaration(node) && node.name.getText(commandSource) === "releaseVoice");
+  for (const failure of ["none", "voice-throws", "voice-false", "dictation"]) {
+    const calls = [], notices = [];
+    const context = { sessionCallbacksRef: { current: { pageStopFailed: false, stopVoiceSession: () => { calls.push("voice"); if (failure === "voice-throws") throw Error("fixture"); return failure !== "voice-false"; }, cancelDictation: () => { calls.push("dictation"); if (failure === "dictation") throw Error("fixture"); } } }, setNotice: value => notices.push(value), overlayOpenRef: { current: true }, setVoiceOverlayOpen: value => calls.push(["overlay", value]), setOverlayPhase: value => calls.push(["phase", value]) };
+    bind(decl.initializer, commandSource, context)();
+    assert.deepEqual(calls, ["voice", "dictation", ["overlay", false], ["phase", "idle"]]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, failure !== "none");
+    if (failure !== "none") assert.match(notices[0], /could not be confirmed/);
+  }
+});
+
+test("Speak page interruption requests capture stop and gates unconfirmed failures", () => {
+  for (const outcome of ["success", "failure", "throws", "missing-live"]) {
+    let captureCalls = 0; const notices = [];
+    const context = { speechCutRef: { current: false }, speechCutReason: { current: null }, tabReviewRef: { current: false }, setTabReview: () => {}, haltedRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 }, stopVideo: () => {}, sharedAudioOutput: { interrupt: () => {} }, props: { live: outcome === "missing-live", onStopCapture: outcome === "missing-live" ? undefined : () => { captureCalls++; if (outcome === "throws") throw Error("fixture"); return outcome === "success"; } }, connecting: false, window: { speechSynthesis: { cancel: () => {} } }, setReply: () => {}, setConnecting: () => {}, setAsking: () => {}, setNotice: value => notices.push(value) };
+    callback(stageSource, "cutSpeech", context)("tab"); assert.equal(context.speechCutRef.current, true); assert.equal(context.tabReviewRef.current, outcome !== "success"); assert.equal(captureCalls, outcome === "missing-live" ? 0 : 1); assert.match(notices[0], /shutdown are not confirmed/);
+  }
+});
+
+test("frame attachment cannot start while media shutdown is unconfirmed", async () => {
+  let attached = 0;
+  const context = { props: { onAttachImage: () => { attached++; }, halted: false }, videoRef: { current: {} }, streamRef: { current: {} }, speechCutRef: { current: true } };
+  await callback(stageSource, "attachFrame", context)(); assert.equal(attached, 0);
+  const button = find(stageSource, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(stageSource) === "button" && node.getText(stageSource).includes("Attach frame"));
+  assert.match(button.openingElement.getText(stageSource), /disabled=\{props\.halted \|\| tabReview/);
+});
+
+test("Speak page stop preserves an earlier global cleanup failure through capture retry", () => {
+  const stage = find(commandSource, node => (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(commandSource) === "SpeakStage");
+  const attr = stage.attributes.properties.find(node => ts.isJsxAttribute(node) && node.name.text === "onStopCapture"); assert.ok(attr?.initializer?.expression);
+  for (const prior of [true, false]) for (const stopped of [true, false]) {
+    let calls = 0; const context = { sessionCallbacksRef: { current: { pageStopFailed: prior } }, stopVoiceSession: () => { calls++; return stopped; } };
+    assert.equal(bind(attr.initializer.expression, commandSource, context)(), !prior && stopped); assert.equal(calls, 1); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, false);
+  }
+});

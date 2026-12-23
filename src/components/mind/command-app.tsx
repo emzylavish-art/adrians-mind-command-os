@@ -1319,6 +1319,7 @@ const controlsPopoverAnchor = useCallback(() => {
   const voiceActiveRef = useRef(false);
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
   const sessionCallbacksRef = useRef({
+    pageStopFailed: false,
     cancelDictation: (_announce?: boolean): void => undefined,
     stopVoiceSession: (): boolean | void => undefined,
     setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
@@ -1911,30 +1912,11 @@ const controlsPopoverAnchor = useCallback(() => {
 
   useEffect(() => {
     const releaseVoice = () => {
-      window.clearTimeout(reconnectTimer.current);
-      interruptMessageSpeak({
-        sharedAudio: sharedAudioOutput,
-        abortSpeak: speakAbortRef.current,
-        speechSynthesis: typeof window !== "undefined" ? window.speechSynthesis : null,
-      });
-      listenMintAbortRef.current?.abort();
-      listenMintAbortRef.current = null;
-      voiceSession.current?.close();
-      voiceSession.current = null;
-      setVoiceListening(false);
-      setVoiceLevel(0);
-      setVoiceLiveTranscript("");
-      setSpeakingMessageId(null);
-    setSpeaking(false);
-      listenGuardRef.current.end();
-      clearStageTimeout();
-      voiceActiveRef.current = false;
-      speakQueueRef.current.active = null;
-      speakQueueRef.current.pending = null;
-      sessionCallbacksRef.current.cancelDictation(false);
-      overlayOpenRef.current = false;
-      setVoiceOverlayOpen(false);
-      setOverlayPhase("idle");
+      let failed = false;
+      try { if (sessionCallbacksRef.current.stopVoiceSession() === false) failed = true; } catch { failed = true; }
+      try { sessionCallbacksRef.current.cancelDictation(false); } catch { failed = true; }
+      if (failed) { sessionCallbacksRef.current.pageStopFailed = true; setNotice("Voice shutdown could not be confirmed. Check microphone and audio before continuing."); }
+      overlayOpenRef.current = false; setVoiceOverlayOpen(false); setOverlayPhase("idle");
     };
     const claimOneVoice = () => {
       browserPlaybackAbort.current?.abort();
@@ -9897,6 +9879,7 @@ ${message.content}`;
         selectedInputProvider={voiceInputLabel}
         selectedOutputProvider={voiceOutputLabel}
         onStopSelected={interruptSpeakPlayback}
+        onStopCapture={() => { const stopped = stopVoiceSession(); const failed = sessionCallbacksRef.current.pageStopFailed || !stopped; sessionCallbacksRef.current.pageStopFailed = false; return !failed; }}
         onCleanupFailure={() => setNotice("Speak closed, but media shutdown could not be confirmed. Check the camera, microphone and audio.")}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };
