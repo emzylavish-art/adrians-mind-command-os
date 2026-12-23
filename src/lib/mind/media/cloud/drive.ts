@@ -120,17 +120,19 @@ export async function listGoogleDriveFiles(input: {
     }
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was listed.` };
   }
-  circuit?.success(input.circuitKey ?? "");
   let body: {
     nextPageToken?: string;
     files?: { id?: string; name?: string; mimeType?: string; modifiedTime?: string; size?: string }[];
   };
   try {
     body = (await res.json()) as typeof body;
-  } catch {
-    // Drive answered 2xx; a broken body is a shape defect, not an outage.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") circuit?.failure(input.circuitKey ?? "", { status: null });
+    else circuit?.success(input.circuitKey ?? "");
+    // Non-timeout body defects are answered shape failures, not outages.
     return { ok: false, error: "Google Drive returned an unreadable listing. Nothing was listed." };
   }
+  circuit?.success(input.circuitKey ?? "");
   const files: CloudFileItem[] = [];
   for (const row of body.files ?? []) {
     if (!row.id || !row.name) continue;
@@ -213,15 +215,16 @@ export async function fetchGoogleDriveFile(input: {
     }
     return { ok: false, error: `Google Drive returned ${res.status}. Nothing was downloaded.` };
   }
-  circuit?.success(input.circuitKey ?? "");
-
   let buffer: Uint8Array | null;
   try {
     buffer = await readDriveBytesCapped(res, maxBytes);
-  } catch {
-    // Drive answered 2xx; a broken or mid-read stream is a shape defect, not an outage.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") circuit?.failure(input.circuitKey ?? "", { status: null });
+    else circuit?.success(input.circuitKey ?? "");
+    // Non-timeout body defects are answered shape failures, not outages.
     return { ok: false, error: "Google Drive returned an unreadable file body. Nothing was downloaded." };
   }
+  circuit?.success(input.circuitKey ?? "");
   if (!buffer) {
     return { ok: false, error: `That Drive file is too large to attach (limit ${maxBytes} bytes).` };
   }
