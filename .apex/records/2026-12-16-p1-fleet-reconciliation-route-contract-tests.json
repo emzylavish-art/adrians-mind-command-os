@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "objective": "Close the remaining route-boundary verification gap for owner-accessible Fleet model-operation reconciliation by testing the authenticated HTTP handler without calling a provider.",
+  "constraints": "Continue on dashboard/evolution-5h from starting HEAD e6aa570070337f53708b1279411f8198af35cc23, which was the fetched origin branch head before this follow-up. Preserve same-origin checks, verified owner identity, bounded confirmation/input, per-owner rate limiting, exact operation binding, and no-provider/no-replay behavior. Do not merge or deploy. Do not expand into aggregate budgets, permission tiers, provider execution, or production connectivity.",
+  "sourceOfTruth": "Repository /home/user/adrians-mind-command-os. The owner route is src/routes/api/mind/fleet/reconcile-model.ts; core disposition/evidence rules are in src/lib/mind/fleet-model.server.ts and src/lib/mind/fleet.ts; core regression tests are in src/lib/mind/fleet-model-reconciliation.test.ts. The existing URL remains registered in src/routeTree.gen.ts. Local branch dashboard/evolution-5h started at e6aa570070337f53708b1279411f8198af35cc23, matching fetched origin/dashboard/evolution-5h.",
+  "scope": "Extract the reconciliation POST handler into an injectable function used by the existing TanStack route, keeping production dependencies wired to the same auth, SQL, rate limiter, and reconciliation implementation. Add route-level tests for cross-origin rejection before auth, auth status mapping, invalid/cross-owner/oversized input rejection, per-owner rate-limit refusal, fail-closed non-retry behavior, and one exact owner-authenticated reconciliation handoff. Use a stub reconciliation dependency and demonstrate no provider-call dependency exists in this route layer. Preserve the current URL and generated route registration.",
+  "acceptanceCriteria": [
+    "Cross-origin requests are rejected with HTTP 403 before authentication, rate-limit, SQL, or reconciliation dependencies run.",
+    "Authentication retains the existing 401/503 session status mapping; invalid confirmation, cross-owner identity, run IDs over 200 characters, operation IDs over 240 characters, and unsupported dispositions are rejected before rate limiting or SQL.",
+    "JSON bodies over the existing 2,000-byte route limit return HTTP 413 before rate limiting or SQL.",
+    "A denied rate-limit decision returns HTTP 429 using the fleet_reconcile_model bucket, authenticated owner, and limit 8, without loading SQL or calling reconciliation.",
+    "A valid same-origin authenticated request hands SQL, verified owner, exact run ID, operation ID, and supported disposition to reconciliation exactly once; the route dependency surface has no provider dispatcher.",
+    "A reconciliation failure returns the existing fenced HTTP 503 response and is not retried by the route.",
+    "The production route continues to use requireUserId, readBearerToken, getSql, allowMindRequest, and reconcileFleetModelStep with unchanged endpoint path and no new provider/replay path.",
+    "Focused route/core tests, scoped typecheck, lint, production build, staged APEX guard, and final commit/push to dashboard/evolution-5h pass; no merge or deployment occurs."
+  ],
+  "implementation": {
+    "summary": "Extracted handleFleetModelReconciliationRequest with a narrow injectable surface limited to auth, SQL acquisition, rate limiting, and reconciliation; production wiring preserves the existing safeguards. Added seven route-contract tests, including oversize, per-owner limit arguments, fail-closed no-retry, and exact SQL/owner/operation delegation. The test filename uses TanStack's ignored-file prefix so it does not enter the generated route tree.",
+    "files": [
+      "src/routes/api/mind/fleet/-reconcile-model.test.ts",
+      "src/routes/api/mind/fleet/reconcile-model.ts"
+    ]
+  },
+  "verification": [
+    "PASS — focused TypeScript tests under the temporary Node 20 transpile/alias loader: 13/13 passed across seven route-boundary tests and six existing core reconciliation regression tests.",
+    "PASS — scoped TypeScript compiler-API check of the route and route-test roots plus imported dependencies: no diagnostics. A temporary, minimal route-registration shim supplied the generated TanStack route-tree augmentation needed by isolated typechecking; it was removed afterward.",
+    "PASS — targeted ESLint on the route and route test: no errors; Prettier check passed.",
+    "PASS — production npm run build completed client and SSR/Nitro bundles and copied PGlite assets after the test file was renamed with the route-ignore prefix; no route-tree warning for the test file. Existing bundler warnings remain for externalized Node modules, large chunks, direct eval, and module-level directives.",
+    "PASS — npm run check:architecture reported zero violations; npm run apex:skill:check verified 11 required entry points.",
+    "PASS — git diff --check reported no whitespace errors; generated src/routeTree.gen.ts remained unchanged, preserving route registration.",
+    "PASS — npm run apex:guard --staged passed; exactly two engineering files are covered by this record, with 8 acceptance criteria and 8 verification entries.",
+    "PENDING — commit and push only to dashboard/evolution-5h, then fetch and verify the remote head. No merge or deployment."
+  ],
+  "risks": "Full-project typechecking remains constrained by the host Node heap; this task used a scoped compiler-API program and successful production build. Node 20.20.2 requires a temporary experimental transpile/alias loader for focused TypeScript tests. Build warnings about externalized Node modules, chunk size, direct eval, and module-level directives are non-fatal and pre-existing. Tests use injected dependencies, not live owner credentials, a database, or a provider. No merge, deployment, or live-provider outcome is claimed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "staged-apex-pass-awaiting-commit-push",
+    "lastSuccessfulAction": "The focused 13-test suite, scoped route/test typecheck, targeted lint, formatting, architecture and APEX skill checks, whitespace check, production build, and staged APEX guard all passed; exactly two engineering files are covered by this record. Temporary test/typecheck helpers were removed.",
+    "lastFailedAction": "An initial isolated compiler invocation omitted TanStack's generated route registration augmentation and produced expected route-registration type errors; the bounded check passed after adding a temporary minimal registration shim. No implementation defect remained.",
+    "nextAction": "Review the exact staged diff, commit and push to dashboard/evolution-5h, then fetch and verify the remote head. Do not merge or deploy."
+  }
+}
