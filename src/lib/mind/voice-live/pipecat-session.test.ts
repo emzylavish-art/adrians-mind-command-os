@@ -563,6 +563,85 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("clears pendingBargeIns and transient transport state on unexpected WebSocket close mid-barge-in and restarts cleanly", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    let fakeNow = 2000;
+    const interruptedEvents: Array<{ id: string | null; ackMs: number | null }> = [];
+    const wireConfigs: number[] = [];
+    const modeAcks: PipelineMode[] = [];
+    const receivedAudio: number[] = [];
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {
+        onInterrupted: (info) => interruptedEvents.push(info),
+        onWireConfig: (sr) => wireConfigs.push(sr),
+        onPipelineMode: (m) => modeAcks.push(m),
+        onAudioChunk: (buf) => receivedAudio.push(buf.byteLength),
+      },
+      {
+        skipMic: true,
+        playback: pb.playback,
+        now: () => fakeNow,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    const sock1 = sockets[0]!;
+    sock1.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.equal(session.negotiatedSampleRate, 16_000);
+
+    // Enter active speech, then fire barge-in + mode switch + wire.config switch right before socket drops
+    sock1.emitJson({ type: "tts.start", utterance_id: "u-drop" });
+    const bid1 = session.sendBargeIn("bi-orphaned-486");
+    assert.equal(bid1, "bi-orphaned-486");
+    assert.equal(session.setPipelineMode("whisper_loop"), true);
+    assert.equal(session.setWireSampleRate(8_000), true);
+    assert.equal(session.currentPhase, "interrupted");
+
+    const interruptsBeforeClose = pb.interrupts;
+    // Simulate unexpected server/network WebSocket close while barge-in and switches are in flight
+    sock1.close();
+    assert.equal(session.currentPhase, "off");
+    assert.equal(session.isActive, false);
+    assert.equal(session.negotiatedSampleRate, null);
+    assert.ok(pb.interrupts > interruptsBeforeClose, "unexpected close must interrupt active playback");
+
+    // Restart on the same session instance: no orphaned barge-in IDs, wire.config or mode guards remain
+    assert.equal(await session.start(), true);
+    const sock2 = sockets[1]!;
+    sock2.emitJson({ type: "pipeline.mode", mode: "pipecat" });
+    sock2.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    assert.equal(session.mode, "pipecat");
+    assert.equal(session.negotiatedSampleRate, 8_000);
+    assert.deepEqual(modeAcks, ["pipecat"]);
+    assert.deepEqual(wireConfigs, [16_000, 8_000]);
+
+    // Untagged/source-tagged interruption on new socket must not steal the closed socket's orphaned ID
+    fakeNow = 2500;
+    sock2.emitJson({ type: "interrupted", source: "mode_switch" });
+    assert.deepEqual(interruptedEvents, [{ id: null, ackMs: null }]);
+
+    // Audio flows immediately without being stuck in dropAudioUntilNextTurn or wireConfigPending
+    sock2.emitBinary(new Uint8Array(640).buffer);
+    assert.deepEqual(receivedAudio, [640]);
+
+    // New explicit barge-in reports exact ackMs cleanly
+    fakeNow = 2600;
+    assert.equal(session.sendBargeIn("bi-fresh-486"), "bi-fresh-486");
+    fakeNow = 2645;
+    sock2.emitJson({ type: "interrupted", id: "bi-fresh-486" });
+    assert.deepEqual(interruptedEvents[1], { id: "bi-fresh-486", ackMs: 45 });
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

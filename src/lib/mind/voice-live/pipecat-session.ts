@@ -196,13 +196,7 @@ export class PipecatVoiceSession {
     const generation = started.generation;
     this.stopped = false;
     this.error = null;
-    this.requestedPipelineMode = null;
-    this.negotiatedWireSampleRate = null;
-    this.wireConfigPending = false;
-    this.dropAudioUntilNextTurn = false;
-    this.pendingBargeIns.clear();
-    this.assistantSpeakingStartedAt = null;
-    this.activeUtteranceId = null;
+    this.resetTransientState();
     this.setPhase("connecting");
 
     const url = this.deps.url ?? DEFAULT_PIPECAT_WS_URL;
@@ -235,7 +229,17 @@ export class PipecatVoiceSession {
               reject(new Error(`Pipecat WebSocket closed before open (${url})`));
             } else if (!this.stopped && this.ws === ws) {
               this.ws = null;
+              const mic = this.mic;
+              this.mic = null;
+              if (mic) {
+                try {
+                  mic.stop();
+                } catch {
+                  /* ignore */
+                }
+              }
               this.playback?.interrupt();
+              this.resetTransientState();
               this.setPhase("off");
             }
           });
@@ -295,9 +299,7 @@ export class PipecatVoiceSession {
     }
   }
 
-  stop() {
-    this.stopped = true;
-    this.cleanupTransport();
+  private resetTransientState() {
     this.pendingBargeIns.clear();
     this.dropAudioUntilNextTurn = false;
     this.assistantSpeakingStartedAt = null;
@@ -306,6 +308,12 @@ export class PipecatVoiceSession {
     this.negotiatedWireSampleRate = null;
     this.wireConfigPending = false;
     this.level = 0;
+  }
+
+  stop() {
+    this.stopped = true;
+    this.cleanupTransport();
+    this.resetTransientState();
     this.setPhase("off");
   }
 
