@@ -109,3 +109,23 @@ describe("paperclip broken health body trial resolution", () => {
     assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "closed", "a 2xx whose body broke is not an outage");
   });
 });
+
+describe("paperclip body-read timeout outage", () => {
+  it("reopens the half-open breaker when the 2xx body read times out", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { PAPERCLIP_CIRCUIT_KEY } = await import("./paperclip-bridge.server.ts");
+    let clock = 8_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 4_000 });
+    const env = { PAPERCLIP_API_URL: "https://paperclip.example.com", PAPERCLIP_API_KEY: "k", PAPERCLIP_COMPANY_ID: "company_1" };
+    const pin = async () => ({ ok: true as const, hostname: "paperclip.example.com", pinnedAddress: "93.184.216.34", addresses: ["93.184.216.34"] });
+    await getPaperclipSnapshot(env, { pin, circuits, request: async () => ({ ok: false, status: 503, text: async () => "" }) });
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "open");
+    clock = Date.parse(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+    const timedOut = await getPaperclipSnapshot(env, {
+      pin, circuits,
+      request: async () => ({ ok: true, status: 200, text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); } }),
+    });
+    assert.equal(timedOut.state, "unavailable");
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "open", "a 2xx body timeout is an outage, not a malformed answer");
+  });
+});

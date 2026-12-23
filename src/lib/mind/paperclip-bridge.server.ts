@@ -81,8 +81,10 @@ async function getJson(
     let raw = "";
     try {
       raw = await result.text();
-    } catch {
-      // The status line arrived: a broken body read is a malformed reply, not an outage.
+    } catch (caught) {
+      // A deadline-aborted body read is still a transport outage, even after a
+      // 2xx status line. Other body defects are answered malformed replies.
+      if (caught instanceof Error && caught.name === "TimeoutError") return { ok: false, status: 408 };
       return { ok: false, status: 502, answered: true };
     }
     // A 2xx with an oversize or unparseable body is a malformed upstream reply,
