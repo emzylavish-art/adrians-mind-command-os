@@ -8,6 +8,7 @@ serializer:
 - Inbound JSON text frames:
     {"type": "bargein"} | {"type": "interrupt"} -> InterruptionFrame (instant barge-in)
     {"type": "pipeline.mode", "mode": "pipecat"|"whisper_loop"|"xai_realtime"} -> runtime mode switch (cuts active TTS + announces new pipeline.mode)
+    {"type": "wire.config", "sample_rate": 8000|16000} -> dynamic per-connection PCM16 wire resampler negotiation (acks with {"type": "wire.config", "sample_rate": ...})
     {"type": "text", "text": "..."} -> TranscriptionFrame
 - Outbound binary frames: OutputAudioRawFrame / TTSAudioRawFrame -> raw PCM16 bytes
   (optionally resampled to the wire output_sample_rate, e.g. 8 kHz).
@@ -70,6 +71,7 @@ except Exception:  # pragma: no cover - fallback when soxr unavailable
     _soxr = None
 
 RESAMPLER_BACKEND = "soxr" if _soxr is not None else "linear"
+SUPPORTED_WIRE_SAMPLE_RATES = frozenset({8000, 16000})
 
 from pipeline import StubLLM, StubSTT, StubTTS  # noqa: E402
 from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
@@ -113,6 +115,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
         **kwargs,
     ):
         super().__init__(**kwargs)
+        self._default_input_sample_rate = input_sample_rate
+        self._default_output_sample_rate = output_sample_rate
         self.input_sample_rate = input_sample_rate
         self.input_channels = input_channels
         self.pipeline_sample_rate = pipeline_sample_rate or input_sample_rate
@@ -124,6 +128,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
 
     def reset_session(self) -> None:
         self._pending_bargein_ids.clear()
+        self.input_sample_rate = self._default_input_sample_rate
+        self.output_sample_rate = self._default_output_sample_rate
 
     async def serialize(self, frame: Frame) -> str | bytes | None:
         if self.should_ignore_frame(frame):
@@ -205,6 +211,15 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 inter.metadata["source"] = "mode_switch"
                 inter.metadata["mode"] = new_mode
                 return inter
+            if mtype == "wire.config":
+                sr = msg.get("sample_rate")
+                if not isinstance(sr, int) or isinstance(sr, bool) or sr not in SUPPORTED_WIRE_SAMPLE_RATES:
+                    return None
+                self.input_sample_rate = sr
+                self.output_sample_rate = sr
+                return OutputTransportMessageUrgentFrame(
+                    message={"type": "wire.config", "sample_rate": sr}
+                )
             if mtype in ("text", "transcription"):
                 text = str(msg.get("text", "")).strip()
                 if not text:

@@ -3206,3 +3206,53 @@ def test_ws_server_cli_subprocess_real_local_narrowband_8k():
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+def test_serializer_wire_config_negotiation_and_reset():
+    """wire.config dynamically switches per-connection PCM16 wire rate and resets on disconnect."""
+    ser = RawPcmSpeakSerializer(
+        input_sample_rate=16000,
+        pipeline_sample_rate=16000,
+        output_sample_rate=16000,
+    )
+
+    async def _run():
+        # Invalid values are ignored without changing wire rate
+        for bad in (44100, 0, -8000, True, "8000", None):
+            assert await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": bad})) is None
+        assert ser.input_sample_rate == 16000
+        assert ser.output_sample_rate == 16000
+
+        # Switch to 8 kHz phone-width narrowband
+        ack_8k = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert isinstance(ack_8k, OutputTransportMessageUrgentFrame)
+        assert ack_8k.message == {"type": "wire.config", "sample_rate": 8000}
+        assert ser.input_sample_rate == 8000
+        assert ser.output_sample_rate == 8000
+
+        # 20 ms at 8 kHz (160 samples = 320 bytes) resamples to 16 kHz (320 samples = 640 bytes)
+        pcm_8k = b"\x10\x00" * 160
+        f_in = await ser.deserialize(pcm_8k)
+        assert isinstance(f_in, InputAudioRawFrame)
+        assert f_in.sample_rate == 16000
+        assert len(f_in.audio) == 640
+
+        # Outbound 20 ms at 16 kHz (640 bytes) resamples down to 8 kHz (320 bytes)
+        tts_16k = TTSAudioRawFrame(audio=b"\x20\x00" * 320, sample_rate=16000, num_channels=1)
+        out_8k = await ser.serialize(tts_16k)
+        assert isinstance(out_8k, bytes) and len(out_8k) == 320
+
+        # Switch back to 16 kHz wideband
+        ack_16k = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 16000}))
+        assert isinstance(ack_16k, OutputTransportMessageUrgentFrame)
+        assert ack_16k.message == {"type": "wire.config", "sample_rate": 16000}
+        out_16k = await ser.serialize(tts_16k)
+        assert isinstance(out_16k, bytes) and len(out_16k) == 640
+
+        # Switch to 8 kHz then reset_session() (client disconnect) restores startup 16 kHz defaults
+        await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert ser.input_sample_rate == 8000 and ser.output_sample_rate == 8000
+        ser.reset_session()
+        assert ser.input_sample_rate == 16000 and ser.output_sample_rate == 16000
+
+    asyncio.run(_run())

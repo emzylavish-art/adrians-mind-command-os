@@ -5,6 +5,7 @@
  * - Client -> Server JSON:
  *     {"type": "bargein", "id"?: string}
  *     {"type": "pipeline.mode", "mode": "pipecat" | "whisper_loop" | "xai_realtime"}
+ *     {"type": "wire.config", "sample_rate": 8000 | 16000}
  *     {"type": "text", "text": string}
  * - Server -> Client binary: raw mono PCM16 TTS audio frames
  * - Server -> Client JSON:
@@ -58,6 +59,7 @@ export type PipecatSocketLike = {
 
 export type PipecatServerEvent =
   | { type: "pipeline.mode"; mode: PipelineMode }
+  | { type: "wire.config"; sample_rate: number }
   | { type: "stt.partial"; text: string; latency_ms?: number | null }
   | { type: "stt.final"; text: string; latency_ms?: number | null }
   | { type: "tts.start"; utterance_id?: string | null }
@@ -74,6 +76,7 @@ export type PipecatInterruptedInfo = {
 export type PipecatSessionHandlers = {
   onState?: (state: LiveVoicePublicState) => void;
   onPipelineMode?: (mode: PipelineMode) => void;
+  onWireConfig?: (sampleRate: number) => void;
   onPartialTranscript?: (text: string, latencyMs: number | null) => void;
   onUserTranscript?: (text: string, latencyMs: number | null) => void;
   onAudioChunk?: (pcm16: ArrayBuffer, sampleRate: number) => void;
@@ -120,6 +123,7 @@ export class PipecatVoiceSession {
   private lastLevelAt = 0;
   private error: string | null = null;
   private pipelineMode: PipelineMode = "pipecat";
+  private negotiatedWireSampleRate: number | null = null;
   private flight: FlightGate = createFlightGate();
   private cancelBudget: CancelBudget = createCancelBudget();
   private assistantSpeakingStartedAt: number | null = null;
@@ -140,6 +144,10 @@ export class PipecatVoiceSession {
 
   get wireSampleRate(): number {
     return this.deps.wireSampleRate ?? DEFAULT_PIPECAT_SAMPLE_RATE;
+  }
+
+  get negotiatedSampleRate(): number | null {
+    return this.negotiatedWireSampleRate;
   }
 
   get mode(): PipelineMode {
@@ -184,6 +192,7 @@ export class PipecatVoiceSession {
     const generation = started.generation;
     this.stopped = false;
     this.error = null;
+    this.negotiatedWireSampleRate = null;
     this.dropAudioUntilNextTurn = false;
     this.pendingBargeIns.clear();
     this.assistantSpeakingStartedAt = null;
@@ -239,6 +248,8 @@ export class PipecatVoiceSession {
         return false;
       }
 
+      this.sendWireConfig(this.wireSampleRate);
+
       if (!this.deps.skipMic) {
         this.mic = new LiveMicStream(
           {
@@ -285,6 +296,7 @@ export class PipecatVoiceSession {
     this.dropAudioUntilNextTurn = false;
     this.assistantSpeakingStartedAt = null;
     this.activeUtteranceId = null;
+    this.negotiatedWireSampleRate = null;
     this.level = 0;
     this.setPhase("off");
   }
@@ -320,6 +332,13 @@ export class PipecatVoiceSession {
   setPipelineMode(mode: PipelineMode): boolean {
     if (!this.ws || this.ws.readyState !== 1) return false;
     this.ws.send(JSON.stringify({ type: "pipeline.mode", mode }));
+    return true;
+  }
+
+  /** Negotiate per-connection PCM16 wire sample rate (8000 or 16000 Hz) with ws_server.py. */
+  sendWireConfig(sampleRate: number = this.wireSampleRate): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(JSON.stringify({ type: "wire.config", sample_rate: sampleRate }));
     return true;
   }
 
@@ -447,6 +466,13 @@ export class PipecatVoiceSession {
         if (isPipelineMode(ev.mode)) {
           this.pipelineMode = ev.mode;
           this.handlers.onPipelineMode?.(ev.mode);
+        }
+        break;
+      }
+      case "wire.config": {
+        if (typeof ev.sample_rate === "number" && Number.isFinite(ev.sample_rate) && ev.sample_rate > 0) {
+          this.negotiatedWireSampleRate = ev.sample_rate;
+          this.handlers.onWireConfig?.(ev.sample_rate);
         }
         break;
       }

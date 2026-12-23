@@ -231,7 +231,11 @@ describe("PipecatVoiceSession (unit)", () => {
     const blocked = session.notifyLocalSpeechStarted();
     assert.equal(blocked.cut, false);
     assert.equal(blocked.reason, "echo_guard");
-    assert.equal(sock!.sentText.length, 0);
+    assert.equal(sock!.sentText.length, 1);
+    assert.deepEqual(JSON.parse(sock!.sentText[0]!), {
+      type: "wire.config",
+      sample_rate: 16_000,
+    });
 
     // Past 400 ms echo guard -> cuts immediately and sends bargein
     clock = 1500;
@@ -240,7 +244,7 @@ describe("PipecatVoiceSession (unit)", () => {
     assert.ok(allowed.bargeId);
     assert.equal(fp.interrupts, 1);
     assert.equal(session.currentPhase, "interrupted");
-    assert.deepEqual(JSON.parse(sock!.sentText[0]!), {
+    assert.deepEqual(JSON.parse(sock!.sentText[1]!), {
       type: "bargein",
       id: allowed.bargeId,
     });
@@ -279,8 +283,12 @@ describe("PipecatVoiceSession (unit)", () => {
       },
     );
     await session.start();
-    assert.equal(session.setPipelineMode("whisper_loop"), true);
     assert.deepEqual(JSON.parse(sock!.sentText[0]!), {
+      type: "wire.config",
+      sample_rate: 16_000,
+    });
+    assert.equal(session.setPipelineMode("whisper_loop"), true);
+    assert.deepEqual(JSON.parse(sock!.sentText[1]!), {
       type: "pipeline.mode",
       mode: "whisper_loop",
     });

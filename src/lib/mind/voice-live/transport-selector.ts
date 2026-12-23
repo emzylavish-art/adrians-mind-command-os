@@ -288,6 +288,7 @@ export type VoiceTransportHandlers = {
   onTransportChange?: (resolution: VoiceTransportResolution) => void;
   onAudioChunk?: PipecatSessionHandlers["onAudioChunk"];
   onInterrupted?: PipecatSessionHandlers["onInterrupted"];
+  onWireConfig?: PipecatSessionHandlers["onWireConfig"];
 };
 
 export type VoiceTransportDeps = {
@@ -419,6 +420,9 @@ export class VoiceTransportController {
         },
         onInterrupted: (info) => {
           this.handlers.onInterrupted?.(info);
+        },
+        onWireConfig: (sampleRate) => {
+          this.handlers.onWireConfig?.(sampleRate);
         },
         onError: (msg) => {
           this.lastPipecatError = msg;

@@ -934,6 +934,141 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("dynamically negotiates 16 kHz -> 8 kHz -> 16 kHz wire.config against a single default --real-local ws_server.py without restarting", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    // Single --real-local server started with default 16 kHz wire rate (no --wire-sample-rate 8000 flag)
+    const proc = spawn(
+      venvPython,
+      [wsServerPy, "--host", "127.0.0.1", "--port", String(port), "--real-local", "--no-warmup"],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+          VS_ECHO_GUARD: "off",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --real-local did not bind in time");
+
+      const wireAcks: number[] = [];
+      let resolveWireAck: ((sr: number) => void) | null = null;
+      const turnChunks: { bytes: number; rates: Set<number> }[] = [
+        { bytes: 0, rates: new Set<number>() },
+        { bytes: 0, rates: new Set<number>() },
+        { bytes: 0, rates: new Set<number>() },
+      ];
+      let activeTurn = 0;
+      let resolveTurnAudio: (() => void) | null = null;
+      const playbackRates: number[] = [];
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return false;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          if (typeof sampleRate === "number") playbackRates.push(sampleRate);
+        },
+        interrupt() {},
+        close() {},
+      };
+
+      const ctrl = new VoiceTransportController(
+        {
+          onWireConfig: (sr) => {
+            wireAcks.push(sr);
+            if (resolveWireAck) {
+              const r = resolveWireAck;
+              resolveWireAck = null;
+              r(sr);
+            }
+          },
+          onAudioChunk: (pcm, sr) => {
+            turnChunks[activeTurn]!.bytes += pcm.byteLength;
+            turnChunks[activeTurn]!.rates.add(sr);
+            if (resolveTurnAudio && turnChunks[activeTurn]!.bytes > 0) {
+              const r = resolveTurnAudio;
+              resolveTurnAudio = null;
+              r();
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}/ws`,
+          wireSampleRate: 16_000,
+          allowFallback: false,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: { skipMic: true, playback: fakePlayback, connectTimeoutMs: 5_000 },
+        },
+      );
+
+      // Turn 1: 16 kHz wideband
+      const ack1P = new Promise<number>((r) => {
+        resolveWireAck = r;
+      });
+      await ctrl.start();
+      assert.equal(ctrl.isActive, true);
+      assert.equal(await ack1P, 16_000);
+      const t1P = new Promise<void>((r) => {
+        resolveTurnAudio = r;
+      });
+      assert.equal(ctrl.sendText("Say one."), true);
+      await t1P;
+
+      // Switch to 8 kHz phone-width on the SAME running server (zero restart)
+      activeTurn = 1;
+      const ack2P = new Promise<number>((r) => {
+        resolveWireAck = r;
+      });
+      assert.equal(await ctrl.setWireSampleRate(8_000), 8_000);
+      assert.equal(ctrl.isActive, true);
+      assert.equal(await ack2P, 8_000);
+      const t2P = new Promise<void>((r) => {
+        resolveTurnAudio = r;
+      });
+      assert.equal(ctrl.sendText("Say two."), true);
+      await t2P;
+
+      // Switch back to 16 kHz wideband on the SAME running server
+      activeTurn = 2;
+      const ack3P = new Promise<number>((r) => {
+        resolveWireAck = r;
+      });
+      assert.equal(await ctrl.setWireSampleRate(16_000), 16_000);
+      assert.equal(ctrl.isActive, true);
+      assert.equal(await ack3P, 16_000);
+      const t3P = new Promise<void>((r) => {
+        resolveTurnAudio = r;
+      });
+      assert.equal(ctrl.sendText("Say three."), true);
+      await t3P;
+
+      assert.deepEqual(wireAcks, [16_000, 8_000, 16_000]);
+      assert.deepEqual([...turnChunks[0]!.rates], [16_000]);
+      assert.deepEqual([...turnChunks[1]!.rates], [8_000]);
+      assert.deepEqual([...turnChunks[2]!.rates], [16_000]);
+      assert.ok(turnChunks[0]!.bytes > 0 && turnChunks[1]!.bytes > 0 && turnChunks[2]!.bytes > 0);
+      assert.ok(playbackRates.includes(16_000) && playbackRates.includes(8_000));
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+    } finally {
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
