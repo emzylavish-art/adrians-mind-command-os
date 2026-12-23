@@ -199,3 +199,22 @@ test("NPM search resolves a half-open trial when the registry refuses or returns
   await searchPublicNpmIntegrations("react", 0, { fetchImpl: malformed, circuits });
   assert.equal(circuits.snapshot(key)?.state, "closed", "malformed 2xx JSON is not an outage");
 });
+
+test("a catalog 2xx body-read TimeoutError reopens the half-open trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "pipedream-components";
+  const outage: typeof fetch = async () => Response.json({ message: "boom" }, { status: 503 });
+  await readLiveComponentCatalog({ fetchImpl: outage, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const timedOut: typeof fetch = async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("{part"));
+      controller.error(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }));
+    },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  await readLiveComponentCatalog({ fetchImpl: timedOut, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "open", "a timed-out 2xx stream is an outage, unlike a malformed body");
+});

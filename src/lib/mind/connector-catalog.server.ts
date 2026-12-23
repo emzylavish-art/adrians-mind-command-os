@@ -106,6 +106,7 @@ async function readJson(url: string, maxBytes: number, request: typeof fetch = f
     }
     body += decoder.decode();
   } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") throw error;
     throw error instanceof Error && (error as Error & { answered?: boolean }).answered ? error : answered(error instanceof Error ? error.message : "Catalog source body could not be read.");
   } finally {
     reader.releaseLock();
@@ -218,7 +219,8 @@ function recordCatalogFailure(circuits: CircuitRegistry | null | undefined, key:
   // A body break, oversize body or bad JSON after a 2xx status line is an answered
   // malformed reply, even if the transport's message mentions a network error.
   const answeredError = status === 0 && (error as Error & { answered?: boolean }).answered === true;
-  const retryable = !answeredError && (status === 408 || status === 429 || status >= 500 || /rate limit|timeout|timed out|abort|network|fetch failed/i.test(warning));
+  const timedOut = error.name === "TimeoutError";
+  const retryable = !answeredError && (timedOut || status === 408 || status === 429 || status >= 500 || /rate limit|timeout|timed out|abort|network|fetch failed/i.test(warning));
   if (retryable) {
     circuits.failure(key, { status: status > 0 ? status : null, retryAfterHeader: catalogRetryAfter(error) });
   } else {
