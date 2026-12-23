@@ -133,6 +133,21 @@ test("caller cancellation before provider dispatch is unknown and leaves the bra
   assert.equal(adapter.calls, 0, "pre-canceled tasks never reach any provider");
 });
 
+test("a thrown adapter cancellation after dispatch stays unknown and reserves estimated cost", async () => {
+  const controller = new AbortController();
+  const brain = new ProviderBrain("cancel-thrown", {
+    probe: async () => okProbe(),
+    dispatch: async () => { controller.abort(new Error("caller canceled")); throw new Error("adapter stopped"); },
+    healthCheck: async () => ({ reachable: true, contractValid: true }),
+  });
+  await brain.wake();
+  const result = await brain.execute(task({ providerId: "cancel-thrown", signal: controller.signal, estimatedCost: 0.25 }));
+  assert.equal(result.failureType, "unknown");
+  assert.deepEqual(result.rawResponse, { dispatched: true, canceled: true, error: "adapter stopped" });
+  assert.equal(result.costEstimate.amount, 0.25);
+  assert.equal(result.sessionState, "alive");
+});
+
 test("router stops after caller cancellation during dispatch without fallback or false completion", async () => {
   const controller = new AbortController();
   let primaryCalls = 0;
