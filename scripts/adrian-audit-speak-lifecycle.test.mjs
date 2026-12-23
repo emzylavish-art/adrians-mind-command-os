@@ -43,7 +43,7 @@ function fixture(overrides = {}) {
   const context = {
     createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, loadVoiceStages, snapshotSpeakRetryParams,
     onceRetry, speakRetryLabel, loadVoiceSettings, currentVoiceScope: { current: 'owner-a/chat' },
-    taskStream: { current: null }, dictationRecRef: { current: null }, userStoppedDictationRef: { current: false }, dictationRef: { current: { phase: "idle" } }, document: { querySelector: () => null },
+    taskStream: { current: null }, stopServerDictation: () => true, sessionCallbacksRef: { current: { serverCapture: { generation: 0, pending: false, interrupted: false } } }, dictationRecRef: { current: null }, userStoppedDictationRef: { current: false }, dictationRef: { current: { phase: "idle" } }, document: { querySelector: () => null },
     activeId: null, effectiveProvider: "gemini", setSpeakingMessageId: () => {}, serverDictationRef: { current: null },
     preferenceStorage: { setItem: () => {}, getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "browser" }) : (overrides.localStorage ?? storage).getItem(key) },
     currentFreeOnly: { current: false }, voicePipeline: { answerMode: "selected", transcription: "openai", speechOutput: "browser" },
@@ -622,9 +622,9 @@ test("page visibility cleanup independently stops voice and dictation and record
   const decl = find(commandSource, node => ts.isVariableDeclaration(node) && node.name.getText(commandSource) === "releaseVoice");
   for (const failure of ["none", "voice-throws", "voice-false", "dictation", "dictation-false"]) {
     const calls = [], notices = [];
-    const context = { sessionCallbacksRef: { current: { pageStopFailed: false, stopVoiceSession: () => { calls.push("voice"); if (failure === "voice-throws") throw Error("fixture"); return failure !== "voice-false"; }, cancelDictation: () => { calls.push("dictation"); if (failure === "dictation") throw Error("fixture"); return failure !== "dictation-false"; } } }, setNotice: value => notices.push(value), overlayOpenRef: { current: true }, setVoiceOverlayOpen: value => calls.push(["overlay", value]), setOverlayPhase: value => calls.push(["phase", value]) };
+    const context = { stopServerDictation: () => { calls.push("server"); return true; }, sessionCallbacksRef: { current: { pageStopFailed: false, stopVoiceSession: () => { calls.push("voice"); if (failure === "voice-throws") throw Error("fixture"); return failure !== "voice-false"; }, cancelDictation: () => { calls.push("dictation"); if (failure === "dictation") throw Error("fixture"); return failure !== "dictation-false"; } } }, setNotice: value => notices.push(value), overlayOpenRef: { current: true }, setVoiceOverlayOpen: value => calls.push(["overlay", value]), setOverlayPhase: value => calls.push(["phase", value]) };
     bind(decl.initializer, commandSource, context)();
-    assert.deepEqual(calls, ["voice", "dictation", ["overlay", false], ["phase", "idle"]]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, failure !== "none");
+    assert.deepEqual(calls, ["voice", "dictation", "server", ["overlay", false], ["phase", "idle"]]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, failure !== "none");
     if (failure !== "none") assert.match(notices[0], /could not be confirmed/);
   }
 });
@@ -647,8 +647,8 @@ test("frame attachment cannot start while media shutdown is unconfirmed", async 
 
 test("Speak page stop preserves earlier failures and independently attempts voice and dictation", () => {
   for (const prior of [true, false]) for (const voice of ["ok", "failure", "throws"]) for (const dictation of ["ok", "failure", "throws"]) {
-    const calls = [], context = { sessionCallbacksRef: { current: { pageStopFailed: prior } }, stopVoiceSession: () => { calls.push("voice"); if (voice === "throws") throw Error("fixture"); return voice === "ok"; }, cancelBrowserDictation: () => { calls.push("dictation"); if (dictation === "throws") throw Error("fixture"); return dictation === "ok"; } };
-    assert.equal(callback(commandSource, "stopPageCapture", context)(), !prior && voice === "ok" && dictation === "ok"); assert.deepEqual(calls, ["voice", "dictation"]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, false);
+    const calls = [], context = { sessionCallbacksRef: { current: { pageStopFailed: prior } }, stopServerDictation: () => { calls.push("server"); return true; }, stopVoiceSession: () => { calls.push("voice"); if (voice === "throws") throw Error("fixture"); return voice === "ok"; }, cancelBrowserDictation: () => { calls.push("dictation"); if (dictation === "throws") throw Error("fixture"); return dictation === "ok"; } };
+    assert.equal(callback(commandSource, "stopPageCapture", context)(), !prior && voice === "ok" && dictation === "ok"); assert.deepEqual(calls, ["voice", "dictation", "server"]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, false);
   }
 });
 
@@ -687,10 +687,65 @@ test("live overlay does not start after browser dictation cancellation fails", a
 });
 
 test("unconfirmed dictation shutdown blocks new voice and recording starts", async () => {
-  const rec = {}, notices = [], context = { dictationRecRef: { current: rec }, userStoppedDictationRef: { current: true }, setNotice: value => notices.push(value) };
+  const rec = {}, notices = [], context = { sessionCallbacksRef: { current: { serverCapture: { pending: false } } }, serverDictationRef: { current: null }, dictationRecRef: { current: rec }, userStoppedDictationRef: { current: true }, setNotice: value => notices.push(value) };
   assert.equal(callback(commandSource, "voiceCanStart", context)(), false); assert.match(notices[0], /shutdown is unconfirmed/);
   const host = fixture({ dictationRecRef: { current: rec }, userStoppedDictationRef: { current: true } });
   const result = await host.speak("hello", "message"); assert.equal(result.ok, false); assert.match(result.error, /shutdown is unconfirmed/); assert.equal(host.calls.cloudSpeech, 0);
   let opened = 0; const recording = { props: { recording: false, live: false, halted: false, canStartCapture: () => false }, speechCutRef: { current: false }, recordingPending: false, connecting: false, setNotice: value => notices.push(value), navigator: { mediaDevices: { getUserMedia: () => { opened++; } } } };
   await callback(stageSource, "startRecording", recording)(); assert.equal(opened, 0); assert.match(notices.at(-1), /shutdown is unconfirmed/);
+});
+
+test("server dictation stop attempts every track and retains failures for retry", () => {
+  for (const failure of ["none", "cancel", "track"]) {
+    const calls = [], notices = [], recorder = { cancel: () => { calls.push("cancel"); if (failure === "cancel") throw Error("fixture"); }, stream: { getTracks: () => [{ stop: () => { calls.push("track1"); if (failure === "track") throw Error("fixture"); } }, { stop: () => calls.push("track2") }] } };
+    const capture = { generation: 1, pending: false, interrupted: false }, ref = { current: recorder };
+    const context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: ref, dictationRef: { current: { phase: "idle" } }, commitDictation: () => {}, setNotice: value => notices.push(value) };
+    const stopped = callback(commandSource, "stopServerDictation", context)();
+    assert.deepEqual(calls, ["cancel", "track1", "track2"]); assert.equal(stopped, failure === "none"); assert.equal(ref.current, failure === "none" ? null : recorder); assert.equal(capture.generation, 2);
+    if (failure !== "none") assert.match(notices[0], /shutdown is unconfirmed/);
+  }
+});
+
+test("page interruption invalidates a pending server dictation capture before it can start", async () => {
+  const pending = deferred(), calls = [], notices = [], capture = { generation: 0, pending: false, interrupted: false }, ref = { current: null };
+  const recorder = { start: async () => calls.push("start"), cancel: () => calls.push("cancel"), stream: { getTracks: () => [{ stop: () => calls.push("track") }] } };
+  const context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: ref, dictationRef: { current: { phase: "idle" } }, dictationPrefsRef: { current: { enabled: true } }, loadVoiceStages: () => ({ inputProvider: "handy" }), preferenceStorage: {}, draftOwner: "owner", turnOwner: { current: "owner" }, currentFreeOnly: { current: false }, wsRef: { current: { halted: false } }, overlayOpenRef: { current: false }, voiceActiveRef: { current: false }, voiceSession: { current: null }, isLiveVoiceOccupied: () => false, interruptSpeakPlayback: () => {}, createDictationRecorder: () => pending.promise, currentVoiceScope: { current: "scope" }, voiceScope: "scope", active: null, crypto: { randomUUID: () => "operation" }, setNotice: value => notices.push(value), setError: value => notices.push(value), commitDictation: value => calls.push(value.type), dictationBaseRef: { current: "" }, draftRef: { current: "" } };
+  context.stopServerDictation = callback(commandSource, "stopServerDictation", context);
+  const start = callback(commandSource, "startServerDictation", context)(); assert.equal(capture.pending, true);
+  assert.equal(context.stopServerDictation(), false); assert.equal(capture.interrupted, true);
+  pending.resolve(recorder); await start;
+  assert.deepEqual(calls, ["cancel", "track"]); assert.equal(ref.current, null); assert.equal(capture.pending, false); assert.equal(capture.interrupted, false); assert.ok(notices.some(value => /shutdown is unconfirmed/.test(value)));
+});
+
+test("an interrupted server recorder with failed cleanup stays held and is not transcribed", () => {
+  const calls = [], rec = {}, capture = { pending: false, interrupted: true }, context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: { current: rec }, stopServerDictation: () => { calls.push("stop"); return false; }, finishServerDictation: () => { calls.push("transcribe"); }, setNotice: () => {} };
+  callback(commandSource, "onDictationMic", context)(); assert.deepEqual(calls, ["stop"]);
+});
+
+test("server recorder start finishing after interruption is stopped again, never marked recording", async () => {
+  const pendingStart = deferred(), calls = [], capture = { generation: 0, pending: false, interrupted: false }, ref = { current: null };
+  const recorder = { start: () => { calls.push("start"); return pendingStart.promise; }, cancel: () => calls.push("cancel"), stream: { getTracks: () => [{ stop: () => calls.push("track") }] } };
+  const context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: ref, dictationRef: { current: { phase: "idle" } }, dictationPrefsRef: { current: { enabled: true } }, loadVoiceStages: () => ({ inputProvider: "handy" }), preferenceStorage: {}, draftOwner: "owner", turnOwner: { current: "owner" }, currentFreeOnly: { current: false }, wsRef: { current: { halted: false } }, overlayOpenRef: { current: false }, voiceActiveRef: { current: false }, voiceSession: { current: null }, isLiveVoiceOccupied: () => false, interruptSpeakPlayback: () => {}, createDictationRecorder: async () => recorder, currentVoiceScope: { current: "scope" }, voiceScope: "scope", active: null, crypto: { randomUUID: () => "operation" }, setNotice: () => {}, setError: () => {}, commitDictation: value => calls.push(value.type), dictationBaseRef: { current: "" }, draftRef: { current: "" } };
+  context.stopServerDictation = callback(commandSource, "stopServerDictation", context);
+  const start = callback(commandSource, "startServerDictation", context)(); await Promise.resolve(); assert.deepEqual(calls, ["start"]);
+  assert.equal(context.stopServerDictation(), false); pendingStart.resolve(); await start;
+  assert.deepEqual(calls, ["start", "cancel", "track", "cancel", "track"]); assert.equal(ref.current, null); assert.equal(capture.pending, false);
+});
+
+test("a late server recorder with failed cleanup remains retained after pending creation", async () => {
+  const pending = deferred(), calls = [], capture = { generation: 0, pending: false, interrupted: false }, ref = { current: null };
+  const recorder = { start: async () => calls.push("start"), cancel: () => { calls.push("cancel"); throw Error("fixture"); }, stream: { getTracks: () => [{ stop: () => calls.push("track") }] } };
+  const context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: ref, dictationRef: { current: { phase: "idle" } }, dictationPrefsRef: { current: { enabled: true } }, loadVoiceStages: () => ({ inputProvider: "handy" }), preferenceStorage: {}, draftOwner: "owner", turnOwner: { current: "owner" }, currentFreeOnly: { current: false }, wsRef: { current: { halted: false } }, overlayOpenRef: { current: false }, voiceActiveRef: { current: false }, voiceSession: { current: null }, isLiveVoiceOccupied: () => false, interruptSpeakPlayback: () => {}, createDictationRecorder: () => pending.promise, currentVoiceScope: { current: "scope" }, voiceScope: "scope", active: null, crypto: { randomUUID: () => "operation" }, setNotice: () => {}, setError: () => {}, commitDictation: value => calls.push(value.type), dictationBaseRef: { current: "" }, draftRef: { current: "" } };
+  context.stopServerDictation = callback(commandSource, "stopServerDictation", context); const start = callback(commandSource, "startServerDictation", context)(); context.stopServerDictation(); pending.resolve(recorder); await start;
+  assert.deepEqual(calls, ["cancel", "track"]); assert.equal(ref.current, recorder); assert.equal(capture.pending, false); assert.equal(capture.interrupted, true);
+});
+
+test("page interruption during server recorder stop prevents transcription and retries microphone cleanup", async () => {
+  const pending = deferred(), calls = [], capture = { generation: 0, pending: false, interrupted: false };
+  const recorder = { captureOwner: "owner", captureScope: "scope", inputProvider: "handy", stop: () => { calls.push("stop"); return pending.promise; }, cancel: () => calls.push("cancel"), stream: { getTracks: () => [{ stop: () => calls.push("track") }] } };
+  const context = { sessionCallbacksRef: { current: { serverCapture: capture } }, serverDictationRef: { current: recorder }, dictationRef: { current: { phase: "idle" } }, turnOwner: { current: "owner" }, currentVoiceScope: { current: "scope" }, commitDictation: value => calls.push(value.type), setNotice: () => {}, blobToBase64: () => { calls.push("encode"); }, stopBrowserDictation: () => {} };
+  context.stopServerDictation = callback(commandSource, "stopServerDictation", context);
+  const finish = callback(commandSource, "finishServerDictation", context)(); assert.equal(capture.pending, true); assert.equal(context.stopServerDictation(), false);
+  pending.resolve({ blob: { size: 100 }, mime: "audio/webm" }); await finish;
+  assert.deepEqual(calls, ["stop_begin", "stop", "cancel", "track"]); assert.equal(context.serverDictationRef.current, null); assert.equal(capture.pending, false);
 });

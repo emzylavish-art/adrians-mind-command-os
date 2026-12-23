@@ -1320,6 +1320,7 @@ const controlsPopoverAnchor = useCallback(() => {
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
   const sessionCallbacksRef = useRef({
     pageStopFailed: false,
+    serverCapture: { generation: 0, pending: false, interrupted: false },
     cancelDictation: (_announce?: boolean): boolean | void => undefined,
     stopVoiceSession: (): boolean | void => undefined,
     setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
@@ -1915,6 +1916,7 @@ const controlsPopoverAnchor = useCallback(() => {
       let failed = false;
       try { if (sessionCallbacksRef.current.stopVoiceSession() === false) failed = true; } catch { failed = true; }
       try { if (sessionCallbacksRef.current.cancelDictation(false) === false) failed = true; } catch { failed = true; }
+      try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
       if (failed) { sessionCallbacksRef.current.pageStopFailed = true; setNotice("Voice shutdown could not be confirmed. Check microphone and audio before continuing."); }
       overlayOpenRef.current = false; setVoiceOverlayOpen(false); setOverlayPhase("idle");
     };
@@ -5574,7 +5576,7 @@ ${message.content}`;
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
-    if (dictationRecRef.current && userStoppedDictationRef.current) return { ok: false as const, error: "Browser dictation shutdown is unconfirmed. Check the microphone before starting voice." };
+    if ((dictationRecRef.current && userStoppedDictationRef.current) || sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) return { ok: false as const, error: "Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice." };
     const captureBusy = () => {
       const session = voiceSession.current;
       const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
@@ -5808,8 +5810,7 @@ ${message.content}`;
 
   useEffect(() => () => {
     if (voiceSession.current || listenMintAbortRef.current) sessionCallbacksRef.current.stopVoiceSession();
-    serverDictationRef.current?.cancel();
-    serverDictationRef.current = null;
+    stopServerDictation();
     auxiliaryHistory.current = null;
   }, [voiceScope]);
 
@@ -5864,10 +5865,10 @@ ${message.content}`;
     let failed = sessionCallbacksRef.current.pageStopFailed;
     try { if (!stopVoiceSession()) failed = true; } catch { failed = true; }
     try { if (!cancelBrowserDictation(false)) failed = true; } catch { failed = true; }
+    try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
     sessionCallbacksRef.current.pageStopFailed = false;
     return !failed;
   }
-
   function setVoiceMicMuted(desired: boolean) {
     if (!desired && speakAbortRef.current) interruptSpeakPlayback();
     const decided = nextMuteState(voiceMutedRef.current, desired);
@@ -5999,7 +6000,6 @@ ${message.content}`;
     setDictationLevel(0);
     return true;
   }
-
   function stopBrowserDictation() {
     if (dictationRef.current.phase !== "recording") return;
     userStoppedDictationRef.current = true;
@@ -6026,6 +6026,7 @@ ${message.content}`;
   }
 
   function voiceCanStart() {
+    if (sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) { setNotice("Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
     if (dictationRecRef.current && userStoppedDictationRef.current) { setNotice("Browser dictation shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
     if (wsRef.current.halted) { setError("Emergency stop is on. Voice was not started."); return false; }
     const host = typeof window === "undefined" ? "" : window.location.hostname;
@@ -6137,7 +6138,24 @@ ${message.content}`;
     }
   }
 
+  function stopServerDictation(): boolean {
+    const state = sessionCallbacksRef.current.serverCapture;
+    state.generation++; state.interrupted = state.pending || Boolean(serverDictationRef.current);
+    let failed = false;
+    const recorder = serverDictationRef.current; if (recorder) {
+      try { recorder.cancel(); } catch { failed = true; }
+      try { recorder.stream?.getTracks().forEach(track => { try { track.stop(); } catch { failed = true; } }); } catch { failed = true; }
+      if (!failed && serverDictationRef.current === recorder) serverDictationRef.current = null;
+    }
+    if (recorder && dictationRef.current.phase !== "idle") commitDictation({ type: "cancel" }, false);
+    if (failed || state.pending) { setNotice("Dictation capture shutdown is unconfirmed. Check the microphone before continuing."); return false; }
+    state.interrupted = false;
+    return true;
+  }
   function onDictationMic() {
+    const capture = sessionCallbacksRef.current.serverCapture;
+    if (capture.interrupted) { if (!stopServerDictation()) setNotice("Dictation capture shutdown is unconfirmed. Check the microphone before continuing."); return; }
+    if (capture.pending) { setNotice("Dictation capture is still starting. Wait before trying again."); return; }
     if (serverDictationRef.current) {
       void finishServerDictation();
       return;
@@ -6148,7 +6166,6 @@ ${message.content}`;
     }
     startBrowserDictation();
   }
-
   async function startServerDictation() {
     if (!dictationPrefsRef.current.enabled) return;
     const inputProvider = loadVoiceStages(preferenceStorage).inputProvider;
@@ -6162,38 +6179,45 @@ ${message.content}`;
       setNotice("End Speak before the mic. The mic only inserts words. It does not talk back.");
       return;
     }
+    const capture = sessionCallbacksRef.current.serverCapture;
+    if (capture.pending || serverDictationRef.current) { setNotice("Dictation capture is active or still starting. Check the microphone before retrying."); return; }
+    const generation = ++capture.generation, operationId = crypto.randomUUID(); capture.pending = true; capture.interrupted = false;
+    let recorder: (DictationRecorder & { captureOwner: string; captureScope: string; inputProvider: string; operationId: string; projectId: string | null }) | null = null;
     try {
       interruptSpeakPlayback();
-      const recorder = await createDictationRecorder();
-      if (!dictationPrefsRef.current.enabled || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { recorder.cancel(); return; }
-      serverDictationRef.current = Object.assign(recorder, { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId: crypto.randomUUID(), projectId: active?.projectId ?? null });
+      recorder = Object.assign(await createDictationRecorder(), { captureOwner: draftOwner, captureScope: voiceScope, inputProvider, operationId, projectId: active?.projectId ?? null });
+      serverDictationRef.current = recorder;
+      if (capture.generation !== generation || !dictationPrefsRef.current.enabled || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { stopServerDictation(); return; }
       await recorder.start();
-      if (serverDictationRef.current !== recorder || currentVoiceScope.current !== voiceScope) { recorder.cancel(); return; }
+      if (capture.generation !== generation || serverDictationRef.current !== recorder || turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) { if (!serverDictationRef.current) serverDictationRef.current = recorder; stopServerDictation(); return; }
       commitDictation({ type: "start" });
       dictationBaseRef.current = draftRef.current;
       setNotice(`Dictation input is ${inputProvider}. Speak, then press Mic again. Audio goes only to that selected input provider; the transcript is inserted without sending a chat message.`);
     } catch {
-      if (turnOwner.current !== draftOwner || currentVoiceScope.current !== voiceScope) return;
-      serverDictationRef.current = null;
-      commitDictation({
-        type: "stop_error",
-        message: "This browser could not record. Nothing was transcribed.",
-      });
-      setNotice("This browser could not record. Nothing was transcribed. Nothing was sent. Speak was not opened.");
+      const current = capture.generation === generation && turnOwner.current === draftOwner && currentVoiceScope.current === voiceScope;
+      if (recorder) { if (!serverDictationRef.current) serverDictationRef.current = recorder; stopServerDictation(); }
+      if (!current) return;
+      commitDictation({ type: "stop_error", message: "This browser could not record. Nothing was transcribed." });
+      setNotice(serverDictationRef.current ? "Recording failed and microphone shutdown is unconfirmed. Check the device." : "This browser could not record. Nothing was transcribed. Nothing was sent. Speak was not opened.");
+    } finally {
+      capture.pending = false;
+      if (capture.interrupted && !serverDictationRef.current) capture.interrupted = false;
     }
   }
-
   async function finishServerDictation() {
     const recorder = serverDictationRef.current;
     if (!recorder) {
       stopBrowserDictation();
       return;
     }
-    serverDictationRef.current = null;
+    const capture = sessionCallbacksRef.current.serverCapture, generation = capture.generation;
+    if (capture.pending) { setNotice("Dictation is still finishing. Wait before trying again."); return; }
+    capture.pending = true; const current = () => capture.generation === generation && turnOwner.current === recorder.captureOwner && currentVoiceScope.current === recorder.captureScope;
     commitDictation({ type: "stop_begin" }, false);
     try {
       const captured = await recorder.stop();
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      if (!current()) return;
+      if (serverDictationRef.current === recorder) serverDictationRef.current = null;
       if (captured.blob.size < 32) {
         commitDictation({ type: "stop_empty" });
         setNotice("No words were caught. Press the mic, speak, then press it again.");
@@ -6201,7 +6225,7 @@ ${message.content}`;
       }
       const audioBase64 = await blobToBase64(captured.blob);
       const mime = captured.mime.split(";")[0] || "audio/webm";
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      if (!current()) return;
       let body: { ok?: boolean; text?: string; error?: string; provider?: string };
       if (recorder.inputProvider === "handy") {
         const local = await detectWithHandy(audioBase64);
@@ -6217,7 +6241,7 @@ ${message.content}`;
         body = await response.json() as typeof body;
         if (!response.ok) body.ok = false;
       }
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      if (!current()) return;
       const text = body.text?.trim() ?? "";
       if (body.ok && text) {
         commitDictation({ type: "stop_inserted", text });
@@ -6226,11 +6250,13 @@ ${message.content}`;
       }
       commitDictation({ type: "stop_error", message: body.error || "Nothing was transcribed." });
     } catch {
-      if (turnOwner.current !== recorder.captureOwner || currentVoiceScope.current !== recorder.captureScope) return;
+      const wasCurrent = current();
+      if (serverDictationRef.current === recorder) stopServerDictation();
+      if (!wasCurrent) return;
       commitDictation({ type: "stop_error", message: "Dictation could not finish. Nothing was inserted." });
-    }
+      if (serverDictationRef.current) setNotice("Dictation failed and microphone shutdown is unconfirmed. Check the device.");
+    } finally { capture.pending = false; if (capture.interrupted && !serverDictationRef.current) capture.interrupted = false; }
   }
-
   function closeVoiceOverlay() {
     overlayOpenRef.current = false;
     setVoiceOverlayOpen(false);
@@ -6243,7 +6269,6 @@ ${message.content}`;
     const stopped = stopVoiceSession();
     setNotice(stopped ? "Voice mode closed. Realtime stop was requested; remote shutdown is not independently confirmed." : "Voice mode closed, but voice shutdown could not be confirmed. Check the microphone and audio.");
   }
-
   function clearOverlayFlag() {
     overlayOpenRef.current = false;
     setVoiceOverlayOpen(false);

@@ -20,3 +20,5 @@ Baseline: branch `arena/79e33edb-adrians-mind-command-os`, based on `fb4c681`; r
 ## Boundaries and environment
 
 The remote has no `visuals/global` branch in the `git ls-remote` results at inspection. Arena fixes the current working branch; all changes remain on it, and Account 1 is the integration authority. No subagent or model-selection interface is exposed in this session; parallel tool calls are used without claiming specialist agents. No deployment or cross-account merge performed.
+
+- Speak: server dictation interruption now invalidates pending capture and rejects late stop results, with independent track-stop attempts and retained failures. Verified by injected lifecycle tests, not a real microphone or provider; constructor-failure cleanup and emergency-stop/disable routes remain open (see Speak queue).
