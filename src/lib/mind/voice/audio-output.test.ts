@@ -401,3 +401,39 @@ describe("recorded playback completion", () => {
     } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
   });
 });
+
+describe("overlapping live and recorded audio state", () => {
+  for (const first of ["pcm", "mpeg"] as const) it(`keeps the clock playing when ${first} ends before the other path`, async () => {
+    const sources: Array<{ onended: (() => void) | null }> = [];
+    const audios: Array<{ onended: (() => void) | null; onerror: (() => void) | null; play(): Promise<void>; pause(): void; removeAttribute(): void; load(): void }> = [];
+    class TestContext {
+      state = "running"; currentTime = 1; destination = {};
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      createBuffer() { return { duration: 0.1, getChannelData: () => new Float32Array(1) }; }
+      createBufferSource() { const source = { onended: null, playbackRate: { value: 1 }, connect() {}, disconnect() {}, start() {}, stop() {} }; sources.push(source); return source; }
+    }
+    const oldContext = globalThis.AudioContext, oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    globalThis.AudioContext = TestContext as unknown as typeof AudioContext;
+    globalThis.Audio = function () { const audio = { onended: null, onerror: null, play: () => Promise.resolve(), pause() {}, removeAttribute() {}, load() {} }; audios.push(audio); return audio; } as unknown as typeof Audio;
+    URL.createObjectURL = () => "blob:fixture"; URL.revokeObjectURL = () => {};
+    try {
+      const out = new SharedAudioOutput(), clocks: boolean[] = [];
+      let ended = 0; out.setEndedListener(() => { ended++; }); out.onClock(clock => clocks.push(clock.playing));
+      const pcm = out.playPcm16(new Uint8Array(2)), mpeg = out.playMpegBase64("SUQz");
+      assert.equal(out.isPlaying, true);
+      if (first === "pcm") { sources[0].onended?.(); await pcm; }
+      else { audios[0].onended?.(); assert.equal(await mpeg, "ended"); }
+      assert.equal(out.isPlaying, true); assert.equal(clocks.at(-1), true); assert.equal(ended, 0);
+      if (first === "pcm") { audios[0].onended?.(); assert.equal(await mpeg, "ended"); }
+      else { sources[0].onended?.(); await pcm; }
+      assert.equal(out.isPlaying, false); assert.equal(clocks.at(-1), false); assert.equal(ended, 1);
+    } finally { globalThis.AudioContext = oldContext; globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+  it("stopping PCM does not claim a recorded reply has stopped", async () => {
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    globalThis.Audio = class { play() { return Promise.resolve(); } pause() {} removeAttribute() {} load() {} } as unknown as typeof Audio;
+    URL.createObjectURL = () => "blob:fixture"; URL.revokeObjectURL = () => {};
+    try { const out = new SharedAudioOutput(); const recording = out.playMpegBase64("SUQz"); out.stop(); assert.equal(out.isPlaying, true); out.interrupt(); assert.equal(await recording, "interrupted"); assert.equal(out.isPlaying, false); }
+    finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+});

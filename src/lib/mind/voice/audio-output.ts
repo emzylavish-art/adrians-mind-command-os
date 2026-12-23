@@ -23,7 +23,6 @@ export class SharedAudioOutput {
   private readAloudRate: number | null = null;
   private nextChunkAt = 0;
   private generation = 0;
-  private playing = false;
   private onEnded: (() => void) | null = null;
   private htmlAudio: HTMLAudioElement | null = null;
   private htmlFinish: (() => void) | null = null;
@@ -38,7 +37,7 @@ export class SharedAudioOutput {
   private clock() {
     const audio = this.htmlAudio;
     const duration = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
-    return { playing: this.playing, current: audio?.currentTime ?? 0, duration };
+    return { playing: this.isPlaying, current: audio?.currentTime ?? 0, duration };
   }
 
   private emitClock() {
@@ -47,7 +46,7 @@ export class SharedAudioOutput {
   }
 
   get isPlaying() {
-    return this.playing;
+    return this.sources.length > 0 || this.htmlAudio !== null;
   }
 
   setEndedListener(listener: (() => void) | null) {
@@ -110,7 +109,6 @@ export class SharedAudioOutput {
     this.stopped = true;
     this.generation++;
     this.nextChunkAt = 0;
-    this.playing = false;
     for (const source of this.sources) {
       const finish = this.pcmFinishes.get(source);
       try {
@@ -124,6 +122,7 @@ export class SharedAudioOutput {
       }
     }
     this.sources = [];
+    this.emitClock();
   }
 
   async playPcm16Base64(b64: string, format: PcmFormat = { sampleRate: 24000 }) {
@@ -148,14 +147,12 @@ export class SharedAudioOutput {
     source.playbackRate.value = this.pcmRate;
     source.connect(this.outputGain!);
     this.sources.push(source);
-    this.playing = true;
     await new Promise<void>((resolve, reject) => {
       this.pcmFinishes.set(source, resolve);
       const removeSource = () => {
         this.pcmFinishes.delete(source);
         this.sources = this.sources.filter((item) => item !== source);
         if (generation === this.generation && this.sources.length === 0) {
-          this.playing = false;
           this.emitClock();
         }
       };
@@ -163,8 +160,7 @@ export class SharedAudioOutput {
         this.pcmFinishes.delete(source);
         this.sources = this.sources.filter((item) => item !== source);
         if (generation === this.generation && this.sources.length === 0) {
-          this.playing = false;
-          this.onEnded?.();
+          if (!this.isPlaying) this.onEnded?.();
           this.emitClock();
         }
         resolve();
@@ -218,25 +214,22 @@ export class SharedAudioOutput {
     }
     audio.volume = options?.volume != null && Number.isFinite(options.volume) ? Math.min(this.outputVolume, Math.max(0, options.volume)) : this.outputVolume;
     this.htmlAudio = audio;
-    this.playing = true;
     this.emitClock();
     return await new Promise<"ended" | "interrupted">((resolve, reject) => {
       let settled = false;
       const finish = (outcome: "ended" | "interrupted") => {
         if (settled) return;
         settled = true;
-        this.playing = false;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
         URL.revokeObjectURL(url);
-        if (outcome === "ended") this.onEnded?.();
+        if (outcome === "ended" && !this.isPlaying) this.onEnded?.();
         this.emitClock();
         resolve(outcome);
       };
       const fail = (err: Error) => {
         if (settled) return;
         settled = true;
-        this.playing = false;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
         URL.revokeObjectURL(url);
@@ -286,7 +279,6 @@ export class SharedAudioOutput {
   interrupt() {
     this.stop();
     this.stopHtmlAudio();
-    this.playing = false;
     this.emitClock();
   }
 }
