@@ -5749,7 +5749,12 @@ ${message.content}`;
                   setNotice(browserFallbackActive ? "Browser speech fallback finished playing the reply." : "Browser speech finished playing the reply.");
                 }
               } catch (cause) {
+                const cancellationUnconfirmed = cause instanceof Error && cause.name === "SpeechCancellationUnconfirmed";
                 voiceReceipt = recordVoicePlayback(voiceReceipt, playback.signal.aborted ? "interrupted" : "failed");
+                if (cancellationUnconfirmed) {
+                  if (current()) setNotice(cause.message);
+                  throw cause;
+                }
                 if (playback.signal.aborted && current() && (voiceOutput.current.muted || !voiceOutput.current.volume)) { muted = true; setNotice("Reply saved. Speech output is muted."); }
                 else throw cause;
               } finally {

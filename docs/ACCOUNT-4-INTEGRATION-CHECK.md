@@ -84,3 +84,5 @@ Intelligence task-status follow-up: confirm that external-step waits and cancell
 Paperclip status follow-up: review latest-request and owner-generation guards, response validation, and the manual refresh failure state. A connected status is a past health-check report, not proof of current reachability. Verification used mocked handlers and static rendering, not a real Paperclip instance or mobile interaction.
 
 Paperclip mobile follow-up at `2c4ef7d`: intercepted service-function response plus delayed failure verified that the previous report disappears during checking, unconfirmed failure is visible and retry remains available at 375px; axe zero/no overflow. This is not a real service health check.
+
+Speak cancellation follow-up: simulate `speechSynthesis.cancel()` throwing during active browser playback and speaker toggle. The active-scope path warns cancellation is unconfirmed and avoids reporting a muted successful playback; tests use injected synthesis, not hardware. Review scope-change notification/recovery and live PCM mute separately; neither physical silence nor live-call mute is established.

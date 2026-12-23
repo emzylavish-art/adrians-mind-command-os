@@ -389,3 +389,32 @@ test("muting an active recorded reply stops playback rather than marking the unh
     assert.equal(stops, 1); assert.equal(result.ok, false); assert.match(result.error, /Playback was interrupted/);
   }
 });
+
+test("mute does not report browser speech stopped when cancellation throws", async () => {
+  const spoken = deferred();
+  const host = fixture({ speakWithBrowser: (input) => speakWithBrowser({ ...input, makeUtterance: () => ({}), synthesis: {
+    speak: (utterance) => spoken.resolve(utterance), cancel: () => { throw new Error("device error"); },
+  } }) });
+  const pending = host.speak("saved answer");
+  await spoken.promise;
+  host.context.voiceOutput.current = { muted: true, volume: 0 };
+  host.context.browserPlaybackAbort.current.abort();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.ok(host.calls.notices.some((message) => /cancellation could not be confirmed/i.test(message)));
+  assert.ok(!host.calls.notices.includes("Reply saved. Speech output is muted."));
+});
+
+test("speaker toggle reports a thrown browser cancellation without claiming mute", () => {
+  const notices = [], output = [];
+  const toggle = callback(stageSource, "toggleSpeaker", {
+    speakerMuted: false, speakerMutedRef: { current: false }, outputGeneration: { current: 0 },
+    setSpeakerMuted: () => {}, props: { onOutputSettings: (...args) => output.push(args) }, volume: 75,
+    window: { speechSynthesis: { cancel: () => { throw new Error("device error"); } } },
+    setNotice: (message) => notices.push(message),
+  });
+  toggle();
+  assert.deepEqual(output, [[true, 0.75]]);
+  assert.match(notices.at(-1), /cancellation could not be confirmed/i);
+  assert.ok(!notices.includes("Speaker muted for this call."));
+});

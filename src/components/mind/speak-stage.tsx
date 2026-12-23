@@ -434,7 +434,10 @@ export function SpeakStage(props: {
     setSpeakerMuted(next);
     props.onOutputSettings?.(next, volume / 100);
     if (next && !props.onOutputSettings) props.onStopSelected?.();
-    if (next) window.speechSynthesis?.cancel();
+    if (next) {
+      try { window.speechSynthesis?.cancel(); }
+      catch { setNotice("Browser speech cancellation could not be confirmed. Check your device audio before continuing."); return; }
+    }
     setNotice(next ? "Speaker muted for this call." : "Speaker on.");
   }
 

@@ -27,3 +27,16 @@ test("browser speech receives requested playback rates up to three times", async
     assert.equal(utterance.rate, rate);
   }
 });
+
+test("browser cancellation failure settles as unconfirmed instead of hanging", async () => {
+  const controller = new AbortController();
+  const utterance = { rate: 0, volume: 0, onend: null as (() => void) | null, onerror: null as (() => void) | null };
+  const pending = speakWithBrowser({ text: "hello", signal: controller.signal,
+    makeUtterance: () => utterance as unknown as SpeechSynthesisUtterance,
+    synthesis: { speak: () => {}, cancel: () => { throw new Error("device error"); } },
+  });
+  controller.abort();
+  await assert.rejects(pending, (error: Error) => error.name === "SpeechCancellationUnconfirmed" && /could not be confirmed/.test(error.message));
+  assert.equal(utterance.onend, null);
+  assert.equal(utterance.onerror, null);
+});

@@ -86,10 +86,18 @@ export function speakWithBrowser(input: {
       if (error) reject(error);
       else resolve();
     };
-    const abort = () => { synthesis.cancel(); finish(new DOMException("Speech canceled", "AbortError")); };
+    const abort = () => {
+      try { synthesis.cancel(); finish(new DOMException("Speech canceled", "AbortError")); }
+      catch {
+        const error = new Error("Browser speech cancellation could not be confirmed. Check your device audio before continuing.");
+        error.name = "SpeechCancellationUnconfirmed";
+        finish(error);
+      }
+    };
     utterance.onend = () => finish();
     utterance.onerror = () => finish(new Error("Browser speech could not play. The text reply is still saved."));
     input.signal.addEventListener("abort", abort, { once: true });
+    if (input.signal.aborted) { abort(); return; }
     try { synthesis.speak(utterance); } catch { finish(new Error("Browser speech could not start. The text reply is still saved.")); }
   });
 }
