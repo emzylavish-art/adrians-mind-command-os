@@ -297,6 +297,24 @@ describe("provider call caller aborts", () => {
     assert.equal(circuits.snapshot(key)?.state, "open", "2xx body-read timeout must be recorded as transport failure");
   });
 
+  it("a hosted provider stream timeout reopens its half-open circuit", async () => {
+    let now = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:stream-timeout:openai";
+    circuits.failure(key, { status: 503 });
+    now += 6_000;
+    const timedOut = await callConfiguredProvider({
+      id: "openai", key: "fixture", prompt: "hello", circuits, circuitKey: key, now: () => now, onDelta: () => undefined,
+      fetch: async () => ({
+        ok: true, status: 200, headers: new Headers({ "content-type": "text/event-stream" }),
+        body: new ReadableStream({ start(controller) { controller.error(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })); } }),
+        text: async () => "",
+      }),
+    });
+    assert.equal(timedOut.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "stream TimeoutError must be recorded even if the request signal did not expire");
+  });
+
   it("a successful local runner status with a timed-out body read reopens its trial", async () => {
     let now = 4_000_000;
     const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });

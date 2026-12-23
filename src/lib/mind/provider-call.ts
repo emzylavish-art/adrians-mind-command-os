@@ -265,7 +265,7 @@ export async function callConfiguredProvider(input: {
       responseReceipt = mergeProviderReceipt(responseReceipt, readProviderReceipt(input.id, payload, response.headers));
     });
     if (circuits) {
-      const timedOut = requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
+      const timedOut = (!parsed.ok && parsed.timedOut === true) || (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
       if (timedOut) circuits.failure(circuitKey, { status: null });
       else circuits.success(circuitKey);
     }

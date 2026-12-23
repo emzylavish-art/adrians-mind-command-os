@@ -60,6 +60,11 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
     if (!text.trim()) return { ok: false, error: "The provider returned no assistant text." };
     return { ok: true, text: text.trim(), model, usage };
   } catch (error) {
-    return { ok: false, error: error instanceof Error && /Tool execution|supported size|stream error/.test(error.message) ? error.message : "The provider stream could not be completed. No retry or fallback was dispatched." };
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    return {
+      ok: false,
+      error: timedOut ? "The provider stream timed out before completion. No retry or fallback was dispatched." : error instanceof Error && /Tool execution|supported size|stream error/.test(error.message) ? error.message : "The provider stream could not be completed. No retry or fallback was dispatched.",
+      ...(timedOut ? { timedOut: true } : {}),
+    };
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }

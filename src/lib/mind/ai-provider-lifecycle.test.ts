@@ -633,3 +633,18 @@ test("provider 2xx body-read timeouts remain transport failures for the custom b
   assert.equal(timedOut.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "open", "the failed half-open body-read attempt must reopen the breaker");
 });
+
+test("a custom provider stream TimeoutError reopens its half-open breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let now = 23_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "custom:" + id;
+  circuits.failure(key, { status: 503 });
+  now += 6_000;
+  const result = await executeCustomChat("owner", { id, model: "chosen" }, [{ role: "user", content: "hi" }], undefined, {
+    ...fixture(), circuits, now: () => now, onDelta: () => undefined,
+    request: (async () => ({ status: 200, text: "", requestId: null, answer: { ok: false, error: "The provider stream timed out before completion.", timedOut: true } })) as never,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a timed-out 2xx stream must record a failure");
+});

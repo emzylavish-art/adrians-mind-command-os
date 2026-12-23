@@ -795,8 +795,10 @@ export async function executeCustomChat(
     const parsed = res.answer || parseProviderText(kind, res.text);
     if (parsed.ok && !res.answer && deps.onDelta) deps.onDelta(parsed.text);
     if (!parsed.ok) {
-      // A 2xx without a usable answer is a shape defect, not an outage.
-      if (deps.circuits) deps.circuits.success(circuitKey);
+      // An incomplete stream caused by the request deadline is a transport
+      // outage; other unusable 2xx answers remain answered shape defects.
+      if (parsed.timedOut) deps.circuits?.failure(circuitKey, { status: null });
+      else deps.circuits?.success(circuitKey);
       await record("failed", "Provider answer unavailable.");
       return { ...evidence, ...parsed };
     }
