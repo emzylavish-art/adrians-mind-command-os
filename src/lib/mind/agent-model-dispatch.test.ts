@@ -649,3 +649,26 @@ test("a saved-BYOK agent callback throw leaves the round not_sent instead of an 
     if (prior === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = prior;
   }
 });
+
+test("an agent body-read timeout records an outage instead of a reachable answer", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  circuits.failure(circuitKey, { status: 503 });
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open");
+  now += 6_000;
+  const controller = adapter(id, {
+    circuits, now: () => now,
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch,
+  });
+  const result = await run(controller);
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open", "a 2xx body-read timeout must record a breaker failure, not close the trial");
+});

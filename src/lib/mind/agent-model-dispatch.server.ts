@@ -215,14 +215,24 @@ export function createBudgetedAgentModel(input: {
           }
           throw caught;
         }
-        if (circuits) {
-          if (response.ok) circuits.success(circuitKey);
-          else if (circuitFailureStatus(response.status)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
+        if (circuits && !response.ok) {
+          if (circuitFailureStatus(response.status)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers.get("retry-after") : null });
           else circuits.success(circuitKey);
         }
         receipt.requestId = readProviderReceipt("openai", null, response.headers).requestId;
         if (!response.ok) { receipt.state = "failed"; throw new Error("The agent model request failed (HTTP " + response.status + "). No substitute model was called."); }
-        const payload: unknown = await response.json();
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch (caught) {
+          // A 2xx with an unreadable body is a malformed answer, not an outage —
+          // unless our own request deadline aborted the body read (an upstream
+          // timeout), which must record a breaker failure like any other timeout.
+          if (caught instanceof Error && caught.name === "TimeoutError") circuits?.failure(circuitKey, { status: null });
+          else circuits?.success(circuitKey);
+          throw caught;
+        }
+        circuits?.success(circuitKey);
         const usage = readProviderReceipt("openai", payload, response.headers);
         receipt.requestId = usage.requestId;
         receipt.usage = usage.usage;
