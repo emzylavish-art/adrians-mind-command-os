@@ -178,6 +178,7 @@ export function EveWorkbench({
   }, [ownerId]);
   const [receipts, setReceipts] = useState<EveReceipt[]>([]);
   const [receiptListStatus, setReceiptListStatus] = useState<ReceiptListStatus>("checking");
+  const [receiptListAttempt, setReceiptListAttempt] = useState(0);
   const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
   const pairedComputer = pairingStatus === "paired";
   useEffect(() => {
@@ -197,9 +198,10 @@ export function EveWorkbench({
     if (!agentId && firstAgentId) setAgentId(firstAgentId);
   }, [agentId, firstAgentId]);
 
+  useEffect(() => { setReceipts([]); }, [ownerId]);
+
   useEffect(() => {
     let canceled = false;
-    setReceipts([]);
     setReceiptListStatus(ownerId ? "checking" : "sign-in");
     if (!ownerId) return () => { canceled = true; };
     void fetch("/api/mind/receipts", {
@@ -220,7 +222,7 @@ export function EveWorkbench({
       })
       .catch(() => { if (!canceled) setReceiptListStatus("unavailable"); });
     return () => { canceled = true; };
-  }, [ownerId]);
+  }, [ownerId, receiptListAttempt]);
 
   const refreshPaperclip = useCallback(async (manual = false) => {
     if (!paperclipMounted.current || paperclipScope.current.owner !== ownerId) return;
@@ -413,6 +415,7 @@ export function EveWorkbench({
           <div className="mt-3" data-testid="eve-receipts">
             <p className="text-xs uppercase tracking-wide text-muted">Receipts</p>
             <p className="mt-1 text-sm text-muted" role="status">{receiptListStatus === "checking" ? "Checking account receipts…" : receiptListStatus === "sign-in" ? "Sign in to check account receipts." : receiptListStatus === "unavailable" ? "Account receipts could not be checked. The list may be incomplete." : receipts.length === 0 ? "No account receipts were reported." : "Recent account receipts"}</p>
+            {receiptListStatus === "unavailable" && <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setReceiptListAttempt((attempt) => attempt + 1)}>Retry receipt check</button>}
             {receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
           </div>
           {codeThreads.length > 0 ? (

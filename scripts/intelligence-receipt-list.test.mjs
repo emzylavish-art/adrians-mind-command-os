@@ -19,10 +19,10 @@ const effectCode = transpile(`const target = ${effect.getText(file)};`);
 const receipt = (id) => ({ id, state: "EXECUTED", action: "ask-eve", detail: id });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function setup(response, ownerId = "owner") {
-  let rows = [], status; const fetch = () => response;
+  let rows = [], status; let pending = response; const fetch = () => pending;
   const run = new Function("ownerId", "setReceipts", "setReceiptListStatus", "fetch", "parseEveReceipts", `${effectCode}; return target;`)(ownerId, (value) => { rows = typeof value === "function" ? value(rows) : value; }, (value) => { status = value; }, fetch, parse);
   const cleanup = run();
-  return { cleanup, get rows() { return rows; }, get status() { return status; }, add(row) { rows = [row, ...rows]; } };
+  return { cleanup, retry(next) { pending = next; return run(); }, get rows() { return rows; }, get status() { return status; }, add(row) { rows = [row, ...rows]; } };
 }
 
 test("receipt parsing rejects malformed responses", () => {
@@ -52,4 +52,17 @@ test("delayed list preserves newly recorded receipts and canceled requests do no
   let resolveLate; const late = setup(new Promise((r) => { resolveLate = r; })); late.cleanup();
   resolveLate({ ok: true, json: async () => ({ ok: true, receipts: [receipt("old-owner")] }) }); await flush();
   assert.deepEqual(late.rows, []); assert.equal(late.status, "checking");
+});
+
+test("retry preserves returned receipts and reports a later successful check", async () => {
+  const state = setup(Promise.resolve({ ok: false, status: 500 }));
+  await flush(); assert.equal(state.status, "unavailable");
+  state.add(receipt("recorded")); state.cleanup();
+  let resolve; const retry = new Promise((r) => { resolve = r; });
+  state.retry(retry);
+  assert.equal(state.status, "checking"); assert.deepEqual(state.rows.map((row) => row.id), ["recorded"]);
+  resolve({ ok: true, json: async () => ({ ok: true, receipts: [receipt("older")] }) });
+  await flush(); assert.equal(state.status, "ready"); assert.deepEqual(state.rows.map((row) => row.id), ["recorded", "older"]);
+  assert.match(source, /receiptListStatus === "unavailable" && <button[^>]+onClick=\{\(\) => setReceiptListAttempt/);
+  assert.match(source, /\[ownerId, receiptListAttempt\]/);
 });
