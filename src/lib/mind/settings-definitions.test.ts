@@ -76,9 +76,15 @@ test("voice preference definitions match existing stores and keep owner/device b
   assert.ok(route?.overlaps?.includes("voice.provider-stages"));
 });
 
-test("registry lookup and category listing remain descriptive and do not mutate source definitions", () => {
+test("registry lookup and category listing remain descriptive and source definitions are immutable", () => {
   assert.equal(getSettingDefinition("missing.setting"), undefined);
   assert.ok(listSettingDefinitions("appearance").every((definition) => definition.category === "appearance"));
+  assert.equal(Object.isFrozen(listSettingDefinitions()), true);
+  const protectedDefinition = getSettingDefinition("voice.provider-stages");
+  assert.ok(protectedDefinition && Object.isFrozen(protectedDefinition));
+  assert.ok(protectedDefinition?.overlaps && Object.isFrozen(protectedDefinition.overlaps));
+  assert.throws(() => { (protectedDefinition as { label: string }).label = "rewritten"; }, TypeError);
+  assert.throws(() => { (protectedDefinition?.overlaps as string[]).push("missing.setting"); }, TypeError);
   assert.equal(getSettingDefinition("appearance.theme")?.storageKey, THEME_KEY);
   assert.equal(getSettingDefinition("model.failover-policy")?.storageKey, FAILOVER_KEY);
   assert.equal(getSettingDefinition("voice.speech-rate")?.storageKey, SPEAK_RATE_KEY);

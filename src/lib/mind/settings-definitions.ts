@@ -547,6 +547,15 @@ export const SETTINGS_DEFINITIONS = [
   },
 ] as const satisfies readonly SettingDefinition[];
 
+// This registry is a shared contract, not a mutable settings store. Freeze the
+// public definitions at runtime as well as at the TypeScript type level so a
+// consumer cannot silently rewrite metadata for later readers.
+for (const definition of SETTINGS_DEFINITIONS) {
+  if ("overlaps" in definition && definition.overlaps) Object.freeze(definition.overlaps);
+  Object.freeze(definition);
+}
+Object.freeze(SETTINGS_DEFINITIONS);
+
 const definitionsById: ReadonlyMap<string, SettingDefinition> = new Map<string, SettingDefinition>(SETTINGS_DEFINITIONS.map((definition) => [definition.id, definition]));
 
 export function getSettingDefinition(id: string): SettingDefinition | undefined {
