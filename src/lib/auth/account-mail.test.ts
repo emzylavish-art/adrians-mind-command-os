@@ -112,6 +112,31 @@ describe("account mail circuit breaker", () => {
     assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a 2xx response is answered even when its receipt is unusable");
   });
 
+  it("cancels a receipt whose declared content length exceeds the bound before reading its stream", async () => {
+    let clock = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const failing = (async () => response(503)) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-header-a", { fetch: failing, circuits }), false);
+    clock = Date.parse(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+
+    let canceled = false;
+    let readerRequests = 0;
+    const oversized = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-length": "16385" }),
+      body: {
+        cancel: async () => { canceled = true; },
+        getReader: () => { readerRequests += 1; return { read: async () => ({ done: true }), cancel: async () => undefined, releaseLock() {} }; },
+      },
+    } as unknown as Response;
+    const fetcher = (async () => oversized) as unknown as typeof fetch;
+    assert.equal(await sendAccountMail(config, "reset", "o@example.com", "tok-header-b", { fetch: fetcher, circuits }), false);
+    assert.equal(canceled, true);
+    assert.equal(readerRequests, 0, "declared oversized response is rejected before acquiring a stream reader");
+    assert.equal(circuits.snapshot(ACCOUNT_MAIL_CIRCUIT_KEY)?.state, "closed", "a 2xx answer releases the half-open lease");
+  });
+
   it("a 2xx whose body breaks mid-read releases a half-open trial without recording an outage", async () => {
     let clock = 3_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
