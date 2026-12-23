@@ -63,8 +63,19 @@ export class LiveMicStream {
     return this.muted;
   }
 
+  get targetSampleRate() {
+    return this.sampleRate;
+  }
+
   setMuted(next: boolean) {
     this.muted = next;
+  }
+
+  /** Update downsampling target rate in-place without restarting getUserMedia. */
+  setSampleRate(nextRate: number) {
+    if (Number.isFinite(nextRate) && nextRate > 0) {
+      this.sampleRate = nextRate;
+    }
   }
 
   async start() {

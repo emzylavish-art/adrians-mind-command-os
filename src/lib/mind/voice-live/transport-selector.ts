@@ -264,7 +264,9 @@ export type PipecatSessionLike = Pick<
   | "sendText"
   | "setPipelineMode"
   | "sendBargeIn"
->;
+> & {
+  setWireSampleRate?: (sampleRate: number) => boolean;
+};
 
 export type XaiSessionLike = Pick<
   LiveVoiceSession,
@@ -662,8 +664,9 @@ export class VoiceTransportController {
 
   /**
    * Update the Pipecat PCM16 wire sample rate (16 kHz wideband vs 8 kHz phone-width)
-   * at runtime. Resets any cached Pipecat session so the next start uses the new rate,
-   * and reconnects immediately if a Pipecat session is currently active.
+   * at runtime. When a Pipecat session is active and supports in-place wire.config
+   * switching, renegotiates over the open WebSocket without dropping the call;
+   * otherwise resets any cached session and reconnects if active.
    */
   async setWireSampleRate(nextRate: number): Promise<PipecatWireSampleRate> {
     const valid: PipecatWireSampleRate = isValidPipecatWireSampleRate(nextRate)
@@ -675,11 +678,14 @@ export class VoiceTransportController {
     const wasActiveOnPipecat =
       this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
     this.setNegotiatedWireSampleRate(null);
+    this.currentWireSampleRate = valid;
+    if (wasActiveOnPipecat && this.pipecatSession?.setWireSampleRate?.(valid)) {
+      return this.currentWireSampleRate;
+    }
     if (this.pipecatSession) {
       this.pipecatSession.stop();
       this.pipecatSession = null;
     }
-    this.currentWireSampleRate = valid;
     if (wasActiveOnPipecat) {
       await this.start();
     }

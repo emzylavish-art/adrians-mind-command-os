@@ -124,6 +124,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self._pending_bargein_ids: list[str] = []
         self.on_audio_out: Callable[[bytes, int], None] | None = None
         self.on_interruption: Callable[[], None] | None = None
+        self.on_wire_config: Callable[[int], None] | None = None
         self.get_mode: Callable[[], str] | None = None
 
     def reset_session(self) -> None:
@@ -215,8 +216,11 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 sr = msg.get("sample_rate")
                 if not isinstance(sr, int) or isinstance(sr, bool) or sr not in SUPPORTED_WIRE_SAMPLE_RATES:
                     return None
+                changed = (self.input_sample_rate != sr) or (self.output_sample_rate != sr)
                 self.input_sample_rate = sr
                 self.output_sample_rate = sr
+                if changed and self.on_wire_config is not None:
+                    self.on_wire_config(sr)
                 return OutputTransportMessageUrgentFrame(
                     message={"type": "wire.config", "sample_rate": sr}
                 )
@@ -721,6 +725,16 @@ def build_ws_processors(
                     )
             ser.on_audio_out = ec_proc.ref.write
             ser.on_interruption = ec_proc.ref.cut
+
+            def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc) -> None:
+                if hasattr(_ec, "reset"):
+                    _ec.reset(clear_ref=True)
+                else:
+                    _ec.ref.cut()
+                if _bi is not None and hasattr(_bi, "reset"):
+                    _bi.reset()
+
+            ser.on_wire_config = _on_wire_config
         vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
         stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
         turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)

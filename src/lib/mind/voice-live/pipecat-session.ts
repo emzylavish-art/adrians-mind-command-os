@@ -123,7 +123,9 @@ export class PipecatVoiceSession {
   private lastLevelAt = 0;
   private error: string | null = null;
   private pipelineMode: PipelineMode = "pipecat";
+  private currentWireSampleRate: number;
   private negotiatedWireSampleRate: number | null = null;
+  private wireConfigPending = false;
   private flight: FlightGate = createFlightGate();
   private cancelBudget: CancelBudget = createCancelBudget();
   private assistantSpeakingStartedAt: number | null = null;
@@ -136,6 +138,7 @@ export class PipecatVoiceSession {
   constructor(handlers: PipecatSessionHandlers = {}, deps: PipecatSessionDeps = {}) {
     this.handlers = handlers;
     this.deps = deps;
+    this.currentWireSampleRate = deps.wireSampleRate ?? DEFAULT_PIPECAT_SAMPLE_RATE;
   }
 
   private now(): number {
@@ -143,7 +146,7 @@ export class PipecatVoiceSession {
   }
 
   get wireSampleRate(): number {
-    return this.deps.wireSampleRate ?? DEFAULT_PIPECAT_SAMPLE_RATE;
+    return this.currentWireSampleRate;
   }
 
   get negotiatedSampleRate(): number | null {
@@ -193,6 +196,7 @@ export class PipecatVoiceSession {
     this.stopped = false;
     this.error = null;
     this.negotiatedWireSampleRate = null;
+    this.wireConfigPending = false;
     this.dropAudioUntilNextTurn = false;
     this.pendingBargeIns.clear();
     this.assistantSpeakingStartedAt = null;
@@ -297,6 +301,7 @@ export class PipecatVoiceSession {
     this.assistantSpeakingStartedAt = null;
     this.activeUtteranceId = null;
     this.negotiatedWireSampleRate = null;
+    this.wireConfigPending = false;
     this.level = 0;
     this.setPhase("off");
   }
@@ -340,6 +345,27 @@ export class PipecatVoiceSession {
     if (!this.ws || this.ws.readyState !== 1) return false;
     this.ws.send(JSON.stringify({ type: "wire.config", sample_rate: sampleRate }));
     return true;
+  }
+
+  /**
+   * Switch PCM16 wire sample rate (8000 or 16000 Hz) in-place on an already-open WebSocket
+   * without dropping the connection or restarting getUserMedia.
+   */
+  setWireSampleRate(sampleRate: number): boolean {
+    if (sampleRate !== 16_000 && sampleRate !== 8_000) return false;
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    if (
+      sampleRate === this.currentWireSampleRate &&
+      this.negotiatedWireSampleRate === sampleRate
+    ) {
+      return true;
+    }
+    this.currentWireSampleRate = sampleRate;
+    this.negotiatedWireSampleRate = null;
+    this.wireConfigPending = true;
+    this.mic?.setSampleRate(sampleRate);
+    this.playback?.interrupt();
+    return this.sendWireConfig(sampleRate);
   }
 
   /**
@@ -442,7 +468,7 @@ export class PipecatVoiceSession {
     }
     if (!pcm || pcm.byteLength === 0) return;
 
-    if (this.dropAudioUntilNextTurn) {
+    if (this.dropAudioUntilNextTurn || this.wireConfigPending) {
       return;
     }
 
@@ -471,6 +497,7 @@ export class PipecatVoiceSession {
       }
       case "wire.config": {
         if (typeof ev.sample_rate === "number" && Number.isFinite(ev.sample_rate) && ev.sample_rate > 0) {
+          this.wireConfigPending = false;
           this.negotiatedWireSampleRate = ev.sample_rate;
           this.handlers.onWireConfig?.(ev.sample_rate);
         }

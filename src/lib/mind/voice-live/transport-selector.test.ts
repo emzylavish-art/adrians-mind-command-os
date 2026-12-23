@@ -1044,6 +1044,7 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
         close() {},
       };
 
+      let socketsOpened = 0;
       const negotiatedHistory: (number | null)[] = [];
       const ctrl = new VoiceTransportController(
         {
@@ -1074,7 +1075,15 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
           wireSampleRate: 16_000,
           allowFallback: false,
           mintSecret: async () => ({ ok: false, error: "unused" }),
-          pipecatDeps: { skipMic: true, playback: fakePlayback, connectTimeoutMs: 5_000 },
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            connectTimeoutMs: 5_000,
+            socketFactory: (url) => {
+              socketsOpened++;
+              return new WebSocket(url) as unknown as import("./pipecat-session.ts").PipecatSocketLike;
+            },
+          },
         },
       );
 
@@ -1131,6 +1140,7 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       assert.equal(ctrl.isActive, false);
       assert.equal(ctrl.negotiatedWireSampleRate, null);
       assert.deepEqual(negotiatedHistory, [16_000, null, 8_000, null, 16_000, null]);
+      assert.equal(socketsOpened, 1, "expected zero-drop in-place wire.config switch over a single WebSocket");
     } finally {
       proc.kill("SIGTERM");
       await new Promise((r) => proc.once("exit", r));
@@ -1190,6 +1200,54 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.equal(createdRates.length, 2);
     assert.equal(createdRates[1], 8_000);
     assert.equal(ctrl.isActive, true);
+
+    ctrl.end();
+  });
+
+  it("renegotiates wireSampleRate in-place without dropping active Pipecat session when supported", async () => {
+    const createdRates: (number | undefined)[] = [];
+    const inPlaceCalls: number[] = [];
+    const negotiatedHistory: (number | null)[] = [];
+    let activeHandlers: Parameters<NonNullable<ConstructorParameters<typeof VoiceTransportController>[1]["createPipecatSession"]>>[0] | null = null;
+    const fakes: ReturnType<typeof makeFakePipecat>[] = [];
+
+    const ctrl = new VoiceTransportController(
+      {
+        onNegotiatedWireSampleRateChange: (sr) => negotiatedHistory.push(sr),
+      },
+      {
+        pipelineMode: "pipecat",
+        wireSampleRate: 16_000,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: (handlers, deps) => {
+          createdRates.push(deps.wireSampleRate);
+          activeHandlers = handlers;
+          const f = makeFakePipecat(handlers, { startOk: true });
+          fakes.push(f);
+          return Object.assign(f, {
+            setWireSampleRate(sr: number) {
+              inPlaceCalls.push(sr);
+              return true;
+            },
+          });
+        },
+      },
+    );
+
+    await ctrl.start();
+    activeHandlers!.onWireConfig?.(16_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+
+    // Switch to 8 kHz in-place: no stop(), no second session created
+    assert.equal(await ctrl.setWireSampleRate(8_000), 8_000);
+    assert.equal(createdRates.length, 1);
+    assert.equal(fakes[0]!.calls.includes("stop"), false);
+    assert.deepEqual(inPlaceCalls, [8_000]);
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+
+    activeHandlers!.onWireConfig?.(8_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+    assert.deepEqual(negotiatedHistory, [16_000, null, 8_000]);
 
     ctrl.end();
   });

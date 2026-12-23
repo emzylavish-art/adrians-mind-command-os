@@ -294,6 +294,58 @@ describe("PipecatVoiceSession (unit)", () => {
     });
     session.stop();
   });
+
+  it("switches wireSampleRate in-place over open WebSocket and drops stale pre-ack audio", async () => {
+    let sock: FakePipecatSocket | null = null;
+    const chunks: Array<{ bytes: number; rate: number }> = [];
+    const acks: number[] = [];
+    const pb = makeFakePlayback();
+    const session = new PipecatVoiceSession(
+      {
+        onAudioChunk: (pcm, sr) => chunks.push({ bytes: pcm.byteLength, rate: sr }),
+        onWireConfig: (sr) => acks.push(sr),
+      },
+      {
+        skipMic: true,
+        wireSampleRate: 16_000,
+        playback: pb.playback,
+        socketFactory: () => {
+          sock = new FakePipecatSocket();
+          queueMicrotask(() => sock?.openNow());
+          return sock;
+        },
+      },
+    );
+    assert.equal(await session.start(), true);
+    sock!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.equal(session.negotiatedSampleRate, 16_000);
+
+    // Switch to 8 kHz in-place without closing socket
+    assert.equal(session.setWireSampleRate(8_000), true);
+    assert.equal(session.wireSampleRate, 8_000);
+    assert.equal(session.negotiatedSampleRate, null);
+    assert.equal(sock!.readyState, 1);
+    assert.equal(pb.interrupts, 1);
+    assert.deepEqual(JSON.parse(sock!.sentText[1]!), {
+      type: "wire.config",
+      sample_rate: 8_000,
+    });
+
+    // Stale in-flight binary audio arriving before server wire.config ack is dropped
+    sock!.emitBinary(new Uint8Array(640).buffer);
+    assert.equal(chunks.length, 0);
+
+    // Once server acks 8 kHz, new binary chunks flow at 8000 Hz
+    sock!.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    assert.equal(session.negotiatedSampleRate, 8_000);
+    sock!.emitBinary(new Uint8Array(320).buffer);
+    assert.deepEqual(chunks, [{ bytes: 320, rate: 8_000 }]);
+    assert.deepEqual(acks, [16_000, 8_000]);
+
+    // Invalid rate rejected
+    assert.equal(session.setWireSampleRate(44_100), false);
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

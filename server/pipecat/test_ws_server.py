@@ -3256,3 +3256,100 @@ def test_serializer_wire_config_negotiation_and_reset():
         assert ser.input_sample_rate == 16000 and ser.output_sample_rate == 16000
 
     asyncio.run(_run())
+
+
+def test_wire_config_resets_hands_free_echo_cancel_and_bargein_only_on_rate_change(monkeypatch):
+    """Mid-connection wire.config sample-rate switches must reset hands-free EchoCancelIn
+    (PlaybackRef + MDF weights + lag/ERL) and AcousticBargeIn streak so narrowband 8 kHz and
+    wideband 16 kHz segments never mix, while same-rate no-ops preserve converged state."""
+    from pipecat.frames.frames import OutputTransportMessageUrgentFrame
+    from ws_server import (
+        HANDS_FREE_ECHO_DEFAULTS,
+        RawPcmSpeakSerializer,
+        build_ws_processors,
+        build_ws_transport,
+    )
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    for k in HANDS_FREE_ECHO_DEFAULTS:
+        monkeypatch.delenv(k, raising=False)
+
+    async def _run():
+        # 1. RawPcmSpeakSerializer fires on_wire_config only on real rate changes
+        ser = RawPcmSpeakSerializer(input_sample_rate=16000, output_sample_rate=16000)
+        changes: list[int] = []
+        ser.on_wire_config = changes.append
+
+        # Same-rate 16000 -> acked, callback NOT invoked
+        ack_same = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 16000}))
+        assert isinstance(ack_same, OutputTransportMessageUrgentFrame)
+        assert ack_same.message == {"type": "wire.config", "sample_rate": 16000}
+        assert changes == []
+
+        # Unsupported rate -> ignored
+        assert await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 44100})) is None
+        assert changes == []
+
+        # 16000 -> 8000 -> callback invoked once
+        ack_8k = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert isinstance(ack_8k, OutputTransportMessageUrgentFrame)
+        assert ack_8k.message == {"type": "wire.config", "sample_rate": 8000}
+        assert changes == [8000]
+
+        # 8000 -> 8000 no-op -> callback NOT invoked again
+        assert isinstance(
+            await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000})),
+            OutputTransportMessageUrgentFrame,
+        )
+        assert changes == [8000]
+
+        # 8000 -> 16000 -> callback invoked
+        assert isinstance(
+            await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 16000})),
+            OutputTransportMessageUrgentFrame,
+        )
+        assert changes == [8000, 16000]
+
+        # 2. build_ws_processors(use_real_local=True, hands_free=True) wires on_wire_config
+        transport = build_ws_transport(host="127.0.0.1", port=0)
+        procs = build_ws_processors(
+            transport=transport, mode="pipecat", use_real_local=True, hands_free=True
+        )
+        ec = next((p for p in procs if type(p).__name__ == "EchoCancelIn"), None)
+        bi = next((p for p in procs if type(p).__name__ == "AcousticBargeIn"), None)
+        ws_ser = transport._params.serializer
+        assert ec is not None and bi is not None
+        assert isinstance(ws_ser, RawPcmSpeakSerializer)
+        assert ws_ser.on_wire_config is not None
+
+        # Dirty EchoCancelIn + PlaybackRef + AcousticBargeIn to simulate converged 16 kHz state
+        ec.last_lag = 480
+        ec._level_erl = 0.02
+        ec._aec_converged = True
+        ec.guard.Wf[:] = 1.0 + 0.0j
+        ec.ref.write(b"\x12\x00" * 320, 16000)
+        bi._dt_streak = 2
+        assert len(ec.ref.segs) == 1
+
+        # Same-rate 16 kHz wire.config must NOT wipe converged AEC state
+        await ws_ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 16000}))
+        assert ec.last_lag == 480
+        assert ec._aec_converged is True
+        assert len(ec.ref.segs) == 1
+        assert bi._dt_streak == 2
+
+        # Mid-call 16 kHz -> 8 kHz switch MUST reset EchoCancelIn, PlaybackRef, and AcousticBargeIn
+        ack = await ws_ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert isinstance(ack, OutputTransportMessageUrgentFrame)
+        assert ack.message == {"type": "wire.config", "sample_rate": 8000}
+        assert ec.last_lag is None
+        assert ec._level_erl is None
+        assert ec._aec_converged is False
+        assert float(abs(ec.guard.Wf).sum()) == 0.0
+        assert ec.ref.segs == [] and ec.ref.cut_active is True
+        assert bi._dt_streak == 0
+
+    asyncio.run(_run())
