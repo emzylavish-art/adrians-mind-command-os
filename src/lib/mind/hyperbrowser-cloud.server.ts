@@ -154,8 +154,10 @@ async function defaultJsonRequest(method: string, url: URL, headers: Record<stri
   let text = "";
   try {
     text = await response.text();
-  } catch {
-    // The status line arrived: a broken body read is an answered malformed reply, not an outage.
+  } catch (caught) {
+    // A deadline timeout remains a transport outage after the status line; only
+    // other broken body reads are answered malformed replies.
+    if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
     throw Object.assign(new Error("Hyperbrowser returned an unreadable response."), { answered: true });
   }
   if (Buffer.byteLength(text, "utf8") > MAX_JSON_BYTES) throw Object.assign(new Error("Hyperbrowser response exceeded the size limit."), { answered: true });
