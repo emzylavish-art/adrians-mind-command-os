@@ -259,4 +259,55 @@ test("a Gmail 2xx receipt body timeout reopens the half-open send breaker withou
   assert.equal(result.outcome, "unknown");
   assert.equal(sends, 1, "the uncertain email send is never replayed");
   assert.equal(circuits.snapshot(key)?.state, "open", "a receipt body timeout must record an outage");
+
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const controller = new AbortController();
+  sends = 0;
+  const normalized = await executeFleetGmail("owner", request, {
+    ...deps((async (url: string | URL | Request) => {
+      if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+      sends += 1;
+      return {
+        ok: true, status: 200, headers: new Headers(),
+        text: async () => {
+          controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+          throw new TypeError("The operation was aborted");
+        },
+      } as unknown as Response;
+    }) as unknown as typeof fetch),
+    circuits, signal: controller.signal,
+  });
+  assert.equal(normalized.ok, false);
+  assert.equal(normalized.outcome, "unknown", "a sent mail with unreadable timed-out receipt keeps unknown delivery state");
+  assert.equal(sends, 1, "normalized receipt failure never replays the email send");
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout reason reopens the half-open send breaker");
+});
+
+test("a normalized Gmail read-body timeout reopens the read breaker", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 23_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:gmail:read";
+  const readRequest: ExternalFleetRequest = { ...request, action: "gmail_read" };
+  await executeFleetGmail("owner", readRequest, {
+    ...deps((async () => new Response("down", { status: 503 })) as typeof fetch), circuits,
+  });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const controller = new AbortController();
+  const normalized = await executeFleetGmail("owner", readRequest, {
+    ...deps((async (url: string | URL | Request) => {
+      if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+      return {
+        ok: true, status: 200, headers: new Headers(),
+        text: async () => {
+          controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+          throw new TypeError("The operation was aborted");
+        },
+      } as unknown as Response;
+    }) as typeof fetch), circuits, signal: controller.signal,
+  });
+  assert.equal(normalized.ok, false);
+  assert.equal(normalized.outcome, "rejected", "an incomplete read is not reported as complete");
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized read-body timeout must reopen the half-open circuit");
 });

@@ -10,6 +10,7 @@ export type FleetAdapterDeps = {
   decrypt: (ciphertext: string) => string | null;
   env: Record<string, string | undefined>;
   circuits?: CircuitRegistry;
+  signal?: AbortSignal;
 };
 
 async function boundedJson(response: Response): Promise<Record<string, unknown>> {
@@ -20,9 +21,11 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
   return data as Record<string, unknown>;
 }
 
-function settleUnreadableBody(circuits: CircuitRegistry | undefined, key: string, caught: unknown) {
+function settleUnreadableBody(circuits: CircuitRegistry | undefined, key: string, caught: unknown, signal?: AbortSignal) {
   if (!circuits) return;
-  if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(key, { status: null });
+  const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+    (signal?.aborted === true && signal.reason instanceof Error && signal.reason.name === "TimeoutError");
+  if (timedOut) circuits.failure(key, { status: null });
   else circuits.success(key);
 }
 
@@ -60,7 +63,13 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     return { ok: false, error: refreshed && !refreshed.ok ? refreshed.error : "The Gmail credential cannot be read. Reconnect this account.", outcome: "not_sent" };
   }
   const headers = { authorization: `Bearer ${token}`, accept: "application/json", "content-type": "application/json" };
-  const get = (path: string) => deps.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers, redirect: "error", signal: AbortSignal.timeout(20_000) });
+  const responseSignals = new WeakMap<Response, AbortSignal>();
+  const get = async (path: string) => {
+    const signal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
+    const response = await deps.fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers, redirect: "error", signal });
+    responseSignals.set(response, signal);
+    return response;
+  };
   let profile: Record<string, unknown>;
   try {
     const profileResponse = await get("profile");
@@ -74,7 +83,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
       profile = await boundedJson(profileResponse);
     } catch (caught) {
       // A body deadline is an outage; other 2xx body defects remain answered.
-      settleUnreadableBody(circuits, circuitKey, caught);
+      settleUnreadableBody(circuits, circuitKey, caught, responseSignals.get(profileResponse));
       return { ok: false, error: "Gmail returned an unreadable profile response. Nothing was read or sent.", outcome: "not_sent" };
     }
   } catch { circuits?.failure(circuitKey, { status: null }); return { ok: false, error: "Gmail account verification was unavailable. No operation was dispatched.", outcome: "not_sent" }; }
@@ -94,7 +103,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
       try {
         listing = await boundedJson(response);
       } catch (caught) {
-        settleUnreadableBody(circuits, circuitKey, caught);
+        settleUnreadableBody(circuits, circuitKey, caught, responseSignals.get(response));
         return { ok: false, error: "Gmail returned an unreadable read response. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
       }
       const rows = Array.isArray(listing.messages) ? listing.messages.slice(0, 10) : [];
@@ -109,7 +118,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
         }
         let message: Record<string, unknown>;
         try { message = await boundedJson(detail); } catch (caught) {
-          settleUnreadableBody(circuits, circuitKey, caught);
+          settleUnreadableBody(circuits, circuitKey, caught, responseSignals.get(detail));
           return { ok: false, error: "Gmail returned an unreadable message body. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
         }
         excerpts.push(`${id}: ${typeof message.snippet === "string" ? message.snippet.slice(0, 2000) : "No text preview returned."}`);
@@ -129,7 +138,9 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
   const messageId = createHash("sha256").update(`${owner}:${request.runId}:${request.stepId}`).digest("hex");
   const mime = [`From: ${account}`, `To: ${recipients.join(", ")}`, `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`, `Message-ID: <${messageId}@adrians-mind.invalid>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(body).toString("base64")].join("\r\n");
   try {
-    const response = await deps.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(25_000), body: JSON.stringify({ raw: Buffer.from(mime).toString("base64url") }) });
+    const sendSignal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000);
+    const response = await deps.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers, redirect: "error", signal: sendSignal, body: JSON.stringify({ raw: Buffer.from(mime).toString("base64url") }) });
+    responseSignals.set(response, sendSignal);
     if (!response.ok) {
       // A 429 means nothing was accepted, so it counts; a 5xx after send has an
       // unknown outcome and must not be treated as proof the endpoint is down.
@@ -141,7 +152,7 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     try {
       receipt = await boundedJson(response);
     } catch (caught) {
-      settleUnreadableBody(circuits, circuitKey, caught);
+      settleUnreadableBody(circuits, circuitKey, caught, responseSignals.get(response));
       return { ok: false, error: "Gmail accepted the message but returned an unreadable receipt. The send outcome is unknown; check Sent before any replacement.", outcome: "unknown" };
     }
     if (typeof receipt.id !== "string" || !receipt.id) {
