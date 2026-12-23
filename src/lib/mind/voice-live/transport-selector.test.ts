@@ -2805,6 +2805,399 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("suppresses both stale pipecat and 16000 Hz acks on simultaneous rapid mid-utterance narrowband mode + wire.config switch under phone-4G FIFO jitter (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        "server/pipecat/ws_server.py",
+        "--mode",
+        "whisper_loop",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    // Deterministic seeded PRNG for loopback-emulated 4G phone jitter (25..55 ms one-way)
+    let seed = 484;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --mode whisper_loop --real-local --hands-free did not bind in time");
+
+      let socketsOpened = 0;
+      const rawServerModeAcks: PipelineMode[] = [];
+      const rawServerWireAcks: number[] = [];
+      const playbackRates: (number | undefined)[] = [];
+      let playbackInterrupts = 0;
+      let isPlaying = false;
+
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return isPlaying;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          isPlaying = true;
+        },
+        interrupt() {
+          playbackInterrupts += 1;
+          isPlaying = false;
+        },
+        close() {
+          isPlaying = false;
+        },
+      };
+
+      let resolveBothFinalAcks: (() => void) | null = null;
+      const maybeResolveBothFinalAcks = () => {
+        if (rawServerModeAcks.length >= 3 && rawServerWireAcks.length >= 3) {
+          resolveBothFinalAcks?.();
+          resolveBothFinalAcks = null;
+        }
+      };
+
+      // TCP/WebSocket-accurate FIFO jitter proxy (25..55 ms one-way) observing raw pipeline.mode + wire.config acks
+      const jitterSocketFactory = (url: string) => {
+        socketsOpened += 1;
+        const real = new WebSocket(url);
+        real.binaryType = "arraybuffer";
+        const timers = new Set<ReturnType<typeof setTimeout>>();
+        const sendQueue: Array<() => void> = [];
+        const recvQueue: Array<() => void> = [];
+        let nextSendAt = 0;
+        let nextRecvAt = 0;
+        const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+          const queue = dir === "send" ? sendQueue : recvQueue;
+          queue.push(fn);
+          const now = performance.now();
+          const target = now + nextJitterMs();
+          const deliverAt =
+            dir === "send"
+              ? (nextSendAt = Math.max(nextSendAt, target))
+              : (nextRecvAt = Math.max(nextRecvAt, target));
+          const delay = Math.max(0, Math.ceil(deliverAt - now));
+          const id = setTimeout(() => {
+            timers.delete(id);
+            const nextFn = queue.shift();
+            nextFn?.();
+          }, delay);
+          timers.add(id);
+        };
+        return {
+          get readyState() {
+            return real.readyState;
+          },
+          get binaryType() {
+            return real.binaryType;
+          },
+          set binaryType(v: BinaryType) {
+            real.binaryType = v;
+          },
+          send(data: string | ArrayBuffer | Uint8Array) {
+            scheduleFifo(() => {
+              if (real.readyState === WebSocket.OPEN) {
+                real.send(data);
+              }
+            }, "send");
+          },
+          close(code?: number, reason?: string) {
+            for (const id of timers) clearTimeout(id);
+            timers.clear();
+            real.close(code, reason);
+          },
+          addEventListener(type: string, listener: (ev: MessageEvent | Event) => void) {
+            if (type === "message") {
+              real.addEventListener("message", (ev) => {
+                scheduleFifo(() => {
+                  listener(ev);
+                  if (typeof ev.data === "string") {
+                    try {
+                      const parsed = JSON.parse(ev.data) as {
+                        type?: string;
+                        mode?: PipelineMode;
+                        sample_rate?: number;
+                      };
+                      if (parsed.type === "pipeline.mode" && parsed.mode) {
+                        rawServerModeAcks.push(parsed.mode);
+                      } else if (
+                        parsed.type === "wire.config" &&
+                        typeof parsed.sample_rate === "number"
+                      ) {
+                        rawServerWireAcks.push(parsed.sample_rate);
+                      }
+                    } catch {
+                      // ignore non-JSON frames
+                    }
+                  }
+                  maybeResolveBothFinalAcks();
+                }, "recv");
+              });
+            } else {
+              real.addEventListener(type, listener as EventListener);
+            }
+          },
+        } as unknown as import("./pipecat-session.ts").PipecatSocketLike;
+      };
+
+      type Phase = "pre" | "switching" | "turn2" | "bargein_wait" | "recovery";
+      let phase: Phase = "pre";
+      let postSwitchTracking = false;
+      const postSwitchResolutions: VoiceTransportResolution[] = [];
+      const postSwitchModeBadges: (string | undefined)[] = [];
+      const postSwitchWireAcks: number[] = [];
+      const switchingAudioLeaks: { bytes: number; rate: number }[] = [];
+      const preChunks: { bytes: number; rate: number }[] = [];
+      const turn2Chunks: { bytes: number; rate: number }[] = [];
+      const recoveryChunks: { bytes: number; rate: number }[] = [];
+      let lastBargeInAck: { id: string | null; ackMs: number | null } | null = null;
+
+      let resolveInitialAck: (() => void) | null = null;
+      let resolvePreReady: (() => void) | null = null;
+      let resolveTurn2Ready: (() => void) | null = null;
+      let resolveBargeInAck: (() => void) | null = null;
+      let resolveRecoveryReady: (() => void) | null = null;
+
+      const ctrl = new VoiceTransportController(
+        {
+          onWireConfig: (sr) => {
+            if (phase === "pre" && sr === 8_000) {
+              resolveInitialAck?.();
+              resolveInitialAck = null;
+            }
+            if (postSwitchTracking) {
+              postSwitchWireAcks.push(sr);
+            }
+          },
+          onResolutionChange: (res) => {
+            if (postSwitchTracking) {
+              postSwitchResolutions.push({ ...res });
+            }
+          },
+          onState: (st) => {
+            if (postSwitchTracking) {
+              postSwitchModeBadges.push(st.modeBadge);
+            }
+          },
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "pre") {
+              preChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (preChunks.length >= 4) {
+                resolvePreReady?.();
+                resolvePreReady = null;
+              }
+            } else if (phase === "switching") {
+              switchingAudioLeaks.push({ bytes: pcm.byteLength, rate: sr });
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 4) {
+                resolveTurn2Ready?.();
+                resolveTurn2Ready = null;
+              }
+            } else if (phase === "recovery") {
+              recoveryChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (recoveryChunks.length >= 2) {
+                resolveRecoveryReady?.();
+                resolveRecoveryReady = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            lastBargeInAck = info;
+            if (phase === "bargein_wait") {
+              resolveBargeInAck?.();
+              resolveBargeInAck = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "whisper_loop",
+          pipecatWsUrl: `ws://127.0.0.1:${port}/ws`,
+          wireSampleRate: 8_000,
+          allowFallback: false,
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            connectTimeoutMs: 5_000,
+            socketFactory: jitterSocketFactory,
+          },
+        },
+      );
+
+      const initialAckP = new Promise<void>((r) => {
+        resolveInitialAck = r;
+      });
+      await ctrl.start();
+      await initialAckP;
+
+      assert.equal(ctrl.isActive, true);
+      assert.equal(socketsOpened, 1);
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+
+      // Turn 1: stream a multi-frame utterance in whisper_loop mode at 8 kHz narrowband
+      const preReadyP = new Promise<void>((r) => {
+        resolvePreReady = r;
+      });
+      assert.equal(
+        ctrl.sendText("Count slowly from one to twenty in full English words."),
+        true,
+      );
+      await preReadyP;
+      assert.ok(preChunks.length >= 4, "expected >=4 pre-switch 8 kHz frames");
+      assert.ok(
+        preChunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all pre-switch chunks must be 640 B @ 8000 Hz",
+      );
+
+      // Simultaneous rapid mid-utterance mode (whisper_loop -> pipecat -> whisper_loop)
+      // AND wire.config (8000 -> 16000 -> 8000) switching under 4G FIFO jitter
+      const bothFinalAcksP = new Promise<void>((r) => {
+        resolveBothFinalAcks = r;
+      });
+      phase = "switching";
+      const switchStart = performance.now();
+      const res1 = await ctrl.setPipelineMode("pipecat");
+      assert.equal(res1.activeMode, "pipecat");
+      const rate1 = await ctrl.setWireSampleRate(16_000);
+      assert.equal(rate1, 16_000);
+      const res2 = await ctrl.setPipelineMode("whisper_loop");
+      assert.equal(res2.activeMode, "whisper_loop");
+      assert.equal(res2.transport, "pipecat");
+      const rate2 = await ctrl.setWireSampleRate(8_000);
+      assert.equal(rate2, 8_000);
+
+      // Start tracking post-switch flicker while delayed server acks drain over 4G jitter
+      postSwitchTracking = true;
+      await bothFinalAcksP;
+      const combinedSwitchAckMs = performance.now() - switchStart;
+
+      assert.equal(
+        socketsOpened,
+        1,
+        "simultaneous rapid narrowband mode + wire.config switch must stay on the same WebSocket (0 reconnects)",
+      );
+      assert.equal(ctrl.isActive, true);
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.resolution.activeMode, "whisper_loop");
+      assert.equal(ctrl.resolution.requestedMode, "whisper_loop");
+      assert.equal(ctrl.wireSampleRate, 8_000);
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+      assert.deepEqual(
+        rawServerModeAcks,
+        ["whisper_loop", "pipecat", "whisper_loop"],
+        `expected raw server pipeline.mode acks ["whisper_loop","pipecat","whisper_loop"], got ${JSON.stringify(rawServerModeAcks)}`,
+      );
+      assert.deepEqual(
+        rawServerWireAcks,
+        [8_000, 16_000, 8_000],
+        `expected raw server wire.config acks [8000,16000,8000], got ${JSON.stringify(rawServerWireAcks)}`,
+      );
+      assert.ok(
+        postSwitchResolutions.every((r) => r.activeMode === "whisper_loop"),
+        `VoiceTransportController must never flicker to pipecat, got ${JSON.stringify(postSwitchResolutions)}`,
+      );
+      assert.ok(
+        postSwitchModeBadges.every((b) => b === "Whisper"),
+        `modeBadge must stay "Whisper", got ${JSON.stringify(postSwitchModeBadges)}`,
+      );
+      assert.ok(
+        postSwitchWireAcks.every((sr) => sr === 8_000),
+        `stale 16000 Hz wire.config ack must be suppressed, got ${JSON.stringify(postSwitchWireAcks)}`,
+      );
+      assert.equal(
+        switchingAudioLeaks.length,
+        0,
+        `expected 0 leaked audio frames during simultaneous rapid narrowband switch, got ${switchingAudioLeaks.length}`,
+      );
+      assert.ok(
+        combinedSwitchAckMs >= 0 && combinedSwitchAckMs < 800,
+        `expected combined rapid narrowband switch ack < 800 ms under 4G jitter, got ${combinedSwitchAckMs.toFixed(1)} ms`,
+      );
+
+      // Turn 2: verify clean live Piper TTS streaming at 8 kHz narrowband after simultaneous rapid switch
+      const pbCountBeforeTurn2 = playbackRates.length;
+      const turn2ReadyP = new Promise<void>((r) => {
+        resolveTurn2Ready = r;
+      });
+      phase = "turn2";
+      assert.equal(
+        ctrl.sendText("Count slowly from one to fifteen in full English words."),
+        true,
+      );
+      await turn2ReadyP;
+      assert.ok(turn2Chunks.length >= 4, "expected >=4 Turn-2 8 kHz frames after rapid switch");
+      assert.ok(
+        turn2Chunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all Turn-2 frames must be 640 B @ 8000 Hz",
+      );
+      const turn2PlaybackRates = playbackRates.slice(pbCountBeforeTurn2);
+      assert.ok(turn2PlaybackRates.length >= 4, "expected Turn-2 LivePlayback calls");
+      assert.ok(
+        turn2PlaybackRates.every((r) => r === 8_000),
+        `all Turn-2 LivePlayback calls must be 8000 Hz, got ${JSON.stringify(turn2PlaybackRates.slice(0, 6))}`,
+      );
+
+      // Mid-TTS barge-in + Turn 3 narrowband recovery on the same WebSocket under 4G FIFO jitter
+      const bargeInAckP = new Promise<void>((r) => {
+        resolveBargeInAck = r;
+      });
+      phase = "bargein_wait";
+      const bargeInId = ctrl.sendBargeIn("ctrl-4g-rapid-narrowband-bi");
+      assert.equal(bargeInId, "ctrl-4g-rapid-narrowband-bi");
+      await bargeInAckP;
+      assert.ok(
+        lastBargeInAck && lastBargeInAck.ackMs !== null && lastBargeInAck.ackMs < 500,
+        `expected barge-in ack < 500 ms under 4G jitter, got ${JSON.stringify(lastBargeInAck)}`,
+      );
+
+      const recoveryP = new Promise<void>((r) => {
+        resolveRecoveryReady = r;
+      });
+      phase = "recovery";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await recoveryP;
+      assert.ok(recoveryChunks.length >= 2, "expected >=2 Turn-3 narrowband recovery frames at 8 kHz");
+      assert.ok(
+        recoveryChunks.every((c) => c.rate === 8_000 && c.bytes === 640),
+        "all Turn-3 recovery frames must be 640 B @ 8000 Hz",
+      );
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+      assert.equal(socketsOpened, 1);
+      assert.ok(playbackInterrupts >= 1, "expected playback interrupt on barge-in");
+    } finally {
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
