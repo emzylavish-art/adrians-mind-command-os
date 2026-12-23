@@ -136,6 +136,7 @@ export function SpeakStage(props: {
   onAttachImage?: (file: File) => Promise<{ ok: true; name: string } | { ok: false; error: string }>;
   onRemoveAttachment?: (index: number) => void;
   onKeepRecording?: (stream: MediaStream) => void;
+  canStartCapture?: () => boolean;
   onEmergencyStop?: () => void;
   halted?: boolean;
   onClearStop?: () => void;
@@ -412,6 +413,7 @@ export function SpeakStage(props: {
 
   async function startRecording() {
     if (speechCutRef.current || recordingPending || props.recording || props.live || connecting || props.halted) return;
+    if (props.canStartCapture && !props.canStartCapture()) { setNotice("Microphone shutdown is unconfirmed. Check the device before recording."); return; }
     const generation = mediaGeneration.current;
     setRecordingPending(true);
     try {

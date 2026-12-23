@@ -1320,7 +1320,7 @@ const controlsPopoverAnchor = useCallback(() => {
   const closeVoiceOverlayRef = useRef<() => void>(() => undefined);
   const sessionCallbacksRef = useRef({
     pageStopFailed: false,
-    cancelDictation: (_announce?: boolean): void => undefined,
+    cancelDictation: (_announce?: boolean): boolean | void => undefined,
     stopVoiceSession: (): boolean | void => undefined,
     setFailure: (_change: RecoveryEntry | null | ((current: RecoveryEntry | null) => RecoveryEntry | null)): void => undefined,
   });
@@ -1914,7 +1914,7 @@ const controlsPopoverAnchor = useCallback(() => {
     const releaseVoice = () => {
       let failed = false;
       try { if (sessionCallbacksRef.current.stopVoiceSession() === false) failed = true; } catch { failed = true; }
-      try { sessionCallbacksRef.current.cancelDictation(false); } catch { failed = true; }
+      try { if (sessionCallbacksRef.current.cancelDictation(false) === false) failed = true; } catch { failed = true; }
       if (failed) { sessionCallbacksRef.current.pageStopFailed = true; setNotice("Voice shutdown could not be confirmed. Check microphone and audio before continuing."); }
       overlayOpenRef.current = false; setVoiceOverlayOpen(false); setOverlayPhase("idle");
     };
@@ -5574,6 +5574,7 @@ ${message.content}`;
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
+    if (dictationRecRef.current && userStoppedDictationRef.current) return { ok: false as const, error: "Browser dictation shutdown is unconfirmed. Check the microphone before starting voice." };
     const captureBusy = () => {
       const session = voiceSession.current;
       const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
@@ -5859,6 +5860,14 @@ ${message.content}`;
   }
   sessionCallbacksRef.current.stopVoiceSession = stopVoiceSession;
 
+  function stopPageCapture(): boolean {
+    let failed = sessionCallbacksRef.current.pageStopFailed;
+    try { if (!stopVoiceSession()) failed = true; } catch { failed = true; }
+    try { if (!cancelBrowserDictation(false)) failed = true; } catch { failed = true; }
+    sessionCallbacksRef.current.pageStopFailed = false;
+    return !failed;
+  }
+
   function setVoiceMicMuted(desired: boolean) {
     if (!desired && speakAbortRef.current) interruptSpeakPlayback();
     const decided = nextMuteState(voiceMutedRef.current, desired);
@@ -5977,35 +5986,26 @@ ${message.content}`;
     return next;
   }
 
-  function cancelBrowserDictation(announce = true) {
+  function cancelBrowserDictation(announce = true): boolean {
     const rec = dictationRecRef.current;
-    dictationRecRef.current = null;
     dictationBufferRef.current = "";
     userStoppedDictationRef.current = true;
-    try {
-      rec?.abort?.();
-    } catch {
-      /* ignore */
-    }
-    try {
-      rec?.stop();
-    } catch {
-      /* ignore */
-    }
+    let requested = !rec;
+    if (rec?.abort) { try { rec.abort(); requested = true; } catch { /* try stop separately */ } }
+    if (rec) { try { rec.stop(); requested = true; } catch { /* retain failed recognizer for retry */ } }
+    if (!requested) { setNotice("Browser dictation shutdown could not be confirmed. Check the microphone before continuing."); return false; }
+    if (dictationRecRef.current === rec) dictationRecRef.current = null;
     if (dictationRef.current.phase !== "idle") commitDictation({ type: "cancel" }, announce);
     setDictationLevel(0);
+    return true;
   }
 
   function stopBrowserDictation() {
     if (dictationRef.current.phase !== "recording") return;
     userStoppedDictationRef.current = true;
     const rec = dictationRecRef.current;
-    dictationRecRef.current = null;
-    try {
-      rec?.stop();
-    } catch {
-      /* ignore */
-    }
+    try { rec?.stop(); } catch { setNotice("Browser dictation shutdown could not be confirmed. Check the microphone before continuing."); return; }
+    if (dictationRecRef.current === rec) dictationRecRef.current = null;
     commitDictation({ type: "stop_begin" }, false);
     window.setTimeout(() => {
       if (dictationRef.current.phase !== "transcribing") return;
@@ -6026,6 +6026,7 @@ ${message.content}`;
   }
 
   function voiceCanStart() {
+    if (dictationRecRef.current && userStoppedDictationRef.current) { setNotice("Browser dictation shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
     if (wsRef.current.halted) { setError("Emergency stop is on. Voice was not started."); return false; }
     const host = typeof window === "undefined" ? "" : window.location.hostname;
     const localPreview = host === "127.0.0.1" || host === "localhost";
@@ -6073,6 +6074,7 @@ ${message.content}`;
     dictationBufferRef.current = "";
     userStoppedDictationRef.current = false;
     rec.onresult = (event) => {
+      if (userStoppedDictationRef.current && dictationRecRef.current === rec) return;
       let finalText = "";
       let interim = "";
       const results = event.results;
@@ -6094,6 +6096,7 @@ ${message.content}`;
       }
     };
     rec.onerror = (event) => {
+      if (userStoppedDictationRef.current && dictationRecRef.current === rec) return;
       const code = event.error || "";
       if (code === "no-speech" || code === "aborted") return;
       userStoppedDictationRef.current = true;
@@ -6113,7 +6116,10 @@ ${message.content}`;
       });
     };
     rec.onend = () => {
-      if (userStoppedDictationRef.current) return;
+      if (userStoppedDictationRef.current) {
+        if (dictationRecRef.current === rec) { dictationRecRef.current = null; commitDictation({ type: "cancel" }, false); setDictationLevel(0); }
+        return;
+      }
       if (dictationRef.current.phase !== "recording") return;
       stopBrowserDictation();
     };
@@ -6325,7 +6331,7 @@ ${message.content}`;
       setNotice(LIVE_VOICE_BUSY_MESSAGE);
       return;
     }
-    cancelBrowserDictation(false);
+    if (!cancelBrowserDictation(false)) return;
     setSpeakStageOpen(false);
     overlayOpenRef.current = true;
     setVoiceOverlayOpen(true);
@@ -9851,6 +9857,7 @@ ${message.content}`;
         live={voiceListening}
         onClose={closeSpeakStage}
         onKeepRecording={keepTaskRecording}
+        canStartCapture={voiceCanStart}
         attachments={pendingImages.map((image) => ({ name: image.name || "image" }))}
         onAttachImage={addImageAttachment}
         onRemoveAttachment={(index) => setPendingImages((previous) => {
@@ -9879,7 +9886,7 @@ ${message.content}`;
         selectedInputProvider={voiceInputLabel}
         selectedOutputProvider={voiceOutputLabel}
         onStopSelected={interruptSpeakPlayback}
-        onStopCapture={() => { const stopped = stopVoiceSession(); const failed = sessionCallbacksRef.current.pageStopFailed || !stopped; sessionCallbacksRef.current.pageStopFailed = false; return !failed; }}
+        onStopCapture={stopPageCapture}
         onCleanupFailure={() => setNotice("Speak closed, but media shutdown could not be confirmed. Check the camera, microphone and audio.")}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };

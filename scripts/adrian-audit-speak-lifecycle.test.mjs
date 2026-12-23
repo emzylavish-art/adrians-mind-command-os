@@ -43,7 +43,7 @@ function fixture(overrides = {}) {
   const context = {
     createVoiceStagesReceipt, recordVoiceStage, recordVoicePlayback, storeVoiceReceipt, loadVoiceStages, snapshotSpeakRetryParams,
     onceRetry, speakRetryLabel, loadVoiceSettings, currentVoiceScope: { current: 'owner-a/chat' },
-    taskStream: { current: null }, dictationRef: { current: { phase: "idle" } }, document: { querySelector: () => null },
+    taskStream: { current: null }, dictationRecRef: { current: null }, userStoppedDictationRef: { current: false }, dictationRef: { current: { phase: "idle" } }, document: { querySelector: () => null },
     activeId: null, effectiveProvider: "gemini", setSpeakingMessageId: () => {}, serverDictationRef: { current: null },
     preferenceStorage: { setItem: () => {}, getItem: key => key === VOICE_STAGES_KEY ? JSON.stringify({ inputProvider: "openai", outputProvider: "browser" }) : (overrides.localStorage ?? storage).getItem(key) },
     currentFreeOnly: { current: false }, voicePipeline: { answerMode: "selected", transcription: "openai", speechOutput: "browser" },
@@ -620,9 +620,9 @@ test("unconfirmed media shutdown blocks unmute and volume increases", () => {
 
 test("page visibility cleanup independently stops voice and dictation and records unconfirmed shutdown", () => {
   const decl = find(commandSource, node => ts.isVariableDeclaration(node) && node.name.getText(commandSource) === "releaseVoice");
-  for (const failure of ["none", "voice-throws", "voice-false", "dictation"]) {
+  for (const failure of ["none", "voice-throws", "voice-false", "dictation", "dictation-false"]) {
     const calls = [], notices = [];
-    const context = { sessionCallbacksRef: { current: { pageStopFailed: false, stopVoiceSession: () => { calls.push("voice"); if (failure === "voice-throws") throw Error("fixture"); return failure !== "voice-false"; }, cancelDictation: () => { calls.push("dictation"); if (failure === "dictation") throw Error("fixture"); } } }, setNotice: value => notices.push(value), overlayOpenRef: { current: true }, setVoiceOverlayOpen: value => calls.push(["overlay", value]), setOverlayPhase: value => calls.push(["phase", value]) };
+    const context = { sessionCallbacksRef: { current: { pageStopFailed: false, stopVoiceSession: () => { calls.push("voice"); if (failure === "voice-throws") throw Error("fixture"); return failure !== "voice-false"; }, cancelDictation: () => { calls.push("dictation"); if (failure === "dictation") throw Error("fixture"); return failure !== "dictation-false"; } } }, setNotice: value => notices.push(value), overlayOpenRef: { current: true }, setVoiceOverlayOpen: value => calls.push(["overlay", value]), setOverlayPhase: value => calls.push(["phase", value]) };
     bind(decl.initializer, commandSource, context)();
     assert.deepEqual(calls, ["voice", "dictation", ["overlay", false], ["phase", "idle"]]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, failure !== "none");
     if (failure !== "none") assert.match(notices[0], /could not be confirmed/);
@@ -645,11 +645,52 @@ test("frame attachment cannot start while media shutdown is unconfirmed", async 
   assert.match(button.openingElement.getText(stageSource), /disabled=\{props\.halted \|\| tabReview/);
 });
 
-test("Speak page stop preserves an earlier global cleanup failure through capture retry", () => {
-  const stage = find(commandSource, node => (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(commandSource) === "SpeakStage");
-  const attr = stage.attributes.properties.find(node => ts.isJsxAttribute(node) && node.name.text === "onStopCapture"); assert.ok(attr?.initializer?.expression);
-  for (const prior of [true, false]) for (const stopped of [true, false]) {
-    let calls = 0; const context = { sessionCallbacksRef: { current: { pageStopFailed: prior } }, stopVoiceSession: () => { calls++; return stopped; } };
-    assert.equal(bind(attr.initializer.expression, commandSource, context)(), !prior && stopped); assert.equal(calls, 1); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, false);
+test("Speak page stop preserves earlier failures and independently attempts voice and dictation", () => {
+  for (const prior of [true, false]) for (const voice of ["ok", "failure", "throws"]) for (const dictation of ["ok", "failure", "throws"]) {
+    const calls = [], context = { sessionCallbacksRef: { current: { pageStopFailed: prior } }, stopVoiceSession: () => { calls.push("voice"); if (voice === "throws") throw Error("fixture"); return voice === "ok"; }, cancelBrowserDictation: () => { calls.push("dictation"); if (dictation === "throws") throw Error("fixture"); return dictation === "ok"; } };
+    assert.equal(callback(commandSource, "stopPageCapture", context)(), !prior && voice === "ok" && dictation === "ok"); assert.deepEqual(calls, ["voice", "dictation"]); assert.equal(context.sessionCallbacksRef.current.pageStopFailed, false);
   }
+});
+
+test("dictation cancellation retains the recognizer if all stop requests throw", () => {
+  for (const mode of ["none", "both-fail", "abort-only", "stop-only", "both-ok"]) {
+    const calls = [], notices = [], rec = mode === "none" ? null : { abort: () => { calls.push("abort"); if (mode === "both-fail" || mode === "stop-only") throw Error("fixture"); }, stop: () => { calls.push("stop"); if (mode === "both-fail" || mode === "abort-only") throw Error("fixture"); } };
+    const context = { dictationRecRef: { current: rec }, dictationBufferRef: { current: "spoken" }, userStoppedDictationRef: { current: false }, dictationRef: { current: { phase: "recording" } }, commitDictation: () => calls.push("cancelled"), setDictationLevel: () => calls.push("level"), setNotice: value => notices.push(value) };
+    const result = callback(commandSource, "cancelBrowserDictation", context)(false);
+    assert.equal(result, mode !== "both-fail"); assert.equal(context.dictationRecRef.current, mode === "both-fail" ? rec : null);
+    if (mode === "both-fail") { assert.deepEqual(calls, ["abort", "stop"]); assert.match(notices[0], /shutdown could not be confirmed/); }
+    else assert.deepEqual(calls.slice(-2), ["cancelled", "level"]);
+  }
+});
+
+test("dictation stop failure retains the recognizer and avoids claiming transcription", () => {
+  const rec = { stop: () => { throw Error("fixture"); } }, notices = [], commits = [];
+  const context = { dictationRef: { current: { phase: "recording" } }, dictationRecRef: { current: rec }, userStoppedDictationRef: { current: false }, setNotice: value => notices.push(value), commitDictation: value => commits.push(value) };
+  callback(commandSource, "stopBrowserDictation", context)();
+  assert.equal(context.dictationRecRef.current, rec); assert.equal(context.userStoppedDictationRef.current, true); assert.deepEqual(commits, []); assert.match(notices[0], /shutdown could not be confirmed/);
+});
+
+test("late events from an unsuccessfully stopped recognizer do not insert text or start fallback, and onend releases it", () => {
+  const handler = name => find(commandSource, node => ts.isBinaryExpression(node) && node.left.getText(commandSource) === `rec.${name}` && node.operatorToken.kind === ts.SyntaxKind.EqualsToken).right;
+  const rec = {}, calls = [], ref = { current: rec };
+  const context = { rec, userStoppedDictationRef: { current: true }, dictationRecRef: ref, commitDictation: value => calls.push(value), setDictationLevel: value => calls.push(value) };
+  bind(handler("onresult"), commandSource, context)({ results: [{ 0: { transcript: "late" }, isFinal: true }] });
+  bind(handler("onerror"), commandSource, context)({ error: "network" });
+  assert.deepEqual(calls, []); assert.equal(ref.current, rec);
+  bind(handler("onend"), commandSource, context)(); assert.equal(ref.current, null); assert.deepEqual(calls, [{ type: "cancel" }, 0]);
+});
+
+test("live overlay does not start after browser dictation cancellation fails", async () => {
+  let opened = false;
+  const context = { voiceCanStart: () => true, isLiveVoiceOccupied: () => false, cancelBrowserDictation: () => false, setSpeakStageOpen: () => { opened = true; } };
+  await callback(commandSource, "openVoiceOverlay", context)(); assert.equal(opened, false);
+});
+
+test("unconfirmed dictation shutdown blocks new voice and recording starts", async () => {
+  const rec = {}, notices = [], context = { dictationRecRef: { current: rec }, userStoppedDictationRef: { current: true }, setNotice: value => notices.push(value) };
+  assert.equal(callback(commandSource, "voiceCanStart", context)(), false); assert.match(notices[0], /shutdown is unconfirmed/);
+  const host = fixture({ dictationRecRef: { current: rec }, userStoppedDictationRef: { current: true } });
+  const result = await host.speak("hello", "message"); assert.equal(result.ok, false); assert.match(result.error, /shutdown is unconfirmed/); assert.equal(host.calls.cloudSpeech, 0);
+  let opened = 0; const recording = { props: { recording: false, live: false, halted: false, canStartCapture: () => false }, speechCutRef: { current: false }, recordingPending: false, connecting: false, setNotice: value => notices.push(value), navigator: { mediaDevices: { getUserMedia: () => { opened++; } } } };
+  await callback(stageSource, "startRecording", recording)(); assert.equal(opened, 0); assert.match(notices.at(-1), /shutdown is unconfirmed/);
 });
