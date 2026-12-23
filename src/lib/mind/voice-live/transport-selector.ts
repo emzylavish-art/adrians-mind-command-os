@@ -43,6 +43,12 @@ export function transportForPipelineMode(mode: PipelineMode): VoiceTransportKind
   return mode === "xai_realtime" ? "xai_realtime" : "pipecat";
 }
 
+export function pipelineModeBadge(mode: PipelineMode): string {
+  if (mode === "whisper_loop") return "Whisper";
+  if (mode === "pipecat") return "Pipecat";
+  return "Direct";
+}
+
 export function readStoredPipelineMode(
   storage?: Pick<Storage, "getItem"> | null,
   fallback: PipelineMode = "xai_realtime",
@@ -118,6 +124,7 @@ export type XaiSessionLike = Pick<
   | "end"
   | "toggleMute"
   | "sendText"
+  | "attachImageContext"
 >;
 
 export type VoiceTransportHandlers = {
@@ -127,6 +134,8 @@ export type VoiceTransportHandlers = {
   onError?: (message: string) => void;
   onNotice?: (message: string) => void;
   onTransportChange?: (resolution: VoiceTransportResolution) => void;
+  onAudioChunk?: PipecatSessionHandlers["onAudioChunk"];
+  onInterrupted?: PipecatSessionHandlers["onInterrupted"];
 };
 
 export type VoiceTransportDeps = {
@@ -138,7 +147,7 @@ export type VoiceTransportDeps = {
   getMode?: LiveSessionDeps["getMode"];
   getVoiceId?: LiveSessionDeps["getVoiceId"];
   speaker?: LiveSpeakerGain;
-  pipecatDeps?: Omit<PipecatSessionDeps, "url" | "playback">;
+  pipecatDeps?: Omit<PipecatSessionDeps, "url">;
   createPipecatSession?: (
     handlers: PipecatSessionHandlers,
     deps: PipecatSessionDeps,
@@ -217,14 +226,14 @@ export class VoiceTransportController {
       this.deps.createPipecatSession ??
       ((h, d) => new PipecatVoiceSession(h, d));
     const url = this.deps.pipecatWsUrl ?? DEFAULT_PIPECAT_WS_URL;
-    const playback = createLivePlayback(this.speaker);
+    const playback = this.deps.pipecatDeps?.playback ?? createLivePlayback(this.speaker);
     const session = factory(
       {
         onState: (next) => {
           setLiveVoiceOccupied(next.active);
           this.handlers.onState?.({
             ...next,
-            modeBadge: this.activeMode === "whisper_loop" ? "Whisper" : "Pipecat",
+            modeBadge: pipelineModeBadge(this.activeMode),
           });
         },
         onPipelineMode: (serverMode) => {
@@ -234,6 +243,12 @@ export class VoiceTransportController {
         onUserTranscript: (text) => {
           this.lastUserTranscript = text;
           this.handlers.onUserTranscript?.(text);
+        },
+        onAudioChunk: (pcm16) => {
+          this.handlers.onAudioChunk?.(pcm16);
+        },
+        onInterrupted: (info) => {
+          this.handlers.onInterrupted?.(info);
         },
         onError: (msg) => {
           this.lastPipecatError = msg;
@@ -359,6 +374,27 @@ export class VoiceTransportController {
       return this.pipecatSession?.sendText(text) ?? false;
     }
     return this.xaiSession?.sendText(text) ?? false;
+  }
+
+  sendBargeIn(id?: string): string | null {
+    if (this.activeTransport === "pipecat" && this.pipecatSession) {
+      return this.pipecatSession.sendBargeIn(id);
+    }
+    return null;
+  }
+
+  attachImageContext(jpegBase64: string, caption?: string): { native: boolean; note: string } {
+    if (this.activeTransport === "xai_realtime" && this.xaiSession) {
+      return this.xaiSession.attachImageContext(jpegBase64, caption);
+    }
+    void jpegBase64;
+    if (caption?.trim()) {
+      this.sendText(`(Attached image) ${caption.trim()}`);
+    }
+    return {
+      native: false,
+      note: "Voice pipeline does not accept images natively; using chat vision fallback.",
+    };
   }
 
   end(notice?: string): void {

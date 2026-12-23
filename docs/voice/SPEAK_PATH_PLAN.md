@@ -2161,3 +2161,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 400.0 ms, `pipecat_ws` 10.3 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 46.0 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Unit tests + Node-to-Python `127.0.0.1` loopback tests only; not a live browser UI mic/speaker session or live xAI Realtime session (still blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 0.4% < 90%; not pushed).
+
+- **Cycle 464 (2026-12-23 UTC — local-only at 0.6% weekly usage)**: Hardened `VoiceTransportController` & `PipecatVoiceSession` and added live `--real-local` WebSocket loopback + unreachable-port fallback integration tests:
+  - **What changed**:
+    - `src/lib/mind/voice-live/transport-selector.ts`: Fixed `live-voice-bar.tsx:202` compatibility by adding `attachImageContext(jpegBase64, caption)` to `VoiceTransportController` (delegates to `xaiSession` on `xai_realtime`, forwards caption text on Pipecat/Whisper-loop); added `sendBargeIn(id?)`, `pipelineModeBadge(mode)`, and `onAudioChunk` / `onInterrupted` handler forwarding; allowed optional `playback` override in `pipecatDeps`.
+    - `src/lib/mind/voice-live/pipecat-session.ts`: Caught `playback.playDeltaBase64(...)` rejections so missing/autoplay-blocked WebAudio outputs never trigger unhandled promise rejections.
+    - `src/lib/mind/voice-live/transport-selector.test.ts`: Added `pipelineModeBadge` + `attachImageContext` unit test and two live loopback tests against `server/pipecat/ws_server.py` (`--real-local` in-place `pipecat` -> `whisper_loop` switch + PiperTTS PCM16 streaming + mid-TTS barge-in `< 150 ms` + 0 stale post-ack bytes + Turn 2 recovery, plus unreachable local port `allowFallback: true` honest `fallbackReason` reporting).
+  - **Verification**:
+    - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts`: **41/41 passed in 16.75 s** (0 failures; `VoiceTransportController` live `--real-local` loopback `13642.1 ms`, unreachable-port `allowFallback: true` `3.4 ms`, `PipecatVoiceSession` stub loopback `695.2 ms`, `PipecatVoiceSession` `--real-local` loopback `13171.0 ms`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 393.7 ms, `pipecat_ws` 10.1 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.4 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Unit tests + Node-to-Python `127.0.0.1` loopback tests with real local CPU models (`--real-local`); not a live browser UI mic/speaker session or live xAI Realtime session (still blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 0.6% < 90%; not pushed).

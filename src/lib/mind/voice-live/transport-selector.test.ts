@@ -1,7 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
 import {
   VoiceTransportController,
+  pipelineModeBadge,
   PIPELINE_MODE_STORAGE_KEY,
   PIPECAT_WS_URL_STORAGE_KEY,
   readStoredPipelineMode,
@@ -156,6 +161,11 @@ function makeFakeXai(
     sendText(text: string) {
       sentTexts.push(text);
       return active;
+    },
+    attachImageContext(_jpegBase64: string, caption?: string) {
+      calls.push(`attachImage:${caption ?? ""}`);
+      if (caption?.trim()) sentTexts.push(`(Attached image) ${caption.trim()}`);
+      return { native: false, note: "xai fallback" };
     },
   };
 }
@@ -349,6 +359,276 @@ describe("VoiceTransportController", () => {
     assert.equal(toWhisper.activeMode, "whisper_loop");
     assert.ok(xaiFake.calls.includes("end"));
     assert.ok(pipecatFake.modeSwitches.includes("whisper_loop"));
+
+    ctrl.end();
+  });
+
+  it("exposes pipelineModeBadge and attachImageContext across transports", async () => {
+    assert.equal(pipelineModeBadge("pipecat"), "Pipecat");
+    assert.equal(pipelineModeBadge("whisper_loop"), "Whisper");
+    assert.equal(pipelineModeBadge("xai_realtime"), "Direct");
+
+    let pipecatFake!: ReturnType<typeof makeFakePipecat>;
+    let xaiFake!: ReturnType<typeof makeFakeXai>;
+    const speaker = new LiveSpeakerGain(1);
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        speaker,
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        createPipecatSession: (h) => {
+          pipecatFake = makeFakePipecat(h, { startOk: true });
+          return pipecatFake;
+        },
+        createXaiSession: (h) => {
+          xaiFake = makeFakeXai(h, speaker);
+          return xaiFake;
+        },
+      },
+    );
+
+    await ctrl.start();
+    const res1 = ctrl.attachImageContext("abc", "Whiteboard photo");
+    assert.equal(res1.native, false);
+    assert.deepEqual(pipecatFake.sentTexts, ["(Attached image) Whiteboard photo"]);
+    assert.equal(ctrl.sendBargeIn("bi-unit"), "bi-unit");
+
+    await ctrl.setPipelineMode("xai_realtime");
+    const res2 = ctrl.attachImageContext("def", "Chart");
+    assert.equal(res2.native, false);
+    assert.ok(xaiFake.calls.includes("attachImage:Chart"));
+    assert.equal(ctrl.sendBargeIn("bi-xai"), null);
+
+    ctrl.end();
+  });
+});
+
+describe("VoiceTransportController (live loopback against server/pipecat/ws_server.py)", () => {
+  const repoRoot = process.cwd();
+  const venvPython = path.join(repoRoot, "server/pipecat/.venv/bin/python");
+  const wsServerPy = path.join(repoRoot, "server/pipecat/ws_server.py");
+  const hasLocalPython = existsSync(venvPython) && existsSync(wsServerPy);
+
+  async function findFreePort(): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const srv = net.createServer();
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        const port = typeof addr === "object" && addr ? addr.port : 0;
+        srv.close(() => resolve(port));
+      });
+      srv.on("error", reject);
+    });
+  }
+
+  async function waitForPort(port: number, timeoutMs = 20_000): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const s = net.connect(port, "127.0.0.1");
+        s.once("connect", () => {
+          s.destroy();
+          resolve(true);
+        });
+        s.once("error", () => {
+          s.destroy();
+          resolve(false);
+        });
+      });
+      if (ok) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  }
+
+  it("connects to --real-local, switches in-place to whisper_loop, streams PiperTTS PCM16, and honors barge-in + Turn 2 recovery", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        wsServerPy,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--no-warmup",
+      ],
+      {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+          VS_ECHO_GUARD: "off",
+        },
+      },
+    );
+
+    try {
+      const ready = await waitForPort(port, 20_000);
+      assert.equal(ready, true, "ws_server.py --real-local failed to listen on ephemeral port");
+
+      let turn1Bytes = 0;
+      let postAckBytes = 0;
+      let recoveryBytes = 0;
+      let acked = false;
+      let recoveryStarted = false;
+      let lastAck: { id: string | null; ackMs: number | null } | null = null;
+      let resolveFirstAudio: (() => void) | null = null;
+      let resolveAck: (() => void) | null = null;
+      let resolveRecovery: (() => void) | null = null;
+      let resolveWhisperAck: (() => void) | null = null;
+      let sawModeSwitchInterrupt = false;
+      const resolutions: VoiceTransportResolution[] = [];
+
+      const ctrl = new VoiceTransportController(
+        {
+          onTransportChange: (r) => {
+            resolutions.push(r);
+            if (sawModeSwitchInterrupt && r.activeMode === "whisper_loop") {
+              resolveWhisperAck?.();
+            }
+          },
+          onAudioChunk: (buf) => {
+            if (recoveryStarted) {
+              recoveryBytes += buf.byteLength;
+              if (recoveryBytes > 0) resolveRecovery?.();
+            } else if (acked) {
+              postAckBytes += buf.byteLength;
+            } else {
+              turn1Bytes += buf.byteLength;
+              if (turn1Bytes > 0) resolveFirstAudio?.();
+            }
+          },
+          onInterrupted: (info) => {
+            if (info.id === null) {
+              sawModeSwitchInterrupt = true;
+            }
+            if (info.id === "ctrl-real-bi-1") {
+              acked = true;
+              lastAck = info;
+              resolveAck?.();
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          allowFallback: false,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          pipecatDeps: { wireSampleRate: 16_000, skipMic: true },
+        },
+      );
+
+      await ctrl.start();
+      assert.equal(ctrl.isActive, true);
+      assert.equal(ctrl.transport, "pipecat");
+      assert.equal(ctrl.mode, "pipecat");
+
+      // In-place switch to whisper_loop over the live WebSocket and wait for server ack
+      const whisperAckP = new Promise<void>((r) => {
+        resolveWhisperAck = r;
+      });
+      const switched = await ctrl.setPipelineMode("whisper_loop");
+      assert.equal(switched.activeMode, "whisper_loop");
+      assert.equal(switched.transport, "pipecat");
+      assert.equal(ctrl.isActive, true);
+      await whisperAckP;
+
+      // Turn 1: stream real PiperTTS PCM16 audio
+      const firstAudioP = new Promise<void>((r) => {
+        resolveFirstAudio = r;
+      });
+      assert.equal(ctrl.sendText("Count slowly from one to twelve in words."), true);
+      await firstAudioP;
+      assert.ok(turn1Bytes > 0, "expected real PiperTTS PCM16 audio bytes");
+
+      // Barge-in mid-TTS and measure real ack latency
+      const ackP = new Promise<void>((r) => {
+        resolveAck = r;
+      });
+      assert.equal(ctrl.sendBargeIn("ctrl-real-bi-1"), "ctrl-real-bi-1");
+      await ackP;
+      assert.ok(lastAck);
+      assert.equal(lastAck!.id, "ctrl-real-bi-1");
+      assert.ok(
+        lastAck!.ackMs !== null && lastAck!.ackMs < 150,
+        `expected barge-in ack < 150 ms, got ${lastAck!.ackMs}`,
+      );
+
+      // Verify zero stale post-ack audio leaks
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(postAckBytes, 0, `expected 0 post-ack stale bytes, got ${postAckBytes}`);
+
+      // Turn 2 recovery
+      recoveryStarted = true;
+      const recoveryP = new Promise<void>((r) => {
+        resolveRecovery = r;
+      });
+      assert.equal(ctrl.sendText("Say ready."), true);
+      await recoveryP;
+      assert.ok(recoveryBytes > 0, "expected Turn 2 recovery audio bytes");
+      assert.ok(resolutions.some((r) => r.activeMode === "whisper_loop"));
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+    } finally {
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
+
+  it("reports honest fallbackReason when Pipecat port is unreachable and allowFallback is true", async () => {
+    const closedPort = await findFreePort();
+    let xaiFake!: ReturnType<typeof makeFakeXai>;
+    const notices: string[] = [];
+    const errors: string[] = [];
+    const speaker = new LiveSpeakerGain(1);
+
+    const ctrl = new VoiceTransportController(
+      {
+        onNotice: (m) => notices.push(m),
+        onError: (e) => errors.push(e),
+      },
+      {
+        pipelineMode: "pipecat",
+        pipecatWsUrl: `ws://127.0.0.1:${closedPort}`,
+        allowFallback: true,
+        speaker,
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        pipecatDeps: { skipMic: true, connectTimeoutMs: 1500 },
+        createXaiSession: (h) => {
+          xaiFake = makeFakeXai(h, speaker);
+          return xaiFake;
+        },
+      },
+    );
+
+    await ctrl.start();
+    assert.equal(ctrl.isActive, true);
+    assert.equal(ctrl.transport, "xai_realtime");
+    assert.equal(ctrl.mode, "xai_realtime");
+    assert.equal(ctrl.resolution.requestedMode, "pipecat");
+    assert.ok(
+      ctrl.resolution.fallbackReason && ctrl.resolution.fallbackReason.length > 0,
+      `expected non-empty fallbackReason, got ${ctrl.resolution.fallbackReason}`,
+    );
+    assert.equal(errors.length, 0);
+    assert.ok(notices.some((n) => n.includes("falling back to xAI Realtime")));
+    assert.deepEqual(xaiFake.calls, ["start"]);
 
     ctrl.end();
   });
