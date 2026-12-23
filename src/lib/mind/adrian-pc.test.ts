@@ -125,6 +125,27 @@ describe("Adrian PC", () => {
   });
 });
 
+it("vision reader cancels an oversized response body and never parses partial output", async () => {
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  const originalFetch = globalThis.fetch;
+  let reads = 0;
+  let canceled = false;
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 1_000_000 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(30_000));
+    },
+    cancel() { canceled = true; },
+  }), { status: 200 })) as typeof fetch;
+  try {
+    const result = await readScreenshotWithGrok(Buffer.alloc(64), "fixture-key", "grok-4.7");
+    assert.match(result, /unreadable response/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 it("vision screenshot reading pauses after repeated upstream failures", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");

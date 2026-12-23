@@ -8,6 +8,38 @@ import { destructiveSpeechRefusal } from "./reversibility.ts";
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 
 const execFileAsync = promisify(execFile);
+const MAX_SCREEN_MODEL_RESPONSE_BYTES = 1_000_000;
+
+async function readBoundedScreenModelResponse(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  const contentLength = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_SCREEN_MODEL_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Vision response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_SCREEN_MODEL_RESPONSE_BYTES) throw new Error("Vision response exceeded the configured size limit.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_SCREEN_MODEL_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Vision response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
 
 const FILE_INTENT = /\b(my files|my desktop|list (my )?(files|desktop)|open my (files|desktop)|go to my files)\b/i;
 const MOUSE_INTENT = /\b(move the mouse|move my mouse|click|control my (pc|computer))\b/i;
@@ -202,7 +234,7 @@ export async function readScreenshotWithGrok(
   }
   let raw = "";
   try {
-    raw = await response.text();
+    raw = await readBoundedScreenModelResponse(response);
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
