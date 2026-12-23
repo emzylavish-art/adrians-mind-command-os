@@ -64,9 +64,9 @@ export async function openAiSpeech(input: {
   let bytes: Buffer | null;
   try {
     bytes = await readCappedBytes(res, 2_000_000);
-  } catch {
-    // The 2xx status line arrived: a body that breaks mid-read is an answered
-    // malformed reply, not a transport outage.
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") return { ok: false, error: "OpenAI speech timed out while reading audio." };
+    // A non-timeout body failure is an answered malformed reply.
     bytes = null;
   }
   if (!bytes || bytes.length < 32) return { ok: false, error: "OpenAI speech returned audio that could not be played." };

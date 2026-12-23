@@ -272,3 +272,30 @@ test("xAI and OpenAI transcription body deadlines count as network failures", as
   await run("stt-timeout-xai", () => transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl: timeoutReply }));
   await run("stt-timeout-openai", () => openAiTranscribe({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl: timeoutReply }));
 });
+
+test("xAI and OpenAI speech body deadlines reopen half-open TTS breakers", async () => {
+  const { callXaiTts } = await import("./tts-call.ts");
+  const { openAiSpeech } = await import("./provider-fallback.ts");
+  let clock = 10_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const timeoutReply = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    arrayBuffer: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  })) as unknown as typeof fetch;
+  for (const [owner, speak] of [
+    ["tts-timeout-xai", () => callXaiTts({ text: "hello", apiKey: "k", fetchImpl: timeoutReply })],
+    ["tts-timeout-openai", () => openAiSpeech({ text: "hello", apiKey: "k", fetchImpl: timeoutReply })],
+  ] as const) {
+    const key = voiceStageKey(owner, "tts");
+    circuits.failure(key, { status: 503 });
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const admission = admitVoiceStage(circuits, owner, "tts");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) continue;
+    const result = await speak();
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /timed out/i);
+    admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error, status: result.ok ? undefined : result.status ?? null });
+    assert.equal(circuits.snapshot(key)?.state, "open", "speech body timeout must reopen trial");
+  }
+});
