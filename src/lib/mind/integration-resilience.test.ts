@@ -43,14 +43,15 @@ describe("adaptive backoff", () => {
     assert.equal(adaptiveBackoffMs({ attempt: 30, baseMs: 1000, maxMs: 5000, rng: () => 0.5 }), 5000);
     assert.equal(adaptiveBackoffMs({ attempt: 0, baseMs: 100, maxMs: 100, rng: () => 0.5 }), 100);
     assert.equal(adaptiveBackoffMs({ attempt: Number.NaN, baseMs: 200, maxMs: 200, rng: () => 0.5 }), 200);
-    // Negative or huge jitter ratios clamp to 0..0.5.
+    assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, rng: () => Number.NaN }), 1000, "a non-finite injected RNG sample deterministically uses the midpoint");
+    // Negative or huge jitter ratios clamp to 0..1/3 to preserve ordered attempt ranges.
     assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, jitterRatio: -5, rng: () => 0.5 }), 1000);
-    assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, jitterRatio: 5, rng: () => 0 }), 500);
-    // A later attempt is never scheduled sooner than an earlier one even with jitter.
+    assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, jitterRatio: 5, rng: () => 0 }), 667);
+    // Even an out-of-range request cannot make a later attempt shorter than an earlier maximum.
     for (let attempt = 1; attempt < 6; attempt++) {
       assert.ok(
-        adaptiveBackoffMs({ attempt: attempt + 1, rng: () => 0 }) >= adaptiveBackoffMs({ attempt, rng: () => 0.999999 }),
-        `attempt ${attempt} ordering`,
+        adaptiveBackoffMs({ attempt: attempt + 1, rng: () => 0, jitterRatio: 0.5 }) >= adaptiveBackoffMs({ attempt, rng: () => 0.999999, jitterRatio: 0.5 }),
+        `attempt ${attempt} ordering at maximum jitter`,
       );
     }
   });
