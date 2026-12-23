@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { Activity, ArrowUpRight, Bot, CircleAlert, Clock3, FileText, Globe2, ShieldCheck } from "lucide-react";
@@ -56,6 +56,14 @@ type PaperclipView = {
   agents: { id: string }[];
   runs: { id: string }[];
 };
+
+function parsePaperclipView(value: unknown): PaperclipView | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  const validRows = (rows: unknown) => Array.isArray(rows) && rows.every(row => row && typeof row === "object" && typeof row.id === "string");
+  if (!["not_configured", "unavailable", "connected"].includes(String(data.state)) || typeof data.message !== "string" || typeof data.checkedAt !== "string" || !validRows(data.agents) || !validRows(data.runs)) return null;
+  return data as PaperclipView;
+}
 
 
 export function EveWorkbench({
@@ -125,6 +133,14 @@ export function EveWorkbench({
   const [framing, setFraming] = useState<AvatarFraming>(() => readStoredFraming(preferenceStorage));
   const [expression, setExpression] = useState<AvatarExpression | null>(null);
   const [paperclip, setPaperclip] = useState<PaperclipView | null>(null);
+  const [paperclipChecking, setPaperclipChecking] = useState(false);
+  const [paperclipOpened, setPaperclipOpened] = useState(false);
+  const paperclipMounted = useRef(true);
+  const paperclipRequest = useRef(0);
+  const paperclipResultScope = useRef(-1);
+  const paperclipScope = useRef({ owner: ownerId, generation: 0 });
+  if (paperclipScope.current.owner !== ownerId) paperclipScope.current = { owner: ownerId, generation: paperclipScope.current.generation + 1 };
+  const visiblePaperclip = paperclipResultScope.current === paperclipScope.current.generation ? paperclip : null;
   const [serverNote, setServerNote] = useState<string | null>(null);
   const [serverBusy, setServerBusy] = useState(false);
   const [serverNeedsReview, setServerNeedsReview] = useState(false);
@@ -194,25 +210,31 @@ export function EveWorkbench({
     };
   }, [ownerId]);
 
-  useEffect(() => {
-    let canceled = false;
-    void paperclipStatus()
-      .then((snapshot) => {
-        if (!canceled) setPaperclip(snapshot);
-      })
-      .catch(() => {
-        if (!canceled) setPaperclip(null);
-      });
-    return () => {
-      canceled = true;
-    };
-  }, []);
+  const refreshPaperclip = useCallback(async (manual = false) => {
+    if (!paperclipMounted.current || paperclipScope.current.owner !== ownerId) return;
+    if (manual) setPaperclipOpened(true);
+    const generation = paperclipScope.current.generation, request = ++paperclipRequest.current;
+    const current = () => paperclipMounted.current && paperclipScope.current.owner === ownerId && paperclipScope.current.generation === generation && paperclipRequest.current === request;
+    paperclipResultScope.current = -1;
+    setPaperclip(null);
+    setPaperclipChecking(true);
+    try {
+      const snapshot = await paperclipStatus();
+      if (current()) { paperclipResultScope.current = generation; setPaperclip(parsePaperclipView(snapshot)); }
+    } catch {
+      if (current()) setPaperclip(null);
+    } finally {
+      if (current()) setPaperclipChecking(false);
+    }
+  }, [ownerId]);
 
-  function refreshPaperclip() {
-    void paperclipStatus()
-      .then((snapshot) => setPaperclip(snapshot))
-      .catch(() => setPaperclip(null));
-  }
+  useEffect(() => {
+    const sequence = paperclipRequest;
+    paperclipMounted.current = true;
+    setPaperclipOpened(false);
+    void refreshPaperclip();
+    return () => { paperclipMounted.current = false; sequence.current++; };
+  }, [refreshPaperclip]);
 
   function chooseCharacter(id: string) {
     const character = writeStoredCharacterId(id, preferenceStorage);
@@ -585,14 +607,14 @@ export function EveWorkbench({
               )}
             </section>
 
-            {paperclip?.state === "connected" ? (
+            {visiblePaperclip?.state === "connected" || paperclipOpened ? (
               <section className="rounded-panel border border-line bg-surface p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-semibold">Paperclip</h2>
-                  <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-xs" onClick={refreshPaperclip}>Refresh</button>
+                  <button type="button" disabled={paperclipChecking} className="min-h-11 rounded-panel border border-line px-3 text-xs disabled:opacity-50" onClick={() => void refreshPaperclip(true)}>Refresh</button>
                 </div>
-                <p className="mt-2 text-sm text-muted" role="status">{paperclip.message}</p>
-                <p className="mt-2 text-xs text-muted">{paperclip.agents.length} agent(s), {paperclip.runs.length} heartbeat run(s). Checked {stamp(paperclip.checkedAt)}.</p>
+                <p className="mt-2 text-sm text-muted" role="status">{paperclipChecking ? "Checking Paperclip status…" : visiblePaperclip?.message || "Paperclip status could not be confirmed."}</p>
+                {visiblePaperclip && <p className="mt-2 text-xs text-muted">{visiblePaperclip.agents.length} agent(s), {visiblePaperclip.runs.length} heartbeat run(s). Checked {stamp(visiblePaperclip.checkedAt)}; availability may have changed.</p>}
               </section>
             ) : null}
           </div>
@@ -665,7 +687,7 @@ export function EveWorkbench({
             <h2 className="flex items-center gap-2 font-semibold"><ShieldCheck className="size-5" /> What is actually connected</h2>
             <ul className="mt-3 space-y-3 text-sm">
               <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" /><span>Local queue, pause, resume, cancel, schedule pause and emergency stop use the saved workspace.</span></li>
-              {paperclip?.state === "connected" ? <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" /><span>Paperclip answered a health check for the configured company.</span></li> : null}
+              {visiblePaperclip?.state === "connected" ? <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" /><span>Paperclip answered a health check for the configured company.</span></li> : null}
               <li className="flex items-start gap-2"><CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" /><span>Lip-sync, a hosted always-on process, and external OAuth actions are not claimed by this screen.</span></li>
             </ul>
           </div>

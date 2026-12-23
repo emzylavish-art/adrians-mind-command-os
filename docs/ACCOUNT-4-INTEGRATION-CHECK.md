@@ -80,3 +80,5 @@ Chat local tool recheck at `807ddc0`: auth-disabled 375px Chromium ran local `se
 Intelligence local-queue follow-up: review preservation of a refused goal, stale-agent identification, synchronous duplicate guard and unconfirmed-outcome acknowledgement. The success result is an in-memory queue admission, not proof of persistence or execution; Account 1 owns persistence and Account 3 owns durable execution/reconciliation. The browser fixture intercepted all API POSTs and did not run a worker.
 
 Intelligence task-status follow-up: confirm that external-step waits and cancellation-requested records remain visible in the open-record count and are not treated as confirmed completion. Browser verification used seeded local records and intercepted API POSTs, not live remote states.
+
+Paperclip status follow-up: review latest-request and owner-generation guards, response validation, and the manual refresh failure state. A connected status is a past health-check report, not proof of current reachability. Verification used mocked handlers and static rendering, not a real Paperclip instance or mobile interaction.
