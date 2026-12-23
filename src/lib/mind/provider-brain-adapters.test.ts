@@ -140,6 +140,36 @@ test("Kimi is represented as an official API adapter and Claude Code keeps auth 
   assert.ok(calls.every(args => !args.some(arg => /token|cookie|authorization/i.test(arg))));
 });
 
+test("Claude Code caller cancellation is unknown and never classified as a CLI outage", async () => {
+  const { ClaudeCodeCliAdapter } = await import("./provider-brain-adapters.ts");
+  let calls = 0;
+  const preCanceled = new AbortController();
+  preCanceled.abort(new Error("caller canceled"));
+  const adapter = new ClaudeCodeCliAdapter({
+    runner: {
+      run: async () => { calls++; throw new Error("must not run"); },
+      authenticationStatus: async () => "authenticated",
+    },
+  });
+  const beforeDispatch = await adapter.dispatch({ ownerId: "owner", id: "pre-canceled", providerId: "claude-code", taskType: "code", prompt: "inspect", riskTier: "low", sessionId: "s", policyVersion: 1, signal: preCanceled.signal });
+  assert.equal(beforeDispatch.dispatched, false);
+  assert.equal(beforeDispatch.failureType, "unknown");
+  assert.equal(calls, 0);
+
+  const caller = new AbortController();
+  const abortedDuringRun = new ClaudeCodeCliAdapter({
+    runner: {
+      run: async () => { calls++; caller.abort(new Error("caller canceled")); throw new Error("CLI stopped by abort"); },
+      authenticationStatus: async () => "authenticated",
+    },
+  });
+  const afterDispatch = await abortedDuringRun.dispatch({ ownerId: "owner", id: "aborted", providerId: "claude-code", taskType: "code", prompt: "inspect", riskTier: "low", sessionId: "s", policyVersion: 1, signal: caller.signal });
+  assert.equal(afterDispatch.dispatched, true);
+  assert.equal(afterDispatch.failureType, "unknown");
+  assert.deepEqual(afterDispatch.rawResponse, { canceled: true });
+  assert.equal(calls, 1);
+});
+
 test("Claude Code adapter blocks dispatch when its official CLI is not authenticated", async () => {
   const adapter = new (await import("./provider-brain-adapters.ts")).ClaudeCodeCliAdapter({
     runner: { run: async () => ({ exitCode: 0, stdout: "2.0.0" }), authenticationStatus: async () => "unauthenticated" },

@@ -261,14 +261,16 @@ export class ClaudeCodeCliAdapter implements ProviderBrainAdapter {
     return { reachable: auth !== "unknown", contractValid: auth === "authenticated", challengeDetected: auth === "unauthenticated", detail: auth === "authenticated" ? "Official Claude Code CLI authentication is available." : "Claude Code CLI requires local owner re-authentication." };
   }
   async dispatch(task: BrainTask): Promise<AdapterDispatchResult> {
-    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "outage", rawResponse: { canceled: true } };
+    if (task.signal?.aborted) return { ok: false, dispatched: false, failureType: "unknown", rawResponse: { canceled: true } };
     try {
       const result = await this.#runner.run(["-p", task.prompt, "--output-format", "json", "--model", this.#model], task.signal);
+      if (task.signal?.aborted) return { ok: false, dispatched: true, failureType: "unknown", rawResponse: { canceled: true } };
       if (result.exitCode !== 0) return { ok: false, dispatched: true, failureType: "outage", rawResponse: { exitCode: result.exitCode, stderr: (result.stderr ?? "").slice(0, 4000) } };
       let rawResponse: unknown = result.stdout.slice(0, 1_000_000);
       try { rawResponse = JSON.parse(result.stdout); } catch { /* Keep bounded plain-text output for CLI versions without JSON mode. */ }
       return { ok: true, dispatched: true, rawResponse, cost: 0, currency: "USD", executorCost: 0, executorCurrency: "USD" };
     } catch (error) {
+      if (task.signal?.aborted) return { ok: false, dispatched: true, failureType: "unknown", rawResponse: { canceled: true } };
       return { ok: false, dispatched: true, failureType: "outage", rawResponse: { error: error instanceof Error ? error.message : "Claude Code CLI execution failed" } };
     }
   }
