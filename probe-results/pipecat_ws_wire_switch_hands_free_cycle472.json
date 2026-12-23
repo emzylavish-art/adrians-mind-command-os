@@ -1,0 +1,230 @@
+{
+  "label": "MEASURED LOCAL: real local CPU models (Silero VAD, faster-whisper tiny.en, llama.cpp, Piper TTS, MDF EchoCancelIn) + real 8 kHz <-> 16 kHz PCM16 wire resampling over a single live 127.0.0.1 WebSocket with simulated linear -12 dB / 40 ms acoustic echo coupling (not a real room/speaker/mic or cellular radio link).",
+  "resampler_backend": "soxr",
+  "preload": {
+    "parallel": true,
+    "warmup": true,
+    "load_ms": {
+      "stt": 1084.5,
+      "tts": 623.1,
+      "llm": 985.6
+    },
+    "warmup_ms": {
+      "stt": 275.8
+    },
+    "errors": {},
+    "wall_ms": 1085.7
+  },
+  "fallbacks": {},
+  "ok": true,
+  "cases": [
+    {
+      "name": "wire_switch_echo_only_16k_8k_16k",
+      "ok": true,
+      "single_websocket_zero_reconnects": true,
+      "phases_requested": [
+        16000,
+        8000,
+        16000
+      ],
+      "switches_ok": true,
+      "switches": [
+        {
+          "requested_sr": 8000,
+          "acked_sr": 8000,
+          "ack_rtt_ms": 2.65,
+          "aec_converged_after_switch": false,
+          "last_lag_after_switch": null
+        },
+        {
+          "requested_sr": 16000,
+          "acked_sr": 16000,
+          "ack_rtt_ms": 1.55,
+          "aec_converged_after_switch": false,
+          "last_lag_after_switch": null
+        }
+      ],
+      "phases": [
+        {
+          "phase_index": 0,
+          "wire_sample_rate": 16000,
+          "ok": true,
+          "turn1_stt_text": "And so my fellow Americans.",
+          "turn1_audio_bytes": 81920,
+          "false_bargein_count": 0,
+          "acoustic_bargein_count": 0,
+          "acoustic_bargein_from_onset_ms": null,
+          "turn1_bleed_after_ack_bytes": 0,
+          "turn2_stt_text": null,
+          "turn2_stt_final_to_first_ws_audio_ms": null,
+          "turn2_audio_bytes": 0,
+          "erle_db": 30.32,
+          "erle_active_frames": 128,
+          "aec_converged": false,
+          "last_echo_lag_ms": 23.0,
+          "ec_delta": {
+            "frames": 323,
+            "level_gated": 88,
+            "level_unlocked": 0,
+            "suppressed": 0,
+            "fg_copies": 3
+          }
+        },
+        {
+          "phase_index": 1,
+          "wire_sample_rate": 8000,
+          "ok": true,
+          "turn1_stt_text": "And so my fellow Americans.",
+          "turn1_audio_bytes": 39040,
+          "false_bargein_count": 0,
+          "acoustic_bargein_count": 0,
+          "acoustic_bargein_from_onset_ms": null,
+          "turn1_bleed_after_ack_bytes": 0,
+          "turn2_stt_text": null,
+          "turn2_stt_final_to_first_ws_audio_ms": null,
+          "turn2_audio_bytes": 0,
+          "erle_db": 27.17,
+          "erle_active_frames": 122,
+          "aec_converged": false,
+          "last_echo_lag_ms": 34.0,
+          "ec_delta": {
+            "frames": 306,
+            "level_gated": 87,
+            "level_unlocked": 0,
+            "suppressed": 0,
+            "fg_copies": 5
+          }
+        },
+        {
+          "phase_index": 2,
+          "wire_sample_rate": 16000,
+          "ok": true,
+          "turn1_stt_text": "And so my fellow Americans.",
+          "turn1_audio_bytes": 78080,
+          "false_bargein_count": 0,
+          "acoustic_bargein_count": 0,
+          "acoustic_bargein_from_onset_ms": null,
+          "turn1_bleed_after_ack_bytes": 0,
+          "turn2_stt_text": null,
+          "turn2_stt_final_to_first_ws_audio_ms": null,
+          "turn2_audio_bytes": 0,
+          "erle_db": 26.71,
+          "erle_active_frames": 122,
+          "aec_converged": false,
+          "last_echo_lag_ms": 28.0,
+          "ec_delta": {
+            "frames": 306,
+            "level_gated": 84,
+            "level_unlocked": 0,
+            "suppressed": 0,
+            "fg_copies": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "wire_switch_acoustic_bargein_16k_8k_16k",
+      "ok": true,
+      "single_websocket_zero_reconnects": true,
+      "phases_requested": [
+        16000,
+        8000,
+        16000
+      ],
+      "switches_ok": true,
+      "switches": [
+        {
+          "requested_sr": 8000,
+          "acked_sr": 8000,
+          "ack_rtt_ms": 1.76,
+          "aec_converged_after_switch": false,
+          "last_lag_after_switch": null
+        },
+        {
+          "requested_sr": 16000,
+          "acked_sr": 16000,
+          "ack_rtt_ms": 1.8,
+          "aec_converged_after_switch": false,
+          "last_lag_after_switch": null
+        }
+      ],
+      "phases": [
+        {
+          "phase_index": 0,
+          "wire_sample_rate": 16000,
+          "ok": true,
+          "turn1_stt_text": "And so my fellow Americans.",
+          "turn1_audio_bytes": 56320,
+          "false_bargein_count": 0,
+          "acoustic_bargein_count": 1,
+          "acoustic_bargein_from_onset_ms": 146.62,
+          "turn1_bleed_after_ack_bytes": 0,
+          "turn2_stt_text": "What is the weather like in Lagos?",
+          "turn2_stt_final_to_first_ws_audio_ms": 354.79,
+          "turn2_audio_bytes": 404480,
+          "erle_db": 25.94,
+          "erle_active_frames": 107,
+          "aec_converged": true,
+          "last_echo_lag_ms": 52.0,
+          "ec_delta": {
+            "frames": 380,
+            "level_gated": 62,
+            "level_unlocked": 0,
+            "suppressed": 0,
+            "fg_copies": 2
+          }
+        },
+        {
+          "phase_index": 1,
+          "wire_sample_rate": 8000,
+          "ok": true,
+          "turn1_stt_text": "And so my fellow Americans.",
+          "turn1_audio_bytes": 28160,
+          "false_bargein_count": 0,
+          "acoustic_bargein_count": 1,
+          "acoustic_bargein_from_onset_ms": 146.84,
+          "turn1_bleed_after_ack_bytes": 0,
+          "turn2_stt_text": "What is the weather like in Lagos?",
+          "turn2_stt_final_to_first_ws_audio_ms": 382.68,
+          "turn2_audio_bytes": 211840,
+          "erle_db": 24.33,
+          "erle_active_frames": 115,
+          "aec_converged": false,
+          "last_echo_lag_ms": 3.0,
+          "ec_delta": {
+            "frames": 380,
+            "level_gated": 59,
+            "level_unlocked": 0,
+            "suppressed": 0,
+            "fg_copies": 3
+          }
+        },
+        {
+          "phase_index": 2,
+          "wire_sample_rate": 16000,
+          "ok": true,
+          "turn1_stt_text": "And so my fellow Americans.",
+          "turn1_audio_bytes": 52480,
+          "false_bargein_count": 0,
+          "acoustic_bargein_count": 1,
+          "acoustic_bargein_from_onset_ms": 146.17,
+          "turn1_bleed_after_ack_bytes": 0,
+          "turn2_stt_text": "What is the weather like in Lagos?",
+          "turn2_stt_final_to_first_ws_audio_ms": 449.79,
+          "turn2_audio_bytes": 418560,
+          "erle_db": 24.21,
+          "erle_active_frames": 99,
+          "aec_converged": true,
+          "last_echo_lag_ms": 19.0,
+          "ec_delta": {
+            "frames": 380,
+            "level_gated": 56,
+            "level_unlocked": 0,
+            "suppressed": 0,
+            "fg_copies": 2
+          }
+        }
+      ]
+    }
+  ]
+}

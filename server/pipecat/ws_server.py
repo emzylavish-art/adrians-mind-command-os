@@ -726,11 +726,13 @@ def build_ws_processors(
             ser.on_audio_out = ec_proc.ref.write
             ser.on_interruption = ec_proc.ref.cut
 
-            def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc) -> None:
+            def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc, _mon=monitor) -> None:
                 if hasattr(_ec, "reset"):
                     _ec.reset(clear_ref=True)
                 else:
                     _ec.ref.cut()
+                if _mon is not None:
+                    _mon.speaking = False
                 if _bi is not None and hasattr(_bi, "reset"):
                     _bi.reset()
 
