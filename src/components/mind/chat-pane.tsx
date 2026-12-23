@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, unambiguousToolReceiptIds } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, unambiguousToolReceiptIds, useChatReplyCopy } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -380,8 +380,7 @@ export function ChatPane({
   const [context, setContext] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const { copiedReply, copyError, copyReply } = useChatReplyCopy(active?.id);
   const [dismissedMessages, setDismissedMessages] = useState<Set<string>>(() => new Set());
   const [chromeNote, setChromeNote] = useState(
     "Voice chrome preview. Dictate uses this chat’s microphone. Speak, the live bar, and voice mode do not connect a provider.",
@@ -719,7 +718,7 @@ export function ChatPane({
             return (
             <article key={msg.id} id={"message-" + msg.id} tabIndex={-1} className={`turn w-full max-w-none px-1 py-2 text-sm ${msg.role === "user" ? "turn-user" : "turn-assistant"}`}>
               <p className="mb-1 text-xs text-muted">{msg.role === "user" ? "You" : [msg.provider, msg.model].filter(Boolean).join(" · ") || "Assistant · model unreported"} · {stamp(msg.at)}</p>
-              {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void navigator.clipboard?.writeText(msg.partialReply!).then(() => setCopiedId(msg.id)).catch(() => setCopyError("Copy failed. Select the text and copy it manually.")); }}>{copiedId === msg.id ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
+              {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void copyReply(msg.id, "partial", msg.partialReply!); }}>{copiedReply?.id === msg.id && copiedReply.kind === "partial" ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
               {msg.delivery && !(busy && msg.delivery === "submitted" && last?.id === msg.id) && (
                 <p className="mb-1 text-xs text-muted" role="status">
                   {msg.deliveryRoute && <span>Requested {msg.deliveryRoute.provider} · {msg.deliveryRoute.model ?? msg.deliveryRoute.tier}. </span>}
@@ -779,15 +778,9 @@ export function ChatPane({
                 <button
                   type="button"
                   className="min-h-11 rounded-full px-3 text-xs"
-                  onClick={() => {
-                    setCopyError(null);
-                    if (!navigator.clipboard) { setCopyError("Clipboard is unavailable. Select the text and copy it manually."); return; }
-                    void navigator.clipboard.writeText(msg.content).then(() => {
-                      setCopiedId(msg.id);
-                    }).catch(() => { setCopiedId(null); setCopyError("Copy failed. Select the text and copy it manually."); });
-                  }}
+                  onClick={() => { void copyReply(msg.id, "message", msg.content); }}
                 >
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{copiedId === msg.id ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}{copiedId === msg.id ? "Copied" : "Copy"}</span>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{copiedReply?.id === msg.id && copiedReply.kind === "message" ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}{copiedReply?.id === msg.id && copiedReply.kind === "message" ? "Copied" : "Copy"}</span>
                 </button>
                 {msg.role === "assistant" && (
                   <button type="button" className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs" onClick={() => (speaking && speakingMessageId === msg.id ? onStopSpeak?.() : onSpeak(msg.content, msg.id))}>
