@@ -17,13 +17,18 @@ function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
   const buffer = new ArrayBuffer(input.length * 2);
   const view = new DataView(buffer);
   for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i]!));
+    const raw = input[i]!;
+    const s = Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
     view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
   }
   return buffer;
 }
 
 function downsample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
+  if (input.length === 0) return new Float32Array(0);
+  if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
+    return input;
+  }
   if (fromRate === toRate) return input;
   const ratio = fromRate / toRate;
   const outLen = Math.max(1, Math.floor(input.length / ratio));
@@ -35,13 +40,32 @@ function downsample(input: Float32Array, fromRate: number, toRate: number): Floa
   return out;
 }
 
+function stopMediaTracks(media: MediaStream | null | undefined) {
+  if (!media) return;
+  try {
+    for (const track of media.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export class LiveMicStream {
   private media: MediaStream | null = null;
   private audioCtx: AudioContext | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private processor: ScriptProcessorNode | null = null;
+  private silentGain: GainNode | null = null;
+  private trackCleanups: Array<() => void> = [];
   private muted = false;
   private running = false;
+  private runGen = 0;
+  private startPromise: Promise<void> | null = null;
   private handlers: MicStreamHandlers;
   private sampleRate: number;
   private getUserMediaImpl?: typeof navigator.mediaDevices.getUserMedia;
@@ -78,8 +102,20 @@ export class LiveMicStream {
     }
   }
 
-  async start() {
-    if (this.running) return;
+  start(): Promise<void> {
+    if (this.running) return Promise.resolve();
+    if (this.startPromise) return this.startPromise;
+    const myGen = ++this.runGen;
+    const pending = this.startInternal(myGen).finally(() => {
+      if (this.startPromise === pending) {
+        this.startPromise = null;
+      }
+    });
+    this.startPromise = pending;
+    return pending;
+  }
+
+  private async startInternal(myGen: number): Promise<void> {
     const gum =
       this.getUserMediaImpl ??
       (typeof navigator !== "undefined" ? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices) : undefined);
@@ -95,61 +131,183 @@ export class LiveMicStream {
         },
       });
     } catch (err) {
-      this.handlers.onError?.(err);
+      if (this.runGen === myGen) {
+        this.handlers.onError?.(err);
+      }
       throw err;
     }
-    this.media = media;
-    const Ctx =
-      (globalThis as unknown as { AudioContext?: typeof AudioContext }).AudioContext ??
-      (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) throw new Error("This browser has no AudioContext.");
-    this.audioCtx = new Ctx();
-    if (this.audioCtx.state === "suspended") {
-      await this.audioCtx.resume().catch(() => undefined);
+
+    // Cancelled via stop() while getUserMedia was pending — release tracks immediately.
+    if (this.runGen !== myGen) {
+      stopMediaTracks(media);
+      return;
     }
-    this.source = this.audioCtx.createMediaStreamSource(media);
-    // ScriptProcessor fallback (AudioWorklet needs a separate module URL).
-    this.processor = this.audioCtx.createScriptProcessor(4096, 1, 1);
-    this.processor.onaudioprocess = (ev) => {
-      if (!this.running) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      const level = rmsFromFloatSamples(input);
-      this.handlers.onLevel?.(level);
-      if (this.muted) return;
-      const fromRate = this.audioCtx?.sampleRate ?? this.sampleRate;
-      const down = downsample(input, fromRate, this.sampleRate);
-      const pcm = floatTo16BitPCM(down);
-      this.appendedBytes += pcm.byteLength;
-      // Cap accounting so a 30-minute session does not grow counters unboundedly in tests/metrics.
-      if (this.appendedBytes > LiveMicStream.MAX_APPENDED_BYTES_HINT * 30) this.appendedBytes = 0;
-      this.handlers.onPcm16?.(pcm);
-    };
-    this.source.connect(this.processor);
-    // Keep processor alive without audible feedback loop.
-    const silent = this.audioCtx.createGain();
-    silent.gain.value = 0;
-    this.processor.connect(silent);
-    silent.connect(this.audioCtx.destination);
-    this.running = true;
+
+    let ctx: AudioContext | null = null;
+    let source: MediaStreamAudioSourceNode | null = null;
+    let processor: ScriptProcessorNode | null = null;
+    let silent: GainNode | null = null;
+
+    try {
+      const tracks = typeof media.getTracks === "function" ? media.getTracks() : [];
+      if (tracks.length > 0 && tracks.every((t) => t.readyState === "ended")) {
+        throw Object.assign(new Error("Microphone track already ended."), { name: "NotReadableError" });
+      }
+
+      const Ctx =
+        (globalThis as unknown as { AudioContext?: typeof AudioContext }).AudioContext ??
+        (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) throw new Error("This browser has no AudioContext.");
+      ctx = new Ctx();
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => undefined);
+      }
+
+      // Cancelled via stop() while AudioContext.resume() was pending.
+      if (this.runGen !== myGen) {
+        stopMediaTracks(media);
+        if (ctx.state !== "closed") void ctx.close().catch(() => undefined);
+        return;
+      }
+
+      if (tracks.length > 0 && tracks.every((t) => t.readyState === "ended")) {
+        throw Object.assign(new Error("Microphone track ended before capture started."), { name: "NotReadableError" });
+      }
+
+      source = ctx.createMediaStreamSource(media);
+      // ScriptProcessor fallback (AudioWorklet needs a separate module URL).
+      processor = ctx.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (ev) => {
+        if (!this.running || this.runGen !== myGen) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const level = rmsFromFloatSamples(input);
+        this.handlers.onLevel?.(level);
+        if (this.muted) return;
+        const fromRate = this.audioCtx?.sampleRate ?? this.sampleRate;
+        const down = downsample(input, fromRate, this.sampleRate);
+        if (down.length === 0) return;
+        const pcm = floatTo16BitPCM(down);
+        this.appendedBytes += pcm.byteLength;
+        // Cap accounting so a 30-minute session does not grow counters unboundedly in tests/metrics.
+        if (this.appendedBytes > LiveMicStream.MAX_APPENDED_BYTES_HINT * 30) this.appendedBytes = 0;
+        this.handlers.onPcm16?.(pcm);
+      };
+      source.connect(processor);
+      // Keep processor alive without audible feedback loop.
+      silent = ctx.createGain();
+      silent.gain.value = 0;
+      processor.connect(silent);
+      silent.connect(ctx.destination);
+
+      this.media = media;
+      this.audioCtx = ctx;
+      this.source = source;
+      this.processor = processor;
+      this.silentGain = silent;
+      this.trackCleanups = [];
+
+      const onTrackEnded = () => {
+        if (this.runGen !== myGen || !this.running) return;
+        this.stop();
+        this.handlers.onError?.(
+          Object.assign(new Error("Microphone track ended unexpectedly."), { name: "NotReadableError" }),
+        );
+      };
+      for (const track of tracks) {
+        if (typeof track.addEventListener === "function") {
+          track.addEventListener("ended", onTrackEnded);
+          this.trackCleanups.push(() => {
+            try {
+              track.removeEventListener?.("ended", onTrackEnded);
+            } catch {
+              /* ignore */
+            }
+          });
+        }
+      }
+
+      this.running = true;
+    } catch (err) {
+      if (processor) {
+        processor.onaudioprocess = null;
+        try {
+          processor.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (source) {
+        try {
+          source.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (silent) {
+        try {
+          silent.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }
+      stopMediaTracks(media);
+      if (ctx && ctx.state !== "closed") {
+        void ctx.close().catch(() => undefined);
+      }
+      if (this.runGen === myGen) {
+        this.handlers.onError?.(err);
+      }
+      throw err;
+    }
   }
 
   stop() {
+    this.runGen++;
+    this.startPromise = null;
     this.running = false;
     this.muted = false;
     this.appendedBytes = 0;
-    this.handlers.onLevel?.(0);
     try {
-      this.processor?.disconnect();
-      this.source?.disconnect();
+      this.handlers.onLevel?.(0);
     } catch {
       /* ignore */
     }
-    this.processor = null;
-    this.source = null;
-    this.media?.getTracks().forEach((t) => t.stop());
+    const cleanups = this.trackCleanups;
+    this.trackCleanups = [];
+    for (const cleanup of cleanups) cleanup();
+
+    if (this.processor) {
+      this.processor.onaudioprocess = null;
+      try {
+        this.processor.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.processor = null;
+    }
+    if (this.source) {
+      try {
+        this.source.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.source = null;
+    }
+    if (this.silentGain) {
+      try {
+        this.silentGain.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.silentGain = null;
+    }
+    stopMediaTracks(this.media);
     this.media = null;
-    void this.audioCtx?.close().catch(() => undefined);
+    const ctx = this.audioCtx;
     this.audioCtx = null;
+    if (ctx && ctx.state !== "closed") {
+      void ctx.close().catch(() => undefined);
+    }
   }
 }
 

@@ -28,7 +28,7 @@ describe("speaker-gain volume store", () => {
   });
 });
 
-describe("LiveSpeakerGain sample-rate propagation", () => {
+describe("LiveSpeakerGain sample-rate propagation and barge-in hardening", () => {
   it("creates AudioBuffers at the caller sample rate (8 kHz, 16 kHz) and defaults to 24 kHz", async () => {
     const seenRates: number[] = [];
     const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
@@ -36,7 +36,7 @@ describe("LiveSpeakerGain sample-rate propagation", () => {
       state = "running";
       destination = {};
       createGain() {
-        return { gain: { value: 1 }, connect() {} };
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
       }
       createBuffer(_ch: number, len: number, sr: number) {
         seenRates.push(sr);
@@ -48,6 +48,7 @@ describe("LiveSpeakerGain sample-rate propagation", () => {
           buffer: null as unknown,
           onended: null as null | (() => void),
           connect() {},
+          disconnect() {},
           start() {
             queueMicrotask(() => src.onended?.());
           },
@@ -68,6 +69,129 @@ describe("LiveSpeakerGain sample-rate propagation", () => {
       await sp.playPcm16Base64(pcm, 8_000);
       await sp.playPcm16Base64(pcm, Number.NaN);
       assert.deepEqual(seenRates, [24_000, 16_000, 8_000, 24_000]);
+      sp.dispose();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("resolves pending playback promises on barge-in interrupt() and aborts if interrupted during resume()", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let resolveResume!: () => void;
+    let startedSources = 0;
+    let stoppedSources = 0;
+    let disconnectedSources = 0;
+
+    class FakeAudioContext {
+      state: AudioContextState = "suspended";
+      destination = {};
+      resume() {
+        return new Promise<void>((r) => {
+          resolveResume = () => {
+            this.state = "running";
+            r();
+          };
+        });
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      createBuffer(_ch: number, len: number) {
+        const data = new Float32Array(len);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          connect() {},
+          disconnect() {
+            disconnectedSources++;
+          },
+          start() {
+            startedSources++;
+            // Intentionally never fires onended on its own — must resolve via interrupt().
+          },
+          stop() {
+            stoppedSources++;
+          },
+        };
+      }
+      async close() {
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array([500, -500, 500, -500]).buffer).toString("base64");
+
+      // 1. interrupt() while ctx.resume() is pending prevents starting any source or leaving isPlaying=true.
+      const p1 = sp.playPcm16Base64(pcm);
+      sp.interrupt();
+      resolveResume();
+      await p1;
+      assert.equal(startedSources, 0);
+      assert.equal(sp.isPlaying, false);
+
+      // 2. interrupt() during active playback stops/disconnects source AND resolves awaited promise.
+      const p2 = sp.playPcm16Base64(pcm);
+      await Promise.resolve();
+      assert.equal(startedSources, 1);
+      assert.equal(sp.isPlaying, true);
+      sp.interrupt();
+      await p2; // Would hang forever before Cycle 504 fix.
+      assert.equal(stoppedSources, 1);
+      assert.equal(disconnectedSources, 1);
+      assert.equal(sp.isPlaying, false);
+
+      sp.dispose();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("cleans up source and resets isPlaying when source.start() throws", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let disconnected = 0;
+
+    class ThrowingStartContext {
+      state: AudioContextState = "running";
+      destination = {};
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      createBuffer(_ch: number, len: number) {
+        const data = new Float32Array(len);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          connect() {},
+          disconnect() {
+            disconnected++;
+          },
+          start() {
+            throw new Error("InvalidStateError");
+          },
+          stop() {},
+        };
+      }
+      async close() {
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = ThrowingStartContext;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array([100, -100]).buffer).toString("base64");
+      await sp.playPcm16Base64(pcm);
+      assert.equal(sp.isPlaying, false);
+      assert.equal(disconnected, 1);
       sp.dispose();
     } finally {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;

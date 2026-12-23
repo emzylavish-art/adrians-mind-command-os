@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { bufferToBase64, LiveMicStream } from "./mic-stream.ts";
+
+type FakeTrack = {
+  readyState: "live" | "ended";
+  stopped: boolean;
+  listeners: Map<string, Set<() => void>>;
+  stop: () => void;
+  addEventListener: (ev: string, fn: () => void) => void;
+  removeEventListener: (ev: string, fn: () => void) => void;
+  emitEnded: () => void;
+};
+
+function makeFakeTrack(): FakeTrack {
+  const listeners = new Map<string, Set<() => void>>();
+  const track: FakeTrack = {
+    readyState: "live",
+    stopped: false,
+    listeners,
+    stop() {
+      track.stopped = true;
+      track.readyState = "ended";
+    },
+    addEventListener(ev: string, fn: () => void) {
+      if (!listeners.has(ev)) listeners.set(ev, new Set());
+      listeners.get(ev)!.add(fn);
+    },
+    removeEventListener(ev: string, fn: () => void) {
+      listeners.get(ev)?.delete(fn);
+    },
+    emitEnded() {
+      track.readyState = "ended";
+      for (const fn of [...(listeners.get("ended") ?? [])]) fn();
+    },
+  };
+  return track;
+}
+
+function makeFakeStream(track: FakeTrack): MediaStream {
+  return { getTracks: () => [track] } as unknown as MediaStream;
+}
+
+describe("LiveMicStream lifecycle and teardown hardening", () => {
+  it("deduplicates concurrent start() calls and releases tracks when stop() races getUserMedia", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let ctxCount = 0;
+    let closedCount = 0;
+    let disconnectedNodes = 0;
+
+    class FakeAudioContext {
+      state: AudioContextState = "running";
+      sampleRate = 48_000;
+      destination = {};
+      constructor() {
+        ctxCount++;
+      }
+      createMediaStreamSource() {
+        return {
+          connect() {},
+          disconnect() {
+            disconnectedNodes++;
+          },
+        };
+      }
+      createScriptProcessor() {
+        return {
+          onaudioprocess: null as null | ((ev: unknown) => void),
+          connect() {},
+          disconnect() {
+            disconnectedNodes++;
+          },
+        };
+      }
+      createGain() {
+        return {
+          gain: { value: 1 },
+          connect() {},
+          disconnect() {
+            disconnectedNodes++;
+          },
+        };
+      }
+      async close() {
+        this.state = "closed";
+        closedCount++;
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    try {
+      // 1. Concurrent start() only invokes getUserMedia once.
+      let gumCalls = 0;
+      let resolveGum!: (s: MediaStream) => void;
+      const track1 = makeFakeTrack();
+      const mic1 = new LiveMicStream(
+        {},
+        {
+          sampleRate: 24_000,
+          getUserMediaImpl: () => {
+            gumCalls++;
+            return new Promise<MediaStream>((r) => {
+              resolveGum = r;
+            });
+          },
+        },
+      );
+      const p1 = mic1.start();
+      const p2 = mic1.start();
+      assert.equal(gumCalls, 1);
+      resolveGum(makeFakeStream(track1));
+      await Promise.all([p1, p2]);
+      assert.equal(mic1.isRunning, true);
+      assert.equal(ctxCount, 1);
+      mic1.stop();
+      assert.equal(mic1.isRunning, false);
+      assert.equal(track1.stopped, true);
+      assert.equal(closedCount, 1);
+      assert.equal(disconnectedNodes, 3); // processor + source + silentGain
+
+      // 2. stop() called while getUserMedia is pending immediately stops the track on resolution.
+      let resolveGum2!: (s: MediaStream) => void;
+      const track2 = makeFakeTrack();
+      const mic2 = new LiveMicStream(
+        {},
+        {
+          getUserMediaImpl: () =>
+            new Promise<MediaStream>((r) => {
+              resolveGum2 = r;
+            }),
+        },
+      );
+      const p3 = mic2.start();
+      mic2.stop();
+      resolveGum2(makeFakeStream(track2));
+      await p3;
+      assert.equal(mic2.isRunning, false);
+      assert.equal(track2.stopped, true);
+      assert.equal(ctxCount, 1); // Never created AudioContext after cancel
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("stops tracks and closes AudioContext when setup fails or stop() races resume()", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    const errors: unknown[] = [];
+
+    // 1. Missing AudioContext still stops the acquired MediaStream track.
+    (globalThis as { AudioContext?: unknown }).AudioContext = undefined;
+    try {
+      const trackNoCtx = makeFakeTrack();
+      const mic = new LiveMicStream(
+        { onError: (e) => errors.push(e) },
+        { getUserMediaImpl: async () => makeFakeStream(trackNoCtx) },
+      );
+      await assert.rejects(() => mic.start(), /No AudioContext|no AudioContext/i);
+      assert.equal(trackNoCtx.stopped, true);
+      assert.equal(mic.isRunning, false);
+      assert.equal(errors.length, 1);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+
+    // 2. stop() during suspended AudioContext.resume() cleans up both track and context.
+    let resolveResume!: () => void;
+    let ctxClosed = false;
+    class SuspendedAudioContext {
+      state: AudioContextState = "suspended";
+      sampleRate = 24_000;
+      destination = {};
+      resume() {
+        return new Promise<void>((r) => {
+          resolveResume = () => {
+            this.state = "running";
+            r();
+          };
+        });
+      }
+      createMediaStreamSource() {
+        throw new Error("should not create source after cancel");
+      }
+      async close() {
+        this.state = "closed";
+        ctxClosed = true;
+      }
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = SuspendedAudioContext;
+    try {
+      const trackResume = makeFakeTrack();
+      const mic = new LiveMicStream(
+        {},
+        { getUserMediaImpl: async () => makeFakeStream(trackResume) },
+      );
+      const startP = mic.start();
+      await Promise.resolve();
+      await Promise.resolve();
+      mic.stop();
+      resolveResume();
+      await startP;
+      assert.equal(mic.isRunning, false);
+      assert.equal(trackResume.stopped, true);
+      assert.equal(ctxClosed, true);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+
+  it("handles external track ended events, mute gating, NaN samples, and PCM base64 encoding", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let capturedOnAudioProcess: null | ((ev: { inputBuffer: { getChannelData: (c: number) => Float32Array } }) => void) = null;
+    const pcmChunks: ArrayBuffer[] = [];
+    const levels: number[] = [];
+    const errors: unknown[] = [];
+
+    class FakeAudioContext {
+      state: AudioContextState = "running";
+      sampleRate = 48_000;
+      destination = {};
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        const proc = {
+          get onaudioprocess() {
+            return capturedOnAudioProcess;
+          },
+          set onaudioprocess(fn: typeof capturedOnAudioProcess) {
+            capturedOnAudioProcess = fn;
+          },
+          connect() {},
+          disconnect() {},
+        };
+        return proc;
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      async close() {
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    try {
+      const track = makeFakeTrack();
+      const mic = new LiveMicStream(
+        {
+          onPcm16: (b) => pcmChunks.push(b),
+          onLevel: (l) => levels.push(l),
+          onError: (e) => errors.push(e),
+        },
+        { sampleRate: 24_000, getUserMediaImpl: async () => makeFakeStream(track) },
+      );
+      await mic.start();
+      assert.ok(capturedOnAudioProcess);
+
+      // Unmuted frame: 48k -> 24k downsamples 4 samples to 2 samples (4 bytes), sanitizes NaN -> 0.
+      capturedOnAudioProcess({
+        inputBuffer: { getChannelData: () => new Float32Array([0.5, 0.25, Number.NaN, -1.0]) },
+      });
+      assert.equal(pcmChunks.length, 1);
+      assert.equal(pcmChunks[0]!.byteLength, 4);
+      const view = new DataView(pcmChunks[0]!);
+      assert.equal(view.getInt16(0, true), Math.trunc(0.5 * 0x7fff));
+      assert.equal(view.getInt16(2, true), 0);
+      assert.equal(bufferToBase64(pcmChunks[0]!), Buffer.from(pcmChunks[0]!).toString("base64"));
+
+      // Muted frame does not append PCM.
+      mic.setMuted(true);
+      capturedOnAudioProcess({
+        inputBuffer: { getChannelData: () => new Float32Array([0.5, 0.5, 0.5, 0.5]) },
+      });
+      assert.equal(pcmChunks.length, 1);
+
+      // External track ended stops stream cleanly and notifies onError once.
+      track.emitEnded();
+      assert.equal(mic.isRunning, false);
+      assert.equal(capturedOnAudioProcess, null);
+      assert.equal(errors.length, 1);
+      assert.equal((errors[0] as { name?: string }).name, "NotReadableError");
+      assert.equal(levels[levels.length - 1], 0);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
+});

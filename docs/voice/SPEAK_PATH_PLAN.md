@@ -2693,3 +2693,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, and `frame-capture`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 487.9 ms, `pipecat_ws` 12.9 ms, `whisper_loop` 4.2 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 161.2 ms).
 - **Honest scope note**: Cycle 503 unit tests run in Node with synthetic browser media/DOM fakes (no real hardware camera or mounted React DOM); the live loopback tests inside the 102-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 10.7% < 90%; not pushed).
+
+### Cycle 504 (20261223T233740Z) — `mic-stream.ts` & `speaker-gain.ts` Audio Lifecycle, Barge-In & Teardown Hardening
+- **Changes**:
+  - `src/lib/mind/voice-live/mic-stream.ts`:
+    1. Added generation counter (`runGen`) and in-flight `startPromise` deduplication so concurrent `start()` calls never invoke `getUserMedia` twice or leak a second `MediaStream`/`AudioContext`.
+    2. Handled `stop()` racing `getUserMedia()` or suspended `AudioContext.resume()`: stops newly acquired tracks and closes the context immediately on cancellation without entering `running = true`.
+    3. Wrapped post-`getUserMedia` audio graph setup in `try / catch` so missing `AudioContext`, already-ended tracks, or node creation failures always stop tracks, disconnect nodes, close the context, and report via `onError`.
+    4. Tracked and disconnected `silentGain` alongside `processor` (clearing `onaudioprocess = null`) and `source` in separate `try / catch` blocks; added external track `"ended"` listener (handling USB mic unplug / OS permission revocation) with cleanup on `stop()`.
+    5. Guarded `downsample()` on empty input / non-positive rates and `floatTo16BitPCM()` against `NaN`/`Infinity` samples.
+  - `src/lib/mind/voice-live/speaker-gain.ts`:
+    1. Added `playGen` generation counter and `pendingResolvers` tracking so `interrupt()` immediately resolves any awaited `playPcm16Base64()` promises (eliminating permanent promise hangs on barge-in) and disconnects each `AudioBufferSourceNode` at most once.
+    2. Checked `playGen` and context state after `await ctx.resume()` so barge-in `interrupt()` or `dispose()` during suspended-context resume never starts a stale source or leaves `isPlaying = true`.
+    3. Ensured `source.start()` exceptions remove the source, disconnect it, and reset `isPlaying = false`; disconnected `gain` and guarded `ctx.state !== "closed"` in `dispose()`.
+- **Tests**:
+  - `src/lib/mind/voice-live/mic-stream.test.ts`: Added 3 deterministic unit tests covering concurrent `start()` deduplication, `stop()` racing `getUserMedia` and suspended `AudioContext.resume()`, missing-`AudioContext` track cleanup, external track `"ended"` handling, mute gating, `NaN` sanitization, and `bufferToBase64`.
+  - `src/lib/mind/voice-live/speaker-gain.test.ts`: Added 2 deterministic unit tests covering barge-in `interrupt()` during `ctx.resume()` and active playback (verifying promise resolution and single disconnect) and `source.start()` throw cleanup.
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/speaker-gain.test.ts src/components/mind/live-voice-bar/frame-capture.test.ts src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **109/109 passed across 13 suites in 65.86 s** (0 failures; `mic-stream.test.ts` + `speaker-gain.test.ts` 7/7).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `frame-capture`, `mic-stream`, and `speaker-gain`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 405.9 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.3 ms).
+- **Honest scope note**: Cycle 504 unit tests run in Node with synthetic Web Audio / `MediaStream` fakes (no real hardware mic/speaker); the live loopback tests inside the 109-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 10.9% < 90%; not pushed).

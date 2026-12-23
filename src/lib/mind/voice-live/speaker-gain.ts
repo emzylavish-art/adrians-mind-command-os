@@ -44,13 +44,14 @@ export class LiveSpeakerGain {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private sources: AudioBufferSourceNode[] = [];
+  private pendingResolvers: Set<() => void> = new Set();
   private volume = 1;
   private muted = false;
   private playing = false;
-  private stopped = false;
+  private playGen = 0;
 
   constructor(initialVolume = 1) {
-    this.volume = Math.max(0, Math.min(1, initialVolume));
+    this.volume = Math.max(0, Math.min(1, Number.isFinite(initialVolume) ? initialVolume : 1));
   }
 
   get isPlaying() {
@@ -71,11 +72,13 @@ export class LiveSpeakerGain {
       (globalThis as unknown as { AudioContext?: typeof AudioContext }).AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) throw new Error("This browser has no audio output.");
-    this.ctx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
-    this.gain = this.ctx.createGain();
-    this.gain.gain.value = this.muted ? 0 : this.volume;
-    this.gain.connect(this.ctx.destination);
-    return { ctx: this.ctx, gain: this.gain };
+    const ctx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
+    const gain = ctx.createGain();
+    gain.gain.value = this.muted ? 0 : this.volume;
+    gain.connect(ctx.destination);
+    this.ctx = ctx;
+    this.gain = gain;
+    return { ctx, gain };
   }
 
   setMuted(next: boolean) {
@@ -95,25 +98,45 @@ export class LiveSpeakerGain {
   }
 
   interrupt() {
-    this.stopped = true;
+    this.playGen++;
     this.playing = false;
-    for (const source of this.sources) {
+    const activeSources = this.sources;
+    this.sources = [];
+    for (const source of activeSources) {
+      source.onended = null;
       try {
-        source.onended = null;
         source.stop();
       } catch {
         /* ignore */
       }
+      try {
+        source.disconnect?.();
+      } catch {
+        /* ignore */
+      }
     }
-    this.sources = [];
+    const resolvers = [...this.pendingResolvers];
+    this.pendingResolvers.clear();
+    for (const resolve of resolvers) {
+      try {
+        resolve();
+      } catch {
+        /* ignore */
+      }
+    }
     sharedAudioOutput.interrupt();
   }
 
   async playPcm16Base64(b64: string, sampleRate: number = REALTIME_SAMPLE_RATE) {
     if (!b64) return;
-    this.stopped = false;
+    const myGen = this.playGen;
     const { ctx, gain } = this.ensure();
-    if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
+    if (ctx.state === "suspended") {
+      await ctx.resume().catch(() => undefined);
+    }
+    // Barge-in interrupt() or dispose() occurred while waiting for AudioContext.resume().
+    if (this.playGen !== myGen || this.ctx !== ctx || ctx.state === "closed") return;
+
     const bytes = decodeBase64(b64);
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 2));
@@ -129,27 +152,53 @@ export class LiveSpeakerGain {
     this.sources.push(source);
     this.playing = true;
     await new Promise<void>((resolve) => {
-      source.onended = () => {
-        this.sources = this.sources.filter((s) => s !== source);
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        this.pendingResolvers.delete(finish);
+        source.onended = null;
+        const idx = this.sources.indexOf(source);
+        if (idx !== -1) {
+          this.sources.splice(idx, 1);
+          try {
+            source.disconnect?.();
+          } catch {
+            /* ignore */
+          }
+        }
         if (this.sources.length === 0) this.playing = false;
         resolve();
       };
+      this.pendingResolvers.add(finish);
+      source.onended = finish;
+      if (this.playGen !== myGen) {
+        finish();
+        return;
+      }
       try {
-        if (this.stopped) {
-          resolve();
-          return;
-        }
         source.start();
       } catch {
-        resolve();
+        finish();
       }
     });
   }
 
   dispose() {
     this.interrupt();
-    void this.ctx?.close().catch(() => undefined);
-    this.ctx = null;
+    const gain = this.gain;
+    const ctx = this.ctx;
     this.gain = null;
+    this.ctx = null;
+    if (gain) {
+      try {
+        gain.disconnect?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (ctx && ctx.state !== "closed") {
+      void ctx.close().catch(() => undefined);
+    }
   }
 }
