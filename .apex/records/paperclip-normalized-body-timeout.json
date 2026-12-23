@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Paperclip health, agent, and heartbeat successful responses whose text body reads normalize a request-deadline abort into another error type must still count as a timeout outage when the effective request signal carries TimeoutError.",
+  "constraints": "Preserve pinned HTTPS transport, 10-second per-request deadline, ordinary malformed 2xx answer settlement, non-retryable refusal semantics, and no agent-live claims from incomplete responses.",
+  "sourceOfTruth": "src/lib/mind/paperclip-bridge.server.ts getJson and getPaperclipSnapshot; src/lib/mind/paperclip-bridge.server.test.ts; docs/integrations/resilience.md.",
+  "scope": "Compose optional caller signal with each existing 10-second pinned request timeout, pass it to requestFn, and inspect the effective signal reason in body-read catch; verify a half-open normalized TypeError outage.",
+  "acceptanceCriteria": [
+    "A normalized TypeError during Paperclip 2xx body read with TimeoutError signal reason is returned as transport status 408 and reopens half-open breaker.",
+    "Direct TimeoutError body handling and ordinary non-timeout malformed 2xx remain unchanged.",
+    "Focused Paperclip tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "getPaperclipSnapshot accepts an optional signal and passes it through every health/agent/heartbeat getJson call. getJson composes caller signal with the current 10-second timeout and classifies direct TimeoutError or effective TimeoutError reason as status 408, which existing breaker settlement records as outage. Added a deterministic half-open request that aborts with TimeoutError and throws TypeError.",
+    "files": [
+      "src/lib/mind/paperclip-bridge.server.ts",
+      "src/lib/mind/paperclip-bridge.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/paperclip-bridge.server.test.ts -> 7 pass, 0 fail",
+    "Pre-fix proof: restore prior Paperclip server implementation -> normalized abort closes half-open breaker (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Optional signal is additive; malformed non-timeout 2xx payloads remain answered and do not increment outage count."
+}

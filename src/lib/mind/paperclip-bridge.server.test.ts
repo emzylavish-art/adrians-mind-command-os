@@ -127,5 +127,16 @@ describe("paperclip body-read timeout outage", () => {
     });
     assert.equal(timedOut.state, "unavailable");
     assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "open", "a 2xx body timeout is an outage, not a malformed answer");
+    clock = Date.parse(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalized = await getPaperclipSnapshot(env, {
+      pin, circuits, signal: controller.signal,
+      request: async () => ({ ok: true, status: 200, text: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      } }),
+    });
+    assert.equal(normalized.state, "unavailable");
+    assert.equal(circuits.snapshot(PAPERCLIP_CIRCUIT_KEY)?.state, "open", "normalized body timeout must reopen the trial");
   });
 });
