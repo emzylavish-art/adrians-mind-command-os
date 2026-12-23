@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make Fleet execution evidence and delegated results structurally traceable to the exact run, planned operation, and bounded assignment before downstream steps or parent runs may consume them.",
+  "constraints": "Continue on dashboard/evolution-5h at clean, remote-synced HEAD d661cafa2e39d04ce8aa5abbc4ef9618c8d8b189. Preserve the Fleet tool allowlist, approvals, one-level delegation, project/memory ceilings, in-flight/outcome-unknown fencing, and the rule that execution results do not verify task objectives. Do not add providers, services, credentials, or provider settings. Do not merge or deploy. This is a bounded implementation slice, not completion of the broader specialist policy/result-claim backlog or runtime/configuration/connectivity readiness item.",
+  "sourceOfTruth": "In /home/user/adrians-mind-command-os, readStepResults() schema-validates result rows but readFleet() does not bind each result stepId/tool/id to the run's normalized plan. tickFleet() currently accepts delegated children based on completed state and concatenates child.result without requiring complete plan-bound step evidence. Delegation assignments are not canonicalized after automatic selection, and child records spread the parent's assignment list.",
+  "scope": "Cross-bind retained step-result evidence to one normalized plan step with matching tool and an exact run/step-linked result ID; discard legacy step-only, malformed, duplicate, mismatched, or unsupported result claims. Prevent dependent steps and delegated parents from consuming invalid evidence. Persist the effective delegation assignment after child creation, avoid inheriting parent assignments into children, and only aggregate child outputs when each unique expected child matches its goal, exact assignment, project/memory/tool ceiling, deterministic plan, completion position, and complete plan-bound evidence. Build parent output from validated per-step evidence, not the child freeform result string. Keep semantic truth and objective verification explicitly unclaimed.",
+  "acceptanceCriteria": [
+    "readFleet retains strict step results only when each result binds uniquely to a normalized plan step with the exact planned tool and run/step-linked identity; step-only legacy IDs, malformed rows, duplicates, unknown steps, wrong tools, and wrong-run results cannot satisfy dependencies.",
+    "Delegation persists the effective assignments that produced its children and does not copy a parent assignment list into child runs.",
+    "A delegated parent accepts results only from the exact expected child set and only when every child matches its assigned goal/agent/scope/plan and has one valid result for every planned step; malformed or incomplete claims fail closed and child.result text alone is never trusted.",
+    "Valid delegated outputs still advance through normal Fleet behavior, preserve the one-level capability ceiling, and remain unverified as to objective truth.",
+    "Add deterministic regression coverage for run-linked IDs and rejected step-only legacy IDs, malformed/mismatched/duplicate evidence, blocked dependent execution, persisted and exact assignments, successful evidence-derived delegation, and forged/incomplete delegated completion. Document the partial boundary and keep the broad P1 specialist and runtime-readiness items open.",
+    "Run focused regression tests, scoped TypeScript/ESLint, build and repository gates as justified; review exact staged diff, commit and push without force, then verify local and remote branch heads. No merge or deployment."
+  ],
+  "implementation": {
+    "summary": "Implemented plan/run/tool-bound Fleet step evidence and fail-closed delegated result aggregation. The parent persists effective child assignments; child runs do not inherit the parent's assignment list; completed parents consume complete per-step evidence instead of child.result summaries. This partial progress is not semantic result verification or completion of the wider P1 backlog items.",
+    "files": [
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/fleet-contracts.ts",
+      "src/lib/mind/fleet-contract.test.ts",
+      "src/lib/mind/fleet-contracts.test.ts",
+      "src/lib/mind/fleet.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md",
+      "docs/IMPLEMENTATION_BACKLOG.md"
+    ]
+  },
+  "verification": [
+    "PASS — Focused Fleet contract, persisted-data, execution, and audit/recovery suites: 98/98 tests using the temporary TypeScript transpile loader; external/model/claim-fence regressions: 63/63. The temporary loader files were removed after verification.",
+    "PASS — Scoped TypeScript check for Fleet implementation/contracts and focused tests; targeted ESLint on all changed Fleet TypeScript files.",
+    "PASS — Production build completed; existing Vite/Rolldown externalization, chunk-size, module-directive, and direct-eval warnings remain.",
+    "PASS — npm run check:architecture reported no violations; npm run apex:skill:check verified all required entry points.",
+    "PASS — git diff --check and APEX JSON parsing; staged APEX engineering guard passed with exact coverage of all five changed engineering files.",
+    "PENDING — Final staged-diff review, non-force commit/push, and remote-head verification."
+  ],
+  "risks": "Cross-binding proves structural relationship to the locally persisted plan, not who produced the persisted data or whether provider/model text is factually correct. Delegated/model outputs remain untrusted content; objective completion stays unverified unless an independent verification path says otherwise. Legacy step-only result IDs are intentionally discarded because they cannot identify the owning run. Broad specialist policy, permission/spend policy, worker readiness, configuration readiness, and provider connectivity remain open.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "verification",
+    "lastSuccessfulAction": "Implemented strict run/step/tool-bound receipts and exact delegated assignment/evidence checks; 161 focused tests passed, scoped TypeScript and targeted ESLint passed, production build completed with existing warnings, architecture check had zero violations, APEX skill gate and staged APEX engineering guard passed.",
+    "lastFailedAction": "The initial rg search was unavailable and the repository's Node 20 test runner flag is unsupported; targeted grep/sed inspection and a temporary transpile-only loader were used, and all scoped focused tests subsequently passed.",
+    "nextAction": "Finalize the staged-diff review, commit and push without force, then verify the remote branch head."
+  }
+}

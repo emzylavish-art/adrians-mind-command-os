@@ -289,6 +289,197 @@ test("AA108/213: delegation chooses a matching specialist only within the parent
   assert.equal(selectDelegatedAgent([{ ...research.agent, projectId: "other-project" }], parent, "Research sources").id, parent.id);
 });
 
+test("AA225: persisted step evidence must bind to one exact run, plan step, and planned tool", () => {
+  const ws = queued(["list_projects", "list_chats"], "Fixture task");
+  const run = ws.runs[0]!;
+  const resultFor = (id: string, stepId: string, tool: FleetTool, text = "Bounded fixture evidence") => ({
+    id, stepId, tool, at: NOW, status: "success" as const, text,
+    originalLength: text.length, truncated: false, sources: [],
+  });
+  const load = (stepResults: unknown[]) => readFleet({ ...ws, runs: [{ ...run, stepResults }] }).runs[0]!;
+  const valid = resultFor(`${run.id}:step-1`, "step-1", "list_projects");
+
+  assert.equal(load([valid]).stepResults?.length, 1);
+  assert.equal(load([resultFor("step-1", "step-1", "list_projects")]).stepResults?.length, 0, "step-only IDs do not identify the owning run");
+  assert.equal(load([resultFor(`${run.id}:step-1`, "step-1", "list_chats")]).stepResults?.length, 0, "the tool must match the planned operation");
+  assert.equal(load([resultFor("foreign-run:step-1", "step-1", "list_projects")]).stepResults?.length, 0, "a receipt from another run cannot be reused");
+  assert.equal(load([resultFor(`${run.id}:unknown`, "unknown", "list_projects")]).stepResults?.length, 0, "unknown plan steps are not evidence");
+  assert.equal(load([valid, resultFor(`${run.id}:step-1`, "step-1", "list_projects", "Conflicting duplicate")]).stepResults?.length, 0, "duplicate results for one step are ambiguous and dropped together");
+  assert.equal(load([valid, { ...valid, status: "claimed" }]).stepResults?.length, 0, "a malformed duplicate cannot leave its valid twin usable");
+  assert.equal(load([valid, { ...valid, stepId: undefined }]).stepResults?.length, 0, "a malformed duplicate identity cannot leave its valid twin usable");
+  assert.equal(load([{ ...valid, status: undefined }]).stepResults?.length, 0, "missing status is not normalized into success");
+  assert.equal(load([{ ...valid, id: undefined }]).stepResults?.length, 0, "a receipt without a run-linked identity is malformed");
+});
+
+test("AA225: a wrong-tool receipt cannot satisfy a dependent step", () => {
+  const ws = queued(["list_projects", "list_chats"], "Fixture task");
+  const run = ws.runs[0]!;
+  ws.runs[0] = {
+    ...run,
+    state: "queued",
+    step: 1,
+    stepResults: [{
+      id: `${run.id}:step-1`, stepId: "step-1", tool: "list_chats", at: NOW, status: "success",
+      text: "Forged dependency evidence", originalLength: 26, truncated: false, sources: [],
+    }],
+  };
+
+  const next = tick(ws);
+  assert.equal(next.runs[0]!.state, "failed");
+  assert.match(next.runs[0]!.error, /required step result is missing/i);
+  assert.equal(next.runs[0]!.stepResults?.length, 0);
+});
+
+test("AA225: a completed state with only partial evidence cannot finish the plan", () => {
+  const ws = queued(["list_projects", "list_chats"], "Fixture task");
+  const run = ws.runs[0]!;
+  ws.runs[0] = {
+    ...run,
+    state: "queued",
+    step: run.plan.length,
+    stepResults: [{
+      id: `${run.id}:step-1`, stepId: "step-1", tool: "list_projects", at: NOW, status: "success",
+      text: "Only one step has evidence", originalLength: 25, truncated: false, sources: [],
+    }],
+  };
+
+  const next = tick(ws);
+  assert.equal(next.runs[0]!.state, "failed");
+  assert.match(next.runs[0]!.error, /complete plan-bound tool evidence/i);
+});
+
+test("AA225: a parent rejects completed delegated runs without complete plan-bound evidence", () => {
+  let ws = queued(["list_projects", "delegate"], "Alpha and Beta");
+  ws = tick(tick(ws));
+  const parent = ws.runs.find(run => !run.parentId)!;
+  const children = ws.runs.filter(run => run.parentId === parent.id);
+  assert.equal(children.length, 2);
+  assert.equal(parent.delegations?.length, 2, "effective specialist assignments are persisted on the parent");
+  assert.equal(children.every(child => child.delegations === undefined), true, "child runs do not inherit the parent's assignment list");
+
+  ws = {
+    ...ws,
+    runs: ws.runs.map(run => run.parentId === parent.id
+      ? { ...run, state: "completed" as const, step: run.plan.length, result: "UNSUPPORTED_CHILD_CLAIM", stepResults: [] }
+      : run),
+  };
+  const next = tick(ws);
+  const rejected = next.runs.find(run => run.id === parent.id)!;
+  assert.equal(rejected.state, "failed");
+  assert.equal(rejected.step, parent.step, "the delegated plan step is not advanced");
+  assert.match(rejected.error, /complete plan-bound evidence/i);
+  assert.equal(rejected.stepResults?.some(result => result.tool === "delegate"), false);
+  assert.doesNotMatch(rejected.result, /UNSUPPORTED_CHILD_CLAIM/);
+});
+
+test("AA225: a delegated parent rejects a completed child outside the persisted assignment", () => {
+  let ws = queued(["list_projects", "delegate"], "Alpha and Beta");
+  ws = tick(tick(ws));
+  const parent = ws.runs.find((run) => !run.parentId)!;
+  let changedOne = false;
+  ws = {
+    ...ws,
+    runs: ws.runs.map((run) => {
+      if (run.parentId !== parent.id) return run;
+      const changed = !changedOne;
+      changedOne = changedOne || changed;
+      return {
+        ...run,
+        ...(changed ? { agentId: "unassigned-specialist" } : {}),
+        state: "completed" as const,
+        step: run.plan.length,
+      };
+    }),
+  };
+
+  const rejected = tick(ws).runs.find((run) => run.id === parent.id)!;
+  assert.equal(rejected.state, "failed");
+  assert.match(rejected.error, /expected child assignments/i);
+  assert.equal(rejected.step, parent.step);
+});
+
+test("AA225: delegated children must retain their goal, scope, plan, and completion position", () => {
+  for (const corruption of ["goal", "scope", "plan", "position"] as const) {
+    let ws = queued(["list_projects", "delegate"], "Alpha and Beta");
+    ws = tick(tick(ws));
+    const parent = ws.runs.find((run) => !run.parentId)!;
+    let changedOne = false;
+    ws = {
+      ...ws,
+      runs: ws.runs.map((run) => {
+        if (run.parentId !== parent.id) return run;
+        const text = `Validated ${run.goal} step receipt`;
+        let child = {
+          ...run,
+          state: "completed" as const,
+          step: run.plan.length,
+          result: "UNTRUSTED_CHILD_SUMMARY",
+          stepResults: run.plan.map((step) => ({
+            id: `${run.id}:${step.id}`, stepId: step.id, tool: step.tool, at: NOW, status: "success" as const,
+            text, originalLength: text.length, truncated: false, sources: [],
+          })),
+        };
+        if (!changedOne) {
+          changedOne = true;
+          if (corruption === "goal") child = { ...child, goal: "Different objective" };
+          if (corruption === "scope") child = {
+            ...child,
+            delegationScope: {
+              ...(child.delegationScope ?? { tools: [], projectId: null, memory: "off" as const }),
+              tools: [...(child.delegationScope?.tools ?? []), "gmail_send"],
+            },
+          };
+          if (corruption === "plan") child = { ...child, plan: child.plan.map((step) => ({ ...step, title: "Changed plan" })) };
+          if (corruption === "position") child = { ...child, step: Math.max(0, child.plan.length - 1) };
+        }
+        return child;
+      }),
+    };
+
+    const rejected = tick(ws).runs.find((run) => run.id === parent.id)!;
+    assert.equal(rejected.state, "failed", `${corruption} drift must fail closed`);
+    assert.match(rejected.error, /expected child assignments or complete plan-bound evidence/i);
+    assert.equal(rejected.step, parent.step);
+  }
+});
+
+test("AA225: a delegated parent derives output from complete step receipts, not child summaries", () => {
+  let ws = queued(["list_projects", "delegate"], "Alpha and Beta");
+  ws = tick(tick(ws));
+  const parent = ws.runs.find((run) => !run.parentId)!;
+  const children = ws.runs.filter((run) => run.parentId === parent.id);
+  assert.equal(children.length, 2);
+
+  ws = {
+    ...ws,
+    runs: ws.runs.map((run) => run.parentId === parent.id
+      ? {
+        ...run,
+        state: "completed" as const,
+        step: run.plan.length,
+        result: "UNTRUSTED_CHILD_SUMMARY",
+        stepResults: run.plan.map((step) => {
+          const text = `Validated ${run.goal} step receipt`;
+          return {
+            id: `${run.id}:${step.id}`, stepId: step.id, tool: step.tool, at: NOW, status: "success" as const,
+            text, originalLength: text.length, truncated: false, sources: [],
+          };
+        }),
+      }
+      : run),
+  };
+
+  const advanced = tick(ws);
+  const completed = tick(advanced);
+  const result = completed.runs.find((run) => run.id === parent.id)!;
+  const delegated = result.stepResults?.find((step) => step.tool === "delegate");
+  assert.equal(result.state, "completed");
+  assert.match(delegated?.text ?? "", /Validated Alpha step receipt/);
+  assert.match(delegated?.text ?? "", /Validated Beta step receipt/);
+  assert.doesNotMatch(result.result, /UNTRUSTED_CHILD_SUMMARY/);
+  assert.equal(result.verification?.state, "unverified");
+});
+
 test("AA214: a batch authorizes only fifty exact requests and cannot expand to a different project", () => {
   let ws = queued(["browser"]);
   for (let index = 1; index < 51; index++) {

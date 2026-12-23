@@ -60,6 +60,7 @@ describe("fleet execution contracts", () => {
 
     const call = { id: "step-1", title: "Open one reviewed page", tool: "browser", dependsOn: [], need: "browser", input: { url: "https://example.test/" }, selection: "goal" };
     assert.equal(FleetToolCallSchema.safeParse(call).success, true);
+    assert.equal(FleetToolCallSchema.safeParse({ ...call, id: "step:1" }).success, false);
     assert.equal(FleetToolCallSchema.safeParse({ ...call, tool: "shell_exec" }).success, false);
     assert.equal(FleetToolCallSchema.safeParse({ ...call, input: { ...call.input, url: "x".repeat(2_001) } }).success, false);
     assert.equal(FleetToolCallSchema.safeParse({ ...call, unreviewedAuthority: true }).success, false);
@@ -108,6 +109,9 @@ describe("fleet execution contracts", () => {
     assert.equal(RunCompletionSchema.safeParse({ execution: "finished", objective: "unverified", evidence: ["step-1"] }).success, true);
     assert.equal(RunCompletionSchema.safeParse({ execution: "finished", objective: "verified", evidence: ["step-1"] }).success, false);
     assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [RESULT], verification: { state: "unverified", detail: "Provider output is not objective verification." } }).success, true);
+    assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "another-run", stepResults: [RESULT] }).success, false);
+    assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [{ ...RESULT, id: "run-1:step-1:alias", stepId: "step-1:alias" }] }).success, false);
+    assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [RESULT, RESULT] }).success, false);
     assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [{ ...RESULT, tool: "shell_exec" }] }).success, false);
   });
 
@@ -130,7 +134,7 @@ describe("fleet execution contracts", () => {
         pendingApproval: { ...APPROVAL, expiresAt: "not-a-date", state: "granted" },
         externalOperation: { id: "operation-1", stepId: "step-1", state: "claimed-by-unknown", startedAt: "" },
         plan: queued.run.plan.map((step, index) => index === 0 ? { ...step, unknownAuthority: true } : step),
-        stepResults: [RESULT, { ...RESULT, id: "bad-result", status: "claimed" }],
+        stepResults: [{ ...RESULT, id: `${queued.run.id}:step-1` }, { ...RESULT, id: "bad-result", status: "claimed" }],
         completion: { execution: "finished", objective: "verified", evidence: ["step-1"] },
       }],
     };
@@ -141,8 +145,7 @@ describe("fleet execution contracts", () => {
     assert.equal(loaded.runs[0]?.externalOperation?.state, "unknown");
     assert.equal(hasUnresolvedRunOutcome(loaded.runs[0]!), true);
     assert.equal(loaded.runs[0]?.plan.length, 0);
-    assert.equal(loaded.runs[0]?.stepResults?.length, 1);
-    assert.equal(loaded.runs[0]?.stepResults?.[0]?.text, RESULT.text);
+    assert.equal(loaded.runs[0]?.stepResults?.length, 0, "step evidence cannot be retained without a valid plan to bind it to");
     assert.equal(loaded.runs[0]?.completion?.objective, "unverified");
   });
 });

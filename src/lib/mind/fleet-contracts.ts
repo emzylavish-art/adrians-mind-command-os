@@ -28,6 +28,7 @@ export const AgentRunStateSchema = z.enum([
 
 const NonBlankIdSchema = z.string().min(1).max(200).refine((value) => value.trim().length > 0);
 const TimestampSchema = z.string().min(1).max(80);
+const PlanStepIdSchema = z.string().min(1).max(40).refine((value) => !value.includes(":"));
 const ModelTierSchema = z.enum(["Auto", "Fast", "Expert", "Heavy", "Build"]);
 export const MAX_AGENT_CONCURRENT_RUNS = 4;
 
@@ -51,7 +52,7 @@ export const AgentTaskRecordSchema = z.object({
   state: AgentRunStateSchema,
   step: z.number().int().min(0).max(20),
   maxSteps: z.number().int().min(1).max(20),
-  plan: z.array(z.object({ id: z.string().min(1).max(40), tool: FleetToolSchema }).passthrough()).max(8),
+  plan: z.array(z.object({ id: PlanStepIdSchema, tool: FleetToolSchema }).passthrough()).max(8),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 }).passthrough().refine((task) => (task.depth === 0) === (task.parentId === null), {
@@ -94,15 +95,15 @@ const StepInputSchema = z.object({
 
 /** A planned tool call is data only; dispatch policy still decides if it can run. */
 export const FleetToolCallSchema = z.object({
-  id: z.string().min(1).max(40),
+  id: PlanStepIdSchema,
   title: z.string().max(160),
   tool: FleetToolSchema,
-  dependsOn: z.array(z.string().min(1).max(40)).max(8),
+  dependsOn: z.array(PlanStepIdSchema).max(8),
   need: z.enum(["none", "search", "browser", "gmail", "model"]),
   input: StepInputSchema.optional(),
   selection: z.enum(["goal", "template"]).optional(),
   inputFrom: z.object({
-    stepId: z.string().min(1).max(40),
+    stepId: PlanStepIdSchema,
     field: z.enum(["output", "recordIds"]),
   }).strict().optional(),
 }).strict();
@@ -111,7 +112,7 @@ export const FleetToolCallSchema = z.object({
 export const RunApprovalSchema = z.object({
   id: NonBlankIdSchema,
   tool: FleetToolSchema,
-  stepId: z.string().min(1).max(40),
+  stepId: PlanStepIdSchema,
   binding: z.string().min(1).max(140_000),
   destination: z.string().max(2_000),
   requestedAt: TimestampSchema.refine((value) => Number.isFinite(Date.parse(value))),
@@ -140,7 +141,7 @@ export const FleetStepResultSchema = z.object({
   output: z.string().max(4_000).optional(),
   recordIds: z.array(z.string().max(200)).max(100).optional(),
   id: z.string().min(1).max(300).refine((value) => value.trim().length > 0),
-  stepId: z.string().min(1).max(40),
+  stepId: PlanStepIdSchema,
   tool: FleetToolSchema,
   at: TimestampSchema,
   status: z.enum(["success", "empty"]),
@@ -165,7 +166,7 @@ export const RunCompletionSchema = z.object({
 
 export const ExternalOperationEvidenceSchema = z.object({
   id: z.string().max(200),
-  stepId: z.string().max(40),
+  stepId: PlanStepIdSchema,
   state: z.enum(["dispatching", "succeeded", "failed", "unknown", "not_sent"]),
   // Older persisted operations may lack a timestamp; preserve them conservatively.
   startedAt: z.string().max(80),
@@ -180,7 +181,23 @@ export const AgentRunEvidenceSchema = z.object({
   verification: RunVerificationSchema.optional(),
   completion: RunCompletionSchema.optional(),
   externalOperation: ExternalOperationEvidenceSchema.optional(),
-}).strict();
+}).strict().superRefine((evidence, context) => {
+  const seenSteps = new Set<string>();
+  const seenIdentities = new Set<string>();
+  evidence.stepResults.forEach((result, index) => {
+    if (result.id !== `${evidence.runId}:${result.stepId}`) {
+      context.addIssue({ code: "custom", path: ["stepResults", index, "id"], message: "Step result identity must bind to its owning run and step." });
+    }
+    if (seenSteps.has(result.stepId)) {
+      context.addIssue({ code: "custom", path: ["stepResults", index, "stepId"], message: "Only one step result may claim a plan step." });
+    }
+    if (seenIdentities.has(result.id)) {
+      context.addIssue({ code: "custom", path: ["stepResults", index, "id"], message: "Step result identities must be unique." });
+    }
+    seenSteps.add(result.stepId);
+    seenIdentities.add(result.id);
+  });
+});
 
 export type AgentTaskRequest = z.infer<typeof AgentTaskRequestSchema>;
 export type FleetToolCall = z.infer<typeof FleetToolCallSchema>;

@@ -420,6 +420,26 @@ function readConfiguration(value: unknown): RunConfiguration | undefined {
   };
 }
 
+function readDelegations(value: unknown): NonNullable<AgentRun["delegations"]> {
+  if (!Array.isArray(value) || value.length > PLAN_MAX_CHILDREN) return [];
+  const assignments: NonNullable<AgentRun["delegations"]> = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.agentId !== "string" || !item.agentId.trim() || item.agentId.length > 200
+      || typeof item.goal !== "string" || !item.goal.trim() || item.goal.length > 2_000
+      || !Array.isArray(item.allowedTools) || item.allowedTools.length > 12
+      || item.allowedTools.some((tool) => typeof tool !== "string" || !FLEET_TOOLS.includes(tool as FleetTool))
+      || new Set(item.allowedTools).size !== item.allowedTools.length
+      || typeof item.maxSteps !== "number" || !Number.isSafeInteger(item.maxSteps) || item.maxSteps < 1 || item.maxSteps > 20) return [];
+    assignments.push({
+      agentId: item.agentId,
+      goal: item.goal,
+      allowedTools: item.allowedTools as FleetTool[],
+      maxSteps: item.maxSteps,
+    });
+  }
+  return assignments;
+}
+
 function readApproval(value: unknown): RunApproval | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.tool !== "string" || !FLEET_TOOLS.includes(value.tool as FleetTool)
     || typeof value.stepId !== "string" || typeof value.binding !== "string" || typeof value.requestedAt !== "string" || typeof value.expiresAt !== "string") return undefined;
@@ -437,33 +457,50 @@ function readApproval(value: unknown): RunApproval | undefined {
 
 function readStepResults(value: unknown): FleetStepResult[] {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 20).flatMap((item): FleetStepResult[] => {
-    if (!isRecord(item) || typeof item.stepId !== "string" || (typeof item.id !== "string" && typeof item.output !== "string") || !FLEET_TOOLS.includes(item.tool as FleetTool)) return [];
-    const text = typeof item.text === "string" ? item.text : typeof item.output === "string" ? item.output : "";
-    const status = item.status === undefined ? "success" : item.status === "empty" || item.status === "success" ? item.status : undefined;
-    if (!status) return [];
-    const candidate = {
-      output: text.slice(0, 4000),
-      recordIds: Array.isArray(item.recordIds) ? item.recordIds.filter((id): id is string => typeof id === "string").slice(0, 100).map(id => id.slice(0, 200)) : [],
-      id: String(item.id ?? item.stepId).slice(0, 300), stepId: item.stepId.slice(0, 40), tool: item.tool as FleetTool,
-      at: typeof item.at === "string" ? item.at : "", status,
-      text: text.slice(0, RUN_EVIDENCE_MAX_CHARS),
-      originalLength: typeof item.originalLength === "number" && Number.isSafeInteger(item.originalLength) && item.originalLength >= 0 ? Math.min(item.originalLength, 1_000_000_000) : text.length,
-      truncated: item.truncated === true || text.length > RUN_EVIDENCE_MAX_CHARS,
-      receipt: isRecord(item.receipt) ? {
-        ...(typeof item.receipt.provider === "string" ? { provider: item.receipt.provider.slice(0, 300) } : {}),
-        ...(typeof item.receipt.model === "string" ? { model: item.receipt.model.slice(0, 200) } : {}),
-        ...(typeof item.receipt.accountId === "string" ? { accountId: item.receipt.accountId.slice(0, 200) } : {}),
-        ...(typeof item.receipt.operationId === "string" ? { operationId: item.receipt.operationId.slice(0, 300) } : {}),
-      } : undefined,
-      sources: Array.isArray(item.sources) ? item.sources.filter(isRecord).slice(0, 30).map(source => ({
-        id: typeof source.id === "string" ? source.id.slice(0, 300) : "", title: typeof source.title === "string" ? source.title.slice(0, 300) : "",
-        url: typeof source.url === "string" ? source.url.slice(0, 2000) : "",
-        ...(typeof source.excerpt === "string" ? { excerpt: source.excerpt.slice(0, 2000) } : {}),
-      })) : [],
-    };
-    const parsed = FleetStepResultSchema.safeParse(candidate);
+  return value.flatMap((item): FleetStepResult[] => {
+    const parsed = FleetStepResultSchema.safeParse(item);
     return parsed.success ? [parsed.data as FleetStepResult] : [];
+  });
+}
+
+/** Keep evidence only when one strict receipt names the unique planned operation for this run. */
+function bindStepResultsToPlan(runId: string, plan: PlanStep[], value: unknown): FleetStepResult[] {
+  if (!Array.isArray(value)) return [];
+
+  // Count raw step claims before schema filtering so a malformed duplicate cannot
+  // leave a second, superficially valid receipt available for dependency checks.
+  const resultCounts = new Map<string, number>();
+  const identityCounts = new Map<string, number>();
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if (typeof item.stepId === "string") resultCounts.set(item.stepId, (resultCounts.get(item.stepId) ?? 0) + 1);
+    if (typeof item.id === "string") identityCounts.set(item.id, (identityCounts.get(item.id) ?? 0) + 1);
+  }
+  const planCounts = new Map<string, number>();
+  for (const step of plan) planCounts.set(step.id, (planCounts.get(step.id) ?? 0) + 1);
+  const steps = new Map(plan.map((step) => [step.id, step]));
+
+  return readStepResults(value).filter((result) => {
+    const step = steps.get(result.stepId);
+    return !!step && planCounts.get(result.stepId) === 1 && resultCounts.get(result.stepId) === 1
+      && identityCounts.get(result.id) === 1 && result.tool === step.tool && result.id === `${runId}:${result.stepId}`;
+  });
+}
+
+function hasCompletePlanEvidence(run: AgentRun): boolean {
+  const results = run.stepResults ?? [];
+  if (!run.plan.length || results.length !== run.plan.length) return false;
+  const planCounts = new Map<string, number>();
+  for (const step of run.plan) planCounts.set(step.id, (planCounts.get(step.id) ?? 0) + 1);
+  const byStep = new Map<string, FleetStepResult>();
+  for (const result of results) {
+    if (byStep.has(result.stepId)) return false;
+    byStep.set(result.stepId, result);
+  }
+  return run.plan.every((step) => {
+    const result = byStep.get(step.id);
+    return planCounts.get(step.id) === 1 && !!result && result.tool === step.tool
+      && result.id === `${run.id}:${step.id}`;
   });
 }
 
@@ -494,14 +531,14 @@ function readExternalOperation(value: unknown): AgentRun["externalOperation"] {
   return parsed.success ? parsed.data : { id, stepId, state: "unknown", startedAt };
 }
 
-function readAgentRunEvidence(runId: string, row: Record<string, unknown>) {
+function readAgentRunEvidence(runId: string, row: Record<string, unknown>, plan: PlanStep[]) {
   const verification = readVerification(row.verification);
   const completion = readCompletion(row.completion);
   const externalOperation = readExternalOperation(row.externalOperation);
   const candidate = {
     version: 1 as const,
     runId,
-    stepResults: readStepResults(row.stepResults),
+    stepResults: bindStepResultsToPlan(runId, plan, row.stepResults),
     ...(verification ? { verification } : {}),
     ...(completion ? { completion } : {}),
     ...(externalOperation ? { externalOperation } : {}),
@@ -589,7 +626,8 @@ export function readFleet(input: unknown): FleetShape {
       const state = typeof row.state === "string" && ["queued", "running", "waiting_approval", "waiting_external", "paused", "completed", "failed", "canceled", "cancel_requested"].includes(row.state)
         ? (row.state as RunState)
         : "failed";
-      const evidence = readAgentRunEvidence(row.id, row);
+      const plan = readPlan(row.plan);
+      const evidence = readAgentRunEvidence(row.id, row, plan);
       const run: AgentRun = {
         id: row.id,
         agentId: row.agentId,
@@ -616,7 +654,7 @@ export function readFleet(input: unknown): FleetShape {
           projectId: typeof row.execution.projectId === "string" ? row.execution.projectId : null,
           memory: row.execution.memory === "on" ? "on" : "off",
         } : undefined,
-        delegations: Array.isArray(row.delegations) ? row.delegations.filter(isRecord).filter((item) => typeof item.agentId === "string" && typeof item.goal === "string").slice(0, PLAN_MAX_CHILDREN).map((item) => ({ agentId: item.agentId as string, goal: (item.goal as string).slice(0, 2000), allowedTools: toolList(item.allowedTools), maxSteps: Math.min(20, Math.max(1, Number(item.maxSteps) || 1)) })) : undefined,
+        delegations: row.delegations === undefined ? undefined : readDelegations(row.delegations),
         modelOperation: isRecord(row.modelOperation) && typeof row.modelOperation.id === "string" && typeof row.modelOperation.provider === "string" && ["claimed", "uncertain", "completed"].includes(String(row.modelOperation.state)) ? { id: row.modelOperation.id, provider: row.modelOperation.provider, state: row.modelOperation.state as "claimed" | "uncertain" | "completed", model: typeof row.modelOperation.model === "string" ? row.modelOperation.model : undefined, approvalId: typeof row.modelOperation.approvalId === "string" ? row.modelOperation.approvalId : undefined } : undefined,
         approvals: readApprovals(row.approvals),
         configuration: readConfiguration(row.configuration),
@@ -624,7 +662,7 @@ export function readFleet(input: unknown): FleetShape {
         verification: evidence.verification,
         externalOperation: evidence.externalOperation,
         delegationScope: isRecord(row.delegationScope) ? { tools: toolList(row.delegationScope.tools), projectId: typeof row.delegationScope.projectId === "string" ? row.delegationScope.projectId : null, memory: row.delegationScope.memory === "on" ? "on" : "off" } : undefined,
-        plan: readPlan(row.plan),
+        plan,
         definition: readRunDefinition(row.definition),
         completion: evidence.completion,
         executionRuntime: row.executionRuntime === "scheduled-local" || row.executionRuntime === "server-local" ? row.executionRuntime : "browser-local",
@@ -1399,6 +1437,78 @@ function validRunPlan(run: AgentRun, agent: AgentDefinition): boolean {
   });
 }
 
+type ValidatedDelegatedEvidence = {
+  assignments: NonNullable<AgentRun["delegations"]>;
+  detail: string;
+  sources: FleetStepResult["sources"];
+  recordIds: string[];
+};
+
+/** Validate each completed child against its exact assignment, bounded plan, and complete step receipts. */
+function validatedDelegatedEvidence(parent: AgentRun, children: AgentRun[]): ValidatedDelegatedEvidence | undefined {
+  const goals = delegationGoals(parent.goal);
+  const configuration = parent.configuration;
+  const expectedAssignments = parent.delegations;
+  if (!configuration || !expectedAssignments || expectedAssignments.length !== goals.length
+    || children.length !== goals.length || new Set(children.map((child) => child.id)).size !== children.length) return undefined;
+
+  const remaining = [...children];
+  const assignments: NonNullable<AgentRun["delegations"]> = [];
+  const details: string[] = [];
+  const sources: FleetStepResult["sources"] = [];
+  const recordIds: string[] = [];
+
+  for (const [index, goal] of goals.entries()) {
+    const requested = expectedAssignments[index];
+    if (!requested || requested.goal !== goal || !requested.agentId.trim()
+      || !Number.isSafeInteger(requested.maxSteps) || requested.maxSteps < 1 || requested.maxSteps > parent.maxSteps
+      || new Set(requested.allowedTools).size !== requested.allowedTools.length) return undefined;
+    const childIndex = remaining.findIndex((child) => child.id !== parent.id && child.parentId === parent.id && child.depth === 1
+      && child.goal === goal && child.agentId === requested.agentId);
+    if (childIndex < 0) return undefined;
+    const [child] = remaining.splice(childIndex, 1);
+    if (!child || child.delegations !== undefined) return undefined;
+
+    const scope = child.delegationScope;
+    const childConfiguration = child.configuration;
+    if (!scope || !childConfiguration || scope.projectId !== configuration.projectId || scope.memory !== configuration.memory
+      || childConfiguration.projectId !== configuration.projectId
+      || (childConfiguration.memory === "on" && configuration.memory !== "on")) return undefined;
+
+    const allowedTools = scope.tools;
+    if (!allowedTools.length || new Set(allowedTools).size !== allowedTools.length
+      || allowedTools.includes("delegate") || allowedTools.some((tool) => !configuration.tools.includes(tool))
+      || allowedTools.some((tool) => !childConfiguration.tools.includes(tool))
+      || requested.allowedTools.length !== allowedTools.length
+      || requested.allowedTools.some((tool) => !allowedTools.includes(tool))) return undefined;
+    if (child.maxSteps !== requested.maxSteps || child.maxSteps < 1 || child.maxSteps > parent.maxSteps
+      || child.plan.length > child.maxSteps) return undefined;
+
+    const expectedPlan = buildTaskPlan(goal.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
+    if (!expectedPlan.length || JSON.stringify(child.plan) !== JSON.stringify(expectedPlan)
+      || (expectedPlan.some((step) => step.tool === "model")
+        && (childConfiguration.chatProvider !== configuration.chatProvider || childConfiguration.chatTier !== configuration.chatTier))
+      || child.state !== "completed" || child.step !== child.plan.length || hasUnresolvedRunOutcome(child)
+      || !hasCompletePlanEvidence(child)) return undefined;
+
+    const orderedResults = child.plan.map((step) => child.stepResults!.find((result) => result.stepId === step.id)!);
+    details.push(`${goal} [${child.agentId}]\n${orderedResults.map((result) => `${result.tool}: ${result.text}`).join("\n")}`);
+    for (const result of orderedResults) {
+      sources.push(...result.sources);
+      recordIds.push(...(result.recordIds ?? []));
+    }
+    assignments.push({ agentId: child.agentId, goal, allowedTools: [...allowedTools], maxSteps: child.maxSteps });
+  }
+
+  if (remaining.length) return undefined;
+  return {
+    assignments,
+    detail: details.join("\n\n"),
+    sources: sources.slice(0, 30),
+    recordIds: [...new Set(recordIds)].slice(0, 100),
+  };
+}
+
 function scheduleClaimsReceipt(job: ScheduleJob, run: AgentRun): boolean {
   const rootId = run.parentId || run.id;
   return job.lastQueuedRunId === rootId || !!job.occurrences?.some(receipt => receipt.runId === rootId);
@@ -1470,7 +1580,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
       if (JSON.stringify({ ...pinned, tools: [...pinned.tools].sort() }) !== JSON.stringify(reviewedConfiguration)) return fail("The agent configuration changed after this run was queued. Queue a new run with the reviewed configuration.");
       if (claimed.delegationScope && (agent.projectId !== claimed.delegationScope.projectId || (agent.memory === "on" && claimed.delegationScope.memory !== "on"))) return fail("The child agent's resource scope exceeds its delegation grant. Nothing was dispatched.");
       if (claimed.step >= claimed.plan.length) {
-        if (!(claimed.stepResults?.length)) return fail("Execution ended without a confirmed tool result. The objective was not verified.");
+        if (!hasCompletePlanEvidence(claimed)) return fail("Execution ended without complete plan-bound tool evidence. The objective was not verified.");
         let verification: AgentRun["verification"] = { state: "unverified", detail: "Execution steps finished. The requested objective still needs verification." };
         if (env.verify) {
           try {
@@ -1506,6 +1616,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
         const kids = [...fleet.runs, ...extra].filter((item) => item.parentId === claimed.id);
         if (kids.length === 0) {
           const goals = delegationGoals(claimed.goal);
+          if (claimed.delegations !== undefined && claimed.delegations.length !== goals.length) return fail("The saved delegation assignments do not match the expected child set.");
           const childTools = agent.tools.filter(item => item !== "delegate");
           if (!childTools.length) return fail("Delegation has no permitted child capability. Choose a read or analysis tool before queueing.");
           if (fleet.runs.length + extra.length + goals.length > 200) return fail("Delegation would exceed the saved run limit. Export and clear finished history before queueing a replacement.");
@@ -1525,6 +1636,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
               workerId: null, leaseUntil: null, result: "", error: "", createdAt: at, updatedAt: at,
               approvedActions: [], pendingApproval: undefined, approvalHistory: [], stepResults: [],
               verification: { state: "unverified", detail: "The delegated objective has not been verified." },
+              delegations: undefined,
               plan,
             };
             children.push(child);
@@ -1535,13 +1647,23 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
           }
           event(fleet, claimed.id, at, "plan_generated", JSON.stringify(goals));
           event(fleet, claimed.id, at, "delegated", `Delegated ${goals.length} child runs with the parent's capability ceiling.`);
-          return claimed;
+          return {
+            ...claimed,
+            delegations: children.map((child) => ({
+              agentId: child.agentId,
+              goal: child.goal,
+              allowedTools: [...(child.delegationScope?.tools ?? [])],
+              maxSteps: child.maxSteps,
+            })),
+          };
         }
         if (kids.some(item => !TERMINAL.has(item.state))) return claimed;
-        const detail = kids.map(item => item.result || item.error || item.state).join(" | ");
         if (kids.some(child => child.state !== "completed")) return fail(kids.map(child => `${child.id}: ${child.state}`).join(", "), kids.every(child => child.state === "canceled") ? "canceled" : "failed");
-        event(fleet, claimed.id, at, "tool_result", detail);
-        return recordStep(claimed, step, at, detail);
+        const delegated = validatedDelegatedEvidence(claimed, kids);
+        if (!delegated) return fail("Delegated results did not match the expected child assignments or complete plan-bound evidence. The child outputs were not accepted.");
+        const withAssignments = { ...claimed, delegations: delegated.assignments };
+        event(fleet, claimed.id, at, "tool_result", delegated.detail);
+        return recordStep(withAssignments, step, at, delegated.detail, delegated.sources, false, undefined, delegated.recordIds);
       }
       if (LOCAL.has(tool)) {
         const local = tool as LocalTool;

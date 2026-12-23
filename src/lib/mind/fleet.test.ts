@@ -151,9 +151,14 @@ describe("local agent worker", () => {
     for (let minute = 1; minute <= 8; minute += 1) {
       ws = tick(ws, `2026-04-01T12:0${minute}:00.000Z`);
     }
+    const parent = ws.runs.find((item) => !item.parentId);
     const children = ws.runs.filter((item) => item.parentId);
     assert.equal(children.length, 2);
     assert.equal(children.every((item) => item.depth === 1), true);
+    assert.equal(parent?.state, "completed");
+    const delegated = parent?.stepResults?.find((result) => result.tool === "delegate");
+    assert.ok(delegated, "the parent advances only after validating complete child evidence");
+    assert.match(delegated.text, /list_projects:/, "the aggregate is built from the child's planned step receipt");
   });
 
   it("queues a due schedule and stores connections without secrets", () => {
