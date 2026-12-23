@@ -1114,6 +1114,112 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("guards sendText(), sendBargeIn(), and notifyLocalSpeechStarted() when inactive, mid-handshake, and during 1013 retry backoff", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    let interrupts = 0;
+    let fakePlaying = true;
+    let clock = 10_000;
+    const playback: LivePlayback = {
+      get isPlaying() {
+        return fakePlaying;
+      },
+      async playDeltaBase64() {
+        /* noop */
+      },
+      interrupt() {
+        interrupts += 1;
+        fakePlaying = false;
+      },
+    };
+
+    let autoOpen = false;
+    const session = new PipecatVoiceSession(
+      {},
+      {
+        url: "ws://127.0.0.1:8765",
+        wireSampleRate: 16_000,
+        skipMic: true,
+        playback,
+        now: () => clock,
+        socketFactory: () => {
+          const sock = new FakePipecatSocket();
+          sockets.push(sock);
+          if (autoOpen) {
+            queueMicrotask(() => sock.openNow());
+          }
+          return sock as unknown as PipecatSocketLike;
+        },
+      },
+    );
+
+    // A. Inactive ("off"): all three fail safely without touching playback or phase
+    assert.equal(session.sendText("hello while off"), false);
+    assert.equal(session.sendBargeIn("bi-off"), null);
+    assert.deepEqual(session.notifyLocalSpeechStarted(), {
+      cut: false,
+      reason: "not_connected",
+      bargeId: null,
+    });
+    assert.equal(session.currentPhase, "off");
+    assert.equal(interrupts, 0);
+
+    // B. Mid-handshake ("connecting" before open): fail safely without corrupting phase or playback
+    const startP = session.start();
+    assert.equal(session.currentPhase, "connecting");
+    assert.equal(session.sendText("hello while connecting"), false);
+    assert.equal(session.sendBargeIn("bi-connecting"), null);
+    assert.deepEqual(session.notifyLocalSpeechStarted(), {
+      cut: false,
+      reason: "not_connected",
+      bargeId: null,
+    });
+    assert.equal(session.currentPhase, "connecting");
+    assert.equal(interrupts, 0);
+    assert.equal(sockets[0]!.sentText.length, 0);
+
+    // Open socket -> listening; verify sendText works
+    sockets[0]!.openNow();
+    assert.equal(await startP, true);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.sendText("ready turn"), true);
+
+    // C. Mid-1013 retry backoff ("connecting", ws === null): fail safely without disrupting retry or playback
+    autoOpen = true;
+    fakePlaying = true;
+    const interruptsBefore1013 = interrupts;
+    sockets[0]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    const interruptsAfterClose = interrupts;
+    assert.equal(interruptsAfterClose, interruptsBefore1013 + 1);
+    fakePlaying = true; // simulate stale playback state during backoff
+
+    assert.equal(session.sendText("hello during 1013"), false);
+    assert.equal(session.sendBargeIn("bi-1013"), null);
+    assert.deepEqual(session.notifyLocalSpeechStarted(), {
+      cut: false,
+      reason: "not_connected",
+      bargeId: null,
+    });
+    assert.equal(session.currentPhase, "connecting");
+    assert.equal(interrupts, interruptsAfterClose, "guarded calls must not interrupt playback during 1013 backoff");
+
+    // Retry opens cleanly into listening, and cancelBudget was NOT consumed during backoff
+    await new Promise((r) => setTimeout(r, 95));
+    assert.equal(sockets.length, 2);
+    assert.equal(session.currentPhase, "listening");
+
+    // Verify tts.start -> notifyLocalSpeechStarted succeeds after echo guard (cancelBudget intact)
+    sockets[1]!.emitJson({ type: "tts.start", utterance_id: "u-495" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    clock += 500;
+    const speechResult = session.notifyLocalSpeechStarted();
+    assert.equal(speechResult.cut, true);
+    assert.ok(speechResult.bargeId !== null);
+    assert.equal(session.currentPhase, "interrupted");
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

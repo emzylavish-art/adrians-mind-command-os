@@ -505,7 +505,16 @@ export class PipecatVoiceSession {
   /** Inject a text turn (ws_server.py converts to TranscriptionFrame). */
   sendText(text: string): boolean {
     const trimmed = text.trim();
-    if (!trimmed || !this.ws || this.ws.readyState !== 1) return false;
+    if (
+      !trimmed ||
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.phase === "connecting" ||
+      !this.ws ||
+      this.ws.readyState !== 1
+    ) {
+      return false;
+    }
     this.ws.send(JSON.stringify({ type: "text", text: trimmed }));
     return true;
   }
@@ -565,7 +574,15 @@ export class PipecatVoiceSession {
    * 3. Sends {"type": "bargein", "id": ...} to server for InterruptionFrame ack.
    */
   sendBargeIn(id?: string): string | null {
-    if (!this.ws || this.ws.readyState !== 1) return null;
+    if (
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.phase === "connecting" ||
+      !this.ws ||
+      this.ws.readyState !== 1
+    ) {
+      return null;
+    }
     const bargeId = id ?? `bi-${++this.bargeInSeq}`;
     this.playback?.interrupt();
     this.dropAudioUntilNextTurn = true;
@@ -581,6 +598,15 @@ export class PipecatVoiceSession {
    * Cuts playback and sends barge-in only when decideBargeInCutoff approves.
    */
   notifyLocalSpeechStarted(): { cut: boolean; reason: string; bargeId: string | null } {
+    if (
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.phase === "connecting" ||
+      !this.ws ||
+      this.ws.readyState !== 1
+    ) {
+      return { cut: false, reason: "not_connected", bargeId: null };
+    }
     const nowMs = this.now();
     const assistantPlaying =
       this.phase === "assistant_speaking" || Boolean(this.playback?.isPlaying);
@@ -595,6 +621,9 @@ export class PipecatVoiceSession {
       return { cut: false, reason: decision.reason, bargeId: null };
     }
     const bargeId = this.sendBargeIn();
+    if (!bargeId) {
+      return { cut: false, reason: "not_connected", bargeId: null };
+    }
     return { cut: true, reason: decision.reason, bargeId };
   }
 

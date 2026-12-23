@@ -625,6 +625,7 @@ export class VoiceTransportController {
   }
 
   sendText(text: string): boolean {
+    if (!this.isActive) return false;
     if (this.activeTransport === "pipecat") {
       return this.pipecatSession?.sendText(text) ?? false;
     }
@@ -632,6 +633,7 @@ export class VoiceTransportController {
   }
 
   sendBargeIn(id?: string): string | null {
+    if (!this.isActive) return null;
     if (this.activeTransport === "pipecat" && this.pipecatSession) {
       return this.pipecatSession.sendBargeIn(id);
     }

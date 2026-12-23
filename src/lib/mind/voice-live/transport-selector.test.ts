@@ -6529,6 +6529,299 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it(
+    "handles pressMic(), sendText(), and sendBargeIn() safely during mid-1013 backoff over live 4G-jitter ws_server.py loopback",
+    { skip: !hasLocalPython, timeout: 45_000 },
+    async () => {
+    const port = await new Promise<number>((resolve, reject) => {
+      const srv = net.createServer();
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
+      });
+    });
+    const proc = spawn(
+      venvPython,
+      [
+        wsServerPy,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+      ],
+      {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+      },
+    );
+
+    let seed = 495_1013;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+    const schedule = (fn: () => void, ms: number) => {
+      const id = setTimeout(() => {
+        allTimers.delete(id);
+        fn();
+      }, ms);
+      allTimers.add(id);
+    };
+
+    let blockerWs: WebSocket | null = null;
+    try {
+      assert.equal(await waitForPort(port, 20_000), true, "ws_server.py did not open TCP port");
+
+      const makeJitterSocketFactory = (on1013?: () => void) => {
+        return (url: string): PipecatSocketLike => {
+          const real = new WebSocket(url);
+          real.binaryType = "arraybuffer";
+          const listeners = new Map<string, Set<(ev: unknown) => void>>();
+          const emit = (type: string, ev: unknown) => {
+            const set = listeners.get(type);
+            if (!set) return;
+            for (const fn of [...set]) fn(ev);
+          };
+          let sendChainAt = Date.now();
+          let recvChainAt = Date.now();
+          const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+            const now = Date.now();
+            const prev = dir === "send" ? sendChainAt : recvChainAt;
+            const target = Math.max(now + nextJitterMs(), prev);
+            if (dir === "send") sendChainAt = target;
+            else recvChainAt = target;
+            schedule(fn, Math.max(0, target - now));
+          };
+          real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv"));
+          real.addEventListener("message", (ev) => scheduleFifo(() => emit("message", ev), "recv"));
+          real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+          real.addEventListener("close", (ev) => {
+            if (ev.code === 1013) on1013?.();
+            scheduleFifo(() => emit("close", { code: ev.code, reason: ev.reason }), "recv");
+          });
+          return {
+            get readyState() {
+              return real.readyState;
+            },
+            get binaryType() {
+              return real.binaryType;
+            },
+            set binaryType(v: string) {
+              real.binaryType = v as BinaryType;
+            },
+            send(data: string | ArrayBuffer | Uint8Array) {
+              scheduleFifo(() => {
+                if (real.readyState === WebSocket.OPEN) {
+                  real.send(data);
+                }
+              }, "send");
+            },
+            close(code?: number, reason?: string) {
+              real.close(code, reason);
+            },
+            addEventListener(type: string, listener: (ev: unknown) => void) {
+              let set = listeners.get(type);
+              if (!set) {
+                set = new Set();
+                listeners.set(type, set);
+              }
+              set.add(listener);
+            },
+          } as unknown as PipecatSocketLike;
+        };
+      };
+
+      const openBlocker = async () => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+        await new Promise<void>((resolve, reject) => {
+          ws.addEventListener("open", () => resolve(), { once: true });
+          ws.addEventListener("error", () => reject(new Error("blocker open failed")), { once: true });
+        });
+        await new Promise<void>((resolve) => {
+          ws.addEventListener("message", () => resolve(), { once: true });
+        });
+        return ws;
+      };
+
+      blockerWs = await openBlocker();
+      let first1013 = false;
+      let resolveFirst1013: (() => void) | null = null;
+      let resolveMutedReady: (() => void) | null = null;
+      let resolveTurn1: (() => void) | null = null;
+      let resolveBarge: (() => void) | null = null;
+      let resolveTurn2: (() => void) | null = null;
+      let phase: "init" | "turn1" | "barge" | "turn2" = "init";
+      let latestState: { phase: string; muted: boolean; active: boolean } | null = null;
+      let xaiStarts = 0;
+      const errors: string[] = [];
+      const notices: string[] = [];
+      const turn1Chunks: { bytes: number; rate: number }[] = [];
+      const turn2Chunks: { bytes: number; rate: number }[] = [];
+      let bargeAck: { id: string | null; ackMs: number | null } | null = null;
+
+      const ctrl = new VoiceTransportController(
+        {
+          onState: (s) => {
+            latestState = { phase: s.phase, muted: s.muted, active: s.active };
+            if (phase === "init" && s.phase === "muted" && s.muted === true) {
+              resolveMutedReady?.();
+              resolveMutedReady = null;
+            }
+          },
+          onError: (msg) => errors.push(msg),
+          onNotice: (msg) => notices.push(msg),
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "turn1") {
+              turn1Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn1Chunks.length >= 4) {
+                resolveTurn1?.();
+                resolveTurn1 = null;
+              }
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 2) {
+                resolveTurn2?.();
+                resolveTurn2 = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phase === "barge") {
+              bargeAck = info;
+              resolveBarge?.();
+              resolveBarge = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          wireSampleRate: 16_000,
+          allowFallback: true,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          createXaiSession: (handlers) => {
+            const fake = makeFakeXai(handlers);
+            const origStart = fake.start.bind(fake);
+            fake.start = async () => {
+              xaiStarts += 1;
+              return origStart();
+            };
+            return fake;
+          },
+          pipecatDeps: {
+            skipMic: true,
+            socketFactory: makeJitterSocketFactory(() => {
+              if (!first1013) {
+                first1013 = true;
+                resolveFirst1013?.();
+              }
+            }),
+          },
+        },
+      );
+
+      // Before start: inactive sendText / sendBargeIn return false / null cleanly
+      assert.equal(ctrl.sendText("inactive turn"), false);
+      assert.equal(ctrl.sendBargeIn("bi-inactive-495"), null);
+
+      const first1013P = new Promise<void>((r) => {
+        resolveFirst1013 = r;
+      });
+      const mutedReadyP = new Promise<void>((r) => {
+        resolveMutedReady = r;
+      });
+
+      await ctrl.pressMic();
+      await first1013P;
+      await new Promise((r) => setTimeout(r, 65));
+
+      // Mid-1013 backoff: sendText and sendBargeIn fail safely without corrupting phase or triggering errors/fallback
+      assert.equal(latestState?.phase, "connecting");
+      assert.equal(ctrl.sendText("blocked during 1013"), false);
+      assert.equal(ctrl.sendBargeIn("bi-blocked-495"), null);
+      assert.equal(latestState?.phase, "connecting");
+
+      // pressMic() during connecting toggles mute cleanly instead of re-entering start()
+      await ctrl.pressMic();
+      assert.equal(latestState?.phase, "connecting");
+      assert.equal(latestState?.muted, true);
+
+      // Release blocker so retry opens directly into "muted"
+      const blockerClosed = new Promise<void>((r) =>
+        blockerWs!.addEventListener("close", () => r(), { once: true }),
+      );
+      blockerWs.close(1000, "release-slot-495");
+      await blockerClosed;
+      blockerWs = null;
+
+      await mutedReadyP;
+      assert.equal(latestState?.phase, "muted");
+      assert.equal(latestState?.muted, true);
+      assert.equal(ctrl.transport, "pipecat");
+      assert.equal(xaiStarts, 0);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(notices, []);
+
+      // pressMic() unmutes cleanly to listening, then verify live 16 kHz Piper TTS + barge-in (< 500 ms) + Turn-2 recovery
+      await ctrl.pressMic();
+      assert.equal(latestState?.phase, "listening");
+      assert.equal(latestState?.muted, false);
+
+      const turn1P = new Promise<void>((r) => {
+        resolveTurn1 = r;
+      });
+      phase = "turn1";
+      assert.equal(ctrl.sendText("Count slowly from one to fifteen in full English words."), true);
+      await turn1P;
+      assert.ok(turn1Chunks.length >= 4 && turn1Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+
+      const bargeP = new Promise<void>((r) => {
+        resolveBarge = r;
+      });
+      phase = "barge";
+      assert.equal(ctrl.sendBargeIn("bi-mid-backoff-495"), "bi-mid-backoff-495");
+      await bargeP;
+      assert.ok(
+        bargeAck && bargeAck.ackMs !== null && bargeAck.ackMs < 500,
+        `expected barge-in ack < 500 ms, got ${JSON.stringify(bargeAck)}`,
+      );
+
+      const turn2P = new Promise<void>((r) => {
+        resolveTurn2 = r;
+      });
+      phase = "turn2";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await turn2P;
+      assert.ok(turn2Chunks.length >= 2 && turn2Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+      ctrl.end();
+    } finally {
+      if (blockerWs && blockerWs.readyState !== WebSocket.CLOSED) {
+        try {
+          blockerWs.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
@@ -6898,5 +7191,99 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.deepEqual(xaiMuteCalls, [true, false]);
 
     ctrl.end();
+  });
+
+  it("guards sendText()/sendBargeIn() when inactive and toggles mute on pressMic() during connecting without re-entering start()", async () => {
+    let pipecatStarts = 0;
+    const pipecatMuteCalls: boolean[] = [];
+    let sendTextCalls = 0;
+    let sendBargeInCalls = 0;
+    let resolveStart: ((ok: boolean) => void) | null = null;
+    let active = false;
+    let phase: "off" | "connecting" | "listening" = "off";
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: () => ({
+          get isActive() {
+            return active;
+          },
+          get mode() {
+            return "pipecat" as PipelineMode;
+          },
+          get currentPhase() {
+            return phase;
+          },
+          start() {
+            pipecatStarts += 1;
+            active = true;
+            phase = "connecting";
+            return new Promise<boolean>((resolve) => {
+              resolveStart = (ok: boolean) => {
+                phase = ok ? "listening" : "off";
+                active = ok;
+                resolve(ok);
+              };
+            });
+          },
+          stop() {
+            active = false;
+            phase = "off";
+          },
+          setMuted(next: boolean) {
+            pipecatMuteCalls.push(next);
+          },
+          sendText() {
+            sendTextCalls += 1;
+            return phase === "listening";
+          },
+          setPipelineMode() {
+            return true;
+          },
+          sendBargeIn() {
+            sendBargeInCalls += 1;
+            return phase === "listening" ? "bi-ok" : null;
+          },
+        }),
+      },
+    );
+
+    // Inactive: sendText and sendBargeIn return false / null without calling underlying session
+    assert.equal(ctrl.sendText("inactive"), false);
+    assert.equal(ctrl.sendBargeIn("bi-off"), null);
+    assert.equal(sendTextCalls, 0);
+    assert.equal(sendBargeInCalls, 0);
+
+    // First pressMic() starts session (stays in "connecting")
+    const firstPressP = ctrl.pressMic();
+    assert.equal(pipecatStarts, 1);
+    assert.equal(ctrl.isActive, true);
+
+    // Second pressMic() while connecting toggles mute instead of re-entering start()
+    await ctrl.pressMic();
+    assert.equal(pipecatStarts, 1);
+    assert.deepEqual(pipecatMuteCalls, [true]);
+
+    // While connecting, sendText/sendBargeIn return false/null
+    assert.equal(ctrl.sendText("connecting"), false);
+    assert.equal(ctrl.sendBargeIn("bi-connecting"), null);
+
+    resolveStart!(true);
+    await firstPressP;
+    assert.equal(ctrl.sendText("listening"), true);
+    assert.equal(ctrl.sendBargeIn("bi-listening"), "bi-ok");
+
+    ctrl.end();
+    // After end(): inactive guard blocks sendText/sendBargeIn without touching stopped session
+    const textBefore = sendTextCalls;
+    const bargeBefore = sendBargeInCalls;
+    assert.equal(ctrl.sendText("after end"), false);
+    assert.equal(ctrl.sendBargeIn("bi-end"), null);
+    assert.equal(sendTextCalls, textBefore);
+    assert.equal(sendBargeInCalls, bargeBefore);
   });
 });
