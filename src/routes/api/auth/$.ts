@@ -23,10 +23,6 @@ async function guardAuthenticator(request: Request, action: string | undefined) 
   if (parsed.body.trustDevice === true || parsed.body.disableSession === true) return denied("This sign-in requires an authenticator or recovery code every time.", 400);
   const { getSessionUser } = await import("@/lib/auth/verify.server");
   const canonical = await getSessionUser();
-  if (!canonical && (action === "verify-totp" || action === "verify-backup-code")) {
-    const decision = authenticatorAccess({ action, canonicalUserId: null, sessionUserId: null, freshSession: false });
-    return decision.allowed ? null : denied(decision.message, decision.status);
-  }
   const { auth } = await import("@/lib/auth/server");
   const session = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
   const decision = authenticatorAccess({

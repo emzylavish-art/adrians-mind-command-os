@@ -23,7 +23,14 @@ export function authenticatorAccess(input: AuthenticatorAccessInput): Authentica
   }
 
   const isVerification = action === "verify-totp" || action === "verify-backup-code";
-  if (!canonicalUserId && isVerification) return { allowed: true };
+  if (!canonicalUserId && isVerification) {
+    // The first-factor challenge has no app session. If a different app session
+    // is present while canonical identity resolution failed, do not let that
+    // ambiguous mixed-account state reach Better Auth's challenge verifier.
+    return sessionUserId
+      ? { allowed: false, status: 401, message: "Sign in with the account that owns this authenticator." }
+      : { allowed: true };
+  }
   if (!canonicalUserId || !sessionUserId || sessionUserId !== canonicalUserId) {
     return { allowed: false, status: 401, message: "Sign in with the account that owns this authenticator." };
   }

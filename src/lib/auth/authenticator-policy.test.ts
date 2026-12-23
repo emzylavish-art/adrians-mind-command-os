@@ -13,6 +13,12 @@ test("only Better Auth's short-lived second-factor flow may verify codes without
   });
 });
 
+test("an unscoped second-factor challenge is blocked when another app session is present", () => {
+  for (const action of ["verify-totp", "verify-backup-code"] as const) {
+    assert.equal(statusOf(authenticatorAccess({ action, canonicalUserId: null, sessionUserId: "other-owner", freshSession: true })), 401);
+  }
+});
+
 test("authenticator changes require a matching canonical owner and a fresh session", () => {
   assert.deepEqual(authenticatorAccess({ action: "enable", ...owner }), { allowed: true });
   assert.deepEqual(authenticatorAccess({ action: "disable", ...owner }), { allowed: true });
