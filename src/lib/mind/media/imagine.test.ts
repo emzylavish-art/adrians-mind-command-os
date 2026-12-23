@@ -368,12 +368,38 @@ describe("imagine body-read timeout", () => {
     assert.equal(generated.ok, false);
     assert.match(generated.ok ? "" : generated.error, /timed out/);
     assert.equal(circuits.snapshot(key)?.state, "open", "a generate body-read timeout must stay an outage");
-    clock += 5_000;
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const generateController = new AbortController();
+    const normalizedGenerate = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        generateController.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalizedGenerated = await generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: normalizedGenerate, signal: generateController.signal });
+    assert.equal(normalizedGenerated.ok, false);
+    assert.match(normalizedGenerated.ok ? "" : normalizedGenerated.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized generation timeout must reopen its trial");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
     await fail();
-    clock += 5_000;
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
     const edited = await editImagineImage({ prompt: "make it blue", imageDataUrls: [`data:image/png;base64,${TINY_PNG_B64}`] }, { ...opts, fetchImpl: timedOut });
     assert.equal(edited.ok, false);
     assert.match(edited.ok ? "" : edited.error, /timed out/);
     assert.equal(circuits.snapshot(key)?.state, "open", "an edit body-read timeout must stay an outage");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const editController = new AbortController();
+    const normalizedEdit = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        editController.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalizedEdited = await editImagineImage({ prompt: "make it blue", imageDataUrls: [`data:image/png;base64,${TINY_PNG_B64}`] }, { ...opts, fetchImpl: normalizedEdit, signal: editController.signal });
+    assert.equal(normalizedEdited.ok, false);
+    assert.match(normalizedEdited.ok ? "" : normalizedEdited.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized edit timeout must reopen its trial");
   });
 });

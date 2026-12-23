@@ -170,6 +170,7 @@ export async function generateImagineImages(
     settleDispatch?: SettleDispatch;
     circuits?: CircuitRegistry | null;
     circuitKey?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -227,13 +228,14 @@ export async function generateImagineImages(
   let response: Response | undefined;
   let usagePayload: unknown;
   const finish = (result: ImagineResult) => attempt.finish(result, response, usagePayload);
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000);
   try {
   try {
     attempt.dispatch();
     response = await fetchImpl(endpoint, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -256,7 +258,9 @@ export async function generateImagineImages(
   try {
     body = await response.json();
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       // Our own 60 s deadline aborted the body read: that is an upstream
       // timeout, not a malformed 2xx answer, so it still pauses the breaker.
       circuits?.failure(circuitKey, { status: null });
@@ -384,6 +388,7 @@ export async function editImagineImage(
     settleDispatch?: SettleDispatch;
     circuits?: CircuitRegistry | null;
     circuitKey?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -465,13 +470,14 @@ export async function editImagineImage(
   let response: Response | undefined;
   let usagePayload: unknown;
   const finish = (result: ImagineResult) => attempt.finish(result, response, usagePayload);
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000);
   try {
   try {
     attempt.dispatch();
     response = await fetchImpl(endpoint, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -488,7 +494,9 @@ export async function editImagineImage(
   try {
     responseJson = await response.json();
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       circuits?.failure(circuitKey, { status: null });
       return finish({ ok: false, error: "The image editing request timed out. Nothing was returned.", status: 504 });
     }

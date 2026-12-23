@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Grok Imagine generation and edit successful responses whose JSON body reads normalize a deadline abort into another error type must still count as timeout outages when the effective request signal carries TimeoutError.",
+  "constraints": "Preserve 60-second request limits, monetary dispatch and usage settlement, no replay, image validation/URL download behavior, and ordinary malformed 2xx answer handling.",
+  "sourceOfTruth": "src/lib/mind/media/imagine.ts generateImagineImages and editImagineImage; src/lib/mind/media/imagine.test.ts; docs/integrations/resilience.md.",
+  "scope": "Add optional caller signals composed with existing generation/edit timeouts, use them for fetch, and classify JSON body-read errors via direct TimeoutError or signal reason; extend half-open tests for both generation and editing.",
+  "acceptanceCriteria": [
+    "Normalized generation JSON TypeError with TimeoutError reason returns timeout classification and reopens circuit.",
+    "Normalized edit JSON TypeError with TimeoutError reason returns timeout classification and reopens circuit.",
+    "Existing direct timeout, ordinary malformed response, monetary tests, focused Imagine suite, and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "Both image APIs now accept optional AbortSignal and compose it with their existing 60-second deadline. They pass the effective signal into fetch and inspect it in the JSON catch; signal TimeoutError reasons now use existing timeout/failure settlement. Extended the half-open timeout test for generation and edit flows.",
+    "files": [
+      "src/lib/mind/media/imagine.ts",
+      "src/lib/mind/media/imagine.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/imagine.test.ts -> 17 pass, 0 fail",
+    "Pre-fix proof: restore prior imagine.ts -> normalized generation timeout is mislabeled non-JSON and focused test fails (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Optional cancellation signals are additive; provider-side image generation may be accepted before body read fails, and no new retry or replay is introduced."
+}
