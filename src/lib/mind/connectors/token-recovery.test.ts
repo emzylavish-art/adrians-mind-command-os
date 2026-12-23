@@ -290,6 +290,35 @@ test("a 2xx token body-read timeout during renewal records an outage instead of 
   assert.equal(circuits.snapshot(key)?.state, "open", "a renewal body-read timeout must stay an outage");
 });
 
+test("a normalized renewal body abort with TimeoutError reason stays transient", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-tn" });
+  let clock = 10_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:oauth:gmail:normalized-timeout";
+  const failing = async () => reply({}, 503);
+  await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-tn", env, fetch: failing, circuits, circuitKey: key, now: clock });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const controller = new AbortController();
+  const normalizedAbort = async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => {
+      controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    }, text: async () => "",
+  });
+  const result = await resolveOAuthAccessToken({
+    ownerId: "owner", connector: "gmail", accountId: "google-fixture-tn", env,
+    fetch: normalizedAbort, circuits, circuitKey: key, now: clock, signal: controller.signal,
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, false, "a deadline timeout must not mark a rotating refresh grant as revoked");
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open trial");
+  assert.notEqual(readLocalOAuthRecovery("owner", "gmail")?.status, "reconnect_required");
+});
+
 test("a Slack revoke body-read timeout records an outage instead of a reachable answer", async () => {
   const { CircuitRegistry } = await import("../integration-resilience.ts");
   const { oauthExchangeCircuitKey } = await import("./oauth-provider.ts");

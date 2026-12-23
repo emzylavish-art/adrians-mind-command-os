@@ -39,7 +39,7 @@ async function selectedGrant(ownerId: string, connector: ConnectorId, workspaceI
 /** Refresh credentials only; never retries an external action or changes the selected account/workspace. */
 export async function resolveOAuthAccessToken(input: {
   ownerId: string; connector: ConnectorId; workspaceId?: string; accountId?: string; forceRefresh?: boolean;
-  env?: OAuthProviderEnv; fetch?: FetchLike; now?: number;
+  env?: OAuthProviderEnv; fetch?: FetchLike; now?: number; signal?: AbortSignal;
   circuits?: import("../integration-resilience.ts").CircuitRegistry; circuitKey?: string;
 }): Promise<TokenResult> {
   const provider = getProvider(input.connector);
@@ -111,14 +111,17 @@ export async function resolveOAuthAccessToken(input: {
       return { ok: false, error: `${provider.displayName} authorization renewal could not reach the provider. The saved connection is unchanged.${until}`, reconnect: false };
     };
     let response: Awaited<ReturnType<FetchLike>>;
-    try { response = await (input.fetch ?? globalThis.fetch)(env.tokenUrl, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(15_000) }); }
+    const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
+    try { response = await (input.fetch ?? globalThis.fetch)(env.tokenUrl, { method: "POST", headers, body: requestBody, signal: requestSignal }); }
     catch { return transient(null); }
     if (response.status === 429 || response.status >= 500 || response.status === 408) return transient(response.status, response.status === 429 ? response.headers?.get("retry-after") ?? null : null);
     let json: Record<string, unknown> | null = null;
     try {
       json = await response.json() as Record<string, unknown> | null;
     } catch (caught) {
-      if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
+      const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+        (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+      if (response.ok && timedOut) {
         // The 2xx status arrived but our own 15 s deadline aborted the body
         // read: an upstream timeout, so record a failure rather than a rejection.
         return transient(null);
