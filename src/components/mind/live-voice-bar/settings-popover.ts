@@ -224,3 +224,55 @@ export function shouldCloseSettingsOnOutsideClick(options: {
   if (options.clickOnSettingsButton) return false;
   return true;
 }
+
+export type AsyncRequestToken = {
+  readonly seq: number;
+  readonly isCurrent: () => boolean;
+};
+
+export type WsConfigGuard = {
+  beginHealthCheck: () => AsyncRequestToken;
+  invalidateHealthChecks: () => void;
+  beginUrlSave: () => AsyncRequestToken;
+  dispose: () => void;
+};
+
+/**
+ * Epoch guard for Pipecat WS URL save & health-check requests.
+ * Prevents stale in-flight `checkPipecatHealth` responses (after URL edits,
+ * saves, newer checks, or unmount) and overlapping `setPipecatWsUrl` saves
+ * from clobbering newer UI state.
+ */
+export function createWsConfigGuard(): WsConfigGuard {
+  let healthSeq = 0;
+  let saveSeq = 0;
+  let disposed = false;
+
+  return {
+    beginHealthCheck() {
+      healthSeq += 1;
+      const seq = healthSeq;
+      return {
+        seq,
+        isCurrent: () => !disposed && seq === healthSeq,
+      };
+    },
+    invalidateHealthChecks() {
+      healthSeq += 1;
+    },
+    beginUrlSave() {
+      saveSeq += 1;
+      healthSeq += 1;
+      const seq = saveSeq;
+      return {
+        seq,
+        isCurrent: () => !disposed && seq === saveSeq,
+      };
+    },
+    dispose() {
+      disposed = true;
+      healthSeq += 1;
+      saveSeq += 1;
+    },
+  };
+}

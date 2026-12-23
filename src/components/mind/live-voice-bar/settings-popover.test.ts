@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   PIPELINE_MODE_OPTIONS,
   WIRE_SAMPLE_RATE_OPTIONS,
+  createWsConfigGuard,
   formatPipecatHealthStatus,
   formatPipelineTransportStatus,
   formatWireSampleRateStatus,
@@ -255,5 +256,37 @@ describe("live-voice settings popover", () => {
         negotiationTone: "idle",
       },
     );
+  });
+  it("createWsConfigGuard invalidates stale health checks on URL edit, save, newer check, and dispose", () => {
+    const guard = createWsConfigGuard();
+
+    const h1 = guard.beginHealthCheck();
+    assert.equal(h1.isCurrent(), true);
+
+    // Newer health check invalidates earlier in-flight check
+    const h2 = guard.beginHealthCheck();
+    assert.equal(h1.isCurrent(), false);
+    assert.equal(h2.isCurrent(), true);
+
+    // Editing URL invalidates in-flight health check
+    guard.invalidateHealthChecks();
+    assert.equal(h2.isCurrent(), false);
+
+    // Saving URL invalidates any in-flight health check and supersedes earlier save
+    const h3 = guard.beginHealthCheck();
+    const s1 = guard.beginUrlSave();
+    assert.equal(h3.isCurrent(), false);
+    assert.equal(s1.isCurrent(), true);
+
+    const s2 = guard.beginUrlSave();
+    assert.equal(s1.isCurrent(), false);
+    assert.equal(s2.isCurrent(), true);
+
+    // Dispose (unmount) invalidates both save and health tokens
+    const h4 = guard.beginHealthCheck();
+    assert.equal(h4.isCurrent(), true);
+    guard.dispose();
+    assert.equal(s2.isCurrent(), false);
+    assert.equal(h4.isCurrent(), false);
   });
 });

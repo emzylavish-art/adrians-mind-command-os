@@ -6,6 +6,8 @@ import {
   createFrameGate,
   createScreenFrameDispatcher,
   dispatchAskSubmit,
+  dispatchDictateToggle,
+  dispatchStartSpeak,
   ensureLiveSession,
   isLivePhaseReadyForSend,
   dispatchTextFileAttachment,
@@ -569,5 +571,110 @@ describe("live-voice attachments", () => {
     );
     assert.equal(cleared, 4);
     assert.match(errors[1], /Chat send is unavailable/);
+  });
+  it("dispatchStartSpeak never toggles mute during connecting/1013 reconnecting and stops overlay mic first", () => {
+    let pressed = 0;
+    let overlayStopped = 0;
+    const notices: string[] = [];
+
+    // Off + dictating -> stops overlay mic once and starts live
+    assert.deepEqual(
+      dispatchStartSpeak({
+        active: false,
+        phase: "off",
+        dictating: true,
+        isOverlayMicOpen: () => true,
+        stopOverlayMic: () => { overlayStopped++; },
+        pressMic: () => { pressed++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { action: "started" },
+    );
+    assert.equal(overlayStopped, 1);
+    assert.equal(pressed, 1);
+
+    // Connecting -> does NOT call pressMic (no accidental mute toggle)
+    assert.deepEqual(
+      dispatchStartSpeak({
+        active: true,
+        phase: "connecting",
+        pressMic: () => { pressed++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { action: "already_connecting" },
+    );
+    assert.equal(pressed, 1);
+    assert.match(notices[0], /already connecting/);
+
+    // 1013 reconnecting -> does NOT call pressMic (no accidental mute toggle)
+    assert.deepEqual(
+      dispatchStartSpeak({
+        active: true,
+        phase: "reconnecting",
+        pressMic: () => { pressed++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { action: "already_reconnecting" },
+    );
+    assert.equal(pressed, 1);
+    assert.match(notices[1], /reconnecting/);
+
+    // Already active -> no-op
+    assert.deepEqual(
+      dispatchStartSpeak({
+        active: true,
+        phase: "listening",
+        pressMic: () => { pressed++; },
+      }),
+      { action: "already_active" },
+    );
+    assert.equal(pressed, 1);
+  });
+
+  it("dispatchDictateToggle blocks dictation during active, connecting/1013 reconnecting, or occupied live voice", () => {
+    let toggled = 0;
+    const notices: string[] = [];
+
+    assert.deepEqual(
+      dispatchDictateToggle({
+        active: false,
+        phase: "reconnecting",
+        onDictateToggle: () => { toggled++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { allowed: false, reason: "live_connecting" },
+    );
+    assert.deepEqual(
+      dispatchDictateToggle({
+        active: true,
+        phase: "listening",
+        onDictateToggle: () => { toggled++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { allowed: false, reason: "live_active" },
+    );
+    assert.deepEqual(
+      dispatchDictateToggle({
+        active: false,
+        phase: "off",
+        isLiveOccupied: () => true,
+        onDictateToggle: () => { toggled++; },
+        onNotice: (m) => notices.push(m),
+      }),
+      { allowed: false, reason: "live_occupied" },
+    );
+    assert.equal(toggled, 0);
+    assert.equal(notices.length, 3);
+
+    assert.deepEqual(
+      dispatchDictateToggle({
+        active: false,
+        phase: "off",
+        isLiveOccupied: () => false,
+        onDictateToggle: () => { toggled++; },
+      }),
+      { allowed: true },
+    );
+    assert.equal(toggled, 1);
   });
 });

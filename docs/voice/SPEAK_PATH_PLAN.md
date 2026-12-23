@@ -2615,3 +2615,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 527.3 ms, `pipecat_ws` 14.0 ms, `whisper_loop` 4.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 49.2 ms).
 - **Honest scope note**: Cycle 499 `ensureLiveSession` and `dispatchAskSubmit` tests run in Node without a mounted React DOM or live browser `getDisplayMedia` capture; the live loopback tests inside the 91-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.6% < 90%; not pushed).
+
+### Cycle 500 (20261223T223647Z) — `handleTextFiles` Stale Closure, `dispatchStartSpeak` / `dispatchDictateToggle`, and `createWsConfigGuard` Race Hardening
+- **Fixes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    1. Added `dispatchStartSpeak(params)` and `dispatchDictateToggle(params)`.
+    2. `dispatchStartSpeak()` stops any active dictation/overlay mic first, then invokes `pressMic()` ONLY when live voice is inactive and not in `"connecting"` or `"reconnecting"` — fixing the bug where clicking Speak during a `1013` reconnect backoff or active handshake invoked `pressMic()` on an active controller and accidentally toggled mute.
+    3. `dispatchDictateToggle()` blocks dictation whenever live voice is active, `"connecting"`, `"reconnecting"`, or occupying the shared mic slot (`isLiveVoiceOccupied()`).
+  - `src/components/mind/live-voice-bar/settings-popover.ts`:
+    1. Added `createWsConfigGuard()` providing epoch tokens (`beginHealthCheck`, `invalidateHealthChecks`, `beginUrlSave`, `dispose`) so stale in-flight `checkPipecatHealth()` responses after URL edits, saves, newer checks, or unmount—and overlapping `setPipecatWsUrl()` saves—cannot clobber newer UI state.
+  - `src/components/mind/live-voice-bar/live-voice-bar.tsx`:
+    1. Fixed `handleTextFiles()` stale closure after `await readTextFile()` by reading `liveStateRef.current.active` and `liveStateRef.current.sendText`.
+    2. Wired `startSpeak()` through `dispatchStartSpeak()` and `onDictate()` through `dispatchDictateToggle()`.
+    3. Wired `onSaveWsUrl()`, `onCheckWsHealth()`, `wsUrlDraft` `onChange`, and unmount cleanup through `wsConfigGuardRef` (`createWsConfigGuard()`).
+- **Tests**:
+  - `src/lib/mind/voice-live/attachments.test.ts`: Added 2 deterministic unit tests (`live-voice attachments` suite **6.22 ms**, 11/11 passed) covering `dispatchStartSpeak()` (overlay mic stop + start, `connecting` / `1013` `reconnecting` no-mute guard, already-active no-op) and `dispatchDictateToggle()` (active, `connecting` / `reconnecting`, occupied, idle).
+  - `src/components/mind/live-voice-bar/settings-popover.test.ts`: Added 1 deterministic unit test (`live-voice settings popover` suite **3.84 ms**) covering `createWsConfigGuard()` invalidation across overlapping health checks, URL edits, URL saves, overlapping saves, and `dispose()`.
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **94/94 passed across 9 suites in 62.97 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (pipecat: 385.0 ms, pipecat: 10.1 ms, whisper_loop: 1.7 ms, xai_realtime: 0.3 ms, whisper_loop: 45.9 ms).
+- **Honest scope note**: Cycle 500 unit tests run in Node without a mounted React DOM; the live loopback tests inside the 94-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.9% < 90%; not pushed).

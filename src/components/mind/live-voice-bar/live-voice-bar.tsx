@@ -14,6 +14,8 @@ import {
   SCREEN_FRAME_INTERVAL_MS,
   createScreenFrameDispatcher,
   dispatchAskSubmit,
+  dispatchDictateToggle,
+  dispatchStartSpeak,
   dispatchTextFileAttachment,
   dispatchVisionAttachment,
   ensureLiveSession,
@@ -43,6 +45,7 @@ import {
 import {
   PIPELINE_MODE_OPTIONS,
   WIRE_SAMPLE_RATE_OPTIONS,
+  createWsConfigGuard,
   formatPipecatHealthStatus,
   formatPipelineTransportStatus,
   formatWireSampleRateStatus,
@@ -120,6 +123,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     sendText: live.sendText,
     attachImageContext: live.attachImageContext,
   };
+  const wsConfigGuardRef = useRef(createWsConfigGuard());
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -154,7 +158,10 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     if (!live.active) stopScreen();
   }, [live.active, stopScreen]);
 
-  useEffect(() => () => stopScreen(), [stopScreen]);
+  useEffect(() => () => {
+    stopScreen();
+    wsConfigGuardRef.current.dispose();
+  }, [stopScreen]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -250,21 +257,25 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   };
 
   const startSpeak = () => {
-    if (props.dictating) props.stopOverlayMic();
-    if (props.isOverlayMicOpen()) props.stopOverlayMic();
-    if (live.state.phase === "connecting" || live.state.phase === "reconnecting") {
-      live.pressMic();
-      return;
-    }
-    if (!live.active) live.pressMic();
+    dispatchStartSpeak({
+      active: liveStateRef.current.active,
+      phase: liveStateRef.current.phase,
+      dictating: props.dictating,
+      isOverlayMicOpen: props.isOverlayMicOpen,
+      stopOverlayMic: props.stopOverlayMic,
+      pressMic: () => liveStateRef.current.pressMic(),
+      onNotice: props.onNotice,
+    });
   };
 
   const onDictate = () => {
-    if (live.active) {
-      props.onNotice?.("End the live call before using dictation.");
-      return;
-    }
-    props.onDictateToggle?.();
+    dispatchDictateToggle({
+      active: liveStateRef.current.active,
+      phase: liveStateRef.current.phase,
+      isLiveOccupied: isLiveVoiceOccupied,
+      onDictateToggle: props.onDictateToggle,
+      onNotice: props.onNotice,
+    });
   };
 
   const toggleScreen = async () => {
@@ -378,8 +389,8 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
       dispatchTextFileAttachment({
         fileName: file.name,
         text,
-        liveActive: live.active,
-        sendText: live.sendText,
+        liveActive: liveStateRef.current.active,
+        sendText: (payload) => liveStateRef.current.sendText(payload),
         onChatAttachText: props.onChatAttachText,
         onNotice: props.onNotice,
       });
@@ -445,21 +456,26 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
       return;
     }
     setWsUrlError(null);
-    const saved = await live.setPipecatWsUrl(validated.url);
-    setWsUrlDraft(saved);
+    const token = wsConfigGuardRef.current.beginUrlSave();
     setWsHealth({ status: "idle" });
+    const saved = await live.setPipecatWsUrl(validated.url);
+    if (!token.isCurrent()) return;
+    setWsUrlDraft(saved);
   };
 
   const onCheckWsHealth = async () => {
     const validated = validatePipecatWsUrl(wsUrlDraft);
     if (!validated.ok) {
+      wsConfigGuardRef.current.invalidateHealthChecks();
       setWsUrlError(validated.error);
       setWsHealth({ status: "error", url: wsUrlDraft.trim(), error: validated.error });
       return;
     }
     setWsUrlError(null);
+    const token = wsConfigGuardRef.current.beginHealthCheck();
     setWsHealth({ status: "checking", url: validated.url });
     const res = await live.checkPipecatHealth(validated.url);
+    if (!token.isCurrent()) return;
     if (res.ok) {
       setWsHealth({ status: "ok", url: res.url, latencyMs: res.latencyMs });
     } else {
@@ -543,8 +559,10 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
               type="url"
               value={wsUrlDraft}
               onChange={(e) => {
+                wsConfigGuardRef.current.invalidateHealthChecks();
                 setWsUrlDraft(e.target.value);
                 if (wsUrlError) setWsUrlError(null);
+                if (wsHealth.status !== "idle") setWsHealth({ status: "idle" });
               }}
               placeholder="ws://127.0.0.1:8765/ws"
               data-testid="live-voice-bar-ws-url-input"

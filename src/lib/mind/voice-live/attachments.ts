@@ -408,3 +408,74 @@ export function dispatchAskSubmit(params: {
   params.clearAsk?.();
   return { outcome: "chat", text, reason };
 }
+
+export type StartSpeakResult =
+  | { action: "started" }
+  | { action: "already_connecting" }
+  | { action: "already_reconnecting" }
+  | { action: "already_active" };
+
+/**
+ * Handle clicking the composer "Speak" button safely.
+ * Stops any open dictation / overlay mic first, then starts a live session ONLY
+ * when inactive and not already in a `connecting` or `1013` `reconnecting`
+ * handshake — avoiding calling `pressMic()` on an active/reconnecting session
+ * (which would accidentally toggle mute).
+ */
+export function dispatchStartSpeak(params: {
+  active: boolean;
+  phase: LiveVoicePhase;
+  dictating?: boolean;
+  isOverlayMicOpen?: () => boolean;
+  stopOverlayMic?: () => void;
+  pressMic: () => void;
+  onNotice?: (message: string) => void;
+}): StartSpeakResult {
+  if (params.dictating || params.isOverlayMicOpen?.()) {
+    params.stopOverlayMic?.();
+  }
+  if (params.phase === "reconnecting") {
+    params.onNotice?.("Live voice is reconnecting…");
+    return { action: "already_reconnecting" };
+  }
+  if (params.phase === "connecting") {
+    params.onNotice?.("Live voice is already connecting…");
+    return { action: "already_connecting" };
+  }
+  if (params.active) {
+    return { action: "already_active" };
+  }
+  params.pressMic();
+  return { action: "started" };
+}
+
+export type DictateToggleResult =
+  | { allowed: true }
+  | { allowed: false; reason: "live_active" | "live_connecting" | "live_occupied" };
+
+/**
+ * Guard dictation toggle so it never opens while a live voice session is active,
+ * connecting, in a `1013` reconnect backoff, or occupying the shared mic slot.
+ */
+export function dispatchDictateToggle(params: {
+  active: boolean;
+  phase: LiveVoicePhase;
+  isLiveOccupied?: () => boolean;
+  onDictateToggle?: () => void;
+  onNotice?: (message: string) => void;
+}): DictateToggleResult {
+  if (params.phase === "connecting" || params.phase === "reconnecting") {
+    params.onNotice?.("End the live call before using dictation.");
+    return { allowed: false, reason: "live_connecting" };
+  }
+  if (params.active) {
+    params.onNotice?.("End the live call before using dictation.");
+    return { allowed: false, reason: "live_active" };
+  }
+  if (params.isLiveOccupied?.()) {
+    params.onNotice?.("End the live call before using dictation.");
+    return { allowed: false, reason: "live_occupied" };
+  }
+  params.onDictateToggle?.();
+  return { allowed: true };
+}
