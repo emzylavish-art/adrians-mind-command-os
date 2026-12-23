@@ -1,9 +1,10 @@
 import { knownCodeFilesFor, reviewedRelatedNavigation, type CodeBufferSource } from "@/lib/mind/kimi/code-navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Square, Terminal, WifiOff } from "lucide-react";
+import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Terminal, WifiOff } from "lucide-react";
 import { KimiPhase4Panel } from "@/components/mind/kimi-phase4-panel";
 import { GitReview, type GitReport } from "@/components/mind/git-review";
 import { companionStatusLabel, parseCompanionStatus, type CompanionState } from "@/components/mind/companion-presentation";
+import { workTaskStatus } from "@/components/mind/work-task-status";
 import { CodeIde } from "@/components/mind/code-ide";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { collectAccountSkillApplications, skillReceiptSummary } from "@/lib/mind/skill-activation";
@@ -315,6 +316,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const companionStatus = companionStatusLabel(companion);
   const online = companionStatus.online;
   const active = job?.status === "queued" || job?.status === "running" || job?.status === "cancel_requested";
+  const taskStatus = workTaskStatus(job?.status);
   buffersRef.current = buffers;
   const editorText = buffers[selectedFile]?.draft ?? "";
   const editorDirty = Object.values(buffers).some((buffer) => buffer.draft !== buffer.saved);
@@ -1763,7 +1765,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           <section className="dense-card min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="text-xs uppercase tracking-[0.18em] text-muted">Build panel</p><h3 className="font-semibold">{panel === "agent" ? "Agent output" : panel === "timeline" ? "Execution timeline" : panel === "changes" ? "File-change review" : panel === "editor" ? "Code editor" : panel === "terminal" ? "Integrated terminal" : panel === "browser" ? "Coding browser" : "Capability inventory"}</h3></div>
-              {active ? <Square className="size-4 animate-pulse text-warning" aria-label="Task active" /> : <ShieldCheck className="size-5 text-success" aria-label="Task settled" />}
+              <span data-testid="work-task-status" className={`text-xs ${taskStatus.tone === "success" ? "text-success" : taskStatus.tone === "active" || taskStatus.tone === "attention" ? "text-warning" : "text-muted"}`}>{taskStatus.label}</span>
             </div>
             {panel === "browser" ? <div className="space-y-2"><BrowserEnvironments /><p className="text-sm text-muted" role="status">{browserNotice || "The coding browser uses the in-repo package and the saved Grok key. Starting it is a separate action."}</p><div className="flex flex-wrap gap-2"><button type="button" disabled={browserBusy} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void checkCodingBrowser()}>Check coding browser status</button>{browserFrame ? <button type="button" disabled={browserBusy || browserNeedsReview} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void closeCodingBrowser()}>Close coding browser</button> : <button type="button" disabled={browserBusy || browserNeedsReview || props.halted} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void openCodingBrowser()}>Start coding browser</button>}</div>{browserNeedsReview ? <button type="button" disabled={browserBusy} onClick={() => { browserReview.current = false; setBrowserNeedsReview(false); setBrowserNotice("The previous browser action remains unconfirmed. Acknowledgement does not stop or reconcile a process; check the local runtime before continuing."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the browser outcome is unconfirmed</button> : null}{browserFrame ? <iframe title="Coding browser" src={browserFrame} className="h-[32rem] w-full rounded-panel border border-line bg-black" /> : null}</div> : null}
             {panel === "agent" ? <>
