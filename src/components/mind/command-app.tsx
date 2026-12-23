@@ -7607,6 +7607,7 @@ ${message.content}`;
               chatTitle={active?.title ?? ""}
               onCommand={(command) => {
                 const result = applyWorkbenchCommand(wsRef.current, command);
+                wsRef.current = result.workspace;
                 setWs(result.workspace);
                 if (result.ok) {
                   setNotice(result.message);
@@ -7614,6 +7615,7 @@ ${message.content}`;
                 } else {
                   setError(result.message);
                 }
+                return { ok: result.ok, message: result.message };
               }}
               onToggleStop={() => { void toggleStop(); }}
               onPreviewVoice={(line) => { void speak(line); }}

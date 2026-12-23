@@ -76,7 +76,7 @@ export function EveWorkbench({
   onOpenAgents: () => void;
   onOpenRuns: () => void;
   onOpenConnections: () => void;
-  onCommand: (command: WorkbenchCommand) => void;
+  onCommand: (command: WorkbenchCommand) => { ok: boolean; message: string };
   onToggleStop: () => void;
   onPreviewVoice?: (line: string) => void;
   onTalk?: () => void;
@@ -107,6 +107,11 @@ export function EveWorkbench({
   const selected = runs.find((run) => run.id === selectedId) ?? visibleRuns[0] ?? null;
   const [goal, setGoal] = useState("");
   const [agentId, setAgentId] = useState(agents[0]?.id ?? "");
+  const [localTaskNote, setLocalTaskNote] = useState<string | null>(null);
+  const [localTaskNeedsReview, setLocalTaskNeedsReview] = useState(false);
+  const localTaskReview = useRef(false);
+  const localTaskSubmitted = useRef(false);
+  const selectedAgentAvailable = agents.some(agent => agent.id === agentId);
   const [characterId, setCharacterId] = useState(() => readStoredCharacterId(preferenceStorage));
   const [framing, setFraming] = useState<AvatarFraming>(() => readStoredFraming(preferenceStorage));
   const [expression, setExpression] = useState<AvatarExpression | null>(null);
@@ -239,6 +244,27 @@ export function EveWorkbench({
     } finally {
       serverFlight.current = false;
       if (serverMounted.current) setServerBusy(false);
+    }
+  }
+
+  function queueLocalTask(event: { preventDefault: () => void }) {
+    event.preventDefault();
+    if (localTaskReview.current || localTaskSubmitted.current) return;
+    if (workspace.halted || !selectedAgentAvailable || !goal.trim()) {
+      setLocalTaskNote("Check the selected agent, task and emergency stop. No task was queued.");
+      return;
+    }
+    const submitted = goal;
+    localTaskSubmitted.current = true;
+    try {
+      const result = onCommand({ type: "enqueue", agentId, goal: submitted });
+      if (!result || typeof result.ok !== "boolean" || typeof result.message !== "string") throw new Error("Unconfirmed queue result");
+      setLocalTaskNote(result.ok ? `${result.message} Workspace persistence is separate.` : result.message);
+      if (result.ok) setGoal(current => current === submitted ? "" : current);
+      else localTaskSubmitted.current = false;
+    } catch {
+      localTaskReview.current = true; setLocalTaskNeedsReview(true);
+      setLocalTaskNote("The local queue outcome is unconfirmed. The task was kept; check the task list before acknowledging or retrying.");
     }
   }
 
@@ -404,28 +430,27 @@ export function EveWorkbench({
           <p className="mt-1 text-sm text-muted">Queues a saved agent on this device.</p>
           <form
             className="mt-3 grid gap-2 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!agentId) return;
-              onCommand({ type: "enqueue", agentId, goal });
-              setGoal("");
-            }}
+            onSubmit={queueLocalTask}
           >
             <label className="grid gap-1 text-xs text-muted">
               Agent
               <select value={agentId} onChange={(event) => setAgentId(event.target.value)} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm text-fg" disabled={agents.length === 0 || workspace.halted}>
-                {agents.length === 0 ? <option value="">No saved agent</option> : agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                {agents.length === 0 && <option value="">No saved agent</option>}
+                {agentId && !selectedAgentAvailable && <option value={agentId} disabled>Selected agent {agentId} · unavailable</option>}
+                {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
               </select>
             </label>
             <label className="grid gap-1 text-xs text-muted">
               Goal
-              <input value={goal} onChange={(event) => setGoal(event.target.value)} maxLength={2000} placeholder="What should this agent do with stored data?" className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm text-fg" disabled={workspace.halted} />
+              <input value={goal} onChange={(event) => { localTaskSubmitted.current = false; setGoal(event.target.value); }} maxLength={2000} placeholder="What should this agent do with stored data?" className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm text-fg" disabled={workspace.halted} />
             </label>
-            <button type="submit" className="inline-flex min-h-11 items-center justify-center self-end rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={workspace.halted || !agentId || !goal.trim()}>
+            <button type="submit" className="inline-flex min-h-11 items-center justify-center self-end rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={workspace.halted || !selectedAgentAvailable || !goal.trim() || localTaskNeedsReview}>
               Queue task
             </button>
           </form>
-          {agents.length === 0 ? <p className="mt-2 text-sm text-muted">No local agent is saved. Add one on Agents. Nothing was queued.</p> : null}
+          {localTaskNote && <p role="status" className="mt-2 text-sm text-muted">{localTaskNote}</p>}
+          {localTaskNeedsReview && <button type="button" className="mt-2 min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => { localTaskReview.current = false; localTaskSubmitted.current = false; setLocalTaskNeedsReview(false); setLocalTaskNote("The earlier queue outcome is still unconfirmed. Check the task list before retrying; acknowledgement does not reconcile it."); }}>I understand the queue outcome is unconfirmed</button>}
+          {agents.length === 0 ? <p className="mt-2 text-sm text-muted">No local agent is saved. Add one on Agents. Nothing was queued.</p> : !selectedAgentAvailable && agentId ? <p className="mt-2 text-sm text-muted">The selected agent is no longer available. Choose another; the task remains in the field.</p> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={workspace.halted} onClick={() => onCommand({ type: "step" })}>
               Step local worker
