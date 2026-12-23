@@ -578,6 +578,9 @@ export class VoiceTransportController {
         this.handlers.onNotice?.(`Pipecat unavailable (${reason}); falling back to xAI Realtime.`);
         const xai = this.ensureXaiSession();
         await xai.start();
+        if (gen !== this.startGeneration && xai.isActive) {
+          xai.end();
+        }
         return;
       }
 
@@ -595,6 +598,9 @@ export class VoiceTransportController {
     this.emitResolution();
     const xai = this.ensureXaiSession();
     await xai.start();
+    if (gen !== this.startGeneration && xai.isActive) {
+      xai.end();
+    }
   }
 
   async pressMic(): Promise<void> {
@@ -640,16 +646,41 @@ export class VoiceTransportController {
     return null;
   }
 
-  attachImageContext(jpegBase64: string, caption?: string): { native: boolean; note: string } {
+  attachImageContext(
+    jpegBase64: string,
+    caption?: string,
+  ): { native: boolean; note: string; captionSent?: boolean } {
+    if (!this.isActive) {
+      void jpegBase64;
+      return {
+        native: false,
+        captionSent: false,
+        note: "Live voice session is not active; using chat vision fallback.",
+      };
+    }
     if (this.activeTransport === "xai_realtime" && this.xaiSession) {
       return this.xaiSession.attachImageContext(jpegBase64, caption);
     }
     void jpegBase64;
-    if (caption?.trim()) {
-      this.sendText(`(Attached image) ${caption.trim()}`);
+    const trimmed = caption?.trim();
+    if (trimmed) {
+      const captionSent = this.sendText(`(Attached image) ${trimmed}`);
+      if (!captionSent) {
+        return {
+          native: false,
+          captionSent: false,
+          note: "Voice pipeline is connecting and could not deliver the image caption yet; using chat vision fallback.",
+        };
+      }
+      return {
+        native: false,
+        captionSent: true,
+        note: "Voice pipeline does not accept images natively; using chat vision fallback.",
+      };
     }
     return {
       native: false,
+      captionSent: false,
       note: "Voice pipeline does not accept images natively; using chat vision fallback.",
     };
   }

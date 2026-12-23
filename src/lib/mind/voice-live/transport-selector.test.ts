@@ -6822,6 +6822,314 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it(
+    "hardens setPipecatWsUrl() mid-1013 backoff and attachImageContext() across inactive, connecting, listening & barge-in over 4G jitter (cycle 496)",
+    { skip: !hasLocalPython, timeout: 45_000 },
+    async () => {
+    const port = await new Promise<number>((resolve, reject) => {
+      const srv = net.createServer();
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
+      });
+    });
+    const proc = spawn(
+      venvPython,
+      [
+        wsServerPy,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+      ],
+      {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+      },
+    );
+
+    let seed = 496_1013;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+    const schedule = (fn: () => void, ms: number) => {
+      const id = setTimeout(() => {
+        allTimers.delete(id);
+        fn();
+      }, ms);
+      allTimers.add(id);
+    };
+
+    let blockerWs: WebSocket | null = null;
+    try {
+      assert.equal(await waitForPort(port, 20_000), true, "ws_server.py did not open TCP port");
+
+      const openedUrls: string[] = [];
+      let resolveFirst1013: (() => void) | null = null;
+      const first1013P = new Promise<void>((r) => {
+        resolveFirst1013 = r;
+      });
+      let saw1013 = false;
+
+      const socketFactory = (url: string): PipecatSocketLike => {
+        openedUrls.push(url);
+        const real = new WebSocket(url);
+        real.binaryType = "arraybuffer";
+        const listeners = new Map<string, Set<(ev: unknown) => void>>();
+        const emit = (type: string, ev: unknown) => {
+          const set = listeners.get(type);
+          if (!set) return;
+          for (const fn of [...set]) fn(ev);
+        };
+        let sendChainAt = Date.now();
+        let recvChainAt = Date.now();
+        const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+          const now = Date.now();
+          const prev = dir === "send" ? sendChainAt : recvChainAt;
+          const target = Math.max(now + nextJitterMs(), prev);
+          if (dir === "send") sendChainAt = target;
+          else recvChainAt = target;
+          schedule(fn, Math.max(0, target - now));
+        };
+        real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv"));
+        real.addEventListener("message", (ev) => scheduleFifo(() => emit("message", ev), "recv"));
+        real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+        real.addEventListener("close", (ev) => {
+          scheduleFifo(() => {
+            emit("close", { code: ev.code, reason: ev.reason });
+            if (ev.code === 1013 && !saw1013) {
+              saw1013 = true;
+              resolveFirst1013?.();
+              resolveFirst1013 = null;
+            }
+          }, "recv");
+        });
+        return {
+          get readyState() {
+            return real.readyState;
+          },
+          get binaryType() {
+            return real.binaryType;
+          },
+          set binaryType(v: string) {
+            real.binaryType = v as BinaryType;
+          },
+          send(data: string | ArrayBuffer | Uint8Array) {
+            scheduleFifo(() => {
+              if (real.readyState === WebSocket.OPEN) {
+                real.send(data);
+              }
+            }, "send");
+          },
+          close(code?: number, reason?: string) {
+            real.close(code, reason);
+          },
+          addEventListener(type: string, listener: (ev: unknown) => void) {
+            let set = listeners.get(type);
+            if (!set) {
+              set = new Set();
+              listeners.set(type, set);
+            }
+            set.add(listener);
+          },
+        } as unknown as PipecatSocketLike;
+      };
+
+      const openBlocker = async () => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+        await new Promise<void>((resolve, reject) => {
+          ws.addEventListener("open", () => resolve(), { once: true });
+          ws.addEventListener("error", () => reject(new Error("blocker open failed")), { once: true });
+        });
+        await new Promise<void>((resolve) => {
+          ws.addEventListener("message", () => resolve(), { once: true });
+        });
+        return ws;
+      };
+
+      blockerWs = await openBlocker();
+      const busyUrl = `ws://127.0.0.1:${port}/ws?target=busy`;
+      const freshUrl = `ws://127.0.0.1:${port}/ws?target=fresh`;
+
+      let phase: "init" | "turn1" | "barge" | "turn2" = "init";
+      let latestState: { phase: string; muted: boolean; active: boolean } | null = null;
+      let negotiatedRate: number | null = null;
+      let resolveNegotiated: (() => void) | null = null;
+      let resolveTurn1: (() => void) | null = null;
+      let resolveBarge: (() => void) | null = null;
+      let resolveTurn2: (() => void) | null = null;
+      let xaiStarts = 0;
+      const errors: string[] = [];
+      const notices: string[] = [];
+      const turn1Chunks: { bytes: number; rate: number }[] = [];
+      const turn2Chunks: { bytes: number; rate: number }[] = [];
+      let bargeAck: { id: string | null; ackMs: number | null } | null = null;
+
+      const ctrl = new VoiceTransportController(
+        {
+          onState: (s) => {
+            latestState = { phase: s.phase, muted: s.muted, active: s.active };
+          },
+          onError: (msg) => errors.push(msg),
+          onNotice: (msg) => notices.push(msg),
+          onWireConfig: (sr) => {
+            negotiatedRate = sr;
+            resolveNegotiated?.();
+            resolveNegotiated = null;
+          },
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "turn1") {
+              turn1Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn1Chunks.length >= 4) {
+                resolveTurn1?.();
+                resolveTurn1 = null;
+              }
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 2) {
+                resolveTurn2?.();
+                resolveTurn2 = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phase === "barge" && info.id === "bi-wsurl-496") {
+              bargeAck = { id: info.id, ackMs: info.ackMs };
+              resolveBarge?.();
+              resolveBarge = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: busyUrl,
+          wireSampleRate: 16_000,
+          allowFallback: true,
+          mintSecret: async () => ({ ok: true, value: "unused", expiresAt: 0 }),
+          pipecatDeps: {
+            skipMic: true,
+            socketFactory,
+          },
+          createXaiSession: (h) => {
+            const fake = makeFakeXai(h);
+            return {
+              ...fake,
+              async start() {
+                xaiStarts += 1;
+                await fake.start();
+              },
+            };
+          },
+        },
+      );
+
+      // 1. Inactive attachImageContext() must report captionSent: false without throwing
+      const inactiveAttach = ctrl.attachImageContext("img0", "before start");
+      assert.equal(inactiveAttach.native, false);
+      assert.equal(inactiveAttach.captionSent, false);
+
+      // 2. Start against busyUrl -> hits real server 1013 and enters backoff ("connecting")
+      await ctrl.start();
+      await first1013P;
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(latestState?.phase, "connecting");
+
+      // 3. Mid-1013-backoff attachImageContext() must report captionSent: false and preserve "connecting"
+      const midBackoffAttach = ctrl.attachImageContext("img1", "mid-1013 photo");
+      assert.equal(midBackoffAttach.native, false);
+      assert.equal(midBackoffAttach.captionSent, false);
+      assert.equal(latestState?.phase, "connecting");
+
+      // 4. Release blocker and immediately switch URL mid-1013 backoff via setPipecatWsUrl()
+      blockerWs.close();
+      blockerWs = null;
+      const busyCountAtSwitch = openedUrls.filter((u) => u === busyUrl).length;
+
+      const negotiatedP = new Promise<void>((r) => {
+        resolveNegotiated = r;
+      });
+      const updatedUrl = await ctrl.setPipecatWsUrl(freshUrl);
+      assert.equal(updatedUrl, freshUrl);
+      await negotiatedP;
+
+      // Wait past 2x TRY_AGAIN_RETRY_DELAY_MS (120 ms) to prove old busyUrl retry timer was cancelled cleanly
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(
+        openedUrls.filter((u) => u === busyUrl).length,
+        busyCountAtSwitch,
+        "old 1013 retry timer must not reopen busyUrl after setPipecatWsUrl()",
+      );
+      assert.equal(openedUrls.filter((u) => u === freshUrl).length, 1);
+      assert.equal(negotiatedRate, 16_000);
+      assert.equal(latestState?.phase, "listening");
+      assert.equal(xaiStarts, 0);
+      assert.deepEqual(errors, []);
+      assert.equal(notices.length, 0);
+
+      // 5. attachImageContext() while listening delivers caption and triggers live 16 kHz Piper TTS
+      const turn1P = new Promise<void>((r) => {
+        resolveTurn1 = r;
+      });
+      phase = "turn1";
+      const liveAttach = ctrl.attachImageContext("img2", "Count slowly from one to twelve in full words.");
+      assert.equal(liveAttach.native, false);
+      assert.equal(liveAttach.captionSent, true);
+      await turn1P;
+      assert.ok(turn1Chunks.length >= 4 && turn1Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+
+      // 6. Mid-TTS barge-in (< 500 ms) and Turn-2 recovery
+      const bargeP = new Promise<void>((r) => {
+        resolveBarge = r;
+      });
+      phase = "barge";
+      assert.equal(ctrl.sendBargeIn("bi-wsurl-496"), "bi-wsurl-496");
+      await bargeP;
+      assert.ok(
+        bargeAck && bargeAck.ackMs !== null && bargeAck.ackMs < 500,
+        `expected barge-in ack < 500 ms, got ${JSON.stringify(bargeAck)}`,
+      );
+
+      const turn2P = new Promise<void>((r) => {
+        resolveTurn2 = r;
+      });
+      phase = "turn2";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await turn2P;
+      assert.ok(turn2Chunks.length >= 2 && turn2Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+
+      ctrl.end();
+      const postEndAttach = ctrl.attachImageContext("img3", "after end");
+      assert.equal(postEndAttach.native, false);
+      assert.equal(postEndAttach.captionSent, false);
+    } finally {
+      if (blockerWs && blockerWs.readyState !== WebSocket.CLOSED) {
+        try {
+          blockerWs.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
@@ -7285,5 +7593,133 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.equal(ctrl.sendBargeIn("bi-end"), null);
     assert.equal(sendTextCalls, textBefore);
     assert.equal(sendBargeInCalls, bargeBefore);
+  });
+
+  it("hardens attachImageContext() across inactive/connecting/listening & guards stale xai.start() cancellation (cycle 496)", async () => {
+    let pipecatPhase: "off" | "connecting" | "listening" = "off";
+    let pipecatActive = false;
+    let resolvePipecatStart: ((ok: boolean) => void) | null = null;
+    const pipecatTexts: string[] = [];
+
+    let xaiActive = false;
+    let xaiAttachCalls = 0;
+    let xaiEndCalls = 0;
+    let resolveXaiStart: (() => void) | null = null;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        createPipecatSession: () => ({
+          get isActive() {
+            return pipecatActive;
+          },
+          get mode() {
+            return "pipecat" as PipelineMode;
+          },
+          get currentPhase() {
+            return pipecatPhase;
+          },
+          start() {
+            pipecatActive = true;
+            pipecatPhase = "connecting";
+            return new Promise<boolean>((resolve) => {
+              resolvePipecatStart = (ok: boolean) => {
+                pipecatActive = ok;
+                pipecatPhase = ok ? "listening" : "off";
+                resolve(ok);
+              };
+            });
+          },
+          stop() {
+            pipecatActive = false;
+            pipecatPhase = "off";
+          },
+          setMuted() {},
+          sendText(text: string) {
+            if (pipecatPhase !== "listening") return false;
+            pipecatTexts.push(text);
+            return true;
+          },
+          setPipelineMode() {
+            return true;
+          },
+          sendBargeIn() {
+            return null;
+          },
+        }),
+        createXaiSession: () => ({
+          get isActive() {
+            return xaiActive;
+          },
+          get lastTranscript() {
+            return "";
+          },
+          async pressMic() {},
+          start() {
+            return new Promise<void>((resolve) => {
+              resolveXaiStart = () => {
+                xaiActive = true;
+                resolve();
+              };
+            });
+          },
+          end() {
+            xaiEndCalls += 1;
+            xaiActive = false;
+          },
+          toggleMute() {},
+          sendText() {
+            return xaiActive;
+          },
+          attachImageContext() {
+            xaiAttachCalls += 1;
+            return { native: false, note: "xai fallback" };
+          },
+        }),
+      },
+    );
+
+    // 1. Inactive before start()
+    const beforeStart = ctrl.attachImageContext("abc", "Whiteboard");
+    assert.equal(beforeStart.native, false);
+    assert.equal(beforeStart.captionSent, false);
+    assert.deepEqual(pipecatTexts, []);
+
+    // 2. Mid-handshake connecting -> captionSent: false
+    const startP = ctrl.start();
+    const whileConnecting = ctrl.attachImageContext("abc", "Diagram");
+    assert.equal(whileConnecting.native, false);
+    assert.equal(whileConnecting.captionSent, false);
+    assert.deepEqual(pipecatTexts, []);
+
+    // 3. Listening -> captionSent: true (and no-caption -> captionSent: false)
+    resolvePipecatStart!(true);
+    await startP;
+    const whileListening = ctrl.attachImageContext("abc", "Whiteboard");
+    assert.equal(whileListening.native, false);
+    assert.equal(whileListening.captionSent, true);
+    assert.deepEqual(pipecatTexts, ["(Attached image) Whiteboard"]);
+
+    const noCaption = ctrl.attachImageContext("abc", "   ");
+    assert.equal(noCaption.native, false);
+    assert.equal(noCaption.captionSent, false);
+
+    // 4. Switch to xai_realtime, cancel mid-xai.start() via end(), verify stale xai session is ended immediately
+    const switchP = ctrl.setPipelineMode("xai_realtime");
+    ctrl.end();
+    const xaiEndsBeforeResolve = xaiEndCalls;
+    resolveXaiStart!();
+    await switchP;
+    assert.equal(xaiActive, false);
+    assert.equal(xaiEndCalls, xaiEndsBeforeResolve + 1);
+
+    // 5. Inactive attachImageContext() on xai_realtime after end() must NOT call xaiSession.attachImageContext()
+    const afterEndXai = ctrl.attachImageContext("def", "Chart");
+    assert.equal(afterEndXai.native, false);
+    assert.equal(afterEndXai.captionSent, false);
+    assert.equal(xaiAttachCalls, 0);
   });
 });
