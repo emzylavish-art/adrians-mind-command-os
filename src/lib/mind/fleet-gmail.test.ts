@@ -283,6 +283,27 @@ test("a Gmail 2xx receipt body timeout reopens the half-open send breaker withou
   assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout reason reopens the half-open send breaker");
 });
 
+test("a Gmail message-detail outage keeps the read breaker open", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 24_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:gmail:read";
+  const readRequest: ExternalFleetRequest = { ...request, action: "gmail_read" };
+  circuits.failure(key, { status: 503 });
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  const result = await executeFleetGmail("owner", readRequest, {
+    ...deps((async (url: string | URL | Request) => {
+      const path = String(url);
+      if (path.endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+      if (path.includes("/messages?")) return json({ messages: [{ id: "msg-detail-outage" }] });
+      return json({ error: "temporarily unavailable" }, 503);
+    }) as typeof fetch), circuits,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "rejected");
+  assert.equal(circuits.snapshot(key)?.state, "open", "a message-detail 503 must reopen the half-open read breaker");
+});
+
 test("a normalized Gmail read-body timeout reopens the read breaker", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   let clock = 23_000_000;

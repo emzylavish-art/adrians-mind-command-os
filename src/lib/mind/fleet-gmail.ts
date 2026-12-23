@@ -113,7 +113,12 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
         if (!/^[a-zA-Z0-9_-]{1,200}$/.test(id)) continue;
         const detail = await get(`messages/${encodeURIComponent(id)}?format=full`);
         if (!detail.ok) {
-          circuits?.success(circuitKey);
+          if (detail.status === 429 || detail.status >= 500 || detail.status === 408) {
+            circuits?.failure(circuitKey, { status: detail.status, retryAfterHeader: detail.status === 429 ? detail.headers?.get("retry-after") ?? null : null });
+          } else {
+            // A non-retryable refusal still proves Gmail answered; release a trial.
+            circuits?.success(circuitKey);
+          }
           return { ok: false, error: "Gmail message access changed during retrieval. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
         }
         let message: Record<string, unknown>;

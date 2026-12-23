@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Gmail per-message detail HTTP outages must not resolve an owner-scoped half-open read breaker as success.",
+  "constraints": "Preserve existing bounded read behavior, 429 Retry-After handling, client-refusal semantics, and honest incomplete-read reporting.",
+  "sourceOfTruth": "src/lib/mind/fleet-gmail.ts; src/lib/mind/fleet-gmail.test.ts; docs/integrations/resilience.md.",
+  "scope": "Classify Gmail detail-message responses with status 408, 429, or 5xx as breaker failures, preserve Retry-After for 429, and release half-open trials on non-retryable client refusals.",
+  "acceptanceCriteria": [
+    "A 503 from Gmail message-detail retrieval reopens a half-open read breaker.",
+    "The failed detail read remains rejected/incomplete and never returns a complete mailbox result.",
+    "Focused Gmail regression tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "The Gmail detail-read refusal branch now uses the same retryable outage classification as profile/listing reads: 408, 429 and 5xx record failures, with Retry-After retained for 429; non-retryable refusals resolve the breaker as a live answer. Added a half-open 503 detail-read regression test and documented the distinction.",
+    "files": [
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/fleet-gmail.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/fleet-gmail.test.ts -> 15 pass, 0 fail",
+    "Pre-fix proof: the new detail-503 test fails because the half-open breaker is incorrectly closed as success.",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "A 5xx detail response leaves the mailbox result incomplete; no full read is reported. No requests are replayed."
+}
