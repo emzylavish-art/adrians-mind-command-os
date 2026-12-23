@@ -2660,3 +2660,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 390.2 ms, `pipecat_ws` 10.0 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.4 ms).
 - **Honest scope note**: Cycle 501 unit tests run in Node without a mounted React DOM; the live loopback tests inside the 96-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 10.2% < 90%; not pushed).
+
+### Cycle 502 — `toggleScreen` Stream-Leak / Concurrent-Click Guard & `pushVisionFallback` / Camera / Photo Cancellation Hardening
+- **Changes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    1. Added `createScreenShareController()` to serialize screen-share `toggle()` / `stop()` / `dispose()` across async `openScreenStream()`, `ensureLive()`, and `startFrameStream()` boundaries: cancels on concurrent second click, `endEverything()`, or unmount (`dispose()`), stops any newly opened `MediaStream` tracks and `FrameStreamHandle` on mid-flight cancellation or `startFrameStream()` throw, and suppresses post-unmount React state updates.
+    2. Added `runVisionFallback()` to check `isCancelled()` before starting, after `ensureLive()`, and after `analyzeImage()`, avoiding wasted vision API calls when `ensureLive()` fails without a chat fallback and preventing post-unmount or post-hangup `dispatchVisionAttachment()` sends.
+  - `src/components/mind/live-voice-bar/live-voice-bar.tsx`:
+    1. Wired `screenControllerRef` (`createScreenShareController<MediaStream>`) into `toggleScreen()`, `stopScreen()`, and unmount cleanup (`dispose()`), removing the raw `screenRef` leak path.
+    2. Added `visionDispatchSeqRef` (invalidated in `endEverything()` and unmount cleanup) and wired `pushVisionFallback()`, `onPlusItem("camera")`, `handlePhotoFiles()`, and `handleVideoFiles()` frame pushes through `runVisionFallback()` with cancellation guards.
+- **Tests**:
+  - `src/lib/mind/voice-live/attachments.test.ts`: Added 2 deterministic unit tests covering `createScreenShareController()` (concurrent double-click cancellation, unmount `dispose()` during `ensureLive()` and `startFrameStream()`, `startFrameStream()` throw cleanup, happy path + track `ended` event) and `runVisionFallback()` (pre-start cancellation, post-`ensureLive` cancellation, `ensureLive` failure without chat fallback, post-`analyzeImage` cancellation, happy-path dispatch without duplicate caption).
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **98/98 passed across 9 suites in 64.45 s** (0 failures; `attachments.test.ts` 14/14 in 132.48 ms).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 403.5 ms, `pipecat_ws` 10.3 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 48.5 ms).
+- **Honest scope note**: Cycle 502 unit tests run in Node without a mounted React DOM; the live loopback tests inside the 98-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 10.4% < 90%; not pushed).

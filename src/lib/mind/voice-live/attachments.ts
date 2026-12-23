@@ -531,3 +531,237 @@ export async function dispatchVideoAttachment(params: {
 
   return { sent, aborted: false };
 }
+
+export interface ScreenShareTrackLike {
+  stop(): void;
+  addEventListener?(type: "ended", listener: () => void): void;
+}
+
+export interface ScreenShareStreamLike {
+  getTracks(): ReadonlyArray<{ stop(): void }>;
+  getVideoTracks(): ReadonlyArray<ScreenShareTrackLike>;
+}
+
+export interface ScreenShareHandleLike {
+  stop(): void;
+}
+
+export type ScreenShareToggleResult =
+  | { status: "started" }
+  | { status: "stopped" }
+  | { status: "cancelled" }
+  | { status: "open_failed"; error: string }
+  | { status: "live_failed"; error: string }
+  | { status: "stream_failed"; error: string };
+
+function stopStreamTracks(stream: ScreenShareStreamLike): void {
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop();
+    } catch {
+      /* ignore track stop errors */
+    }
+  }
+}
+
+/**
+ * Coordinates screen-share start/stop across async `openScreenStream()`,
+ * `ensureLive()`, and `startFrameStream()` boundaries so concurrent clicks,
+ * `endEverything()`, or component unmount never leak a `MediaStream` or
+ * `FrameStreamHandle` or write React state after unmount.
+ */
+export function createScreenShareController<S extends ScreenShareStreamLike>(params: {
+  openScreenStream: () => Promise<{ ok: true; stream: S } | { ok: false; error?: string }>;
+  getLiveActive: () => boolean;
+  ensureLive: () => Promise<EnsureLiveResult>;
+  startFrameStream: (stream: S) => Promise<ScreenShareHandleLike>;
+  onScreenOnChange: (on: boolean) => void;
+  onAttachMsg?: (message: string) => void;
+  onError?: (message: string) => void;
+  onNotice?: (message: string) => void;
+}) {
+  let active = false;
+  let starting = false;
+  let disposed = false;
+  let seq = 0;
+  let handle: ScreenShareHandleLike | null = null;
+
+  const stop = (): void => {
+    seq += 1;
+    starting = false;
+    active = false;
+    if (handle) {
+      const current = handle;
+      handle = null;
+      current.stop();
+    }
+    if (!disposed) {
+      params.onScreenOnChange(false);
+    }
+  };
+
+  const dispose = (): void => {
+    disposed = true;
+    seq += 1;
+    starting = false;
+    active = false;
+    if (handle) {
+      const current = handle;
+      handle = null;
+      current.stop();
+    }
+  };
+
+  const toggle = async (): Promise<ScreenShareToggleResult> => {
+    if (disposed) return { status: "cancelled" };
+    if (active || starting) {
+      stop();
+      return { status: "stopped" };
+    }
+
+    const mySeq = ++seq;
+    starting = true;
+    const isCancelled = () => disposed || seq !== mySeq;
+
+    const opened = await params.openScreenStream();
+    if (!opened.ok) {
+      const msg = opened.error || "Screen share was cancelled or isn't available.";
+      if (!isCancelled()) {
+        starting = false;
+        params.onAttachMsg?.(msg);
+        params.onError?.(msg);
+        params.onNotice?.(msg);
+      }
+      return { status: "open_failed", error: msg };
+    }
+
+    if (isCancelled()) {
+      stopStreamTracks(opened.stream);
+      return { status: "cancelled" };
+    }
+
+    if (!params.getLiveActive()) {
+      params.onNotice?.("Starting live voice for screen share…");
+      const started = await params.ensureLive();
+      if (isCancelled()) {
+        stopStreamTracks(opened.stream);
+        return { status: "cancelled" };
+      }
+      if (!started.ok) {
+        starting = false;
+        stopStreamTracks(opened.stream);
+        const msg = "Could not start live voice for screen share.";
+        params.onAttachMsg?.(msg);
+        params.onError?.(msg);
+        return { status: "live_failed", error: msg };
+      }
+    }
+
+    let nextHandle: ScreenShareHandleLike;
+    try {
+      nextHandle = await params.startFrameStream(opened.stream);
+    } catch (err) {
+      stopStreamTracks(opened.stream);
+      const msg = err instanceof Error && err.message ? err.message : "Could not start screen share stream.";
+      if (!isCancelled()) {
+        starting = false;
+        params.onAttachMsg?.(msg);
+        params.onError?.(msg);
+      }
+      return { status: "stream_failed", error: msg };
+    }
+
+    if (isCancelled()) {
+      nextHandle.stop();
+      stopStreamTracks(opened.stream);
+      return { status: "cancelled" };
+    }
+
+    handle = nextHandle;
+    starting = false;
+    active = true;
+    params.onScreenOnChange(true);
+    opened.stream.getVideoTracks()[0]?.addEventListener?.("ended", () => {
+      if (!disposed && seq === mySeq) stop();
+    });
+    return { status: "started" };
+  };
+
+  return {
+    toggle,
+    stop,
+    dispose,
+    isActive: () => active,
+    isStarting: () => starting,
+  };
+}
+
+export type VisionFallbackResult =
+  | { status: "dispatched"; result: VisionAttachmentResult }
+  | { status: "cancelled"; stage: "before_start" | "after_ensure_live" | "after_analyze" }
+  | { status: "live_failed" };
+
+/**
+ * Runs the live vision fallback flow (`ensureLive` -> `analyzeImage` ->
+ * `dispatchVisionAttachment`) with cancellation checks at every async boundary
+ * so unmounting or ending the call mid-flight never wastes a vision API call
+ * or dispatches into a closed session.
+ */
+export async function runVisionFallback(params: {
+  jpegBase64: string;
+  caption: string;
+  isCancelled: () => boolean;
+  getLiveActive: () => boolean;
+  ensureLive: () => Promise<EnsureLiveResult>;
+  analyzeImage: (jpegBase64: string) => Promise<string>;
+  sendText: (text: string) => boolean;
+  attachImageContext?: (jpegBase64: string, caption: string) => boolean;
+  onChatAttachText?: (text: string, name: string) => void;
+  onNotice?: (message: string) => void;
+  realtimeNativeInputImage?: boolean;
+}): Promise<VisionFallbackResult> {
+  if (params.isCancelled()) {
+    return { status: "cancelled", stage: "before_start" };
+  }
+
+  const nativeImage = params.realtimeNativeInputImage ?? REALTIME_NATIVE_INPUT_IMAGE;
+  if (!params.getLiveActive()) {
+    params.onNotice?.(
+      "Not live yet — starting live voice, then attaching via chat/vision fallback (realtime has no native input_image).",
+    );
+    const started = await params.ensureLive();
+    if (params.isCancelled()) {
+      return { status: "cancelled", stage: "after_ensure_live" };
+    }
+    if (!started.ok && !params.onChatAttachText) {
+      return { status: "live_failed" };
+    }
+  } else if (!nativeImage) {
+    params.onNotice?.(
+      "Realtime ignores input_image — using chat/vision fallback and speaking the reply on the same output.",
+    );
+  }
+
+  let analysis = "";
+  try {
+    analysis = await params.analyzeImage(params.jpegBase64);
+  } catch {
+    analysis = "Vision analysis was unavailable.";
+  }
+
+  if (params.isCancelled()) {
+    return { status: "cancelled", stage: "after_analyze" };
+  }
+
+  const result = dispatchVisionAttachment({
+    jpegBase64: params.jpegBase64,
+    caption: params.caption,
+    analysis,
+    sendText: params.sendText,
+    attachImageContext: params.attachImageContext,
+    onChatAttachText: params.onChatAttachText,
+    onNotice: params.onNotice,
+  });
+
+  return { status: "dispatched", result };
+}

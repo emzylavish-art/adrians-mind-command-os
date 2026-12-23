@@ -5,6 +5,7 @@ import {
   buildVisionFallbackPrompt,
   createFrameGate,
   createScreenFrameDispatcher,
+  createScreenShareController,
   dispatchAskSubmit,
   dispatchDictateToggle,
   dispatchStartSpeak,
@@ -17,6 +18,7 @@ import {
   dispatchVisionAttachment,
   endFrame,
   REALTIME_NATIVE_INPUT_IMAGE,
+  runVisionFallback,
   validateAttachment,
 } from "./attachments.ts";
 import { VoiceTransportController } from "./transport-selector.ts";
@@ -766,5 +768,223 @@ describe("live-voice attachments", () => {
     });
     assert.deepEqual(cancelMidRes, { sent: 1, aborted: true, reason: "cancelled" });
     assert.deepEqual(pushedCancel, ["x"]);
+  });
+
+  it("createScreenShareController stops leaked tracks on concurrent toggle, endEverything stop, unmount dispose, and stream error", async () => {
+    const makeFakeStream = () => {
+      let stopped = 0;
+      const endedListeners: Array<() => void> = [];
+      return {
+        get stopped() {
+          return stopped;
+        },
+        fireEnded() {
+          for (const fn of endedListeners) fn();
+        },
+        getTracks: () => [{ stop: () => { stopped += 1; } }],
+        getVideoTracks: () => [
+          {
+            stop: () => { stopped += 1; },
+            addEventListener: (_type: "ended", fn: () => void) => {
+              endedListeners.push(fn);
+            },
+          },
+        ],
+      };
+    };
+
+    // 1. Concurrent double-click while openScreenStream() is awaiting cancels & stops tracks without starting a second capture
+    let resolveOpen!: (v: { ok: true; stream: ReturnType<typeof makeFakeStream> }) => void;
+    let openCalls = 0;
+    let startFrameCalls = 0;
+    const screenStates: boolean[] = [];
+    const ctrl1 = createScreenShareController({
+      openScreenStream: () => {
+        openCalls += 1;
+        return new Promise((r) => {
+          resolveOpen = r;
+        });
+      },
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => {
+        startFrameCalls += 1;
+        return { stop: () => {} };
+      },
+      onScreenOnChange: (on) => screenStates.push(on),
+    });
+
+    const firstToggle = ctrl1.toggle();
+    assert.equal(ctrl1.isStarting(), true);
+    const secondToggle = await ctrl1.toggle();
+    assert.deepEqual(secondToggle, { status: "stopped" });
+    assert.equal(openCalls, 1);
+
+    const stream1 = makeFakeStream();
+    resolveOpen({ ok: true, stream: stream1 });
+    assert.deepEqual(await firstToggle, { status: "cancelled" });
+    assert.equal(stream1.stopped, 1);
+    assert.equal(startFrameCalls, 0);
+    assert.deepEqual(screenStates, [false]);
+
+    // 2. Unmount (dispose) while ensureLive() is awaiting stops tracks and emits no post-dispose state changes
+    let resolveEnsure!: (v: { ok: true; status: "ready"; phase: "listening"; started: true }) => void;
+    const stream2 = makeFakeStream();
+    const screenStates2: boolean[] = [];
+    const ctrl2 = createScreenShareController({
+      openScreenStream: async () => ({ ok: true, stream: stream2 }),
+      getLiveActive: () => false,
+      ensureLive: () => new Promise((r) => { resolveEnsure = r; }),
+      startFrameStream: async () => ({ stop: () => {} }),
+      onScreenOnChange: (on) => screenStates2.push(on),
+    });
+    const toggle2 = ctrl2.toggle();
+    await Promise.resolve();
+    ctrl2.dispose();
+    resolveEnsure({ ok: true, status: "ready", phase: "listening", started: true });
+    assert.deepEqual(await toggle2, { status: "cancelled" });
+    assert.equal(stream2.stopped, 1);
+    assert.deepEqual(screenStates2, []);
+
+    // 3. Unmount (dispose) while startFrameStream() is awaiting stops both handle and stream tracks
+    let resolveHandle!: (h: { stop: () => void }) => void;
+    const stream3 = makeFakeStream();
+    let handleStopped = 0;
+    const ctrl3 = createScreenShareController({
+      openScreenStream: async () => ({ ok: true, stream: stream3 }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: () => new Promise((r) => { resolveHandle = r; }),
+      onScreenOnChange: () => {},
+    });
+    const toggle3 = ctrl3.toggle();
+    await Promise.resolve();
+    ctrl3.dispose();
+    resolveHandle({ stop: () => { handleStopped += 1; } });
+    assert.deepEqual(await toggle3, { status: "cancelled" });
+    assert.equal(handleStopped, 1);
+    assert.equal(stream3.stopped, 1);
+
+    // 4. startFrameStream() throwing cleans up stream tracks & reports error
+    const stream4 = makeFakeStream();
+    const errors4: string[] = [];
+    const ctrl4 = createScreenShareController({
+      openScreenStream: async () => ({ ok: true, stream: stream4 }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => { throw new Error("canvas init failed"); },
+      onScreenOnChange: () => {},
+      onError: (m) => errors4.push(m),
+    });
+    assert.deepEqual(await ctrl4.toggle(), { status: "stream_failed", error: "canvas init failed" });
+    assert.equal(stream4.stopped, 1);
+    assert.deepEqual(errors4, ["canvas init failed"]);
+
+    // 5. Happy path + track ended event turns screen off cleanly
+    const stream5 = makeFakeStream();
+    let handle5Stopped = 0;
+    const states5: boolean[] = [];
+    const ctrl5 = createScreenShareController({
+      openScreenStream: async () => ({ ok: true, stream: stream5 }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({ stop: () => { handle5Stopped += 1; } }),
+      onScreenOnChange: (on) => states5.push(on),
+    });
+    assert.deepEqual(await ctrl5.toggle(), { status: "started" });
+    assert.equal(ctrl5.isActive(), true);
+    stream5.fireEnded();
+    assert.equal(ctrl5.isActive(), false);
+    assert.equal(handle5Stopped, 1);
+    assert.deepEqual(states5, [true, false]);
+  });
+
+  it("runVisionFallback aborts before start, after ensureLive, and after analyzeImage without leaking sends or API calls", async () => {
+    // 1. Cancelled before start -> never calls ensureLive, analyzeImage, or sendText
+    let calls = 0;
+    const r0 = await runVisionFallback({
+      jpegBase64: "abc",
+      caption: "Camera snapshot",
+      isCancelled: () => true,
+      getLiveActive: () => false,
+      ensureLive: async () => { calls += 1; return { ok: true, status: "ready", phase: "listening", started: true }; },
+      analyzeImage: async () => { calls += 1; return "ok"; },
+      sendText: () => { calls += 1; return true; },
+    });
+    assert.deepEqual(r0, { status: "cancelled", stage: "before_start" });
+    assert.equal(calls, 0);
+
+    // 2. Cancelled while ensureLive is awaiting -> skips analyzeImage & dispatch
+    let cancelled2 = false;
+    let analyzed2 = 0;
+    let sent2 = 0;
+    const r1 = await runVisionFallback({
+      jpegBase64: "abc",
+      caption: "Camera snapshot",
+      isCancelled: () => cancelled2,
+      getLiveActive: () => false,
+      ensureLive: async () => {
+        cancelled2 = true;
+        return { ok: true, status: "ready", phase: "listening", started: true };
+      },
+      analyzeImage: async () => { analyzed2 += 1; return "desc"; },
+      sendText: () => { sent2 += 1; return true; },
+    });
+    assert.deepEqual(r1, { status: "cancelled", stage: "after_ensure_live" });
+    assert.equal(analyzed2, 0);
+    assert.equal(sent2, 0);
+
+    // 3. ensureLive fails with no chat fallback -> skips wasted analyzeImage call
+    let analyzed3 = 0;
+    const r2 = await runVisionFallback({
+      jpegBase64: "abc",
+      caption: "Photo: test.jpg",
+      isCancelled: () => false,
+      getLiveActive: () => false,
+      ensureLive: async () => ({ ok: false, status: "failed", phase: "error", started: true }),
+      analyzeImage: async () => { analyzed3 += 1; return "desc"; },
+      sendText: () => true,
+    });
+    assert.deepEqual(r2, { status: "live_failed" });
+    assert.equal(analyzed3, 0);
+
+    // 4. Cancelled while analyzeImage is awaiting (e.g. user hung up / unmounted) -> skips dispatchVisionAttachment
+    let cancelled4 = false;
+    let sent4 = 0;
+    let attached4 = 0;
+    const r3 = await runVisionFallback({
+      jpegBase64: "abc",
+      caption: "Photo: test.jpg",
+      isCancelled: () => cancelled4,
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      analyzeImage: async () => {
+        cancelled4 = true;
+        return "A whiteboard diagram";
+      },
+      sendText: () => { sent4 += 1; return true; },
+      attachImageContext: () => { attached4 += 1; return true; },
+    });
+    assert.deepEqual(r3, { status: "cancelled", stage: "after_analyze" });
+    assert.equal(sent4, 0);
+    assert.equal(attached4, 0);
+
+    // 5. Happy path dispatches vision attachment once
+    const sent5: string[] = [];
+    const attached5: string[] = [];
+    const r4 = await runVisionFallback({
+      jpegBase64: "jpeg-data",
+      caption: "Camera snapshot",
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      analyzeImage: async () => "Coffee mug on desk",
+      sendText: (t) => { sent5.push(t); return true; },
+      attachImageContext: (j, c) => { attached5.push(j); assert.equal(c, undefined); return true; },
+    });
+    assert.equal(r4.status, "dispatched");
+    assert.equal(sent5.length, 1);
+    assert.match(sent5[0], /Coffee mug on desk/);
+    assert.deepEqual(attached5, ["jpeg-data"]);
   });
 });

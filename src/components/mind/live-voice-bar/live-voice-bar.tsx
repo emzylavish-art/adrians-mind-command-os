@@ -13,13 +13,14 @@ import {
   REALTIME_NATIVE_INPUT_IMAGE,
   SCREEN_FRAME_INTERVAL_MS,
   createScreenFrameDispatcher,
+  createScreenShareController,
   dispatchAskSubmit,
   dispatchDictateToggle,
   dispatchStartSpeak,
   dispatchTextFileAttachment,
   dispatchVideoAttachment,
-  dispatchVisionAttachment,
   ensureLiveSession,
+  runVisionFallback,
   validateAttachment,
 } from "@/lib/mind/voice-live/attachments";
 import { barRootStyle } from "@/lib/mind/voice-live/bar-state";
@@ -41,7 +42,6 @@ import {
   readTextFile,
   sampleVideoFrames,
   startMediaFrameStream,
-  type FrameStreamHandle,
 } from "./frame-capture";
 import {
   PIPELINE_MODE_OPTIONS,
@@ -109,7 +109,6 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage),
   );
 
-  const screenRef = useRef<FrameStreamHandle | null>(null);
   const liveStateRef = useRef({
     active: live.active,
     phase: live.state.phase,
@@ -124,21 +123,82 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     sendText: live.sendText,
     attachImageContext: live.attachImageContext,
   };
+  const callbacksRef = useRef({
+    onError: props.onError,
+    onNotice: props.onNotice,
+    onChatAttachText: props.onChatAttachText,
+  });
+  callbacksRef.current = {
+    onError: props.onError,
+    onNotice: props.onNotice,
+    onChatAttachText: props.onChatAttachText,
+  };
   const wsConfigGuardRef = useRef(createWsConfigGuard());
   const photoInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const videoDispatchSeqRef = useRef(0);
+  const visionDispatchSeqRef = useRef(0);
+
+  const ensureLive = useCallback(async () => {
+    return ensureLiveSession({
+      getLiveState: () => ({
+        active: liveStateRef.current.active,
+        phase: liveStateRef.current.phase,
+      }),
+      pressMic: () => liveStateRef.current.pressMic(),
+      isOverlayMicOpen: props.isOverlayMicOpen,
+      stopOverlayMic: props.stopOverlayMic,
+    });
+  }, [props.isOverlayMicOpen, props.stopOverlayMic]);
+
+  const ensureLiveRef = useRef(ensureLive);
+  ensureLiveRef.current = ensureLive;
+
+  const screenControllerRef = useRef<ReturnType<typeof createScreenShareController<MediaStream>> | null>(null);
+  if (!screenControllerRef.current) {
+    screenControllerRef.current = createScreenShareController<MediaStream>({
+      openScreenStream,
+      getLiveActive: () => liveStateRef.current.active,
+      ensureLive: () => ensureLiveRef.current(),
+      startFrameStream: (stream) => {
+        const screenDispatcher = createScreenFrameDispatcher({
+          getLiveState: () => ({
+            active: liveStateRef.current.active,
+            phase: liveStateRef.current.phase,
+          }),
+          sendText: (text) => liveStateRef.current.sendText(text),
+          attachImageContext: (jpeg, caption) => liveStateRef.current.attachImageContext(jpeg, caption),
+        });
+        return startMediaFrameStream(
+          stream,
+          async (b64) => {
+            screenDispatcher.dispatch(b64);
+          },
+          SCREEN_FRAME_INTERVAL_MS,
+        );
+      },
+      onScreenOnChange: (on) => {
+        if (mountedRef.current) setScreenOn(on);
+      },
+      onAttachMsg: (msg) => {
+        if (mountedRef.current) setAttachMsg(msg);
+      },
+      onError: (msg) => callbacksRef.current.onError?.(msg),
+      onNotice: (msg) => callbacksRef.current.onNotice?.(msg),
+    });
+  }
 
   const stopScreen = useCallback(() => {
-    screenRef.current?.stop();
-    screenRef.current = null;
-    setScreenOn(false);
+    screenControllerRef.current?.stop();
   }, []);
 
   const endEverything = useCallback(() => {
     stopScreen();
     videoDispatchSeqRef.current += 1;
+    visionDispatchSeqRef.current += 1;
     live.end();
     setAttachOpen(false);
     setSettingsOpen(false);
@@ -160,15 +220,13 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     if (!live.active) stopScreen();
   }, [live.active, stopScreen]);
 
-  const mountedRef = useRef(true);
-  const videoDispatchSeqRef = useRef(0);
-
   useEffect(() => () => {
     mountedRef.current = false;
     videoDispatchSeqRef.current += 1;
-    stopScreen();
+    visionDispatchSeqRef.current += 1;
+    screenControllerRef.current?.dispose();
     wsConfigGuardRef.current.dispose();
-  }, [stopScreen]);
+  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -193,57 +251,38 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     };
   }, [settingsOpen]);
 
-  const ensureLive = useCallback(async () => {
-    return ensureLiveSession({
-      getLiveState: () => ({
-        active: liveStateRef.current.active,
-        phase: liveStateRef.current.phase,
-      }),
-      pressMic: () => liveStateRef.current.pressMic(),
-      isOverlayMicOpen: props.isOverlayMicOpen,
-      stopOverlayMic: props.stopOverlayMic,
-    });
-  }, [props.isOverlayMicOpen, props.stopOverlayMic]);
-
   const pushVisionFallback = useCallback(
-    async (jpegBase64: string, caption: string) => {
-      if (!liveStateRef.current.active) {
-        props.onNotice?.(
-          "Not live yet — starting live voice, then attaching via chat/vision fallback (realtime has no native input_image).",
-        );
-        await ensureLive();
-      } else if (!REALTIME_NATIVE_INPUT_IMAGE) {
-        props.onNotice?.(
-          "Realtime ignores input_image — using chat/vision fallback and speaking the reply on the same output.",
-        );
-      }
-
-      let analysis = "";
-      try {
-        const result = await analyzeImageFile({
-          data: {
-            name: "live-attach.jpg",
-            bytes: Math.ceil((jpegBase64.length * 3) / 4),
-            imageBase64: jpegBase64.slice(0, 180_000),
-          },
-        });
-        if (result && typeof result === "object" && "text" in result && result.text) {
-          analysis = String(result.text).slice(0, 1500);
-        } else if (result && typeof result === "object" && "error" in result && result.error) {
-          analysis = `Vision note: ${String(result.error)}`;
-        }
-      } catch {
-        analysis = "Vision analysis was unavailable.";
-      }
-
-      dispatchVisionAttachment({
+    async (jpegBase64: string, caption: string, isCancelled?: () => boolean) => {
+      const seq = visionDispatchSeqRef.current;
+      const cancelled =
+        isCancelled ?? (() => !mountedRef.current || visionDispatchSeqRef.current !== seq);
+      await runVisionFallback({
         jpegBase64,
         caption,
-        analysis,
+        isCancelled: cancelled,
+        getLiveActive: () => liveStateRef.current.active,
+        ensureLive,
+        analyzeImage: async (b64) => {
+          const result = await analyzeImageFile({
+            data: {
+              name: "live-attach.jpg",
+              bytes: Math.ceil((b64.length * 3) / 4),
+              imageBase64: b64.slice(0, 180_000),
+            },
+          });
+          if (result && typeof result === "object" && "text" in result && result.text) {
+            return String(result.text).slice(0, 1500);
+          }
+          if (result && typeof result === "object" && "error" in result && result.error) {
+            return `Vision note: ${String(result.error)}`;
+          }
+          return "";
+        },
         sendText: (text) => liveStateRef.current.sendText(text),
         attachImageContext: (jpeg, cap) => liveStateRef.current.attachImageContext(jpeg, cap),
         onChatAttachText: props.onChatAttachText,
         onNotice: props.onNotice,
+        realtimeNativeInputImage: REALTIME_NATIVE_INPUT_IMAGE,
       });
     },
     [ensureLive, props.onChatAttachText, props.onNotice],
@@ -286,59 +325,22 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   };
 
   const toggleScreen = async () => {
-    if (screenOn) {
-      stopScreen();
-      return;
-    }
-    const opened = await openScreenStream();
-    if (!opened.ok) {
-      const msg = opened.error || "Screen share was cancelled or isn't available.";
-      setAttachMsg(msg);
-      props.onError?.(msg);
-      props.onNotice?.(msg);
-      return;
-    }
-    if (!liveStateRef.current.active) {
-      props.onNotice?.("Starting live voice for screen share…");
-      const started = await ensureLive();
-      if (!started.ok) {
-        opened.stream.getTracks().forEach((t) => t.stop());
-        const msg = "Could not start live voice for screen share.";
-        setAttachMsg(msg);
-        props.onError?.(msg);
-        return;
-      }
-    }
-    const screenDispatcher = createScreenFrameDispatcher({
-      getLiveState: () => ({
-        active: liveStateRef.current.active,
-        phase: liveStateRef.current.phase,
-      }),
-      sendText: (text) => liveStateRef.current.sendText(text),
-      attachImageContext: (jpeg, caption) => liveStateRef.current.attachImageContext(jpeg, caption),
-    });
-    const handle = await startMediaFrameStream(
-      opened.stream,
-      async (b64) => {
-        screenDispatcher.dispatch(b64);
-      },
-      SCREEN_FRAME_INTERVAL_MS,
-    );
-    screenRef.current = handle;
-    setScreenOn(true);
-    opened.stream.getVideoTracks()[0]?.addEventListener("ended", () => stopScreen());
+    await screenControllerRef.current?.toggle();
   };
 
   const onPlusItem = async (id: "camera" | "photo" | "video" | "files") => {
     setAttachOpen(false);
     if (id === "camera") {
+      const seq = visionDispatchSeqRef.current;
+      const isCancelled = () => !mountedRef.current || visionDispatchSeqRef.current !== seq;
       const snap = await captureCameraJpeg();
+      if (isCancelled()) return;
       if (!snap.ok) {
         setAttachMsg(snap.error);
         props.onError?.(snap.error);
         return;
       }
-      await pushVisionFallback(snap.base64, "Camera snapshot");
+      await pushVisionFallback(snap.base64, "Camera snapshot", isCancelled);
       return;
     }
     if (id === "photo") photoInputRef.current?.click();
@@ -349,13 +351,17 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const handlePhotoFiles = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
+    const seq = visionDispatchSeqRef.current;
+    const isCancelled = () => !mountedRef.current || visionDispatchSeqRef.current !== seq;
     try {
       const check = validateAttachment(file, "photo");
       if (!check.ok) {
         setAttachMsg(check.error);
         return;
       }
-      await pushVisionFallback(await fileToBase64(file), `Photo: ${file.name}`);
+      const b64 = await fileToBase64(file);
+      if (isCancelled()) return;
+      await pushVisionFallback(b64, `Photo: ${file.name}`, isCancelled);
     } catch {
       if (mountedRef.current) setAttachMsg("Could not read that photo.");
     } finally {
@@ -386,7 +392,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
         maxFrames: 3,
         isCancelled,
         getLiveActive: () => liveStateRef.current.active,
-        pushFrame: (frame, caption) => pushVisionFallback(frame, caption),
+        pushFrame: (frame, caption) => pushVisionFallback(frame, caption, isCancelled),
         onNotice: props.onNotice,
       });
     } catch {
