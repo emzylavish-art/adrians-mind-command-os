@@ -114,3 +114,4 @@ Speak personality selection now describes an in-memory chat change and separate 
 
 - Queue edit follow-up: verify close/Escape retention and explicit save/cancel in Chat, Work and transferred-device queues, including concurrent removal/claim and remount. Mobile/desktop checks covered only local New chat. Cross-field queue-to-draft persistence remains an Account 1 contract dependency.
 - Queue conflict follow-up: mounted editor preserves copyable text after a simulated claim/removal and refuses a save if its displayed item changed; verify actual cross-tab/device concurrency and durable recovery separately. There is no atomic compare-and-swap or remount persistence for the edit buffer.
+- Full `df150ec` suite: 4,621 passed of 4,627, six skipped, no failures; production build passed with warnings. This is not proof of authenticated external tools, provider execution or physical media shutdown.
