@@ -82,3 +82,5 @@ Intelligence local-queue follow-up: review preservation of a refused goal, stale
 Intelligence task-status follow-up: confirm that external-step waits and cancellation-requested records remain visible in the open-record count and are not treated as confirmed completion. Browser verification used seeded local records and intercepted API POSTs, not live remote states.
 
 Paperclip status follow-up: review latest-request and owner-generation guards, response validation, and the manual refresh failure state. A connected status is a past health-check report, not proof of current reachability. Verification used mocked handlers and static rendering, not a real Paperclip instance or mobile interaction.
+
+Paperclip mobile follow-up at `2c4ef7d`: intercepted service-function response plus delayed failure verified that the previous report disappears during checking, unconfirmed failure is visible and retry remains available at 375px; axe zero/no overflow. This is not a real service health check.
