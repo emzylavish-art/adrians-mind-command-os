@@ -450,6 +450,59 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("ignores stale and late out-of-order pipeline.mode acks during rapid mode switches", async () => {
+    let sock: FakePipecatSocket | null = null;
+    const surfacedModes: PipelineMode[] = [];
+    const session = new PipecatVoiceSession(
+      {
+        onPipelineMode: (m) => surfacedModes.push(m),
+      },
+      {
+        skipMic: true,
+        socketFactory: () => {
+          sock = new FakePipecatSocket();
+          queueMicrotask(() => sock?.openNow());
+          return sock;
+        },
+      },
+    );
+    assert.equal(await session.start(), true);
+
+    // Initial server announcement before client requests a switch is accepted
+    sock!.emitJson({ type: "pipeline.mode", mode: "pipecat" });
+    assert.equal(session.mode, "pipecat");
+    assert.deepEqual(surfacedModes, ["pipecat"]);
+
+    // Rapid back-to-back switch: pipecat -> whisper_loop -> pipecat
+    assert.equal(session.setPipelineMode("whisper_loop"), true);
+    assert.equal(session.setPipelineMode("pipecat"), true);
+
+    // Stale whisper_loop ack from the superseded first request must be ignored
+    sock!.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    assert.equal(session.mode, "pipecat");
+    assert.deepEqual(surfacedModes, ["pipecat"]);
+
+    // Matching pipecat ack is accepted
+    sock!.emitJson({ type: "pipeline.mode", mode: "pipecat" });
+    assert.equal(session.mode, "pipecat");
+    assert.deepEqual(surfacedModes, ["pipecat", "pipecat"]);
+
+    // Late/out-of-order stale whisper_loop ack after matching ack must also be ignored
+    sock!.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    assert.equal(session.mode, "pipecat");
+    assert.deepEqual(surfacedModes, ["pipecat", "pipecat"]);
+
+    // Subsequent switch to whisper_loop accepts its matching ack and ignores stale pipecat ack
+    assert.equal(session.setPipelineMode("whisper_loop"), true);
+    sock!.emitJson({ type: "pipeline.mode", mode: "pipecat" });
+    assert.equal(session.mode, "pipecat");
+    sock!.emitJson({ type: "pipeline.mode", mode: "whisper_loop" });
+    assert.equal(session.mode, "whisper_loop");
+    assert.deepEqual(surfacedModes, ["pipecat", "pipecat", "whisper_loop"]);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

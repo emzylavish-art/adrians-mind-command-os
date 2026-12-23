@@ -2162,9 +2162,63 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.deepEqual(inPlaceCalls, [8_000]);
     assert.equal(ctrl.negotiatedWireSampleRate, null);
 
+
     activeHandlers!.onWireConfig?.(8_000);
     assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
     assert.deepEqual(negotiatedHistory, [16_000, null, 8_000]);
+
+    ctrl.end();
+  });
+
+  it("ignores mismatched onWireConfig and stale onPipelineMode callbacks in VoiceTransportController", async () => {
+    let activeHandlers: PipecatSessionHandlers | null = null;
+    const surfacedWireConfigs: number[] = [];
+    const negotiatedHistory: Array<number | null> = [];
+    const modeHistory: PipelineMode[] = [];
+
+    const ctrl = new VoiceTransportController(
+      {
+        onWireConfig: (sr) => surfacedWireConfigs.push(sr),
+        onNegotiatedWireSampleRateChange: (sr) => negotiatedHistory.push(sr),
+        onResolutionChange: (res) => modeHistory.push(res.activeMode),
+      },
+      {
+        pipelineMode: "pipecat",
+        wireSampleRate: 16_000,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: (handlers) => {
+          activeHandlers = handlers;
+          return makeFakePipecat(handlers, { startOk: true });
+        },
+      },
+    );
+
+    await ctrl.start();
+
+    // Matching initial 16 kHz wire.config is accepted; mismatched 8 kHz is ignored
+    activeHandlers!.onWireConfig?.(16_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+    activeHandlers!.onWireConfig?.(8_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+    assert.deepEqual(surfacedWireConfigs, [16_000]);
+    assert.deepEqual(negotiatedHistory, [16_000]);
+
+    // Stale onPipelineMode("whisper_loop") while requestedMode is "pipecat" must be ignored
+    const modesBeforeStale = modeHistory.length;
+    activeHandlers!.onPipelineMode?.("whisper_loop");
+    assert.equal(ctrl.mode, "pipecat");
+    assert.equal(ctrl.resolution.activeMode, "pipecat");
+    assert.equal(modeHistory.length, modesBeforeStale);
+
+    // Switching to whisper_loop accepts matching whisper_loop ack and ignores stale pipecat ack
+    await ctrl.setPipelineMode("whisper_loop");
+    assert.equal(ctrl.mode, "whisper_loop");
+    const modesAfterSwitch = modeHistory.length;
+    activeHandlers!.onPipelineMode?.("pipecat");
+    assert.equal(ctrl.mode, "whisper_loop");
+    assert.equal(modeHistory.length, modesAfterSwitch);
+    activeHandlers!.onPipelineMode?.("whisper_loop");
+    assert.equal(ctrl.mode, "whisper_loop");
 
     ctrl.end();
   });

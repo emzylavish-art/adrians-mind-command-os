@@ -123,6 +123,7 @@ export class PipecatVoiceSession {
   private lastLevelAt = 0;
   private error: string | null = null;
   private pipelineMode: PipelineMode = "pipecat";
+  private requestedPipelineMode: PipelineMode | null = null;
   private currentWireSampleRate: number;
   private negotiatedWireSampleRate: number | null = null;
   private wireConfigPending = false;
@@ -195,6 +196,7 @@ export class PipecatVoiceSession {
     const generation = started.generation;
     this.stopped = false;
     this.error = null;
+    this.requestedPipelineMode = null;
     this.negotiatedWireSampleRate = null;
     this.wireConfigPending = false;
     this.dropAudioUntilNextTurn = false;
@@ -300,6 +302,7 @@ export class PipecatVoiceSession {
     this.dropAudioUntilNextTurn = false;
     this.assistantSpeakingStartedAt = null;
     this.activeUtteranceId = null;
+    this.requestedPipelineMode = null;
     this.negotiatedWireSampleRate = null;
     this.wireConfigPending = false;
     this.level = 0;
@@ -336,6 +339,7 @@ export class PipecatVoiceSession {
   /** Request a runtime pipeline.mode switch on the Pipecat server. */
   setPipelineMode(mode: PipelineMode): boolean {
     if (!this.ws || this.ws.readyState !== 1) return false;
+    this.requestedPipelineMode = mode;
     this.ws.send(JSON.stringify({ type: "pipeline.mode", mode }));
     return true;
   }
@@ -490,6 +494,14 @@ export class PipecatVoiceSession {
     switch (ev.type) {
       case "pipeline.mode": {
         if (isPipelineMode(ev.mode)) {
+          if (
+            this.requestedPipelineMode !== null &&
+            ev.mode !== this.requestedPipelineMode
+          ) {
+            // Ignore stale or out-of-order pipeline.mode acks that do not match
+            // the client's active requested mode (e.g. rapid pipecat -> whisper_loop -> pipecat).
+            break;
+          }
           this.pipelineMode = ev.mode;
           this.handlers.onPipelineMode?.(ev.mode);
         }

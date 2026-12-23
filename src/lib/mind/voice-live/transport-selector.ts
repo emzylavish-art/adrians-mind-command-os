@@ -425,6 +425,12 @@ export class VoiceTransportController {
           });
         },
         onPipelineMode: (serverMode) => {
+          if (
+            this.activeTransport === "pipecat" &&
+            serverMode !== this.requestedMode
+          ) {
+            return;
+          }
           this.activeMode = serverMode;
           this.emitResolution();
         },
