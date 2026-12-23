@@ -26,3 +26,25 @@ test("a failed queue edit save keeps the edited text and reports the failure", (
     else { assert.equal(updated.text, edit.text); assert.match(updated.error, /Could not save/); }
   }
 });
+
+test("closing a queue with a changed edit preserves it until save or cancel", () => {
+  let fn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "close") fn = node; ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
+  const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const scenario of ["changed", "unchanged", "removed", "claimed", "none"]) {
+    const edit = scenario === "none" ? null : { id: "id", text: scenario === "unchanged" ? "original" : "new" }; let nextEdit = edit, closed = false;
+    const context = { edit, items: scenario === "removed" ? [] : [{ id: "id", text: "original", claimed: scenario === "claimed" }], setEdit: value => { nextEdit = value; }, setRestoreError: () => {}, setChangeError: () => {}, setOpen: value => { closed = !value; } };
+    new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))();
+    if (scenario === "changed") { assert.equal(closed, false); assert.equal(nextEdit.text, "new"); assert.match(nextEdit.error, /Save or cancel/); }
+    else { assert.equal(closed, true); assert.equal(nextEdit, null); }
+  }
+});
+
+test("another queue edit cannot replace text already being edited", () => {
+  let button; function visit(node) { if (ts.isJsxElement(node) && node.children.some(child => child.getText(file).trim() === "Edit")) button = node; ts.forEachChild(node, visit); } visit(file); assert.ok(button);
+  const attrs = button.openingElement.attributes.properties;
+  assert.match(attrs.find(attr => attr.name?.getText(file) === "disabled").getText(file), /Boolean\(edit\)/);
+  const handler = attrs.find(attr => attr.name?.getText(file) === "onClick").initializer.expression.getText(file);
+  const code = ts.transpileModule(`const target = ${handler};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let changed = false; const context = { edit: { id: "first", text: "unsaved" }, item: { id: "second", text: "other" }, onPause: () => { changed = true; }, onEditStart: () => { changed = true; }, setEdit: () => { changed = true; } };
+  new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))(); assert.equal(changed, false);
+});

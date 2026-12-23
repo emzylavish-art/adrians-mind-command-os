@@ -111,3 +111,5 @@ Speak close follow-up: verify video/audio cleanup failures cannot block the clos
 Speak personality selection now describes an in-memory chat change and separate workspace saving, or says no active chat was changed; callback fixtures do not prove persistence. Desktop 1440×900 canvas/mock-track close-failure check passed axe/no overflow; no physical camera. Clean suite at `f7c71ef` passed 4,606 of 4,612, six skipped.
 
 - Verify Speak return from actual BFCache and device/remote termination with authorized real hardware and sessions; a local cleanup exception leaves an in-memory review gate, and acknowledging it is not a shutdown confirmation. Coordinate durable reconciliation with Account 3 if needed.
+
+- Queue edit follow-up: verify close/Escape retention and explicit save/cancel in Chat, Work and transferred-device queues, including concurrent removal/claim and remount. Mobile/desktop checks covered only local New chat. Cross-field queue-to-draft persistence remains an Account 1 contract dependency.

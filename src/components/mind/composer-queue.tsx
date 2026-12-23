@@ -29,6 +29,11 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
   const titleId = useId();
   const label = `${items.filter(item => !item.claimed).length} waiting${items.some(item => item.claimed) ? ", dispatch to check" : ""}`;
   function close() {
+    const original = edit && items.find(item => item.id === edit.id);
+    if (edit && original && !original.claimed && edit.text !== original.text) {
+      setEdit({ ...edit, error: "Save or cancel this edit before closing the queue." });
+      return;
+    }
     setEdit(null);
     setRestoreError(null);
     setChangeError(null);
@@ -74,7 +79,7 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
               {changeError === item.id && <p role="alert" className="queue-description">The queue change could not be saved. The message is still in the queue; check browser storage and try again.</p>}
               <div className="queue-actions">
                 {item.claimed ? <p className="queue-description">{item.planningOperation ? "Check the planning receipt before issuing this request again." : "Check the conversation for this message before sending it again."}</p> : <>
-                  <button type="button" className="queue-action" onClick={() => { onPause?.(); onEditStart?.(item.id); setEdit({ id: item.id, text: item.text }); }}>Edit</button>
+                  <button type="button" className="queue-action" disabled={Boolean(edit)} onClick={() => { if (edit) return; onPause?.(); onEditStart?.(item.id); setEdit({ id: item.id, text: item.text }); }}>Edit</button>
                   <button type="button" className="queue-action" disabled={!canRestore || (!item.text.trim() && !hasCueAttachments(item.attachments))} onClick={() => { if (onRestore(item.id)) close(); else setRestoreError(item.id); }}>To draft</button>
                   <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => setChangeError(onMove(item.id, -1) ? null : item.id)}><ArrowUp size={16} aria-hidden="true" /></button>
                   <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} down`} disabled={index === items.length - 1} onClick={() => setChangeError(onMove(item.id, 1) ? null : item.id)}><ArrowDown size={16} aria-hidden="true" /></button>
