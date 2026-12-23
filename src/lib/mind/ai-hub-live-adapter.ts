@@ -136,7 +136,7 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(new DOMException("The provider request timed out.", "TimeoutError")), timeoutMs);
     const started = Date.now();
     try {
       const response = await transport(endpoint, {
@@ -178,7 +178,8 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
       let payload: unknown;
       try {
         payload = await response.json();
-      } catch {
+      } catch (caught) {
+        const timedOut = controller.signal.aborted || (caught instanceof Error && caught.name === "TimeoutError");
         proof = {
           verified: false,
           provider: "grok",
@@ -186,13 +187,13 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
           httpStatus: response.status,
           latencyMs,
           preview: null,
-          reason: "Live Grok probe returned invalid JSON.",
+          reason: timedOut ? `Live Grok probe timed out after ${timeoutMs} ms while reading the response.` : "Live Grok probe returned invalid JSON.",
         };
         return {
           ok: false,
           dispatched: true,
           httpStatus: response.status,
-          failureType: "dom-break",
+          failureType: timedOut ? "outage" : "dom-break",
           rawResponse: { error: proof.reason },
         };
       }

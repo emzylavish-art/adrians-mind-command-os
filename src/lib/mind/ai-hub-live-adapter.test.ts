@@ -92,6 +92,30 @@ describe("createXaiLiveBrainAdapter", () => {
     }
   });
 
+  it("classifies a normalized 2xx response-body timeout as an outage, not a DOM break", async () => {
+    const adapter = createXaiLiveBrainAdapter({
+      apiKey: "xai-secret",
+      timeoutMs: 1_000,
+      fetchImpl: async (_url, init) => {
+        const signal = init?.signal as AbortSignal;
+        return {
+          ok: true,
+          status: 200,
+          json: () => new Promise((_resolve, reject) => {
+            if (signal.aborted) reject(new TypeError("The response stream was aborted."));
+            else signal.addEventListener("abort", () => reject(new TypeError("The response stream was aborted.")), { once: true });
+          }),
+        } as unknown as Response;
+      },
+    });
+    const result = await adapter.dispatch(baseTask);
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, true);
+    assert.equal(result.httpStatus, 200);
+    assert.equal(result.failureType, "outage");
+    assert.match(adapter.lastProof()?.reason ?? "", /timed out.*reading the response/i);
+  });
+
   it("rejects empty assistant text and malformed JSON as dom-break failures", async () => {
     const empty = createXaiLiveBrainAdapter({
       apiKey: "xai-secret",
