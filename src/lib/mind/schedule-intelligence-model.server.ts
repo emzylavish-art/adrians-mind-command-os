@@ -238,13 +238,12 @@ export async function modelAssistScheduleDiscovery(
       errors.push(modelName + ": schedule review only permits free OpenRouter models");
       continue;
     }
-    if (dependencies.authorizeSavedContext) {
-      try {
-        const access = await dependencies.authorizeSavedContext();
-        if (!access.ok) return { state, inputFingerprint: null, changed: false };
-      } catch {
-        return { state, inputFingerprint: null, changed: false };
-      }
+    if (!dependencies.authorizeSavedContext) return { state, inputFingerprint: null, changed: false };
+    try {
+      const access = await dependencies.authorizeSavedContext();
+      if (!access.ok) return { state, inputFingerprint: null, changed: false };
+    } catch {
+      return { state, inputFingerprint: null, changed: false };
     }
     try {
       const response = await (dependencies.route ?? routeSelectedModel)({

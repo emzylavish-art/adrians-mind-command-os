@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyScheduleDiscovery } from "./schedule-intelligence.ts";
-import { modelAssistScheduleDiscovery } from "./schedule-intelligence-model.server.ts";
+import { modelAssistScheduleDiscovery as runModelAssistScheduleDiscovery } from "./schedule-intelligence-model.server.ts";
 import type { Chat, Workspace } from "./types.ts";
 
 const now = "2026-12-12T12:00:00.000Z";
@@ -32,7 +32,17 @@ function modelReply(suggestions: unknown[]) {
 function routeSuccess(text: string) {
   return async () => ({ ok: true, text }) as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
 }
-
+function modelAssistScheduleDiscovery(
+  workspace: Parameters<typeof runModelAssistScheduleDiscovery>[0],
+  at: string,
+  env: Parameters<typeof runModelAssistScheduleDiscovery>[2],
+  dependencies: Parameters<typeof runModelAssistScheduleDiscovery>[3] = {},
+) {
+  return runModelAssistScheduleDiscovery(workspace, at, env, {
+    ...dependencies,
+    authorizeSavedContext: dependencies.authorizeSavedContext ?? (async () => ({ ok: true })),
+  });
+}
 
 test("model review execution enforces expiry even when called outside worker candidate selection", async () => {
   const workspace = workspaceWithMessages();
@@ -54,6 +64,21 @@ test("model review execution enforces expiry even when called outside worker can
   });
   assert.equal(invalidClock.changed, false, "invalid clock must fail closed at the execution boundary");
   assert.equal(routed, false);
+});
+
+test("model-assisted schedule discovery fails closed without an explicit memory policy authorizer", async () => {
+  const workspace = workspaceWithMessages();
+  let routeCalls = 0;
+  const result = await runModelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    route: async () => { routeCalls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(routeCalls, 0);
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+  assert.deepEqual(result.state, workspace.scheduleDiscovery);
 });
 
 test("model-assisted schedule discovery fails closed when account memory privacy is suspended", async () => {
