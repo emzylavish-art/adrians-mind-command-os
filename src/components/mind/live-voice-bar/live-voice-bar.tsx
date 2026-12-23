@@ -37,8 +37,10 @@ import {
 } from "./frame-capture";
 import {
   PIPELINE_MODE_OPTIONS,
+  WIRE_SAMPLE_RATE_OPTIONS,
   formatPipecatHealthStatus,
   formatPipelineTransportStatus,
+  formatWireSampleRateStatus,
   shouldCloseSettingsOnEscape,
   validatePipecatWsUrl,
   type PipecatHealthUiState,
@@ -407,6 +409,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     fallbackReason: live.fallbackReason,
   });
   const wsHealthStatus = formatPipecatHealthStatus(wsHealth);
+  const wireRateStatus = formatWireSampleRateStatus(live.wireSampleRate);
 
   const onSaveWsUrl = async () => {
     const validated = validatePipecatWsUrl(wsUrlDraft);
@@ -547,6 +550,40 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
               {wsHealthStatus.detail}
             </p>
           ) : null}
+        </div>
+        <div className="mt-2 space-y-1" data-testid="live-voice-bar-wire-rate-section">
+          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+            <span>Wire bandwidth</span>
+            <span data-testid="live-voice-bar-wire-rate-badge" className="font-medium text-zinc-200">
+              {wireRateStatus.label} · {wireRateStatus.kbps} kbps
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label="Pipecat wire sample rate"
+            className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-zinc-950/70 p-1"
+          >
+            {WIRE_SAMPLE_RATE_OPTIONS.map((opt) => {
+              const selected = live.wireSampleRate === opt.rate;
+              return (
+                <button
+                  key={opt.rate}
+                  type="button"
+                  data-testid={`live-voice-bar-wire-rate-${opt.rate}`}
+                  aria-pressed={selected}
+                  title={opt.subtitle}
+                  onClick={() => void live.setWireSampleRate(opt.rate)}
+                  className={`rounded-lg px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                    selected
+                      ? "bg-white/15 text-white"
+                      : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
         {pipelineStatus.fallbackMessage ? (
           <p

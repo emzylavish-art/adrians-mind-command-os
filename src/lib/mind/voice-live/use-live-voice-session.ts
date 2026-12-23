@@ -13,11 +13,14 @@ import type { PipelineMode } from "./pipecat-session.ts";
 import {
   VoiceTransportController,
   probePipecatWsHealth,
+  readStoredPipecatWireSampleRate,
   readStoredPipecatWsUrl,
   readStoredPipelineMode,
   transportForPipelineMode,
+  writeStoredPipecatWireSampleRate,
   writeStoredPipecatWsUrl,
   writeStoredPipelineMode,
+  type PipecatWireSampleRate,
   type PipecatWsHealthResult,
   type VoiceTransportResolution,
 } from "./transport-selector.ts";
@@ -39,6 +42,7 @@ const OFF_STATE: LiveVoicePublicState = {
 export type UseLiveVoiceSessionOptions = {
   pipelineMode?: PipelineMode;
   pipecatWsUrl?: string;
+  wireSampleRate?: PipecatWireSampleRate;
   allowFallback?: boolean;
   isOverlayMicOpen?: () => boolean;
   onUserTranscript?: (text: string) => void;
@@ -62,6 +66,10 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const [pipecatWsUrl, setPipecatWsUrlState] = useState(() =>
     options.pipecatWsUrl ??
     readStoredPipecatWsUrl(typeof localStorage === "undefined" ? null : localStorage),
+  );
+  const [wireSampleRate, setWireSampleRateState] = useState<PipecatWireSampleRate>(() =>
+    options.wireSampleRate ??
+    readStoredPipecatWireSampleRate(typeof localStorage === "undefined" ? null : localStorage),
   );
   const [transportResolution, setTransportResolution] =
     useState<VoiceTransportResolution>(() => ({
@@ -112,6 +120,8 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           optionsRef.current.pipelineMode ?? readStoredPipelineMode(storage),
         pipecatWsUrl:
           optionsRef.current.pipecatWsUrl ?? readStoredPipecatWsUrl(storage),
+        wireSampleRate:
+          optionsRef.current.wireSampleRate ?? readStoredPipecatWireSampleRate(storage),
         allowFallback: optionsRef.current.allowFallback ?? false,
         mintSecret: mint,
         isOverlayMicOpen: () => optionsRef.current.isOverlayMicOpen?.() ?? false,
@@ -196,6 +206,21 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     [],
   );
 
+  const setWireSampleRate = useCallback(
+    async (nextRate: PipecatWireSampleRate): Promise<PipecatWireSampleRate> => {
+      const saved = writeStoredPipecatWireSampleRate(
+        nextRate,
+        typeof localStorage === "undefined" ? null : localStorage,
+      );
+      setWireSampleRateState(saved);
+      if (sessionRef.current) {
+        return sessionRef.current.setWireSampleRate(saved);
+      }
+      return saved;
+    },
+    [],
+  );
+
   const checkPipecatHealth = useCallback(
     (urlOverride?: string): Promise<PipecatWsHealthResult> =>
       probePipecatWsHealth(urlOverride ?? pipecatWsUrl),
@@ -245,6 +270,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     activeTransport: transportResolution.transport,
     fallbackReason: transportResolution.fallbackReason,
     pipecatWsUrl,
+    wireSampleRate,
     pressMic,
     toggle,
     start,
@@ -255,6 +281,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     sendText,
     setPipelineMode,
     setPipecatWsUrl,
+    setWireSampleRate,
     checkPipecatHealth,
     sessionRef,
     lastTranscript: () => sessionRef.current?.lastTranscript ?? "",

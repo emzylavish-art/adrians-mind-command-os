@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   PIPELINE_MODE_OPTIONS,
+  WIRE_SAMPLE_RATE_OPTIONS,
   formatPipecatHealthStatus,
   formatPipelineTransportStatus,
+  formatWireSampleRateStatus,
   shouldCloseSettingsOnEscape,
   shouldCloseSettingsOnOutsideClick,
   validatePipecatWsUrl,
@@ -169,5 +171,26 @@ describe("live-voice settings popover", () => {
         detail: "WebSocket connection refused or failed.",
       },
     );
+  });
+
+  it("lists 16 kHz wideband and 8 kHz phone-width wire sample rate options and formats status", () => {
+    assert.deepEqual(
+      WIRE_SAMPLE_RATE_OPTIONS.map((o) => o.rate),
+      [16_000, 8_000],
+    );
+    assert.deepEqual(
+      WIRE_SAMPLE_RATE_OPTIONS.map((o) => o.kbps),
+      [256, 128],
+    );
+    assert.deepEqual(formatWireSampleRateStatus(16_000), {
+      label: "16 kHz",
+      kbps: 256,
+      detail: "Wideband (256 kbps PCM16)",
+    });
+    assert.deepEqual(formatWireSampleRateStatus(8_000), {
+      label: "8 kHz",
+      kbps: 128,
+      detail: "Phone-width narrowband (128 kbps PCM16)",
+    });
   });
 });

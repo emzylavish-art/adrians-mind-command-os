@@ -12,6 +12,7 @@ import {
   type LiveSessionHandlers,
 } from "./live-session.ts";
 import {
+  DEFAULT_PIPECAT_SAMPLE_RATE,
   DEFAULT_PIPECAT_WS_URL,
   PipecatVoiceSession,
   type PipecatSessionDeps,
@@ -25,6 +26,9 @@ import type { LiveVoicePublicState } from "./types.ts";
 
 export const PIPELINE_MODE_STORAGE_KEY = "amcos.voice.pipeline.mode.v1";
 export const PIPECAT_WS_URL_STORAGE_KEY = "amcos.voice.pipecat.wsUrl.v1";
+export const PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY = "amcos.voice.pipecat.wireSampleRate.v1";
+
+export type PipecatWireSampleRate = 16000 | 8000;
 
 export type VoiceTransportKind = "pipecat" | "xai_realtime";
 
@@ -95,6 +99,39 @@ export function writeStoredPipecatWsUrl(
   const valid = /^wss?:\/\//i.test(trimmed) ? trimmed : DEFAULT_PIPECAT_WS_URL;
   try {
     storage?.setItem(PIPECAT_WS_URL_STORAGE_KEY, valid);
+  } catch {
+    /* private mode */
+  }
+  return valid;
+}
+
+export function isValidPipecatWireSampleRate(value: unknown): value is PipecatWireSampleRate {
+  return value === 16_000 || value === 8_000;
+}
+
+export function readStoredPipecatWireSampleRate(
+  storage?: Pick<Storage, "getItem"> | null,
+  fallback: PipecatWireSampleRate = DEFAULT_PIPECAT_SAMPLE_RATE,
+): PipecatWireSampleRate {
+  try {
+    const raw = storage?.getItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY)?.trim();
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    return isValidPipecatWireSampleRate(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeStoredPipecatWireSampleRate(
+  rate: number,
+  storage?: Pick<Storage, "setItem"> | null,
+): PipecatWireSampleRate {
+  const valid: PipecatWireSampleRate = isValidPipecatWireSampleRate(rate)
+    ? rate
+    : DEFAULT_PIPECAT_SAMPLE_RATE;
+  try {
+    storage?.setItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY, String(valid));
   } catch {
     /* private mode */
   }
@@ -256,6 +293,7 @@ export type VoiceTransportHandlers = {
 export type VoiceTransportDeps = {
   pipelineMode?: PipelineMode;
   pipecatWsUrl?: string;
+  wireSampleRate?: PipecatWireSampleRate;
   allowFallback?: boolean;
   mintSecret: LiveSessionDeps["mintSecret"];
   isOverlayMicOpen?: () => boolean;
@@ -287,6 +325,7 @@ export class VoiceTransportController {
   private lastUserTranscript = "";
   private lastPipecatError: string | null = null;
   private currentPipecatWsUrl: string;
+  private currentWireSampleRate: PipecatWireSampleRate;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
@@ -302,6 +341,10 @@ export class VoiceTransportController {
     const trimmedUrl = deps.pipecatWsUrl?.trim();
     this.currentPipecatWsUrl =
       trimmedUrl && /^wss?:\/\//i.test(trimmedUrl) ? trimmedUrl : DEFAULT_PIPECAT_WS_URL;
+    const candidateRate = deps.wireSampleRate ?? deps.pipecatDeps?.wireSampleRate;
+    this.currentWireSampleRate = isValidPipecatWireSampleRate(candidateRate)
+      ? candidateRate
+      : DEFAULT_PIPECAT_SAMPLE_RATE;
   }
 
   get resolution(): VoiceTransportResolution {
@@ -323,6 +366,10 @@ export class VoiceTransportController {
 
   get pipecatWsUrl(): string {
     return this.currentPipecatWsUrl;
+  }
+
+  get wireSampleRate(): PipecatWireSampleRate {
+    return this.currentWireSampleRate;
   }
 
   get isActive(): boolean {
@@ -383,6 +430,7 @@ export class VoiceTransportController {
       {
         ...(this.deps.pipecatDeps ?? {}),
         url,
+        wireSampleRate: this.currentWireSampleRate,
         playback,
       },
     );
@@ -588,5 +636,30 @@ export class VoiceTransportController {
       await this.start();
     }
     return this.currentPipecatWsUrl;
+  }
+
+  /**
+   * Update the Pipecat PCM16 wire sample rate (16 kHz wideband vs 8 kHz phone-width)
+   * at runtime. Resets any cached Pipecat session so the next start uses the new rate,
+   * and reconnects immediately if a Pipecat session is currently active.
+   */
+  async setWireSampleRate(nextRate: number): Promise<PipecatWireSampleRate> {
+    const valid: PipecatWireSampleRate = isValidPipecatWireSampleRate(nextRate)
+      ? nextRate
+      : DEFAULT_PIPECAT_SAMPLE_RATE;
+    if (valid === this.currentWireSampleRate) {
+      return this.currentWireSampleRate;
+    }
+    const wasActiveOnPipecat =
+      this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    if (this.pipecatSession) {
+      this.pipecatSession.stop();
+      this.pipecatSession = null;
+    }
+    this.currentWireSampleRate = valid;
+    if (wasActiveOnPipecat) {
+      await this.start();
+    }
+    return this.currentWireSampleRate;
   }
 }

@@ -6,14 +6,18 @@ import net from "node:net";
 import path from "node:path";
 import {
   VoiceTransportController,
+  isValidPipecatWireSampleRate,
   pipelineModeBadge,
   probePipecatWsHealth,
   PIPELINE_MODE_STORAGE_KEY,
   PIPECAT_WS_URL_STORAGE_KEY,
+  PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY,
   readStoredPipelineMode,
   writeStoredPipelineMode,
   readStoredPipecatWsUrl,
   writeStoredPipecatWsUrl,
+  readStoredPipecatWireSampleRate,
+  writeStoredPipecatWireSampleRate,
   transportForPipelineMode,
   type PipecatSessionLike,
   type XaiSessionLike,
@@ -929,5 +933,62 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       proc.kill("SIGTERM");
       await new Promise((r) => proc.once("exit", r));
     }
+  });
+});
+
+describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
+  it("persists and validates 16000 Hz and 8000 Hz wire sample rates with safe fallback", () => {
+    const storage = makeMemoryStorage();
+    assert.equal(readStoredPipecatWireSampleRate(storage), 16_000);
+    assert.equal(writeStoredPipecatWireSampleRate(8_000, storage), 8_000);
+    assert.equal(storage.getItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY), "8000");
+    assert.equal(readStoredPipecatWireSampleRate(storage), 8_000);
+
+    // Invalid value falls back to 16000 Hz
+    storage.setItem(PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY, "44100");
+    assert.equal(readStoredPipecatWireSampleRate(storage), 16_000);
+    assert.equal(writeStoredPipecatWireSampleRate(22_050, storage), 16_000);
+    assert.equal(isValidPipecatWireSampleRate(16_000), true);
+    assert.equal(isValidPipecatWireSampleRate(8_000), true);
+    assert.equal(isValidPipecatWireSampleRate(24_000), false);
+  });
+
+  it("updates wireSampleRate on VoiceTransportController and reconnects active Pipecat session", async () => {
+    const createdRates: (number | undefined)[] = [];
+    const fakes: ReturnType<typeof makeFakePipecat>[] = [];
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        wireSampleRate: 16_000,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: (handlers, deps) => {
+          createdRates.push(deps.wireSampleRate);
+          const f = makeFakePipecat(handlers, { startOk: true });
+          fakes.push(f);
+          return f;
+        },
+      },
+    );
+
+    assert.equal(ctrl.wireSampleRate, 16_000);
+    await ctrl.start();
+    assert.equal(createdRates.length, 1);
+    assert.equal(createdRates[0], 16_000);
+    assert.equal(ctrl.isActive, true);
+
+    // No-op when rate is unchanged
+    assert.equal(await ctrl.setWireSampleRate(16_000), 16_000);
+    assert.equal(createdRates.length, 1);
+
+    // Switching to 8000 Hz stops old session and reconnects with 8000 Hz
+    assert.equal(await ctrl.setWireSampleRate(8_000), 8_000);
+    assert.equal(ctrl.wireSampleRate, 8_000);
+    assert.equal(fakes[0]!.calls.includes("stop"), true);
+    assert.equal(createdRates.length, 2);
+    assert.equal(createdRates[1], 8_000);
+    assert.equal(ctrl.isActive, true);
+
+    ctrl.end();
   });
 });

@@ -2210,3 +2210,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 407.1 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 46.5 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
     - **Honest scope note**: Pure unit tests + Node-to-Python `127.0.0.1` loopback tests with real local CPU models (`--real-local`), real 8 kHz <-> 16 kHz PCM16 wire resampling, and deterministically simulated FIFO 4G network jitter (not a real cellular radio link or live browser/xAI Realtime session; live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 1.3% < 90%; not pushed).
+
+- **Cycle 468 (2026-12-23 UTC — local-only at 1.5% weekly usage) — Runtime Wire Bandwidth Selector (16 kHz Wideband vs 8 kHz Phone-Width)**:
+  - **What changed**:
+    - `src/lib/mind/voice-live/transport-selector.ts`: Added `PIPECAT_WIRE_SAMPLE_RATE_STORAGE_KEY`, `PipecatWireSampleRate` (`16000 | 8000`), `isValidPipecatWireSampleRate`, `readStoredPipecatWireSampleRate`, `writeStoredPipecatWireSampleRate`, `VoiceTransportDeps.wireSampleRate`, `VoiceTransportController.wireSampleRate` getter, and `VoiceTransportController.setWireSampleRate(nextRate)` (stops & clears cached Pipecat session, updates rate, and reconnects cleanly when active on Pipecat).
+    - `src/lib/mind/voice-live/use-live-voice-session.ts`: Added `wireSampleRate` option, persisted React state, and `setWireSampleRate` callback wired to `VoiceTransportController`.
+    - `src/components/mind/live-voice-bar/settings-popover.ts`: Added `WIRE_SAMPLE_RATE_OPTIONS` (16 kHz 256 kbps wideband, 8 kHz 128 kbps phone-width 4G) and `formatWireSampleRateStatus`.
+    - `src/components/mind/live-voice-bar/live-voice-bar.tsx`: Added the `Wire bandwidth` 16 kHz / 8 kHz toggle group and bitrate badge inside `settingsPopover` (keeping `styles.css` untouched).
+    - `src/components/mind/live-voice-bar/settings-popover.test.ts` & `src/lib/mind/voice-live/transport-selector.test.ts`: Added 3 new unit tests covering wire sample-rate popover formatting, localStorage persistence/validation fallback, and `VoiceTransportController.setWireSampleRate` runtime reconnect.
+  - **Verification**:
+    - `node --experimental-strip-types --test src/components/mind/live-voice-bar/*.test.ts src/lib/mind/voice-live/*.test.ts`: **55/55 passed in 15.99 s** (0 failures; new wireSampleRate storage & runtime-switching tests `0.8 ms`; `VoiceTransportController` 8 kHz phone-4G jitter loopback `2379.1 ms`; `VoiceTransportController` 16 kHz `--real-local` loopback `12382.4 ms`; `probePipecatWsHealth` live loopback `614.7 ms`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 401.4 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 1.1 ms, `whisper_loop_fast` 46.8 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Pure unit tests + Node-to-Python `127.0.0.1` loopback tests with real local CPU models (`--real-local`) and deterministically simulated FIFO 4G jitter; not a live browser mic/speaker session or live xAI Realtime session (still blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 1.5% < 90%; not pushed).
+

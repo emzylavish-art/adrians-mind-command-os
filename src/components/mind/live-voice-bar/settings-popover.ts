@@ -3,6 +3,7 @@
 import type { PipelineMode } from "../../../lib/mind/voice-live/pipecat-session.ts";
 import {
   pipelineModeBadge,
+  type PipecatWireSampleRate,
   type VoiceTransportKind,
 } from "../../../lib/mind/voice-live/transport-selector.ts";
 
@@ -124,6 +125,51 @@ export function formatPipecatHealthStatus(
     label: "Unreachable",
     tone: "error",
     detail,
+  };
+}
+
+export type WireSampleRateOption = {
+  rate: PipecatWireSampleRate;
+  label: string;
+  subtitle: string;
+  kbps: number;
+};
+
+export const WIRE_SAMPLE_RATE_OPTIONS: readonly WireSampleRateOption[] = [
+  {
+    rate: 16_000,
+    label: "16 kHz",
+    subtitle: "Wideband (256 kbps)",
+    kbps: 256,
+  },
+  {
+    rate: 8_000,
+    label: "8 kHz",
+    subtitle: "Phone-width 4G (128 kbps)",
+    kbps: 128,
+  },
+] as const;
+
+export type FormattedWireSampleRateStatus = {
+  label: string;
+  kbps: number;
+  detail: string;
+};
+
+export function formatWireSampleRateStatus(
+  rate: PipecatWireSampleRate,
+): FormattedWireSampleRateStatus {
+  if (rate === 8_000) {
+    return {
+      label: "8 kHz",
+      kbps: 128,
+      detail: "Phone-width narrowband (128 kbps PCM16)",
+    };
+  }
+  return {
+    label: "16 kHz",
+    kbps: 256,
+    detail: "Wideband (256 kbps PCM16)",
   };
 }
 
