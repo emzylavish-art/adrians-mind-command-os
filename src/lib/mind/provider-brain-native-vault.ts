@@ -215,11 +215,14 @@ export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultSt
   #ownerId: string;
   #fetch: typeof fetch;
   #token: string | undefined;
-  constructor(ownerId: string, token?: string, fetchImpl: typeof fetch = fetch) {
+  #timeoutMs: number;
+  constructor(ownerId: string, token?: string, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000) {
     if (!ownerId.trim()) throw new Error("An authenticated owner is required for the desktop provider vault.");
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 10 || timeoutMs > 60_000) throw new Error("Invalid desktop provider vault timeout");
     this.#ownerId = ownerId;
     this.#fetch = fetchImpl;
     this.#token = token;
+    this.#timeoutMs = timeoutMs;
   }
   async #request(operation: "read" | "write" | "remove", payload?: string): Promise<string | undefined> {
     const response = await this.#fetch("/api/mind/provider-brain-vault", {
@@ -228,6 +231,7 @@ export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultSt
       cache: "no-store",
       headers: { "content-type": "application/json", ...(this.#token ? { authorization: `Bearer ${this.#token}` } : {}) },
       body: JSON.stringify({ operation, payload, expectedOwnerId: this.#ownerId }),
+      signal: AbortSignal.timeout(this.#timeoutMs),
     });
     const result = await response.json() as { ok?: unknown; payload?: unknown; error?: unknown };
     if (!response.ok || result.ok !== true) throw new Error(typeof result.error === "string" ? result.error : "Desktop native provider vault operation failed.");

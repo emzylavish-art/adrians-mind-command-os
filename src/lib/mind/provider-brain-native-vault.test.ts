@@ -19,6 +19,21 @@ test("native bridge round-trips provider vault data without exposing key materia
   await assert.rejects(bridge.read("openai"));
 });
 
+test("desktop API vault bridge bounds fetch and response-body wait with a deadline signal", async () => {
+  const { DesktopApiProviderVaultBridge } = await import("./provider-brain-native-vault.ts");
+  let signal: AbortSignal | undefined;
+  const bridge = new DesktopApiProviderVaultBridge("owner", undefined, async (_url, init = {}) => {
+    signal = init.signal as AbortSignal;
+    if (!signal) throw new Error("deadline signal missing");
+    return new Promise<Response>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+  }, 15);
+  const keepAlive = setTimeout(() => undefined, 100);
+  try {
+    await assert.rejects(bridge.read("openai"), (error: unknown) => error instanceof Error && error.name === "TimeoutError");
+    assert.ok(signal?.aborted, "the timeout must cover the request and its response body");
+  } finally { clearTimeout(keepAlive); }
+});
+
 test("native bridge rejects invalid provider ids and malformed native replies", async () => {
   const bridge = new WKWebViewProviderVaultBridge({ postMessage: async () => ({ ok: false }) });
   await assert.rejects(bridge.read("../openai"));
