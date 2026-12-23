@@ -546,3 +546,15 @@ test("voice stop paths do not claim an unconfirmed session closed", () => {
   assert.match(text, /if \(!stopVoiceSession\(\)\) \{ setOverlayNotice\("Voice shutdown is unconfirmed/);
   assert.match(text, /onCleanupFailure=\{\(\) => setNotice\("Speak closed, but media shutdown could not be confirmed/);
 });
+
+test("Speak personality feedback distinguishes current chat selection from persistence", () => {
+  const stage = find(commandSource, node => (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(commandSource) === "SpeakStage");
+  const attr = stage.attributes.properties.find(node => ts.isJsxAttribute(node) && node.name.text === "onStyle"); assert.ok(attr?.initializer?.expression);
+  for (const activeId of [null, "chat-a"]) {
+    let notice = "", updates = 0;
+    const context = { active: activeId ? { id: activeId } : null, setWs: (fn) => { fn({}); }, updateChatPersonality: (_ws, id, personality) => { updates++; assert.equal(id, "chat-a"); assert.equal(personality, "mapped"); return {}; }, speakStylePersonality: () => "mapped", setNotice: value => { notice = value; } };
+    const select = bind(attr.initializer.expression, commandSource, context); select("Calm");
+    assert.equal(updates, activeId ? 1 : 0); assert.doesNotMatch(notice, /is saved/);
+    assert.match(notice, activeId ? /Workspace saving is separate/ : /No active chat was changed/);
+  }
+});

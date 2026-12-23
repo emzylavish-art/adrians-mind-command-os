@@ -9885,8 +9885,8 @@ ${message.content}`;
         onHandCode={(text) => handToHumanCode(text, "From Speak")}
         onStyle={(style) => {
           const personalityId = speakStylePersonality(style);
-          if (activeId) setWs((prev) => updateChatPersonality(prev, activeId, personalityId));
-          setNotice(`${style} is saved as the personality. The voice name is separate.`);
+          if (active) setWs((prev) => updateChatPersonality(prev, active.id, personalityId));
+          setNotice(active ? `${style} personality selected for this chat. Workspace saving is separate; the voice name is separate.` : `${style} selected for Speak. No active chat was changed; the voice name is separate.`);
         }}
         onSignIn={() => { setSpeakStageOpen(false); window.location.assign("/login?next=" + encodeURIComponent(loginReturnPath(true))); }}
         recording={taskRecording}
