@@ -238,3 +238,25 @@ test("a local token-refresh throw after Gmail breaker admission releases the hal
   if (outcome && !outcome.ok) assert.equal(outcome.outcome, "not_sent");
   assert.equal(circuits.snapshot(key)?.state, "closed", "the local refresh throw must release the half-open lease");
 });
+
+test("a Gmail 2xx receipt body timeout reopens the half-open send breaker without replay", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 22_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:gmail:send";
+  circuits.failure(key, { status: 503 });
+  clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+  let sends = 0;
+  const result = await executeFleetGmail("owner", request, {
+    ...deps((async (url: string | URL | Request) => {
+      if (String(url).endsWith("/profile")) return json({ emailAddress: "owner@example.test" });
+      sends += 1;
+      return { ok: true, status: 200, text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); } } as unknown as Response;
+    }) as unknown as typeof fetch),
+    circuits,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "unknown");
+  assert.equal(sends, 1, "the uncertain email send is never replayed");
+  assert.equal(circuits.snapshot(key)?.state, "open", "a receipt body timeout must record an outage");
+});

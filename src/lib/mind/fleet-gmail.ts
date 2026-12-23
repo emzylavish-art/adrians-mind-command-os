@@ -20,6 +20,12 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
   return data as Record<string, unknown>;
 }
 
+function settleUnreadableBody(circuits: CircuitRegistry | undefined, key: string, caught: unknown) {
+  if (!circuits) return;
+  if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(key, { status: null });
+  else circuits.success(key);
+}
+
 /** Fixed Gmail origin, no redirects, account identity and scope checks before an operation. */
 export async function executeFleetGmail(owner: string, request: ExternalFleetRequest, deps: FleetAdapterDeps): Promise<ExternalFleetOutcome> {
   const account = request.accountId ?? request.input?.accountId;
@@ -66,9 +72,9 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     }
     try {
       profile = await boundedJson(profileResponse);
-    } catch {
-      // A 2xx with an unreadable body is a malformed answer, not an outage.
-      circuits?.success(circuitKey);
+    } catch (caught) {
+      // A body deadline is an outage; other 2xx body defects remain answered.
+      settleUnreadableBody(circuits, circuitKey, caught);
       return { ok: false, error: "Gmail returned an unreadable profile response. Nothing was read or sent.", outcome: "not_sent" };
     }
   } catch { circuits?.failure(circuitKey, { status: null }); return { ok: false, error: "Gmail account verification was unavailable. No operation was dispatched.", outcome: "not_sent" }; }
@@ -87,8 +93,8 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
       let listing: Record<string, unknown>;
       try {
         listing = await boundedJson(response);
-      } catch {
-        circuits?.success(circuitKey);
+      } catch (caught) {
+        settleUnreadableBody(circuits, circuitKey, caught);
         return { ok: false, error: "Gmail returned an unreadable read response. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
       }
       const rows = Array.isArray(listing.messages) ? listing.messages.slice(0, 10) : [];
@@ -102,8 +108,8 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
           return { ok: false, error: "Gmail message access changed during retrieval. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
         }
         let message: Record<string, unknown>;
-        try { message = await boundedJson(detail); } catch {
-          circuits?.success(circuitKey);
+        try { message = await boundedJson(detail); } catch (caught) {
+          settleUnreadableBody(circuits, circuitKey, caught);
           return { ok: false, error: "Gmail returned an unreadable message body. The read was incomplete; no complete mailbox result was reported.", outcome: "rejected" };
         }
         excerpts.push(`${id}: ${typeof message.snippet === "string" ? message.snippet.slice(0, 2000) : "No text preview returned."}`);
@@ -134,8 +140,8 @@ export async function executeFleetGmail(owner: string, request: ExternalFleetReq
     let receipt: Record<string, unknown>;
     try {
       receipt = await boundedJson(response);
-    } catch {
-      circuits?.success(circuitKey);
+    } catch (caught) {
+      settleUnreadableBody(circuits, circuitKey, caught);
       return { ok: false, error: "Gmail accepted the message but returned an unreadable receipt. The send outcome is unknown; check Sent before any replacement.", outcome: "unknown" };
     }
     if (typeof receipt.id !== "string" || !receipt.id) {
