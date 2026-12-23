@@ -16,7 +16,7 @@
     "Run focused tests, scoped typecheck, lint, architecture and production build checks, APEX skill and staged APEX gates, and diff review; commit and push only to dashboard/evolution-5h after verifying remote ancestry. Do not merge or deploy."
   ],
   "implementation": {
-    "summary": "Added and wired per-agent 0–8 Fleet model-call limits plus durable owner reconciliation for uncertain model dispatches. The route is registered in TanStack's generated route tree; provider dispatch revalidates the exact consumed approval at the transport boundary; persistent runs remain free-only and subject to server-side check-in/duration gates. The latest focused batch passed 150/150; scoped TypeScript passed 26 changed/ambient roots excluding route modules and generated routeTree (which pull the full app graph); production build, changed-file ESLint, architecture check, APEX skill validation and whitespace check passed. The staged APEX gate passed for exactly 27 engineering files; commit/push are pending.",
+    "summary": "Added and wired per-agent 0–8 Fleet model-call limits plus durable owner reconciliation for uncertain model dispatches. The route is registered in TanStack's generated route tree; provider dispatch revalidates the exact consumed approval at the transport boundary; persistent runs remain free-only and subject to server-side check-in/duration gates. The latest focused batch passed 150/150; scoped TypeScript passed 26 changed/ambient roots excluding route modules and generated routeTree (which pull the full app graph); production build, changed-file ESLint, architecture check, APEX skill validation and whitespace check passed. The staged APEX gate passed for exactly 27 engineering files. Commit 18e7d217f70bd2329dabe3333d225826bdd36132 was pushed to origin/dashboard/evolution-5h; local and remote heads match. No merge or deployment.",
     "files": [
       "src/components/mind/bot-builder.test.ts",
       "src/components/mind/bot-builder.tsx",
@@ -64,14 +64,14 @@
     "LIMITATION — full-project npm run typecheck was not completed. The first bounded compiler program including routeTree exhausted Node's default heap near 925 MB; the successful scoped program excluded routeTree and route modules. The production build transpiled and bundled those routes successfully.",
     "LIMITATION — Node 20.20.2 cannot run the repository's normal --experimental-strip-types test runner and cannot import node:module.registerHooks from the existing knowledge-settings test. The final 150-test batch used a temporary transpile loader and excluded that registerHooks-based file; prior pre-reconciliation validation had exercised the compatibility fixture.",
     "PASS — npm run apex:guard (staged) passed; exactly 27 engineering files are covered by this task record, with 9 acceptance criteria and 12 verification entries.",
-    "PENDING — commit and push to dashboard/evolution-5h after final staged-diff review; do not merge or deploy."
+    "PASS — commit 18e7d217f70bd2329dabe3333d225826bdd36132 was pushed to origin/dashboard/evolution-5h without force; a fresh fetch confirmed local and remote heads match (0 ahead/behind). No merge or deployment was performed."
   ],
   "risks": "Full-project typechecking remains constrained by the host Node heap; this task used a bounded scoped check and a successful production build instead. The existing knowledge-settings test requires a newer Node module-hook API than this host provides, though a compatibility fixture passed during earlier pre-reconciliation validation. No live provider, hosted-worker availability, or monetary outcome is asserted. Provider reconciliation requires an owner to verify activity; if the owner cannot establish the exact outcome, the claim must remain fenced. No merge or deployment is part of this task.",
   "missionState": {
-    "state": "ACTIVE",
-    "phase": "verified-staged-pre-commit",
-    "lastSuccessfulAction": "Latest 13-file focused batch passed 150/150; 26-root scoped TypeScript check, production build, changed-file ESLint, architecture check, APEX skill check, diff whitespace check, remote ancestry verification, and the staged APEX gate passed.",
+    "state": "COMPLETE",
+    "phase": "verified-committed-and-pushed",
+    "lastSuccessfulAction": "The 13-file focused batch passed 150/150; scoped TypeScript, production build, changed-file ESLint, architecture check, APEX skill check, whitespace check, and the staged APEX gate passed. Commit 18e7d217f70bd2329dabe3333d225826bdd36132 was pushed to dashboard/evolution-5h and local/remote heads matched after fetch.",
     "lastFailedAction": "A scoped compiler program that included generated src/routeTree.gen.ts exhausted the default Node heap; the following bounded check excluded route modules and routeTree and passed.",
-    "nextAction": "Review the staged diff, commit and push to dashboard/evolution-5h, verify local/remote heads, then finalize this record. Do not merge or deploy."
+    "nextAction": "No remaining in-scope actions. Keep this branch unmerged and undeployed; broader spend budgets, permission tiers, and live-service verification remain separate work."
   }
 }
