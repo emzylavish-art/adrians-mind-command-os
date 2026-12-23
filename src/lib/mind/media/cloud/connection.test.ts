@@ -439,6 +439,17 @@ it("Drive 2xx listing and file body timeouts reopen their half-open circuits", a
   const listTimeout = (async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" })) as never;
   await listGoogleDriveFiles({ token: "t", fetchImpl: listTimeout, circuits, circuitKey: listingKey });
   assert.equal(circuits.snapshot(listingKey)?.state, "open", "listing body timeout must reopen its trial");
+  clock = Date.parse(circuits.snapshot(listingKey)?.openUntil ?? "") + 1;
+  const listController = new AbortController();
+  const listNormalized = (async () => ({
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => {
+      listController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "",
+  })) as never;
+  await listGoogleDriveFiles({ token: "t", fetchImpl: listNormalized, circuits, circuitKey: listingKey, signal: listController.signal });
+  assert.equal(circuits.snapshot(listingKey)?.state, "open", "normalized listing timeout must reopen its trial");
 
   await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: failedStatus, circuits, circuitKey: downloadKey });
   const downloadUntil = circuits.snapshot(downloadKey)?.openUntil;
@@ -447,4 +458,15 @@ it("Drive 2xx listing and file body timeouts reopen their half-open circuits", a
   const downloadTimeout = (async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); }, text: async () => "" })) as never;
   await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: downloadTimeout, circuits, circuitKey: downloadKey });
   assert.equal(circuits.snapshot(downloadKey)?.state, "open", "file body timeout must reopen its trial");
+  clock = Date.parse(circuits.snapshot(downloadKey)?.openUntil ?? "") + 1;
+  const downloadController = new AbortController();
+  const downloadNormalized = (async () => ({
+    ok: true, status: 200, headers: { get: () => null }, json: async () => ({}),
+    arrayBuffer: async () => {
+      downloadController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    }, text: async () => "",
+  })) as never;
+  await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: downloadNormalized, circuits, circuitKey: downloadKey, signal: downloadController.signal });
+  assert.equal(circuits.snapshot(downloadKey)?.state, "open", "normalized download timeout must reopen its trial");
 });
