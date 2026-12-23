@@ -3,25 +3,70 @@
  */
 
 let liveActive = false;
+let activeOwner: string | null = null;
 const listeners = new Set<() => void>();
 
-function emit() {
-  for (const listener of listeners) listener();
+function emit(): void {
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener();
+    } catch {
+      /* isolate subscriber errors so teardown and sibling listeners still run */
+    }
+  }
 }
 
 export function isLiveVoiceOccupied(): boolean {
   return liveActive;
 }
 
+export function getLiveVoiceOccupancyOwner(): string | null {
+  return liveActive ? activeOwner : null;
+}
+
 export function setLiveVoiceOccupied(next: boolean): void {
+  if (!next) {
+    activeOwner = null;
+  }
   if (liveActive === next) return;
   liveActive = next;
   emit();
 }
 
+export function acquireLiveVoiceOccupancy(owner: string): boolean {
+  const normalized = owner.trim();
+  if (!normalized) return false;
+  if (liveActive && activeOwner !== normalized) {
+    return false;
+  }
+  activeOwner = normalized;
+  if (!liveActive) {
+    liveActive = true;
+    emit();
+  }
+  return true;
+}
+
+export function releaseLiveVoiceOccupancy(owner: string): boolean {
+  const normalized = owner.trim();
+  if (!normalized || !liveActive || activeOwner !== normalized) {
+    return false;
+  }
+  activeOwner = null;
+  liveActive = false;
+  emit();
+  return true;
+}
+
 export function subscribeLiveVoiceOccupied(listener: () => void): () => void {
+  if (typeof listener !== "function") {
+    return () => {};
+  }
   listeners.add(listener);
+  let active = true;
   return () => {
+    if (!active) return;
+    active = false;
     listeners.delete(listener);
   };
 }

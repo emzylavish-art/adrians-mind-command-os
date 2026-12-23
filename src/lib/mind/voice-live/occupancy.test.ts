@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import {
+  acquireLiveVoiceOccupancy,
+  getLiveVoiceOccupancyOwner,
+  isLiveVoiceOccupied,
+  releaseLiveVoiceOccupancy,
+  setLiveVoiceOccupied,
+  subscribeLiveVoiceOccupied,
+} from "./occupancy.ts";
+
+describe("voice-live occupancy", () => {
+  beforeEach(() => {
+    setLiveVoiceOccupied(false);
+  });
+
+  it("isolates throwing subscribers and handles unsubscribe during emit safely", () => {
+    const calls: string[] = [];
+    let unsubSecond: (() => void) | null = null;
+
+    const unsubFirst = subscribeLiveVoiceOccupied(() => {
+      calls.push("first-throws");
+      unsubSecond?.();
+      throw new Error("listener boom");
+    });
+    unsubSecond = subscribeLiveVoiceOccupied(() => {
+      calls.push("second");
+    });
+    const unsubThird = subscribeLiveVoiceOccupied(() => {
+      calls.push("third");
+    });
+
+    assert.doesNotThrow(() => setLiveVoiceOccupied(true));
+    assert.deepEqual(calls, ["first-throws", "second", "third"]);
+
+    // Idempotent set does not re-emit
+    setLiveVoiceOccupied(true);
+    assert.equal(calls.length, 3);
+
+    // Second was unsubscribed during the first emit; double-unsubscribe is a safe no-op
+    unsubSecond();
+    setLiveVoiceOccupied(false);
+    assert.deepEqual(calls, ["first-throws", "second", "third", "first-throws", "third"]);
+
+    unsubFirst();
+    unsubThird();
+  });
+
+  it("enforces owner-scoped acquire/release and prevents stale owners from clobbering active sessions", () => {
+    let emits = 0;
+    const unsub = subscribeLiveVoiceOccupied(() => {
+      emits += 1;
+    });
+
+    assert.equal(acquireLiveVoiceOccupancy("   "), false);
+    assert.equal(isLiveVoiceOccupied(), false);
+
+    assert.equal(acquireLiveVoiceOccupancy("session-1"), true);
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(getLiveVoiceOccupancyOwner(), "session-1");
+    assert.equal(emits, 1);
+
+    // Re-acquiring by same owner is idempotent
+    assert.equal(acquireLiveVoiceOccupancy("session-1"), true);
+    assert.equal(emits, 1);
+
+    // Competing owner is rejected
+    assert.equal(acquireLiveVoiceOccupancy("session-2"), false);
+    assert.equal(getLiveVoiceOccupancyOwner(), "session-1");
+
+    // Wrong owner cannot release
+    assert.equal(releaseLiveVoiceOccupancy("session-2"), false);
+    assert.equal(isLiveVoiceOccupied(), true);
+
+    // Correct owner releases
+    assert.equal(releaseLiveVoiceOccupancy("session-1"), true);
+    assert.equal(isLiveVoiceOccupied(), false);
+    assert.equal(getLiveVoiceOccupancyOwner(), null);
+    assert.equal(emits, 2);
+
+    // Force-clear via setLiveVoiceOccupied(false) clears owner as well
+    assert.equal(acquireLiveVoiceOccupancy("session-2"), true);
+    setLiveVoiceOccupied(false);
+    assert.equal(isLiveVoiceOccupied(), false);
+    assert.equal(getLiveVoiceOccupancyOwner(), null);
+
+    unsub();
+  });
+});

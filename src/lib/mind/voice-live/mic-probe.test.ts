@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { hasAudioInputDevice, mapGetUserMediaError, probeMicrophone } from "./mic-probe.ts";
+
+describe("voice-live mic-probe", () => {
+  it("handles audioinput detection, empty/non-array lists, and enumerateDevices errors", async () => {
+    assert.equal(
+      await hasAudioInputDevice(async () => [{ kind: "audioinput" } as MediaDeviceInfo]),
+      true,
+    );
+    assert.equal(
+      await hasAudioInputDevice(async () => [{ kind: "videoinput" } as MediaDeviceInfo]),
+      false,
+    );
+    assert.equal(
+      await hasAudioInputDevice(async () => null as unknown as MediaDeviceInfo[]),
+      false,
+    );
+    assert.equal(
+      await hasAudioInputDevice(async () => {
+        throw new Error("enumerate failed");
+      }),
+      false,
+    );
+  });
+
+  it("maps DOMException, plain objects, and unknown errors without [object Object]", () => {
+    for (const err of [
+      { name: "NotAllowedError", message: "denied" },
+      { name: "PermissionDeniedError", message: "" },
+      { name: "SecurityError", message: "insecure context" },
+      { message: "User permission denied" },
+    ]) {
+      const res = mapGetUserMediaError(err);
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.equal(res.code, "denied");
+    }
+
+    for (const err of [
+      { name: "NotFoundError", message: "" },
+      { name: "DevicesNotFoundError", message: "" },
+      { message: "Requested device not found" },
+    ]) {
+      const res = mapGetUserMediaError(err);
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.equal(res.code, "not_found");
+    }
+
+    for (const err of [
+      { name: "NotReadableError", message: "busy" },
+      { name: "TrackStartError", message: "" },
+      { name: "HardwareError", message: "" },
+      { name: "AbortError", message: "" },
+    ]) {
+      const res = mapGetUserMediaError(err);
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.equal(res.code, "not_readable");
+    }
+
+    const over = mapGetUserMediaError({ name: "OverconstrainedError", message: "bad rate" });
+    assert.equal(over.ok, false);
+    if (!over.ok) {
+      assert.equal(over.code, "other");
+      assert.match(over.error, /not supported/i);
+    }
+
+    const plain = mapGetUserMediaError({ message: "custom mic failure" });
+    assert.equal(plain.ok, false);
+    if (!plain.ok) {
+      assert.equal(plain.code, "other");
+      assert.equal(plain.error, "custom mic failure");
+    }
+
+    const empty = mapGetUserMediaError({});
+    assert.equal(empty.ok, false);
+    if (!empty.ok) {
+      assert.equal(empty.code, "other");
+      assert.equal(empty.error, "Microphone could not be opened.");
+    }
+  });
+
+  it("stops all tracks even if an earlier track.stop() throws", async () => {
+    let secondStopped = false;
+    const res = await probeMicrophone({
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: async () =>
+        ({
+          getTracks: () => [
+            {
+              stop() {
+                throw new Error("stop boom");
+              },
+            },
+            {
+              stop() {
+                secondStopped = true;
+              },
+            },
+          ],
+        }) as unknown as MediaStream,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(secondStopped, true);
+  });
+
+  it("honors AbortSignal before start and stops late-resolving tracks when aborted mid-probe", async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    let enumerateCalled = false;
+    const early = await probeMicrophone({
+      signal: preAborted.signal,
+      enumerateDevices: async () => {
+        enumerateCalled = true;
+        return [{ kind: "audioinput" } as MediaDeviceInfo];
+      },
+      getUserMedia: async () => {
+        throw new Error("should not call getUserMedia");
+      },
+    });
+    assert.equal(early.ok, false);
+    assert.equal(enumerateCalled, false);
+
+    const midAbort = new AbortController();
+    let resolveGum!: (stream: MediaStream) => void;
+    let stoppedCount = 0;
+    const pending = probeMicrophone({
+      signal: midAbort.signal,
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveGum = resolve;
+        }),
+    });
+
+    await new Promise((r) => setTimeout(r, 0));
+    midAbort.abort();
+    resolveGum({
+      getTracks: () => [
+        {
+          stop() {
+            stoppedCount += 1;
+          },
+        },
+      ],
+    } as unknown as MediaStream);
+
+    const result = await pending;
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.code, "other");
+      assert.match(result.error, /canceled/i);
+    }
+    assert.equal(stoppedCount, 1);
+  });
+
+  it("returns no_device without invoking getUserMedia when no audioinput exists", async () => {
+    let gumCalled = false;
+    const res = await probeMicrophone({
+      enumerateDevices: async () => [{ kind: "videoinput" } as MediaDeviceInfo],
+      getUserMedia: async () => {
+        gumCalled = true;
+        return { getTracks: () => [] } as unknown as MediaStream;
+      },
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "no_device");
+    assert.equal(gumCalled, false);
+  });
+});
