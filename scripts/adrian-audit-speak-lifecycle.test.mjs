@@ -478,3 +478,28 @@ test("Speak emergency control does not claim a missing or throwing protection ca
     cut("owner"); assert.match(notice, /could not be requested/); assert.match(notice, /shutdown are unconfirmed/);
   }
 });
+
+test("voice stop attempts session close even when playback cleanup throws", () => {
+  for (const failing of ["playback", "mint", "session"]) {
+    const calls = [], notices = [], listening = [];
+    const step = (name) => () => { calls.push(name); if (name === failing) throw Error("fixture cleanup error"); };
+    const context = {
+      window: { clearTimeout: () => {} }, reconnectTimer: { current: 0 }, endFlight: () => {}, flightGateRef: { current: { generation: 0 } }, clearStageTimeout: () => {},
+      voiceActiveRef: { current: true }, speakQueueRef: { current: { active: {}, pending: {} } }, voiceMutedRef: { current: true },
+      interruptSpeakPlayback: step("playback"), listenMintAbortRef: { current: { abort: step("mint") } }, voiceSession: { current: { close: step("session") } },
+      setVoiceListening: (value) => listening.push(value), setVoiceMuted: () => {}, setVoiceLevel: () => {}, setVoiceLiveTranscript: () => {},
+      listenGuardRef: { current: { end: () => {} } }, bargeRef: { current: null }, createBargeInState: () => ({}), holdInterruptedRef: { current: true }, setNotice: (value) => notices.push(value),
+    };
+    const stop = callback(commandSource, "stopVoiceSession", context);
+    assert.equal(stop(), false); assert.deepEqual(calls, ["playback", "mint", "session"]); assert.match(notices[0], /shutdown could not be confirmed/);
+    if (failing === "session") { assert.notEqual(context.voiceSession.current, null); assert.deepEqual(listening, []); }
+    else { assert.equal(context.voiceSession.current, null); assert.deepEqual(listening, [false]); }
+  }
+});
+
+test("emergency stop reports a voice cleanup failure returned without throwing", async () => {
+  const wsRef = { current: { halted: false, schedules: [] } }, sync = [];
+  const context = { stopVoiceSession: () => false, clearedStop: { current: true }, wsRef, turnAbort: { current: null }, agentAbort: { current: null }, turnOwner: { current: "owner" }, stopSyncFlight: { current: null }, setError: () => {}, setWs: (fn) => { wsRef.current = fn(wsRef.current); }, pushAudit: (ws) => ws, haltFleet: (ws) => ws, setStopSync: (value) => sync.push(value), setNotice: () => {}, setExecutionHalt: async () => ({ ok: true }) };
+  await callback(commandSource, "pressEmergencyStop", context)();
+  assert.equal(wsRef.current.halted, true); assert.match(sync.at(-1).detail, /Voice shutdown could not be confirmed/);
+});

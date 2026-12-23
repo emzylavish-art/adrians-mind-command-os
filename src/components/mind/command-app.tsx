@@ -5121,7 +5121,7 @@ ${message.content}`;
   }
   async function pressEmergencyStop() {
     let voiceStopFailed = false;
-    try { stopVoiceSession(); } catch { voiceStopFailed = true; }
+    try { voiceStopFailed = stopVoiceSession() === false; } catch { voiceStopFailed = true; }
     const voiceWarning = voiceStopFailed ? " Voice shutdown could not be confirmed; check the microphone and audio." : "";
     clearedStop.current = false;
     // Block same-frame sends before React publishes the halted state.
@@ -5863,19 +5863,16 @@ ${message.content}`;
     voiceActiveRef.current = false;
     speakQueueRef.current.active = null;
     speakQueueRef.current.pending = null;
-    voiceMutedRef.current = false;
-    interruptSpeakPlayback();
-    listenMintAbortRef.current?.abort();
-    listenMintAbortRef.current = null;
-    voiceSession.current?.close();
-    voiceSession.current = null;
-    setVoiceListening(false);
-    setVoiceMuted(false);
-    setVoiceLevel(0);
-    setVoiceLiveTranscript("");
+    let failed = false, sessionClosed = true;
+    try { interruptSpeakPlayback(); } catch { failed = true; }
+    try { listenMintAbortRef.current?.abort(); listenMintAbortRef.current = null; } catch { failed = true; }
+    try { voiceSession.current?.close(); voiceSession.current = null; } catch { failed = true; sessionClosed = false; }
+    if (sessionClosed) { voiceMutedRef.current = false; setVoiceListening(false); setVoiceMuted(false); setVoiceLevel(0); setVoiceLiveTranscript(""); }
     listenGuardRef.current.end();
     bargeRef.current = createBargeInState();
     holdInterruptedRef.current = false;
+    if (failed) setNotice("Voice shutdown could not be confirmed. Check the microphone and audio before continuing.");
+    return !failed;
   }
   sessionCallbacksRef.current.stopVoiceSession = stopVoiceSession;
 
