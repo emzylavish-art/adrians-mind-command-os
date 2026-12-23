@@ -178,6 +178,115 @@ test("persistent-run checkpoints release a confirmed non-dispatch and count a co
   assert.equal(modelCallsUsedForRun(dispatched.run), 1, "the checkpoint marker prevents double-counting the unresolved operation");
 });
 
+test("a late final dispatch receipt supersedes a not-sent result and consumes the persistent slot", async () => {
+  const fixture = uncertainRun();
+  const persistent = {
+    ...fixture.run,
+    persistent: {
+      enabled: true as const,
+      startedAt: NOW,
+      deadlineAt: "2026-12-16T13:00:00.000Z",
+      checkInMinutes: 15 as const,
+      nextCheckInAt: "2026-12-16T12:15:00.000Z",
+      maxModelCalls: 1,
+      modelCallsUsed: 1,
+      freeOnly: true as const,
+      lastCheckpointAt: NOW,
+    },
+    modelOperation: { ...fixture.run.modelOperation!, budgetCounted: true },
+  };
+  const ws = { ...fixture.ws, runs: fixture.ws.runs.map(run => run.id === persistent.id ? persistent : run) };
+  const initiallyNotSent = reconcileFleetModelOperation(
+    ws,
+    persistent.id,
+    "fleet:fixture-operation",
+    "confirmed_not_sent",
+    LATER,
+  );
+  assert.equal(initiallyNotSent.ok, true);
+  if (!initiallyNotSent.ok) return;
+  assert.equal(initiallyNotSent.run.persistent?.modelCallsUsed, 0);
+  assert.equal(modelCallsUsedForRun(initiallyNotSent.run), 0);
+
+  const db = database(initiallyNotSent.workspace, {
+    operationId: "fleet:fixture-operation",
+    stage: "agent",
+    outcome: "completed",
+    dispatched: true,
+  });
+  const corrected = await reconcileFleetModelStep(db.sql, "owner-a", {
+    runId: persistent.id,
+    operationId: "fleet:fixture-operation",
+    disposition: "confirmed_not_sent",
+  }, "2026-12-16T12:06:00.000Z");
+  assert.equal(corrected.ok, true);
+  const saved = db.read().runs[0]!;
+  assert.equal(saved.modelOperation?.state, "reconciled_dispatched");
+  assert.equal(saved.modelOperation?.reconciliation?.disposition, "confirmed_dispatched_no_result");
+  assert.equal(saved.state, "failed");
+  assert.equal(saved.persistent?.modelCallsUsed, 1);
+  assert.equal(modelCallsUsedForRun(saved), 1, "the late dispatch receipt consumes one persistent call slot");
+
+  const tampered = {
+    ...db.read(),
+    runs: db.read().runs.map(run => run.id === persistent.id ? { ...run, state: "queued" as const } : run),
+  };
+  const retry = claimFleetModelStep(tampered, persistent.id, "fleet:must-not-replay", "2026-12-16T12:06:01.000Z");
+  assert.equal(retry.ok, false);
+  if (!retry.ok) assert.match(retry.error, /cannot be repeated/);
+});
+
+test("a final pre-dispatch receipt cannot reopen an already dispatched reconciliation", async () => {
+  const fixture = uncertainRun();
+  const initiallyDispatched = reconcileFleetModelOperation(
+    fixture.ws,
+    fixture.run.id,
+    "fleet:fixture-operation",
+    "confirmed_dispatched_no_result",
+    LATER,
+  );
+  assert.equal(initiallyDispatched.ok, true);
+  if (!initiallyDispatched.ok) return;
+  const db = database(initiallyDispatched.workspace, {
+    operationId: "fleet:fixture-operation",
+    stage: "agent",
+    outcome: "rejected_before_dispatch",
+    dispatched: false,
+  });
+  const conflicting = await reconcileFleetModelStep(db.sql, "owner-a", {
+    runId: fixture.run.id,
+    operationId: "fleet:fixture-operation",
+    disposition: "confirmed_dispatched_no_result",
+  }, "2026-12-16T12:06:00.000Z");
+  assert.equal(conflicting.ok, false);
+  if (!conflicting.ok) assert.match(conflicting.error, /contradicts the already dispatched resolution/);
+  assert.equal(db.read().runs[0]!.modelOperation?.state, "reconciled_dispatched");
+  assert.equal(db.read().runs[0]!.state, "failed");
+  assert.equal(modelCallsUsedForRun(db.read().runs[0]!), 1);
+});
+
+test("matching repeated owner reconciliation remains idempotent", async () => {
+  const fixture = uncertainRun();
+  const db = database(fixture.ws, {
+    operationId: "fleet:fixture-operation",
+    stage: "agent",
+    outcome: "rejected_before_dispatch",
+    dispatched: false,
+  });
+  const input = {
+    runId: fixture.run.id,
+    operationId: "fleet:fixture-operation",
+    disposition: "confirmed_not_sent" as const,
+  };
+  const first = await reconcileFleetModelStep(db.sql, "owner-a", input, LATER);
+  assert.equal(first.ok, true);
+  const savedAfterFirst = db.read();
+  const repeated = await reconcileFleetModelStep(db.sql, "owner-a", input, "2026-12-16T12:04:00.000Z");
+  assert.equal(repeated.ok, true);
+  if (repeated.ok) assert.match(repeated.message, /already reconciled/);
+  assert.deepEqual(db.read(), savedAfterFirst);
+});
+
 test("durable reconciliation reads provider receipts, blocks contradictions and persists an owner decision", async () => {
   const fixture = uncertainRun();
   const impossibleReceipt = { operationId: "fleet:fixture-operation", stage: "agent", outcome: "completed", dispatched: false };

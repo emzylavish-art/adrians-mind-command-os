@@ -2124,7 +2124,7 @@ export const FLEET_MODEL_RECONCILIATION_DELAY_MS = 2 * 60_000;
 export type FleetModelResolution = "confirmed_not_sent" | "confirmed_dispatched_no_result";
 export type FleetModelDispatchEvidence = { outcome: string; dispatched: boolean };
 
-/** Resolve an uncertain durable claim only after the owner checked provider activity. */
+/** Resolve an owner-checked claim; a later final receipt can conservatively supersede a stale not-sent decision. */
 export function reconcileFleetModelOperation(
   ws: Workspace,
   runId: string,
@@ -2146,11 +2146,24 @@ export function reconcileFleetModelOperation(
   if (!operation || operation.id !== operationId) {
     return { ok: false, error: "The exact model operation is no longer unresolved. Refresh the run before making another choice." };
   }
-  if (operation.state === "reconciled_not_sent" || operation.state === "reconciled_dispatched") {
-    if (operation.reconciliation?.disposition !== disposition) return { ok: false, error: "This model operation was already reconciled with a different outcome." };
-    return { ok: true, workspace: ws, run, message: "This exact model operation was already reconciled. No provider call was started." };
+  if (dispatchEvidence && (dispatchEvidence.outcome === "completed" && !dispatchEvidence.dispatched
+    || dispatchEvidence.outcome === "rejected_before_dispatch" && dispatchEvidence.dispatched)) {
+    return { ok: false, error: "The saved provider receipt contradicts its dispatch flag. Keep the operation fenced and inspect the usage ledger." };
   }
-  if (operation.state !== "claimed" && operation.state !== "uncertain") {
+  const lateDispatchCorrection = operation.state === "reconciled_not_sent" && dispatchEvidence?.dispatched === true;
+  const finalNotSentConflictsWithDispatched = operation.state === "reconciled_dispatched"
+    && dispatchEvidence?.outcome === "rejected_before_dispatch" && dispatchEvidence.dispatched === false;
+  if (finalNotSentConflictsWithDispatched) {
+    return { ok: false, error: "The saved pre-dispatch receipt contradicts the already dispatched resolution. Keep the run closed and inspect the usage ledger." };
+  }
+  if (operation.state === "reconciled_not_sent" || operation.state === "reconciled_dispatched") {
+    if (!lateDispatchCorrection) {
+      if (operation.reconciliation?.disposition !== disposition) return { ok: false, error: "This model operation was already reconciled with a different outcome." };
+      return { ok: true, workspace: ws, run, message: "This exact model operation was already reconciled. No provider call was started." };
+    }
+  }
+  const resolvedDisposition: FleetModelResolution = lateDispatchCorrection ? "confirmed_dispatched_no_result" : disposition;
+  if (operation.state !== "claimed" && operation.state !== "uncertain" && !lateDispatchCorrection) {
     return { ok: false, error: "The exact model operation is already settled. Refresh the run before making another choice." };
   }
   const step = run.plan[run.step];
@@ -2163,16 +2176,12 @@ export function reconcileFleetModelOperation(
   if (run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown") {
     return { ok: false, error: "A separate external operation is still unresolved. Reconcile that operation first." };
   }
-  if (dispatchEvidence && (dispatchEvidence.outcome === "completed" && !dispatchEvidence.dispatched
-    || dispatchEvidence.outcome === "rejected_before_dispatch" && dispatchEvidence.dispatched)) {
-    return { ok: false, error: "The saved provider receipt contradicts its dispatch flag. Keep the operation fenced and inspect the usage ledger." };
-  }
   const confirmedDispatch = dispatchEvidence?.dispatched === true;
   const confirmedNotSent = dispatchEvidence?.outcome === "rejected_before_dispatch" && dispatchEvidence.dispatched === false;
-  if (disposition === "confirmed_not_sent" && confirmedDispatch) {
+  if (resolvedDisposition === "confirmed_not_sent" && confirmedDispatch) {
     return { ok: false, error: "The saved provider receipt records a dispatch. It cannot be reconciled as not sent." };
   }
-  if (disposition === "confirmed_dispatched_no_result" && confirmedNotSent) {
+  if (resolvedDisposition === "confirmed_dispatched_no_result" && confirmedNotSent) {
     return { ok: false, error: "The saved provider receipt confirms a pre-dispatch refusal. It cannot be reconciled as dispatched." };
   }
   if (operation.state === "claimed" && !confirmedDispatch && !confirmedNotSent) {
@@ -2189,16 +2198,16 @@ export function reconcileFleetModelOperation(
   const reconciledOperation: NonNullable<AgentRun["modelOperation"]> = {
     id: operation.id,
     provider: operation.provider,
-    state: disposition === "confirmed_not_sent" ? "reconciled_not_sent" : "reconciled_dispatched",
+    state: resolvedDisposition === "confirmed_not_sent" ? "reconciled_not_sent" : "reconciled_dispatched",
     ...(operation.model ? { model: operation.model } : {}),
     ...(operation.approvalId ? { approvalId: operation.approvalId } : {}),
-    ...(disposition === "confirmed_dispatched_no_result" && run.persistent ? { budgetCounted: true } : {}),
-    reconciliation: { disposition, at: now },
+    ...(resolvedDisposition === "confirmed_dispatched_no_result" && run.persistent ? { budgetCounted: true } : {}),
+    reconciliation: { disposition: resolvedDisposition, at: now },
   };
   const modelOperation = reconciledOperation;
   let persistent = run.persistent;
   if (persistent) {
-    const modelCallsUsed = disposition === "confirmed_not_sent"
+    const modelCallsUsed = resolvedDisposition === "confirmed_not_sent"
       ? Math.max(receiptCount, accountedCount - (persistentIncludesClaim ? 1 : 0))
       : modelCallsUsedForRun({ ...run, modelOperation: reconciledOperation });
     persistent = { ...persistent, modelCallsUsed, lastCheckpointAt: now };
@@ -2206,20 +2215,22 @@ export function reconcileFleetModelOperation(
   const canceled = run.state === "canceled";
   const nextRun: AgentRun = {
     ...run,
-    state: canceled ? "canceled" : disposition === "confirmed_not_sent" ? "paused" : "failed",
+    state: canceled ? "canceled" : resolvedDisposition === "confirmed_not_sent" ? "paused" : "failed",
     modelOperation,
     persistent,
-    stopDispatchOutcome: disposition === "confirmed_not_sent" ? (run.stepResults?.length ? "confirmed_result" : "not_dispatched") : undefined,
+    stopDispatchOutcome: resolvedDisposition === "confirmed_not_sent" ? (run.stepResults?.length ? "confirmed_result" : "not_dispatched") : undefined,
     pendingApproval: undefined,
     approvedActions: [],
     workerId: null,
     leaseUntil: null,
     updatedAt: now,
-    error: disposition === "confirmed_not_sent"
-      ? "The owner reconciled this model operation as not sent. No call slot was consumed. Resume only to request fresh approval before another attempt."
-      : "The owner reconciled this model operation as dispatched, but no usable reply was recovered. Its per-run call slot remains consumed; this run is closed without retry. Start a new run for another reviewed call.",
+    error: lateDispatchCorrection
+      ? "A later durable provider receipt confirms this model operation was dispatched. Its per-run call slot remains consumed; this run is closed without retry. Start a new run for another reviewed call."
+      : resolvedDisposition === "confirmed_not_sent"
+        ? "The owner reconciled this model operation as not sent. No call slot was consumed. Resume only to request fresh approval before another attempt."
+        : "The owner reconciled this model operation as dispatched, but no usable reply was recovered. Its per-run call slot remains consumed; this run is closed without retry. Start a new run for another reviewed call.",
   };
-  event(fleet, run.id, now, "model_outcome_reconciled", `${operationId} · ${disposition}`);
+  event(fleet, run.id, now, "model_outcome_reconciled", `${operationId} · ${resolvedDisposition}`);
   const workspace = withFleet(ws, { ...fleet, runs: fleet.runs.map(item => item.id === run.id ? nextRun : item) });
   return { ok: true, workspace, run: nextRun, message: nextRun.error };
 }

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make repeated owner reconciliation revalidate newly durable provider receipts so late dispatch evidence cannot leave a previously released Fleet model-call slot replayable.",
+  "constraints": "Work on dashboard/evolution-5h from fetched origin HEAD b6f7e46b1bd9f1a86aba1379259144adbd8eebad. Preserve exact owner/run/operation/approval binding and owner-transaction durability. Reconciliation must never call or retry a provider, clear a monetary reservation, or introduce a new execution path. Do not add schema/history migration or expand into budgets, permission tiers, provider execution, or connectivity. Do not merge or deploy.",
+  "sourceOfTruth": "Repository /home/user/adrians-mind-command-os. The core terminal/idempotent resolution path is reconcileFleetModelOperation in src/lib/mind/fleet.ts; the durable owner transaction and receipt read are in reconcileFleetModelStep in src/lib/mind/fleet-model.server.ts; current durable receipt regressions are in src/lib/mind/fleet-model-reconciliation.test.ts; the contract is documented in docs/AGENT_EXECUTION_CONTRACTS.md. Branch dashboard/evolution-5h started clean and synchronized at b6f7e46b1bd9f1a86aba1379259144adbd8eebad.",
+  "scope": "Correct the early idempotent-return path for an already reconciled exact model operation. Re-read/validate the current durable receipt before reporting idempotent success. If a final receipt later proves an operation previously reconciled as not-sent was dispatched, conservatively promote that exact operation to reconciled-dispatched, consume its per-run slot/checkpoint, and close the run against replay. If a final pre-dispatch receipt contradicts an already dispatched terminal outcome, fail closed and retain the closed state. Preserve matching same-decision idempotency. Add durable regression tests and document the late-receipt rule. Do not add provider calls, replay, historical-operation storage, or schema changes.",
+  "acceptanceCriteria": [
+    "A same-disposition retry with no contradictory durable receipt remains idempotent and does not mutate or repeat any provider operation.",
+    "A newly durable final receipt with dispatched=true for an exact operation previously marked reconciled_not_sent supersedes the stale owner disposition, persists reconciled_dispatched, closes the run, and cannot be claimed again.",
+    "Persistent model-call accounting is restored/consumed exactly once when late dispatch evidence supersedes a not-sent decision; modelCallsUsedForRun remains one for that operation.",
+    "A final rejected_before_dispatch receipt cannot reopen an operation already reconciled as dispatched; the durable run stays closed and the request fails with a clear conflict.",
+    "Receipt validation remains fail-closed; operation identity, owner scope, step and consumed approval checks remain intact; reconciliation introduces no provider dependency or replay path.",
+    "Update the agent execution contract to document how late final provider receipts interact with an earlier owner disposition.",
+    "Focused core/durable tests, scoped typecheck, lint, production build, staged APEX guard, and push to dashboard/evolution-5h pass; do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "Fixed an evidence-ordering flaw in terminal model reconciliation. The same exact owner transaction now checks durable receipt contradictions before idempotent success; a later dispatched receipt promotes a prior not-sent reconciliation to reconciled-dispatched, restores the persistent call checkpoint, closes the run, and blocks replay. A later final pre-dispatch refusal cannot reopen a dispatched terminal outcome. Added three durable tests and updated the execution contract; no provider call, retry, schema change, or new execution path was added.",
+    "files": [
+      "src/lib/mind/fleet-model-reconciliation.test.ts",
+      "src/lib/mind/fleet.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md"
+    ]
+  },
+  "verification": [
+    "FAIL THEN FIXED — Before the implementation, the focused reconciliation file was 7/9: the late completed/dispatched receipt was ignored after not-sent reconciliation and a final pre-dispatch refusal was accepted after dispatched reconciliation. These two red tests reproduced the evidence-ordering defect; no provider or external side effect occurred.",
+    "PASS — Focused regression batch: NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 src/lib/mind/fleet-model-reconciliation.test.ts src/lib/mind/fleet-model.test.ts src/lib/mind/fleet.test.ts src/lib/mind/fleet-external.test.ts src/lib/mind/workspace-reconciliation.test.ts src/routes/api/mind/fleet/-reconcile-model.test.ts — 116/116 passed across six test files, including the three new late-receipt/idempotency cases.",
+    "PASS — Scoped TypeScript compiler-API check of src/lib/mind/fleet.ts, src/lib/mind/fleet-model-reconciliation.test.ts, and src/lib/mind/fleet-model.server.ts plus imported dependencies: no diagnostics.",
+    "PASS — npx eslint src/lib/mind/fleet.ts src/lib/mind/fleet-model-reconciliation.test.ts completed with exit 0.",
+    "BASELINE STYLE NOTE — Prettier --check warned on all three touched files; the same check against the exact pre-change HEAD versions of those files also warned on all three. No repository-wide reformat was introduced; targeted ESLint passed.",
+    "PASS — npm run build completed client and SSR/Nitro production bundles and copied PGlite runtime assets; exit 0.",
+    "PASS — npm run check:architecture returned ok=true with zero violations; npm run apex:skill:check verified 11 required entry points including V3.",
+    "PASS — git diff --check reported no whitespace issues; the mission record parses as valid JSON.",
+    "FAIL THEN FIXED — the first staged APEX guard rejected the record because it listed docs/AGENT_EXECUTION_CONTRACTS.md in implementation.files; APEX treats this Markdown contract as documentation, not an engineering file. The record now separates documentationFiles from the two engineering files.",
+    "PASS — npm run apex:guard --staged passed; exactly two engineering files are covered by this record, with 7 acceptance criteria and 11 verification entries.",
+    "PENDING — commit and push only to dashboard/evolution-5h, then fetch and verify the remote head. No merge or deployment."
+  ],
+  "risks": "This change corrects evidence while the exact operation remains the run's current model operation. It does not add historical model-operation storage or independently prevent a late receipt arriving after a later operation has replaced the current operation; the existing provider timeout and two-minute manual reconciliation delay remain surrounding safeguards. It does not call a provider or prove semantic answer correctness. Full-project typecheck remains constrained by the host Node heap; this follow-up used a scoped check and successful production build. The touched files were already not Prettier-clean at baseline; no broad formatting rewrite was made. No merge, deployment, or live-provider behavior is claimed.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "staged-apex-pass-awaiting-commit-push",
+    "lastSuccessfulAction": "The first failing regressions reproduced both unsafe terminal-receipt paths. After correction, the focused six-file suite passed 116/116; scoped TypeScript, targeted ESLint, production build, architecture, APEX skill, whitespace, and staged APEX checks passed.",
+    "lastFailedAction": "The initial focused suite was 7/9 before the fix and exposed the targeted flaw; it is now green. Prettier --check also warned on the unchanged HEAD versions of all three touched files, so a repository-wide reformat was not applied. The first staged APEX guard rejected Markdown docs in implementation.files; the record now separates docs and engineering paths and the rerun passed.",
+    "nextAction": "Review the final staged diff, commit and push only to dashboard/evolution-5h, then fetch and verify the remote head. Do not merge or deploy."
+  }
+}
