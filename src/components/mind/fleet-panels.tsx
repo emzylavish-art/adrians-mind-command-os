@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import { BotBuilder } from "@/components/mind/bot-builder";
 import { zoneIsValid } from "@/lib/mind/schedule-clock";
@@ -40,14 +40,15 @@ import {
   McpToolsListStatusRows,
   PcApprovalsListStatusRows,
   WorkerHealthStatusRows,
+  startWorkerHealthRefresh,
   isCurrentListGeneration,
   isListAuthRequiredNotice,
   loadMcpList,
   loadMcpToolsList,
   loadPcApprovalsList,
-  loadWorkerHealthStatus,
   nextListGeneration,
   onceListRetry,
+  runWorkerHealthProbe,
   type FleetListState,
   type McpListState,
   type McpToolRow,
@@ -359,25 +360,26 @@ export function FleetPanel({
 
   const active = ws.agents.find((agent) => agent.id === agentId && !agent.archived) ?? null;
 
-  /** One workerHealth probe: loading → ready (offline/local detail) or error banner. Timeout + stale guard. */
-  function loadWorkerHealth() {
+  /** One workerHealth probe with optional quiet/background refresh behavior, timeout, and stale guard. */
+  const loadWorkerHealth = useCallback((options: { showLoading?: boolean; reportGlobalFailure?: boolean } = {}) => {
     if (workerHealthInFlight.current) return;
     workerHealthInFlight.current = true;
     const generation = nextListGeneration(workerHealthGeneration.current);
     workerHealthGeneration.current = generation;
-    setWorkerHealthState({ status: "loading" });
-    void loadWorkerHealthStatus(() => workerHealth(), { timeoutMs: MCP_LIST_LOAD_TIMEOUT_MS })
-      .then((next) => {
-        if (!isCurrentListGeneration(generation, workerHealthGeneration.current)) return;
-        setWorkerHealthState(next);
-        if (next.status === "error" && !isListAuthRequiredNotice(next.kind)) {
-          onFailure?.(next.message, onceListRetry(loadWorkerHealth));
-        }
-      })
-      .finally(() => {
+    void runWorkerHealthProbe(
+      () => workerHealth(),
+      {
+        timeoutMs: MCP_LIST_LOAD_TIMEOUT_MS,
+        showLoading: options.showLoading,
+        reportGlobalFailure: options.reportGlobalFailure,
+      },
+      () => isCurrentListGeneration(generation, workerHealthGeneration.current),
+      setWorkerHealthState,
+      (failure) => onFailure?.(failure.message, onceListRetry(loadWorkerHealth)),
+    ).finally(() => {
         if (generation === workerHealthGeneration.current) workerHealthInFlight.current = false;
       });
-  }
+  }, [onFailure]);
 
   useEffect(() => {
     if (mode !== "connected" && mode !== "runs") return;
@@ -457,12 +459,34 @@ export function FleetPanel({
 
   useEffect(() => {
     if (mode !== "scheduled") return;
-    loadWorkerHealth();
+    let initialProbeStarted = false;
+    const refreshWorkerHealth = () => {
+      if (!initialProbeStarted) {
+        initialProbeStarted = true;
+        loadWorkerHealth();
+        return;
+      }
+      loadWorkerHealth({ showLoading: false, reportGlobalFailure: false });
+    };
+    const stopRefresh = startWorkerHealthRefresh(refreshWorkerHealth, {
+      setInterval: (callback, intervalMs) => window.setInterval(callback, intervalMs),
+      clearInterval: (timer) => window.clearInterval(timer),
+      subscribeFocus: (callback) => {
+        window.addEventListener("focus", callback);
+        return () => window.removeEventListener("focus", callback);
+      },
+      subscribeVisibilityChange: (callback) => {
+        document.addEventListener("visibilitychange", callback);
+        return () => document.removeEventListener("visibilitychange", callback);
+      },
+      isVisible: () => document.visibilityState === "visible",
+    });
     return () => {
+      stopRefresh();
       workerHealthGeneration.current = nextListGeneration(workerHealthGeneration.current);
       workerHealthInFlight.current = false;
     };
-  }, [mode]);
+  }, [mode, loadWorkerHealth]);
 
 
   function executeFleetMutation(current: Workspace, params: FleetMutationParams): FleetMutationResult {

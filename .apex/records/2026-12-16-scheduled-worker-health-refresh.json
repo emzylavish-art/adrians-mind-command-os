@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "objective": "Keep the Scheduled panel's source-aware worker-health result fresh while the panel is active, without flashing loading state during background refreshes or leaving periodic work running after navigation.",
+  "constraints": "Continue on dashboard/evolution-5h at verified remote-synced HEAD 9b231172e62d85308752adf56ce32b6cd8719420. Preserve the existing server-side source-aware heartbeat contract, timeout/error handling, in-flight guard, and generation-based stale-response protection. Do not provision services, add credentials, change provider settings, merge, or deploy. Keep the broader P1 readiness item open.",
+  "sourceOfTruth": "Repository at /home/user/adrians-mind-command-os. src/components/mind/fleet-panels.tsx runs loadWorkerHealth() once when mode becomes scheduled, then has no refresh interval or focus/visibility refresh. The health snapshot's freshness threshold is 90 seconds in src/lib/mind/server.ts. Existing generation and in-flight refs discard stale responses and prevent overlapping requests.",
+  "scope": "Add a bounded 30-second worker-health refresh only while Scheduled is active, refresh immediately when the browser regains focus or visibility, suppress refreshes while hidden, and clean up all timers/listeners on mode change. Keep the last displayed status visible during a background refresh; allow the next successful or failed probe to replace it. Avoid repeated global failure notifications for periodic refresh errors while keeping the inline retry state. Add deterministic lifecycle tests and document the UI recheck behavior. Do not modify heartbeat data sources or imply configuration/provider readiness.",
+  "acceptanceCriteria": [
+    "While Scheduled is active and visible, worker health is checked immediately and then on a 30-second cadence; focus/visibility restoration triggers an immediate recheck.",
+    "Hidden pages do not issue periodic refreshes. The timer and listeners are removed on cleanup, and cleanup is idempotent.",
+    "A background refresh does not replace a currently displayed status with a loading flash; errors still surface in the local status row and periodic failures do not repeatedly escalate through the global failure callback.",
+    "Tests cover cadence, active/hidden behavior, focus and visibility triggers, and cleanup. Type/lint/build checks pass for the affected code.",
+    "The existing source-aware heartbeat limitations and broad P1 readiness status remain unchanged. No service provision, credentials, merge, or deployment."
+  ],
+  "implementation": {
+    "summary": "Implemented a 30-second visibility-aware Scheduled health monitor that probes on activation, focus, and visibility restoration, skips hidden-tab requests, preserves the last displayed status during background refreshes, suppresses repeated global failure notifications for periodic errors, and cleans up its timer/listeners idempotently. Added lifecycle coverage and documented browser-timer limits.",
+    "files": [
+      "src/components/mind/fleet-panels.tsx",
+      "src/lib/mind/mcp-list-state.test.ts",
+      "src/lib/mind/mcp-list-state.ts"
+    ],
+    "documentationFiles": [
+      "docs/PERSISTENT_AGENT_WORKER.md"
+    ]
+  },
+  "verification": [
+    "PASS — Focused worker-health/UI suites: NODE_ENV=test node --loader ./.tmp-apex-typescript-loader.mjs --test --test-concurrency=1 src/lib/mind/mcp-list-state.test.ts src/lib/mind/worker-health.test.ts src/lib/mind/worker-loop.test.ts src/lib/mind/worker-heartbeat.server.test.ts; 56/56 passed. Used a temporary TS loader because Node 20.20.2 lacks --experimental-strip-types; the loader is removed after verification.",
+    "PASS — Focused TypeScript check: ./node_modules/.bin/tsc --noEmit --pretty false -p .tmp-apex-worker-health-refresh-tsconfig.json; no diagnostics across the changed TS/TSX files and their imports. Full-project typecheck remains unrun due prior Node heap exhaustion.",
+    "PASS — Targeted ESLint on fleet-panels.tsx, mcp-list-state.ts, and mcp-list-state.test.ts: 0 errors and 2 existing react-hooks/exhaustive-deps warnings in unchanged FleetPanel effects at lines 334 and 458.",
+    "PASS — npm run build completed; existing bundler warnings about externalized Node modules, direct eval, large chunks, and module directives remain.",
+    "PASS — npm run check:architecture, npm run apex:skill:check (11 discovery entry points), JSON validation, and git diff --check.",
+    "PASS — node scripts/apex-guard.mjs --staged validated the exact staged set: 3 engineering files are exactly covered by this record (5 acceptance criteria; 7 verification entries).",
+    "PASS — Reviewed the staged source, tests, documentation, and APEX record diffs; no whitespace errors. Final commit/push and remote-head confirmation remain pending. Do not merge or deploy."
+  ],
+  "risks": "Browser throttling and device suspension can still delay timers; focus and visibility restoration recheck immediately, but no browser-only interval proves continuous worker liveness. The server heartbeat remains liveness evidence only, not provider connectivity, task success, physical host location, or configuration readiness. Broad P1 readiness remains open.",
+  "missionState": {
+    "state": "VERIFIED — READY TO PUSH",
+    "phase": "delivery",
+    "lastSuccessfulAction": "Focused tests passed 56/56; scoped TypeScript passed; targeted ESLint had 0 errors (2 existing warnings); production build, architecture check, APEX skill check, staged APEX gate, JSON validation, and diff whitespace checks all passed. Final staged diff reviewed; temporary helpers removed.",
+    "lastFailedAction": "Two broad recursive greps timed out; targeted inspection was sufficient. The first focused tsc runs caught TypeScript control-flow narrowing in the deferred-callback test; a mutable callback ref and non-narrowing length assertion fixed it, and the final scoped tsc passed.",
+    "nextAction": "Commit and push dashboard/evolution-5h, verify the remote head matches the new commit, and leave the broader P1 runtime/configuration/connectivity readiness item open. Do not merge or deploy."
+  }
+}

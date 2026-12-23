@@ -17,6 +17,38 @@ import {
 
 /** Client list-load budget; matches HTTP_RPC_TIMEOUT_MS in mcp/registry.ts (15s). */
 export const MCP_LIST_LOAD_TIMEOUT_MS = 15_000;
+export const WORKER_HEALTH_REFRESH_INTERVAL_MS = 30_000;
+
+export type WorkerHealthRefreshPlatform<Timer> = {
+  setInterval: (callback: () => void, intervalMs: number) => Timer;
+  clearInterval: (timer: Timer) => void;
+  subscribeFocus: (callback: () => void) => () => void;
+  subscribeVisibilityChange: (callback: () => void) => () => void;
+  isVisible: () => boolean;
+};
+
+/** Refresh on mount, on the bounded interval, and when a hidden tab becomes visible again. */
+export function startWorkerHealthRefresh<Timer>(
+  refresh: () => void,
+  platform: WorkerHealthRefreshPlatform<Timer>,
+): () => void {
+  let stopped = false;
+  const refreshWhenVisible = () => {
+    if (!stopped && platform.isVisible()) refresh();
+  };
+  const timer = platform.setInterval(refreshWhenVisible, WORKER_HEALTH_REFRESH_INTERVAL_MS);
+  const unsubscribeFocus = platform.subscribeFocus(refreshWhenVisible);
+  const unsubscribeVisibilityChange = platform.subscribeVisibilityChange(refreshWhenVisible);
+  refreshWhenVisible();
+
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    platform.clearInterval(timer);
+    unsubscribeFocus();
+    unsubscribeVisibilityChange();
+  };
+}
 
 export type McpListServer = { id: string; label: string; kind: string; enabled: boolean };
 
@@ -485,6 +517,12 @@ export type WorkerHealthState =
   | { status: "ready"; health: WorkerHealthSnapshot }
   | { status: "error"; kind: HonestFailureKind; message: string };
 
+export type WorkerHealthProbeOptions = {
+  timeoutMs?: number;
+  showLoading?: boolean;
+  reportGlobalFailure?: boolean;
+};
+
 function isWorkerHealth(value: unknown): value is WorkerHealthSnapshot {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
@@ -522,6 +560,28 @@ export async function loadWorkerHealthStatus(
   } catch (caught) {
     return { status: "error", ...classifyListFailure(caught, "worker_health") };
   }
+}
+
+/** Apply one worker probe while keeping background refresh behavior explicit and testable. */
+export async function runWorkerHealthProbe(
+  fetchHealth: () => Promise<unknown>,
+  options: WorkerHealthProbeOptions,
+  isCurrent: () => boolean,
+  setState: (state: WorkerHealthState) => void,
+  onGlobalFailure?: (failure: Extract<WorkerHealthState, { status: "error" }>) => void,
+): Promise<WorkerHealthState> {
+  if (options.showLoading !== false && isCurrent()) setState({ status: "loading" });
+  const next = await loadWorkerHealthStatus(fetchHealth, { timeoutMs: options.timeoutMs });
+  if (!isCurrent()) return next;
+  setState(next);
+  if (
+    options.reportGlobalFailure !== false &&
+    next.status === "error" &&
+    !isListAuthRequiredNotice(next.kind)
+  ) {
+    onGlobalFailure?.(next);
+  }
+  return next;
 }
 
 /** Loading, load error, and source-aware runtime status rows for the Scheduled panel. */

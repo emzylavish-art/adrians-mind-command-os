@@ -25,8 +25,9 @@ The Scheduled panel reports a source-specific worker heartbeat, not a general in
 - A fresh local status file identifies the local schedule-worker process.
 - A fresh shared-database row identifies the persistent-agent worker process.
 - A missing, stopped, invalid, or stale heartbeat means runtime readiness is not established.
+- While the Scheduled panel is open and visible, the UI rechecks worker health every 30 seconds and on focus/visibility restoration. Hidden tabs do not poll; browser suspension can delay a timer.
 
-Configuration readiness and provider/service connectivity are reported as **not checked** by this probe. A shared-database heartbeat does not establish the process's physical hosting location, prove that a provider is reachable, or verify that a task succeeded. The worker runtime and provider connections must be verified independently.
+Configuration readiness and provider/service connectivity are reported as **not checked** by this probe. A shared-database heartbeat does not establish the process's physical hosting location, prove that a provider is reachable, or verify that a task succeeded. The worker runtime and provider connections must be verified independently. Periodic browser checks improve freshness of the displayed snapshot but do not guarantee continuous monitoring.
 
 ## Host requirements
 

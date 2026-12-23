@@ -17,6 +17,7 @@ import {
   PC_APPROVALS_LOADING_COPY,
   PcApprovalsListStatusRows,
   WORKER_HEALTH_LOADING_COPY,
+  WORKER_HEALTH_REFRESH_INTERVAL_MS,
   WorkerHealthStatusRows,
   classifyMcpListFailure,
   isCurrentListGeneration,
@@ -26,6 +27,8 @@ import {
   loadWorkerHealthStatus,
   nextListGeneration,
   onceListRetry,
+  runWorkerHealthProbe,
+  startWorkerHealthRefresh,
   withListTimeout,
   type FleetListState,
   type McpListState,
@@ -384,6 +387,116 @@ describe("MCP list Retry button", () => {
   });
 });
 
+
+describe("worker health refresh lifecycle", () => {
+  it("refreshes while visible, rechecks on focus/visibility, and cleans up idempotently", () => {
+    const intervalCallback: { current: () => void } = { current: () => { throw new Error("interval was not registered"); } };
+    let intervalMs = 0;
+    const clearedTimers: number[] = [];
+    const focusListeners = new Set<() => void>();
+    const visibilityListeners = new Set<() => void>();
+    let visible = true;
+    let refreshes = 0;
+    const notify = (listeners: Set<() => void>) => {
+      for (const listener of listeners) listener();
+    };
+
+    const stop = startWorkerHealthRefresh(() => { refreshes += 1; }, {
+      setInterval: (callback, delayMs) => {
+        intervalCallback.current = callback;
+        intervalMs = delayMs;
+        return 17;
+      },
+      clearInterval: (timer) => { clearedTimers.push(timer); },
+      subscribeFocus: (callback) => {
+        focusListeners.add(callback);
+        return () => { focusListeners.delete(callback); };
+      },
+      subscribeVisibilityChange: (callback) => {
+        visibilityListeners.add(callback);
+        return () => { visibilityListeners.delete(callback); };
+      },
+      isVisible: () => visible,
+    });
+
+    assert.equal(refreshes, 1, "the first visible probe starts immediately");
+    assert.equal(intervalMs, WORKER_HEALTH_REFRESH_INTERVAL_MS);
+    assert.equal(intervalMs, 30_000);
+    intervalCallback.current();
+    notify(focusListeners);
+    assert.equal(refreshes, 3);
+
+    visible = false;
+    intervalCallback.current();
+    notify(focusListeners);
+    notify(visibilityListeners);
+    assert.equal(refreshes, 3, "hidden tabs do not schedule periodic or focus refreshes");
+
+    visible = true;
+    notify(visibilityListeners);
+    assert.equal(refreshes, 4, "visibility restoration triggers a fresh probe");
+
+    stop();
+    stop();
+    assert.deepEqual(clearedTimers, [17]);
+    assert.equal(focusListeners.size, 0);
+    assert.equal(visibilityListeners.size, 0);
+    intervalCallback.current();
+    assert.equal(refreshes, 4, "a disposed timer cannot refresh again");
+  });
+});
+
+describe("worker health refresh probe behavior", () => {
+  it("keeps current UI state while a background check is pending and surfaces its error locally", async () => {
+    const deferred: { resolve: (value: unknown) => void } = {
+      resolve: () => { throw new Error("probe resolver was not installed"); },
+    };
+    const states: WorkerHealthState[] = [];
+    const globalFailures: string[] = [];
+    const pending = runWorkerHealthProbe(
+      () => new Promise<unknown>((resolve) => { deferred.resolve = resolve; }),
+      { timeoutMs: 1_000, showLoading: false, reportGlobalFailure: false },
+      () => true,
+      (state) => { states.push(state); },
+      (failure) => { globalFailures.push(failure.message); },
+    );
+
+    assert.equal(states.length, 0, "background refresh must not insert a loading flash");
+    deferred.resolve({ malformed: true });
+    const result = await pending;
+    assert.equal(result.status, "error");
+    assert.equal(states.at(-1)?.status, "error", "the inline status still receives the failed result");
+    assert.deepEqual(globalFailures, [], "quiet refresh errors do not repeat global failure alerts");
+  });
+
+  it("shows loading for an initial probe and reports a non-auth failure once", async () => {
+    const states: WorkerHealthState[] = [];
+    const globalFailures: string[] = [];
+    const result = await runWorkerHealthProbe(
+      async () => { throw httpError(500); },
+      { timeoutMs: 1_000 },
+      () => true,
+      (state) => { states.push(state); },
+      (failure) => { globalFailures.push(failure.message); },
+    );
+
+    assert.equal(result.status, "error");
+    assert.deepEqual(states.map((state) => state.status), ["loading", "error"]);
+    assert.equal(globalFailures.length, 1);
+
+    const authFailures: string[] = [];
+    const authResult = await runWorkerHealthProbe(
+      async () => { throw httpError(401, "Unauthorized"); },
+      { timeoutMs: 1_000 },
+      () => true,
+      () => {},
+      (failure) => { authFailures.push(failure.message); },
+    );
+    assert.equal(authResult.status, "error");
+    if (authResult.status === "error") assert.equal(authResult.kind, "auth_required");
+    assert.deepEqual(authFailures, [], "sign-in notices remain quiet");
+  });
+});
 
 describe("Worker health status: offline vs load error", () => {
   it("rejected workerHealth shows the red banner, not muted offline copy", async () => {
