@@ -363,6 +363,20 @@ class BotSpeechMonitor:
             self._synthesizing = False
         return True
 
+    def on_wire_audio_out(self, n_bytes: int, sample_rate: int = 16000) -> None:
+        """Keep speaking=True while transport.output() is actively streaming PCM16 on the wire.
+
+        Re-arms speaking after a mid-utterance wire.config reset when queued TTS frames
+        continue streaming at the new sample rate, while keeping speaking=False when
+        wire.config arrives between turns with no subsequent wire audio.
+        """
+        if n_bytes <= 0:
+            return
+        sr = sample_rate if sample_rate > 0 else 16000
+        dur_s = n_bytes / float(2 * sr)
+        now = self._clock()
+        self._play_end = max(self._play_end, now + dur_s + 0.05)
+
 
 class BotSpeechTap(FrameProcessor):
     """Pass-through tap updating BotSpeechMonitor on TTS start/audio/stop and interruptions.
@@ -723,7 +737,12 @@ def build_ws_processors(
                     p._on_frame = lambda f, _ref=ec_proc.ref: (
                         _ref.cut() if isinstance(f, InterruptionFrame) else None
                     )
-            ser.on_audio_out = ec_proc.ref.write
+            def _on_audio_out(raw: bytes, sr: int, _ref=ec_proc.ref, _mon=monitor) -> None:
+                _ref.write(raw, sr)
+                if _mon is not None:
+                    _mon.on_wire_audio_out(len(raw), sr)
+
+            ser.on_audio_out = _on_audio_out
             ser.on_interruption = ec_proc.ref.cut
 
             def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc, _mon=monitor) -> None:
@@ -737,6 +756,8 @@ def build_ws_processors(
                     _bi.reset()
 
             ser.on_wire_config = _on_wire_config
+        elif isinstance(ser, RawPcmSpeakSerializer) and monitor is not None:
+            ser.on_audio_out = lambda raw, sr, _mon=monitor: _mon.on_wire_audio_out(len(raw), sr)
         vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
         stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
         turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)

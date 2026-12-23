@@ -1,0 +1,122 @@
+{
+  "probe": "pipecat_ws_mid_utterance_wire_switch_probe",
+  "preload": {
+    "parallel": true,
+    "warmup": true,
+    "load_ms": {
+      "stt": 871.5,
+      "tts": 534.4,
+      "llm": 914.4
+    },
+    "warmup_ms": {
+      "stt": 209.4
+    },
+    "errors": {},
+    "wall_ms": 916.1
+  },
+  "all_ok": true,
+  "cases": [
+    {
+      "name": "mid_utterance_16k_to_8k_echo_only",
+      "start_sr": 16000,
+      "target_sr": 8000,
+      "ok": true,
+      "switch_ack_sr": 8000,
+      "switch_ack_rtt_ms": 6.23,
+      "pre_switch_audio_bytes": 11520,
+      "pre_switch_audio_frames": 9,
+      "dropped_pending_bytes": 640,
+      "post_switch_audio_bytes": 72960,
+      "post_switch_audio_frames": 114,
+      "post_switch_frame_sizes_head": [
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640
+      ],
+      "post_switch_erle_db": 15.92,
+      "false_bargein_count": 0,
+      "acoustic_inter_count": 0,
+      "bargein_from_speech_onset_ms": null,
+      "turn1_bleed_after_ack_bytes": 0,
+      "turn1_stt_text": "And so am I fellow Americans.",
+      "turn2_stt_text": null,
+      "turn2_stt_final_to_first_ws_audio_ms": null,
+      "turn2_audio_bytes": 0
+    },
+    {
+      "name": "mid_utterance_16k_to_8k_bargein",
+      "start_sr": 16000,
+      "target_sr": 8000,
+      "ok": true,
+      "switch_ack_sr": 8000,
+      "switch_ack_rtt_ms": 1.8,
+      "pre_switch_audio_bytes": 10240,
+      "pre_switch_audio_frames": 8,
+      "dropped_pending_bytes": 0,
+      "post_switch_audio_bytes": 38400,
+      "post_switch_audio_frames": 60,
+      "post_switch_frame_sizes_head": [
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640,
+        640
+      ],
+      "post_switch_erle_db": 17.7,
+      "false_bargein_count": 0,
+      "acoustic_inter_count": 1,
+      "bargein_from_speech_onset_ms": 144.58,
+      "turn1_bleed_after_ack_bytes": 0,
+      "turn1_stt_text": "And so am I fellow Americans.",
+      "turn2_stt_text": "What is the weather like in Lagos?",
+      "turn2_stt_final_to_first_ws_audio_ms": 429.55,
+      "turn2_audio_bytes": 14080
+    },
+    {
+      "name": "mid_utterance_8k_to_16k_bargein",
+      "start_sr": 8000,
+      "target_sr": 16000,
+      "ok": true,
+      "switch_ack_sr": 16000,
+      "switch_ack_rtt_ms": 2.08,
+      "pre_switch_audio_bytes": 5120,
+      "pre_switch_audio_frames": 8,
+      "dropped_pending_bytes": 0,
+      "post_switch_audio_bytes": 30720,
+      "post_switch_audio_frames": 24,
+      "post_switch_frame_sizes_head": [
+        1280,
+        1280,
+        1280,
+        1280,
+        1280,
+        1280,
+        1280,
+        1280,
+        1280,
+        1280
+      ],
+      "post_switch_erle_db": 4.29,
+      "false_bargein_count": 0,
+      "acoustic_inter_count": 1,
+      "bargein_from_speech_onset_ms": 145.87,
+      "turn1_bleed_after_ack_bytes": 0,
+      "turn1_stt_text": "And so my fellow Americans.",
+      "turn2_stt_text": "What is the weather like in Lagos?",
+      "turn2_stt_final_to_first_ws_audio_ms": 284.81,
+      "turn2_audio_bytes": 28160
+    }
+  ]
+}

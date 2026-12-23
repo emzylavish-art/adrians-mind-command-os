@@ -3357,3 +3357,65 @@ def test_wire_config_resets_hands_free_echo_cancel_and_bargein_only_on_rate_chan
         assert bi._dt_streak == 0
 
     asyncio.run(_run())
+
+
+def test_mid_utterance_wire_config_rearms_bot_speech_monitor_on_post_switch_audio(monkeypatch):
+    """Mid-utterance wire.config clears BotSpeechMonitor on rate switch, then re-arms it
+    as soon as queued post-switch TTS audio continues streaming on the wire so acoustic
+    barge-in remains active for the rest of the utterance (while between-turn wire.config
+    with no trailing wire audio stays False)."""
+    from pipecat.frames.frames import OutputAudioRawFrame
+    from ws_server import (
+        HANDS_FREE_ECHO_DEFAULTS,
+        BotSpeechMonitor,
+        RawPcmSpeakSerializer,
+        build_ws_processors,
+        build_ws_transport,
+    )
+
+    # 1. Unit check on BotSpeechMonitor.on_wire_audio_out clock window
+    now = [10.0]
+    mon = BotSpeechMonitor(clock=lambda: now[0])
+    assert mon.speaking is False
+    mon.on_wire_audio_out(640, 16000)  # 20 ms chunk -> armed for ~70 ms
+    assert mon.speaking is True
+    now[0] = 10.05
+    assert mon.speaking is True
+    now[0] = 10.08
+    assert mon.speaking is False
+
+    # 2. Integrated hands-free build_ws_processors wiring
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    for k in HANDS_FREE_ECHO_DEFAULTS:
+        monkeypatch.delenv(k, raising=False)
+
+    async def _run():
+        transport = build_ws_transport(host="127.0.0.1", port=0)
+        procs = build_ws_processors(
+            transport=transport, mode="pipecat", use_real_local=True, hands_free=True
+        )
+        bi = next(p for p in procs if type(p).__name__ == "AcousticBargeIn")
+        ec = next(p for p in procs if type(p).__name__ == "EchoCancelIn")
+        ws_ser = transport._params.serializer
+        assert isinstance(ws_ser, RawPcmSpeakSerializer)
+
+        # Simulate active bot speech then mid-utterance 16 kHz -> 8 kHz wire.config
+        bi.monitor.speaking = True
+        ack = await ws_ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert ack is not None
+        # Immediately after switch (before post-switch audio): cleared (prevents between-turn phantom barge-in)
+        assert bi.monitor.speaking is False
+
+        # Queued post-switch OutputAudioRawFrame continues streaming -> resampled to 8 kHz (320 B)
+        # AND re-arms BotSpeechMonitor + feeds PlaybackRef so acoustic barge-in stays alive
+        out = await ws_ser.serialize(
+            OutputAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=16000, num_channels=1)
+        )
+        assert isinstance(out, bytes) and len(out) == 320
+        assert bi.monitor.speaking is True
+        assert ec.ref.clock() < ec.ref.play_end
+
+    asyncio.run(_run())
