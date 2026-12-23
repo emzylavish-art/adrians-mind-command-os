@@ -162,6 +162,7 @@ export async function readScreenshotWithGrok(
   model = "grok-4.3",
   circuits?: import("./integration-resilience.ts").CircuitRegistry,
   circuitKey = "",
+  callerSignal?: AbortSignal,
 ): Promise<string> {
   if (circuits) {
     const admitted = circuits.admit(circuitKey);
@@ -179,6 +180,8 @@ export async function readScreenshotWithGrok(
       ],
     }],
   };
+  const deadline = AbortSignal.timeout(45_000);
+  const requestSignal = callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
   let response: Response;
   try {
     response = await fetch("https://api.x.ai/v1/responses", {
@@ -186,7 +189,7 @@ export async function readScreenshotWithGrok(
       redirect: "error",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(45_000),
+      signal: requestSignal,
     });
   } catch (caught) {
     const aborted = caught instanceof Error && caught.name === "AbortError";
@@ -201,7 +204,9 @@ export async function readScreenshotWithGrok(
   try {
     raw = await response.text();
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       circuits?.failure(circuitKey, { status: null });
       return "The screen was captured. The connected vision model timed out. Nothing was invented.";
     }
@@ -220,7 +225,7 @@ export async function readScreenshotWithGrok(
       // A permanent model refusal (not 429/5xx/408) shows the endpoint answered;
       // resolve the trial before retrying with the newer vision model.
       if (circuits && response.status !== 429 && response.status !== 408 && response.status < 500) circuits.success(circuitKey);
-      return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
+      return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey, callerSignal);
     }
     // A non-retryable refusal (401/403/404/422) that is not an outage means the
     // endpoint answered: release a half-open trial lease instead of leaking it.

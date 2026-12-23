@@ -261,6 +261,18 @@ it("a vision 2xx whose body read timed out records an outage instead of releasin
     const reading = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
     assert.match(reading, /timed out/);
     assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalized = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key, controller.signal);
+    assert.match(normalized, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open vision trial");
   } finally {
     globalThis.fetch = originalFetch;
   }
