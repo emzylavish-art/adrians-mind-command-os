@@ -156,6 +156,9 @@ test("provider, notification, browser, resource and skill metadata preserves exi
   assert.equal(listSettingDefinitions("data-retention").length, 2);
   const deletionMarkers = getSettingDefinition("data-retention.workspace-deletion-markers");
   assert.equal(deletionMarkers?.sensitivity, "sensitive");
+  assert.match(deletionMarkers?.storageKey ?? "", /deletedFileIds/);
+  assert.match(deletionMarkers?.runtimeContract ?? "", /deleteFile/);
+  assert.match(deletionMarkers?.notes ?? "", /conversation, memory or Library entry/);
   assert.match(deletionMarkers?.notes ?? "", /proof of backup, offline-device/);
   assert.ok(listSettingDefinitions().every((setting) => ["browser-local", "account-server", "host-local"].includes(setting.availability)));
 });

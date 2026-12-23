@@ -533,17 +533,17 @@ export const SETTINGS_DEFINITIONS = [
   },
   {
     id: "data-retention.workspace-deletion-markers",
-    label: "Conversation and memory deletion markers",
+    label: "Workspace deletion markers",
     category: "data-retention",
     ownerScope: "account-server",
     persistence: "server-record",
-    storageKey: "mind_snapshot(user_id).payload.deletedChatIds / deletedMemoryIds",
+    storageKey: "mind_snapshot(user_id).payload.deletedChatIds / deletedMemoryIds / deletedFileIds",
     schemaVersion: 1,
     availability: "account-server",
     sensitivity: "sensitive",
     ownerModule: "src/lib/mind/workspace.ts + src/lib/mind/workspace-changes.ts + src/lib/mind/data-retention.ts",
-    runtimeContract: "removeConversations / deleteMemory / applyWorkspaceChanges / verifyDeletionAcknowledgement",
-    notes: "Deleting an active conversation or memory removes it from the workspace and adds an ID tombstone so stale merges cannot resurrect it. The retention center verifies only that the current managed server snapshot has the marker and lacks the record; this is not hard account deletion or proof of backup, offline-device, export, or provider erasure.",
+    runtimeContract: "removeConversations / deleteMemory / deleteFile / applyWorkspaceChanges / verifyDeletionAcknowledgement",
+    notes: "Deleting an active conversation, memory or Library entry removes it from the workspace and adds an ID tombstone so stale merges cannot resurrect it. The retention center verifies only that the current managed server snapshot has the marker and lacks the record; this is not hard account deletion or proof of backup, offline-device, export, or provider erasure.",
   },
 ] as const satisfies readonly SettingDefinition[];
 

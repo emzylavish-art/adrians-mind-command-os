@@ -43,13 +43,22 @@ test("build recovery removal retains files and other account recovery pointers",
   assert.equal(session.getItem(buildDraftKey("owner.other", "project")), "other scoped editor");
 });
 
-test("server deletion confirmation requires both the tombstone and absent resource", () => {
-  const local = { ...emptyWorkspace(), deletedChatIds: ["one", "two"], deletedMemoryIds: ["note"] };
-  const server = { ...emptyWorkspace(), deletedChatIds: ["one"], deletedMemoryIds: ["note"] };
+test("server deletion confirmation requires matching tombstones and absent chat, memory and Library records", () => {
+  const local = { ...emptyWorkspace(), deletedChatIds: ["one", "two"], deletedMemoryIds: ["note"], deletedFileIds: ["file-gone", "file-still", "file-unconfirmed"] };
+  const server = {
+    ...emptyWorkspace(), deletedChatIds: ["one"], deletedMemoryIds: ["note"], deletedFileIds: ["file-gone", "file-still"],
+    files: [{ id: "file-still", name: "retained entry", text: "", bytes: 0, projectId: null, createdAt: "2026-12-15T00:00:00.000Z" }],
+  };
   const result = verifyDeletionAcknowledgement(local, server);
-  assert.deepEqual(result.confirmedChatIds, ["one"]); assert.deepEqual(result.pendingChatIds, ["two"]); assert.deepEqual(result.confirmedMemoryIds, ["note"]);
+  assert.deepEqual(result.confirmedChatIds, ["one"]); assert.deepEqual(result.pendingChatIds, ["two"]);
+  assert.deepEqual(result.confirmedMemoryIds, ["note"]);
+  assert.deepEqual(result.confirmedFileIds, ["file-gone"]);
+  assert.deepEqual(result.pendingFileIds, ["file-still", "file-unconfirmed"]);
+  assert.equal(result.locallyRemoved, 6);
   assert.match(result.scope, /Offline devices.*not verified/);
-  assert.equal(verifyDeletionAcknowledgement(local, null).confirmedChatIds.length, 0);
+  const unavailable = verifyDeletionAcknowledgement(local, null);
+  assert.equal(unavailable.confirmedChatIds.length, 0);
+  assert.deepEqual(unavailable.pendingFileIds, local.deletedFileIds);
 });
 
 test("explicit video-copy removal retains recovery metadata and reports a blocked local store truthfully", async () => {
