@@ -31,10 +31,10 @@ test("closing a queue with a changed edit preserves it until save or cancel", ()
   let fn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "close") fn = node; ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
   const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const scenario of ["changed", "unchanged", "removed", "claimed", "none"]) {
-    const edit = scenario === "none" ? null : { id: "id", text: scenario === "unchanged" ? "original" : "new" }; let nextEdit = edit, closed = false;
+    const edit = scenario === "none" ? null : { id: "id", text: scenario === "unchanged" ? "original" : "new", original: "original" }; let nextEdit = edit, closed = false;
     const context = { edit, items: scenario === "removed" ? [] : [{ id: "id", text: "original", claimed: scenario === "claimed" }], setEdit: value => { nextEdit = value; }, setRestoreError: () => {}, setChangeError: () => {}, setOpen: value => { closed = !value; } };
     new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))();
-    if (scenario === "changed") { assert.equal(closed, false); assert.equal(nextEdit.text, "new"); assert.match(nextEdit.error, /Save or cancel/); }
+    if (["changed", "removed", "claimed"].includes(scenario)) { assert.equal(closed, false); assert.equal(nextEdit.text, "new"); assert.match(nextEdit.error, /Save or cancel/); }
     else { assert.equal(closed, true); assert.equal(nextEdit, null); }
   }
 });
@@ -47,4 +47,25 @@ test("another queue edit cannot replace text already being edited", () => {
   const code = ts.transpileModule(`const target = ${handler};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let changed = false; const context = { edit: { id: "first", text: "unsaved" }, item: { id: "second", text: "other" }, onPause: () => { changed = true; }, onEditStart: () => { changed = true; }, setEdit: () => { changed = true; } };
   new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))(); assert.equal(changed, false);
+});
+
+test("a queue edit does not overwrite a message changed elsewhere", () => {
+  let button; function visit(node) { if (ts.isJsxElement(node) && node.children.some(child => child.getText(file).trim() === "Save edit")) button = node; ts.forEachChild(node, visit); } visit(file); assert.ok(button);
+  const handler = button.openingElement.attributes.properties.find(attr => attr.name?.getText(file) === "onClick").initializer.expression.getText(file);
+  const code = ts.transpileModule(`const target = ${handler};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let saved = false, next; const edit = { id: "id", text: "my revision", original: "original" };
+  const context = { edit, item: { id: "id", text: "newer value" }, onEdit: () => { saved = true; return true; }, setEdit: value => { next = value; } };
+  new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))();
+  assert.equal(saved, false); assert.equal(next.text, "my revision"); assert.match(next.error, /changed elsewhere/);
+});
+
+test("unavailable or claimed queued items retain a readable unsaved edit", () => {
+  assert.match(source, /edit && \(!editedItem \|\| editedItem\.claimed\)/);
+  assert.match(source, /aria-label="Unsaved queue edit" readOnly value=\{edit\.text\}/);
+  assert.match(source, /Discard unsaved edit/);
+});
+
+test("claimed-item dismiss action has an accessible name matching its visible label", () => {
+  assert.match(source, /item\.claimed \? `Dismiss notice for queued message/);
+  assert.match(source, /item\.claimed \? "Dismiss notice" : "Remove"/);
 });
