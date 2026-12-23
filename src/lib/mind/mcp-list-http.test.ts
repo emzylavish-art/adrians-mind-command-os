@@ -54,6 +54,23 @@ describe("MCP transport fallback", () => {
       fetchImpl: async () => response(401, { ok: false, error: "Sign in is required." }),
     }), (e: unknown) => e instanceof Error && e.message === "Sign in is required." && (e as Error & { status?: number }).status === 401);
   });
+  it("cancels an oversized REST fallback response while reading", async () => {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 250_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(20_000));
+      },
+      cancel() { canceled = true; },
+    });
+    await assert.rejects(() => loadMcpWithHttpFallback(async () => { throw new Error("transport"); }, "saved", {
+      fetchImpl: async () => new Response(body, { status: 200 }),
+    }), /server list was too large/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
   it("rejects malformed successful payloads", async () => {
     await assert.rejects(() => loadMcpWithHttpFallback(async () => { throw new Error("transport"); }, "registry", {
       fetchImpl: async () => response(200, { ok: true }),
