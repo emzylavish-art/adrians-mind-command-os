@@ -255,7 +255,11 @@ export class PipecatVoiceSession {
                 : null;
             if (!settled) {
               settled = true;
-              reject(new Error(`Pipecat WebSocket closed before open (${url})`));
+              const err = new Error(`Pipecat WebSocket closed before open (${url})`) as Error & {
+                closeCode?: number | null;
+              };
+              err.closeCode = closeCode;
+              reject(err);
             } else if (!this.stopped && this.ws === ws) {
               this.ws = null;
               const mic = this.mic;
@@ -390,15 +394,51 @@ export class PipecatVoiceSession {
         }
         return false;
       }
+      const preOpenCloseCode =
+        err && typeof err === "object" && "closeCode" in err
+          ? (err as { closeCode?: number | null }).closeCode
+          : null;
+      if (preOpenCloseCode === WS_CLOSE_TRY_AGAIN_LATER) {
+        this.cleanupTransport();
+        this.resetTransientState();
+        if (this.tryAgainRetries < MAX_TRY_AGAIN_RETRIES) {
+          this.tryAgainRetries += 1;
+          this.setPhase("connecting");
+          this.clearTryAgainTimer();
+          this.tryAgainTimer = setTimeout(() => {
+            this.tryAgainTimer = null;
+            if (!this.stopped && !this.ws) {
+              void this.start();
+            }
+          }, TRY_AGAIN_RETRY_DELAY_MS);
+          return true;
+        }
+        this.tryAgainRetries = 0;
+        this.desiredPipelineMode = null;
+        this.muted = false;
+        this.setPhase("off");
+        this.handlers.onTryAgainExhausted?.(
+          `Pipecat server busy (1013 Try Again Later) after ${MAX_TRY_AGAIN_RETRIES} retries`,
+        );
+        return false;
+      }
       const msg =
         err instanceof ConnectTimeoutError
           ? `Pipecat connection timed out (${err.phase})`
           : err instanceof Error
             ? err.message
             : String(err);
+      const wasTryAgainRetry = this.tryAgainRetries > 0;
+      this.tryAgainRetries = 0;
+      this.desiredPipelineMode = null;
+      this.muted = false;
       this.cleanupTransport();
+      this.resetTransientState();
       this.setPhase("error", msg);
       this.handlers.onError?.(msg);
+      if (wasTryAgainRetry) {
+        this.handlers.onTryAgainExhausted?.(msg);
+      }
       return false;
     } finally {
       if (this.connectAbort === abortController) {

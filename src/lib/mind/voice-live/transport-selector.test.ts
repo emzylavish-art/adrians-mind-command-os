@@ -5799,6 +5799,374 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("handles mid-1013-backoff setPipelineMode(whisper_loop) and setPipelineMode(xai_realtime) cleanly under 4G FIFO jitter (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const srv = net.createServer();
+    const port = await new Promise<number>((resolve, reject) => {
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
+      });
+    });
+
+    const proc = spawn(
+      venvPython,
+      [
+        wsServerPy,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+      ],
+      {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+      },
+    );
+
+    let seed = 493;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+    const schedule = (fn: () => void, ms: number) => {
+      const id = setTimeout(() => {
+        allTimers.delete(id);
+        fn();
+      }, ms);
+      allTimers.add(id);
+    };
+
+    let blockerWs: WebSocket | null = null;
+    try {
+      assert.equal(await waitForPort(port, 20_000), true, "ws_server.py did not open TCP port");
+
+      const makeJitterSocketFactory = (
+        on1013?: () => void,
+        onSocketCreated?: () => void,
+        onServerModeAck?: (mode: string) => void,
+      ) => {
+        return (url: string): PipecatSocketLike => {
+          onSocketCreated?.();
+          const real = new WebSocket(url);
+          real.binaryType = "arraybuffer";
+          const listeners = new Map<string, Set<(ev: unknown) => void>>();
+          const emit = (type: string, ev: unknown) => {
+            const set = listeners.get(type);
+            if (!set) return;
+            for (const fn of [...set]) fn(ev);
+          };
+          let sendChainAt = Date.now();
+          let recvChainAt = Date.now();
+          const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+            const now = Date.now();
+            const prev = dir === "send" ? sendChainAt : recvChainAt;
+            const target = Math.max(now + nextJitterMs(), prev);
+            if (dir === "send") sendChainAt = target;
+            else recvChainAt = target;
+            schedule(fn, Math.max(0, target - now));
+          };
+          real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv"));
+          real.addEventListener("message", (ev) =>
+            scheduleFifo(() => {
+              if (typeof ev.data === "string" && onServerModeAck) {
+                try {
+                  const parsed = JSON.parse(ev.data) as { type?: string; mode?: string };
+                  if (parsed.type === "pipeline.mode" && typeof parsed.mode === "string") {
+                    onServerModeAck(parsed.mode);
+                  }
+                } catch {
+                  /* ignore */
+                }
+              }
+              emit("message", ev);
+            }, "recv"),
+          );
+          real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+          real.addEventListener("close", (ev) => {
+            if (ev.code === 1013) on1013?.();
+            scheduleFifo(() => emit("close", { code: ev.code, reason: ev.reason }), "recv");
+          });
+          return {
+            get readyState() {
+              return real.readyState;
+            },
+            get binaryType() {
+              return real.binaryType;
+            },
+            set binaryType(v: string) {
+              real.binaryType = v as BinaryType;
+            },
+            send(data: string | ArrayBuffer | Uint8Array) {
+              const payload =
+                typeof data === "string"
+                  ? data
+                  : data instanceof Uint8Array
+                    ? new Uint8Array(data)
+                    : data.slice(0);
+              scheduleFifo(() => {
+                if (real.readyState === WebSocket.OPEN) real.send(payload);
+              }, "send");
+            },
+            close(code?: number, reason?: string) {
+              real.close(code, reason);
+            },
+            addEventListener(type: string, fn: (ev: unknown) => void) {
+              let set = listeners.get(type);
+              if (!set) {
+                set = new Set();
+                listeners.set(type, set);
+              }
+              set.add(fn);
+            },
+          };
+        };
+      };
+
+      const openBlocker = async () => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+        await new Promise<void>((resolve, reject) => {
+          ws.addEventListener("message", () => resolve(), { once: true });
+          ws.addEventListener("error", () => reject(new Error("blockerWs error")), { once: true });
+        });
+        return ws;
+      };
+
+      // Phase A: Mid-1013-backoff ctrl.setPipelineMode("whisper_loop") (no session teardown, no spurious fallback)
+      blockerWs = await openBlocker();
+      let first1013Seen = false;
+      let resolveFirst1013: (() => void) | null = null;
+      let resolveWhisperAck: (() => void) | null = null;
+      let resolveTurn1: (() => void) | null = null;
+      let resolveBarge: (() => void) | null = null;
+      let resolveTurn2: (() => void) | null = null;
+      let phaseA: "init" | "turn1" | "barge" | "turn2" = "init";
+      const turn1Chunks: Array<{ bytes: number; rate: number }> = [];
+      const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+      const errorsA: string[] = [];
+      const noticesA: string[] = [];
+      let xaiStartsA = 0;
+      let bargeAck: { ackMs: number | null } | null = null;
+
+      const ctrlA = new VoiceTransportController(
+        {
+          onError: (msg) => errorsA.push(msg),
+          onNotice: (msg) => noticesA.push(msg),
+          onAudioChunk: (pcm, sr) => {
+            if (phaseA === "turn1") {
+              turn1Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn1Chunks.length >= 4) resolveTurn1?.();
+            } else if (phaseA === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 2) resolveTurn2?.();
+            }
+          },
+          onInterrupted: (info) => {
+            if (phaseA === "barge") {
+              bargeAck = { ackMs: info.ackMs };
+              resolveBarge?.();
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          wireSampleRate: 16_000,
+          allowFallback: true,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          createXaiSession: (handlers) => {
+            const fake = makeFakeXai(handlers);
+            const origStart = fake.start.bind(fake);
+            fake.start = async () => {
+              xaiStartsA += 1;
+              return origStart();
+            };
+            return fake;
+          },
+          pipecatDeps: {
+            skipMic: true,
+            playback: {
+              playDeltaBase64: async () => {},
+              interrupt: () => {},
+              close: () => {},
+            },
+            socketFactory: makeJitterSocketFactory(
+              () => {
+                if (!first1013Seen) {
+                  first1013Seen = true;
+                  resolveFirst1013?.();
+                }
+              },
+              undefined,
+              (mode) => {
+                if (mode === "whisper_loop") {
+                  resolveWhisperAck?.();
+                }
+              },
+            ),
+          },
+        },
+      );
+
+      const first1013P = new Promise<void>((r) => {
+        resolveFirst1013 = r;
+      });
+      await ctrlA.start();
+      await first1013P;
+      // Let the jittered close event reach PipecatVoiceSession so phase === "connecting" (1013 backoff)
+      await new Promise((r) => setTimeout(r, 65));
+
+      const whisperAckP = new Promise<void>((r) => {
+        resolveWhisperAck = r;
+      });
+      const resA = await ctrlA.setPipelineMode("whisper_loop");
+      assert.equal(resA.activeMode, "whisper_loop");
+      assert.equal(resA.transport, "pipecat");
+
+      // Release blockerWs so retry opens and negotiates whisper_loop directly
+      const blockerClosedA = new Promise<void>((r) =>
+        blockerWs!.addEventListener("close", () => r(), { once: true }),
+      );
+      blockerWs.close(1000, "release-slot-493-a");
+      await blockerClosedA;
+      blockerWs = null;
+
+      await whisperAckP;
+      assert.equal(ctrlA.mode, "whisper_loop");
+      assert.equal(ctrlA.transport, "pipecat");
+      assert.equal(xaiStartsA, 0, "must not trigger spurious xai_realtime fallback");
+      assert.deepEqual(errorsA, []);
+      assert.deepEqual(noticesA, []);
+
+      // Live Piper TTS Turn 1 + mid-TTS barge-in (< 500 ms) + Turn 2 recovery in whisper_loop
+      const turn1P = new Promise<void>((r) => {
+        resolveTurn1 = r;
+      });
+      phaseA = "turn1";
+      assert.equal(ctrlA.sendText("Count slowly from one to fifteen in full English words."), true);
+      await turn1P;
+      assert.ok(turn1Chunks.length >= 4 && turn1Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+
+      const bargeP = new Promise<void>((r) => {
+        resolveBarge = r;
+      });
+      phaseA = "barge";
+      assert.equal(ctrlA.sendBargeIn("bi-mid-backoff-mode-493"), "bi-mid-backoff-mode-493");
+      await bargeP;
+      assert.ok(
+        bargeAck && bargeAck.ackMs !== null && bargeAck.ackMs < 500,
+        `expected barge-in ack < 500 ms, got ${JSON.stringify(bargeAck)}`,
+      );
+
+      const turn2P = new Promise<void>((r) => {
+        resolveTurn2 = r;
+      });
+      phaseA = "turn2";
+      assert.equal(ctrlA.sendText("Say ok."), true);
+      await turn2P;
+      assert.ok(turn2Chunks.length >= 2 && turn2Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+      ctrlA.end();
+
+      // Phase B: Mid-1013-backoff ctrl.setPipelineMode("xai_realtime") cancels retry timer with zero leaked sockets
+      blockerWs = await openBlocker();
+      let socketsCreatedB = 0;
+      let first1013B = false;
+      let resolveFirst1013B: (() => void) | null = null;
+      let xaiStartsB = 0;
+      const noticesB: string[] = [];
+      const errorsB: string[] = [];
+
+      const ctrlB = new VoiceTransportController(
+        {
+          onError: (msg) => errorsB.push(msg),
+          onNotice: (msg) => noticesB.push(msg),
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}`,
+          wireSampleRate: 16_000,
+          allowFallback: true,
+          mintSecret: async () => ({ ok: false, error: "unused" }),
+          createXaiSession: (handlers) => {
+            const fake = makeFakeXai(handlers);
+            const origStart = fake.start.bind(fake);
+            fake.start = async () => {
+              xaiStartsB += 1;
+              return origStart();
+            };
+            return fake;
+          },
+          pipecatDeps: {
+            skipMic: true,
+            socketFactory: makeJitterSocketFactory(
+              () => {
+                if (!first1013B) {
+                  first1013B = true;
+                  resolveFirst1013B?.();
+                }
+              },
+              () => {
+                socketsCreatedB += 1;
+              },
+            ),
+          },
+        },
+      );
+
+      const first1013BP = new Promise<void>((r) => {
+        resolveFirst1013B = r;
+      });
+      await ctrlB.start();
+      await first1013BP;
+      await new Promise((r) => setTimeout(r, 65));
+
+      const resB = await ctrlB.setPipelineMode("xai_realtime");
+      const socketsAtSwitch = socketsCreatedB;
+      assert.equal(resB.transport, "xai_realtime");
+      assert.equal(resB.activeMode, "xai_realtime");
+      assert.equal(resB.fallbackReason, null);
+      assert.equal(xaiStartsB, 1);
+
+      // Wait past several 1013 retry windows (250 ms) and confirm zero leaked retry sockets or fallback notices
+      await new Promise((r) => setTimeout(r, 250));
+      assert.equal(socketsCreatedB, socketsAtSwitch, "1013 retry timer must not leak sockets after switch to xai_realtime");
+      assert.equal(xaiStartsB, 1);
+      assert.deepEqual(noticesB, []);
+      assert.deepEqual(errorsB, []);
+
+      ctrlB.end();
+    } finally {
+      if (blockerWs && blockerWs.readyState !== WebSocket.CLOSED) {
+        try {
+          blockerWs.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
@@ -6004,6 +6372,84 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.equal(sessions.length, 2);
     ctrl.toggleMute();
     assert.deepEqual(sessions[1]!.calls.filter((c) => c.startsWith("setMuted:")), ["setMuted:true"]);
+
+    ctrl.end();
+  });
+
+  it("falls back to xai_realtime when a 1013 retry fails to connect and avoids duplicate pipeline.mode on mid-handshake switch", async () => {
+    // A. Mid-handshake setPipelineMode("whisper_loop") must not double-send pipeline.mode after pipecat.start() resolves
+    let resolveStart: ((ok: boolean) => void) | null = null;
+    const modeCalls: string[] = [];
+    let pipecatHandlers: PipecatSessionHandlers | null = null;
+    let xaiStarts = 0;
+    const notices: string[] = [];
+
+    const ctrl = new VoiceTransportController(
+      {
+        onNotice: (msg) => notices.push(msg),
+      },
+      {
+        pipelineMode: "pipecat",
+        allowFallback: true,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createXaiSession: (handlers) => {
+          const fake = makeFakeXai(handlers);
+          const origStart = fake.start.bind(fake);
+          fake.start = async () => {
+            xaiStarts += 1;
+            return origStart();
+          };
+          return fake;
+        },
+        createPipecatSession: (handlers) => {
+          pipecatHandlers = handlers;
+          let active = false;
+          return {
+            get isActive() {
+              return active;
+            },
+            get mode() {
+              return "pipecat" as PipelineMode;
+            },
+            async start() {
+              active = true;
+              return await new Promise<boolean>((r) => {
+                resolveStart = r;
+              });
+            },
+            stop() {
+              active = false;
+            },
+            setMuted() {},
+            sendText() {
+              return true;
+            },
+            setPipelineMode(m: PipelineMode) {
+              modeCalls.push(m);
+              return true;
+            },
+            sendBargeIn() {
+              return null;
+            },
+          };
+        },
+      },
+    );
+
+    const startP = ctrl.start();
+    await ctrl.setPipelineMode("whisper_loop");
+    resolveStart!(true);
+    await startP;
+    assert.deepEqual(modeCalls, ["whisper_loop"], "expected exactly one pipeline.mode call (no duplicate after start resolves)");
+
+    // B. 1013 retry failure emitting onTryAgainExhausted triggers automatic fallback to xai_realtime
+    pipecatHandlers!.onTryAgainExhausted?.("Pipecat WebSocket closed before open (ws://127.0.0.1:8765)");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ctrl.transport, "xai_realtime");
+    assert.equal(ctrl.mode, "xai_realtime");
+    assert.equal(xaiStarts, 1);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!, /falling back to xAI Realtime/i);
 
     ctrl.end();
   });

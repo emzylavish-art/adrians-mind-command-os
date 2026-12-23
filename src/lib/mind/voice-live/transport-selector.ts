@@ -332,6 +332,7 @@ export class VoiceTransportController {
   private currentWireSampleRate: PipecatWireSampleRate;
   private currentNegotiatedWireSampleRate: number | null = null;
   private startGeneration = 0;
+  private modeUpdatedDuringStart = false;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
@@ -541,6 +542,7 @@ export class VoiceTransportController {
     const targetTransport = transportForPipelineMode(this.requestedMode);
 
     if (targetTransport === "pipecat") {
+      this.modeUpdatedDuringStart = false;
       this.xaiSession?.end();
       this.activeTransport = "pipecat";
       this.activeMode = this.requestedMode;
@@ -555,7 +557,7 @@ export class VoiceTransportController {
         return;
       }
       if (ok) {
-        if (this.requestedMode === "whisper_loop") {
+        if (this.requestedMode === "whisper_loop" && !this.modeUpdatedDuringStart) {
           pipecat.setPipelineMode("whisper_loop");
         }
         return;
@@ -668,6 +670,7 @@ export class VoiceTransportController {
     this.fallbackReason = null;
 
     if (wasActive && prevTransport === "pipecat" && nextTransport === "pipecat") {
+      this.modeUpdatedDuringStart = true;
       this.activeMode = next;
       this.pipecatSession?.setPipelineMode(next);
       this.emitResolution();

@@ -989,6 +989,63 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("resets retry/mode/mute state and fires onTryAgainExhausted when a 1013 retry fails to connect", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const exhaustedReasons: string[] = [];
+    const errors: string[] = [];
+    let callCount = 0;
+
+    const session = new PipecatVoiceSession(
+      {
+        onTryAgainExhausted: (reason) => exhaustedReasons.push(reason),
+        onError: (msg) => errors.push(msg),
+      },
+      {
+        url: "ws://127.0.0.1:8765",
+        wireSampleRate: 16_000,
+        skipMic: true,
+        socketFactory: () => {
+          const idx = callCount++;
+          const sock = new FakePipecatSocket();
+          sockets.push(sock);
+          // Socket 0 opens (then gets 1013); socket 1 (retry #1) closes before open; socket 2 opens cleanly.
+          queueMicrotask(() => {
+            if (idx === 1) {
+              sock.close(1006);
+            } else {
+              sock.openNow();
+            }
+          });
+          return sock as unknown as PipecatSocketLike;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    session.setMuted(true);
+    sockets[0]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    assert.equal(session.setPipelineMode("whisper_loop"), false);
+
+    // Wait for retry #1 (60 ms timer) to fire and fail before open
+    await new Promise((r) => setTimeout(r, 110));
+    assert.equal(sockets.length, 2);
+    assert.equal(session.currentPhase, "error");
+    assert.equal(errors.length, 1);
+    assert.equal(exhaustedReasons.length, 1);
+    assert.equal(exhaustedReasons[0], errors[0]);
+    assert.equal(session.getPublicState().muted, false);
+
+    // Subsequent fresh start() must NOT leak stale desiredPipelineMode ("whisper_loop") or muted state
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 3);
+    assert.equal(session.currentPhase, "listening");
+    const freshSent = sockets[2]!.sentText.map((raw) => JSON.parse(raw));
+    assert.deepEqual(freshSent, [{ type: "wire.config", sample_rate: 16_000 }]);
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {
