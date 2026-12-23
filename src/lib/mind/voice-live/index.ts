@@ -11,3 +11,4 @@ export * from "./connect-timeout.ts";
 export * from "./mic-probe.ts";
 export * from "./live-session.ts";
 export * from "./use-live-voice-session.ts";
+export * from "./pipecat-session.ts";

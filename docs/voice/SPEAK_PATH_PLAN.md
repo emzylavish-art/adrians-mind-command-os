@@ -2139,3 +2139,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
     - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 402.2 ms, `pipecat_ws` 10.5 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 51.7 ms).
     - Secret scan: `SECRET_SCAN_CLEAN`.
   - **Honest scope note**: Loopback `127.0.0.1` CLI subprocess with `--real-local --wire-sample-rate 8000` (real recorded JFK speech fixture resampled to 8 kHz PCM16 wire frames); not a live PSTN/cellular WAN link or live xAI Realtime session (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up).
+
+- **Cycle 462 (2026-12-23 UTC — exited 90% freeze at 0% weekly usage)**: Added browser/Node TypeScript Pipecat WebSocket client transport (`src/lib/mind/voice-live/pipecat-session.ts`) bridging the `voice-live` frontend contract directly to `server/pipecat/ws_server.py`:
+  - **What changed**:
+    - `src/lib/mind/voice-live/pipecat-session.ts`: Implemented `PipecatVoiceSession` speaking the exact `ws_server.py` binary PCM16 + Speak State JSON protocol (`pipeline.mode`, `stt.partial`, `stt.final`, `tts.start`, `tts.end`, `bargein` -> `interrupted`, `text`), reusing `voice-live` `types.ts`, `barge-in.ts` (400 ms echo guard), `spam-guard.ts` (single-flight + cancel budget), `mic-stream.ts`, `playback.ts`, and `connect-timeout.ts`. Cuts local playback immediately on barge-in and drops stale in-flight binary audio until `interrupted` ack / next `tts.start`.
+    - `src/lib/mind/voice-live/index.ts`: Re-exported `pipecat-session.ts`.
+    - `src/lib/mind/voice-live/pipecat-session.test.ts` & `package.json`: Added 4 deterministic unit tests + 2 live Node-to-Python WebSocket loopback tests against `server/pipecat/ws_server.py` (stub mode + `--real-local` FasterWhisper/Llama/PiperTTS) and registered the test file in `npm test`.
+  - **Verification**:
+    - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts`: **33/33 passed in 8.03 s** (including live loopback handshake/mode-switch/bargein ack in `608.2 ms` and `--real-local` PiperTTS binary PCM16 + mid-TTS barge-in `< 150 ms` + 0 post-ack audio bytes + Turn 2 recovery in `4487.1 ms`).
+    - Dry-construct gate (`server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`): **5/5 modes ok** (`pipecat` 435.6 ms, `pipecat_ws` 11.2 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.9 ms, `whisper_loop_fast` 46.5 ms).
+    - Secret scan: `SECRET_SCAN_CLEAN`.
+    - **Honest scope note**: Verified over `127.0.0.1` loopback WebSocket with real local CPU models (`--real-local`); not a live browser microphone/speaker session or live xAI Realtime session (still blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 0% < 90%; not pushed).

@@ -1,0 +1,508 @@
+/**
+ * Pipecat primary WebSocket voice session (binary PCM16 + Speak State JSON control).
+ * Speaks the exact wire protocol of server/pipecat/ws_server.py:
+ * - Client -> Server binary: raw mono PCM16 audio frames at wireSampleRate (default 16000 Hz)
+ * - Client -> Server JSON:
+ *     {"type": "bargein", "id"?: string}
+ *     {"type": "pipeline.mode", "mode": "pipecat" | "whisper_loop" | "xai_realtime"}
+ *     {"type": "text", "text": string}
+ * - Server -> Client binary: raw mono PCM16 TTS audio frames
+ * - Server -> Client JSON:
+ *     {"type": "pipeline.mode", "mode": ...}
+ *     {"type": "stt.partial" | "stt.final", "text": string, "latency_ms"?: number}
+ *     {"type": "tts.start" | "tts.chunk_played" | "tts.end", "utterance_id"?: string}
+ *     {"type": "interrupted", "id"?: string}
+ */
+
+import {
+  phaseToLabel,
+  phaseToUiAttr,
+  throttleLiveLevel,
+  type LiveVoicePhase,
+  type LiveVoicePublicState,
+} from "./types.ts";
+import { decideBargeInCutoff, BARGE_IN_ECHO_GUARD_MS } from "./barge-in.ts";
+import {
+  allowCancel,
+  beginFlight,
+  createCancelBudget,
+  createFlightGate,
+  endFlight,
+  isCurrentFlight,
+  type CancelBudget,
+  type FlightGate,
+} from "./spam-guard.ts";
+import { bufferToBase64, LiveMicStream } from "./mic-stream.ts";
+import { createLivePlayback, type LivePlayback } from "./playback.ts";
+import {
+  ConnectTimeoutError,
+  WS_OPEN_TIMEOUT_MS,
+  withTimeout,
+} from "./connect-timeout.ts";
+
+export type PipelineMode = "pipecat" | "whisper_loop" | "xai_realtime";
+
+export const DEFAULT_PIPECAT_WS_URL = "ws://127.0.0.1:8765";
+export const DEFAULT_PIPECAT_SAMPLE_RATE = 16_000;
+
+export type PipecatSocketLike = {
+  readyState: number;
+  binaryType?: string;
+  send: (data: string | ArrayBuffer | Uint8Array) => void;
+  close: (code?: number, reason?: string) => void;
+  addEventListener: (
+    type: string,
+    listener: (event: MessageEvent | Event) => void,
+  ) => void;
+};
+
+export type PipecatServerEvent =
+  | { type: "pipeline.mode"; mode: PipelineMode }
+  | { type: "stt.partial"; text: string; latency_ms?: number | null }
+  | { type: "stt.final"; text: string; latency_ms?: number | null }
+  | { type: "tts.start"; utterance_id?: string | null }
+  | { type: "tts.chunk_played"; utterance_id?: string | null }
+  | { type: "tts.end"; utterance_id?: string | null }
+  | { type: "interrupted"; id?: string | null }
+  | { type: string; [key: string]: unknown };
+
+export type PipecatInterruptedInfo = {
+  id: string | null;
+  ackMs: number | null;
+};
+
+export type PipecatSessionHandlers = {
+  onState?: (state: LiveVoicePublicState) => void;
+  onPipelineMode?: (mode: PipelineMode) => void;
+  onPartialTranscript?: (text: string, latencyMs: number | null) => void;
+  onUserTranscript?: (text: string, latencyMs: number | null) => void;
+  onAudioChunk?: (pcm16: ArrayBuffer, sampleRate: number) => void;
+  onInterrupted?: (info: PipecatInterruptedInfo) => void;
+  onServerEvent?: (event: PipecatServerEvent) => void;
+  onError?: (message: string) => void;
+};
+
+export type PipecatSessionDeps = {
+  url?: string;
+  wireSampleRate?: number;
+  echoGuardMs?: number;
+  connectTimeoutMs?: number;
+  now?: () => number;
+  skipMic?: boolean;
+  playback?: LivePlayback;
+  socketFactory?: (url: string) => PipecatSocketLike;
+};
+
+function isPipelineMode(value: unknown): value is PipelineMode {
+  return value === "pipecat" || value === "whisper_loop" || value === "xai_realtime";
+}
+
+function toArrayBuffer(data: unknown): ArrayBuffer | null {
+  if (data instanceof ArrayBuffer) return data;
+  if (ArrayBuffer.isView(data)) {
+    const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy.buffer;
+  }
+  return null;
+}
+
+export class PipecatVoiceSession {
+  private handlers: PipecatSessionHandlers;
+  private deps: PipecatSessionDeps;
+  private ws: PipecatSocketLike | null = null;
+  private mic: LiveMicStream | null = null;
+  private playback: LivePlayback | null = null;
+  private phase: LiveVoicePhase = "off";
+  private muted = false;
+  private level = 0;
+  private lastLevelAt = 0;
+  private error: string | null = null;
+  private pipelineMode: PipelineMode = "pipecat";
+  private flight: FlightGate = createFlightGate();
+  private cancelBudget: CancelBudget = createCancelBudget();
+  private assistantSpeakingStartedAt: number | null = null;
+  private activeUtteranceId: string | null = null;
+  private dropAudioUntilNextTurn = false;
+  private pendingBargeIns = new Map<string, number>();
+  private bargeInSeq = 0;
+  private stopped = false;
+
+  constructor(handlers: PipecatSessionHandlers = {}, deps: PipecatSessionDeps = {}) {
+    this.handlers = handlers;
+    this.deps = deps;
+  }
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : performance.now();
+  }
+
+  get wireSampleRate(): number {
+    return this.deps.wireSampleRate ?? DEFAULT_PIPECAT_SAMPLE_RATE;
+  }
+
+  get mode(): PipelineMode {
+    return this.pipelineMode;
+  }
+
+  get currentPhase(): LiveVoicePhase {
+    return this.phase;
+  }
+
+  get isActive(): boolean {
+    return this.phase !== "off" && this.phase !== "error";
+  }
+
+  getPublicState(): LiveVoicePublicState {
+    return {
+      phase: this.phase,
+      uiAttr: phaseToUiAttr(this.phase, this.muted),
+      label: phaseToLabel(this.phase, this.muted),
+      level: this.level,
+      muted: this.muted,
+      error: this.error,
+      active: this.isActive,
+      modeBadge: "Direct",
+    };
+  }
+
+  private emitState() {
+    this.handlers.onState?.(this.getPublicState());
+  }
+
+  private setPhase(next: LiveVoicePhase, err: string | null = null) {
+    this.phase = next;
+    this.error = err;
+    this.emitState();
+  }
+
+  async start(): Promise<boolean> {
+    if (this.ws) return false;
+    const started = beginFlight(this.flight);
+    if (!started) return false;
+    const generation = started.generation;
+    this.stopped = false;
+    this.error = null;
+    this.dropAudioUntilNextTurn = false;
+    this.pendingBargeIns.clear();
+    this.assistantSpeakingStartedAt = null;
+    this.activeUtteranceId = null;
+    this.setPhase("connecting");
+
+    const url = this.deps.url ?? DEFAULT_PIPECAT_WS_URL;
+    const timeoutMs = this.deps.connectTimeoutMs ?? WS_OPEN_TIMEOUT_MS;
+
+    try {
+      const ws = this.createSocket(url);
+      ws.binaryType = "arraybuffer";
+      this.ws = ws;
+      ws.addEventListener("message", (event) => {
+        void this.handleMessage(event as MessageEvent);
+      });
+
+      await withTimeout(
+        new Promise<void>((resolve, reject) => {
+          let settled = false;
+          ws.addEventListener("open", () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+          });
+          ws.addEventListener("error", () => {
+            if (settled) return;
+            settled = true;
+            reject(new Error(`Pipecat WebSocket failed to connect (${url})`));
+          });
+          ws.addEventListener("close", () => {
+            if (!settled) {
+              settled = true;
+              reject(new Error(`Pipecat WebSocket closed before open (${url})`));
+            } else if (!this.stopped && this.ws === ws) {
+              this.ws = null;
+              this.playback?.interrupt();
+              this.setPhase("off");
+            }
+          });
+        }),
+        timeoutMs,
+        "ws",
+        `Pipecat WebSocket open timed out (${url})`,
+      );
+
+      if (!isCurrentFlight(this.flight, generation) || this.stopped) {
+        try {
+          ws.close();
+        } catch {
+          /* ignore */
+        }
+        return false;
+      }
+
+      if (!this.deps.skipMic) {
+        this.mic = new LiveMicStream(
+          {
+            onPcm16: (pcm) => this.sendPcm16(pcm),
+            onLevel: (lvl) => this.handleMicLevel(lvl),
+            onError: (err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              this.handlers.onError?.(msg);
+            },
+          },
+          { sampleRate: this.wireSampleRate },
+        );
+        await this.mic.start();
+      }
+
+      if (this.deps.playback) {
+        this.playback = this.deps.playback;
+      } else if (typeof AudioContext !== "undefined") {
+        this.playback = createLivePlayback();
+      }
+
+      this.setPhase(this.muted ? "muted" : "listening");
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof ConnectTimeoutError
+          ? `Pipecat connection timed out (${err.phase})`
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      this.cleanupTransport();
+      this.setPhase("error", msg);
+      this.handlers.onError?.(msg);
+      return false;
+    } finally {
+      endFlight(this.flight, generation);
+    }
+  }
+
+  stop() {
+    this.stopped = true;
+    this.cleanupTransport();
+    this.pendingBargeIns.clear();
+    this.dropAudioUntilNextTurn = false;
+    this.assistantSpeakingStartedAt = null;
+    this.activeUtteranceId = null;
+    this.level = 0;
+    this.setPhase("off");
+  }
+
+  setMuted(next: boolean) {
+    this.muted = next;
+    this.mic?.setMuted(next);
+    if (this.phase === "listening" && next) {
+      this.setPhase("muted");
+    } else if (this.phase === "muted" && !next) {
+      this.setPhase("listening");
+    } else {
+      this.emitState();
+    }
+  }
+
+  /** Send raw mono PCM16 audio frame directly over binary WebSocket (no intermediate write). */
+  sendPcm16(pcm: ArrayBuffer | Uint8Array): boolean {
+    if (this.muted || !this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(pcm);
+    return true;
+  }
+
+  /** Inject a text turn (ws_server.py converts to TranscriptionFrame). */
+  sendText(text: string): boolean {
+    const trimmed = text.trim();
+    if (!trimmed || !this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(JSON.stringify({ type: "text", text: trimmed }));
+    return true;
+  }
+
+  /** Request a runtime pipeline.mode switch on the Pipecat server. */
+  setPipelineMode(mode: PipelineMode): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(JSON.stringify({ type: "pipeline.mode", mode }));
+    return true;
+  }
+
+  /**
+   * Trigger instant barge-in:
+   * 1. Cuts local playback immediately (<1ms local mute).
+   * 2. Drops any in-flight stale binary audio until the next tts.start.
+   * 3. Sends {"type": "bargein", "id": ...} to server for InterruptionFrame ack.
+   */
+  sendBargeIn(id?: string): string | null {
+    if (!this.ws || this.ws.readyState !== 1) return null;
+    const bargeId = id ?? `bi-${++this.bargeInSeq}`;
+    this.playback?.interrupt();
+    this.dropAudioUntilNextTurn = true;
+    this.assistantSpeakingStartedAt = null;
+    this.pendingBargeIns.set(bargeId, this.now());
+    this.ws.send(JSON.stringify({ type: "bargein", id: bargeId }));
+    this.setPhase("interrupted");
+    return bargeId;
+  }
+
+  /**
+   * Evaluate local speech-started trigger against the 400 ms echo guard and cancel budget.
+   * Cuts playback and sends barge-in only when decideBargeInCutoff approves.
+   */
+  notifyLocalSpeechStarted(): { cut: boolean; reason: string; bargeId: string | null } {
+    const nowMs = this.now();
+    const assistantPlaying =
+      this.phase === "assistant_speaking" || Boolean(this.playback?.isPlaying);
+    const decision = decideBargeInCutoff({
+      assistantPlaying,
+      speakingStartedAtMs: this.assistantSpeakingStartedAt,
+      nowMs,
+      cancelAllowed: allowCancel(this.cancelBudget, nowMs),
+      echoGuardMs: this.deps.echoGuardMs ?? BARGE_IN_ECHO_GUARD_MS,
+    });
+    if (!decision.cut) {
+      return { cut: false, reason: decision.reason, bargeId: null };
+    }
+    const bargeId = this.sendBargeIn();
+    return { cut: true, reason: decision.reason, bargeId };
+  }
+
+  private handleMicLevel(lvl: number) {
+    const nowMs = this.now();
+    const next = throttleLiveLevel(this.lastLevelAt, nowMs, lvl);
+    if (!next.emit) return;
+    this.lastLevelAt = next.at;
+    this.level = next.value;
+    this.emitState();
+  }
+
+  private createSocket(url: string): PipecatSocketLike {
+    if (this.deps.socketFactory) return this.deps.socketFactory(url);
+    if (typeof WebSocket === "undefined") {
+      throw new Error("WebSocket is not available in this environment.");
+    }
+    return new WebSocket(url) as unknown as PipecatSocketLike;
+  }
+
+  private cleanupTransport() {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    const mic = this.mic;
+    this.mic = null;
+    if (mic) {
+      try {
+        mic.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.playback?.interrupt();
+  }
+
+  private async handleMessage(event: MessageEvent) {
+    if (this.stopped) return;
+    const raw = event.data;
+
+    if (typeof raw === "string") {
+      let parsed: PipecatServerEvent;
+      try {
+        parsed = JSON.parse(raw) as PipecatServerEvent;
+      } catch {
+        return;
+      }
+      this.handleServerEvent(parsed);
+      return;
+    }
+
+    let pcm = toArrayBuffer(raw);
+    if (!pcm && typeof Blob !== "undefined" && raw instanceof Blob) {
+      pcm = await raw.arrayBuffer();
+    }
+    if (!pcm || pcm.byteLength === 0) return;
+
+    if (this.dropAudioUntilNextTurn) {
+      return;
+    }
+
+    if (this.phase !== "assistant_speaking") {
+      this.assistantSpeakingStartedAt = this.now();
+      this.setPhase("assistant_speaking");
+    }
+
+    this.handlers.onAudioChunk?.(pcm, this.wireSampleRate);
+    if (this.playback) {
+      void this.playback.playDeltaBase64(bufferToBase64(pcm));
+    }
+  }
+
+  private handleServerEvent(ev: PipecatServerEvent) {
+    this.handlers.onServerEvent?.(ev);
+    switch (ev.type) {
+      case "pipeline.mode": {
+        if (isPipelineMode(ev.mode)) {
+          this.pipelineMode = ev.mode;
+          this.handlers.onPipelineMode?.(ev.mode);
+        }
+        break;
+      }
+      case "stt.partial": {
+        const text = typeof ev.text === "string" ? ev.text : "";
+        const lat = typeof ev.latency_ms === "number" ? ev.latency_ms : null;
+        if (this.phase === "listening" || this.phase === "interrupted") {
+          this.setPhase("user_speaking");
+        }
+        this.handlers.onPartialTranscript?.(text, lat);
+        break;
+      }
+      case "stt.final": {
+        const text = typeof ev.text === "string" ? ev.text : "";
+        const lat = typeof ev.latency_ms === "number" ? ev.latency_ms : null;
+        this.setPhase("thinking");
+        this.handlers.onUserTranscript?.(text, lat);
+        break;
+      }
+      case "tts.start": {
+        this.dropAudioUntilNextTurn = false;
+        this.activeUtteranceId =
+          typeof ev.utterance_id === "string" ? ev.utterance_id : null;
+        this.assistantSpeakingStartedAt = this.now();
+        this.setPhase("assistant_speaking");
+        break;
+      }
+      case "tts.end": {
+        this.activeUtteranceId = null;
+        this.assistantSpeakingStartedAt = null;
+        if (this.phase === "assistant_speaking" || this.phase === "thinking") {
+          this.setPhase(this.muted ? "muted" : "listening");
+        }
+        break;
+      }
+      case "interrupted": {
+        const id = typeof ev.id === "string" ? ev.id : null;
+        let ackMs: number | null = null;
+        if (id && this.pendingBargeIns.has(id)) {
+          ackMs = Math.max(0, this.now() - this.pendingBargeIns.get(id)!);
+          this.pendingBargeIns.delete(id);
+        } else if (this.pendingBargeIns.size > 0) {
+          const [firstKey, startedAt] = this.pendingBargeIns.entries().next().value!;
+          ackMs = Math.max(0, this.now() - startedAt);
+          this.pendingBargeIns.delete(firstKey);
+        }
+        this.playback?.interrupt();
+        this.dropAudioUntilNextTurn = false;
+        this.assistantSpeakingStartedAt = null;
+        this.activeUtteranceId = null;
+        this.handlers.onInterrupted?.({ id, ackMs });
+        if (this.phase !== "off") {
+          this.setPhase(this.muted ? "muted" : "listening");
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
