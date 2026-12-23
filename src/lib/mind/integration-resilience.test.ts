@@ -406,7 +406,7 @@ describe("CircuitRegistry stale closed eviction", () => {
 
 describe("collectProcessWideCatalogCircuits", () => {
   it("reports only open process-wide catalogue breakers, never owner-scoped ones", () => {
-    let clock = 5_000_000;
+    const clock = 5_000_000;
     const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000 });
     registry.failure("pipedream-components", { status: 503 });
     registry.failure("apis-guru", { status: 429, retryAfterHeader: "90" });

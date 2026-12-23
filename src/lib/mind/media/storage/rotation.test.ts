@@ -707,7 +707,7 @@ describe("media storage rotation honours Retry-After", () => {
       { service: "google_drive", accountEmail: "ra@example.com", capBytes: 10_000, order: 1, enabled: true },
     ]);
     const { CircuitRegistry } = await import("../../integration-resilience.ts");
-    let clock = 1_000_000;
+    const clock = 1_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
     const providers = mockProviders({ quotas: {} });
     const drive = providers.google_drive;

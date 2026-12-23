@@ -308,7 +308,7 @@ describe("hyperbrowser registration breaker ignores caller aborts but counts tim
     assert.equal(isCallerAbort(Object.assign(new Error("caller stopped"), { name: "AbortError" })), true);
     assert.equal(isCallerAbort(Object.assign(new Error("timed out"), { name: "TimeoutError" })), false);
 
-    let now = 1_000_000;
+    const now = 1_000_000;
     const aborted = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
     await assert.rejects(() => registerHyperbrowserOAuthClient(
       "https://example.test/callback",

@@ -23,7 +23,7 @@ it("a deleted conversation stays deleted after archive, browser and server recon
 });
 
 it("deleted memories stay deleted across stale merges and explicit archive restore gets a new identity", () => {
-  let saved = addMemory(emptyWorkspace(), { scope: "global", projectId: null, chatId: null, text: "Saved owner preference", source: "owner" });
+  const saved = addMemory(emptyWorkspace(), { scope: "global", projectId: null, chatId: null, text: "Saved owner preference", source: "owner" });
   const deletedId = saved.memories[0]!.id;
   const deleted = deleteMemory(saved, deletedId);
   for (const result of [mergeMemoryState(deleted, saved), mergeMemoryState(saved, deleted)]) {

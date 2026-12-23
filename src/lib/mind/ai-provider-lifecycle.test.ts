@@ -411,7 +411,7 @@ test("a post-admission image guard and a provider-unreadable throw both resolve 
 
 test("an answered provider throw resolves a half-open custom agent-round trial", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
-  let now = 8_000_000;
+  const now = 8_000_000;
   const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
   const key = "custom:" + id;
   const model = "fixture/tool-model:free";

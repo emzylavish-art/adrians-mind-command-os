@@ -57,7 +57,7 @@ describe("voice stage circuit", () => {
 
 describe("voice stage circuit status and Retry-After fidelity", () => {
   it("records the real 429 status and forwards Retry-After to openUntil", () => {
-    let clock = 1_000_000;
+    const clock = 1_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
     const admission = admitVoiceStage(circuits, "owner-ra", "tts");
     assert.equal(admission.allowed, true);
@@ -77,7 +77,7 @@ describe("voice stage circuit status and Retry-After fidelity", () => {
   });
 
   it("treats a rate_limited code without status as a 429 and ignores Retry-After for non-429", () => {
-    let clock = 1_000_000;
+    const clock = 1_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
     const first = admitVoiceStage(circuits, "owner-code", "stt");
     if (first.allowed) first.finish({ ok: false, error: "upstream", code: "rate_limited", retryAfterHeader: "90" });
@@ -105,7 +105,7 @@ describe("stage circuit upstream text parsing", () => {
   it("recognizes an HTTP 5xx form and recovers the concrete status", async () => {
     const { CircuitRegistry } = await import("../integration-resilience.ts");
     const { admitVoiceStage } = await import("./stage-circuit.ts");
-    let clock = 5_000_000;
+    const clock = 5_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
     const stage = admitVoiceStage(circuits, "text-owner", "tts");
     assert.equal(stage.allowed, true);
