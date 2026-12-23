@@ -405,9 +405,14 @@ export function SpeakStage(props: {
 
   function chooseStyle(next: StyleId) {
     setStyle(next);
-    try { preferenceStorage.setItem("adrian-speak-style", next); } catch { /* private mode */ }
     props.onStyle?.(next);
-    setNotice(`${next} is saved for this call.`);
+    try {
+      preferenceStorage.setItem("adrian-speak-style", next);
+      if (preferenceStorage.getItem("adrian-speak-style") !== next) throw Error("Style was not saved");
+      setNotice(preferenceStorage.persistent === false ? `${next} is selected for this session; settings are not persistent.` : `${next} style is saved.`);
+    } catch {
+      setNotice(`${next} is selected now, but its preference could not be saved. Check browser storage before the next session.`);
+    }
   }
 
   function chooseVolume(next: number) {
@@ -568,7 +573,7 @@ export function SpeakStage(props: {
           {notice !== props.recovery.message && <p role="status">{props.recovery.message}</p>}
           {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
         </div>}
-        {notice && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
+        {notice && !settingsOpen && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
         {(showTranscript || props.recovery) && transcript && <p className="speak-call__transcript" data-testid="speak-transcript">{transcript}</p>}
       </section>
       <div className="speak-call__dock">
@@ -606,6 +611,7 @@ export function SpeakStage(props: {
             <button ref={closeSettingsButton} type="button" aria-label="Close voice settings" onClick={closeSettings}><X /></button>
             <h2>Voice settings</h2>
           </header>
+          {notice && <p className="sticky top-0 z-10 rounded-panel bg-surface p-2 text-sm" role="status" data-testid="speak-settings-notice">{notice}</p>}
           <button type="button" className="speak-sheet__voice" onClick={() => chooseVoice(VOICES[(VOICES.findIndex((item) => item.id === voice) + 1) % VOICES.length].id)}>
             <span>xAI voice</span>
             <strong>{voiceDisplayName(voice)}</strong>

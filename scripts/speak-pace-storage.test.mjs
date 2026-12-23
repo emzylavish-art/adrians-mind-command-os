@@ -38,3 +38,24 @@ test("microphone activation save failures are reported and push-to-talk immediat
     assert.match(notice, scenario === "saved" ? /Push to talk is saved/ : scenario === "session" ? /session only/ : /could not be fully saved/);
   }
 });
+
+test("Speak style reports persistence separately from the current selection", () => {
+  let styleFn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "chooseStyle") styleFn = node; if (!styleFn) ts.forEachChild(node, visit); } visit(file); assert.ok(styleFn);
+  const js = ts.transpileModule(`const target = ${styleFn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const scenario of ["saved", "session", "throws", "ignored"]) {
+    const data = new Map(); let notice = "", selected = "", callback = "";
+    const preferenceStorage = { persistent: scenario !== "session", getItem: key => data.get(key) ?? null, setItem: (key, value) => {
+      if (scenario === "throws") throw Error("storage denied");
+      if (scenario !== "ignored") data.set(key, value);
+    } };
+    const context = { preferenceStorage, props: { onStyle: value => { callback = value; } }, setStyle: value => { selected = value; }, setNotice: value => { notice = value; } };
+    const chooseStyle = new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
+    chooseStyle("Calm"); assert.equal(selected, "Calm"); assert.equal(callback, "Calm");
+    assert.match(notice, scenario === "saved" ? /style is saved/ : scenario === "session" ? /not persistent/ : /could not be saved/);
+  }
+});
+
+test("Speak settings exposes feedback while the underlying stage is hidden", () => {
+  assert.match(source, /notice && !settingsOpen && <p[^>]+data-testid="speak-speech-cut"/);
+  assert.match(source, /notice && <p[^>]+role="status" data-testid="speak-settings-notice"/);
+});
