@@ -19,7 +19,8 @@ test("all plugin and connection surfaces resolve publisher-brand imagery instead
   assert.match(styles, /\.plugin-catalog \.plugin-link/);
   assert.match(services, /const stateLabel = slackOff \? "Off" : needsSignIn \? "Sign in required" : service\.state/);
   assert.match(services, /<span className="plugin-link__state" data-state=\{stateTone\}>\{stateLabel\}<\/span>/);
-  assert.match(services, /data-state=\{\/connected\|ready\|active\/i\.test\(server\.state\)/);
+  assert.match(services, /data-state=\{\/error\|failed\|unavailable\|revoked\|expired\/i\.test\(server\.state\)\?"error":"setup"\}/);
+  assert.match(services, /Saved ready · reachability unverified/);
   assert.match(marketplace, /\.plugin-link__state\[data-state="connected"\]/);
   assert.match(marketplace, /\.plugin-link__state\[data-state="attention"\]/);
   assert.match(marketplace, /\.plugin-link__state\[data-state="error"\]/);
