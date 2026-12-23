@@ -11,6 +11,28 @@ import {
 } from "./tools.ts";
 
 describe("mcp tools", () => {
+  it("stops reading oversized Notion JSON and returns a safe non-success", async () => {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 2_000_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(100_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await notionReadPage({
+      pageIdOrUrl: "40b1aa27632381768d58cde0731f142a",
+      token: "fixture-token",
+      fetch: async () => new Response(body, { status: 200 }) as never,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.text, /oversized response/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("parses Notion page ids from bare ids and URLs", () => {
     assert.equal(parseNotionPageId("40b1aa27632381768d58cde0731f142a"), "40b1aa27-6323-8176-8d58-cde0731f142a");
     assert.equal(

@@ -16,8 +16,46 @@ export type NotionFetch = (url: string, init?: RequestInit) => Promise<{
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
+  text?: () => Promise<string>;
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
   headers?: { get(name: string): string | null };
 }>;
+
+const MAX_NOTION_RESPONSE_BYTES = 2_000_000;
+
+async function readBoundedNotionJson(response: Awaited<ReturnType<NotionFetch>>): Promise<unknown> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_NOTION_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Notion response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    if (response.text) {
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > MAX_NOTION_RESPONSE_BYTES) throw new Error("Notion response exceeded the configured size limit.");
+      return JSON.parse(text) as unknown;
+    }
+    return response.json();
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_NOTION_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Notion response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
 
 const NOTION_VERSION = "2022-06-28";
 
@@ -90,16 +128,22 @@ async function notionApi(
   }
   let body: unknown = null;
   let bodyTimedOut = false;
+  let bodyTooLarge = false;
   try {
-    body = await response.json();
+    body = await readBoundedNotionJson(response);
   } catch (caught) {
     bodyTimedOut = response.ok && ((caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError"));
+    bodyTooLarge = caught instanceof Error && caught.message.includes("Notion response exceeded the configured size limit");
   }
   if (bodyTimedOut) {
     // The 2xx status arrived but our own 15 s deadline aborted the body read.
     if (circuit) circuit.registry.failure(circuit.key, { status: null });
     return { ok: false, text: "Notion could not be reached. Nothing was changed." };
+  }
+  if (bodyTooLarge && response.ok) {
+    if (circuit) circuit.registry.success(circuit.key);
+    return { ok: false, text: "Notion returned an oversized response. Nothing was changed." };
   }
   if (!response.ok) {
     if (circuit) {
