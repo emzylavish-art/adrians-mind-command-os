@@ -184,18 +184,23 @@ export function SpeakStage(props: {
     speechCutRef.current = true;
     callGeneration.current++;
     mediaGeneration.current++;
-    stopVideo();
-    sharedAudioOutput.interrupt();
-    props.onStopSelected?.();
-    window.speechSynthesis?.cancel();
+    let cleanupFailed = false;
+    for (const stop of [stopVideo, () => sharedAudioOutput.interrupt(), () => props.onStopSelected?.(), () => window.speechSynthesis?.cancel()]) {
+      try { stop(); } catch { cleanupFailed = true; }
+    }
     setReply("");
     setConnecting(false);
-    const message = reason === "tab"
-      ? "Speech cut. The tab is closing."
-      : "Speech cut. Emergency stop is on. Press Clear stop to release it.";
-    setNotice(message);
-    if (reason === "owner") props.onEmergencyStop?.();
+    let stopRequestFailed = false;
+    if (reason === "owner") {
+      if (!props.onEmergencyStop) stopRequestFailed = true;
+      else try { props.onEmergencyStop(); } catch { stopRequestFailed = true; }
+    }
+    setNotice(reason === "tab"
+      ? "Speech stop requested as the tab closes. Audio and capture shutdown are not confirmed."
+      : stopRequestFailed ? "Emergency stop could not be requested here. Check protection status immediately. Audio and capture shutdown are unconfirmed."
+        : `Emergency stop requested. Check protection status; audio and capture shutdown are not independently confirmed.${cleanupFailed ? " A local stop action failed." : ""}`);
   }
+
   cutSpeechRef.current = cutSpeech;
 
   function clearStop() {

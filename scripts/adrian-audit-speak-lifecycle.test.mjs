@@ -436,3 +436,45 @@ test("changing output settings does not restore full gain in effect cleanup", ()
   const cleanup=bind(effects[0],stageSource,context)();
   assert.equal(cleanup,undefined); assert.deepEqual(events,[0]);
 });
+
+test("Speak emergency control still requests protection when local cleanup throws", () => {
+  for (const failing of ["video", "audio", "selected", "browser"]) {
+    const calls = []; let notice = "";
+    const step = (name) => () => { calls.push(name); if (failing === name) throw Error("fixture failure"); };
+    const cut = callback(stageSource, "cutSpeech", {
+      speechCutRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 },
+      stopVideo: step("video"), sharedAudioOutput: { interrupt: step("audio") },
+      props: { onStopSelected: step("selected"), onEmergencyStop: step("protection") },
+      window: { speechSynthesis: { cancel: step("browser") } }, setReply: () => {}, setConnecting: () => {}, setNotice: (value) => { notice = value; },
+    });
+    cut("owner"); assert.deepEqual(calls, ["video", "audio", "selected", "browser", "protection"]);
+    assert.match(notice, /stop requested/i); assert.match(notice, /local stop action failed/i); assert.match(notice, /not independently confirmed/i);
+  }
+});
+
+test("emergency stop locally blocks and synchronizes despite voice shutdown failure", async () => {
+  const wsRef = { current: { halted: false, schedules: [{ enabled: true }] } }, sync = [], notices = [], requests = [];
+  const context = {
+    stopVoiceSession: () => { throw Error("fixture audio failure"); }, clearedStop: { current: true }, wsRef,
+    turnAbort: { current: null }, agentAbort: { current: null }, turnOwner: { current: "owner" }, stopSyncFlight: { current: null },
+    setError: () => {}, setWs: (fn) => { wsRef.current = fn(wsRef.current); }, pushAudit: (ws) => ws, haltFleet: (ws) => ws,
+    setStopSync: (value) => sync.push(value), setNotice: (value) => notices.push(value),
+    setExecutionHalt: async (value) => { requests.push(value); return { ok: true }; },
+  };
+  const stop = callback(commandSource, "pressEmergencyStop", context); await stop();
+  assert.equal(wsRef.current.halted, true); assert.equal(wsRef.current.schedules[0].enabled, false);
+  assert.equal(requests.length, 1); assert.equal(requests[0].data.on, true);
+  assert.match(sync.at(-1).detail, /Voice shutdown could not be confirmed/); assert.match(notices.at(-1), /Voice shutdown could not be confirmed/);
+});
+
+test("Speak emergency control does not claim a missing or throwing protection callback was requested", () => {
+  for (const onEmergencyStop of [undefined, () => { throw Error("fixture failure"); }]) {
+    let notice = "";
+    const cut = callback(stageSource, "cutSpeech", {
+      speechCutRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 },
+      stopVideo: () => {}, sharedAudioOutput: { interrupt: () => {} }, props: { onEmergencyStop },
+      window: { speechSynthesis: { cancel: () => {} } }, setReply: () => {}, setConnecting: () => {}, setNotice: (value) => { notice = value; },
+    });
+    cut("owner"); assert.match(notice, /could not be requested/); assert.match(notice, /shutdown are unconfirmed/);
+  }
+});

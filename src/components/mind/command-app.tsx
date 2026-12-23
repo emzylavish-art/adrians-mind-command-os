@@ -5120,7 +5120,9 @@ ${message.content}`;
     return wsRef.current.halted && stopConfirmed ? clearEmergencyStop() : pressEmergencyStop();
   }
   async function pressEmergencyStop() {
-    stopVoiceSession();
+    let voiceStopFailed = false;
+    try { stopVoiceSession(); } catch { voiceStopFailed = true; }
+    const voiceWarning = voiceStopFailed ? " Voice shutdown could not be confirmed; check the microphone and audio." : "";
     clearedStop.current = false;
     // Block same-frame sends before React publishes the halted state.
     wsRef.current = { ...wsRef.current, halted: true };
@@ -5132,9 +5134,9 @@ ${message.content}`;
         // Preserve the newer stop intent, then reassert it after the older
         // release settles so request ordering cannot leave the server released.
         stopSyncFlight.current.restop = true;
-        setStopSync({ owner, state: "pending", detail: "Local protection is active. A stop will be synchronized after the pending release settles." });
-        setNotice("Local stop is active. Waiting for the earlier release to settle before synchronizing the new stop.");
-      }
+        setStopSync({ owner, state: "pending", detail: `Local protection is active. A stop will be synchronized after the pending release settles.${voiceWarning}` });
+        setNotice(`Local stop is active. Waiting for the earlier release to settle before synchronizing the new stop.${voiceWarning}`);
+      } else if (voiceStopFailed) setNotice(`Local stop is active; server synchronization is pending.${voiceWarning}`);
       return;
     }
     const attempt = { owner, on: true };
@@ -5145,10 +5147,10 @@ ${message.content}`;
       const stopped = haltFleet(updated);
       return { ...stopped, schedules: stopped.schedules.map((job) => job.enabled ? { ...job, enabled: false } : job) };
     });
-    setStopSync({ owner, state: "pending", detail: "This browser blocks new work. Server stop and remote cancellation are awaiting confirmation." });
-    setNotice("Local stop is active. Schedules are paused in this browser. Server stop and remote cancellation are awaiting confirmation.");
+    setStopSync({ owner, state: "pending", detail: `This browser blocks new work. Server stop and remote cancellation are awaiting confirmation.${voiceWarning}` });
+    setNotice(`Local stop is active. Schedules are paused in this browser. Server stop and remote cancellation are awaiting confirmation.${voiceWarning}`);
     if (!owner) {
-      setStopSync({ owner, state: "unconfirmed", detail: "Local protection is active. Sign in to synchronize the server stop for your account." });
+      setStopSync({ owner, state: "unconfirmed", detail: `Local protection is active. Sign in to synchronize the server stop for your account.${voiceWarning}` });
       stopSyncFlight.current = null;
       return;
     }
@@ -5156,18 +5158,18 @@ ${message.content}`;
       const result = await setExecutionHalt({ data: { on: true, ownerId: owner || undefined } });
       if (turnOwner.current !== owner || stopSyncFlight.current !== attempt) return;
       if (!result.ok) {
-        setStopSync({ owner, state: "unconfirmed", detail: "Local protection remains active. The server stop is unconfirmed." });
+        setStopSync({ owner, state: "unconfirmed", detail: `Local protection remains active. The server stop is unconfirmed.${voiceWarning}` });
         setError(result.error);
         return;
       }
       const cancellation = result.cancellation;
       const detail = cancellation ? `Server stop confirmed. ${cancellation.cancelled} queued job(s) canceled; ${cancellation.pending} running job cancellation(s) awaiting runtime confirmation; ${cancellation.unknown} cancellation outcome(s) unconfirmed.` : "Server stop confirmed. Remote runtime termination has not been independently confirmed.";
-      setStopSync({ owner, state: "confirmed", detail });
+      setStopSync({ owner, state: "confirmed", detail: detail + voiceWarning });
       setError(null);
-      setNotice(detail);
+      setNotice(detail + voiceWarning);
     } catch {
       if (turnOwner.current !== owner || stopSyncFlight.current !== attempt) return;
-      setStopSync({ owner, state: "unconfirmed", detail: "The server did not confirm the stop. This browser continues blocking new work." });
+      setStopSync({ owner, state: "unconfirmed", detail: `The server did not confirm the stop. This browser continues blocking new work.${voiceWarning}` });
       setError("The server did not confirm the stop. Retry stop synchronization to keep local protection active.");
     } finally {
       if (stopSyncFlight.current === attempt) stopSyncFlight.current = null;
