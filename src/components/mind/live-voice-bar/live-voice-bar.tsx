@@ -12,6 +12,8 @@ import {
   MAX_VIDEO_FRAMES,
   REALTIME_NATIVE_INPUT_IMAGE,
   SCREEN_FRAME_INTERVAL_MS,
+  dispatchTextFileAttachment,
+  dispatchVisionAttachment,
   validateAttachment,
 } from "@/lib/mind/voice-live/attachments";
 import { barRootStyle } from "@/lib/mind/voice-live/bar-state";
@@ -199,20 +201,15 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
         analysis = "Vision analysis was unavailable.";
       }
 
-      const prompt = [
-        caption.trim() || "Describe this attached image briefly for the live conversation.",
-        analysis ? `Vision summary: ${analysis}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-
-      const sent = live.sendText(prompt);
-      if (!sent) {
-        props.onChatAttachText?.(prompt, "live-attach.jpg");
-        props.onNotice?.("Attached to normal chat (live session was not open).");
-      } else {
-        live.sessionRef.current?.attachImageContext(jpegBase64, caption);
-      }
+      dispatchVisionAttachment({
+        jpegBase64,
+        caption,
+        analysis,
+        sendText: live.sendText,
+        attachImageContext: live.attachImageContext,
+        onChatAttachText: props.onChatAttachText,
+        onNotice: props.onNotice,
+      });
     },
     [ensureLive, live, props],
   );
@@ -352,14 +349,14 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     }
     try {
       const text = await readTextFile(file, MAX_TEXT_FILE_CHARS);
-      const payload = `Attached file ${file.name}:\n${text}`;
-      if (live.active) {
-        live.sendText(payload);
-        props.onNotice?.(`Attached ${file.name} into the live session as text context.`);
-      } else {
-        props.onChatAttachText?.(payload, file.name);
-        props.onNotice?.(`Attached ${file.name} to normal chat (live was off).`);
-      }
+      dispatchTextFileAttachment({
+        fileName: file.name,
+        text,
+        liveActive: live.active,
+        sendText: live.sendText,
+        onChatAttachText: props.onChatAttachText,
+        onNotice: props.onNotice,
+      });
     } catch {
       setAttachMsg("Could not read that file.");
     } finally {

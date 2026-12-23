@@ -160,8 +160,12 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   }, []);
 
   const toggleMute = useCallback(() => {
-    ensureSession().toggleMute();
-  }, [ensureSession]);
+    sessionRef.current?.toggleMute();
+  }, []);
+
+  const setMuted = useCallback((next: boolean) => {
+    sessionRef.current?.setMuted(next);
+  }, []);
 
   const toggleSpeaker = useCallback(() => {
     const session = ensureSession();
@@ -180,13 +184,31 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     [ensureSession],
   );
 
-  const sendText = useCallback(
-    (text: string) => {
-      const session = ensureSession();
-      if (!session.isActive) return false;
-      return session.sendText(text);
+  const sendText = useCallback((text: string) => {
+    const session = sessionRef.current;
+    if (!session || !session.isActive) return false;
+    return session.sendText(text);
+  }, []);
+
+  const sendBargeIn = useCallback((id?: string) => {
+    const session = sessionRef.current;
+    if (!session || !session.isActive) return null;
+    return session.sendBargeIn(id);
+  }, []);
+
+  const attachImageContext = useCallback(
+    (jpegBase64: string, caption?: string) => {
+      const session = sessionRef.current;
+      if (!session || !session.isActive) {
+        return {
+          native: false,
+          captionSent: false,
+          note: "Live voice session is not active; using chat vision fallback.",
+        };
+      }
+      return session.attachImageContext(jpegBase64, caption);
     },
-    [ensureSession],
+    [],
   );
 
   const setPipelineMode = useCallback(
@@ -286,9 +308,12 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     start,
     end,
     toggleMute,
+    setMuted,
     toggleSpeaker,
     setOutputVolume,
     sendText,
+    sendBargeIn,
+    attachImageContext,
     setPipelineMode,
     setPipecatWsUrl,
     setWireSampleRate,

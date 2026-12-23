@@ -2561,3 +2561,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test --experimental-strip-types src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **64/64 passed across 6 suites in 81.78 s** (0 failures; unit Cycle 496 **0.49 ms**, live Cycle 496 loopback **2785.94 ms**).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 394.1 ms, `pipecat_ws` 10.0 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 46.6 ms).
 - **Honest scope note**: Cycle 496 live loopback runs real local CPU models (`--real-local --hands-free`) and real Node `WebSocket` on `127.0.0.1` with simulated 4G FIFO jitter in Node without browser `AudioContext` hardware output, and uses an injected fake `xai_realtime` session for the fallback assertion (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 8.8% < 90%; not pushed).
+
+### Cycle 497 (20261223T212709Z) — `use-live-voice-session.ts` / `live-voice-bar.tsx` Attachment Double-Send Elimination, Text-File Connecting Fallback & `LiveVoiceSession.attachImageContext` Parity
+- **Fixes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    1. Added pure, unit-tested `buildVisionFallbackPrompt()`, `dispatchVisionAttachment()`, and `dispatchTextFileAttachment()` helpers.
+    2. `dispatchVisionAttachment()` sends `prompt` once via `sendText(prompt)` and invokes `attachImageContext(jpegBase64)` with `caption: undefined` when live, eliminating the duplicate `(Attached image) <caption...>` text turn that previously fired back-to-back after `sendText(prompt)`; falls back cleanly to `onChatAttachText` when `sendText()` returns `false` (inactive, `"connecting"`, or `1013` retry backoff).
+    3. `dispatchTextFileAttachment()` checks the boolean return value of `sendText(payload)` when `liveActive` is `true` and falls back to `onChatAttachText` with a `still connecting` notice instead of silently dropping text files during `"connecting"` / `1013` backoff.
+  - `src/lib/mind/voice-live/live-session.ts`:
+    1. Updated `LiveVoiceSession.attachImageContext()` to return `captionSent: boolean` matching `VoiceTransportController.attachImageContext()` across both Pipecat and `xai_realtime` transports.
+  - `src/lib/mind/voice-live/use-live-voice-session.ts`:
+    1. Exposed `setMuted(next)`, `sendBargeIn(id?)`, and `attachImageContext(jpegBase64, caption?)` on the hook return surface and avoided lazy `ensureSession()` allocation when `sendText` / `toggleMute` / `setMuted` / `attachImageContext` are called while inactive.
+  - `src/components/mind/live-voice-bar/live-voice-bar.tsx`:
+    1. Wired `pushVisionFallback` to `dispatchVisionAttachment` (using `live.sendText` + `live.attachImageContext`) and `handleTextFiles` to `dispatchTextFileAttachment`.
+- **Tests**:
+  - `src/lib/mind/voice-live/attachments.test.ts`: Added 3 unit/integration tests (**8.23 ms** suite total) covering single-turn `dispatchVisionAttachment`, full `VoiceTransportController` integration across `pipecat` + `xai_realtime` + inactive + `"connecting"` states (confirming zero duplicate turns), and `dispatchTextFileAttachment` live / connecting-fallback / off-fallback paths.
+  - `src/lib/mind/voice-live/live-session.test.ts`: Added unit test (**4.39 ms** in full sweep; **0.79 ms** isolated) verifying `LiveVoiceSession.attachImageContext()` reports `captionSent: false` when closed or captionless and `captionSent: true` when open with a caption.
+- **Verification**:
+  - `node --test --experimental-strip-types src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **88/88 passed across 9 suites in 78.42 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live` and `live-voice-bar`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 520.8 ms, `pipecat_ws` 15.2 ms, `whisper_loop` 4.1 ms, `xai_realtime` 0.9 ms, `whisper_loop_fast` 149.5 ms).
+- **Honest scope note**: Cycle 497 attachment and hook tests run in Node without a mounted React DOM; the live loopback tests inside the 88-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.2% < 90%; not pushed).

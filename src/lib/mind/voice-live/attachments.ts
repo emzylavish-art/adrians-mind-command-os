@@ -108,3 +108,76 @@ export function revokeUrl(url: string | null | undefined) {
 
 /** Whether xAI realtime natively understands input_image (documented: no — ignored). */
 export const REALTIME_NATIVE_INPUT_IMAGE = false;
+
+export type ImageContextResult = {
+  native: boolean;
+  note: string;
+  captionSent?: boolean;
+};
+
+export function buildVisionFallbackPrompt(caption: string, analysis: string): string {
+  return [
+    caption.trim() || "Describe this attached image briefly for the live conversation.",
+    analysis ? `Vision summary: ${analysis}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Route an image/camera/video-frame vision fallback into either the live voice
+ * session or normal chat without double-sending a duplicate caption turn.
+ *
+ * When `sendText(prompt)` succeeds, `prompt` already carries `caption` and the
+ * vision summary, so `attachImageContext` is invoked with `caption: undefined`
+ * (preserving any future native-image hook without emitting a second
+ * `(Attached image) ...` user turn).
+ */
+export function dispatchVisionAttachment(params: {
+  jpegBase64: string;
+  caption: string;
+  analysis: string;
+  sendText: (text: string) => boolean;
+  attachImageContext?: (jpegBase64: string, caption?: string) => ImageContextResult;
+  onChatAttachText?: (text: string, name: string) => void;
+  onNotice?: (message: string) => void;
+  fileName?: string;
+}): { deliveredTo: "live" | "chat"; prompt: string; captionSent: boolean } {
+  const prompt = buildVisionFallbackPrompt(params.caption, params.analysis);
+  const sent = params.sendText(prompt);
+  if (!sent) {
+    params.onChatAttachText?.(prompt, params.fileName ?? "live-attach.jpg");
+    params.onNotice?.("Attached to normal chat (live session was not open).");
+    return { deliveredTo: "chat", prompt, captionSent: false };
+  }
+  // Pass caption=undefined so transports do not emit a duplicate "(Attached image) ..." turn.
+  params.attachImageContext?.(params.jpegBase64);
+  return { deliveredTo: "live", prompt, captionSent: true };
+}
+
+/**
+ * Route a text file attachment into either the live voice session or normal chat.
+ * Falls back cleanly to chat if the live session is inactive or still connecting /
+ * in a reconnect backoff so the file is never silently dropped.
+ */
+export function dispatchTextFileAttachment(params: {
+  fileName: string;
+  text: string;
+  liveActive: boolean;
+  sendText: (text: string) => boolean;
+  onChatAttachText?: (text: string, name: string) => void;
+  onNotice?: (message: string) => void;
+}): { deliveredTo: "live" | "chat"; payload: string } {
+  const payload = `Attached file ${params.fileName}:\n${params.text}`;
+  if (params.liveActive && params.sendText(payload)) {
+    params.onNotice?.(`Attached ${params.fileName} into the live session as text context.`);
+    return { deliveredTo: "live", payload };
+  }
+  params.onChatAttachText?.(payload, params.fileName);
+  params.onNotice?.(
+    params.liveActive
+      ? `Attached ${params.fileName} to normal chat (live session is still connecting).`
+      : `Attached ${params.fileName} to normal chat (live was off).`,
+  );
+  return { deliveredTo: "chat", payload };
+}

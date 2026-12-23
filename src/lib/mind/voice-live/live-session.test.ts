@@ -299,4 +299,51 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("attachImageContext reports captionSent accurately when closed vs open", async () => {
+    setLiveVoiceOccupied(false);
+    let created: FakeSocket | null = null;
+    const session = new LiveVoiceSession(
+      {},
+      {
+        mintSecret: async () => ({ ok: true, value: "ephemeral", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created!;
+        },
+      },
+    );
+
+    const closedRes = session.attachImageContext("abc", "Before open");
+    assert.equal(closedRes.native, false);
+    assert.equal(closedRes.captionSent, false);
+
+    await session.start();
+    assert.ok(created);
+
+    const noCaptionRes = session.attachImageContext("abc");
+    assert.equal(noCaptionRes.native, false);
+    assert.equal(noCaptionRes.captionSent, false);
+    assert.equal(
+      created!.sent.filter((s) => s.includes("conversation.item.create")).length,
+      0,
+    );
+
+    const openRes = session.attachImageContext("abc", "Whiteboard");
+    assert.equal(openRes.native, false);
+    assert.equal(openRes.captionSent, true);
+    assert.equal(
+      created!.sent.filter((s) => s.includes("(Attached image) Whiteboard")).length,
+      1,
+    );
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
 });

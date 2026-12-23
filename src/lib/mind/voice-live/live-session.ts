@@ -300,13 +300,25 @@ export class LiveVoiceSession {
    * Attach image context. Native input_image is unsupported on grok-voice (ignored);
    * returns { native: false } so UI can run chat/vision fallback.
    */
-  attachImageContext(_jpegBase64: string, caption?: string): { native: boolean; note: string } {
+  attachImageContext(
+    _jpegBase64: string,
+    caption?: string,
+  ): { native: boolean; note: string; captionSent: boolean } {
     void _jpegBase64;
-    if (caption?.trim()) {
-      this.sendText(`(Attached image) ${caption.trim()}`);
+    const trimmed = caption?.trim();
+    if (trimmed) {
+      const captionSent = this.sendText(`(Attached image) ${trimmed}`);
+      return {
+        native: false,
+        captionSent,
+        note: captionSent
+          ? "Realtime voice does not accept images natively; using chat vision fallback."
+          : "Realtime voice is not open yet and could not deliver the image caption; using chat vision fallback.",
+      };
     }
     return {
       native: false,
+      captionSent: false,
       note: "Realtime voice does not accept images natively; using chat vision fallback.",
     };
   }
