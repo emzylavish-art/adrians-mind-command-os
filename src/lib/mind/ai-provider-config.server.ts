@@ -345,11 +345,12 @@ async function requestProvider(
   if (!pin.ok) throw localProviderGuard("The provider hostname is not publicly reachable.");
   init.signal?.throwIfAborted();
   onDispatch?.();
+  const requestSignal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000);
   const response = await pinnedHttpFetch(url, pin.pinnedAddress, pin.hostname, {
     ...init,
     streamResponse: Boolean(stream),
     redirect: "manual",
-    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000),
+    signal: requestSignal,
   });
   if (stream && response.ok && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
     const protocol = url.hostname === "openrouter.ai" ? "openrouter" : stream.kind;
@@ -360,7 +361,7 @@ async function requestProvider(
       receipt = mergeProviderReceipt(receipt, readProviderReceipt(protocol, value, response.headers));
       const model = value.model ?? value.modelVersion;
       if (typeof model === "string" && model.trim()) observedModel = model.trim();
-    });
+    }, requestSignal);
     return { status: response.status, text: "", requestId: receipt.requestId, answer, receipt, observedModel };
   }
   // The status line arrived: a broken or oversize body is a shape defect, not an outage.

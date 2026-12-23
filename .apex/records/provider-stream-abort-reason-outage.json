@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "When a provider SSE body fails with a normalized stream error after its request deadline signal aborted with TimeoutError, custom and hosted provider breakers must still record an outage.",
+  "constraints": "Direct TimeoutError classification and non-timeout incomplete stream semantics from wave 231 remain intact; caller cancellation remains distinct unless its signal reason is TimeoutError.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-stream.ts consumeProviderStream; src/lib/mind/ai-provider-config.server.ts request signal wiring; src/lib/mind/provider-call.ts request signal wiring; src/lib/mind/ai-provider-stream.test.ts; docs/integrations/resilience.md.",
+  "scope": "Pass request AbortSignal into the shared stream consumer and mark stream failures as timedOut when the signal reason is TimeoutError even if the reader exposes a normalized error; add regression coverage.",
+  "acceptanceCriteria": [
+    "A body stream TypeError with an aborted TimeoutError signal returns timedOut=true.",
+    "Custom and hosted callers pass their effective request signal into the stream consumer.",
+    "All related lifecycle/stream tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "consumeProviderStream now accepts an optional signal and tags failures as timed out when either the caught error is TimeoutError or the signal's abort reason is TimeoutError. The custom pinned transport now stores and passes its composed timeout signal; hosted provider calls pass their requestSignal. Added a normalized-stream-error test.",
+    "files": [
+      "src/lib/mind/ai-provider-stream.ts",
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/ai-provider-stream.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/ai-provider-stream.test.ts src/lib/mind/ai-provider-lifecycle.test.ts src/lib/mind/provider-call.test.ts -> 46 pass, 0 fail",
+    "Pre-fix proof: stash stream signal wiring -> not ok 27 (45 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A caller signal with TimeoutError reason is treated as deadline exhaustion; other caller aborts still follow existing non-outage cancellation behavior."
+}

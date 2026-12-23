@@ -263,7 +263,7 @@ export async function callConfiguredProvider(input: {
     const parsed = await consumeProviderStream(kind, { getReader: () => response.body!.getReader() }, input.onDelta, event => {
       const payload = input.id === "anthropic" && event.type === "message_start" ? event.message : event;
       responseReceipt = mergeProviderReceipt(responseReceipt, readProviderReceipt(input.id, payload, response.headers));
-    });
+    }, requestSignal);
     if (circuits) {
       const timedOut = (!parsed.ok && parsed.timedOut === true) || (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
       if (timedOut) circuits.failure(circuitKey, { status: null });
