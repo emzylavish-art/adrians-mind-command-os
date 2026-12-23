@@ -189,7 +189,7 @@ test("C5 actual Build handler distinguishes saved execution, verified save and f
     const ownerKey = props.ownerId; const pendingSource = { current: undefined }; const pendingSourceKey = "pending"; const lastJobKey = "last";
     const mounted = {current:true}; const selectedFile = "f"; const preferenceStorage = { getItem: () => null }; const collectAccountSkillApplications = () => [];
     const companion = { onlineAgentIds: ["fixture-pc"] }; const active = false;
-    const submittingBuild = { current: false }, pollSequence = { current: 0 };
+    const submittingBuild = { current: false }, pollSequence = { current: 0 }, sessionCloseFlight = { current: false }, sessionCloseReview = { current: false };
     const buffersRef = { current: { f: { workspace: "fixture-pc", cwd: "/fixture", path: "a.ts", saved: "revision A", draft: "revision B" } } };
     const state = { notice: "", receipt: null }; const setExecutionChoice = () => {}; const setLoading = () => {}; const setEvents = () => {};
     const setNotice = (value) => { state.notice = value; }; const setExecutionReceipt = (value) => { state.receipt = value; };

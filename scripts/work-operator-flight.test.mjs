@@ -63,3 +63,15 @@ test("emergency stop during turn preparation prevents the planning model request
   haltedRef.current = true; resolvePrepare("turn-id"); await pending;
   assert.equal(modelCalls, 0); assert.match(notice, /No planning model request was started/);
 });
+
+test("Build stops after operator preflight while session close is pending or unconfirmed", async () => {
+  let fn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "runBuild") fn = node; if (!fn) ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
+  const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const [pending, review] of [[true, false], [false, true]]) {
+    let resolve, notice = ""; const wait = new Promise(r => { resolve = r; });
+    const context = { submittingBuild: { current: false }, active: false, mounted: { current: true }, planOwner: { current: "owner" }, props: { ownerId: "owner", operatorCommand: () => wait }, prompt: "task", setExecutionChoice: () => {}, sessionCloseFlight: { current: false }, sessionCloseReview: { current: false }, setNotice: value => { notice = value; } };
+    const run = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
+    const task = run("saved"); context.sessionCloseFlight.current = pending; context.sessionCloseReview.current = review; resolve(null); await task;
+    assert.match(notice, /close is pending or unconfirmed/); assert.equal(context.submittingBuild.current, false);
+  }
+});

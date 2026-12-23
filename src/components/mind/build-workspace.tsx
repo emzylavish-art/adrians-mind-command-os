@@ -1016,6 +1016,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     const receipt = await props.operatorCommand?.(prompt);
     if (!mounted.current || planOwner.current !== props.ownerId) return;
     if (typeof receipt === "string") { setNotice(receipt); return; }
+    if (sessionCloseFlight.current || sessionCloseReview.current) { setNotice("A coding session close is pending or unconfirmed. Open Editor → Task, check the session reference and acknowledge its uncertain outcome before continuing. No Build task was started."); return; }
     if (haltedRef.current) { setNotice("Emergency stop is on. No Build task was started."); return; }
     if (props.freeOnly) { setNotice("Free-only is selected. Build has no verified free coding model for this action."); return; }
     if (props.composer?.images.length || workMedia?.images.length) { setNotice("Use Plan with Grok to review these images, then remove them before running the text-only coding task."); return; }
@@ -1335,6 +1336,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   async function endCodingSession() {
     if (!sessionId || sessionCloseFlight.current || sessionCloseReview.current) return;
+    if (submittingBuild.current) { setSessionCloseNotice("A Build task is being submitted. Wait for its outcome before requesting a session close."); return; }
     sessionCloseFlight.current = true;
     setSessionCloseBusy(true);
     setSessionCloseNotice(null);
@@ -1756,7 +1758,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               </div>}
               {sessionId ? <div className="space-y-2"><p className="break-all text-xs text-muted">Coding session reference: {sessionId}</p><button type="button" disabled={sessionCloseBusy || sessionCloseNeedsReview} onClick={() => void endCodingSession()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{sessionCloseBusy ? "Requesting close…" : "End coding session"}</button></div> : null}
               {sessionCloseNotice ? <p role="status" className="break-words text-sm text-warning">{sessionCloseNotice}</p> : null}
-              {sessionCloseNeedsReview ? <button type="button" disabled={sessionCloseBusy} onClick={() => { sessionCloseReview.current = false; setSessionCloseNeedsReview(false); setSessionCloseNotice("The previous close outcome remains unconfirmed. Check the runtime before requesting another close."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the close outcome is unconfirmed</button> : null}
+              {sessionCloseNeedsReview ? <button type="button" disabled={sessionCloseBusy} onClick={() => { sessionCloseReview.current = false; setSessionCloseNeedsReview(false); setSessionCloseNotice("The previous close outcome remains unconfirmed. Check the runtime before continuing Build or requesting another close; acknowledgement does not stop or reconcile the process."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the close outcome is unconfirmed</button> : null}
               {job?.error ? <p className="text-sm text-danger" role="alert">{job.error}</p> : null}
             </> : null}
             {panel === "timeline" && (events.length ? <div className="max-h-96 overflow-auto"><RunActivity label="Build execution activity" rows={events.map(item => ({

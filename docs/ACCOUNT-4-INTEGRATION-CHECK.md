@@ -67,7 +67,7 @@ conflicts. Do not represent mocks or local tools as live provider execution.
    distinguish verified behavior, untested assumptions, and blockers.
 ```
 
-Coding-session close follow-up: review the Work session reference and uncertainty gate. A server close response is not process-exit evidence; a missing registry entry does not prove exit. The local acknowledgement only permits another close attempt and is not reconciliation, durable across remounts, or a gate on continuing Build. Account 3 needs an owner-bound durable process-exit/reconciliation and safe continued-use contract. Verification was mocked, not a real runtime close.
+Coding-session close follow-up: review the Work session reference and uncertainty gate. A server close response is not process-exit evidence; a missing registry entry does not prove exit. While the close is pending or unconfirmed, the local gate blocks Build submission and another close until acknowledgement; acknowledgement is not reconciliation and the gate is not durable across remounts. Account 3 needs an owner-bound durable process-exit/reconciliation and safe continued-use contract. Verification was mocked, not a real runtime close.
 
 Notion Chat follow-up: review early recording of the user request and assistant-only completion/retry, including cancellation and persistence in the original conversation. Operator now passes an explicit conversation ID when available; a deleted target is refused. Tests used extracted handlers/mocks, not a live Notion connection or real write. Check the existing workspace persistence and Account 3's operation recovery contract under real authorization.
 
