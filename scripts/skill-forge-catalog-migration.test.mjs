@@ -47,30 +47,35 @@ test("catalog-row schema migration is additive, replay-safe, indexed for facets,
   }
 });
 
-test("catalog tables remain deny-by-default under RLS until owner-scoped runtime policies are designed", async () => {
+test("catalog rows and checkpoints remain deny-by-default under RLS until runtime policies are designed", async () => {
   const db = await PGlite.create();
   try {
     await db.exec(`
       create table mind_skill_forge_harvest_state (id text primary key, catalog jsonb not null);
       create table mind_skill_forge_catalog (owner_id text primary key, catalog jsonb not null);
     `);
-    await db.transaction((tx) => applyMigrationSet(tx, { [migrationName]: migration }));
+    await db.transaction((tx) => applyMigrationSet(tx, {
+      [migrationName]: migration,
+      [checkpointMigrationName]: checkpointMigration,
+    }));
     await db.query("insert into mind_skill_forge_shared_record(skill_id,canonical_name,category,review_status,record) values ('shared-a','Alpha','utility','approved','{}'::jsonb)");
     await db.query("insert into mind_skill_forge_owner_record(owner_id,skill_id,canonical_name,category,review_status,record) values ('owner-a','private-a','Private alpha','utility','pending','{}'::jsonb)");
+    await db.query("insert into mind_skill_forge_catalog_backfill_checkpoint(source_scope,source_id,source_revision,source_hash) values ('owner','owner-a',0,$1)", ["a".repeat(64)]);
     await db.exec(`
       create role skill_forge_runtime;
-      grant select, insert on mind_skill_forge_shared_record, mind_skill_forge_owner_record to skill_forge_runtime;
+      grant select, insert on mind_skill_forge_shared_record, mind_skill_forge_owner_record, mind_skill_forge_catalog_backfill_checkpoint to skill_forge_runtime;
     `);
 
     const policies = await db.query(`
       select tablename, policyname from pg_policies
-      where tablename in ('mind_skill_forge_shared_record','mind_skill_forge_owner_record')
+      where tablename in ('mind_skill_forge_shared_record','mind_skill_forge_owner_record','mind_skill_forge_catalog_backfill_checkpoint')
     `);
     assert.deepEqual(policies.rows, [], "runtime policies must be reviewed before any application role can read catalog rows");
 
     await db.exec("set role skill_forge_runtime");
     assert.deepEqual((await db.query("select skill_id from mind_skill_forge_shared_record")).rows, []);
     assert.deepEqual((await db.query("select skill_id from mind_skill_forge_owner_record")).rows, []);
+    assert.deepEqual((await db.query("select source_id from mind_skill_forge_catalog_backfill_checkpoint")).rows, []);
     await assert.rejects(
       db.query("insert into mind_skill_forge_shared_record(skill_id,canonical_name,category,review_status,record) values ('injected','Injected','utility','approved','{}'::jsonb)"),
       /row-level security policy/i,
@@ -79,9 +84,14 @@ test("catalog tables remain deny-by-default under RLS until owner-scoped runtime
       db.query("insert into mind_skill_forge_owner_record(owner_id,skill_id,canonical_name,category,review_status,record) values ('owner-b','injected','Injected','utility','pending','{}'::jsonb)"),
       /row-level security policy/i,
     );
+    await assert.rejects(
+      db.query("insert into mind_skill_forge_catalog_backfill_checkpoint(source_scope,source_id,source_revision,source_hash) values ('shared','global',0,$1)", ["b".repeat(64)]),
+      /row-level security policy/i,
+    );
     await db.exec("reset role");
     assert.equal((await db.query("select count(*)::int as n from mind_skill_forge_shared_record")).rows[0].n, 1);
     assert.equal((await db.query("select count(*)::int as n from mind_skill_forge_owner_record")).rows[0].n, 1);
+    assert.equal((await db.query("select count(*)::int as n from mind_skill_forge_catalog_backfill_checkpoint")).rows[0].n, 1);
   } finally {
     await db.close();
   }
