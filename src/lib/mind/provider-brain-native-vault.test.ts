@@ -34,6 +34,18 @@ test("desktop API vault bridge bounds fetch and response-body wait with a deadli
   } finally { clearTimeout(keepAlive); }
 });
 
+test("iOS and Android native vault bridges time out missing host acknowledgements", async () => {
+  const { WKWebViewProviderVaultBridge, AndroidWebViewProviderVaultBridge } = await import("./provider-brain-native-vault.ts");
+  const ios = new WKWebViewProviderVaultBridge({ postMessage: async () => new Promise(() => undefined) }, 15);
+  const androidNative: { onmessage?: (event: { data: string }) => void; postMessage(message: string): void } = { postMessage: () => undefined };
+  const android = new AndroidWebViewProviderVaultBridge(androidNative, undefined, 15);
+  const keepAlive = setTimeout(() => undefined, 100);
+  try {
+    await assert.rejects(ios.read("openai"), /timed out/);
+    await assert.rejects(android.read("openai"), /timed out/);
+  } finally { clearTimeout(keepAlive); }
+});
+
 test("native bridge rejects invalid provider ids and malformed native replies", async () => {
   const bridge = new WKWebViewProviderVaultBridge({ postMessage: async () => ({ ok: false }) });
   await assert.rejects(bridge.read("../openai"));
