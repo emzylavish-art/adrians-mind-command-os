@@ -1091,4 +1091,173 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
       }
     },
   );
+
+  it(
+    "suppresses stale whisper_loop ack during rapid mid-utterance pipecat -> whisper_loop -> pipecat switch over live ws_server.py --real-local --hands-free loopback",
+    { skip: !hasLocalPython, timeout: 30_000 },
+    async () => {
+      const port = await getFreePort();
+      const proc = spawn(
+        venvPython,
+        [
+          wsServerPy,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--mode",
+          "pipecat",
+          "--real-local",
+          "--hands-free",
+          "--no-warmup",
+        ],
+        {
+          cwd: repoRoot,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            VS_VAD: "silero",
+            VS_WHISPER_STT: "faster",
+            VS_WHISPER_LLM: "llama",
+            VS_WHISPER_TTS: "piper",
+          },
+        },
+      );
+
+      try {
+        assert.equal(
+          await waitForPort(port, 20_000),
+          true,
+          "ws_server.py --real-local --hands-free did not open TCP port",
+        );
+
+        const rawServerModes: string[] = [];
+        const surfacedModes: PipelineMode[] = [];
+        const turn1Chunks: Array<{ bytes: number; rate: number }> = [];
+        const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+        let phase: "init" | "turn1" | "switching" | "turn2" = "init";
+        let resolveInitMode: (() => void) | null = null;
+        let resolveTurn1Active: (() => void) | null = null;
+        let resolveFinalPipecatAck: (() => void) | null = null;
+        let resolveTurn2Ready: (() => void) | null = null;
+
+        const pb = makeFakePlayback();
+
+        const session = new PipecatVoiceSession(
+          {
+            onPipelineMode: (mode) => {
+              surfacedModes.push(mode);
+              if (mode === "pipecat" && phase === "init") {
+                resolveInitMode?.();
+              } else if (mode === "pipecat" && phase === "switching") {
+                resolveFinalPipecatAck?.();
+              }
+            },
+            onAudioChunk: (buf, sr) => {
+              if (phase === "turn1") {
+                turn1Chunks.push({ bytes: buf.byteLength, rate: sr });
+                if (turn1Chunks.length >= 2) resolveTurn1Active?.();
+              } else if (phase === "turn2") {
+                turn2Chunks.push({ bytes: buf.byteLength, rate: sr });
+                if (turn2Chunks.length >= 3) resolveTurn2Ready?.();
+              }
+            },
+          },
+          {
+            url: `ws://127.0.0.1:${port}`,
+            wireSampleRate: 16_000,
+            skipMic: true,
+            playback: pb.playback,
+            socketFactory: (url) => {
+              const realWs = new WebSocket(url);
+              const msgListeners: Array<(ev: MessageEvent) => void> = [];
+              realWs.addEventListener("message", (ev) => {
+                if (typeof ev.data === "string") {
+                  try {
+                    const parsed = JSON.parse(ev.data) as { type?: string; mode?: string };
+                    if (parsed.type === "pipeline.mode" && typeof parsed.mode === "string") {
+                      rawServerModes.push(parsed.mode);
+                    }
+                  } catch {
+                    /* ignore */
+                  }
+                }
+                for (const fn of msgListeners) fn(ev);
+              });
+              return {
+                get readyState() {
+                  return realWs.readyState;
+                },
+                get binaryType() {
+                  return realWs.binaryType;
+                },
+                set binaryType(v: string) {
+                  realWs.binaryType = v as BinaryType;
+                },
+                send: (d: string | ArrayBufferLike | Blob | ArrayBufferView) => realWs.send(d),
+                close: () => realWs.close(),
+                addEventListener: (type: string, listener: (ev: unknown) => void) => {
+                  if (type === "message") {
+                    msgListeners.push(listener as (ev: MessageEvent) => void);
+                  } else {
+                    realWs.addEventListener(type, listener as EventListener);
+                  }
+                },
+              };
+            },
+          },
+        );
+
+        const initModeP = new Promise<void>((r) => {
+          resolveInitMode = r;
+        });
+        assert.equal(await session.start(), true);
+        await initModeP;
+        assert.equal(session.mode, "pipecat");
+
+        // Start Turn 1 and wait until live Piper TTS frames are actively streaming
+        phase = "turn1";
+        const turn1ActiveP = new Promise<void>((r) => {
+          resolveTurn1Active = r;
+        });
+        assert.equal(session.sendText("Count slowly from one to ten."), true);
+        await turn1ActiveP;
+        assert.ok(turn1Chunks.length >= 2, "expected active Turn 1 Piper TTS before rapid mode switch");
+
+        // Fire rapid back-to-back pipecat -> whisper_loop -> pipecat mid-utterance
+        const finalPipecatAckP = new Promise<void>((r) => {
+          resolveFinalPipecatAck = r;
+        });
+        phase = "switching";
+        assert.equal(session.setPipelineMode("whisper_loop"), true);
+        assert.equal(session.setPipelineMode("pipecat"), true);
+        await finalPipecatAckP;
+
+        // Raw server emitted both mode acks in order, while client suppressed stale whisper_loop
+        assert.deepEqual(rawServerModes, ["pipecat", "whisper_loop", "pipecat"]);
+        assert.deepEqual(surfacedModes, ["pipecat", "pipecat"]);
+        assert.equal(session.mode, "pipecat");
+
+        // Verify live Piper TTS Turn 2 streams cleanly at 16 kHz (1280 B frames)
+        phase = "turn2";
+        const pbCountBefore = pb.rates.length;
+        const turn2ReadyP = new Promise<void>((r) => {
+          resolveTurn2Ready = r;
+        });
+        assert.equal(session.sendText("Say hello clearly."), true);
+        await turn2ReadyP;
+        assert.ok(turn2Chunks.length >= 3, "expected live 16 kHz PCM16 frames after rapid mode switch");
+        assert.ok(
+          turn2Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280),
+          `expected 1280 B @ 16000 Hz frames, got ${JSON.stringify(turn2Chunks)}`,
+        );
+        const postRates = pb.rates.slice(pbCountBefore);
+        assert.ok(postRates.length >= 3 && postRates.every((r) => r === 16_000));
+
+        session.stop();
+      } finally {
+        await stopChild(proc);
+      }
+    },
+  );
 });

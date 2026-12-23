@@ -126,9 +126,11 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self.on_interruption: Callable[[], None] | None = None
         self.on_wire_config: Callable[[int], None] | None = None
         self.get_mode: Callable[[], str] | None = None
+        self._pending_mode: str | None = None
 
     def reset_session(self) -> None:
         self._pending_bargein_ids.clear()
+        self._pending_mode = None
         self.input_sample_rate = self._default_input_sample_rate
         self.output_sample_rate = self._default_output_sample_rate
 
@@ -173,6 +175,12 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 payload["id"] = self._pending_bargein_ids.pop(0)
             return json.dumps(payload)
         if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
+            if (
+                isinstance(frame.message, dict)
+                and frame.message.get("type") == "pipeline.mode"
+                and frame.message.get("mode") == self._pending_mode
+            ):
+                self._pending_mode = None
             return json.dumps(frame.message)
         return None
 
@@ -206,8 +214,14 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 new_mode = msg.get("mode")
                 if not isinstance(new_mode, str) or new_mode not in PIPELINE_MODES:
                     return None
-                if self.get_mode is not None and new_mode == self.get_mode():
+                effective_mode = (
+                    self._pending_mode
+                    if self._pending_mode is not None
+                    else (self.get_mode() if self.get_mode is not None else None)
+                )
+                if effective_mode is not None and new_mode == effective_mode:
                     return None
+                self._pending_mode = new_mode
                 inter = InterruptionFrame()
                 inter.metadata["source"] = "mode_switch"
                 inter.metadata["mode"] = new_mode

@@ -1849,6 +1849,13 @@ def test_serializer_pipeline_mode_switch_frame_and_noop():
     wire = asyncio.run(ser.serialize(frame))
     assert json.loads(wire) == {"type": "interrupted", "source": "mode_switch"}
     assert ser._pending_bargein_ids == ["b1"]
+    # Rapid back-to-back switch back to pipecat before get_mode() updates must NOT be dropped as no-op
+    frame_back = asyncio.run(ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "pipecat"})))
+    assert isinstance(frame_back, InterruptionFrame)
+    assert frame_back.metadata.get("source") == "mode_switch"
+    assert frame_back.metadata.get("mode") == "pipecat"
+    # Duplicate immediate pipecat after pending pipecat is still a no-op
+    assert asyncio.run(ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "pipecat"}))) is None
 
 
 def test_ws_live_runtime_mode_switch_cuts_tts_and_persists_on_reconnect():
