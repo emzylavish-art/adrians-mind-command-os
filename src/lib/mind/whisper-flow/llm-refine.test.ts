@@ -130,5 +130,19 @@ describe("llm-refine body-read timeout", () => {
     const result = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits, fetchImpl: timedOut });
     assert.equal(result.ok, false);
     assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open", "a body-read timeout must stay an outage");
+
+    clock = Date.parse(circuits.snapshot(dictationRefineCircuitKey)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalized = await polishDictationWithXai({ text: "hello there", apiKey: "synthetic-key", circuits, fetchImpl: normalizedAbort, signal: controller.signal });
+    assert.equal(normalized.ok, false);
+    if (!normalized.ok) assert.match(normalized.error, /timed out/i);
+    assert.equal(circuits.snapshot(dictationRefineCircuitKey)?.state, "open", "normalized timeout must reopen the half-open refinement circuit");
   });
 });

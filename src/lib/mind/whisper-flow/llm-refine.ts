@@ -51,6 +51,7 @@ export async function polishDictationWithXai(input: {
   timeoutMs?: number;
   circuits?: CircuitRegistry | null;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<LlmRefineResult> {
   const text = input.text.trim().slice(0, 2000);
   if (!text) return { ok: false, error: "Nothing to refine.", skipped: true };
@@ -73,12 +74,13 @@ export async function polishDictationWithXai(input: {
     };
   }
   const model = input.model || DEFAULT_XAI_MODEL;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs ?? 12_000)]) : AbortSignal.timeout(input.timeoutMs ?? 12_000);
   let response: Response;
   try {
     response = await fetchImpl(XAI_CHAT_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(input.timeoutMs ?? 12_000),
+      signal: requestSignal,
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${input.apiKey}`,
@@ -122,7 +124,9 @@ export async function polishDictationWithXai(input: {
   try {
     payload = (await response.json()) as typeof payload;
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       circuits?.failure(circuitKey, { status: null });
       return {
         ok: false,
