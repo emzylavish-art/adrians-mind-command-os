@@ -116,6 +116,32 @@ test("the adapter's own body-read deadline remains an outage with normalized abo
   assert.deepEqual(result.rawResponse, { error: "Provider API request timed out" });
 });
 
+test("provider API response streaming stops and cancels as soon as the byte limit is exceeded", async () => {
+  let canceled = false;
+  let chunks = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks++;
+      controller.enqueue(new Uint8Array(chunks === 1 ? 1024 : 1));
+      if (chunks === 2) controller.enqueue(new Uint8Array(100_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const adapter = new OfficialProviderApiAdapter({
+    preset: PROVIDER_API_PRESETS.openai,
+    credentials,
+    maxResponseBytes: 1024,
+    fetcher: async () => new Response(stream, { status: 200 }),
+  });
+  const result = await adapter.dispatch({ ownerId: "owner", id: "oversized", providerId: "openai", taskType: "read", prompt: "hello", riskTier: "low", sessionId: "s", policyVersion: 1 });
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, true);
+  assert.equal(result.failureType, "outage");
+  assert.equal(result.rawResponse && (result.rawResponse as { error?: string }).error, "Provider response exceeded the configured size limit");
+  assert.equal(chunks, 2, "the stream must stop reading on the first chunk that exceeds the limit");
+  assert.equal(canceled, true);
+});
+
 test("adapter rejects non-TLS remote endpoints and never puts credentials in URLs", async () => {
   assert.throws(() => new OfficialProviderApiAdapter({ preset: { ...PROVIDER_API_PRESETS.openai, baseUrl: "http://example.com" }, credentials }));
   const adapter = new OfficialProviderApiAdapter({ preset: PROVIDER_API_PRESETS.openai, credentials, fetcher: async url => { assert.equal(new URL(String(url)).search, ""); return response({ data: [{ id: "gpt" }] }); } });

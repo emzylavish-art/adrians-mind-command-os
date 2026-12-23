@@ -93,6 +93,37 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     return headers;
   }
 
+  async #readResponseText(response: Response): Promise<string> {
+    const declaredLength = Number(response.headers?.get("content-length") ?? 0);
+    if (Number.isFinite(declaredLength) && declaredLength > this.#maxResponseBytes) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error("Provider response exceeded the configured size limit");
+    }
+    const reader = response.body?.getReader();
+    if (!reader) {
+        const text = await response.text();
+        if (new TextEncoder().encode(text).byteLength > this.#maxResponseBytes) throw new Error("Provider response exceeded the configured size limit");
+        return text;
+    }
+    const decoder = new TextDecoder();
+    const chunks: string[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > this.#maxResponseBytes) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error("Provider response exceeded the configured size limit");
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      return chunks.join("");
+    } finally { reader.releaseLock(); }
+  }
+
   async #request(path: string, init: RequestInit, credential: string | null): Promise<{ response: Response; body: Record<string, unknown> | null }> {
     const url = new URL(path.replace(/^\/+/, ""), this.#preset.baseUrl.endsWith("/") ? this.#preset.baseUrl : this.#preset.baseUrl + "/");
     const controller = new AbortController();
@@ -107,8 +138,7 @@ export class OfficialProviderApiAdapter implements ProviderBrainAdapter {
     if (upstream?.aborted) abort(); else upstream?.addEventListener("abort", abort, { once: true });
     try {
       const response = await this.#fetch(url, { ...init, redirect: "error", headers: this.#headers(credential, init.body !== undefined), signal: controller.signal });
-      const text = await response.text();
-      if (new TextEncoder().encode(text).byteLength > this.#maxResponseBytes) throw new Error("Provider response exceeded the configured size limit");
+      const text = await this.#readResponseText(response);
       let body: Record<string, unknown> | null = null;
       if (text) {
         try { const parsed: unknown = JSON.parse(text); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>; }

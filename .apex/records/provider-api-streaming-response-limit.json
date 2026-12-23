@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Official provider API responses must be size-bounded while being consumed, not only after unbounded response.text buffering.",
+  "constraints": "Preserve provider request deadlines, caller-cancellation versus internal-timeout classification, bounded non-stream mock compatibility, and no automatic retry.",
+  "sourceOfTruth": "src/lib/mind/provider-brain-adapters.ts; src/lib/mind/provider-brain-adapters.test.ts; docs/integrations/resilience.md.",
+  "scope": "Read Fetch response streams incrementally, enforce maxResponseBytes on byte chunks, cancel an oversized stream immediately, and retain text fallback for test/custom responses without a stream body.",
+  "acceptanceCriteria": [
+    "Declared oversized content is rejected before body consumption when content length is available.",
+    "Streaming responses stop and are canceled immediately when actual bytes cross the configured cap.",
+    "Caller cancellation, adapter body deadline, focused tests, TypeScript, and APEX remain correct."
+  ],
+  "implementation": {
+    "summary": "OfficialProviderApiAdapter now decodes response streams incrementally and counts raw bytes before accumulating text; it also rejects a declared content-length above the cap. Oversized streams are canceled without waiting on cancellation completion. Responses without body streams retain bounded text fallback for lightweight custom fetch adapters. Added a stream-cancellation regression.",
+    "files": [
+      "src/lib/mind/provider-brain-adapters.ts",
+      "src/lib/mind/provider-brain-adapters.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-brain-adapters.test.ts -> 13 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Text decoding may replace invalid UTF-8 sequences as the prior response.text path did; malformed JSON behavior remains unchanged."
+}
