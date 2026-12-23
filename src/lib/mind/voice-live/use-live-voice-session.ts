@@ -12,6 +12,7 @@ import type { LiveSessionDeps, MintSecretResult } from "./live-session.ts";
 import type { PipelineMode } from "./pipecat-session.ts";
 import {
   VoiceTransportController,
+  createSessionConfigCoordinator,
   probePipecatWsHealth,
   readStoredPipecatWireSampleRate,
   readStoredPipecatWsUrl,
@@ -82,6 +83,14 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     }));
 
   const sessionRef = useRef<VoiceTransportController | null>(null);
+  const mountedRef = useRef(true);
+  const configCoordinatorRef = useRef(createSessionConfigCoordinator());
+  const transportResolutionRef = useRef(transportResolution);
+  transportResolutionRef.current = transportResolution;
+  const pipecatWsUrlRef = useRef(pipecatWsUrl);
+  pipecatWsUrlRef.current = pipecatWsUrl;
+  const wireSampleRateRef = useRef(wireSampleRate);
+  wireSampleRateRef.current = wireSampleRate;
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
@@ -107,19 +116,37 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     const storage = typeof localStorage === "undefined" ? null : localStorage;
     const session = new VoiceTransportController(
       {
-        onState: (next) => setState(next),
-        onUserTranscript: (text) => optionsRef.current.onUserTranscript?.(text),
-        onAssistantTranscript: (text) => optionsRef.current.onAssistantTranscript?.(text),
-        onError: (message) => optionsRef.current.onError?.(message),
-        onNotice: (message) => optionsRef.current.onNotice?.(message),
+        onState: (next) => {
+          if (!mountedRef.current) return;
+          setState(next);
+        },
+        onUserTranscript: (text) => {
+          if (!mountedRef.current) return;
+          optionsRef.current.onUserTranscript?.(text);
+        },
+        onAssistantTranscript: (text) => {
+          if (!mountedRef.current) return;
+          optionsRef.current.onAssistantTranscript?.(text);
+        },
+        onError: (message) => {
+          if (!mountedRef.current) return;
+          optionsRef.current.onError?.(message);
+        },
+        onNotice: (message) => {
+          if (!mountedRef.current) return;
+          optionsRef.current.onNotice?.(message);
+        },
         onTransportChange: (res) => {
+          if (!mountedRef.current) return;
           setTransportResolution(res);
           optionsRef.current.onTransportChange?.(res);
         },
         onWireConfig: (sampleRate) => {
+          if (!mountedRef.current) return;
           optionsRef.current.onWireConfig?.(sampleRate);
         },
         onNegotiatedWireSampleRateChange: (sampleRate) => {
+          if (!mountedRef.current) return;
           setNegotiatedWireSampleRate(sampleRate);
         },
       },
@@ -212,43 +239,61 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   );
 
   const setPipelineMode = useCallback(
-    (next: PipelineMode) => {
-      writeStoredPipelineMode(
+    (next: PipelineMode): Promise<VoiceTransportResolution> =>
+      configCoordinatorRef.current.pipelineMode.run(
         next,
-        typeof localStorage === "undefined" ? null : localStorage,
-      );
-      return ensureSession().setPipelineMode(next);
-    },
+        async (mode) => {
+          if (!mountedRef.current) return transportResolutionRef.current;
+          writeStoredPipelineMode(
+            mode,
+            typeof localStorage === "undefined" ? null : localStorage,
+          );
+          return ensureSession().setPipelineMode(mode);
+        },
+        () => transportResolutionRef.current,
+      ),
     [ensureSession],
   );
 
   const setPipecatWsUrl = useCallback(
-    async (nextUrl: string): Promise<string> => {
-      const saved = writeStoredPipecatWsUrl(
+    (nextUrl: string): Promise<string> =>
+      configCoordinatorRef.current.pipecatWsUrl.run(
         nextUrl,
-        typeof localStorage === "undefined" ? null : localStorage,
-      );
-      setPipecatWsUrlState(saved);
-      if (sessionRef.current) {
-        return sessionRef.current.setPipecatWsUrl(saved);
-      }
-      return saved;
-    },
+        async (url) => {
+          if (!mountedRef.current) return pipecatWsUrlRef.current;
+          const saved = writeStoredPipecatWsUrl(
+            url,
+            typeof localStorage === "undefined" ? null : localStorage,
+          );
+          if (mountedRef.current) setPipecatWsUrlState(saved);
+          if (sessionRef.current && mountedRef.current) {
+            return sessionRef.current.setPipecatWsUrl(saved);
+          }
+          return saved;
+        },
+        () => pipecatWsUrlRef.current,
+      ),
     [],
   );
 
   const setWireSampleRate = useCallback(
-    async (nextRate: PipecatWireSampleRate): Promise<PipecatWireSampleRate> => {
-      const saved = writeStoredPipecatWireSampleRate(
+    (nextRate: PipecatWireSampleRate): Promise<PipecatWireSampleRate> =>
+      configCoordinatorRef.current.wireSampleRate.run(
         nextRate,
-        typeof localStorage === "undefined" ? null : localStorage,
-      );
-      setWireSampleRateState(saved);
-      if (sessionRef.current) {
-        return sessionRef.current.setWireSampleRate(saved);
-      }
-      return saved;
-    },
+        async (rate) => {
+          if (!mountedRef.current) return wireSampleRateRef.current;
+          const saved = writeStoredPipecatWireSampleRate(
+            rate,
+            typeof localStorage === "undefined" ? null : localStorage,
+          );
+          if (mountedRef.current) setWireSampleRateState(saved);
+          if (sessionRef.current && mountedRef.current) {
+            return sessionRef.current.setWireSampleRate(saved);
+          }
+          return saved;
+        },
+        () => wireSampleRateRef.current,
+      ),
     [],
   );
 
@@ -279,6 +324,8 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
+      mountedRef.current = false;
+      configCoordinatorRef.current.dispose();
       document.removeEventListener("visibilitychange", onVis);
       sessionRef.current?.end();
       sessionRef.current = null;

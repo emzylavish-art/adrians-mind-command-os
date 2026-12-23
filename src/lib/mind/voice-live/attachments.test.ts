@@ -11,6 +11,7 @@ import {
   ensureLiveSession,
   isLivePhaseReadyForSend,
   dispatchTextFileAttachment,
+  dispatchVideoAttachment,
   isScreenFramePhaseReady,
   SCREEN_FRAME_PROMPT,
   dispatchVisionAttachment,
@@ -676,5 +677,94 @@ describe("live-voice attachments", () => {
       { allowed: true },
     );
     assert.equal(toggled, 1);
+  });
+
+  it("dispatchVideoAttachment caps at 3 frames, aborts on unmount/supersede, and stops if user ends live mid-loop", async () => {
+    // 1. Empty frames -> aborted: true, reason: empty
+    const emptyRes = await dispatchVideoAttachment({
+      fileName: "empty.mp4",
+      frames: [],
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      pushFrame: async () => {
+        throw new Error("should not push");
+      },
+    });
+    assert.deepEqual(emptyRes, { sent: 0, aborted: true, reason: "empty" });
+
+    // 2. Cancelled before frame 0 (e.g. unmounted while sampling) -> no notice, no push
+    const notices0: string[] = [];
+    const cancelledRes = await dispatchVideoAttachment({
+      fileName: "clip.mp4",
+      frames: ["f1", "f2"],
+      isCancelled: () => true,
+      getLiveActive: () => true,
+      pushFrame: async () => {
+        throw new Error("should not push");
+      },
+      onNotice: (m) => notices0.push(m),
+    });
+    assert.deepEqual(cancelledRes, { sent: 0, aborted: true, reason: "cancelled" });
+    assert.deepEqual(notices0, []);
+
+    // 3. Happy path with 5 frames -> caps at 3 frames
+    const pushed: Array<{ frame: string; caption: string }> = [];
+    const notices1: string[] = [];
+    const okRes = await dispatchVideoAttachment({
+      fileName: "demo.mp4",
+      frames: ["f1", "f2", "f3", "f4", "f5"],
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      pushFrame: async (frame, caption) => {
+        pushed.push({ frame, caption });
+      },
+      onNotice: (m) => notices1.push(m),
+    });
+    assert.deepEqual(okRes, { sent: 3, aborted: false });
+    assert.equal(pushed.length, 3);
+    assert.deepEqual(
+      pushed.map((p) => p.frame),
+      ["f1", "f2", "f3"],
+    );
+    assert.equal(pushed[0].caption, "Video frame from demo.mp4");
+    assert.equal(notices1[0], "Sampled 5 video frame(s).");
+
+    // 4. User ends live call mid-loop after frame 1 started live -> aborts without restarting live on frame 2
+    let activeChecks = 0;
+    const pushedHangup: string[] = [];
+    const noticesHangup: string[] = [];
+    const hangupRes = await dispatchVideoAttachment({
+      fileName: "hangup.mp4",
+      frames: ["a", "b", "c"],
+      isCancelled: () => false,
+      getLiveActive: () => {
+        activeChecks += 1;
+        // Check 1 (initial): false; Check 2 (after frame 0 push): true (frame 0 started live); Check 3 (before frame 1): false (user ended live)
+        return activeChecks === 2;
+      },
+      pushFrame: async (frame) => {
+        pushedHangup.push(frame);
+      },
+      onNotice: (m) => noticesHangup.push(m),
+    });
+    assert.deepEqual(hangupRes, { sent: 1, aborted: true, reason: "live_ended" });
+    assert.deepEqual(pushedHangup, ["a"]);
+    assert.match(noticesHangup[1], /Stopped sending remaining video frames/);
+
+    // 5. Unmount / superseding upload mid-loop after frame 1 -> aborts cleanly
+    let cancelled = false;
+    const pushedCancel: string[] = [];
+    const cancelMidRes = await dispatchVideoAttachment({
+      fileName: "unmount.mp4",
+      frames: ["x", "y", "z"],
+      isCancelled: () => cancelled,
+      getLiveActive: () => true,
+      pushFrame: async (frame) => {
+        pushedCancel.push(frame);
+        cancelled = true;
+      },
+    });
+    assert.deepEqual(cancelMidRes, { sent: 1, aborted: true, reason: "cancelled" });
+    assert.deepEqual(pushedCancel, ["x"]);
   });
 });

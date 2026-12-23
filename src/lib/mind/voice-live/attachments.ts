@@ -479,3 +479,55 @@ export function dispatchDictateToggle(params: {
   params.onDictateToggle?.();
   return { allowed: true };
 }
+
+export type VideoAttachmentAbortReason = "empty" | "cancelled" | "live_ended";
+
+export type VideoAttachmentResult =
+  | { sent: number; aborted: false }
+  | { sent: number; aborted: true; reason: VideoAttachmentAbortReason };
+
+/**
+ * Dispatch sampled video frames (up to `maxFrames`, default 3) into the live
+ * vision fallback without leaking past unmount, overlapping newer video
+ * uploads, or restarting a live session that the user ended mid-loop.
+ */
+export async function dispatchVideoAttachment(params: {
+  fileName: string;
+  frames: readonly string[];
+  maxFrames?: number;
+  isCancelled: () => boolean;
+  getLiveActive: () => boolean;
+  pushFrame: (frameBase64: string, caption: string) => Promise<void>;
+  onNotice?: (message: string) => void;
+}): Promise<VideoAttachmentResult> {
+  if (params.frames.length === 0) {
+    return { sent: 0, aborted: true, reason: "empty" };
+  }
+  if (params.isCancelled()) {
+    return { sent: 0, aborted: true, reason: "cancelled" };
+  }
+
+  params.onNotice?.(`Sampled ${params.frames.length} video frame(s).`);
+
+  const maxFrames = Math.max(1, params.maxFrames ?? 3);
+  const batch = params.frames.slice(0, maxFrames);
+  let sent = 0;
+  let wasLiveActive = params.getLiveActive();
+
+  for (let i = 0; i < batch.length; i += 1) {
+    if (params.isCancelled()) {
+      return { sent, aborted: true, reason: "cancelled" };
+    }
+    if (i > 0 && wasLiveActive && !params.getLiveActive()) {
+      params.onNotice?.("Stopped sending remaining video frames because live voice ended.");
+      return { sent, aborted: true, reason: "live_ended" };
+    }
+    await params.pushFrame(batch[i], `Video frame from ${params.fileName}`);
+    sent += 1;
+    if (params.getLiveActive()) {
+      wasLiveActive = true;
+    }
+  }
+
+  return { sent, aborted: false };
+}

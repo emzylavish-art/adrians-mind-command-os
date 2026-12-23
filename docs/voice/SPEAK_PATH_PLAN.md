@@ -2636,3 +2636,27 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (pipecat: 385.0 ms, pipecat: 10.1 ms, whisper_loop: 1.7 ms, xai_realtime: 0.3 ms, whisper_loop: 45.9 ms).
 - **Honest scope note**: Cycle 500 unit tests run in Node without a mounted React DOM; the live loopback tests inside the 94-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 9.9% < 90%; not pushed).
+
+
+### Cycle 501 (20261223T224505Z) — `handleVideoFiles` Mid-Loop Abort / Input-Reset & `useLiveVoiceSession` Async Config Coordinator Hardening
+- **Fixes**:
+  - `src/lib/mind/voice-live/attachments.ts`:
+    1. Added `dispatchVideoAttachment(params)` (`VideoAttachmentAbortReason`, `VideoAttachmentResult`) to drive sampled video frame dispatch (capped at 3 frames by default) with early abort on component unmount / superseding video upload (`isCancelled()`) and early abort if the user ends the live call mid-loop after live became active (preventing frame 2 from accidentally restarting a call the user just hung up).
+  - `src/components/mind/live-voice-bar/live-voice-bar.tsx`:
+    1. Added `mountedRef` and `videoDispatchSeqRef` (incremented on each new `handleVideoFiles`, `endEverything()`, and unmount).
+    2. Wired `handleVideoFiles()` through `dispatchVideoAttachment()` inside `try / catch / finally` so `videoInputRef.current.value` is always reset even on validation or sampling failures, and unmounted/superseded/hung-up loops stop cleanly.
+    3. Moved `handlePhotoFiles()` and `handleTextFiles()` validation inside `try / finally` (with `mountedRef` checks) so failed validations also reset `photoInputRef` and `fileInputRef`.
+  - `src/lib/mind/voice-live/transport-selector.ts`:
+    1. Added `createLatestWinsConfigLane()` and `createSessionConfigCoordinator()` to serialize overlapping async runtime config writes (`setPipelineMode`, `setPipecatWsUrl`, `setWireSampleRate`) with latest-wins coalescing (rapid A -> B -> C runs A then C with max concurrency 1) and clean `dispose()` teardown that drops queued work and blocks post-unmount execution.
+  - `src/lib/mind/voice-live/use-live-voice-session.ts`:
+    1. Added `mountedRef` and `configCoordinatorRef` (`createSessionConfigCoordinator()`).
+    2. Guarded all `VoiceTransportController` state/transcript/error callbacks with `mountedRef.current` so unmount teardown never writes to unmounted React state.
+    3. Wired `setPipelineMode`, `setPipecatWsUrl`, and `setWireSampleRate` through `configCoordinatorRef` so rapid overlapping clicks serialize cleanly and post-unmount `setPipelineMode` calls never instantiate an orphan `VoiceTransportController`.
+- **Tests**:
+  - `src/lib/mind/voice-live/attachments.test.ts`: Added 1 deterministic unit test covering `dispatchVideoAttachment()` (empty frames, pre-loop unmount cancellation, 5->3 frame cap, user-ended-live mid-loop abort without restart, mid-loop unmount/supersede abort).
+  - `src/lib/mind/voice-live/transport-selector.test.ts`: Added 1 deterministic unit test covering `createSessionConfigCoordinator()` (overlapping A -> B -> C serialization & coalescing with max concurrency 1, mid-flight `dispose()` dropping queued work cleanly, post-unmount no-op across lanes).
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice-live/attachments.test.ts src/lib/mind/voice-live/live-session.test.ts src/components/mind/live-voice-bar/settings-popover.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **96/96 passed across 9 suites in 64.37 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 390.2 ms, `pipecat_ws` 10.0 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.4 ms).
+- **Honest scope note**: Cycle 501 unit tests run in Node without a mounted React DOM; the live loopback tests inside the 96-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 10.2% < 90%; not pushed).

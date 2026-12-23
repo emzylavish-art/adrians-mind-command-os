@@ -17,6 +17,7 @@ import {
   dispatchDictateToggle,
   dispatchStartSpeak,
   dispatchTextFileAttachment,
+  dispatchVideoAttachment,
   dispatchVisionAttachment,
   ensureLiveSession,
   validateAttachment,
@@ -137,6 +138,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
 
   const endEverything = useCallback(() => {
     stopScreen();
+    videoDispatchSeqRef.current += 1;
     live.end();
     setAttachOpen(false);
     setSettingsOpen(false);
@@ -158,7 +160,12 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     if (!live.active) stopScreen();
   }, [live.active, stopScreen]);
 
+  const mountedRef = useRef(true);
+  const videoDispatchSeqRef = useRef(0);
+
   useEffect(() => () => {
+    mountedRef.current = false;
+    videoDispatchSeqRef.current += 1;
     stopScreen();
     wsConfigGuardRef.current.dispose();
   }, [stopScreen]);
@@ -342,15 +349,15 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const handlePhotoFiles = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    const check = validateAttachment(file, "photo");
-    if (!check.ok) {
-      setAttachMsg(check.error);
-      return;
-    }
     try {
+      const check = validateAttachment(file, "photo");
+      if (!check.ok) {
+        setAttachMsg(check.error);
+        return;
+      }
       await pushVisionFallback(await fileToBase64(file), `Photo: ${file.name}`);
     } catch {
-      setAttachMsg("Could not read that photo.");
+      if (mountedRef.current) setAttachMsg("Could not read that photo.");
     } finally {
       if (photoInputRef.current) photoInputRef.current.value = "";
     }
@@ -359,33 +366,47 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const handleVideoFiles = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    const check = validateAttachment(file, "video");
-    if (!check.ok) {
-      setAttachMsg(check.error);
-      return;
+    const seq = ++videoDispatchSeqRef.current;
+    const isCancelled = () => !mountedRef.current || videoDispatchSeqRef.current !== seq;
+    try {
+      const check = validateAttachment(file, "video");
+      if (!check.ok) {
+        setAttachMsg(check.error);
+        return;
+      }
+      const sampled = await sampleVideoFrames(file, MAX_VIDEO_FRAMES);
+      if (isCancelled()) return;
+      if (!sampled.ok) {
+        setAttachMsg(sampled.error);
+        return;
+      }
+      await dispatchVideoAttachment({
+        fileName: file.name,
+        frames: sampled.frames,
+        maxFrames: 3,
+        isCancelled,
+        getLiveActive: () => liveStateRef.current.active,
+        pushFrame: (frame, caption) => pushVisionFallback(frame, caption),
+        onNotice: props.onNotice,
+      });
+    } catch {
+      if (mountedRef.current) setAttachMsg("Could not read that video.");
+    } finally {
+      if (videoInputRef.current) videoInputRef.current.value = "";
     }
-    const sampled = await sampleVideoFrames(file, MAX_VIDEO_FRAMES);
-    if (!sampled.ok) {
-      setAttachMsg(sampled.error);
-      return;
-    }
-    props.onNotice?.(`Sampled ${sampled.frames.length} video frame(s).`);
-    for (const frame of sampled.frames.slice(0, 3)) {
-      await pushVisionFallback(frame, `Video frame from ${file.name}`);
-    }
-    if (videoInputRef.current) videoInputRef.current.value = "";
   };
 
   const handleTextFiles = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
-    const check = validateAttachment(file, "files");
-    if (!check.ok) {
-      setAttachMsg(check.error);
-      return;
-    }
     try {
+      const check = validateAttachment(file, "files");
+      if (!check.ok) {
+        setAttachMsg(check.error);
+        return;
+      }
       const text = await readTextFile(file, MAX_TEXT_FILE_CHARS);
+      if (!mountedRef.current) return;
       dispatchTextFileAttachment({
         fileName: file.name,
         text,
@@ -395,7 +416,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
         onNotice: props.onNotice,
       });
     } catch {
-      setAttachMsg("Could not read that file.");
+      if (mountedRef.current) setAttachMsg("Could not read that file.");
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = "";
     }

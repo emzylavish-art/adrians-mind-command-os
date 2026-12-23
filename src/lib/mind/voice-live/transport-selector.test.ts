@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import {
   VoiceTransportController,
+  createSessionConfigCoordinator,
   isValidPipecatWireSampleRate,
   pipelineModeBadge,
   probePipecatWsHealth,
@@ -7721,5 +7722,116 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.equal(afterEndXai.native, false);
     assert.equal(afterEndXai.captionSent, false);
     assert.equal(xaiAttachCalls, 0);
+  });
+
+  it("createSessionConfigCoordinator serializes overlapping config writes (latest-wins) and blocks post-unmount calls", async () => {
+    const coord = createSessionConfigCoordinator();
+
+    // 1. Overlapping setPipelineMode: A -> B -> C while A is in flight coalesces B and runs A then C sequentially
+    let modeInflight = 0;
+    let maxModeConcurrency = 0;
+    const modeApplied: PipelineMode[] = [];
+    let releaseA: (() => void) | null = null;
+    const makeRes = (mode: PipelineMode): VoiceTransportResolution => ({
+      requestedMode: mode,
+      activeMode: mode,
+      transport: transportForPipelineMode(mode),
+      fallbackReason: null,
+    });
+    const fallbackRes = makeRes("pipecat");
+
+    const pA = coord.pipelineMode.run(
+      "pipecat",
+      async (m) => {
+        modeInflight += 1;
+        maxModeConcurrency = Math.max(maxModeConcurrency, modeInflight);
+        modeApplied.push(m);
+        await new Promise<void>((r) => { releaseA = r; });
+        modeInflight -= 1;
+        return makeRes(m);
+      },
+      () => fallbackRes,
+    );
+    const pB = coord.pipelineMode.run(
+      "whisper_loop",
+      async (m) => {
+        modeInflight += 1;
+        maxModeConcurrency = Math.max(maxModeConcurrency, modeInflight);
+        modeApplied.push(m);
+        modeInflight -= 1;
+        return makeRes(m);
+      },
+      () => fallbackRes,
+    );
+    const pC = coord.pipelineMode.run(
+      "xai_realtime",
+      async (m) => {
+        modeInflight += 1;
+        maxModeConcurrency = Math.max(maxModeConcurrency, modeInflight);
+        modeApplied.push(m);
+        modeInflight -= 1;
+        return makeRes(m);
+      },
+      () => fallbackRes,
+    );
+
+    releaseA!();
+    const [rA, rB, rC] = await Promise.all([pA, pB, pC]);
+    assert.equal(maxModeConcurrency, 1);
+    assert.deepEqual(modeApplied, ["pipecat", "xai_realtime"]);
+    assert.equal(rA.activeMode, "pipecat");
+    assert.equal(rB.activeMode, "xai_realtime");
+    assert.equal(rC.activeMode, "xai_realtime");
+
+    // 2. Overlapping setPipecatWsUrl + dispose mid-flight drops queued URL cleanly without running it
+    const urlsApplied: string[] = [];
+    let releaseUrl1: (() => void) | null = null;
+    const u1 = coord.pipecatWsUrl.run(
+      "ws://127.0.0.1:8765/ws",
+      async (u) => {
+        urlsApplied.push(u);
+        await new Promise<void>((r) => { releaseUrl1 = r; });
+        return u;
+      },
+      () => "ws://fallback/ws",
+    );
+    const u2 = coord.pipecatWsUrl.run(
+      "ws://127.0.0.1:9999/ws",
+      async (u) => {
+        urlsApplied.push(u);
+        return u;
+      },
+      () => "ws://fallback/ws",
+    );
+
+    // Unmount while u1 is in flight and u2 is queued
+    coord.dispose();
+    assert.equal(coord.isDisposed(), true);
+    assert.equal(await u2, "ws://fallback/ws");
+    releaseUrl1!();
+    assert.equal(await u1, "ws://127.0.0.1:8765/ws");
+    assert.deepEqual(urlsApplied, ["ws://127.0.0.1:8765/ws"]);
+
+    // 3. Post-unmount calls on all three lanes never invoke apply (no orphan session creation)
+    let postUnmountCalls = 0;
+    const afterMode = await coord.pipelineMode.run(
+      "whisper_loop",
+      async () => {
+        postUnmountCalls += 1;
+        return makeRes("whisper_loop");
+      },
+      () => fallbackRes,
+    );
+    const afterRate = await coord.wireSampleRate.run(
+      8000,
+      async () => {
+        postUnmountCalls += 1;
+        return 8000;
+      },
+      () => 16000,
+    );
+    assert.equal(postUnmountCalls, 0);
+    assert.equal(afterMode.activeMode, "pipecat");
+    assert.equal(afterRate, 16000);
   });
 });

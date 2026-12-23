@@ -795,3 +795,153 @@ export class VoiceTransportController {
     return this.currentWireSampleRate;
   }
 }
+
+export type LatestWinsConfigLane<T, R> = {
+  run: (value: T, apply: (v: T) => Promise<R>, onDisposed: () => R) => Promise<R>;
+  dispose: () => void;
+  isDisposed: () => boolean;
+};
+
+/**
+ * Serializes async configuration updates so rapid overlapping calls (A -> B -> C)
+ * never run concurrently against the same VoiceTransportController, coalesce
+ * superseded intermediate values (running A then C), and no-op cleanly after
+ * component unmount / disposal.
+ */
+export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
+  let disposed = false;
+  let inflight = false;
+  let pending: {
+    value: T;
+    apply: (v: T) => Promise<R>;
+    onDisposed: () => R;
+    waiters: Array<{ resolve: (r: R) => void; reject: (err: unknown) => void }>;
+  } | null = null;
+
+  const drain = async (
+    firstValue: T,
+    firstApply: (v: T) => Promise<R>,
+    firstOnDisposed: () => R,
+    firstWaiters: Array<{ resolve: (r: R) => void; reject: (err: unknown) => void }>,
+  ) => {
+    let curValue = firstValue;
+    let curApply = firstApply;
+    let curOnDisposed = firstOnDisposed;
+    let curWaiters = firstWaiters;
+
+    inflight = true;
+    try {
+      while (true) {
+        let result: R;
+        try {
+          result = disposed ? curOnDisposed() : await curApply(curValue);
+        } catch (err) {
+          for (const w of curWaiters) w.reject(err);
+          if (pending) {
+            const next = pending;
+            pending = null;
+            if (disposed) {
+              const fallback = next.onDisposed();
+              for (const w of next.waiters) w.resolve(fallback);
+              break;
+            }
+            curValue = next.value;
+            curApply = next.apply;
+            curOnDisposed = next.onDisposed;
+            curWaiters = next.waiters;
+            continue;
+          }
+          break;
+        }
+        for (const w of curWaiters) w.resolve(result);
+        if (!pending) break;
+        const next = pending;
+        pending = null;
+        if (disposed) {
+          const fallback = next.onDisposed();
+          for (const w of next.waiters) w.resolve(fallback);
+          break;
+        }
+        curValue = next.value;
+        curApply = next.apply;
+        curOnDisposed = next.onDisposed;
+        curWaiters = next.waiters;
+      }
+    } finally {
+      inflight = false;
+    }
+  };
+
+  return {
+    run(value, apply, onDisposed) {
+      if (disposed) {
+        return Promise.resolve(onDisposed());
+      }
+      return new Promise<R>((resolve, reject) => {
+        if (!inflight) {
+          void drain(value, apply, onDisposed, [{ resolve, reject }]);
+          return;
+        }
+        if (pending) {
+          pending.value = value;
+          pending.apply = apply;
+          pending.onDisposed = onDisposed;
+          pending.waiters.push({ resolve, reject });
+        } else {
+          pending = {
+            value,
+            apply,
+            onDisposed,
+            waiters: [{ resolve, reject }],
+          };
+        }
+      });
+    },
+    dispose() {
+      disposed = true;
+      if (pending) {
+        const dropped = pending;
+        pending = null;
+        const fallback = dropped.onDisposed();
+        for (const w of dropped.waiters) w.resolve(fallback);
+      }
+    },
+    isDisposed() {
+      return disposed;
+    },
+  };
+}
+
+export type SessionConfigCoordinator = {
+  pipelineMode: LatestWinsConfigLane<PipelineMode, VoiceTransportResolution>;
+  pipecatWsUrl: LatestWinsConfigLane<string, string>;
+  wireSampleRate: LatestWinsConfigLane<PipecatWireSampleRate, PipecatWireSampleRate>;
+  dispose: () => void;
+  isDisposed: () => boolean;
+};
+
+/**
+ * Coordinates the three async runtime configuration setters exposed by
+ * `useLiveVoiceSession` (`setPipelineMode`, `setPipecatWsUrl`, `setWireSampleRate`)
+ * with latest-wins serialization and unmount disposal.
+ */
+export function createSessionConfigCoordinator(): SessionConfigCoordinator {
+  const pipelineMode = createLatestWinsConfigLane<PipelineMode, VoiceTransportResolution>();
+  const pipecatWsUrl = createLatestWinsConfigLane<string, string>();
+  const wireSampleRate = createLatestWinsConfigLane<PipecatWireSampleRate, PipecatWireSampleRate>();
+  let disposed = false;
+  return {
+    pipelineMode,
+    pipecatWsUrl,
+    wireSampleRate,
+    dispose() {
+      disposed = true;
+      pipelineMode.dispose();
+      pipecatWsUrl.dispose();
+      wireSampleRate.dispose();
+    },
+    isDisposed() {
+      return disposed;
+    },
+  };
+}
