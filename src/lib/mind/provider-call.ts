@@ -221,8 +221,9 @@ export async function callConfiguredProvider(input: {
     return { dispatched: false, ok: false, text: "", error: input.id + " dispatch could not be recorded locally. Nothing was sent." };
   }
   let response: Awaited<ReturnType<FetchLike>>;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000);
   try {
-    response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000) });
+    response = await input.fetch(target.url, { method: "POST", redirect: "error", ...target.init, signal: requestSignal });
   } catch (caught) {
     // The caller's own stop is not an outage; a timeout or failed transport is.
     if (input.signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits?.success(circuitKey);
@@ -230,10 +231,10 @@ export async function callConfiguredProvider(input: {
     const backoff = adaptiveBackoffMs({ attempt: 1, baseMs: input.backoffBaseMs, maxMs: input.backoffMaxMs, rng: input.rng });
     return { ok: false, text: "", dispatched: true, retryAfterMs: backoff, error: input.id + " could not be reached. Nothing was substituted." };
   }
-  if (circuits) {
-    // Record the outcome; non-retryable 4xx never trips the breaker.
-    if (response.ok) circuits.success(circuitKey);
-    else circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
+  if (circuits && !response.ok) {
+    // Non-retryable 4xx never trips the breaker; successful responses settle
+    // only after their body has been consumed.
+    circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.headers?.get("retry-after") ?? null });
   }
   let errorModel: string | undefined;
   let errorMetadata: unknown = null;
@@ -263,11 +264,26 @@ export async function callConfiguredProvider(input: {
       const payload = input.id === "anthropic" && event.type === "message_start" ? event.message : event;
       responseReceipt = mergeProviderReceipt(responseReceipt, readProviderReceipt(input.id, payload, response.headers));
     });
+    if (circuits) {
+      const timedOut = requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
+      if (timedOut) circuits.failure(circuitKey, { status: null });
+      else circuits.success(circuitKey);
+    }
     return parsed.ok ? { dispatched: true, executionLocation: "hosted", ok: true, text: parsed.text, ...responseReceipt, usage: parsed.usage ?? responseReceipt.usage, model: parsed.model, delivery: "streamed", error: "" }
       : { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, delivery: "streamed", error: parsed.error };
   }
+  let raw: string;
   try {
-    const raw = await response.text();
+    raw = await response.text();
+  } catch (caught) {
+    if (circuits) {
+      if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(circuitKey, { status: null });
+      else circuits.success(circuitKey);
+    }
+    return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: input.id + " returned an unreadable response." };
+  }
+  circuits?.success(circuitKey);
+  try {
     if (raw.length > 500_000) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: input.id + " returned a response larger than the supported limit." };
     const payload = JSON.parse(raw);
     const parsed = payload && typeof payload === "object" ? extractAssistantText(input.id, payload) : "";
@@ -356,18 +372,18 @@ export async function routeSelectedModel(input: {
       return { ...route, dispatched: false, ok: false, text: "", error: "The local model dispatch could not be recorded. Nothing was sent.", model: "model unknown" };
     }
     let response: Awaited<ReturnType<FetchLike>>;
+    const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000);
     try {
-      response = await input.fetch(url, { method: "POST", redirect: "error", signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
+      response = await input.fetch(url, { method: "POST", redirect: "error", signal: requestSignal, headers: { "content-type": "application/json" }, body: JSON.stringify({ model: input.env.OLLAMA_MODEL || "local", prompt, ...(input.systemPrompt ? { system: input.systemPrompt } : {}), ...(nativeOllama ? { stream: Boolean(input.onDelta), ...(controls.controls.answerTokens === undefined ? {} : { options: { num_predict: controls.controls.answerTokens } }) } : {}) }) });
     } catch (caught) {
       // A caller stop is not an outage; a timeout or failed transport is.
       if (input.signal?.aborted && !(caught instanceof Error && caught.name === "TimeoutError")) circuits?.success(circuitKey);
       else if (circuits) circuits.failure(circuitKey, { status: null });
       return { ...route, dispatched: true, ok: false, text: "", error: "Local model runner could not be reached. Nothing was substituted.", model: "model unknown" };
     }
-    if (circuits) {
-      // Record the outcome; non-retryable 4xx never trips the breaker.
-      if (response.ok) circuits.success(circuitKey);
-      else circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+    if (circuits && !response.ok) {
+      // Non-retryable 4xx never trips the breaker; 2xx settles after body read.
+      circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
     }
     const responseReceipt = readProviderReceipt("ollama", null, response.headers);
     if (!response.ok) {
@@ -379,9 +395,27 @@ export async function routeSelectedModel(input: {
       return { ...route, dispatched: true, ok: false, text: "", ...readProviderReceipt("ollama", payload, response.headers),
         error: "Local model runner returned HTTP " + response.status + ". Nothing was substituted.", model: reportedModel(payload?.model) };
     }
-    if (nativeOllama && input.onDelta && response.body) return { ...await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers), ...route, dispatched: true };
+    if (nativeOllama && input.onDelta && response.body) {
+      const streamed = await consumeOllamaStream({ getReader: () => response.body!.getReader() }, input.onDelta, response.headers);
+      if (circuits) {
+        const timedOut = requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError";
+        if (timedOut) circuits.failure(circuitKey, { status: null });
+        else circuits.success(circuitKey);
+      }
+      return { ...streamed, ...route, dispatched: true };
+    }
+    let raw: string;
     try {
-      const raw = await response.text();
+      raw = await response.text();
+    } catch (caught) {
+      if (circuits) {
+        if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(circuitKey, { status: null });
+        else circuits.success(circuitKey);
+      }
+      return { ...route, dispatched: true, ok: false, text: "", ...responseReceipt, error: "Local model runner returned an unreadable response.", model: "model unknown" };
+    }
+    circuits?.success(circuitKey);
+    try {
       if (raw.length > 500_000) return { ...route, dispatched: true, ok: false, text: "", ...responseReceipt, error: "Local model runner returned a response larger than the supported limit.", model: "model unknown" };
       const json = JSON.parse(raw) as { text?: unknown; response?: unknown; model?: unknown };
       const text = typeof json?.text === "string" ? json.text.trim() : nativeOllama && typeof json?.response === "string" ? json.response.trim() : "";
