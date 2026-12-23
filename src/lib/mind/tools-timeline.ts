@@ -119,6 +119,7 @@ export function connectedServicesRail(input: {
   grokConfigured: boolean | null;
   notionState?: string | null;
   mcpConnected: boolean;
+  mcpListStatus?: "loading" | "ready" | "unauthenticated" | "error";
 }): RailService[] {
   const grok =
     input.grokConfigured === true
@@ -135,7 +136,7 @@ export function connectedServicesRail(input: {
     notion,
     { name: "Gmail", state: "Not connected", tone: "danger" },
     { name: "Local computer", state: "Not paired", tone: "danger" },
-    { name: "MCP", state: input.mcpConnected ? "Connected" : "Not connected", tone: input.mcpConnected ? "ok" : "danger" },
+    { name: "MCP", state: input.mcpListStatus === "loading" ? "Checking saved servers" : input.mcpListStatus === "unauthenticated" ? "Sign in to check" : input.mcpListStatus === "error" ? "Status unavailable" : input.mcpConnected ? "Connected" : "No connected server reported", tone: input.mcpListStatus && input.mcpListStatus !== "ready" ? "muted" : input.mcpConnected ? "ok" : "muted" },
     { name: "Web search", state: capabilityWord(CAPABILITIES.find((item) => item.id === "research")?.status ?? "unconfigured"), tone: "warn" },
   ];
 }

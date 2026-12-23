@@ -26,3 +26,12 @@ test("Chat does not present stale MCP connections as live while the list is unav
   assert.equal(evaluate({ status: "ready" }, [{ state: "disconnected" }]), false);
   assert.equal(evaluate({ status: "ready" }, []), false);
 });
+
+test("Chat passes the list state through and exposes connection details in chat settings", () => {
+  assert.match(source, /mcpListStatus:\s*mcpSavedListState\.status/);
+  const pane = readFileSync(new URL("../src/components/mind/chat-pane.tsx", import.meta.url), "utf8");
+  const settings = pane.slice(pane.indexOf('<details id="thread-chat-settings"'), pane.indexOf('data-testid="conversation-scroll-area"'));
+  assert.match(settings, /<ChatConnectionsRail connectedServices=\{connectedServices\} systemStatus=\{systemStatus\}/);
+  const styles = readFileSync(new URL("../src/components/mind/conversation-style-settings.tsx", import.meta.url), "utf8");
+  assert.match(styles, /<h2 className="text-sm font-semibold">Browse built-in styles<\/h2>/);
+});

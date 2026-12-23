@@ -73,22 +73,23 @@ export function ChatConnectionsRail({
   connectedServices: Array<{ name: string; state: string; tone: string }>;
   systemStatus: { rows: Array<{ name: string; state: string; ok: boolean }> };
 }) {
-  if (!connectedServices.some((item) => item.tone === "ok") && !systemStatus.rows.some((row) => row.ok)) return null;
+  const visibleServices = connectedServices.filter((item) => item.tone === "ok" || item.name === "MCP");
+  if (!visibleServices.length && !systemStatus.rows.some((row) => row.ok)) return null;
   return (
     <details className="rail-pack">
       <summary>Connections</summary>
       <section className="glass-panel rounded-panel p-3 text-sm" data-testid="connected-services-rail">
-        <p className="font-semibold">Connected Services</p>
+        <p className="font-semibold">Service status</p>
         <ul className="mt-2 space-y-2">
-          {connectedServices.filter((item) => item.tone === "ok").map((item) => (
-            <li key={item.name} className="flex items-center justify-between gap-2 text-xs">
+          {visibleServices.map((item) => (
+            <li key={item.name} className="flex min-w-0 items-center justify-between gap-2 break-words text-xs">
               <span>{item.name}</span>
               <span className={item.tone === "ok" ? "text-ok" : item.tone === "danger" ? "text-danger" : "text-muted"}>{item.state}</span>
             </li>
           ))}
         </ul>
       </section>
-      <section className="glass-panel rounded-panel p-3 text-sm" data-testid="system-status-rail">
+      {systemStatus.rows.some((row) => row.ok) && <section className="glass-panel rounded-panel p-3 text-sm" data-testid="system-status-rail">
         <p className="font-semibold">System Status</p>
         <ul className="mt-2 space-y-2">
           {systemStatus.rows.filter((row) => row.ok).map((row) => (
@@ -98,7 +99,7 @@ export function ChatConnectionsRail({
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
     </details>
   );
 }

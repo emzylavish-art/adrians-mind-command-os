@@ -89,3 +89,12 @@ describe("chat rail binding", () => {
     assert.equal(status.rows.find((row) => row.name === "Database URL")?.state, "Not configured");
   });
 });
+
+it("MCP rail distinguishes list state from a connection result", () => {
+  const mcp = (status: "loading" | "ready" | "unauthenticated" | "error", connected: boolean) => connectedServicesRail({ grokConfigured: null, mcpConnected: connected, mcpListStatus: status }).find(item => item.name === "MCP");
+  assert.deepEqual(mcp("loading", true), { name: "MCP", state: "Checking saved servers", tone: "muted" });
+  assert.equal(mcp("error", true)?.state, "Status unavailable");
+  assert.equal(mcp("unauthenticated", true)?.state, "Sign in to check");
+  assert.equal(mcp("ready", false)?.state, "No connected server reported");
+  assert.equal(mcp("ready", true)?.state, "Connected");
+});

@@ -544,6 +544,7 @@ export function ChatPane({
         </div>
         <details id="thread-chat-settings" className="thread-chat-settings" open={chatSettingsOpen}>
            <summary onClick={(event) => { event.preventDefault(); onChatSettingsToggle(!chatSettingsOpen); }}>Chat settings</summary>
+            <ChatConnectionsRail connectedServices={connectedServices} systemStatus={systemStatus} />
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
            <div className="mt-2">
@@ -1129,7 +1130,6 @@ export function ChatPane({
         </section>
         <ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} />
         </details>
-        <ChatConnectionsRail connectedServices={connectedServices} systemStatus={systemStatus} />
         <section className="glass-panel rounded-panel p-3 text-sm">
           <p className="font-semibold">{active?.title ?? "New session"}</p>
           <p className="text-xs text-muted">On this device · Memory {memoryChoice}</p>
