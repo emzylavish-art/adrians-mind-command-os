@@ -455,7 +455,7 @@ test("Speak emergency control still requests protection when local cleanup throw
 test("emergency stop locally blocks and synchronizes despite voice shutdown failure", async () => {
   const wsRef = { current: { halted: false, schedules: [{ enabled: true }] } }, sync = [], notices = [], requests = [];
   const context = {
-    stopVoiceSession: () => { throw Error("fixture audio failure"); }, clearedStop: { current: true }, wsRef,
+    stopServerDictation: () => true, cancelBrowserDictation: () => true, stopVoiceSession: () => { throw Error("fixture audio failure"); }, clearedStop: { current: true }, wsRef,
     turnAbort: { current: null }, agentAbort: { current: null }, turnOwner: { current: "owner" }, stopSyncFlight: { current: null },
     setError: () => {}, setWs: (fn) => { wsRef.current = fn(wsRef.current); }, pushAudit: (ws) => ws, haltFleet: (ws) => ws,
     setStopSync: (value) => sync.push(value), setNotice: (value) => notices.push(value),
@@ -499,7 +499,7 @@ test("voice stop attempts session close even when playback cleanup throws", () =
 
 test("emergency stop reports a voice cleanup failure returned without throwing", async () => {
   const wsRef = { current: { halted: false, schedules: [] } }, sync = [];
-  const context = { stopVoiceSession: () => false, clearedStop: { current: true }, wsRef, turnAbort: { current: null }, agentAbort: { current: null }, turnOwner: { current: "owner" }, stopSyncFlight: { current: null }, setError: () => {}, setWs: (fn) => { wsRef.current = fn(wsRef.current); }, pushAudit: (ws) => ws, haltFleet: (ws) => ws, setStopSync: (value) => sync.push(value), setNotice: () => {}, setExecutionHalt: async () => ({ ok: true }) };
+  const context = { stopServerDictation: () => true, cancelBrowserDictation: () => true, stopVoiceSession: () => false, clearedStop: { current: true }, wsRef, turnAbort: { current: null }, agentAbort: { current: null }, turnOwner: { current: "owner" }, stopSyncFlight: { current: null }, setError: () => {}, setWs: (fn) => { wsRef.current = fn(wsRef.current); }, pushAudit: (ws) => ws, haltFleet: (ws) => ws, setStopSync: (value) => sync.push(value), setNotice: () => {}, setExecutionHalt: async () => ({ ok: true }) };
   await callback(commandSource, "pressEmergencyStop", context)();
   assert.equal(wsRef.current.halted, true); assert.match(sync.at(-1).detail, /Voice shutdown could not be confirmed/);
 });
@@ -748,4 +748,23 @@ test("page interruption during server recorder stop prevents transcription and r
   const finish = callback(commandSource, "finishServerDictation", context)(); assert.equal(capture.pending, true); assert.equal(context.stopServerDictation(), false);
   pending.resolve({ blob: { size: 100 }, mime: "audio/webm" }); await finish;
   assert.deepEqual(calls, ["stop_begin", "stop", "cancel", "track"]); assert.equal(context.serverDictationRef.current, null); assert.equal(capture.pending, false);
+});
+
+test("disabling dictation independently attempts server and browser cleanup and reports failure", () => {
+  for (const failed of ["none", "server", "browser"]) {
+    const calls = [], notices = [], next = { enabled: false }, prefs = { current: { enabled: true } };
+    const context = { preferenceStorage: { setItem: () => calls.push("saved") }, VOICE_PREFS: "prefs", setDictationPrefs: () => {}, dictationPrefsRef: prefs, stopServerDictation: () => { calls.push("server"); if (failed === "server") throw Error("fixture"); return true; }, cancelBrowserDictation: () => { calls.push("browser"); return failed !== "browser"; }, setNotice: value => notices.push(value), setError: value => calls.push(value), window: { dispatchEvent: () => calls.push("event") }, Event: class {} };
+    callback(commandSource, "updateDictationPreferences", context)(next);
+    assert.equal(prefs.current, next); assert.deepEqual(calls, ["saved", "server", "browser", "event"]);
+    assert.equal(notices.length, failed === "none" ? 0 : 1); if (notices.length) assert.match(notices[0], /shutdown is unconfirmed/);
+  }
+});
+
+test("emergency stop requests both dictation cleanups even if either fails", async () => {
+  for (const failed of ["none", "browser", "server"]) {
+    const calls = [], notices = [], wsRef = { current: { halted: false, schedules: [] } };
+    const context = { stopVoiceSession: () => { calls.push("voice"); return true; }, cancelBrowserDictation: () => { calls.push("browser"); if (failed === "browser") throw Error("fixture"); return true; }, stopServerDictation: () => { calls.push("server"); return failed !== "server"; }, clearedStop: { current: true }, wsRef, turnAbort: { current: null }, agentAbort: { current: null }, turnOwner: { current: "owner" }, stopSyncFlight: { current: null }, setError: () => {}, setWs: fn => { wsRef.current = fn(wsRef.current); }, pushAudit: ws => ws, haltFleet: ws => ws, setStopSync: () => {}, setNotice: value => notices.push(value), setExecutionHalt: async () => { calls.push("sync"); return { ok: true }; } };
+    await callback(commandSource, "pressEmergencyStop", context)(); assert.deepEqual(calls, ["voice", "browser", "server", "sync"]); assert.equal(wsRef.current.halted, true);
+    assert.equal(notices.at(-1).includes("Voice shutdown could not be confirmed"), failed !== "none");
+  }
 });

@@ -845,8 +845,9 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
       preferenceStorage.setItem(VOICE_PREFS, JSON.stringify(next));
       setDictationPrefs(next); dictationPrefsRef.current = next;
       if (!next.enabled) {
-        serverDictationRef.current?.cancel(); serverDictationRef.current = null;
-        cancelBrowserDictation(false);
+        let failed = false; try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
+        try { if (!cancelBrowserDictation(false)) failed = true; } catch { failed = true; }
+        if (failed) setNotice("Dictation was disabled, but microphone shutdown is unconfirmed. Check the device.");
       }
       window.dispatchEvent(new Event("adrian-dictation-preferences"));
     } catch { setError("Your browser could not save dictation settings."); }
@@ -5100,13 +5101,13 @@ ${message.content}`;
       setImportChecking(false);
     }
   }
-
   function toggleStop() {
     return wsRef.current.halted && stopConfirmed ? clearEmergencyStop() : pressEmergencyStop();
   }
   async function pressEmergencyStop() {
     let voiceStopFailed = false;
     try { voiceStopFailed = stopVoiceSession() === false; } catch { voiceStopFailed = true; }
+    try { if (!cancelBrowserDictation(false)) voiceStopFailed = true; } catch { voiceStopFailed = true; } try { if (!stopServerDictation()) voiceStopFailed = true; } catch { voiceStopFailed = true; }
     const voiceWarning = voiceStopFailed ? " Voice shutdown could not be confirmed; check the microphone and audio." : "";
     clearedStop.current = false;
     // Block same-frame sends before React publishes the halted state.
@@ -6034,7 +6035,6 @@ ${message.content}`;
     if (statusSignedIn !== true && !localPreview) { setVoiceSignInNotice(true); return false; }
     return true;
   }
-
   function startBrowserDictation() {
     if (!dictationPrefsRef.current.enabled) { setNotice("Dictation is off in Voice settings."); return; }
     if (!voiceCanStart()) return;
