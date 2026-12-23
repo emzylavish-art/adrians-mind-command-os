@@ -28,7 +28,7 @@ export function validateImageAnalysis(input: ImageAnalysisInput): { ok: true; mi
   return { ok: true, mime };
 }
 
-export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLike; circuits?: CircuitRegistry; circuitKey?: string }): Promise<ImageAnalysis> {
+export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLike; circuits?: CircuitRegistry; circuitKey?: string; signal?: AbortSignal }): Promise<ImageAnalysis> {
   const prepared = validateImageAnalysis(input);
   if (!prepared.ok) return prepared;
   const { mime } = prepared;
@@ -43,6 +43,7 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
       };
     }
   }
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     response = await input.fetch("https://api.openai.com/v1/chat/completions", {
@@ -53,7 +54,7 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
         model: IMAGE_ANALYSIS_MODEL,
         messages: [{ role: "user", content: [{ type: "text", text: "Describe this image." }, { type: "image_url", image_url: { url: `data:${mime};base64,${input.imageBase64}` } }] }],
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: requestSignal,
     });
   } catch {
     circuits?.failure(circuitKey, { status: null });
@@ -69,7 +70,9 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
   try {
     raw = await response.text();
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       // Our own deadline aborted the body read: an upstream timeout.
       circuits?.failure(circuitKey, { status: null });
       return { ok: false, analyzed: false, provider: "openai", text: "", error: "The vision request timed out. Nothing was invented." };

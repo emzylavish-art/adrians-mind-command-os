@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A successful OpenAI image-analysis response whose text body read is normalized into another error type must still count as a timeout outage when its effective request signal carries TimeoutError.",
+  "constraints": "Ordinary malformed 2xx image replies remain answered and release half-open trials; existing 30-second deadline, validated image payload, no-fallback behavior, and error contract remain intact.",
+  "sourceOfTruth": "src/lib/mind/image-analyze.ts analyzeImage; src/lib/mind/image-analyze.test.ts; docs/integrations/resilience.md.",
+  "scope": "Compose optional caller signal with the existing 30-second timeout, pass the effective signal to the vision request, and classify body-read failure by caught TimeoutError or signal reason; extend half-open regression.",
+  "acceptanceCriteria": [
+    "A normalized TypeError text-body failure with TimeoutError signal reason yields timeout wording and reopens half-open image-analysis circuit.",
+    "Direct TimeoutError and non-timeout malformed 2xx behaviors remain unchanged.",
+    "Focused image-analysis tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "analyzeImage accepts an optional AbortSignal and composes it with its 30-second request deadline. It uses the effective signal for fetch and inspects it in the response.text catch, counting a TimeoutError reason as an outage even when the reader throws TypeError. Extended the deterministic half-open timeout test.",
+    "files": [
+      "src/lib/mind/image-analyze.ts",
+      "src/lib/mind/image-analyze.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/image-analyze.test.ts -> 6 pass, 0 fail",
+    "Pre-fix proof: restore prior image-analyze.ts -> body-timeout test reports unreadable reply and fails (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Optional cancellation signal does not affect the existing default timeout. Only explicit TimeoutError reasons are outages; other unreadable 2xx replies remain answered."
+}

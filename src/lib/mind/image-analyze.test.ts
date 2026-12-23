@@ -149,5 +149,18 @@ describe("image analysis body-read timeout", () => {
     assert.equal(result.analyzed, false);
     assert.match(result.error, /timed out/);
     assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as Parameters<typeof analyzeImage>[0]["fetch"];
+    const normalized = await analyzeImage({ name: "dock.png", bytes: 100, imageBase64, visionKey: "vision-key", fetch: normalizedAbort, circuits, circuitKey: key, signal: controller.signal });
+    assert.match(normalized.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout abort must reopen the half-open vision trial");
   });
 });
