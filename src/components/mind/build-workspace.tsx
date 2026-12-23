@@ -244,6 +244,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [newFileName, setNewFileName] = useState("");
   const [browserFrame, setBrowserFrame] = useState("");
   const [browserNotice, setBrowserNotice] = useState("");
+  const browserFlight = useRef(false);
+  const browserReview = useRef(false);
+  const [browserBusy, setBrowserBusy] = useState(false);
+  const [browserNeedsReview, setBrowserNeedsReview] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
   const [selectedFile, setSelectedFile] = useState("");
   const [tabs, setTabs] = useState<string[]>([]);
@@ -418,33 +422,56 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function closeCodingBrowser() {
+    if (browserFlight.current || browserReview.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    browserFlight.current = true; setBrowserBusy(true);
+    const generation = workScope.current.generation;
+    const current = () => mounted.current && planOwner.current === props.ownerId && workScope.current.generation === generation;
     try {
-      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "DELETE", credentials: "include" });
-      if (!response.ok) throw new Error("Close failed");
+      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "DELETE", credentials: "include", signal: AbortSignal.timeout(30_000) });
+      const data: unknown = await response.json();
+      if (!current()) return;
+      if (!response.ok || !data || typeof data !== "object" || (data as { ok?: unknown }).ok !== true || (data as { closed?: unknown }).closed !== true) throw new Error(typeof (data as { error?: unknown } | null)?.error === "string" ? (data as { error: string }).error : "Close response could not be verified.");
       setBrowserFrame("");
-      setBrowserNotice("Coding browser closed.");
-    } catch {
-      setBrowserNotice("Could not verify that the coding browser closed.");
-    }
+      setBrowserNotice("The server reported the coding browser closed.");
+    } catch (error) {
+      if (current()) { browserReview.current = true; setBrowserNeedsReview(true); setBrowserNotice(`${error instanceof Error ? error.message : "Close request failed."} The coding browser close outcome is unconfirmed. Check its status before trying another action.`); }
+    } finally { browserFlight.current = false; if (current()) setBrowserBusy(false); }
   }
 
   async function openCodingBrowser() {
-    setPanel("browser");
-    if (browserFrame) return;
-    setBrowserNotice("Opening the coding browser on this computer.");
+    if (browserFlight.current || browserReview.current || browserFrame || !mounted.current || planOwner.current !== props.ownerId || haltedRef.current) return;
+    browserFlight.current = true; setBrowserBusy(true);
+    const generation = workScope.current.generation;
+    const current = () => mounted.current && planOwner.current === props.ownerId && workScope.current.generation === generation;
+    setBrowserNotice("Requesting the coding browser on this computer.");
     try {
-      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "POST", credentials: "include" });
-      const data = (await response.json()) as { ok?: boolean; frame?: string; package?: string; error?: string };
-      if (!response.ok || !data.ok || !data.frame) {
-        setBrowserFrame("");
-        setBrowserNotice(data.error || "The coding browser did not start. No separate login was requested.");
-        return;
-      }
-      setBrowserFrame(data.frame.startsWith("/api/") ? `${apiPrefix}${data.frame}` : data.frame);
-      setBrowserNotice(`${data.package || "In-repo coding package"} is open on this computer. It is not a public page.`);
-    } catch {
-      setBrowserNotice("The coding browser could not be reached.");
-    }
+      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "POST", credentials: "include", signal: AbortSignal.timeout(30_000) });
+      const data = (await response.json()) as { ok?: boolean; frame?: unknown; package?: unknown; error?: unknown };
+      if (!current()) return;
+      const expectedFrame = "/api/mind/build/browser?view=frame";
+      if (!response.ok || !data || data.ok !== true || (data.frame !== expectedFrame && data.frame !== `${apiPrefix}${expectedFrame}`)) throw new Error(typeof data?.error === "string" ? data.error : "Start response could not be verified.");
+      setBrowserFrame(`${apiPrefix}${expectedFrame}`);
+      setBrowserNotice(`${typeof data.package === "string" && data.package ? data.package : "In-repo coding package"} was reported open on this computer. It is not a public page.`);
+    } catch (error) {
+      if (current()) { browserReview.current = true; setBrowserNeedsReview(true); setBrowserNotice(`${error instanceof Error ? error.message : "Start request failed."} The coding browser start outcome is unconfirmed. Check its status before trying another action.`); }
+    } finally { browserFlight.current = false; if (current()) setBrowserBusy(false); }
+  }
+
+  async function checkCodingBrowser() {
+    if (browserFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    browserFlight.current = true; setBrowserBusy(true);
+    const generation = workScope.current.generation;
+    const current = () => mounted.current && planOwner.current === props.ownerId && workScope.current.generation === generation;
+    try {
+      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(12_000) });
+      const data: unknown = await response.json();
+      if (!current()) return;
+      if (!response.ok || !data || typeof data !== "object" || (data as { ok?: unknown }).ok !== true || typeof (data as { running?: unknown }).running !== "boolean") throw new Error("Unconfirmed status");
+      const running = (data as { running: boolean }).running;
+      setBrowserFrame(running ? `${apiPrefix}/api/mind/build/browser?view=frame` : "");
+      setBrowserNotice(running ? "The server reports a running coding browser. Availability may have changed." : "The server reports no running coding browser in its current registry. This does not confirm a process has exited.");
+    } catch { if (current()) setBrowserNotice("Coding browser status is unconfirmed. Check the local runtime before another action."); }
+    finally { browserFlight.current = false; if (current()) setBrowserBusy(false); }
   }
 
   function showFile(target: FileTarget, path: string, text: string) {
@@ -745,10 +772,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         if (saved) { setJob(saved.job); setBuildReceipt(saved.receipt); setResultSource(saved.source); }
       } catch (error) { setNotice(error instanceof Error ? error.message : "The previous Build receipt could not be recovered. Check your saved conversation before repeating the task."); }
     }
-    void fetch(`${apiPrefix}/api/mind/build/browser`, { credentials: "include", cache: "no-store" }).then(response => { if (!response.ok) throw new Error("Browser status unavailable"); return response.json(); }).then(data => {
-      if (!mounted.current) return;
-      if (data.running === true) { setBrowserFrame(`${apiPrefix}/api/mind/build/browser?view=frame`); setBrowserNotice("Recovered this account's running local coding browser. Website handoff permissions are separate."); }
-    }).catch(() => { if (mounted.current) setBrowserNotice("Coding browser status could not be verified. Starting a session is an explicit action."); });
+    void checkCodingBrowser();
     try {
       const live = sessionStorage.getItem(liveKey);
       if (live) setSessionId(live);
@@ -1730,7 +1754,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         <div className="build-panel-grid grid gap-4">
           <nav className="dense-card h-fit space-y-1" aria-label="Build panels">
             {(["agent", "timeline", "changes", "editor", "terminal", "browser", "capabilities"] as const).map((item) => (
-              <button key={item} type="button" onClick={() => item === "browser" ? void openCodingBrowser() : setPanel(item)} className={`flex min-h-11 w-full items-center justify-between rounded-panel px-3 text-left text-sm ${panel === item ? "bg-accent text-accent-ink" : "text-muted hover:bg-white/5"}`}>
+              <button key={item} type="button" onClick={() => setPanel(item)} className={`flex min-h-11 w-full items-center justify-between rounded-panel px-3 text-left text-sm ${panel === item ? "bg-accent text-accent-ink" : "text-muted hover:bg-white/5"}`}>
                 <span className="flex items-center gap-2">{item === "agent" ? <Activity className="size-4" /> : item === "changes" ? <FileDiff className="size-4" /> : item === "editor" ? <Code2 className="size-4" /> : <Terminal className="size-4" />}{{ agent: "Task", timeline: "Steps", changes: "Changes", editor: "Files", terminal: "Terminal", browser: "Preview", capabilities: "Status" }[item]}</span>
                 {item === "changes" && changedFiles.length ? <span>{changedFiles.length}</span> : null}
               </button>
@@ -1741,7 +1765,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               <div><p className="text-xs uppercase tracking-[0.18em] text-muted">Build panel</p><h3 className="font-semibold">{panel === "agent" ? "Agent output" : panel === "timeline" ? "Execution timeline" : panel === "changes" ? "File-change review" : panel === "editor" ? "Code editor" : panel === "terminal" ? "Integrated terminal" : panel === "browser" ? "Coding browser" : "Capability inventory"}</h3></div>
               {active ? <Square className="size-4 animate-pulse text-warning" aria-label="Task active" /> : <ShieldCheck className="size-5 text-success" aria-label="Task settled" />}
             </div>
-            {panel === "browser" ? <div className="space-y-2"><BrowserEnvironments /><p className="text-sm text-muted" role="status">{browserNotice || "The coding browser uses the in-repo package and the saved Grok key. It does not ask for a separate login."}</p>{browserFrame ? <><button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => void closeCodingBrowser()}>Close coding browser</button><iframe title="Coding browser" src={browserFrame} className="h-[32rem] w-full rounded-panel border border-line bg-black" /></> : null}</div> : null}
+            {panel === "browser" ? <div className="space-y-2"><BrowserEnvironments /><p className="text-sm text-muted" role="status">{browserNotice || "The coding browser uses the in-repo package and the saved Grok key. Starting it is a separate action."}</p><div className="flex flex-wrap gap-2"><button type="button" disabled={browserBusy} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void checkCodingBrowser()}>Check coding browser status</button>{browserFrame ? <button type="button" disabled={browserBusy || browserNeedsReview} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void closeCodingBrowser()}>Close coding browser</button> : <button type="button" disabled={browserBusy || browserNeedsReview || props.halted} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void openCodingBrowser()}>Start coding browser</button>}</div>{browserNeedsReview ? <button type="button" disabled={browserBusy} onClick={() => { browserReview.current = false; setBrowserNeedsReview(false); setBrowserNotice("The previous browser action remains unconfirmed. Acknowledgement does not stop or reconcile a process; check the local runtime before continuing."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the browser outcome is unconfirmed</button> : null}{browserFrame ? <iframe title="Coding browser" src={browserFrame} className="h-[32rem] w-full rounded-panel border border-line bg-black" /> : null}</div> : null}
             {panel === "agent" ? <>
               {buildReceipt?.verifiedBranch && <p className="text-xs text-muted">Git branch verified before dispatch · {buildReceipt.verifiedBranch}</p>}
               {buildReceipt ? <details className="rounded-panel border border-line p-3 text-sm"><summary className="cursor-pointer font-semibold">Execution receipt · implementation unverified</summary><p className="mt-2 break-all text-xs text-muted">Operation: {buildReceipt.operationId || "not supplied"}</p><p className="text-xs text-muted">Builder instruction version: {buildReceipt.verification?.builderInstructionDigest || "not reported"}</p><ul className="mt-2 space-y-1">{buildReceipt.verification?.checks.map(check => <li key={check.id}>{check.id.replaceAll("_", " ")}: {check.status.replaceAll("_", " ")}</li>)}{buildReceipt.skillReceipts?.map(receipt => <li key={receipt.skillId}>{receipt.skillId} · version {receipt.version}: {skillReceiptSummary(receipt)}</li>)}{buildReceipt.toolReceipts?.map((receipt, index) => <li key={index}>{receipt.method}{receipt.path ? ` · ${receipt.path}` : ""}: {receipt.status.replaceAll("_", " ")}{receipt.detail ? ` — ${receipt.detail}` : ""}</li>)}</ul><p className="mt-2 text-xs text-muted">{buildReceipt.fileReviewScope}</p>{buildReceipt.fileReviewWarnings?.map((warning, index) => <p key={index} className="text-xs text-warning">{warning}</p>)}<p className="mt-2 text-xs text-muted">Provider statements are not independent test evidence. Review the changed files and run the required checks before accepting the implementation.</p></details> : null}
