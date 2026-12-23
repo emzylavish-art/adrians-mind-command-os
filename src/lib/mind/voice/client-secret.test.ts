@@ -130,3 +130,27 @@ describe("client-secret body-read timeout", () => {
     assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
   });
 });
+
+it("a normalized client-secret body abort with TimeoutError reason reopens the trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 62_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-cs-normalized:voice:session";
+  const input = (fetchImpl: typeof fetch, signal?: AbortSignal) => ({
+    env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" }, fetchImpl, circuits, circuitKey: key, signal,
+  });
+  await mintRealtimeClientSecret(input((async () => new Response("{}", { status: 503 })) as typeof fetch));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const controller = new AbortController();
+  const normalizedAbort = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => {
+      controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const result = await mintRealtimeClientSecret(input(normalizedAbort, controller.signal));
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open client-secret circuit");
+});

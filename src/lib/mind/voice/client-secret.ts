@@ -32,6 +32,7 @@ export async function mintRealtimeClientSecret(input: {
   secretsPath?: string;
   circuits?: CircuitRegistry;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<ClientSecretResult> {
   const apiKey = resolveVoiceApiKey(input.env ?? process.env, input.secretsPath);
   if (!apiKey) {
@@ -49,6 +50,7 @@ export async function mintRealtimeClientSecret(input: {
     }
   }
   const fetchImpl = input.fetchImpl ?? fetch;
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   let response: Response;
   try {
     response = await fetchImpl(CLIENT_SECRETS_URL, {
@@ -58,7 +60,7 @@ export async function mintRealtimeClientSecret(input: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: requestSignal,
       body: JSON.stringify({
         expires_after: { seconds: input.expiresSeconds ?? 300 },
       }),
@@ -77,7 +79,9 @@ export async function mintRealtimeClientSecret(input: {
   try {
     payload = (await response.json()) as { value?: string; expires_at?: number };
   } catch (caught) {
-    if (caught instanceof Error && caught.name === "TimeoutError") {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
       circuits?.failure(circuitKey, { status: null });
       return { ok: false, error: "Voice secret service timed out." };
     }
