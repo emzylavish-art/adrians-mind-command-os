@@ -64,6 +64,25 @@ test("header injection and malformed recipients fail without sending", async () 
   }
 });
 
+test("Gmail profile response byte cap cancels oversized streams before parsing", async () => {
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 500_000 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(20_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const result = await executeFleetGmail("owner", request, deps(async () => new Response(stream, { status: 200 })));
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, "not_sent");
+  assert.match(result.error, /unreadable profile response/i);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("read success with no messages remains an honest empty result", async () => {
   const result = await executeFleetGmail("owner", { ...request, action: "gmail_read" }, deps(async url => String(url).endsWith("/profile") ? json({ emailAddress: "owner@example.test" }) : json({ messages: [] })));
   assert.ok(result.ok); assert.match(result.text, /no matching messages/);

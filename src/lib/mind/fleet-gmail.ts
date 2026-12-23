@@ -14,8 +14,36 @@ export type FleetAdapterDeps = {
 };
 
 async function boundedJson(response: Response): Promise<Record<string, unknown>> {
-  const text = await response.text();
-  if (text.length > 500_000) throw new Error("Response exceeds supported size.");
+  const maxBytes = 500_000;
+  const reader = response.body?.getReader();
+  const declared = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Response exceeds supported size.");
+  }
+  let text: string;
+  if (!reader) {
+    text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("Response exceeds supported size.");
+  } else {
+    const decoder = new TextDecoder();
+    const chunks: string[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error("Response exceeds supported size.");
+        }
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+      chunks.push(decoder.decode());
+      text = chunks.join("");
+    } finally { reader.releaseLock(); }
+  }
   const data: unknown = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Unreadable response.");
   return data as Record<string, unknown>;
