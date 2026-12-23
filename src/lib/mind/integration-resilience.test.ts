@@ -43,6 +43,7 @@ describe("adaptive backoff", () => {
     assert.equal(adaptiveBackoffMs({ attempt: 30, baseMs: 1000, maxMs: 5000, rng: () => 0.5 }), 5000);
     assert.equal(adaptiveBackoffMs({ attempt: 0, baseMs: 100, maxMs: 100, rng: () => 0.5 }), 100);
     assert.equal(adaptiveBackoffMs({ attempt: Number.NaN, baseMs: 200, maxMs: 200, rng: () => 0.5 }), 200);
+    assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: Number.NaN, maxMs: Number.POSITIVE_INFINITY, jitterRatio: Number.NaN, rng: () => 0.5 }), 500, "non-finite backoff options use safe defaults");
     assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, rng: () => Number.NaN }), 1000, "a non-finite injected RNG sample deterministically uses the midpoint");
     // Negative or huge jitter ratios clamp to 0..1/3 to preserve ordered attempt ranges.
     assert.equal(adaptiveBackoffMs({ attempt: 1, baseMs: 1000, maxMs: 1_000_000, jitterRatio: -5, rng: () => 0.5 }), 1000);
@@ -63,6 +64,8 @@ describe("adaptive backoff", () => {
     assert.equal(retryAfterDelayMs("Thu, 17 Dec 2026 12:05:00 GMT", { now }), 300_000);
     assert.equal(retryAfterDelayMs("Thu, 17 Dec 2026 11:00:00 GMT", { now }), 0, "past dates clamp to zero");
     assert.equal(retryAfterDelayMs("999999999", { now, maxMs: 60_000 }), 60_000);
+    assert.equal(retryAfterDelayMs("10", { now, maxMs: Number.NaN }), 10_000, "non-finite maximum uses the standard cap");
+    assert.equal(retryAfterDelayMs("10", { now, maxMs: -1 }), 0, "negative maximum cannot create a negative retry delay");
     for (const bad of ["", "abc", "-5", null, undefined, "1e5"]) {
       assert.equal(retryAfterDelayMs(bad, { now }), null, String(bad));
     }
