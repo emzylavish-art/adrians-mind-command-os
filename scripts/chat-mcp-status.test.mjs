@@ -45,4 +45,5 @@ test("saved MCP UI distinguishes stored readiness from a fresh handshake or veri
   assert.match(board, /"API token present", "Saved ready"/);
   assert.match(board, /Saved ready · reachability unverified/);
   assert.match(board, /state === "Sign in required"/);
+  assert.match(board, /state === "No ready server reported"/);
 });

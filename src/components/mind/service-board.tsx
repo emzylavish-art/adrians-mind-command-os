@@ -347,7 +347,7 @@ export function ServiceBoard({
     {(() => {
       const readyState = (state: string) => state === "Connected";
       const rows = services.filter((service) => catalogBand(service.name) !== "Models");
-      const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state === "Sign in required" || state.includes("review access");
+      const unresolved = (state: string) => state === "Checking" || state === "Status unavailable" || state === "Sign in required" || state === "No ready server reported" || state.includes("review access");
       const connected = rows.filter((service) => (readyState(service.state) || oauthByName[service.name]?.state === "connected") && catalogBand(service.name) !== "Models");
       const configured = rows.filter(service => !connected.includes(service) && ["Key present", "API token present", "Saved ready"].includes(service.state));
       const waiting = rows.filter((service) => !connected.includes(service) && !configured.includes(service) && !unresolved(service.state));
