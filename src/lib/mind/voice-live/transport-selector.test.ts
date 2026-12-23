@@ -444,6 +444,66 @@ describe("VoiceTransportController", () => {
 
     ctrl.end();
   });
+
+  it("tracks negotiatedWireSampleRate and resets on rate switch, URL switch, disconnect, and end", async () => {
+    const history: (number | null)[] = [];
+    const handlersList: Array<Parameters<NonNullable<ConstructorParameters<typeof VoiceTransportController>[1]["createPipecatSession"]>>[0]> = [];
+    const ctrl = new VoiceTransportController(
+      {
+        onNegotiatedWireSampleRateChange: (sr) => history.push(sr),
+      },
+      {
+        pipelineMode: "pipecat",
+        wireSampleRate: 16_000,
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: (handlers) => {
+          handlersList.push(handlers);
+          return makeFakePipecat(handlers, { startOk: true });
+        },
+      },
+    );
+
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+    await ctrl.start();
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+
+    // Server acks 16 kHz
+    handlersList[0]!.onWireConfig?.(16_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+
+    // Switching wire sample rate resets negotiated rate until new server ack arrives
+    await ctrl.setWireSampleRate(8_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+    handlersList[1]!.onWireConfig?.(8_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+
+    // Switching WS URL resets negotiated rate
+    await ctrl.setPipecatWsUrl("ws://127.0.0.1:9876/ws");
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+    handlersList[2]!.onWireConfig?.(8_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+
+    // Unexpected disconnect (active: false) resets negotiated rate
+    handlersList[2]!.onState?.({
+      active: false,
+      phase: "idle",
+      uiAttr: "off",
+      label: "Off",
+      level: 0,
+      muted: false,
+      error: null,
+      modeBadge: "Pipecat",
+    });
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+
+    // Ack again then explicit end() resets negotiated rate
+    handlersList[2]!.onWireConfig?.(8_000);
+    assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+    ctrl.end();
+    assert.equal(ctrl.negotiatedWireSampleRate, null);
+
+    assert.deepEqual(history, [16_000, null, 8_000, null, 8_000, null, 8_000, null]);
+  });
 });
 
 describe("VoiceTransportController (live loopback against server/pipecat/ws_server.py)", () => {
@@ -984,8 +1044,12 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
         close() {},
       };
 
+      const negotiatedHistory: (number | null)[] = [];
       const ctrl = new VoiceTransportController(
         {
+          onNegotiatedWireSampleRateChange: (sr) => {
+            negotiatedHistory.push(sr);
+          },
           onWireConfig: (sr) => {
             wireAcks.push(sr);
             if (resolveWireAck) {
@@ -1062,8 +1126,11 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       assert.ok(turnChunks[0]!.bytes > 0 && turnChunks[1]!.bytes > 0 && turnChunks[2]!.bytes > 0);
       assert.ok(playbackRates.includes(16_000) && playbackRates.includes(8_000));
 
+      assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
       ctrl.end();
       assert.equal(ctrl.isActive, false);
+      assert.equal(ctrl.negotiatedWireSampleRate, null);
+      assert.deepEqual(negotiatedHistory, [16_000, null, 8_000, null, 16_000, null]);
     } finally {
       proc.kill("SIGTERM");
       await new Promise((r) => proc.once("exit", r));

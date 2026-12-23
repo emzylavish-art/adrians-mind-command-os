@@ -289,6 +289,7 @@ export type VoiceTransportHandlers = {
   onAudioChunk?: PipecatSessionHandlers["onAudioChunk"];
   onInterrupted?: PipecatSessionHandlers["onInterrupted"];
   onWireConfig?: PipecatSessionHandlers["onWireConfig"];
+  onNegotiatedWireSampleRateChange?: (sampleRate: number | null) => void;
 };
 
 export type VoiceTransportDeps = {
@@ -327,6 +328,7 @@ export class VoiceTransportController {
   private lastPipecatError: string | null = null;
   private currentPipecatWsUrl: string;
   private currentWireSampleRate: PipecatWireSampleRate;
+  private currentNegotiatedWireSampleRate: number | null = null;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
@@ -373,6 +375,16 @@ export class VoiceTransportController {
     return this.currentWireSampleRate;
   }
 
+  get negotiatedWireSampleRate(): number | null {
+    return this.currentNegotiatedWireSampleRate;
+  }
+
+  private setNegotiatedWireSampleRate(next: number | null): void {
+    if (this.currentNegotiatedWireSampleRate === next) return;
+    this.currentNegotiatedWireSampleRate = next;
+    this.handlers.onNegotiatedWireSampleRateChange?.(next);
+  }
+
   get isActive(): boolean {
     if (this.activeTransport === "pipecat") {
       return Boolean(this.pipecatSession?.isActive);
@@ -402,6 +414,9 @@ export class VoiceTransportController {
       {
         onState: (next) => {
           setLiveVoiceOccupied(next.active);
+          if (!next.active) {
+            this.setNegotiatedWireSampleRate(null);
+          }
           this.handlers.onState?.({
             ...next,
             modeBadge: pipelineModeBadge(this.activeMode),
@@ -422,6 +437,7 @@ export class VoiceTransportController {
           this.handlers.onInterrupted?.(info);
         },
         onWireConfig: (sampleRate) => {
+          this.setNegotiatedWireSampleRate(sampleRate);
           this.handlers.onWireConfig?.(sampleRate);
         },
         onError: (msg) => {
@@ -574,6 +590,7 @@ export class VoiceTransportController {
 
   end(notice?: string): void {
     this.pipecatMuted = false;
+    this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
       this.pipecatSession.stop();
     }
@@ -631,6 +648,7 @@ export class VoiceTransportController {
     }
     const wasActiveOnPipecat =
       this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
       this.pipecatSession.stop();
       this.pipecatSession = null;
@@ -656,6 +674,7 @@ export class VoiceTransportController {
     }
     const wasActiveOnPipecat =
       this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
       this.pipecatSession.stop();
       this.pipecatSession = null;

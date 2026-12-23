@@ -50,6 +50,7 @@ export type UseLiveVoiceSessionOptions = {
   onError?: (message: string) => void;
   onNotice?: (message: string) => void;
   onTransportChange?: (resolution: VoiceTransportResolution) => void;
+  onWireConfig?: (sampleRate: number) => void;
   mintSecret?: LiveSessionDeps["mintSecret"];
 };
 
@@ -71,6 +72,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     options.wireSampleRate ??
     readStoredPipecatWireSampleRate(typeof localStorage === "undefined" ? null : localStorage),
   );
+  const [negotiatedWireSampleRate, setNegotiatedWireSampleRate] = useState<number | null>(null);
   const [transportResolution, setTransportResolution] =
     useState<VoiceTransportResolution>(() => ({
       requestedMode: initialMode,
@@ -114,6 +116,12 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           setTransportResolution(res);
           optionsRef.current.onTransportChange?.(res);
         },
+        onWireConfig: (sampleRate) => {
+          optionsRef.current.onWireConfig?.(sampleRate);
+        },
+        onNegotiatedWireSampleRateChange: (sampleRate) => {
+          setNegotiatedWireSampleRate(sampleRate);
+        },
       },
       {
         pipelineMode:
@@ -147,6 +155,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const end = useCallback(() => {
     sessionRef.current?.end("Live voice ended.");
     setSpeakerMuted(false);
+    setNegotiatedWireSampleRate(null);
     setState((prev) => ({ ...OFF_STATE, modeBadge: prev.modeBadge, error: null }));
   }, []);
 
@@ -271,6 +280,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     fallbackReason: transportResolution.fallbackReason,
     pipecatWsUrl,
     wireSampleRate,
+    negotiatedWireSampleRate,
     pressMic,
     toggle,
     start,

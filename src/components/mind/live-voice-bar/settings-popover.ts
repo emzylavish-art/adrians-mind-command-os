@@ -150,26 +150,63 @@ export const WIRE_SAMPLE_RATE_OPTIONS: readonly WireSampleRateOption[] = [
   },
 ] as const;
 
+export type WireNegotiationTone = "idle" | "pending" | "confirmed" | "mismatch";
+
 export type FormattedWireSampleRateStatus = {
   label: string;
   kbps: number;
   detail: string;
+  negotiationLabel: string | null;
+  negotiationTone: WireNegotiationTone;
 };
 
 export function formatWireSampleRateStatus(
   rate: PipecatWireSampleRate,
+  options?: {
+    negotiatedRate?: number | null;
+    active?: boolean;
+    activeTransport?: VoiceTransportKind;
+  },
 ): FormattedWireSampleRateStatus {
-  if (rate === 8_000) {
+  const base =
+    rate === 8_000
+      ? {
+          label: "8 kHz",
+          kbps: 128,
+          detail: "Phone-width narrowband (128 kbps PCM16)",
+        }
+      : {
+          label: "16 kHz",
+          kbps: 256,
+          detail: "Wideband (256 kbps PCM16)",
+        };
+
+  const isPipecatActive =
+    Boolean(options?.active) && (options?.activeTransport ?? "pipecat") === "pipecat";
+  if (!isPipecatActive) {
+    return { ...base, negotiationLabel: null, negotiationTone: "idle" };
+  }
+
+  const negotiated = options?.negotiatedRate ?? null;
+  if (negotiated === null) {
     return {
-      label: "8 kHz",
-      kbps: 128,
-      detail: "Phone-width narrowband (128 kbps PCM16)",
+      ...base,
+      negotiationLabel: "Negotiating...",
+      negotiationTone: "pending",
     };
   }
+  if (negotiated === rate) {
+    return {
+      ...base,
+      negotiationLabel: "Server confirmed",
+      negotiationTone: "confirmed",
+    };
+  }
+  const khz = Number((negotiated / 1000).toFixed(1));
   return {
-    label: "16 kHz",
-    kbps: 256,
-    detail: "Wideband (256 kbps PCM16)",
+    ...base,
+    negotiationLabel: `Server @ ${khz} kHz`,
+    negotiationTone: "mismatch",
   };
 }
 

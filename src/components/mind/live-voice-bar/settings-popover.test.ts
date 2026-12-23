@@ -186,11 +186,74 @@ describe("live-voice settings popover", () => {
       label: "16 kHz",
       kbps: 256,
       detail: "Wideband (256 kbps PCM16)",
+      negotiationLabel: null,
+      negotiationTone: "idle",
     });
     assert.deepEqual(formatWireSampleRateStatus(8_000), {
       label: "8 kHz",
       kbps: 128,
       detail: "Phone-width narrowband (128 kbps PCM16)",
+      negotiationLabel: null,
+      negotiationTone: "idle",
     });
+  });
+
+  it("formats live server wire.config negotiation states honestly", () => {
+    assert.deepEqual(
+      formatWireSampleRateStatus(16_000, {
+        active: true,
+        activeTransport: "pipecat",
+        negotiatedRate: null,
+      }),
+      {
+        label: "16 kHz",
+        kbps: 256,
+        detail: "Wideband (256 kbps PCM16)",
+        negotiationLabel: "Negotiating...",
+        negotiationTone: "pending",
+      },
+    );
+    assert.deepEqual(
+      formatWireSampleRateStatus(8_000, {
+        active: true,
+        activeTransport: "pipecat",
+        negotiatedRate: 8_000,
+      }),
+      {
+        label: "8 kHz",
+        kbps: 128,
+        detail: "Phone-width narrowband (128 kbps PCM16)",
+        negotiationLabel: "Server confirmed",
+        negotiationTone: "confirmed",
+      },
+    );
+    assert.deepEqual(
+      formatWireSampleRateStatus(8_000, {
+        active: true,
+        activeTransport: "pipecat",
+        negotiatedRate: 16_000,
+      }),
+      {
+        label: "8 kHz",
+        kbps: 128,
+        detail: "Phone-width narrowband (128 kbps PCM16)",
+        negotiationLabel: "Server @ 16 kHz",
+        negotiationTone: "mismatch",
+      },
+    );
+    assert.deepEqual(
+      formatWireSampleRateStatus(8_000, {
+        active: true,
+        activeTransport: "xai_realtime",
+        negotiatedRate: null,
+      }),
+      {
+        label: "8 kHz",
+        kbps: 128,
+        detail: "Phone-width narrowband (128 kbps PCM16)",
+        negotiationLabel: null,
+        negotiationTone: "idle",
+      },
+    );
   });
 });

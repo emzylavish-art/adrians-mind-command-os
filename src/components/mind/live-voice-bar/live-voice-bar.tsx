@@ -409,7 +409,11 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     fallbackReason: live.fallbackReason,
   });
   const wsHealthStatus = formatPipecatHealthStatus(wsHealth);
-  const wireRateStatus = formatWireSampleRateStatus(live.wireSampleRate);
+  const wireRateStatus = formatWireSampleRateStatus(live.wireSampleRate, {
+    negotiatedRate: live.negotiatedWireSampleRate,
+    active: live.active,
+    activeTransport: live.activeTransport,
+  });
 
   const onSaveWsUrl = async () => {
     const validated = validatePipecatWsUrl(wsUrlDraft);
@@ -584,6 +588,21 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
               );
             })}
           </div>
+          {wireRateStatus.negotiationLabel ? (
+            <p
+              data-testid="live-voice-bar-wire-rate-negotiation"
+              role="status"
+              className={`text-[11px] ${
+                wireRateStatus.negotiationTone === "confirmed"
+                  ? "text-emerald-300"
+                  : wireRateStatus.negotiationTone === "mismatch"
+                    ? "text-amber-300"
+                    : "text-zinc-400"
+              }`}
+            >
+              {wireRateStatus.negotiationLabel}
+            </p>
+          ) : null}
         </div>
         {pipelineStatus.fallbackMessage ? (
           <p
