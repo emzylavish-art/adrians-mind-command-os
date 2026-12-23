@@ -4316,6 +4316,372 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("rejects stale delayed frames, resets mute state, and recovers mode+wire switches on unexpected WS drop + reconnect under phone-4G FIFO jitter (--real-local --hands-free)", async (t) => {
+    if (!hasLocalPython) {
+      t.skip("server/pipecat/.venv not present");
+      return;
+    }
+
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        "server/pipecat/ws_server.py",
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    // Deterministic seeded PRNG for loopback-emulated 4G phone jitter (25..55 ms one-way)
+    let seed = 488;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --mode pipecat --real-local --hands-free did not bind in time");
+
+      let socketsOpened = 0;
+      let dropSocket1: (() => void) | null = null;
+      let injectStaleSocket1Frame: (() => void) | null = null;
+
+      const playbackRates: (number | undefined)[] = [];
+      let playbackInterrupts = 0;
+      let isPlaying = false;
+
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return isPlaying;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          isPlaying = true;
+        },
+        interrupt() {
+          playbackInterrupts += 1;
+          isPlaying = false;
+        },
+        dispose() {
+          isPlaying = false;
+        },
+      };
+
+      let phase: "pre" | "dropped" | "reconnect_wait" | "switch_wait" | "turn2" | "bargein_wait" | "recovery" = "pre";
+      const preChunks: Array<{ bytes: number; rate: number }> = [];
+      const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+      const recoveryChunks: Array<{ bytes: number; rate: number }> = [];
+      const leakedChunks: Array<{ bytes: number; rate: number }> = [];
+      const leakedInterrupts: Array<{ id: string | null; ackMs: number | null }> = [];
+      let latestState: LiveVoicePublicState | null = null;
+      let postReconnectBargeAck: { id: string | null; ackMs: number | null } | null = null;
+
+      let resolveInitialAck: (() => void) | null = null;
+      let resolvePreReady: (() => void) | null = null;
+      let resolveDroppedOff: (() => void) | null = null;
+      let resolveReconnectAck: (() => void) | null = null;
+      let resolveSwitchWidebandAck: (() => void) | null = null;
+      let resolveTurn2Ready: (() => void) | null = null;
+      let resolvePostBargeAck: (() => void) | null = null;
+      let resolveRecoveryReady: (() => void) | null = null;
+
+      // TCP/WebSocket-accurate FIFO jitter proxy (25..55 ms one-way) that can also
+      // drop Socket #1 mid-flight and emit delayed stale frames from the closed Socket #1.
+      const jitterSocketFactory = (url: string): PipecatSocketLike => {
+        socketsOpened += 1;
+        const sockIndex = socketsOpened;
+        const real = new WebSocket(url);
+        real.binaryType = "arraybuffer";
+
+        const sendQueue: Array<() => void> = [];
+        const recvQueue: Array<() => void> = [];
+        let nextSendAt = 0;
+        let nextRecvAt = 0;
+        const listeners = new Map<string, Set<(ev: unknown) => void>>();
+        const emit = (type: string, ev: unknown) => {
+          const set = listeners.get(type);
+          if (!set) return;
+          for (const fn of set) fn(ev);
+        };
+        const scheduleFifo = (fn: () => void, dir: "send" | "recv") => {
+          const queue = dir === "send" ? sendQueue : recvQueue;
+          queue.push(fn);
+          const now = performance.now();
+          const target = now + nextJitterMs();
+          const deliverAt =
+            dir === "send"
+              ? (nextSendAt = Math.max(nextSendAt, target))
+              : (nextRecvAt = Math.max(nextRecvAt, target));
+          const delay = Math.max(0, Math.ceil(deliverAt - now));
+          const id = setTimeout(() => {
+            allTimers.delete(id);
+            const nextFn = queue.shift();
+            nextFn?.();
+          }, delay);
+          allTimers.add(id);
+        };
+
+        real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv"));
+        real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+        real.addEventListener("close", (ev) => scheduleFifo(() => emit("close", ev), "recv"));
+        real.addEventListener("message", (ev) => scheduleFifo(() => emit("message", ev), "recv"));
+
+        if (sockIndex === 1) {
+          dropSocket1 = () => {
+            real.close();
+          };
+          injectStaleSocket1Frame = () => {
+            // Simulate in-flight jitter-delayed events + binary PCM arriving from dropped Socket #1
+            emit("message", { data: JSON.stringify({ type: "interrupted", id: "bi-pre-drop-488" }) });
+            emit("message", { data: JSON.stringify({ type: "wire.config", sampleRate: 8000 }) });
+            emit("message", { data: new Uint8Array(640).buffer });
+          };
+        }
+
+        return {
+          get readyState() {
+            return real.readyState;
+          },
+          get binaryType() {
+            return real.binaryType;
+          },
+          set binaryType(v: string) {
+            real.binaryType = v as BinaryType;
+          },
+          send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+            scheduleFifo(() => {
+              if (real.readyState === WebSocket.OPEN) {
+                real.send(data);
+              }
+            }, "send");
+          },
+          close(code?: number, reason?: string) {
+            real.close(code, reason);
+          },
+          addEventListener(type: string, listener: (ev: unknown) => void) {
+            let set = listeners.get(type);
+            if (!set) {
+              set = new Set();
+              listeners.set(type, set);
+            }
+            set.add(listener);
+          },
+        };
+      };
+
+      const ctrl = new VoiceTransportController(
+        {
+          onState: (s) => {
+            latestState = s;
+            if (phase === "dropped" && !s.active && s.phase === "off") {
+              resolveDroppedOff?.();
+              resolveDroppedOff = null;
+            }
+          },
+          onWireConfig: (sr) => {
+            if (phase === "pre" && sr === 8_000) {
+              resolveInitialAck?.();
+              resolveInitialAck = null;
+            } else if (phase === "reconnect_wait" && sr === 8_000) {
+              resolveReconnectAck?.();
+              resolveReconnectAck = null;
+            } else if (phase === "switch_wait" && sr === 16_000) {
+              resolveSwitchWidebandAck?.();
+              resolveSwitchWidebandAck = null;
+            }
+          },
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "pre") {
+              preChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (preChunks.length >= 4) {
+                resolvePreReady?.();
+                resolvePreReady = null;
+              }
+            } else if (phase === "dropped" || phase === "reconnect_wait") {
+              leakedChunks.push({ bytes: pcm.byteLength, rate: sr });
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 4) {
+                resolveTurn2Ready?.();
+                resolveTurn2Ready = null;
+              }
+            } else if (phase === "recovery") {
+              recoveryChunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (recoveryChunks.length >= 2) {
+                resolveRecoveryReady?.();
+                resolveRecoveryReady = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phase === "dropped" || phase === "reconnect_wait" || phase === "switch_wait") {
+              leakedInterrupts.push({ ...info });
+            } else if (phase === "bargein_wait" && info.id === "bi-post-reconnect-488") {
+              postReconnectBargeAck = info;
+              resolvePostBargeAck?.();
+              resolvePostBargeAck = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "whisper_loop",
+          pipecatWsUrl: `ws://127.0.0.1:${port}/ws`,
+          wireSampleRate: 8_000,
+          allowFallback: false,
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            connectTimeoutMs: 5_000,
+            socketFactory: jitterSocketFactory,
+          },
+        },
+      );
+
+      // Connect Socket #1 under 4G FIFO jitter at 8 kHz narrowband in whisper_loop mode
+      const initAckP = new Promise<void>((r) => {
+        resolveInitialAck = r;
+      });
+      await ctrl.start();
+      await initAckP;
+      assert.equal(ctrl.isActive, true);
+      assert.equal(socketsOpened, 1);
+      assert.equal(ctrl.mode, "whisper_loop");
+      assert.equal(ctrl.negotiatedWireSampleRate, 8_000);
+
+      // Turn 1: stream live Piper TTS at 8 kHz
+      const preReadyP = new Promise<void>((r) => {
+        resolvePreReady = r;
+      });
+      assert.equal(ctrl.sendText("Count slowly from one to twenty in full English words."), true);
+      await preReadyP;
+      assert.ok(preChunks.length >= 4 && preChunks.every((c) => c.rate === 8_000 && c.bytes === 640));
+
+      // Mute the mic, fire barge-in, and unexpectedly drop Socket #1 mid-flight under 4G FIFO jitter
+      ctrl.toggleMute();
+      assert.equal(latestState?.muted, true, "controller must be muted before drop");
+
+      const droppedOffP = new Promise<void>((r) => {
+        resolveDroppedOff = r;
+      });
+      const interruptsBeforeDrop = playbackInterrupts;
+      phase = "dropped";
+      assert.equal(ctrl.sendBargeIn("bi-pre-drop-488"), "bi-pre-drop-488");
+      dropSocket1!();
+      await droppedOffP;
+
+      assert.equal(ctrl.isActive, false);
+      assert.equal(ctrl.negotiatedWireSampleRate, null);
+      assert.equal(latestState?.muted, false, "unexpected WS drop must reset muted to false");
+      assert.ok(playbackInterrupts > interruptsBeforeDrop);
+
+      // Inject delayed stale Socket #1 frames while disconnected -> must be ignored
+      injectStaleSocket1Frame!();
+      assert.equal(leakedChunks.length, 0, "stale Socket #1 PCM frame must be ignored while disconnected");
+      assert.equal(leakedInterrupts.length, 0, "stale Socket #1 interrupted event must be ignored while disconnected");
+
+      // Reconnect on Socket #2 under 4G FIFO jitter
+      const reconnectAckP = new Promise<void>((r) => {
+        resolveReconnectAck = r;
+      });
+      phase = "reconnect_wait";
+      await ctrl.start();
+      await reconnectAckP;
+      assert.equal(socketsOpened, 2);
+      assert.equal(ctrl.isActive, true);
+      assert.equal(latestState?.muted, false, "reconnected session must start unmuted");
+      assert.equal(latestState?.phase, "listening", "reconnected session must start in listening phase");
+
+      // First-tap toggleMute() after reconnect must immediately mute, second tap unmutes
+      ctrl.toggleMute();
+      assert.equal(latestState?.muted, true, "first toggleMute() after reconnect must mute immediately");
+      assert.equal(latestState?.phase, "muted");
+      ctrl.toggleMute();
+      assert.equal(latestState?.muted, false, "second toggleMute() must unmute immediately");
+      assert.equal(latestState?.phase, "listening");
+
+      // Inject delayed stale Socket #1 frames AFTER reconnect -> must still be ignored
+      injectStaleSocket1Frame!();
+      assert.equal(leakedChunks.length, 0, "stale Socket #1 PCM frame must be ignored after reconnect");
+      assert.equal(
+        leakedInterrupts.some((ev) => ev.id === "bi-pre-drop-488"),
+        false,
+        "stale Socket #1 barge-in ID must not leak after reconnect",
+      );
+
+      // Post-reconnect simultaneous mode + wire.config switch (whisper_loop@8k -> pipecat@16k) under 4G FIFO jitter
+      const switchAckP = new Promise<void>((r) => {
+        resolveSwitchWidebandAck = r;
+      });
+      phase = "switch_wait";
+      await ctrl.setPipelineMode("pipecat");
+      await ctrl.setWireSampleRate(16_000);
+      await switchAckP;
+      assert.equal(ctrl.mode, "pipecat");
+      assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+
+      // Turn 2: live Piper TTS at 16 kHz (1280 B frames) under 4G FIFO jitter
+      const pbCountBeforeTurn2 = playbackRates.length;
+      const turn2ReadyP = new Promise<void>((r) => {
+        resolveTurn2Ready = r;
+      });
+      phase = "turn2";
+      assert.equal(ctrl.sendText("Count slowly from one to fifteen in full English words."), true);
+      await turn2ReadyP;
+      assert.ok(turn2Chunks.length >= 4 && turn2Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+      const turn2PlaybackRates = playbackRates.slice(pbCountBeforeTurn2);
+      assert.ok(turn2PlaybackRates.length >= 4 && turn2PlaybackRates.every((r) => r === 16_000));
+
+      // Post-reconnect mid-TTS barge-in (< 500 ms) + Turn-3 wideband recovery under 4G FIFO jitter
+      const postBargeP = new Promise<void>((r) => {
+        resolvePostBargeAck = r;
+      });
+      phase = "bargein_wait";
+      assert.equal(ctrl.sendBargeIn("bi-post-reconnect-488"), "bi-post-reconnect-488");
+      await postBargeP;
+      assert.ok(
+        postReconnectBargeAck && postReconnectBargeAck.ackMs !== null && postReconnectBargeAck.ackMs < 500,
+        `expected post-reconnect barge-in ack < 500 ms under 4G jitter, got ${JSON.stringify(postReconnectBargeAck)}`,
+      );
+
+      const recoveryP = new Promise<void>((r) => {
+        resolveRecoveryReady = r;
+      });
+      phase = "recovery";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await recoveryP;
+      assert.ok(recoveryChunks.length >= 2 && recoveryChunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+      assert.equal(socketsOpened, 2);
+    } finally {
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {
@@ -4472,6 +4838,55 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.equal(modeHistory.length, modesAfterSwitch);
     activeHandlers!.onPipelineMode?.("whisper_loop");
     assert.equal(ctrl.mode, "whisper_loop");
+
+    ctrl.end();
+  });
+
+  it("resets pipecatMuted on unexpected WS drop and setPipecatWsUrl() reconnect so first toggleMute() mutes immediately", async () => {
+    const sessions: Array<{ calls: string[]; handlers: PipecatSessionHandlers; fake: ReturnType<typeof makeFakePipecat> }> = [];
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        pipecatWsUrl: "ws://127.0.0.1:8765/ws",
+        mintSecret: async () => ({ ok: false, error: "unused" }),
+        createPipecatSession: (handlers) => {
+          const fake = makeFakePipecat(handlers, { startOk: true });
+          sessions.push({ calls: fake.calls, handlers, fake });
+          return fake;
+        },
+      },
+    );
+
+    await ctrl.start();
+    ctrl.toggleMute();
+    assert.deepEqual(sessions[0]!.calls.filter((c) => c.startsWith("setMuted:")), ["setMuted:true"]);
+
+    // Simulate unexpected WS drop via onState({ active: false })
+    sessions[0]!.handlers.onState?.({
+      phase: "off",
+      uiAttr: "off",
+      label: "Off",
+      level: 0,
+      muted: false,
+      error: null,
+      active: false,
+      modeBadge: "Pipecat",
+    });
+
+    // Reconnect and verify first toggleMute() sends setMuted:true (not false)
+    await ctrl.start();
+    ctrl.toggleMute();
+    assert.deepEqual(sessions[0]!.calls.filter((c) => c.startsWith("setMuted:")), [
+      "setMuted:true",
+      "setMuted:true",
+    ]);
+
+    // Switch URL while muted -> creates fresh session[1]; first toggleMute() must send setMuted:true
+    await ctrl.setPipecatWsUrl("ws://127.0.0.1:8766/ws");
+    assert.equal(sessions.length, 2);
+    ctrl.toggleMute();
+    assert.deepEqual(sessions[1]!.calls.filter((c) => c.startsWith("setMuted:")), ["setMuted:true"]);
 
     ctrl.end();
   });

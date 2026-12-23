@@ -417,7 +417,10 @@ export class VoiceTransportController {
         onState: (next) => {
           setLiveVoiceOccupied(next.active);
           if (!next.active) {
+            this.pipecatMuted = false;
             this.setNegotiatedWireSampleRate(null);
+          } else {
+            this.pipecatMuted = next.muted;
           }
           this.handlers.onState?.({
             ...next,
@@ -657,6 +660,7 @@ export class VoiceTransportController {
     }
     const wasActiveOnPipecat =
       this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    this.pipecatMuted = false;
     this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
       this.pipecatSession.stop();
@@ -689,6 +693,7 @@ export class VoiceTransportController {
     if (wasActiveOnPipecat && this.pipecatSession?.setWireSampleRate?.(valid)) {
       return this.currentWireSampleRate;
     }
+    this.pipecatMuted = false;
     if (this.pipecatSession) {
       this.pipecatSession.stop();
       this.pipecatSession = null;

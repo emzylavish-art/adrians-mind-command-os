@@ -714,6 +714,61 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+  it("resets muted state on stop() and unexpected WebSocket close so reconnect starts unmuted", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const states: Array<{ phase: string; muted: boolean; active: boolean }> = [];
+    const session = new PipecatVoiceSession(
+      {
+        onState: (s) => states.push({ phase: s.phase, muted: s.muted, active: s.active }),
+      },
+      {
+        url: "ws://127.0.0.1:8765/ws",
+        skipMic: true,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    session.setMuted(true);
+    assert.equal(session.currentPhase, "muted");
+    assert.equal(session.getPublicState().muted, true);
+
+    // Explicit stop() must reset muted so a fresh start() begins listening (unmuted)
+    session.stop();
+    assert.equal(session.getPublicState().muted, false);
+    assert.equal(session.currentPhase, "off");
+
+    assert.equal(await session.start(), true);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.getPublicState().muted, false);
+    const frame = new Uint8Array(640);
+    assert.equal(session.sendPcm16(frame), true);
+    assert.equal(sockets[1]!.sentBinary.length, 1);
+
+    // Mute again, then drop WebSocket unexpectedly
+    session.setMuted(true);
+    assert.equal(session.currentPhase, "muted");
+    assert.equal(session.sendPcm16(frame), false);
+    sockets[1]!.close();
+    assert.equal(session.isActive, false);
+    assert.equal(session.currentPhase, "off");
+    assert.equal(session.getPublicState().muted, false);
+
+    // Reconnect starts unmuted and sends PCM16 immediately
+    assert.equal(await session.start(), true);
+    assert.equal(session.currentPhase, "listening");
+    assert.equal(session.getPublicState().muted, false);
+    assert.equal(session.sendPcm16(frame), true);
+    assert.equal(sockets[2]!.sentBinary.length, 1);
+
+    session.stop();
+    assert.ok(states.some((s) => s.phase === "off" && s.muted === false));
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

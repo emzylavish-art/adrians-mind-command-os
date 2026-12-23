@@ -240,6 +240,7 @@ export class PipecatVoiceSession {
                 }
               }
               this.playback?.interrupt();
+              this.muted = false;
               this.resetTransientState();
               this.setPhase("off");
             }
@@ -314,6 +315,7 @@ export class PipecatVoiceSession {
   stop() {
     this.stopped = true;
     this.cleanupTransport();
+    this.muted = false;
     this.resetTransientState();
     this.setPhase("off");
   }
