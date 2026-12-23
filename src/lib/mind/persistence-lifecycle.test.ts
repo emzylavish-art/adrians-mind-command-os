@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Workspace } from "./types.ts";
-import { createChat, addMemory, archiveWorkspace, canonical, emptyWorkspace, mergeChatDeletionState, mergeWorkspace, normalizeWorkspace, packWorkspace, pushAudit, replaceFromArchive, selectArchiveCategories, sha256, unpackWorkspace } from "./workspace.ts";
+import { createChat, addMemory, archiveWorkspace, canonical, deleteMemory, emptyWorkspace, mergeChatDeletionState, mergeMemoryState, mergeWorkspace, normalizeWorkspace, packWorkspace, pushAudit, replaceFromArchive, selectArchiveCategories, sha256, unpackWorkspace } from "./workspace.ts";
 import { removeConversations } from "./conversation-sections.ts";
 import { quoteIntoNewChat } from "./conversation-actions.ts";
 import { mergeWorkspaceEdits } from "./workspace-edits.ts";
@@ -20,6 +20,21 @@ it("a deleted conversation stays deleted after archive, browser and server recon
     assert.deepEqual(result.chats.map((chat) => chat.id), [second]);
     assert.deepEqual(result.deletedChatIds, [first]);
   }
+});
+
+it("deleted memories stay deleted across stale merges and explicit archive restore gets a new identity", () => {
+  let saved = addMemory(emptyWorkspace(), { scope: "global", projectId: null, chatId: null, text: "Saved owner preference", source: "owner" });
+  const deletedId = saved.memories[0]!.id;
+  const deleted = deleteMemory(saved, deletedId);
+  for (const result of [mergeMemoryState(deleted, saved), mergeMemoryState(saved, deleted)]) {
+    assert.deepEqual(result.memories, []);
+    assert.ok(result.deletedMemoryIds?.includes(deletedId));
+  }
+  const restored = replaceFromArchive(deleted, saved);
+  assert.equal(restored.memories.length, 1);
+  assert.notEqual(restored.memories[0]!.id, deletedId);
+  assert.equal(restored.memories[0]!.text, "Saved owner preference");
+  assert.ok(restored.deletedMemoryIds?.includes(deletedId));
 });
 
 it("explicit replacement restores a deleted transcript under a new identity while retaining the deletion marker", () => {

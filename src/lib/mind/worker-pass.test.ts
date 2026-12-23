@@ -67,6 +67,7 @@ describe("worker pass", () => {
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:59:59.999Z"), true);
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:00:00.000Z"), false);
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:15:00.000Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "invalid-clock"), false, "invalid worker clocks fail closed");
   });
 
   it("refuses local execution without shared transactions before reading or changing owner state", async () => {

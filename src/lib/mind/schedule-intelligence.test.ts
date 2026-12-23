@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyWorkspace } from "./workspace.ts";
-import { emptyScheduleDiscovery, refreshScheduleDiscovery, refreshScheduleDiscoveryForChats, refreshScheduleDiscoveryForWorkspaceChanges, scheduleDateTimeInput, scheduleDateTimeToIso, setScheduleSuggestionStatus, updateScheduleDiscoverySettings } from "./schedule-intelligence.ts";
+import { emptyScheduleDiscovery, normalizeScheduleDiscovery, refreshScheduleDiscovery, refreshScheduleDiscoveryForChats, refreshScheduleDiscoveryForWorkspaceChanges, renewScheduleModelReview, scheduleDateTimeInput, scheduleDateTimeToIso, scheduleModelReviewWindowActive, setScheduleSuggestionStatus, updateScheduleDiscoverySettings } from "./schedule-intelligence.ts";
 
 function withChats(messages: Array<{ id: string; content: string; at: string }>, options: { scope?: "disabled" | "all_non_archived" | "all" | "selected"; archived?: boolean } = {}) {
   const ws = emptyWorkspace();
@@ -225,6 +225,27 @@ test("archived conversations are excluded unless the owner explicitly selects al
   assert.equal(refreshScheduleDiscovery(archived, "2026-12-11T10:01:00.000Z").scheduleDiscovery?.index.length, 0);
   const all = updateScheduleDiscoverySettings(archived, { scope: "all" });
   assert.equal(refreshScheduleDiscovery(all, "2026-12-11T10:01:00.000Z").scheduleDiscovery?.index.length, 1);
+});
+
+test("review expiry treats missing as unbounded but fails closed for malformed explicit timestamps", () => {
+  assert.equal(scheduleModelReviewWindowActive({ expiresAt: null }, "2026-12-13T12:00:00.000Z"), true);
+  assert.equal(scheduleModelReviewWindowActive({ expiresAt: "invalid-date" }, "2026-12-13T12:00:00.000Z"), false);
+  const malformed = normalizeScheduleDiscovery({ settings: { scope: "all", modelAssisted: true, expiresAt: "invalid-date" } });
+  assert.equal(malformed.settings.expiresAt, "1970-01-01T00:00:00.000Z");
+  assert.equal(scheduleModelReviewWindowActive(malformed.settings, "2026-12-13T12:00:00.000Z"), false);
+});
+
+test("explicit model-review renewal starts a bounded seven-day window without deleting derived content", () => {
+  const ws = withChats([{ id: "m1", content: "Remind me to call the dentist tomorrow.", at: "2026-12-11T10:00:00.000Z" }]);
+  const indexed = refreshScheduleDiscovery(updateScheduleDiscoverySettings(ws, { modelAssisted: true, expiresAt: "2026-12-12T00:00:00.000Z" }), "2026-12-11T10:01:00.000Z");
+  const reviewed = { ...indexed, scheduleDiscovery: { ...indexed.scheduleDiscovery!, modelStatus: "ready" as const, modelReviewedAt: "2026-12-11T10:02:00.000Z", modelReviewedFingerprint: "f".repeat(64) } };
+  const renewed = renewScheduleModelReview(reviewed, "2026-12-13T12:00:00.000Z");
+  assert.equal(renewed.scheduleDiscovery?.settings.expiresAt, "2026-12-20T12:00:00.000Z");
+  assert.equal(renewed.scheduleDiscovery?.modelStatus, "idle");
+  assert.equal(renewed.scheduleDiscovery?.modelReviewedFingerprint, null);
+  assert.deepEqual(renewed.scheduleDiscovery?.index, reviewed.scheduleDiscovery?.index);
+  assert.deepEqual(renewed.scheduleDiscovery?.suggestions, reviewed.scheduleDiscovery?.suggestions);
+  assert.equal(renewScheduleModelReview(reviewed, "invalid-clock"), reviewed, "invalid owner clock must not mutate expiry");
 });
 
 test("disabling discovery clears the index and all derived suggestion content", () => {

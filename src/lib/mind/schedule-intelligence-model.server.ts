@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isLocalConsultRunner } from "./model-consult.ts";
 import { isOpenRouterFreeModel, NEMOTRON_FREE_MODEL } from "./provider-catalog.ts";
 import { routeSelectedModel } from "./provider-call.ts";
-import { normalizeScheduleDiscovery } from "./schedule-intelligence.ts";
+import { normalizeScheduleDiscovery, scheduleModelReviewWindowActive } from "./schedule-intelligence.ts";
 import type { ScheduleDiscoveryState, ScheduleSuggestion, ScheduleSuggestionCategory, ScheduleSuggestionSource, Workspace } from "./types.ts";
 
 type LocalMessage = { id: string; chatId: string; chatTitle: string; at: string; text: string; candidate: boolean; contentHash: string };
@@ -182,6 +182,9 @@ export async function modelAssistScheduleDiscovery(
 ): Promise<ScheduleModelAssistResult> {
   const state = normalizeScheduleDiscovery(workspace.scheduleDiscovery);
   if (!state.settings.modelAssisted || state.settings.scope === "disabled") return { state, inputFingerprint: null, changed: false };
+  // Keep the owner's review window authoritative at the execution boundary,
+  // not only in the hourly candidate selector. Invalid clocks fail closed.
+  if (!scheduleModelReviewWindowActive(state.settings, now)) return { state, inputFingerprint: null, changed: false };
   const messages = indexedMessages(workspace, state);
   if (!messages.length) {
     const idle = { ...state, modelStatus: "idle" as const, modelName: null, modelError: null };

@@ -6,7 +6,7 @@ import { scheduleOccurrences } from "./schedule-policy.ts";
 import { readSnapshot, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import { runFleetModelStepForUser } from "./fleet-model.server.ts";
 import { emptyWorkspace, normalizeWorkspace } from "./workspace.ts";
-import { refreshScheduleDiscovery } from "./schedule-intelligence.ts";
+import { refreshScheduleDiscovery, scheduleModelReviewWindowActive } from "./schedule-intelligence.ts";
 import { modelAssistScheduleDiscovery, scheduleModelInputFingerprint, type ScheduleModelAssistResult } from "./schedule-intelligence-model.server.ts";
 import { refreshSkillSourceWatches, skillSourceDue } from "./skill-upstream.server.ts";
 import { runScheduledSkillForgeHarvest } from "./skill-forge.server.ts";
@@ -35,9 +35,7 @@ export const WORKER_OWNER_IO_CONCURRENCY = 4;
  */
 export function scheduleModelReviewDue(state: ScheduleDiscoveryState, now: string): boolean {
   const nowMs = Date.parse(now);
-  if (!Number.isFinite(nowMs)) return false;
-  const expiresAt = state.settings.expiresAt ? Date.parse(state.settings.expiresAt) : Number.NaN;
-  if (Number.isFinite(expiresAt) && nowMs >= expiresAt) return false;
+  if (!scheduleModelReviewWindowActive(state.settings, now)) return false;
   const lastAttempt = state.modelReviewedAt ? Date.parse(state.modelReviewedAt) : Number.NaN;
   if (!Number.isFinite(lastAttempt)) return true;
   const elapsed = nowMs - lastAttempt;

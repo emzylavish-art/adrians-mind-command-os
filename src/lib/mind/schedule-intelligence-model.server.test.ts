@@ -34,6 +34,27 @@ function routeSuccess(text: string) {
 }
 
 
+test("model review execution enforces expiry even when called outside worker candidate selection", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings.expiresAt = now;
+  let routed = false;
+  const result = await modelAssistScheduleDiscovery(workspace, now, { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local" }, {
+    isLocal: () => true,
+    route: async () => {
+      routed = true;
+      return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.equal(routed, false, "expired owner window must prevent provider invocation");
+  assert.equal(result.changed, false);
+  assert.equal(result.state.modelReviewedAt, null);
+  const noExpiryWorkspace = { ...workspace, scheduleDiscovery: { ...workspace.scheduleDiscovery!, settings: { ...workspace.scheduleDiscovery!.settings, expiresAt: null } } };
+  const invalidClock = await modelAssistScheduleDiscovery(noExpiryWorkspace, "invalid-clock", {}, {
+    route: async () => { routed = true; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(invalidClock.changed, false, "invalid clock must fail closed at the execution boundary");
+  assert.equal(routed, false);
+});
 
 test("model review uses conversation summaries to retain older cross-chat source messages", async () => {
   const workspace = workspaceWithMessages();

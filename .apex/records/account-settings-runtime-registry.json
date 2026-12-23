@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "objective": "Extend the descriptive Settings registry with verified model/provider, notification, browser, resource, skill, account-security, memory/context, schedule-discovery, and data-retention contracts without changing persistence, UI, deletion, or synchronization behavior.",
+  "constraints": "Work only on the active Arena branch. Preserve all pre-existing worktree changes. Do not create a preference store, migrate data, wire the currently unmounted ResourceSettings panel, alter spending/financial policy composition, consolidate appearance, add cross-device sync, merge, deploy, or change production. Keep Notion AI out of scope.",
+  "sourceOfTruth": "Existing storage constants/readers, Settings components, server route/store implementations, focused tests, and docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md. The settings registry is descriptive metadata only.",
+  "scope": "Extend SettingsDefinition category, owner scope, and persistence types for server-account/server-file contracts; add descriptive entries for four separately stored model-selection controls, response controls, custom provider records, AI Hub guardrails, inbox preferences, server delivery preferences, website-opening permissions, resource-governor policy, and visible skill toggles. Correct the existing failover metadata classification while retaining its ID. Export and reuse the existing notification preferences key constant. Add source-alignment tests and refresh the architecture/continuation records. No UI, persistence semantics, migration, routing, or sync changes. Follow-on extension adds server-owned session/PIN and memory-suspension controls, workspace-embedded schedule discovery, and bounded usage-receipt retention. The old crossDeviceSync boolean was replaced with descriptive availability values (browser-local, account-server, host-local) to accurately express existing store visibility; no sync behavior was introduced. Account-security follow-through records Better Auth session management, the account PIN gate, passkey enrollment/removal, and password TOTP/recovery-code setup as separate owner-server contracts. Follow-through adds descriptive recovery-email/password-reset delivery and workspace deletion-marker contracts, including explicit limits of delivery and deletion acknowledgments.",
+  "acceptanceCriteria": [
+    "Each definition names its existing key/table/file or provider adapter, owner scope, persistence, current availability, sensitivity, owner module, runtime consumer, and explicit no-new-behavior boundaries.",
+    "Model selection keys remain distinct; failover remains routing behavior despite its appearance-reset grouping.",
+    "Visible Skills toggles map to amcos.skills.v1 through owner-scoped browser preferences, not the separate schema-2 helper or server instruction preferences.",
+    "Resource-governor metadata explicitly states ResourceSettings is not mounted; do not alter spending-control composition without review.",
+    "Account security metadata does not imply full auth/recovery coverage; session metadata omits tokens, current-session revocation stays blocked, and PIN only gates revoking other sessions.",
+    "Memory suspension is distinguished from deletion; schedule summaries/excerpts are marked sensitive and existing model opt-ins/defaults remain unchanged.",
+    "Usage receipt retention remains explicit, owner-confirmed, cutoff-bounded, batched and separate from all other data-retention actions.",
+    "No UI, policy, permission, persistence adapter, database schema, deletion behavior, or synchronization behavior changes.",
+    "Tests validate unique IDs, source contract alignment, owner scope, availability, categories, sensitivity, overlaps, and known-unmounted UI status."
+  ],
+  "implementation": {
+    "summary": "Expanded the read-only settings catalog from 14 to 35 definitions. Added verified contracts for account session listing/revocation, session PIN, passkey enrollment/removal, password TOTP/recovery codes, email verification/password reset, fail-closed memory suspension, workspace schedule discovery, bounded usage-receipt retention, and chat/memory deletion markers. Availability remains descriptive; no storage, control, deletion or synchronization behavior changed. Model-assisted schedule execution now independently enforces the configured expiry, in addition to worker candidate filtering, with a regression that proves no provider call occurs after expiry. The model-review expiry boundary is shared by worker selection and execution, fails closed on invalid clocks, and has an explicit owner-triggered seven-day renewal action; renewal resets review receipts without purging derived content. Explicit malformed expiration values normalize as expired rather than silently becoming unbounded. Added a persistence-lifecycle regression for memory tombstones: stale copies cannot resurrect a deleted note; explicit archive restore creates a fresh identity while retaining the tombstone.",
+    "files": [
+      ".apex/records/account-settings-runtime-registry.json",
+      "src/lib/mind/settings-definitions.ts",
+      "src/lib/mind/settings-definitions.test.ts",
+      "src/lib/mind/logic-routes.ts",
+      "src/lib/mind/notifications.ts",
+      "src/components/mind/notification-inbox.tsx",
+      "docs/ACCOUNT-1-ARCHITECTURE-INVENTORY.md",
+      "docs/ACCOUNT-1-CONTINUATION.md",
+      "src/lib/auth/server.ts",
+      "src/lib/auth/account-mail.server.ts",
+      "src/lib/mind/data-retention.ts",
+      "src/lib/mind/workspace.ts",
+      "src/lib/mind/schedule-intelligence-model.server.ts",
+      "src/lib/mind/schedule-intelligence-model.server.test.ts",
+      "src/components/mind/schedule-discovery-panel.tsx",
+      "src/lib/mind/worker-pass.ts",
+      "src/lib/mind/worker-pass.test.ts",
+      "src/lib/mind/schedule-intelligence.ts",
+      "src/lib/mind/schedule-intelligence.test.ts",
+      "src/lib/mind/persistence-lifecycle.test.ts"
+    ]
+  },
+  "verification": [
+    "npm ci --ignore-scripts completed: 1,146 packages installed; 0 vulnerabilities reported.",
+    "Latest focused schedule intelligence/model/worker tests: 60 passed, 0 failed.",
+    "Latest full npm test: 4,648 passed, 0 failed, 6 skipped (4,654 total).",
+    "Latest npm run typecheck passed; scoped ESLint on modified schedule source, UI and tests passed with no errors.",
+    "Latest npm run build passed; build reports existing externalized Node modules, large chunks, PGlite direct-eval, ineffective dynamic import and module-directive warnings.",
+    "git diff --check and a trailing-whitespace scan over 10 relevant files passed; APEX JSON parsed successfully.",
+    "No APEX staged gate was run because the worktree contains extensive unrelated/pre-existing changes. A prior push attempt was rejected because the fetched origin branch is ahead at d3b06cf. In this Arena checkout, the Account 1 patch remains in the worktree and is being selectively recommitted; no force-push, reset, merge, rebase or deployment occurred.",
+    "Focused workspace-change, memory owner-op, persistence-lifecycle and retention tests: 23 passed, 0 failed."
+  ],
+  "risks": "Descriptive metadata does not prove completeness or production behavior. Account-security coverage does not establish every passkey/TOTP/recovery-email lifecycle edge case. Mail acknowledgment does not establish inbox delivery; recovery uses the login email, not an alternate contact. Memory suspension does not erase content. Workspace tombstones prevent stale merge restoration, but retention acknowledgement does not establish erasure from backups, offline devices, exports, or providers. Schedule expiry stops only model-assisted review; deterministic indexing and existing derived content remain. Explicit seven-day renewal resets the model review receipt but deliberately does not purge suggestions/summaries. Usage retention removes only explicit bounded ledger batches. ResourceSettings remains unmounted and financial-control composition remains unresolved. The new memory test verifies workspace-level tombstone reconciliation and explicit restore identity; it does not prove deletion from provider backups or offline devices.",
+  "nextAction": "Continue account-recovery/passkey/TOTP fallback lifecycle testing and schedule-derived-content cleanup semantics; assess whether a separate owner-controlled purge action is warranted without conflating it with model-review expiry."
+}
