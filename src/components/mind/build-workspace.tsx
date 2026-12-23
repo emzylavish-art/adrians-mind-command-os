@@ -1037,6 +1037,11 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       setNotice("Open a file on the intended computer before running this task.");
       return;
     }
+    if (!selectedBuffer && runtimeChoice && runtimeChoice !== "hosted" && runtimeChoice !== companion.hostedBuild?.id && !companion.onlineAgentIds?.includes(runtimeChoice)) {
+      submittingBuild.current = false;
+      setNotice("The selected runtime is no longer confirmed in the latest status. Refresh status or choose the intended runtime before running this task.");
+      return;
+    }
     const workspace = selectedBuffer?.workspace ?? (runtimeChoice || companion.onlineAgentIds?.[0] || "hosted");
     const managed = workspace === companion.hostedBuild?.id;
     if (managed && (!projectId || !companion.hostedBuild?.ready)) { submittingBuild.current = false; setNotice("The isolated hosted worker is unavailable or no active named project is selected. Nothing was queued."); return; }
@@ -1669,6 +1674,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
             }} className="min-h-11 rounded-panel border border-line bg-transparent px-2">
               <option value="">Current workspace / runtime default</option>
               <option value="hosted">Account files / local development</option>
+              {runtimeChoice && runtimeChoice !== "hosted" && runtimeChoice !== companion.hostedBuild?.id && !companion.onlineAgentIds?.includes(runtimeChoice) && <option value={runtimeChoice} disabled>Selected runtime {runtimeChoice} · status unconfirmed</option>}
               {(companion.agents ?? []).filter(agent => companion.onlineAgentIds?.includes(agent.id)).map(agent => <option key={agent.id} value={agent.id}>{agent.label} · paired PC</option>)}
               {companion.hostedBuild && <option value={companion.hostedBuild.id} disabled={!projectId || !companion.hostedBuild.ready}>Isolated hosted Build worker {companion.hostedBuild.ready ? "· ready" : "· unavailable"}</option>}
             </select>
