@@ -4811,6 +4811,307 @@ describe("VoiceTransportController (live loopback against server/pipecat/ws_serv
       await new Promise((r) => proc.once("exit", r));
     }
   });
+
+  it("aborts slow 4G handshakes cleanly on end() and setPipecatWsUrl() with zero orphaned sockets and live Piper TTS on retry (cycle 490)", async () => {
+    const port = await findFreePort();
+    const proc = spawn(
+      venvPython,
+      [
+        "server/pipecat/ws_server.py",
+        "--mode",
+        "pipecat",
+        "--real-local",
+        "--hands-free",
+        "--no-warmup",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          VS_VAD: "silero",
+          VS_WHISPER_STT: "faster",
+          VS_WHISPER_LLM: "llama",
+          VS_WHISPER_TTS: "piper",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+
+    let seed = 490;
+    const nextJitterMs = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return 25 + (seed % 31);
+    };
+
+    const allTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    try {
+      const ready = await waitForPort(port, 30_000);
+      assert.equal(ready, true, "ws_server.py --mode pipecat --real-local --hands-free did not bind in time");
+
+      const realSockets: WebSocket[] = [];
+      let socketsOpened = 0;
+      let socketsClosed = 0;
+      let xaiFallbackCalls = 0;
+      const surfacedErrors: string[] = [];
+      const observedPhases: string[] = [];
+      const playbackRates: (number | undefined)[] = [];
+      let isPlaying = false;
+
+      const fakePlayback: LivePlayback = {
+        get isPlaying() {
+          return isPlaying;
+        },
+        async playDeltaBase64(_b64: string, sampleRate?: number) {
+          playbackRates.push(sampleRate);
+          isPlaying = true;
+        },
+        interrupt() {
+          isPlaying = false;
+        },
+        dispose() {
+          isPlaying = false;
+        },
+      };
+
+      let phase: "cancel1" | "cancel2" | "retry_wait" | "turn1" | "bargein_wait" | "turn2" = "cancel1";
+      const turn1Chunks: Array<{ bytes: number; rate: number }> = [];
+      const turn2Chunks: Array<{ bytes: number; rate: number }> = [];
+      let bargeAck: { id: string | null; ackMs: number | null } | null = null;
+
+      let resolveRetryAck: (() => void) | null = null;
+      let resolveTurn1Ready: (() => void) | null = null;
+      let resolveBargeAck: (() => void) | null = null;
+      let resolveTurn2Ready: (() => void) | null = null;
+
+      // Simulate slow 4G handshake delay (180 ms on sockets #1 and #2) plus 25..55 ms FIFO jitter
+      const slowHandshakeSocketFactory = (url: string): PipecatSocketLike => {
+        socketsOpened += 1;
+        const sockIndex = socketsOpened;
+        const handshakeDelayMs = sockIndex <= 2 ? 180 : 30;
+        const real = new WebSocket(url);
+        real.binaryType = "arraybuffer";
+        realSockets.push(real);
+
+        real.addEventListener("close", () => {
+          socketsClosed += 1;
+        });
+
+        const sendQueue: Array<() => void> = [];
+        const recvQueue: Array<() => void> = [];
+        let nextSendAt = 0;
+        let nextRecvAt = 0;
+        const listeners = new Map<string, Set<(ev: unknown) => void>>();
+        const emit = (type: string, ev: unknown) => {
+          const set = listeners.get(type);
+          if (!set) return;
+          for (const fn of set) fn(ev);
+        };
+        const scheduleFifo = (fn: () => void, dir: "send" | "recv", extraDelayMs = 0) => {
+          const queue = dir === "send" ? sendQueue : recvQueue;
+          queue.push(fn);
+          const now = performance.now();
+          const target = now + nextJitterMs() + extraDelayMs;
+          const deliverAt =
+            dir === "send"
+              ? (nextSendAt = Math.max(nextSendAt, target))
+              : (nextRecvAt = Math.max(nextRecvAt, target));
+          const delay = Math.max(0, Math.ceil(deliverAt - now));
+          const id = setTimeout(() => {
+            allTimers.delete(id);
+            const nextFn = queue.shift();
+            nextFn?.();
+          }, delay);
+          allTimers.add(id);
+        };
+
+        real.addEventListener("open", (ev) => scheduleFifo(() => emit("open", ev), "recv", handshakeDelayMs));
+        real.addEventListener("error", (ev) => scheduleFifo(() => emit("error", ev), "recv"));
+        real.addEventListener("close", (ev) => scheduleFifo(() => emit("close", ev), "recv"));
+        real.addEventListener("message", (ev) => scheduleFifo(() => emit("message", ev), "recv"));
+
+        return {
+          get readyState() {
+            return real.readyState;
+          },
+          get binaryType() {
+            return real.binaryType;
+          },
+          set binaryType(v: string) {
+            real.binaryType = v as BinaryType;
+          },
+          send(data: string | ArrayBufferLike | Blob | ArrayBufferView) {
+            scheduleFifo(() => {
+              if (real.readyState === WebSocket.OPEN) {
+                real.send(data);
+              }
+            }, "send");
+          },
+          close(code?: number, reason?: string) {
+            real.close(code, reason);
+          },
+          addEventListener(type: string, listener: (ev: unknown) => void) {
+            let set = listeners.get(type);
+            if (!set) {
+              set = new Set();
+              listeners.set(type, set);
+            }
+            set.add(listener);
+          },
+        };
+      };
+
+      const ctrl = new VoiceTransportController(
+        {
+          onState: (s) => {
+            observedPhases.push(s.phase);
+          },
+          onError: (msg) => {
+            surfacedErrors.push(msg);
+          },
+          onWireConfig: (sr) => {
+            if (phase === "retry_wait" && sr === 16_000) {
+              resolveRetryAck?.();
+              resolveRetryAck = null;
+            }
+          },
+          onAudioChunk: (pcm, sr) => {
+            if (phase === "turn1") {
+              turn1Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn1Chunks.length >= 4) {
+                resolveTurn1Ready?.();
+                resolveTurn1Ready = null;
+              }
+            } else if (phase === "turn2") {
+              turn2Chunks.push({ bytes: pcm.byteLength, rate: sr });
+              if (turn2Chunks.length >= 2) {
+                resolveTurn2Ready?.();
+                resolveTurn2Ready = null;
+              }
+            }
+          },
+          onInterrupted: (info) => {
+            if (phase === "bargein_wait" && info.id === "bi-post-cancel-490") {
+              bargeAck = info;
+              resolveBargeAck?.();
+              resolveBargeAck = null;
+            }
+          },
+        },
+        {
+          pipelineMode: "pipecat",
+          pipecatWsUrl: `ws://127.0.0.1:${port}/ws`,
+          wireSampleRate: 16_000,
+          allowFallback: true,
+          mintSecret: async () => {
+            xaiFallbackCalls += 1;
+            return { ok: false, error: "xai fallback must not fire on user-cancelled handshake" };
+          },
+          pipecatDeps: {
+            skipMic: true,
+            playback: fakePlayback,
+            connectTimeoutMs: 5_000,
+            socketFactory: slowHandshakeSocketFactory,
+          },
+        },
+      );
+
+      // 1. Mid-handshake ctrl.end() cancellation on Socket #1 (180 ms slow 4G handshake)
+      const start1P = ctrl.start();
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(socketsOpened, 1);
+      ctrl.end();
+      await start1P;
+      assert.equal(ctrl.isActive, false);
+      assert.equal(surfacedErrors.length, 0, `expected no errors on end() cancel, got ${JSON.stringify(surfacedErrors)}`);
+      assert.equal(observedPhases.includes("error"), false, "end() cancel must not emit error phase");
+      assert.equal(xaiFallbackCalls, 0, "end() cancel must not trigger xAI fallback");
+
+      // 2. Mid-handshake ctrl.setPipecatWsUrl() cancellation on Socket #2 + immediate retry on Socket #3
+      phase = "cancel2";
+      const retryAckP = new Promise<void>((r) => {
+        resolveRetryAck = r;
+      });
+      const start2P = ctrl.start();
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(socketsOpened, 2);
+      phase = "retry_wait";
+      const switchUrlP = ctrl.setPipecatWsUrl(`ws://127.0.0.1:${port}/ws?retry=490`);
+      await Promise.all([start2P, switchUrlP]);
+      await retryAckP;
+
+      assert.ok(socketsOpened >= 3, `expected >=3 sockets opened, got ${socketsOpened}`);
+      assert.equal(ctrl.isActive, true);
+      assert.equal(ctrl.mode, "pipecat");
+      assert.equal(ctrl.negotiatedWireSampleRate, 16_000);
+      assert.equal(surfacedErrors.length, 0, `expected no errors on setPipecatWsUrl() cancel, got ${JSON.stringify(surfacedErrors)}`);
+      assert.equal(observedPhases.includes("error"), false, "setPipecatWsUrl() cancel must not emit error phase");
+      assert.equal(xaiFallbackCalls, 0, "setPipecatWsUrl() cancel must not trigger xAI fallback");
+
+      // Verify every superseded/cancelled socket closed cleanly (zero orphaned server-side connections)
+      const activeSock = realSockets[realSockets.length - 1]!;
+      const supersededSocks = realSockets.slice(0, -1);
+      const waitClosedStart = performance.now();
+      while (
+        supersededSocks.some((s) => s.readyState !== WebSocket.CLOSED) &&
+        performance.now() - waitClosedStart < 3_000
+      ) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      for (let i = 0; i < supersededSocks.length; i++) {
+        assert.equal(supersededSocks[i]!.readyState, WebSocket.CLOSED, `superseded Socket #${i + 1} must reach CLOSED`);
+      }
+      assert.equal(activeSock.readyState, WebSocket.OPEN, "active retried socket must stay OPEN");
+      assert.equal(socketsClosed, supersededSocks.length, "all superseded sockets must have closed before Turn 1");
+
+      // 3. Turn 1: live Piper TTS streaming at 16 kHz (1280 B frames) on retried Socket #3
+      const turn1ReadyP = new Promise<void>((r) => {
+        resolveTurn1Ready = r;
+      });
+      phase = "turn1";
+      assert.equal(ctrl.sendText("Count slowly from one to fifteen in full English words."), true);
+      await turn1ReadyP;
+      assert.ok(turn1Chunks.length >= 4 && turn1Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+      assert.ok(playbackRates.length >= 4 && playbackRates.every((r) => r === 16_000));
+
+      // 4. Mid-TTS barge-in (< 500 ms) + Turn-2 recovery on retried Socket #3
+      const bargeP = new Promise<void>((r) => {
+        resolveBargeAck = r;
+      });
+      phase = "bargein_wait";
+      assert.equal(ctrl.sendBargeIn("bi-post-cancel-490"), "bi-post-cancel-490");
+      await bargeP;
+      assert.ok(
+        bargeAck && bargeAck.ackMs !== null && bargeAck.ackMs < 500,
+        `expected barge-in ack < 500 ms after handshake cancel+retry, got ${JSON.stringify(bargeAck)}`,
+      );
+
+      const turn2ReadyP = new Promise<void>((r) => {
+        resolveTurn2Ready = r;
+      });
+      phase = "turn2";
+      assert.equal(ctrl.sendText("Say ok."), true);
+      await turn2ReadyP;
+      assert.ok(turn2Chunks.length >= 2 && turn2Chunks.every((c) => c.rate === 16_000 && c.bytes === 1280));
+
+      ctrl.end();
+      assert.equal(ctrl.isActive, false);
+      const waitFinalStart = performance.now();
+      while (activeSock.readyState !== WebSocket.CLOSED && performance.now() - waitFinalStart < 3_000) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.equal(activeSock.readyState, WebSocket.CLOSED, "active socket must close cleanly on final end()");
+      assert.equal(socketsClosed, socketsOpened);
+    } finally {
+      for (const id of allTimers) clearTimeout(id);
+      proc.kill("SIGTERM");
+      await new Promise((r) => proc.once("exit", r));
+    }
+  });
 });
 
 describe("VoiceTransportController wireSampleRate storage & runtime switching", () => {

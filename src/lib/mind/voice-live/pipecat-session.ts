@@ -113,6 +113,10 @@ function toArrayBuffer(data: unknown): ArrayBuffer | null {
   return null;
 }
 
+const WS_CLOSE_TRY_AGAIN_LATER = 1013;
+const MAX_TRY_AGAIN_RETRIES = 3;
+const TRY_AGAIN_RETRY_DELAY_MS = 60;
+
 export class PipecatVoiceSession {
   private handlers: PipecatSessionHandlers;
   private deps: PipecatSessionDeps;
@@ -131,6 +135,8 @@ export class PipecatVoiceSession {
   private wireConfigPending = false;
   private flight: FlightGate = createFlightGate();
   private connectAbort: AbortController | null = null;
+  private tryAgainRetries = 0;
+  private tryAgainTimer: ReturnType<typeof setTimeout> | null = null;
   private cancelBudget: CancelBudget = createCancelBudget();
   private assistantSpeakingStartedAt: number | null = null;
   private activeUtteranceId: string | null = null;
@@ -192,7 +198,15 @@ export class PipecatVoiceSession {
     this.emitState();
   }
 
+  private clearTryAgainTimer() {
+    if (this.tryAgainTimer !== null) {
+      clearTimeout(this.tryAgainTimer);
+      this.tryAgainTimer = null;
+    }
+  }
+
   async start(): Promise<boolean> {
+    this.clearTryAgainTimer();
     if (this.ws) return false;
     const started = beginFlight(this.flight);
     if (!started) return false;
@@ -232,7 +246,11 @@ export class PipecatVoiceSession {
             settled = true;
             reject(new Error(`Pipecat WebSocket failed to connect (${url})`));
           });
-          ws.addEventListener("close", () => {
+          ws.addEventListener("close", (ev) => {
+            const closeCode =
+              typeof (ev as { code?: unknown } | undefined)?.code === "number"
+                ? (ev as { code: number }).code
+                : null;
             if (!settled) {
               settled = true;
               reject(new Error(`Pipecat WebSocket closed before open (${url})`));
@@ -248,9 +266,26 @@ export class PipecatVoiceSession {
                 }
               }
               this.playback?.interrupt();
-              this.muted = false;
+              const canRetry1013 =
+                closeCode === WS_CLOSE_TRY_AGAIN_LATER &&
+                this.negotiatedWireSampleRate === null &&
+                this.tryAgainRetries < MAX_TRY_AGAIN_RETRIES;
               this.resetTransientState();
-              this.setPhase("off");
+              if (canRetry1013) {
+                this.tryAgainRetries += 1;
+                this.setPhase("connecting");
+                this.clearTryAgainTimer();
+                this.tryAgainTimer = setTimeout(() => {
+                  this.tryAgainTimer = null;
+                  if (!this.stopped && !this.ws) {
+                    void this.start();
+                  }
+                }, TRY_AGAIN_RETRY_DELAY_MS);
+              } else {
+                this.tryAgainRetries = 0;
+                this.muted = false;
+                this.setPhase("off");
+              }
             }
           });
         }),
@@ -369,6 +404,8 @@ export class PipecatVoiceSession {
 
   stop() {
     this.stopped = true;
+    this.clearTryAgainTimer();
+    this.tryAgainRetries = 0;
     if (this.flight.inflight) {
       this.flight.generation += 1;
       this.flight.inflight = false;
@@ -528,6 +565,7 @@ export class PipecatVoiceSession {
 
   private async handleMessage(ws: PipecatSocketLike, event: MessageEvent) {
     if (this.stopped || this.ws !== ws) return;
+    this.tryAgainRetries = 0;
     const raw = event.data;
 
     if (typeof raw === "string") {

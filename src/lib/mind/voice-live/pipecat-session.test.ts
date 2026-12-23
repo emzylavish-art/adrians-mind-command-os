@@ -37,9 +37,10 @@ class FakePipecatSocket implements PipecatSocketLike {
     }
   }
 
-  close() {
+  close(code?: number) {
     this.readyState = 3;
-    for (const fn of this.listeners.get("close") ?? []) fn(new Event("close"));
+    const ev = code === undefined ? new Event("close") : ({ type: "close", code } as unknown as Event);
+    for (const fn of this.listeners.get("close") ?? []) fn(ev);
   }
 
   openNow() {
@@ -826,6 +827,54 @@ describe("PipecatVoiceSession (unit)", () => {
     assert.equal(sockets[0]!.sentBinary.length, 0);
 
     session.stop();
+  });
+
+  it("retries automatically on early 1013 Try Again Later close and cancels retry cleanly on stop()", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const phases: string[] = [];
+    const wireConfigs: number[] = [];
+    const session = new PipecatVoiceSession(
+      {
+        onState: (s) => phases.push(s.phase),
+        onWireConfig: (sr) => wireConfigs.push(sr),
+      },
+      {
+        skipMic: true,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 1);
+
+    // Server rejects with 1013 ("Server already has a connected client") before wire.config
+    sockets[0]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+
+    // Wait for 60 ms backoff retry to create socket #2 and open
+    await new Promise((r) => setTimeout(r, 110));
+    assert.equal(sockets.length, 2);
+    assert.equal(session.currentPhase, "listening");
+    sockets[1]!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.deepEqual(wireConfigs, [16_000]);
+    assert.equal(phases.includes("error"), false);
+
+    session.stop();
+
+    // Verify stop() during a pending 1013 backoff cancels retry with zero leaked sockets
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 3);
+    sockets[2]!.close(1013);
+    assert.equal(session.currentPhase, "connecting");
+    session.stop();
+    await new Promise((r) => setTimeout(r, 110));
+    assert.equal(sockets.length, 3, "stop() during 1013 backoff must not open another socket");
+    assert.equal(session.currentPhase, "off");
   });
 });
 
