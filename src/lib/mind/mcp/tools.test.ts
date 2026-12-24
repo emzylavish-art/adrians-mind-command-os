@@ -89,6 +89,27 @@ describe("mcp tools", () => {
     assert.match(result.text, /No paired PC online/);
   });
 
+  it("cancels oversized paired-PC results and marks the command outcome unconfirmed", async () => {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 64_000 : 1));
+      },
+      cancel() { canceled = true; },
+    }, { highWaterMark: 0 });
+    const result = await pcRunShell({
+      command: "echo hello", confirm: true, env: { MIND_PC_AGENT_URL: "https://pc.example" },
+      fetch: (async () => new Response(body, { status: 200 })) as typeof fetch,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.text, /outcome is unconfirmed/i);
+    assert.deepEqual(result.data, { outcome: "unknown" });
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("ignores confirm:true for non-allowlisted shell commands even when a PC URL is set", async () => {
     const result = await pcRunShell({
       command: "rm -rf /",

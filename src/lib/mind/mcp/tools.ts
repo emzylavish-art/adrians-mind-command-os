@@ -1,4 +1,5 @@
 import type { CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "./http-body.ts";
 
 /**
  * Built-in MCP tool handlers for Adrian's Mind.
@@ -22,6 +23,23 @@ export type NotionFetch = (url: string, init?: RequestInit) => Promise<{
 }>;
 
 const MAX_NOTION_RESPONSE_BYTES = 2_000_000;
+const MAX_PAIRED_PC_RESPONSE_BYTES = 64_000;
+
+async function readPairedPcJson(response: Awaited<ReturnType<NotionFetch>>): Promise<{ ok: true; body: unknown } | { ok: false }> {
+  // Legacy injected transports used by tests expose json() without a Fetch body.
+  if (response.body === undefined) {
+    try { return { ok: true, body: await response.json() }; }
+    catch { return { ok: false }; }
+  }
+  const capped = await readCappedBody({
+    headers: response.headers ?? { get: () => null },
+    body: response.body,
+    text: () => response.text ? response.text() : response.json().then(value => JSON.stringify(value)),
+  }, MAX_PAIRED_PC_RESPONSE_BYTES);
+  if (!capped.ok) return { ok: false };
+  try { return { ok: true, body: JSON.parse(capped.text) as unknown }; }
+  catch { return { ok: false }; }
+}
 
 async function readBoundedNotionJson(response: Awaited<ReturnType<NotionFetch>>): Promise<unknown> {
   const reader = response.body?.getReader();
@@ -400,7 +418,14 @@ export async function pcRunShell(input: {
   } catch {
     return { ok: false, status: "error", text: "No paired PC online. The pairing endpoint could not be reached. Nothing ran." };
   }
-  const body = await response.json().catch(() => null);
+  const parsed = await readPairedPcJson(response);
+  if (!parsed.ok) {
+    return { ok: false, status: "error", text: response.ok
+      ? "Paired PC returned an unreadable or oversized result. The command outcome is unconfirmed; nothing was treated as complete."
+      : `Paired PC returned HTTP ${response.status} with an unreadable result. The command outcome is unconfirmed.`,
+      data: { outcome: "unknown" } };
+  }
+  const body = parsed.body;
   if (!response.ok) {
     const message =
       body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string"
