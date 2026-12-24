@@ -330,4 +330,118 @@ describe("SharedAudioOutput", () => {
       g.AudioContext = prevCtx;
     }
   });
+
+  it("schedules streaming playPcm16 chunks sequentially via nextStartTime, disconnects sources, and resets on interrupt", async () => {
+    const startedAt: Array<number | undefined> = [];
+    let disconnects = 0;
+    const sources: Array<{ onended: (() => void) | null }> = [];
+    let currentTime = 1.0;
+    const FakeCtx = class {
+      state = "running";
+      destination = {};
+      get currentTime() { return currentTime; }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return {
+          duration: len / sr,
+          getChannelData: () => new Float32Array(len),
+        };
+      }
+      createBufferSource() {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          disconnect() { disconnects++; },
+          start(when?: number) { startedAt.push(when); },
+          stop() {},
+        };
+        sources.push(node);
+        return node;
+      }
+    };
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      // 2400 samples at 24 kHz = 0.1 s per chunk
+      const chunk = new Uint8Array(2400 * 2);
+      const p1 = out.playPcm16(chunk, { sampleRate: 24000 });
+      const p2 = out.playPcm16(chunk, { sampleRate: 24000 });
+      await Promise.resolve();
+      assert.equal(startedAt.length, 2);
+      assert.ok(Math.abs((startedAt[0] ?? 0) - 1.0) < 1e-6);
+      assert.ok(Math.abs((startedAt[1] ?? 0) - 1.1) < 1e-6);
+
+      // Interrupt resets nextStartTime and disconnects both active sources.
+      out.interrupt();
+      await Promise.all([p1, p2]);
+      assert.equal(disconnects, 2);
+
+      // After interrupt, next chunk schedules immediately at currentTime (1.05), not stale 1.2.
+      currentTime = 1.05;
+      const p3 = out.playPcm16(chunk, { sampleRate: 24000 });
+      await Promise.resolve();
+      assert.ok(Math.abs((startedAt[2] ?? 0) - 1.05) < 1e-6);
+      sources[2]!.onended?.();
+      await p3;
+      assert.equal(disconnects, 3);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
+
+  it("dispose() interrupts active playback, closes the AudioContext, and allows fresh re-creation", async () => {
+    let createdCount = 0;
+    let closeCalls = 0;
+    const FakeCtx = class {
+      state = "running";
+      destination = {};
+      currentTime = 0;
+      constructor() { createdCount++; }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          disconnect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      close() {
+        closeCalls++;
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    };
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      const p1 = out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      await Promise.resolve();
+      assert.equal(out.isPlaying, true);
+      assert.equal(createdCount, 1);
+
+      out.dispose();
+      await p1;
+      assert.equal(out.isPlaying, false);
+      assert.equal(closeCalls, 1);
+
+      // Subsequent playback creates a fresh AudioContext cleanly.
+      const p2 = out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      await Promise.resolve();
+      assert.equal(createdCount, 2);
+      out.dispose();
+      await p2;
+      assert.equal(closeCalls, 2);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
 });

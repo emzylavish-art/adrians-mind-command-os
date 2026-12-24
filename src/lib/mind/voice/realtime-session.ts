@@ -371,6 +371,15 @@ export class RealtimeVoiceSession {
       }
       return;
     }
+    if (type === "response.cancelled" || type === "response.canceled") {
+      try {
+        this.output.interrupt();
+      } catch {
+        /* ignore local interrupt errors on server cancel */
+      }
+      safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
+      return;
+    }
     if (type === "response.done") {
       safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
     }

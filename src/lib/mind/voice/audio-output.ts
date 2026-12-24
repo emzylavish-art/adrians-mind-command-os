@@ -40,6 +40,7 @@ export class SharedAudioOutput {
   private sources: AudioBufferSourceNode[] = [];
   private sourceFinishers = new Map<AudioBufferSourceNode, () => void>();
   private generation = 0;
+  private nextStartTime = 0;
   private stopped = false;
   private playing = false;
   private onEnded: (() => void) | null = null;
@@ -74,6 +75,7 @@ export class SharedAudioOutput {
   /** Stop buffered PCM playback immediately. */
   stop() {
     this.generation++;
+    this.nextStartTime = 0;
     this.stopped = true;
     this.playing = Boolean(this.htmlAudio);
     const activeSources = [...this.sources];
@@ -126,11 +128,19 @@ export class SharedAudioOutput {
         if (settled) return;
         settled = true;
         source.onended = null;
+        try {
+          source.disconnect?.();
+        } catch {
+          /* ignore */
+        }
         this.sourceFinishers.delete(source);
         this.sources = this.sources.filter((item) => item !== source);
-        if (this.sources.length === 0 && !this.htmlAudio) {
-          this.playing = false;
-          if (notifyEnded) this.safeNotifyEnded();
+        if (this.sources.length === 0) {
+          this.nextStartTime = 0;
+          if (!this.htmlAudio) {
+            this.playing = false;
+            if (notifyEnded) this.safeNotifyEnded();
+          }
         }
         resolve();
       };
@@ -141,7 +151,19 @@ export class SharedAudioOutput {
           settle(false);
           return;
         }
-        source.start();
+        const now = (ctx as { currentTime?: unknown }).currentTime;
+        if (typeof now === "number" && Number.isFinite(now)) {
+          const startAt = Math.max(now, this.nextStartTime);
+          const rawDur = (buffer as { duration?: unknown }).duration;
+          const duration =
+            typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
+              ? rawDur
+              : samples.length / sampleRate;
+          source.start(startAt);
+          this.nextStartTime = startAt + duration;
+        } else {
+          source.start();
+        }
       } catch {
         settle(false);
       }
@@ -242,6 +264,23 @@ export class SharedAudioOutput {
     this.stop();
     this.stopHtmlAudio();
     this.playing = false;
+  }
+
+  /** Stop all playback and close the owned AudioContext to release browser audio resources. */
+  dispose() {
+    this.interrupt();
+    const ctx = this.ctx;
+    this.ctx = null;
+    if (ctx && typeof ctx.close === "function") {
+      try {
+        const res = ctx.close();
+        if (res && typeof (res as Promise<void>).catch === "function") {
+          void (res as Promise<void>).catch(() => undefined);
+        }
+      } catch {
+        /* ignore close races */
+      }
+    }
   }
 }
 

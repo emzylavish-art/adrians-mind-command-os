@@ -4240,3 +4240,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 407.2 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.8 ms).
 - **Honest scope note**: Cycle 596 verification ran locally on Node `--test` suites (including live `ws_server.py --real-local --hands-free` loopback), full Python pytest, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 30.5% < 90%; not pushed).
+
+### Cycle 597 (20261224T233928Z) — `SharedAudioOutput` Sequential Web Audio Scheduling & `dispose()`, plus `RealtimeVoiceSession` `response.cancelled` Alignment
+- **Root causes fixed**:
+  1. `SharedAudioOutput.playPcm16()` called `source.start()` with no time offset, causing streaming PCM16 deltas from `RealtimeVoiceSession` (`response.output_audio.delta`) to play simultaneously on top of each other instead of sequentially on the Web Audio clock, and never disconnected finished/interrupted `AudioBufferSourceNode`s from `ctx.destination`.
+  2. `SharedAudioOutput` lacked a `dispose()` method to close its owned `AudioContext` when torn down, leaking browser `AudioContext` instances across session lifecycles.
+  3. `RealtimeVoiceSession.onMessage()` did not handle `response.cancelled` / `response.canceled`, leaving the UI stuck in `"speaking"` if the server cancelled an in-flight response without sending `response.done`.
+- **Files changed**:
+  1. **`src/lib/mind/voice/audio-output.ts`**:
+     - Added `nextStartTime` sequential scheduling in `playPcm16()` when `ctx.currentTime` is finite (`startAt = Math.max(now, nextStartTime)`, advancing by `buffer.duration` / `samples.length / sampleRate`), with reset in `stop()` and when the last queued source finishes.
+     - Disconnected `AudioBufferSourceNode` once on settle/stop via `source.disconnect?.()`.
+     - Added `dispose()` to interrupt active playback, close `this.ctx`, and release the reference for clean re-creation.
+  2. **`src/lib/mind/voice/realtime-session.ts`**:
+     - Handled `response.cancelled` and `response.canceled` in `onMessage()`, interrupting local `SharedAudioOutput` playback and transitioning `onStatus` to `this.capturing ? "listening" : "idle"`.
+- **Tests**:
+  - Added 2 regression tests in `src/lib/mind/voice/audio-output.test.ts` (sequential `nextStartTime` scheduling + single disconnect + interrupt reset, and `dispose()` AudioContext close + re-creation) and 1 regression test in `src/lib/mind/voice/realtime-session.test.ts` (`response.cancelled` / `response.canceled` cutoff & status exit).
+  - `node --experimental-strip-types --test src/lib/mind/voice/{audio-output,realtime-session,barge-in,speak-control,attack-pass}.test.ts`: **51/51 passed in 0.61 s** (0 failures, 0 skips).
+  - 14-file fast `src/lib/mind/voice-live/` + `src/components/mind/live-voice-bar/` unit suite: **91/91 passed in 0.39 s** (0 failures, 0 skips).
+  - `npx tsc --noEmit`: **0 errors** in `voice`, `voice-live`, and `live-voice-bar`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 428.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 76 ms).
+- **Honest scope note**: Cycle 597 verification ran locally on Node `--test` suites, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 30.8% < 90%; not pushed).

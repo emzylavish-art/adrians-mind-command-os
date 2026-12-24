@@ -470,4 +470,40 @@ describe("RealtimeVoiceSession", () => {
       else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
     }
   });
+
+  it("response.cancelled and response.canceled interrupt playback and exit speaking status", async () => {
+    let created: FakeSocket | null = null;
+    let interruptCalls = 0;
+    const statuses: string[] = [];
+    const output = {
+      interrupt() { interruptCalls++; },
+      playPcm16Base64: async () => {},
+    } as unknown as SharedAudioOutput;
+
+    const session = new RealtimeVoiceSession(
+      { onStatus: (s) => statuses.push(s) },
+      output,
+      () => {
+        created = new FakeSocket();
+        queueMicrotask(() => created?.openNow());
+        return created;
+      },
+    );
+
+    await session.connect("ephemeral-test");
+    created!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    assert.equal(statuses.at(-1), "speaking");
+
+    created!.emitMessage({ type: "response.cancelled" });
+    assert.equal(interruptCalls, 1);
+    assert.equal(statuses.at(-1), "idle");
+
+    created!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    assert.equal(statuses.at(-1), "speaking");
+
+    created!.emitMessage({ type: "response.canceled" });
+    assert.equal(interruptCalls, 2);
+    assert.equal(statuses.at(-1), "idle");
+    session.close();
+  });
 });
