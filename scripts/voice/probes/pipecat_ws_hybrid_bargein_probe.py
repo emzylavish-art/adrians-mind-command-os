@@ -82,9 +82,14 @@ def _validate_finite(
     max_val: float | None = None,
     strict_min: bool = False,
 ) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {val!r}")
-    f = float(val)
+    try:
+        f = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
     if min_val is not None:
         if strict_min and f <= min_val:
             raise ValueError(f"{name} must be > {min_val}, got {val!r}")
@@ -103,8 +108,15 @@ def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: f
     if len(raw) % 2:
         raw = raw[:-1]
     src_sr = 24000
-    b0 = int(start_secs * src_sr) * 2
-    b1 = int(end_secs * src_sr) * 2
+    try:
+        b0_f = start_secs * src_sr
+        b1_f = end_secs * src_sr
+    except OverflowError as exc:
+        raise ValueError(f"slice bounds overflow finite samples for {path}") from exc
+    if not (math.isfinite(b0_f) and math.isfinite(b1_f)):
+        raise ValueError(f"slice bounds overflow finite samples for {path}")
+    b0 = int(b0_f) * 2
+    b1 = int(b1_f) * 2
     sl = raw[b0:b1]
     if not sl:
         raise ValueError(f"slice [{start_secs}, {end_secs}] from {path} is empty")
@@ -114,7 +126,13 @@ def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: f
 def _silence(sr: int, secs: float) -> bytes:
     _validate_pos_int(sr, "sr")
     _validate_finite(secs, "secs", min_val=0.0)
-    return bytes(int(sr * secs) * 2)
+    try:
+        n_f = sr * secs
+    except OverflowError as exc:
+        raise ValueError(f"silence duration overflows finite samples: {secs!r}") from exc
+    if not math.isfinite(n_f):
+        raise ValueError(f"silence duration overflows finite samples: {secs!r}")
+    return bytes(int(n_f) * 2)
 
 
 def _find_processor(pipeline, cls_name: str):
@@ -133,13 +151,26 @@ class _StreamingEchoPath:
         _validate_finite(delay_ms, "delay_ms", min_val=0.0)
         _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
         self.sr = sr
-        self.gain = 10.0 ** (echo_db / 20.0)
-        self.delay_samples = max(0, int(round(sr * delay_ms / 1000.0)))
+        try:
+            gain = 10.0 ** (echo_db / 20.0)
+            delay_f = sr * delay_ms / 1000.0
+        except OverflowError as exc:
+            raise ValueError("echo path parameters overflow finite bounds") from exc
+        if not (math.isfinite(gain) and math.isfinite(delay_f)):
+            raise ValueError("echo path parameters overflow finite bounds")
+        self.gain = float(gain)
+        self.delay_samples = max(0, int(round(delay_f)))
         self._delay_buf: collections.deque[float] = collections.deque(
             [0.0] * self.delay_samples, maxlen=max(1, self.delay_samples)
         )
         if rt60_ms > 0.0:
-            n_rir = max(1, int(round(sr * (rt60_ms / 1000.0))))
+            try:
+                n_rir_f = sr * (rt60_ms / 1000.0)
+            except OverflowError as exc:
+                raise ValueError("reverb RIR length overflows finite bounds") from exc
+            if not math.isfinite(n_rir_f):
+                raise ValueError("reverb RIR length overflows finite bounds")
+            n_rir = max(1, int(round(n_rir_f)))
             rng = np.random.default_rng(seed)
             t = np.arange(n_rir, dtype=np.float32) / float(sr)
             decay = np.exp(-6.907755 * t / (rt60_ms / 1000.0))
@@ -198,14 +229,23 @@ async def run_hybrid_bargein_profile(
     _validate_finite(echo_db, "echo_db")
     _validate_finite(echo_delay_ms, "echo_delay_ms", min_val=0.0)
     _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
+    try:
+        chunk_samples_f = wire_sr * 0.020
+        bargein_trigger_f = wire_sr * 2 * (bargein_after_ms / 1000.0)
+        echo_gain_f = 10.0 ** (echo_db / 20.0)
+    except OverflowError as exc:
+        raise ValueError("wire/bargein/echo timing parameters overflow finite bounds") from exc
+    if not (math.isfinite(chunk_samples_f) and math.isfinite(bargein_trigger_f) and math.isfinite(echo_gain_f)):
+        raise ValueError("wire/bargein/echo timing parameters overflow finite bounds")
+    chunk_samples = int(chunk_samples_f)
+    if chunk_samples <= 0:
+        raise ValueError(f"wire_sr={wire_sr!r} yields invalid 20 ms chunk size")
+    chunk_bytes = chunk_samples * 2
+    bargein_trigger_bytes = int(bargein_trigger_f)
     rng = random.Random(seed)
     t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
     t2_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
     t3_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40) + _silence(wire_sr, 1.0)
-
-    chunk_samples = int(wire_sr * 0.020)
-    chunk_bytes = chunk_samples * 2
-    bargein_trigger_bytes = int(wire_sr * 2 * (bargein_after_ms / 1000.0))
     port = _free_port()
 
     events: list[tuple[float, dict]] = []
@@ -470,13 +510,16 @@ async def run_hybrid_bargein_profile(
                                     overlap_ack_t = now
                                 elif t3_stt_final_t is not None:
                                     post_t3_interrupted_msgs += 1
-                        else:
-                            samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32).tolist()
-                            echo_pending.extend(samples)
+                        elif isinstance(raw, (bytes, bytearray, memoryview)):
+                            raw_bytes = memoryview(raw).cast("B").tobytes()
+                            even_bytes = raw_bytes[: len(raw_bytes) & ~1]
+                            if even_bytes:
+                                samples = np.frombuffer(even_bytes, dtype=np.int16).astype(np.float32).tolist()
+                                echo_pending.extend(samples)
                             if t2_stt_final_t is None:
                                 if t1_first_audio_t is None:
                                     t1_first_audio_t = now
-                                t1_audio_bytes += len(raw)
+                                t1_audio_bytes += len(raw_bytes)
                                 t1_audio_frames += 1
                                 if explicit1_ack_t is not None:
                                     t1_post_interrupted_audio_frames += 1
@@ -485,7 +528,7 @@ async def run_hybrid_bargein_profile(
                             elif t3_stt_final_t is None:
                                 if t2_first_audio_t is None:
                                     t2_first_audio_t = now
-                                t2_audio_bytes += len(raw)
+                                t2_audio_bytes += len(raw_bytes)
                                 t2_audio_frames += 1
                                 if acoustic2_ack_t is not None:
                                     t2_post_interrupted_audio_frames += 1
@@ -495,7 +538,7 @@ async def run_hybrid_bargein_profile(
                                 if t3_first_audio_t is None:
                                     t3_first_audio_t = now
                                 t3_last_audio_t = now
-                                t3_audio_bytes += len(raw)
+                                t3_audio_bytes += len(raw_bytes)
                                 t3_audio_frames += 1
                 finally:
                     if overlap_task is not None and not overlap_task.done():
@@ -512,32 +555,32 @@ async def run_hybrid_bargein_profile(
             await asyncio.gather(server_task, return_exceptions=True)
 
     t1_stt_to_audio_ms = (
-        round((t1_first_audio_t - t1_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0), 2)
         if t1_stt_final_t is not None and t1_first_audio_t is not None
         else None
     )
     explicit1_rtt_ms = (
-        round((explicit1_ack_t - explicit1_send_t) * 1000.0, 2)
+        round(max(0.0, (explicit1_ack_t - explicit1_send_t) * 1000.0), 2)
         if explicit1_send_t is not None and explicit1_ack_t is not None
         else None
     )
     t2_stt_to_audio_ms = (
-        round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2)
         if t2_stt_final_t is not None and t2_first_audio_t is not None
         else None
     )
     acoustic2_to_interrupted_ms = (
-        round((acoustic2_ack_t - acoustic2_inject_t) * 1000.0, 2)
+        round(max(0.0, (acoustic2_ack_t - acoustic2_inject_t) * 1000.0), 2)
         if acoustic2_inject_t is not None and acoustic2_ack_t is not None
         else None
     )
     overlap_rtt_ms = (
-        round((overlap_ack_t - overlap_send_t) * 1000.0, 2)
+        round(max(0.0, (overlap_ack_t - overlap_send_t) * 1000.0), 2)
         if overlap_send_t is not None and overlap_ack_t is not None
         else None
     )
     t3_stt_to_audio_ms = (
-        round((t3_first_audio_t - t3_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0), 2)
         if t3_stt_final_t is not None and t3_first_audio_t is not None
         else None
     )
@@ -643,7 +686,7 @@ async def run_hybrid_bargein_profile(
 def main() -> int:
     clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
     clip2 = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
-    if not clip1.exists() or not clip2.exists():
+    if not clip1.is_file() or not clip2.is_file():
         print(f"Missing fixtures: {clip1} / {clip2}", file=sys.stderr)
         return 2
 

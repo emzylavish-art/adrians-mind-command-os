@@ -79,9 +79,14 @@ def _validate_finite(
     strict_min: bool = False,
     max_val: float | None = None,
 ) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {value!r}")
-    v = float(value)
+    try:
+        v = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(v):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
     if min_val is not None:
         if strict_min and v <= min_val:
             raise ValueError(f"{name} must be > {min_val}, got {value!r}")
@@ -111,7 +116,14 @@ def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: flo
     if not raw:
         raise ValueError(f"clip {path} is empty")
     src_sr = 24000
-    clipped = raw[: int(max_secs * src_sr) * 2]
+    try:
+        max_samples_f = float(max_secs) * src_sr
+        pad_samples_f = float(pad_silence_s) * wire_sr
+    except OverflowError as exc:
+        raise ValueError(f"clip duration parameters overflow finite bounds for {path}") from exc
+    if not (math.isfinite(max_samples_f) and math.isfinite(pad_samples_f)):
+        raise ValueError(f"clip duration parameters overflow finite bounds for {path}")
+    clipped = raw[: int(max_samples_f) * 2]
     if not clipped:
         raise ValueError(f"clip {path} produced empty slice for max_secs={max_secs}")
     pcm = resample_pcm16_mono(clipped, src_sr, wire_sr)
@@ -120,7 +132,7 @@ def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: flo
     if not pcm:
         raise ValueError(f"resampled clip {path} is empty")
     samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-    pad = np.zeros(int(pad_silence_s * wire_sr), dtype=np.float32)
+    pad = np.zeros(int(pad_samples_f), dtype=np.float32)
     return np.concatenate([samples, pad])
 
 
@@ -145,7 +157,13 @@ def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
-    n = max(1, int(sr * rt60))
+    try:
+        n_f = sr * rt60
+    except OverflowError as exc:
+        raise ValueError("reverb RIR length overflows finite bounds") from exc
+    if not math.isfinite(n_f):
+        raise ValueError("reverb RIR length overflows finite bounds")
+    n = max(1, int(n_f))
     t = np.arange(n, dtype=np.float64) / float(sr)
     tail = np.random.default_rng(seed).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt60))
     tail[0] = 0.0
@@ -163,8 +181,15 @@ class StreamingEchoPath:
         _validate_finite("echo_db", echo_db)
         _validate_finite("delay_ms", delay_ms, min_val=0.0)
         _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
-        self.gain = float(10.0 ** (echo_db / 20.0))
-        self.delay_samples = int(sr * delay_ms / 1000.0)
+        try:
+            gain = 10.0 ** (echo_db / 20.0)
+            delay_f = sr * delay_ms / 1000.0
+        except OverflowError as exc:
+            raise ValueError("echo path parameters overflow finite bounds") from exc
+        if not (math.isfinite(gain) and math.isfinite(delay_f)):
+            raise ValueError("echo path parameters overflow finite bounds")
+        self.gain = float(gain)
+        self.delay_samples = int(delay_f)
         self.rir = build_reverb_rir(sr, rt60_ms, seed=seed)
         self._delay_buf = collections.deque([0.0] * self.delay_samples)
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
@@ -214,7 +239,13 @@ class AmbientNoise:
         self.sr = sr
         self.rng = np.random.default_rng(seed)
         self.floor_rms = float(floor_rms)
-        self.burst_period = max(1, int(burst_period_s * sr))
+        try:
+            burst_period_f = burst_period_s * sr
+        except OverflowError as exc:
+            raise ValueError("burst_period_s overflows finite samples") from exc
+        if not math.isfinite(burst_period_f):
+            raise ValueError("burst_period_s overflows finite samples")
+        self.burst_period = max(1, int(burst_period_f))
         self.lo, self.hi = float(burst_rms_lo), float(burst_rms_hi)
         self.pos = 0
         self._pink_state = np.zeros(3)
@@ -317,6 +348,16 @@ async def run_multiturn_net_case(
     events: list[dict] = []
     chunk_ms = 20
     chunk_samples = wire_sr * chunk_ms // 1000
+    if chunk_samples <= 0:
+        raise ValueError(f"wire_sr={wire_sr!r} yields invalid {chunk_ms} ms chunk size")
+    try:
+        _echo_gain_f = 10.0 ** (float(echo_db) / 20.0)
+        _echo_delay_f = wire_sr * float(echo_delay_ms) / 1000.0
+        _rir_len_f = wire_sr * float(rt60_ms) / 1000.0
+    except OverflowError as exc:
+        raise ValueError("echo parameters overflow finite bounds") from exc
+    if not (math.isfinite(_echo_gain_f) and math.isfinite(_echo_delay_f) and math.isfinite(_rir_len_f)):
+        raise ValueError("echo parameters overflow finite bounds")
 
     transport, pipeline, worker = build_ws_worker(
         host="127.0.0.1",
@@ -415,12 +456,18 @@ async def run_multiturn_net_case(
                 try:
                     async for msg in ws:
                         now = time.perf_counter()
-                        if isinstance(msg, bytes):
+                        if isinstance(msg, (bytes, bytearray, memoryview)):
+                            raw_bytes = memoryview(msg).cast("B").tobytes()
+                            even_bytes = raw_bytes[: len(raw_bytes) & ~1]
                             if not speaker_muted:
                                 if _loss():
                                     dl_drops += 1
                                 else:
-                                    samples = np.frombuffer(msg, dtype=np.int16).astype(np.float32).tolist()
+                                    samples = (
+                                        np.frombuffer(even_bytes, dtype=np.int16).astype(np.float32).tolist()
+                                        if even_bytes
+                                        else []
+                                    )
                                     dl_seq += 1
                                     heapq.heappush(dl_heap, (now + _net_delay_s(), dl_seq, samples))
                             if phase == 1:
@@ -428,21 +475,21 @@ async def run_multiturn_net_case(
                                     t1_first_audio_t = now
                                 last_t1_audio_t = now
                                 if bargein1_inter_t is not None:
-                                    t1_bleed_after_ack += len(msg)
+                                    t1_bleed_after_ack += len(raw_bytes)
                                 else:
-                                    t1_audio_bytes += len(msg)
+                                    t1_audio_bytes += len(raw_bytes)
                             elif phase == 2:
                                 if t2_first_audio_t is None:
                                     t2_first_audio_t = now
                                 if bargein2_inter_t is not None:
-                                    t2_bleed_after_ack += len(msg)
+                                    t2_bleed_after_ack += len(raw_bytes)
                                 else:
-                                    t2_audio_bytes += len(msg)
+                                    t2_audio_bytes += len(raw_bytes)
                             else:
                                 if t3_first_audio_t is None:
                                     t3_first_audio_t = now
                                 t3_last_audio_t = now
-                                t3_audio_bytes += len(msg)
+                                t3_audio_bytes += len(raw_bytes)
                                 t3_audio_frames += 1
                         else:
                             data = json.loads(msg)
@@ -649,12 +696,12 @@ async def run_multiturn_net_case(
 
     c2_lead = _leading_silence_ms(clip2, wire_sr, chunk_samples)
     c3_lead = _leading_silence_ms(clip3, wire_sr, chunk_samples)
-    b1_ms = round((bargein1_inter_t - t2_speech_start_t) * 1000.0, 2) if (bargein1_inter_t and t2_speech_start_t) else None
+    b1_ms = round(max(0.0, (bargein1_inter_t - t2_speech_start_t) * 1000.0), 2) if (bargein1_inter_t and t2_speech_start_t) else None
     b1_onset = round(b1_ms - c2_lead, 2) if b1_ms is not None else None
-    b2_ms = round((bargein2_inter_t - t3_speech_start_t) * 1000.0, 2) if (bargein2_inter_t and t3_speech_start_t) else None
+    b2_ms = round(max(0.0, (bargein2_inter_t - t3_speech_start_t) * 1000.0), 2) if (bargein2_inter_t and t3_speech_start_t) else None
     b2_onset = round(b2_ms - c3_lead, 2) if b2_ms is not None else None
-    t2_v2v = round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 2) if (t2_first_audio_t and t2_stt_final_t) else None
-    t3_v2v = round((t3_first_audio_t - t3_stt_final_t) * 1000.0, 2) if (t3_first_audio_t and t3_stt_final_t) else None
+    t2_v2v = round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2) if (t2_first_audio_t and t2_stt_final_t) else None
+    t3_v2v = round(max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0), 2) if (t3_first_audio_t and t3_stt_final_t) else None
 
     lag_ok = True
     if handoff_net is not None:
@@ -726,12 +773,16 @@ async def main() -> int:
         if k.startswith("VS_ECHO_") or k in ("VS_WHISPER_MAX_NO_SPEECH", "VS_WHISPER_MIN_LOGPROB", "VS_WHISPER_LOGPROB_MIN_NO_SPEECH", "VS_WHISPER_MIN_RMS", "VS_WHISPER_TRIM_LEAD"):
             os.environ.pop(k, None)
 
+    clip1_path = ROOT / "fixtures/audio/probe_clip_24k.pcm"
+    clip2_path = ROOT / "fixtures/audio/synth_pause_clip_24k.pcm"
+    if not clip1_path.is_file() or not clip2_path.is_file():
+        print(f"Missing fixtures: {clip1_path} / {clip2_path}", file=sys.stderr)
+        return 2
+
     t0 = time.perf_counter()
     preload = wl.preload_models(parallel=True, warmup=True)
     preload_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    clip1_path = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
-    clip2_path = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
     c1_16k = _load_clip_f32(clip1_path, 16000, max_secs=3.2, pad_silence_s=1.0)
     c2_16k = _load_clip_f32(clip2_path, 16000, max_secs=2.4, pad_silence_s=1.0)
     c1_8k = _load_clip_f32(clip1_path, 8000, max_secs=3.2, pad_silence_s=1.0)

@@ -136,3 +136,112 @@ def test_ws_acoustic_bargein_and_stress_source_guardrails():
         assert "await asyncio.gather(server_task, return_exceptions=True)" in src, (
             f"missing awaited server_task cancel in {rel}"
         )
+
+
+def _decode_pcm16_like_receiver(msg):
+    """Mirror of the hardened receiver decode: memoryview-safe, odd trailing byte trimmed."""
+    raw_bytes = memoryview(msg).cast("B").tobytes()
+    even_bytes = raw_bytes[: len(raw_bytes) & ~1]
+    return np.frombuffer(even_bytes, dtype=np.int16) if even_bytes else np.zeros(0, dtype=np.int16)
+
+
+def test_cycle566_memoryview_odd_byte_pcm16_decode():
+    pcm = np.array([100, -200, 300], dtype=np.int16).tobytes()
+    for frame in (pcm, bytearray(pcm), memoryview(pcm), memoryview(pcm + b"\x7f"), pcm + b"\x7f", b"\x01"):
+        out = _decode_pcm16_like_receiver(frame)
+        assert out.dtype == np.int16
+        assert len(out) == (3 if len(frame) >= 6 else 0)
+    # int16-typed memoryview must decode to bytes, not element count
+    mv16 = np.array([1, 2], dtype=np.int16).view()
+    assert len(_decode_pcm16_like_receiver(memoryview(mv16))) == 2
+
+
+def test_cycle566_acoustic_and_stress_overflow_memoryview_and_clock_guards(tmp_path: Path):
+    g4 = _load(
+        "scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py",
+        "probe_4g_louder_reverb_566",
+    )
+    ha = _load(
+        "scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py",
+        "probe_handoff_ambient_566",
+    )
+    ms = _load(
+        "scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py",
+        "probe_mid_utterance_stress_566",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    arr = np.ones(320, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="finite"):
+        g4._validate_finite("echo_db", 10**400)
+    with pytest.raises(ValueError, match="overflow"):
+        g4._load_clip_f32(clip, 16000, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        g4._load_clip_f32(clip, 16000, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        g4.build_reverb_rir(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        g4.StreamingEchoPath(16000, 10000.0, 40.0, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        g4.StreamingEchoPath(16000, -12.0, 1e308, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(g4.run_case("p", "bad", 16000, arr, None, echo_db=10000.0))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(g4.run_case("p", "bad", 10, arr, None))
+
+    with pytest.raises(ValueError, match="finite"):
+        ha._validate_finite("rt60_ms", 10**400)
+    with pytest.raises(ValueError, match="overflow"):
+        ha._load_clip_f32(clip, 8000, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ha._load_clip_f32(clip, 8000, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ha.build_reverb_rir(8000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ha.StreamingEchoPath(8000, 10000.0, 40.0, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        ha.AmbientNoise(8000, burst_period_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(ha.run_multiturn_net_case("bad", 8000, arr, arr, arr, echo_delay_ms=1e308))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(ha.run_multiturn_net_case("bad", 10, arr, arr, arr))
+
+    with pytest.raises(ValueError, match="finite"):
+        ms._validate_finite("echo_db", 10**400)
+    with pytest.raises(ValueError, match="overflow"):
+        ms._load_clip_16k_f32(clip, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ms._load_clip_16k_f32(clip, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ms.build_reverb_rir(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ms.StreamingEchoPath(16000, -12.0, 1e308, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(ms.run_stress_case("bad", 16000, [(0.25, 8000)], arr, arr, echo_db=10000.0))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(ms.run_stress_case("bad", 10, [(0.25, 8000)], arr, arr))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(ms.run_stress_case("bad", 16000, [(0.25, 10)], arr, arr))
+
+    srcs = {
+        rel: (ROOT / rel).read_text(encoding="utf-8")
+        for rel in (
+            "scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py",
+            "scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py",
+            "scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py",
+        )
+    }
+    for rel, src in srcs.items():
+        assert "isinstance(msg, (bytes, bytearray, memoryview))" in src, rel
+        assert 'memoryview(msg).cast("B").tobytes()' in src, rel
+        assert "raw_bytes[: len(raw_bytes) & ~1]" in src, rel
+        assert "np.frombuffer(msg," not in src, rel
+        assert "clip1_path.is_file()" in src and "clip2_path.is_file()" in src, rel
+    g4_src, ha_src, ms_src = srcs.values()
+    assert "max(0.0, (acoustic_inter_t - t2_speech_start_t) * 1000.0)" in g4_src
+    assert "max(0.0, (turn2_first_audio_t - turn2_stt_final_t) * 1000.0)" in g4_src
+    assert "max(0.0, (bargein1_inter_t - t2_speech_start_t) * 1000.0)" in ha_src
+    assert "max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0)" in ha_src
+    assert 'max(0.0, (now - st["pending_switch_sent_t"]) * 1000.0)' in ms_src
+    assert 'max(0.0, (st["turn2_first_audio_t"] - st["t2_stt_final_t"]) * 1000.0)' in ms_src

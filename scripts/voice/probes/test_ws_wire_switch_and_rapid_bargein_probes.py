@@ -195,3 +195,42 @@ def test_cycle565_wire_switch_probes_overflow_memoryview_and_clock_guards(tmp_pa
     assert "clip1_path.is_file()" in mu_src
     assert "max(0.0, (time.perf_counter() - t0) * 1000.0)" in hf_src
     assert 'max(0.0, (st["switch_ack_t"] - st["switch_sent_t"]) * 1000.0)' in mu_src
+
+
+def test_cycle566_rapid_multi_bargein_overflow_memoryview_and_clock_guards(tmp_path):
+    rm = _load_mod(
+        "probe_rapid_multi_bargein_566",
+        "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    missing = tmp_path / "missing.pcm"
+
+    with pytest.raises(ValueError, match="finite"):
+        rm._validate_finite(10**400, "rt60_ms")
+    with pytest.raises(ValueError, match="overflow"):
+        rm._load_slice_at_sr(clip, 16000, 0.0, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        rm._silence(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        rm._build_reverb_rir(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        rm._StreamingEchoPath(16000, 10000.0, 40.0, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        rm._StreamingEchoPath(16000, -12.0, 1e308, 400.0)
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(rm.run_rapid_multi_bargein_profile("bad", missing, missing, 10, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(
+            rm.run_rapid_multi_bargein_profile("bad", missing, missing, 16000, 0.0, 0.0, 0.0, echo_db=10000.0)
+        )
+
+    src = (ROOT / "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py").read_text(encoding="utf-8")
+    assert "elif isinstance(raw, (bytes, bytearray, memoryview)):" in src
+    assert 'memoryview(raw).cast("B").tobytes()' in src
+    assert "raw_bytes[: len(raw_bytes) & ~1]" in src
+    assert "np.frombuffer(raw," not in src
+    assert "clip1.is_file()" in src and "clip2.is_file()" in src
+    assert ".exists()" not in src
+    assert "max(0.0, (t1_interrupted_t - bargein1_inject_t) * 1000.0)" in src
+    assert "max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0)" in src

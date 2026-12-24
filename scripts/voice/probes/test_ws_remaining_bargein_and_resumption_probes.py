@@ -209,3 +209,100 @@ def test_cycle565_acoustic_bargein_and_pre_tts_resumption_guards(tmp_path):
     assert "clip1.is_file()" in pt_src
     assert "max(0.0, (acoustic_inter_t - t2_speech_start_t) * 1000.0)" in ab_src
     assert "max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0)" in pt_src
+
+
+def test_cycle566_remaining_bargein_overflow_memoryview_and_clock_guards(tmp_path: Path):
+    hy = _load("scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py", "probe_hybrid_566")
+    m3 = _load(
+        "scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py",
+        "probe_multiturn_3g_566",
+    )
+    mb = _load("scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py", "probe_multiturn_bargein_566")
+    rp = _load(
+        "scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py",
+        "probe_reverb_phone_566",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    missing = tmp_path / "missing.pcm"
+    arr = np.ones(320, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="finite"):
+        hy._validate_finite(10**400, "rt60_ms")
+    with pytest.raises(ValueError, match="overflow"):
+        hy._load_slice_at_sr(clip, 16000, 0.0, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        hy._silence(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        hy._StreamingEchoPath(16000, 10000.0, 40.0, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        hy._StreamingEchoPath(16000, -12.0, 40.0, 1e308)
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(hy.run_hybrid_bargein_profile("bad", missing, missing, 10, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(hy.run_hybrid_bargein_profile("bad", missing, missing, 16000, 0.0, 0.0, 0.0, echo_db=10000.0))
+
+    with pytest.raises(ValueError, match="finite"):
+        m3._validate_finite(10**400, "echo_db")
+    with pytest.raises(ValueError, match="overflow"):
+        m3._load_clip_f32(clip, 16000, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        m3._load_clip_f32(clip, 8000, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        m3.build_reverb_rir(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        m3.StreamingEchoPath(8000, -12.0, 1e308, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(m3.run_multiturn_case("bad", 16000, arr, arr, arr, echo_db=10000.0))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(m3.run_multiturn_case("bad", 10, arr, arr, arr))
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(m3.run_3g_case("p", "bad", 8000, arr, None, rt60_ms=1e308))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(m3.run_3g_case("p", "bad", 10, arr, None))
+
+    with pytest.raises(ValueError, match="finite"):
+        mb._validate_finite(10**400, "one_way_ms")
+    with pytest.raises(ValueError, match="overflow"):
+        mb._load_clip_at_sr(clip, 16000, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        mb._load_clip_at_sr(clip, 16000, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(mb.run_multiturn_profile("bad", missing, missing, 10, 0.0, 0.0, 0.0))
+
+    with pytest.raises(ValueError, match="finite"):
+        rp._validate_finite(10**400, "echo_db")
+    with pytest.raises(ValueError, match="overflow"):
+        rp._load_clip_f32(clip, 8000, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        rp._load_clip_f32(clip, 8000, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        rp.build_reverb_rir(8000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        rp.StreamingEchoPath(8000, 10000.0, 40.0, 400.0)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(rp.run_case("p", "bad", 8000, arr, None, echo_delay_ms=1e308))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(rp.run_case("p", "bad", 10, arr, None))
+
+    hy_src = (ROOT / "scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py").read_text(encoding="utf-8")
+    m3_src = (ROOT / "scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py").read_text(encoding="utf-8")
+    mb_src = (ROOT / "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py").read_text(encoding="utf-8")
+    rp_src = (ROOT / "scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py").read_text(encoding="utf-8")
+    for src in (hy_src, m3_src, mb_src, rp_src):
+        assert "(bytes, bytearray, memoryview)" in src
+        assert 'cast("B")' in src
+        assert "clip1.is_file()" in src or "clip1_path.is_file()" in src
+        assert ".exists()" not in src
+    for src in (hy_src, m3_src, rp_src):
+        assert "raw_bytes[: len(raw_bytes) & ~1]" in src
+    assert "np.frombuffer(raw," not in hy_src
+    assert "np.frombuffer(msg," not in m3_src
+    assert "np.frombuffer(msg," not in rp_src
+    assert "max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0)" in hy_src
+    assert "max(0.0, (overlap_ack_t - overlap_send_t) * 1000.0)" in hy_src
+    assert "max(0.0, (bargein2_inter_t - t3_speech_start_t) * 1000.0)" in m3_src
+    assert "max(0.0, (acoustic_inter_t - t2_speech_start_t) * 1000.0)" in m3_src
+    assert "max(0.0, (t1_first_audio_t - t1_stt_t) * 1000.0)" in mb_src
+    assert "max(0.0, (interrupted_recv_t - bargein_sent_t) * 1000.0)" in mb_src
+    assert "max(0.0, (turn2_first_audio_t - turn2_stt_final_t) * 1000.0)" in rp_src

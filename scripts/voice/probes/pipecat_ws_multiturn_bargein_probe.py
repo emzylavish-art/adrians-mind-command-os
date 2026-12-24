@@ -72,9 +72,14 @@ def _validate_finite(
     max_val: float | None = None,
     strict_min: bool = False,
 ) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {val!r}")
-    f = float(val)
+    try:
+        f = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
     if min_val is not None:
         if strict_min and f <= min_val:
             raise ValueError(f"{name} must be > {min_val}, got {val!r}")
@@ -93,12 +98,19 @@ def _load_clip_at_sr(path: Path, target_sr: int, max_secs: float, pad_silence_s:
     if len(raw) % 2:
         raw = raw[:-1]
     src_sr = 24000
-    max_samples_src = int(max_secs * src_sr)
+    try:
+        max_samples_f = float(max_secs) * src_sr
+        pad_samples_f = float(pad_silence_s) * target_sr
+    except OverflowError as exc:
+        raise ValueError(f"clip duration parameters overflow finite bounds for {path}") from exc
+    if not (math.isfinite(max_samples_f) and math.isfinite(pad_samples_f)):
+        raise ValueError(f"clip duration parameters overflow finite bounds for {path}")
+    max_samples_src = int(max_samples_f)
     clipped = raw[: max_samples_src * 2]
     if not clipped:
         raise ValueError(f"clip {path} is empty")
     pcm = resample_pcm16_mono(clipped, src_sr, target_sr)
-    pad = np.zeros(int(pad_silence_s * target_sr), dtype=np.int16).tobytes()
+    pad = np.zeros(int(pad_samples_f), dtype=np.int16).tobytes()
     return pcm + pad
 
 
@@ -120,12 +132,14 @@ async def run_multiturn_profile(
     _validate_finite(loss_pct, "loss_pct", min_val=0.0, max_val=100.0)
     _validate_finite(bargein_after_ms, "bargein_after_ms", min_val=0.0)
     _validate_finite(turn2_delay_after_bargein_ms, "turn2_delay_after_bargein_ms", min_val=0.0)
+    chunk_samples = int(wire_sr * 0.020)
+    if chunk_samples <= 0:
+        raise ValueError(f"wire_sr={wire_sr!r} yields invalid 20 ms chunk size")
+    chunk_bytes = chunk_samples * 2
     rng = random.Random(seed)
     pcm1 = _load_clip_at_sr(clip1_path, target_sr=wire_sr, max_secs=3.2, pad_silence_s=1.0)
     # First clause of synth_pause_clip_24k.pcm ("What is the weather like in Lagos") + 1.0 s silence
     pcm2 = _load_clip_at_sr(clip2_path, target_sr=wire_sr, max_secs=2.4, pad_silence_s=1.0)
-    chunk_samples = int(wire_sr * 0.020)
-    chunk_bytes = chunk_samples * 2
     port = _free_port()
 
     events: list[tuple[float, dict]] = []
@@ -244,7 +258,8 @@ async def run_multiturn_profile(
                         continue
 
                     now = time.perf_counter()
-                    if isinstance(raw, (bytes, bytearray)):
+                    if isinstance(raw, (bytes, bytearray, memoryview)):
+                        raw = memoryview(raw).cast("B")
                         if bargein_sent_t is None:
                             if t1_first_audio_t is None:
                                 t1_first_audio_t = now
@@ -301,17 +316,17 @@ async def run_multiturn_profile(
     t2_stt_t = stt_finals[1][0] if len(stt_finals) >= 2 else None
 
     t1_v2v_ms = (
-        round((t1_first_audio_t - t1_stt_t) * 1000.0, 2)
+        round(max(0.0, (t1_first_audio_t - t1_stt_t) * 1000.0), 2)
         if (t1_first_audio_t is not None and t1_stt_t is not None)
         else None
     )
     t2_v2v_ms = (
-        round((t2_first_audio_t - t2_stt_t) * 1000.0, 2)
+        round(max(0.0, (t2_first_audio_t - t2_stt_t) * 1000.0), 2)
         if (t2_first_audio_t is not None and t2_stt_t is not None)
         else None
     )
     bargein_ack_ms = (
-        round((interrupted_recv_t - bargein_sent_t) * 1000.0, 2)
+        round(max(0.0, (interrupted_recv_t - bargein_sent_t) * 1000.0), 2)
         if (interrupted_recv_t is not None and bargein_sent_t is not None)
         else None
     )
@@ -379,9 +394,13 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_LLM", "llama")
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
 
+    clip1 = ROOT / "fixtures/audio/probe_clip_24k.pcm"
+    clip2 = ROOT / "fixtures/audio/synth_pause_clip_24k.pcm"
+    if not clip1.is_file() or not clip2.is_file():
+        print(f"Missing fixtures: {clip1} / {clip2}", file=sys.stderr)
+        return 2
+
     preload = wl.preload_models(parallel=True, warmup=True)
-    clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
-    clip2 = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
 
     async def _run_all():
         return {
