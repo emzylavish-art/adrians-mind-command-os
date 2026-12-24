@@ -20,12 +20,17 @@ from pipecat.frames.frames import (Frame, InterruptionFrame, TranscriptionFrame,
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
-def _finite_nonneg(value: object, default: float) -> float:
+def _finite_nonneg(value: object, default: float, hi: float | None = 60_000.0) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
-    f = float(value)
+    try:
+        f = float(value)
+    except OverflowError:
+        return default
     if not math.isfinite(f) or f < 0.0:
         return default
+    if hi is not None and f > hi:
+        return hi
     return f
 
 

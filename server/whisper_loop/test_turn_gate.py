@@ -233,3 +233,15 @@ def test_turn_gate_handles_non_dict_interruption_metadata(monkeypatch):
         assert g._held == []
 
     asyncio.run(run())
+def test_cycle555_turn_gate_huge_int_and_upper_bound_guards():
+    g = TurnGate(grace_ms=10**400, mode="hold", revoke_ms=10**400)
+    assert g.grace_ms == 0.0
+    assert g.revoke_ms == 0.0
+
+    g2 = TurnGate(grace_ms=1e300, mode="cancel", revoke_ms=1e300)
+    assert g2.grace_ms == 60_000.0
+    assert g2.revoke_ms == 60_000.0
+
+    g3 = TurnGate(grace_ms=True, mode="hold", revoke_ms=False)  # type: ignore[arg-type]
+    assert g3.grace_ms == 0.0
+    assert g3.revoke_ms == 0.0

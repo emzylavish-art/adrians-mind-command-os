@@ -272,3 +272,41 @@ def test_echo_guard_typed_memoryview_and_overflow_inputs_stay_finite():
         assert len(out_m) == len(huge)
         assert np.all(np.isfinite(mdf.W)) and np.all(np.isfinite(mdf.Wf))
         assert 0.0 <= mdf.residual_ratio() <= 1.0
+def test_cycle555_echo_guard_bool_overflow_bounds_and_postfilter_guards():
+    from echo_guard import EchoGuard, MdfEchoGuard, NlmsEchoGuard
+
+    # Huge ints and np.bool_ must not raise OverflowError or slip through as 1.0
+    g = EchoGuard(ref_ms=10**400, max_lag_ms=np.bool_(True), lag_step_ms=10**400, threshold=np.bool_(False))
+    assert len(g.ref) == int(SR * 1500.0 / 1000)
+    assert g.max_lag == int(SR * 300.0 / 1000)
+    assert g.threshold == 0.5
+
+    # Huge finite ms values are bounded so they cannot OOM
+    g_hi = EchoGuard(ref_ms=1e12, max_lag_ms=1e12, lag_step_ms=1e12)
+    assert len(g_hi.ref) == int(SR * 60_000.0 / 1000)
+
+    # _sanitize_1d rejects None, bool arrays, strings, and huge-int lists cleanly
+    g.push_playback(None)  # type: ignore[arg-type]
+    g.push_playback(np.array([True, False, True]))
+    g.push_playback([10**400])  # type: ignore[arg-type]
+    g.push_playback("not-audio")  # type: ignore[arg-type]
+    assert float(np.abs(g.ref).max()) == 0.0
+    assert g.residual_ratio(np.array([True, False])) == 0.0
+    assert g.residual_ratio([10**400]) == 0.0  # type: ignore[arg-type]
+
+    # NLMS & MDF floor_rms / block_ms / taps_ms overflow and OOM bounds
+    nlms = NlmsEchoGuard(taps_ms=10**400, window_ms=np.int64(100), floor_rms=1e200)
+    assert np.isfinite(nlms.delta) and nlms.win == int(SR * 100 / 1000)
+    assert len(nlms.process([True, False], [True, False])) == 0  # type: ignore[arg-type]
+
+    mdf = MdfEchoGuard(taps_ms=480, block_ms=1e-3, floor_rms=1e200, postfilter=1.0, fg_reset_frames=10**400)
+    assert mdf.B == int(round(SR * 1.0 / 1000.0))
+    assert np.isfinite(mdf.delta) and np.isfinite(mdf.ref_floor_e)
+    assert mdf.fg_reset_frames == 1
+
+    # MDF postfilter with huge finite float64 signals must stay finite (no NaN from squared overflow)
+    huge = np.full(320, 1e200, dtype=np.float64)
+    mdf_pf = MdfEchoGuard(taps_ms=40, block_ms=20.0, window_ms=20, dual=True, postfilter=1.0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        out = mdf_pf.process(huge, huge, postfilter_scale=1.0)
+    assert len(out) == len(huge) and np.all(np.isfinite(out))

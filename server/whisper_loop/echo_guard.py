@@ -15,10 +15,13 @@ SR = 16000
 
 
 def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
+    if isinstance(val, (bool, np.bool_)) or not isinstance(val, (int, float, np.integer, np.floating)):
         f = default
     else:
-        f = float(val)
+        try:
+            f = float(val)
+        except OverflowError:
+            f = default
         if not math.isfinite(f):
             f = default
     if lo is not None and f < lo:
@@ -28,8 +31,19 @@ def _finite_float(val: object, default: float, lo: float | None = None, hi: floa
     return f
 
 
-def _sanitize_1d(arr: np.ndarray, dtype: np.dtype | type) -> np.ndarray:
-    x = np.asarray(arr, dtype=dtype).reshape(-1)
+def _sanitize_1d(arr: object, dtype: np.dtype | type) -> np.ndarray:
+    if arr is None or isinstance(arr, (bool, np.bool_, str, bytes, bytearray)):
+        return np.zeros(0, dtype=dtype)
+    try:
+        raw = np.asarray(arr)
+    except (TypeError, ValueError, OverflowError):
+        return np.zeros(0, dtype=dtype)
+    if raw.dtype == np.bool_:
+        return np.zeros(0, dtype=dtype)
+    try:
+        x = np.asarray(raw, dtype=dtype).reshape(-1)
+    except (TypeError, ValueError, OverflowError):
+        return np.zeros(0, dtype=dtype)
     if x.size and not np.all(np.isfinite(x)):
         x = np.nan_to_num(x, copy=True, nan=0.0, posinf=0.0, neginf=0.0)
     return x
@@ -49,9 +63,9 @@ def _align_ref(ref: np.ndarray, n: int) -> np.ndarray:
 class EchoGuard:
     def __init__(self, ref_ms: float = 1500, max_lag_ms: float = 300, lag_step_ms: float = 1.0,
                  threshold: float = 0.5):
-        safe_ref_ms = _finite_float(ref_ms, 1500.0, lo=1.0)
-        safe_max_lag_ms = _finite_float(max_lag_ms, 300.0, lo=0.0)
-        safe_lag_step_ms = _finite_float(lag_step_ms, 1.0, lo=1e-3)
+        safe_ref_ms = _finite_float(ref_ms, 1500.0, lo=1.0, hi=60_000.0)
+        safe_max_lag_ms = _finite_float(max_lag_ms, 300.0, lo=0.0, hi=60_000.0)
+        safe_lag_step_ms = _finite_float(lag_step_ms, 1.0, lo=1e-3, hi=60_000.0)
         self.ref = np.zeros(max(1, int(SR * safe_ref_ms / 1000)), dtype=np.float32)
         self.max_lag = max(0, int(SR * safe_max_lag_ms / 1000))
         self.step = max(1, int(SR * safe_lag_step_ms / 1000))
@@ -112,8 +126,8 @@ class NlmsEchoGuard:
     def __init__(self, taps_ms: float = 400, mu: float = 0.5, window_ms: float = 200, threshold: float = 0.5,
                  floor_rms: float = 100.0, dual: bool = False, copy_ratio: float = 0.5,
                  copy_erle: float | None = None):
-        safe_taps_ms = _finite_float(taps_ms, 400.0, lo=1e-3)
-        safe_win_ms = _finite_float(window_ms, 200.0, lo=1e-3)
+        safe_taps_ms = _finite_float(taps_ms, 400.0, lo=1e-3, hi=60_000.0)
+        safe_win_ms = _finite_float(window_ms, 200.0, lo=1e-3, hi=60_000.0)
         self.L = max(1, int(SR * safe_taps_ms / 1000))
         # dual (two-filter double-talk guard): the background filter w always adapts; the output uses a
         # frozen foreground copy wf, refreshed only when w clearly cancels (window residual < copy_ratio
@@ -128,7 +142,7 @@ class NlmsEchoGuard:
         self.wf = np.zeros(self.L, dtype=np.float64)
         self.copies = 0; self.resets = 0
         # regulariser: without it, near-silent playback plus mic noise blows the update up (measured cycle 068)
-        self.floor_rms = _finite_float(floor_rms, 100.0, lo=1e-3)
+        self.floor_rms = _finite_float(floor_rms, 100.0, lo=1e-3, hi=1e6)
         self.delta = self.L * self.floor_rms ** 2
         self.w = np.zeros(self.L, dtype=np.float64)
         self.mu = _finite_float(mu, 0.5, lo=0.0)
@@ -215,9 +229,9 @@ class MdfEchoGuard:
                  dual: bool = True, copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  psd_beta: float = 0.65, postfilter: float = 0.0, postfilter_floor: float = 0.01,
                  fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1):
-        safe_taps_ms = _finite_float(taps_ms, 480.0, lo=1e-3)
-        safe_block_ms = _finite_float(block_ms, 20.0, lo=1e-3)
-        safe_win_ms = _finite_float(window_ms, 200.0, lo=1e-3)
+        safe_taps_ms = _finite_float(taps_ms, 480.0, lo=1e-3, hi=60_000.0)
+        safe_block_ms = _finite_float(block_ms, 20.0, lo=1.0, hi=1000.0)
+        safe_win_ms = _finite_float(window_ms, 200.0, lo=1e-3, hi=60_000.0)
         self.B = max(1, int(round(SR * safe_block_ms / 1000.0)))
         self.N = 2 * self.B
         self.K = self.B + 1
@@ -231,7 +245,7 @@ class MdfEchoGuard:
         self.psd_beta = _finite_float(psd_beta, 0.65, lo=0.0, hi=1.0)
         self.postfilter = _finite_float(postfilter, 0.0, lo=0.0)
         self.postfilter_floor = _finite_float(postfilter_floor, 0.01, lo=0.0, hi=1.0)
-        self.floor_rms = _finite_float(floor_rms, 30.0, lo=1e-3)
+        self.floor_rms = _finite_float(floor_rms, 30.0, lo=1e-3, hi=1e6)
         self.delta = self.N * (self.floor_rms ** 2)
         self.ref_floor_e = self.B * (self.floor_rms ** 2)
         self.W = np.zeros((self.M, self.K), dtype=np.complex128)
@@ -243,7 +257,7 @@ class MdfEchoGuard:
         self.y_psd = np.zeros(self.K, dtype=np.float64)
         self.e_prev = np.zeros(self.B, dtype=np.float64)
         self.fg_reset_ratio = _finite_float(fg_reset_ratio, 1.1, lo=1e-3)
-        self.fg_reset_frames = max(1, int(_finite_float(fg_reset_frames, 1.0, lo=1.0)))
+        self.fg_reset_frames = max(1, int(_finite_float(fg_reset_frames, 1.0, lo=1.0, hi=10_000.0)))
         self._fg_reset_streak = 0
         self.copies = 0
         self.resets = 0
@@ -320,8 +334,11 @@ class MdfEchoGuard:
                 self.e_prev = ef.copy()
                 ef_pow = Ef.real ** 2 + Ef.imag ** 2
                 y_pow_fg = Y_fg.real ** 2 + Y_fg.imag ** 2
-                gain = np.clip(1.0 - (eff_pf * y_pow_fg) / (ef_pow + 1e-9), self.postfilter_floor, 1.0)
-                out = np.fft.irfft(Ef * gain, n=N)[B:]
+                if np.all(np.isfinite(ef_pow)) and np.all(np.isfinite(y_pow_fg)):
+                    gain = np.clip(1.0 - (eff_pf * y_pow_fg) / (ef_pow + 1e-9), self.postfilter_floor, 1.0)
+                    cand = np.fft.irfft(Ef * gain, n=N)[B:]
+                    if np.all(np.isfinite(cand)):
+                        out = cand
             else:
                 self.e_prev = ef.copy()
 

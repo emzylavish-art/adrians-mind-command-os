@@ -2195,3 +2195,68 @@ def test_build_processors_echo_env_valid_overrides(monkeypatch):
     assert ec.postfilter_erl_ref == 0.12
     assert ec.postfilter_erl_max_scale == 2.25
     assert ec.level_soft_knee is True
+def test_cycle555_echo_cancel_overflow_memoryview_metadata_and_tap_guards():
+    import array
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
+
+    # Non-callable clock falls back safely; huge ints & np.bool_ do not raise OverflowError
+    ref = PlaybackRef(keep_s=10**400, clock="not-callable")  # type: ignore[arg-type]
+    assert ref.keep_s == 3.0 and callable(ref.clock)
+
+    # Typed memoryview (int16 array) and tiny/huge sample_rate guards
+    pcm_arr = array.array("h", [1000, -1000, 2000, -2000] * 40)
+    ref.write(memoryview(pcm_arr), SR, now=1.0)
+    y = ref.read(1.0 + len(pcm_arr) / SR, len(pcm_arr))
+    assert np.allclose(y, np.asarray(pcm_arr, dtype=np.float64))
+    # Tiny/huge sample rates are ignored without OOM
+    segs_before = len(ref.segs)
+    ref.write(memoryview(pcm_arr), 1e-12, now=2.0)  # type: ignore[arg-type]
+    ref.write(memoryview(pcm_arr), 1e9, now=2.0)  # type: ignore[arg-type]
+    assert len(ref.segs) == segs_before
+
+    # Extreme finite timestamps in cut() and read() must not raise OverflowError
+    ref_ext = PlaybackRef(keep_s=3.0, clock=lambda: 0.0)
+    ref_ext.segs.append((-1e308, np.ones(320, dtype=np.float64)))
+    ref_ext.cut(now=1e308)
+    out_ext = ref_ext.read(1e308, 320)
+    assert len(out_ext) == 320 and np.all(np.isfinite(out_ext))
+
+    # Extreme negative dB in level_cold_erle_db / level_cold_total_db must not overflow 10**(-db/10)
+    ec = EchoCancelIn(
+        ref,
+        backend="unknown-backend",
+        level_cold_erle_db=-5000.0,
+        level_cold_total_db=-5000.0,
+        maxlag_ms=10**400,
+        hist_ms=np.bool_(True),  # type: ignore[arg-type]
+        level_cold_frames=10**400,
+    )
+    assert ec.backend == "nlms"
+    assert ec._unlock_ratio is not None and np.isfinite(ec._unlock_ratio)
+    assert ec._unlock_total_ratio is not None and np.isfinite(ec._unlock_total_ratio)
+    assert ec.level_cold_frames == 3
+
+    # process_frame handles typed memoryview audio and non-dict metadata safely
+    async def run():
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        ec.push_frame = capture
+        fr = InputAudioRawFrame(audio=b"\x00\x00", sample_rate=SR, num_channels=1)
+        fr.audio = memoryview(pcm_arr)  # type: ignore[assignment]
+        fr.metadata = "bad-metadata"  # type: ignore[assignment]
+        await ec.process_frame(fr, FrameDirection.DOWNSTREAM)
+        assert len(pushed) == 1 and isinstance(pushed[0], InputAudioRawFrame)
+        assert len(pushed[0].audio) == len(pcm_arr) * 2
+
+    asyncio.run(run())
+
+    # playback_tap ignores non-callable inner safely
+    tap = playback_tap(ref, inner="not-callable")
+    tap(TTSAudioRawFrame(audio=bytes(320 * 2), sample_rate=SR, num_channels=1))
+    tap(InterruptionFrame())

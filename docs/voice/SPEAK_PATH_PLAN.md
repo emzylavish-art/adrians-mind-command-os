@@ -3452,3 +3452,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 404.5 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.5 ms).
 - **Honest scope note**: Cycle 554 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.8% < 90%; not pushed).
 
+
+### Cycle 555 (2026-12-24) — Harden Whisper-Loop Echo Cancel, Echo Guard & Turn Gate Guards
+- **Fixes**:
+  1. `server/whisper_loop/echo_cancel.py`:
+     - Hardened `_finite_float()`, `_opt_finite_float()`, `_finite_int()`, and `_finite_clock()` to reject `np.bool_` and catch `OverflowError` on huge integers; guarded `clock` callability in `_finite_clock()` and `PlaybackRef.__init__()`.
+     - Added `_pcm16_bytes()` so typed or non-contiguous `memoryview` buffers are cast to byte views cleanly in both `PlaybackRef.write()` and `EchoCancelIn.process_frame()`.
+     - Guarded `PlaybackRef.write()` sample-rate bounds (`100..1_000_000 Hz`) against resampling OOM, guarded `PlaybackRef.cut()` and `PlaybackRef.read()` timestamp arithmetic against `OverflowError`, clamped `level_cold_erle_db` / `level_cold_total_db` to `[-120, 120]` dB so `10**(-db/10)` cannot overflow, bounded `maxlag_ms`/`hist_ms`/`keep_s`, normalized unknown `backend` to `"nlms"`, guarded non-dict `frame.metadata`, and guarded `playback_tap()` `inner` with `callable()`.
+  2. `server/whisper_loop/echo_guard.py`:
+     - Hardened `_finite_float()` to reject `np.bool_`, accept `np.integer`/`np.floating`, and catch `OverflowError`; hardened `_sanitize_1d()` to reject `None`, `bool`/`np.bool_`, `str`/`bytes`, boolean arrays, and huge-int `OverflowError` cleanly.
+     - Bounded `ref_ms`, `max_lag_ms`, `lag_step_ms`, `taps_ms`, `window_ms`, `block_ms` (`>= 1.0 ms`), `floor_rms` (`<= 1e6`), and `fg_reset_frames` (`<= 10_000`) against OOM and squared-RMS overflow; guarded `MdfEchoGuard._process_block()` postfilter power/gain computation so huge finite float64 signals never produce `NaN`.
+  3. `server/whisper_loop/turn_gate.py`:
+     - Hardened `_finite_nonneg()` to catch `OverflowError` on huge integers and bound `grace_ms`/`revoke_ms` to `<= 60_000.0` ms.
+- **Tests**:
+  - Added `test_cycle555_echo_cancel_overflow_memoryview_metadata_and_tap_guards` in `server/whisper_loop/test_echo_cancel.py`, `test_cycle555_echo_guard_bool_overflow_bounds_and_postfilter_guards` in `server/whisper_loop/test_echo_guard.py`, and `test_cycle555_turn_gate_huge_int_and_upper_bound_guards` in `server/whisper_loop/test_turn_gate.py`.
+  - Targeted suite (`test_echo_cancel.py`, `test_echo_guard.py`, `test_turn_gate.py`): **80/80 passed in 8.11 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 415.9 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.8 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 76.8 ms).
+- **Honest scope note**: Cycle 555 tests run locally on Python `server/whisper_loop/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20% < 90%; not pushed).
+

@@ -20,12 +20,12 @@ from echo_guard import SR, MdfEchoGuard, NlmsEchoGuard
 
 
 def _finite_float(val, default: float, lo: float | None = None, hi: float | None = None) -> float:
-    if isinstance(val, bool) or val is None:
+    if isinstance(val, (bool, np.bool_)) or val is None:
         out = float(default)
     else:
         try:
             out = float(val)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             out = float(default)
     if not np.isfinite(out):
         out = float(default)
@@ -37,11 +37,11 @@ def _finite_float(val, default: float, lo: float | None = None, hi: float | None
 
 
 def _opt_finite_float(val, lo: float | None = None, hi: float | None = None) -> float | None:
-    if val is None or isinstance(val, bool):
+    if val is None or isinstance(val, (bool, np.bool_)):
         return None
     try:
         out = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(out):
         return None
@@ -53,13 +53,13 @@ def _opt_finite_float(val, lo: float | None = None, hi: float | None = None) -> 
 
 
 def _finite_int(val, default: int, lo: int | None = None, hi: int | None = None) -> int:
-    if isinstance(val, bool) or val is None:
+    if isinstance(val, (bool, np.bool_)) or val is None:
         out = int(default)
     else:
         try:
             f = float(val)
             out = int(f) if np.isfinite(f) else int(default)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             out = int(default)
     if lo is not None and out < lo:
         out = int(lo)
@@ -69,42 +69,54 @@ def _finite_int(val, default: int, lo: int | None = None, hi: int | None = None)
 
 
 def _finite_clock(val, clock) -> float:
-    if val is not None and not isinstance(val, bool):
+    if val is not None and not isinstance(val, (bool, np.bool_)):
         try:
             f = float(val)
             if np.isfinite(f):
                 return f
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             pass
-    try:
-        f = float(clock())
-        if np.isfinite(f):
-            return f
-    except (TypeError, ValueError):
-        pass
+    if callable(clock):
+        try:
+            raw = clock()
+            if not isinstance(raw, (bool, np.bool_)):
+                f = float(raw)
+                if np.isfinite(f):
+                    return f
+        except (TypeError, ValueError, OverflowError):
+            pass
     return 0.0
+
+
+def _pcm16_bytes(raw: object) -> memoryview | None:
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        return None
+    raw_mv = memoryview(raw)
+    mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
+    n_bytes = len(mv) - (len(mv) % 2)
+    if n_bytes <= 0:
+        return None
+    return mv[:n_bytes]
 
 
 class PlaybackRef:
     def __init__(self, keep_s: float = 3.0, clock=time.perf_counter):
         self.segs: list[tuple[float, np.ndarray]] = []   # (play start time, 16 kHz float samples)
         self.play_end = 0.0
-        self.keep_s = _finite_float(keep_s, 3.0, lo=0.05)
-        self.clock = clock
+        self.keep_s = _finite_float(keep_s, 3.0, lo=0.05, hi=300.0)
+        self.clock = clock if callable(clock) else time.perf_counter
         self.cut_active = False
 
     def write(self, pcm: bytes, sample_rate: int, now: float | None = None) -> None:
         now = _finite_clock(now, self.clock)
         self.segs = [s for s in self.segs if s[0] + len(s[1]) / SR > now - self.keep_s]
-        if not isinstance(pcm, (bytes, bytearray, memoryview)):
-            return
-        n_bytes = len(pcm) - (len(pcm) % 2)
-        if n_bytes <= 0:
+        mv = _pcm16_bytes(pcm)
+        if mv is None:
             return
         sr = _opt_finite_float(sample_rate)
-        if sr is None or sr <= 0.0:
+        if sr is None or sr < 100.0 or sr > 1_000_000.0:
             return
-        x = np.frombuffer(pcm[:n_bytes], dtype=np.int16).astype(np.float64)
+        x = np.frombuffer(mv, dtype=np.int16).astype(np.float64)
         if sr != SR and len(x):
             x = np.interp(np.arange(0, len(x), sr / SR), np.arange(len(x)), x)
         if len(x) == 0:
@@ -121,7 +133,10 @@ class PlaybackRef:
         for st, x in self.segs:
             if st >= now:
                 continue
-            keep = int((now - st) * SR)
+            dt = (now - st) * SR
+            if not np.isfinite(dt) or dt <= 0.0:
+                continue
+            keep = len(x) if dt >= len(x) else int(dt)
             if keep > 0:
                 out.append((st, x[:keep]))
         self.segs = out; self.play_end = min(self.play_end, now)
@@ -143,7 +158,10 @@ class PlaybackRef:
             return np.zeros(n_int, dtype=np.float64)
         y = np.zeros(n_int, dtype=np.float64); t0 = t_end_f - n_int / SR
         for st, x in self.segs:
-            a = int(round((st - t0) * SR)); b = a + len(x)
+            dt = (st - t0) * SR
+            if not np.isfinite(dt):
+                continue
+            a = int(round(dt)); b = a + len(x)
             lo, hi = max(a, 0), min(b, n_int)
             if lo < hi:
                 y[lo:hi] = x[lo - a:hi - a]
@@ -176,7 +194,7 @@ class EchoCancelIn(FrameProcessor):
                  postfilter_erl_max_scale: float = 1.5, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
-        self.backend = backend.strip().lower() if isinstance(backend, str) and backend.strip() else "nlms"
+        self.backend = "mdf" if (isinstance(backend, str) and backend.strip().lower() == "mdf") else "nlms"
         self.postfilter = _finite_float(postfilter, 0.0, lo=0.0)
         if self.backend == "mdf":
             self.guard = MdfEchoGuard(taps_ms=taps_ms, mu=(1.5 if mu is None else mu),
@@ -203,8 +221,8 @@ class EchoCancelIn(FrameProcessor):
         # echo-only frames and 0 of 6 user-dominated frames, 0.18 ms/frame (cycle 075). A real room
         # reverberates, which lowers correlation: needs a real-speaker check before default-on.
         self.res_rho = _opt_finite_float(res_rho, lo=0.0, hi=1.0)
-        _maxlag_ms = _finite_float(maxlag_ms, 200.0, lo=1.0)
-        _hist_ms = _finite_float(hist_ms, 400.0, lo=20.0)
+        _maxlag_ms = _finite_float(maxlag_ms, 200.0, lo=1.0, hi=10_000.0)
+        _hist_ms = _finite_float(hist_ms, 400.0, lo=20.0, hi=10_000.0)
         self.L, self.H = max(1, int(SR * _maxlag_ms / 1000)), max(1, int(SR * _hist_ms / 1000))
         self.mic_hist = np.zeros(0)
         self.corr_gated = 0; self.last_lag = None
@@ -227,9 +245,9 @@ class EchoCancelIn(FrameProcessor):
         # while the adaptive filter is unconverged (cold start or after a foreground reset), and
         # release it once the filter achieves >= level_cold_erle_db ERLE for level_cold_frames
         # consecutive active-playback frames so converged double-talk passes untouched (cycle 085).
-        self.level_cold_erle_db = _opt_finite_float(level_cold_erle_db)
+        self.level_cold_erle_db = _opt_finite_float(level_cold_erle_db, lo=-120.0, hi=120.0)
         self.level_cold_frames = _finite_int(level_cold_frames, 3, lo=1)
-        self.level_cold_total_db = _opt_finite_float(level_cold_total_db)
+        self.level_cold_total_db = _opt_finite_float(level_cold_total_db, lo=-120.0, hi=120.0)
         self.res_gain_erl_ref = _opt_finite_float(res_gain_erl_ref, lo=1e-6)
         self.level_erl_cap = _finite_float(level_erl_cap, 0.25, lo=1e-4)
         self.level_erl_peak_ratio = _finite_float(level_erl_peak_ratio, 0.5, lo=1e-4)
@@ -515,19 +533,17 @@ class EchoCancelIn(FrameProcessor):
         await super().process_frame(frame, direction)
         if (isinstance(frame, InputAudioRawFrame) and direction == FrameDirection.DOWNSTREAM
                 and frame.sample_rate == SR and frame.num_channels == 1):
-            raw_audio = frame.audio
-            if not isinstance(raw_audio, (bytes, bytearray, memoryview)):
-                await self.push_frame(frame, direction)
-                return
-            n_bytes = len(raw_audio) - (len(raw_audio) % 2)
-            if n_bytes <= 0:
+            mv = _pcm16_bytes(frame.audio)
+            if mv is None:
                 await self.push_frame(frame, direction)
                 return
             t = _finite_clock(None, self.ref.clock)
-            mic = np.frombuffer(raw_audio[:n_bytes], dtype=np.int16)
+            mic = np.frombuffer(mv, dtype=np.int16)
             # align the reference to when the mic captured this audio, not when it reached us
             # (queue delay jitters; cycle 071 saw the filter churn without this)
-            raw_t_cap = (getattr(frame, "metadata", None) or {}).get("capture_end_t")
+            raw_md = getattr(frame, "metadata", None)
+            frame_meta = raw_md if isinstance(raw_md, dict) else {}
+            raw_t_cap = frame_meta.get("capture_end_t")
             t_cap = _opt_finite_float(raw_t_cap)
             if t_cap is not None:
                 self.stamped += 1
@@ -674,7 +690,7 @@ class EchoCancelIn(FrameProcessor):
                     y = mic_f - e
                     if float(e @ e) < self.res_k * float(y @ y):
                         e = e * self.res_gain; self.suppressed += 1
-            md = dict(getattr(frame, "metadata", None) or {})
+            md = dict(frame_meta)
             _dt_gate_env = self._level_gate_env if self._level_gate_env > 0.0 else self._level_env
             if (not corr_hit
                     and self._level_erl is not None
@@ -707,6 +723,6 @@ def playback_tap(ref: PlaybackRef, inner=None):
             ref.write(frame.audio, frame.sample_rate)
         elif isinstance(frame, InterruptionFrame):
             ref.cut()
-        if inner is not None:
+        if callable(inner):
             inner(frame)
     return on_frame
