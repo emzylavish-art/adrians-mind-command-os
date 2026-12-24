@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { IntelligenceVersionReview } from "./intelligence-version-review";
 import type { LocalFile } from "@/lib/mind/types";
 
 const PAGE_SIZE = 20;
@@ -125,6 +126,7 @@ export function IntelligenceArtifacts({ files }: { files: readonly LocalFile[] }
       </div>
       <p className="mt-1 text-xs text-muted">{selected.partial || selected.document?.partial ? "This extracted text is marked partial and may omit content. " : "This is the text stored in the workspace; completeness is not independently verified. "}{selected.original ? "An original document is referenced separately." : "No original document is included in this view."}</p>
       {selected.extraction && <p className="mt-1 text-xs text-muted">Extraction: {typeof selected.extraction === "string" ? selected.extraction : selected.extraction.coverage}</p>}
+      <IntelligenceVersionReview key={selected.id} file={selected} />
       <label htmlFor={textId} className="mt-3 block text-xs font-semibold">Stored text</label>
       <textarea id={textId} ref={textRef} readOnly value={selected.text} rows={8} className="mt-1 w-full rounded-panel border border-line bg-bg p-2 text-sm text-fg" />
       <div className="mt-2 flex flex-wrap gap-2">
