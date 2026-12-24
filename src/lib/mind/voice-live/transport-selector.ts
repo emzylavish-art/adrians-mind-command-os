@@ -19,10 +19,23 @@ import {
   type PipecatSessionHandlers,
   type PipelineMode,
 } from "./pipecat-session.ts";
-import { setLiveVoiceOccupied } from "./occupancy.ts";
+import {
+  acquireLiveVoiceOccupancy,
+  releaseLiveVoiceOccupancy,
+} from "./occupancy.ts";
 import { createLivePlayback } from "./playback.ts";
 import { LiveSpeakerGain, readStoredVolume } from "./speaker-gain.ts";
 import type { LiveVoicePublicState } from "./types.ts";
+
+let transportOccupancyOwnerSeq = 0;
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
 
 export const PIPELINE_MODE_STORAGE_KEY = "amcos.voice.pipeline.mode.v1";
 export const PIPECAT_WS_URL_STORAGE_KEY = "amcos.voice.pipecat.wsUrl.v1";
@@ -180,7 +193,11 @@ export async function probePipecatWsHealth(
     };
   }
 
-  const timeoutMs = Math.max(200, options.timeoutMs ?? 3_000);
+  const rawTimeout = options.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
+      ? Math.max(200, rawTimeout)
+      : 3_000;
   const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   const elapsed = () =>
     Math.max(
@@ -334,16 +351,16 @@ export class VoiceTransportController {
   private currentWireSampleRate: PipecatWireSampleRate;
   private currentNegotiatedWireSampleRate: number | null = null;
   private startGeneration = 0;
+  private wantActive = false;
   private modeUpdatedDuringStart = false;
+  private readonly occupancyOwner = `voice-transport-${++transportOccupancyOwnerSeq}`;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
     this.deps = deps;
     this.speaker =
       deps.speaker ??
-      new LiveSpeakerGain(
-        readStoredVolume(typeof localStorage === "undefined" ? null : localStorage),
-      );
+      new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
     this.requestedMode = deps.pipelineMode ?? "xai_realtime";
     this.activeMode = this.requestedMode;
     this.activeTransport = transportForPipelineMode(this.requestedMode);
@@ -420,7 +437,11 @@ export class VoiceTransportController {
       {
         onState: (next) => {
           if (this.pipecatSession !== session) return;
-          setLiveVoiceOccupied(next.active);
+          if (next.active) {
+            acquireLiveVoiceOccupancy(this.occupancyOwner);
+          } else {
+            releaseLiveVoiceOccupancy(this.occupancyOwner);
+          }
           if (!next.active) {
             this.pipecatMuted = false;
             this.setNegotiatedWireSampleRate(null);
@@ -468,6 +489,7 @@ export class VoiceTransportController {
           this.pipecatMuted = false;
           this.lastPipecatError = reason;
           if (this.deps.allowFallback) {
+            if (!this.wantActive) return;
             const gen = this.startGeneration;
             this.fallbackReason = reason;
             this.activeTransport = "xai_realtime";
@@ -477,11 +499,22 @@ export class VoiceTransportController {
               `Pipecat unavailable (${reason}); falling back to xAI Realtime.`,
             );
             const xai = this.ensureXaiSession();
-            void Promise.resolve(xai.start()).then(() => {
-              if (gen !== this.startGeneration) {
-                xai.end();
-              }
-            });
+            void Promise.resolve()
+              .then(() => xai.start())
+              .then(
+                () => {
+                  if ((gen !== this.startGeneration || !this.wantActive) && xai.isActive) {
+                    xai.end();
+                  }
+                },
+                (err: unknown) => {
+                  if (gen === this.startGeneration && this.wantActive) {
+                    this.handlers.onError?.(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  }
+                },
+              );
             return;
           }
           this.handlers.onNotice?.(`Pipecat server busy (${reason}).`);
@@ -512,14 +545,27 @@ export class VoiceTransportController {
       ((h, d) => new LiveVoiceSession(h, d));
     const session = factory(
       {
-        onState: (next) => this.handlers.onState?.(next),
+        onState: (next) => {
+          if (this.xaiSession !== session) return;
+          this.handlers.onState?.(next);
+        },
         onUserTranscript: (text) => {
+          if (this.xaiSession !== session) return;
           this.lastUserTranscript = text;
           this.handlers.onUserTranscript?.(text);
         },
-        onAssistantTranscript: (text) => this.handlers.onAssistantTranscript?.(text),
-        onError: (msg) => this.handlers.onError?.(msg),
-        onNotice: (msg) => this.handlers.onNotice?.(msg),
+        onAssistantTranscript: (text) => {
+          if (this.xaiSession !== session) return;
+          this.handlers.onAssistantTranscript?.(text);
+        },
+        onError: (msg) => {
+          if (this.xaiSession !== session) return;
+          this.handlers.onError?.(msg);
+        },
+        onNotice: (msg) => {
+          if (this.xaiSession !== session) return;
+          this.handlers.onNotice?.(msg);
+        },
       },
       {
         mintSecret: this.deps.mintSecret,
@@ -527,10 +573,7 @@ export class VoiceTransportController {
         getMode: this.deps.getMode ?? (() => getVoiceMode()),
         getVoiceId:
           this.deps.getVoiceId ??
-          (() =>
-            readStoredVoiceChoice(
-              typeof localStorage === "undefined" ? null : localStorage,
-            )),
+          (() => readStoredVoiceChoice(getSafeLocalStorage())),
         speaker: this.speaker,
       },
     );
@@ -540,6 +583,7 @@ export class VoiceTransportController {
 
   async start(): Promise<void> {
     const gen = ++this.startGeneration;
+    this.wantActive = true;
     this.fallbackReason = null;
     this.lastPipecatError = null;
     const targetTransport = transportForPipelineMode(this.requestedMode);
@@ -554,7 +598,12 @@ export class VoiceTransportController {
       const pipecat = this.ensurePipecatSession();
       const ok = await pipecat.start();
       if (gen !== this.startGeneration) {
-        if (ok && (this.pipecatSession !== pipecat || this.activeTransport !== "pipecat")) {
+        if (
+          ok &&
+          (!this.wantActive ||
+            this.pipecatSession !== pipecat ||
+            this.activeTransport !== "pipecat")
+        ) {
           pipecat.stop();
         }
         return;
@@ -578,7 +627,13 @@ export class VoiceTransportController {
         this.handlers.onNotice?.(`Pipecat unavailable (${reason}); falling back to xAI Realtime.`);
         const xai = this.ensureXaiSession();
         await xai.start();
-        if (gen !== this.startGeneration && xai.isActive) {
+        if (
+          gen !== this.startGeneration &&
+          xai.isActive &&
+          (!this.wantActive ||
+            this.xaiSession !== xai ||
+            this.activeTransport !== "xai_realtime")
+        ) {
           xai.end();
         }
         return;
@@ -598,7 +653,13 @@ export class VoiceTransportController {
     this.emitResolution();
     const xai = this.ensureXaiSession();
     await xai.start();
-    if (gen !== this.startGeneration && xai.isActive) {
+    if (
+      gen !== this.startGeneration &&
+      xai.isActive &&
+      (!this.wantActive ||
+        this.xaiSession !== xai ||
+        this.activeTransport !== "xai_realtime")
+    ) {
       xai.end();
     }
   }
@@ -687,6 +748,7 @@ export class VoiceTransportController {
 
   end(notice?: string): void {
     this.startGeneration += 1;
+    this.wantActive = false;
     this.pipecatMuted = false;
     this.setNegotiatedWireSampleRate(null);
     if (this.pipecatSession) {
@@ -697,7 +759,7 @@ export class VoiceTransportController {
     } else if (notice) {
       this.handlers.onNotice?.(notice);
     }
-    setLiveVoiceOccupied(false);
+    releaseLiveVoiceOccupancy(this.occupancyOwner);
   }
 
   /**

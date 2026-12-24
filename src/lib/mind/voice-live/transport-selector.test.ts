@@ -27,6 +27,13 @@ import {
 import { DEFAULT_PIPECAT_WS_URL, type PipelineMode, type PipecatSessionHandlers } from "./pipecat-session.ts";
 import type { LiveSessionHandlers } from "./live-session.ts";
 import { LiveSpeakerGain } from "./speaker-gain.ts";
+import {
+  acquireLiveVoiceOccupancy,
+  getLiveVoiceOccupancyOwner,
+  isLiveVoiceOccupied,
+  releaseLiveVoiceOccupancy,
+  setLiveVoiceOccupied,
+} from "./occupancy.ts";
 
 function makeMemoryStorage() {
   const map = new Map<string, string>();
@@ -7833,5 +7840,218 @@ describe("VoiceTransportController wireSampleRate storage & runtime switching", 
     assert.equal(postUnmountCalls, 0);
     assert.equal(afterMode.activeMode, "pipecat");
     assert.equal(afterRate, 16000);
+  });
+});
+
+describe("VoiceTransportController hardening (cycle 508)", () => {
+  it("survives localStorage SecurityError during construction and xAI getVoiceId", async () => {
+    const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: localStorage disabled");
+      },
+    });
+    try {
+      let capturedVoiceId = "";
+      const ctrl = new VoiceTransportController(
+        {},
+        {
+          pipelineMode: "xai_realtime",
+          mintSecret: async () => ({ secret: "s", expiresAt: Date.now() + 60_000 }),
+          createXaiSession: (_h, d) => {
+            capturedVoiceId = d.getVoiceId();
+            return {
+              speaker: d.speaker,
+              isActive: false,
+              lastTranscript: "",
+              pressMic: async () => {},
+              start: async () => {},
+              end: () => {},
+              toggleMute: () => {},
+              sendText: () => true,
+              attachImageContext: () => ({ native: false, note: "" }),
+            };
+          },
+        },
+      );
+      await ctrl.start();
+      assert.equal(typeof capturedVoiceId, "string");
+      assert.ok(capturedVoiceId.length > 0);
+      ctrl.end();
+    } finally {
+      if (originalDesc) {
+        Object.defineProperty(globalThis, "localStorage", originalDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
+  });
+
+  it("uses owner-scoped occupancy so end() and inactive onState never clobber an external owner", async () => {
+    setLiveVoiceOccupied(false);
+    try {
+      // External owner holds mic lock
+      assert.equal(acquireLiveVoiceOccupancy("overlay-mic"), true);
+      let pipecatHandlers: PipecatSessionHandlers | null = null;
+      const ctrl = new VoiceTransportController(
+        {},
+        {
+          pipelineMode: "pipecat",
+          allowFallback: false,
+          mintSecret: async () => ({ secret: "s", expiresAt: Date.now() + 60_000 }),
+          createPipecatSession: (h) => {
+            pipecatHandlers = h;
+            return makeFakePipecat(h, { startOk: false, failMsg: "busy" });
+          },
+        },
+      );
+      await ctrl.start();
+      // Even if pipecat emits an inactive state or ctrl.end() is called, overlay-mic stays owner
+      pipecatHandlers!.onState?.({
+        phase: "idle",
+        active: false,
+        muted: false,
+        level: 0,
+        error: null,
+        modeBadge: "Pipecat",
+      });
+      ctrl.end();
+      assert.equal(isLiveVoiceOccupied(), true);
+      assert.equal(getLiveVoiceOccupancyOwner(), "overlay-mic");
+
+      // Release external owner, then verify controller acquires & releases its own lock for injected session
+      assert.equal(releaseLiveVoiceOccupancy("overlay-mic"), true);
+      assert.equal(isLiveVoiceOccupied(), false);
+
+      const ctrl2 = new VoiceTransportController(
+        {},
+        {
+          pipelineMode: "pipecat",
+          allowFallback: false,
+          mintSecret: async () => ({ secret: "s", expiresAt: Date.now() + 60_000 }),
+          createPipecatSession: (h) => makeFakePipecat(h, { startOk: true }),
+        },
+      );
+      await ctrl2.start();
+      assert.equal(isLiveVoiceOccupied(), true);
+      assert.ok(getLiveVoiceOccupancyOwner()?.startsWith("voice-transport-"));
+      ctrl2.end();
+      assert.equal(isLiveVoiceOccupied(), false);
+      assert.equal(getLiveVoiceOccupancyOwner(), null);
+    } finally {
+      setLiveVoiceOccupied(false);
+    }
+  });
+
+  it("probePipecatWsHealth sanitizes NaN and +Infinity timeoutMs without immediate expiry", async () => {
+    class DelayedOpenWs {
+      private listeners = new Map<string, Array<(ev?: unknown) => void>>();
+      constructor(_url: string) {
+        setTimeout(() => {
+          for (const cb of this.listeners.get("open") ?? []) cb();
+        }, 25);
+      }
+      addEventListener(type: string, cb: (ev?: unknown) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      }
+      close() {}
+    }
+
+    const resInf = await probePipecatWsHealth("ws://127.0.0.1:8765/ws", {
+      timeoutMs: Number.POSITIVE_INFINITY,
+      WebSocketImpl: DelayedOpenWs as unknown as typeof WebSocket,
+    });
+    assert.equal(resInf.ok, true);
+
+    const resNaN = await probePipecatWsHealth("ws://127.0.0.1:8765/ws", {
+      timeoutMs: Number.NaN,
+      WebSocketImpl: DelayedOpenWs as unknown as typeof WebSocket,
+    });
+    assert.equal(resNaN.ok, true);
+  });
+
+  it("stops late-resolving pipecat.start() after mid-flight end() and catches xai.start() rejection on fallback", async () => {
+    let resolveStart: ((ok: boolean) => void) | null = null;
+    let stopCount = 0;
+    let pipecatHandlers: PipecatSessionHandlers | null = null;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        mintSecret: async () => ({ secret: "s", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (h) => {
+          pipecatHandlers = h;
+          let active = false;
+          return {
+            get isActive() { return active; },
+            get mode(): PipelineMode { return "pipecat"; },
+            get currentPhase() { return active ? "listening" as const : "idle" as const; },
+            async start() {
+              const ok = await new Promise<boolean>((r) => { resolveStart = r; });
+              active = ok;
+              return ok;
+            },
+            stop() {
+              stopCount += 1;
+              active = false;
+            },
+            setMuted() {},
+            sendText() { return true; },
+            setPipelineMode() { return true; },
+            sendBargeIn() { return null; },
+          };
+        },
+      },
+    );
+
+    const startPromise = ctrl.start();
+    // End while pipecat.start() is still pending
+    ctrl.end();
+    assert.equal(stopCount, 1);
+    // Late connect succeeds on the same session instance: controller must stop it immediately
+    resolveStart!(true);
+    await startPromise;
+    assert.equal(stopCount, 2);
+    assert.equal(ctrl.isActive, false);
+    assert.ok(pipecatHandlers !== null);
+
+    // Fallback rejection on onTryAgainExhausted surfaces via onError instead of unhandled rejection
+    const errors: string[] = [];
+    let fallbackHandlers: PipecatSessionHandlers | null = null;
+    const ctrl2 = new VoiceTransportController(
+      { onError: (msg) => errors.push(msg) },
+      {
+        pipelineMode: "pipecat",
+        allowFallback: true,
+        mintSecret: async () => ({ secret: "s", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (h) => {
+          fallbackHandlers = h;
+          return makeFakePipecat(h, { startOk: true });
+        },
+        createXaiSession: (_h, d) => ({
+          speaker: d.speaker,
+          isActive: false,
+          lastTranscript: "",
+          pressMic: async () => {},
+          start: async () => {
+            throw new Error("xAI fallback mint failed");
+          },
+          end: () => {},
+          toggleMute: () => {},
+          sendText: () => false,
+          attachImageContext: () => ({ native: false, note: "" }),
+        }),
+      },
+    );
+    await ctrl2.start();
+    fallbackHandlers!.onTryAgainExhausted?.("server overloaded");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(errors, ["xAI fallback mint failed"]);
+    ctrl2.end();
   });
 });

@@ -8,7 +8,6 @@
 import { useEffect } from "react";
 import { useLiveVoiceSession } from "@/lib/mind/voice-live/use-live-voice-session";
 import type { LiveVoiceUiAttr } from "@/lib/mind/voice-live/types";
-import { isLiveVoiceOccupied } from "@/lib/mind/voice-live/occupancy";
 import { matchesVoiceToggleShortcut } from "@/lib/mind/voice/shortcut";
 
 /** Same union as Visual Polish LiveSpeakControl (pass-10). */
@@ -33,8 +32,8 @@ const LABELS: Record<LiveSpeakState, string> = {
   error: "Error",
 };
 
-function clampLevel(n: number | undefined): number {
-  if (typeof n !== "number" || Number.isNaN(n)) return 0;
+function clampLevel(n: number | undefined | null): number {
+  if (typeof n !== "number" || !Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(1, n));
 }
 
@@ -147,7 +146,7 @@ export function ComposerLiveVoice(props: ComposerLiveVoiceProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!matchesVoiceToggleShortcut(event)) return;
-      if (!live.active && !isLiveVoiceOccupied()) return;
+      if (!live.active) return;
       event.preventDefault();
       event.stopPropagation();
       live.end();
