@@ -96,13 +96,15 @@ class StubLLM(FrameProcessor):
             if fid is not None and fid < self.cut_below_id:
                 self.dropped_turns += 1
                 return
-            reply = TextFrame(text=f"[stub-llm] {frame.text}")
+            text = frame.text if isinstance(frame.text, str) else ""
+            reply = TextFrame(text=f"[stub-llm] {text}")
             if fid is not None:
                 reply.metadata[TURN_SRC_KEY] = fid  # turn = id of the transcript it answers
             await self.push_frame(reply, direction)
             return
         if isinstance(frame, TextFrame):
-            await self.push_frame(TextFrame(text=f"[stub-llm] {frame.text}"), direction)
+            text = frame.text if isinstance(frame.text, str) else ""
+            await self.push_frame(TextFrame(text=f"[stub-llm] {text}"), direction)
             return
         await self.push_frame(frame, direction)
 
@@ -231,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         import json
 
         result = dry_construct()
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, allow_nan=False))
         return 0 if result.get("ok") else 1
     print(
         "Live run not wired yet. Use: python -m pipeline --dry-construct",

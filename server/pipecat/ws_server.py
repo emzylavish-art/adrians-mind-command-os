@@ -280,7 +280,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 payload["source"] = str(src)
             elif self._pending_bargein_ids:
                 payload["id"] = self._pending_bargein_ids.pop(0)
-            return json.dumps(payload)
+            return json.dumps(payload, allow_nan=False)
         if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
             if (
                 isinstance(frame.message, dict)
@@ -288,7 +288,10 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 and frame.message.get("mode") == self._pending_mode
             ):
                 self._pending_mode = None
-            return json.dumps(frame.message)
+            try:
+                return json.dumps(frame.message, allow_nan=False)
+            except (TypeError, ValueError):
+                return None
         return None
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
@@ -517,7 +520,10 @@ class BotSpeechMonitor:
                 sr = raw_sr if _is_pos_int(raw_sr) else 16000
                 ch = raw_ch if _is_pos_int(raw_ch) else 1
                 dur_s = nbytes / float(2 * sr * ch)
-                self._play_end = max(self._play_end, now) + dur_s
+                if math.isfinite(dur_s) and dur_s > 0.0:
+                    next_end = max(self._play_end, now) + dur_s
+                    if math.isfinite(next_end):
+                        self._play_end = next_end
         elif isinstance(frame, TTSStoppedFrame):
             self._synthesizing = False
         return True
@@ -533,8 +539,11 @@ class BotSpeechMonitor:
             return
         sr = sample_rate if _is_pos_int(sample_rate) else 16000
         dur_s = n_bytes / float(2 * sr)
-        now = _safe_clock(self._clock)
-        self._play_end = max(self._play_end, now + dur_s + 0.05)
+        if math.isfinite(dur_s) and dur_s > 0.0:
+            now = _safe_clock(self._clock)
+            next_end = now + dur_s + 0.05
+            if math.isfinite(next_end):
+                self._play_end = max(self._play_end, next_end)
 
 
 class BotSpeechTap(FrameProcessor):
@@ -1118,7 +1127,7 @@ def main(argv: list[str] | None = None) -> int:
             wire_sample_rate=args.wire_sample_rate,
             hands_free=args.hands_free,
         )
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, allow_nan=False))
         return 0 if result.get("ok") else 1
     asyncio.run(
         run_ws_server(

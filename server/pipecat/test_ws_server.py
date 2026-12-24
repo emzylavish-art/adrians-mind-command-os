@@ -3773,3 +3773,46 @@ def test_cycle559_ws_server_overflow_metadata_memoryview_and_input_guards():
             ws_mod.build_ws_processors(transport=t_ok, emit="not-callable")  # type: ignore[arg-type]
 
     asyncio.run(_run())
+
+
+def test_cycle569_serializer_strict_json_and_monitor_play_end_overflow():
+    """Cycle 569: RawPcmSpeakSerializer rejects NaN/Inf/unserializable messages cleanly;
+    BotSpeechMonitor never latches _play_end to inf on extreme clock values."""
+    import math
+    from pipecat.frames.frames import (
+        OutputAudioRawFrame,
+        OutputTransportMessageFrame,
+        OutputTransportMessageUrgentFrame,
+    )
+
+    import ws_server as ws_mod
+
+    async def _run():
+        ser = ws_mod.RawPcmSpeakSerializer()
+        # NaN / Inf / non-serializable transport messages must return None instead of
+        # emitting invalid JSON or crashing the serializer.
+        assert await ser.serialize(OutputTransportMessageFrame(message={"v": float("nan")})) is None
+        assert await ser.serialize(OutputTransportMessageUrgentFrame(message={"v": float("inf")})) is None
+        assert await ser.serialize(OutputTransportMessageFrame(message={"bad": object()})) is None
+        # Valid JSON still serializes cleanly.
+        valid = await ser.serialize(OutputTransportMessageUrgentFrame(message={"type": "ping", "n": 1}))
+        assert valid == '{"type": "ping", "n": 1}'
+
+        # BotSpeechMonitor: extreme clock values near float max must not latch _play_end to inf.
+        clock_val = [1e308]
+        mon = ws_mod.BotSpeechMonitor(clock=lambda: clock_val[0])
+        mon.on_frame(OutputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1))
+        assert math.isfinite(mon._play_end)
+        mon.on_wire_audio_out(320, sample_rate=16000)
+        assert math.isfinite(mon._play_end)
+
+        # Even if clock returns max finite float where +dur_s would overflow to inf, _play_end stays finite.
+        clock_val[0] = sys.float_info.max
+        mon2 = ws_mod.BotSpeechMonitor(clock=lambda: clock_val[0])
+        mon2._play_end = 10.0
+        mon2.on_frame(OutputAudioRawFrame(audio=b"\x00\x00" * 16000, sample_rate=16000, num_channels=1))
+        assert math.isfinite(mon2._play_end)
+        mon2.on_wire_audio_out(32000, sample_rate=16000)
+        assert math.isfinite(mon2._play_end)
+
+    asyncio.run(_run())

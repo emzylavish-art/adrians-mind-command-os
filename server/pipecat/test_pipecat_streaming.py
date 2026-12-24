@@ -175,6 +175,20 @@ def test_build_processors_rejects_unknown_mode():
     with pytest.raises(TypeError, match="emit must be callable"):
         build_processors(emit=123)  # type: ignore[arg-type]
 
+def test_cycle569_stub_llm_non_str_text_and_dry_construct_strict_json():
+    """Cycle 569: StubLLM coerces non-str frame.text to empty string instead of 'None'."""
+    llm = StubLLM()
+    tf = TranscriptionFrame(text="ok", user_id="u1", timestamp="0")
+    tf.text = None  # type: ignore[assignment]
+    txt = TextFrame(text="ok")
+    txt.text = None  # type: ignore[assignment]
+
+    pipe = Pipeline([llm])
+    down, _ = asyncio.run(run_test(pipe, frames_to_send=[tf, txt]))
+    replies = [f.text for f in down if type(f) is TextFrame]
+    assert replies == ["[stub-llm] ", "[stub-llm] "]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
