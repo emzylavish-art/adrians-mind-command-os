@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open voice stage lease in the legacy speakText and transcribeDictation server functions when the admitted work throws locally.",
+  "constraints": "Providers still surface their existing results; only a local throw after admission changes, settling the stage lease and rethrowing; the whisper-flow provider test string-slices transcribeDictation, so no imports or export ordering change.",
+  "sourceOfTruth": "src/lib/mind/server.ts, src/lib/mind/voice/stage-circuit.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap the admitted runOwnerProviderRequest and dispatchTranscription calls in try/catch that calls voiceStage.finish with a stage-specific local-failure message before rethrowing.",
+  "acceptanceCriteria": [
+    "A local throw after admission releases the half-open TTS and STT stage leases.",
+    "Existing whisper-flow provider and voice stage tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added try/catch lease-release around both admitted legacy serverFn calls and a vm-transpiled regression test that drives half-open TTS and STT stages through a throwing local call.",
+    "files": [
+      "src/lib/mind/server.ts",
+      "src/lib/mind/voice/stage-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test voice/stage-circuit.test.ts -> 13 pass, 0 fail",
+    "node --experimental-strip-types --test whisper-flow/provider.test.ts -> 14 pass, 0 fail",
+    "Pre-fix proof: stash server.ts -> new stage request fails (12 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Server functions now throw a sanitized message on unexpected local faults after admission instead of propagating the raw error; normal provider results are unchanged."
+}
