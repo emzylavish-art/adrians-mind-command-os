@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startVideoJob, pollVideoJob, videoRetentionLabel, type VideoJob, type VideoJobStore } from "./video-jobs.ts";
-import { beginRecoverableVideo, pollRecoverableVideo, readVideoRecovery, mergeVideoRecovery } from "./video-recovery.ts";
+import { beginRecoverableVideo, pollRecoverableVideo, readVideoRecovery, mergeVideoRecovery, MAX_VIDEO_RECOVERY_RESPONSE_BYTES } from "./video-recovery.ts";
 import { DEFAULT_VIDEO_SETTINGS, validateVideoSettings } from "./video-settings.ts";
 import { verifyDeviceVideoCopy } from "./video-device-store.ts";
 import { downloadOwnedVideo } from "./video-download.server.ts";
@@ -66,6 +66,31 @@ test("acceptance without a provider handle stays unconfirmed and retains the ori
   assert.equal(calls, 1);
   assert.equal(readVideoRecovery(storage, job.ownerId)[0].state, "unconfirmed");
   assert.equal(readVideoRecovery(storage, job.ownerId)[0].chatId, job.chatId);
+});
+
+test("oversized start results are canceled and preserved as unconfirmed without retry", async () => {
+  const job = await accepted(fixtureStore()), storage = memory();
+  let calls = 0;
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_VIDEO_RECOVERY_RESPONSE_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  const result = await beginRecoverableVideo(
+    { operationId, chatId: job.chatId, prompt: job.prompt, settings: job.settings, temporary: false },
+    { ownerId: job.ownerId, currentOwner: () => job.ownerId, storage, fetchImpl: async () => { calls++; return new Response(body, { status: 200 }); } },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.job?.state, "unconfirmed");
+  assert.match(result.error, /outcome|unconfirmed/i);
+  assert.equal(calls, 1, "an oversized start response is never retried");
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+  assert.equal(readVideoRecovery(storage, job.ownerId)[0].state, "unconfirmed");
 });
 
 test("status cannot redirect a completed video to a different conversation or provider operation", async () => {
