@@ -9,6 +9,7 @@ import {
   commitVoiceMode,
   simulateVoiceModeReloadCycle,
   VOICE_MODE_STORAGE_KEY,
+  type VoiceRoutingMode,
 } from "./mode.ts";
 import { shouldPersistVoiceMode } from "./errors.ts";
 
@@ -28,6 +29,8 @@ describe("voice mode", () => {
     assert.equal(parseVoiceMode("orchestrator"), "orchestrator");
     assert.equal(parseVoiceMode("direct"), "direct");
     assert.equal(parseVoiceMode("nope"), "direct");
+    assert.equal(parseVoiceMode(null), "direct");
+    assert.equal(parseVoiceMode(undefined), "direct");
     assert.equal(toggleVoiceMode("direct"), "orchestrator");
     assert.equal(toggleVoiceMode("orchestrator"), "direct");
     assert.equal(voiceModeLabel("direct"), "Direct");
@@ -39,6 +42,40 @@ describe("voice mode", () => {
     writeStoredVoiceMode("orchestrator", storage);
     assert.equal(storage._store.get(VOICE_MODE_STORAGE_KEY), "orchestrator");
     assert.equal(readStoredVoiceMode(storage), "orchestrator");
+  });
+
+  it("normalizes invalid runtime modes on writeStoredVoiceMode and commitVoiceMode", () => {
+    const storage = memoryStorage();
+    writeStoredVoiceMode("bogus" as unknown as VoiceRoutingMode, storage);
+    assert.equal(storage._store.get(VOICE_MODE_STORAGE_KEY), "direct");
+
+    const committed = commitVoiceMode("evil" as unknown as VoiceRoutingMode, storage);
+    assert.equal(committed, "direct");
+    assert.equal(storage._store.get(VOICE_MODE_STORAGE_KEY), "direct");
+  });
+
+  it("rewrites corrupted stored values and survives malformed or throwing storage", () => {
+    const corrupted = memoryStorage({ [VOICE_MODE_STORAGE_KEY]: "corrupted" });
+    assert.equal(readStoredVoiceMode(corrupted), "direct");
+    assert.equal(corrupted._store.get(VOICE_MODE_STORAGE_KEY), "direct");
+
+    const malformed = {} as unknown as Pick<Storage, "getItem" | "setItem">;
+    assert.equal(readStoredVoiceMode(malformed), "direct");
+    assert.doesNotThrow(() => writeStoredVoiceMode("orchestrator", malformed));
+
+    const throwing = {
+      getItem: () => {
+        throw new Error("storage blocked");
+      },
+      setItem: () => {
+        throw new Error("quota exceeded");
+      },
+    };
+    assert.equal(readStoredVoiceMode(throwing), "direct");
+    assert.equal(commitVoiceMode("orchestrator", throwing), "orchestrator");
+    const sim = simulateVoiceModeReloadCycle(throwing);
+    assert.equal(sim.afterToggle, "orchestrator");
+    assert.equal(sim.stored, null);
   });
 
   it("commitVoiceMode writes before React state would update (toggle-before-hydrate)", () => {

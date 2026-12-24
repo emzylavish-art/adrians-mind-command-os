@@ -14,12 +14,13 @@ export function voiceModeLabel(mode: VoiceRoutingMode): "Direct" | "Orchestrator
 
 export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem"> | null): VoiceRoutingMode {
   try {
-    const raw = storage?.getItem(VOICE_MODE_STORAGE_KEY);
+    if (!storage || typeof storage.getItem !== "function") return "direct";
+    const raw = storage.getItem(VOICE_MODE_STORAGE_KEY);
     const mode = parseVoiceMode(raw);
     // Rewrite corrupted / unexpected values to a clean canonical token.
-    if (raw != null && raw !== mode) {
+    if (raw != null && raw !== mode && typeof storage.setItem === "function") {
       try {
-        storage?.setItem(VOICE_MODE_STORAGE_KEY, mode);
+        storage.setItem(VOICE_MODE_STORAGE_KEY, mode);
       } catch {
         /* ignore */
       }
@@ -32,7 +33,8 @@ export function readStoredVoiceMode(storage?: Pick<Storage, "getItem" | "setItem
 
 export function writeStoredVoiceMode(mode: VoiceRoutingMode, storage?: Pick<Storage, "setItem"> | null): void {
   try {
-    storage?.setItem(VOICE_MODE_STORAGE_KEY, mode);
+    if (!storage || typeof storage.setItem !== "function") return;
+    storage.setItem(VOICE_MODE_STORAGE_KEY, parseVoiceMode(mode));
   } catch {
     /* ignore quota / private mode */
   }
@@ -53,8 +55,9 @@ export function commitVoiceMode(
   next: VoiceRoutingMode,
   storage?: Pick<Storage, "setItem"> | null,
 ): VoiceRoutingMode {
-  writeStoredVoiceMode(next, storage);
-  return next;
+  const normalized = parseVoiceMode(next);
+  writeStoredVoiceMode(normalized, storage);
+  return normalized;
 }
 
 /**
@@ -96,10 +99,17 @@ export function simulateVoiceModeReloadCycle(storage: VoiceModeStorage): {
   hydrated = true;
   const afterReload = uiMode;
 
+  let stored: string | null = null;
+  try {
+    stored = typeof storage?.getItem === "function" ? storage.getItem(VOICE_MODE_STORAGE_KEY) : null;
+  } catch {
+    stored = null;
+  }
+
   return {
     afterToggle,
     afterHydrate,
     afterReload,
-    stored: storage.getItem(VOICE_MODE_STORAGE_KEY),
+    stored,
   };
 }

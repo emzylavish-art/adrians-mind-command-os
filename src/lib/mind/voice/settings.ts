@@ -15,7 +15,11 @@ export type VoiceSettings = {
 
 export const VOICE_SETTINGS_KEY = "amcos.voice.settings.v1";
 
-export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+const MAX_SETTINGS_JSON_CHARS = 16_384;
+const MAX_DEVICE_FIELD_CHARS = 256;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({
   personality: "adrian",
   activation: "default",
   speed: "normal",
@@ -23,44 +27,58 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   microphoneId: "",
   openInVoiceMode: false,
   voiceId: "eve",
-};
+});
 
 const VALID_PERSONALITIES = new Set<VoicePersonality>(["new", "adrian", "assistant", "therapist"]);
 const VALID_ACTIVATIONS = new Set<VoiceActivation>(["default", "isolation", "push_to_talk"]);
 const VALID_SPEEDS = new Set<VoiceSpeed>(["slow", "normal", "fast"]);
 const VALID_VOICE_IDS = new Set<VoiceSettings["voiceId"]>(["eve", "ara", "default"]);
 
+function sanitizeDeviceField(raw: unknown, fallback: string, allowEmpty: boolean): string {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw.replace(CONTROL_AND_BIDI_RE, "").trim().slice(0, MAX_DEVICE_FIELD_CHARS);
+  if (cleaned.length === 0 && !allowEmpty) return fallback;
+  return cleaned;
+}
+
+export function normalizeVoiceSettings(input: unknown): VoiceSettings {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return { ...DEFAULT_VOICE_SETTINGS };
+  }
+  const obj = input as Record<string, unknown>;
+  return {
+    personality:
+      typeof obj.personality === "string" && VALID_PERSONALITIES.has(obj.personality as VoicePersonality)
+        ? (obj.personality as VoicePersonality)
+        : DEFAULT_VOICE_SETTINGS.personality,
+    activation:
+      typeof obj.activation === "string" && VALID_ACTIVATIONS.has(obj.activation as VoiceActivation)
+        ? (obj.activation as VoiceActivation)
+        : DEFAULT_VOICE_SETTINGS.activation,
+    speed:
+      typeof obj.speed === "string" && VALID_SPEEDS.has(obj.speed as VoiceSpeed)
+        ? (obj.speed as VoiceSpeed)
+        : DEFAULT_VOICE_SETTINGS.speed,
+    audioSource: sanitizeDeviceField(obj.audioSource, DEFAULT_VOICE_SETTINGS.audioSource, false),
+    microphoneId: sanitizeDeviceField(obj.microphoneId, DEFAULT_VOICE_SETTINGS.microphoneId, true),
+    openInVoiceMode:
+      typeof obj.openInVoiceMode === "boolean" ? obj.openInVoiceMode : DEFAULT_VOICE_SETTINGS.openInVoiceMode,
+    voiceId:
+      typeof obj.voiceId === "string" && VALID_VOICE_IDS.has(obj.voiceId as VoiceSettings["voiceId"])
+        ? (obj.voiceId as VoiceSettings["voiceId"])
+        : DEFAULT_VOICE_SETTINGS.voiceId,
+  };
+}
+
 export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | undefined): VoiceSettings {
   try {
-    const raw = storage?.getItem(VOICE_SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_VOICE_SETTINGS };
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    if (!storage || typeof storage.getItem !== "function") return { ...DEFAULT_VOICE_SETTINGS };
+    const raw = storage.getItem(VOICE_SETTINGS_KEY);
+    if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_SETTINGS_JSON_CHARS) {
       return { ...DEFAULT_VOICE_SETTINGS };
     }
-    const obj = parsed as Record<string, unknown>;
-    return {
-      personality:
-        typeof obj.personality === "string" && VALID_PERSONALITIES.has(obj.personality as VoicePersonality)
-          ? (obj.personality as VoicePersonality)
-          : DEFAULT_VOICE_SETTINGS.personality,
-      activation:
-        typeof obj.activation === "string" && VALID_ACTIVATIONS.has(obj.activation as VoiceActivation)
-          ? (obj.activation as VoiceActivation)
-          : DEFAULT_VOICE_SETTINGS.activation,
-      speed:
-        typeof obj.speed === "string" && VALID_SPEEDS.has(obj.speed as VoiceSpeed)
-          ? (obj.speed as VoiceSpeed)
-          : DEFAULT_VOICE_SETTINGS.speed,
-      audioSource: typeof obj.audioSource === "string" ? obj.audioSource : DEFAULT_VOICE_SETTINGS.audioSource,
-      microphoneId: typeof obj.microphoneId === "string" ? obj.microphoneId : DEFAULT_VOICE_SETTINGS.microphoneId,
-      openInVoiceMode:
-        typeof obj.openInVoiceMode === "boolean" ? obj.openInVoiceMode : DEFAULT_VOICE_SETTINGS.openInVoiceMode,
-      voiceId:
-        typeof obj.voiceId === "string" && VALID_VOICE_IDS.has(obj.voiceId as VoiceSettings["voiceId"])
-          ? (obj.voiceId as VoiceSettings["voiceId"])
-          : DEFAULT_VOICE_SETTINGS.voiceId,
-    };
+    const parsed: unknown = JSON.parse(raw);
+    return normalizeVoiceSettings(parsed);
   } catch {
     return { ...DEFAULT_VOICE_SETTINGS };
   }
@@ -68,7 +86,8 @@ export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | und
 
 export function saveVoiceSettings(storage: Pick<Storage, "setItem"> | null | undefined, next: VoiceSettings): void {
   try {
-    storage?.setItem(VOICE_SETTINGS_KEY, JSON.stringify(next));
+    if (!storage || typeof storage.setItem !== "function") return;
+    storage.setItem(VOICE_SETTINGS_KEY, JSON.stringify(normalizeVoiceSettings(next)));
   } catch {
     /* private mode may refuse */
   }
@@ -76,9 +95,9 @@ export function saveVoiceSettings(storage: Pick<Storage, "setItem"> | null | und
 
 export function personalityPrompt(personality: VoicePersonality): string {
   if (personality === "new") return "You are a fresh assistant with no assumed history.";
-  if (personality === "adrian") return "You are Adrian's Mind. Speak as Adrian's personal command assistant.";
   if (personality === "assistant") return "You are a concise helpful assistant.";
-  return "You are a calm, supportive therapist-style listener. You do not diagnose.";
+  if (personality === "therapist") return "You are a calm, supportive therapist-style listener. You do not diagnose.";
+  return "You are Adrian's Mind. Speak as Adrian's personal command assistant.";
 }
 
 /** Fields stored for later live-voice wiring. Not consumed by browser speech. */

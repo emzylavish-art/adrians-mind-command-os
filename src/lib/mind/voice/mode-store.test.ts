@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { VOICE_MODE_STORAGE_KEY, type VoiceRoutingMode } from "./mode.ts";
 import {
+  getServerVoiceMode,
   getVoiceMode,
   hydrateVoiceModeStore,
   setVoiceModeStore,
@@ -24,9 +25,11 @@ describe("voice mode store (single source of truth)", () => {
     const storage = memoryStorage({ [VOICE_MODE_STORAGE_KEY]: "orchestrator" });
     hydrateVoiceModeStore(storage);
     assert.equal(getVoiceMode(), "orchestrator");
+    assert.equal(getServerVoiceMode(), "direct");
     const seen: string[] = [];
     const unsub = subscribeVoiceMode(() => seen.push(getVoiceMode()));
     setVoiceModeStore("direct", storage);
+    setVoiceModeStore("direct", storage); // no-op should not emit duplicate notification
     setVoiceModeStore("orchestrator", storage);
     unsub();
     assert.deepEqual(seen, ["direct", "orchestrator"]);
@@ -68,10 +71,11 @@ describe("voice mode store (single source of truth)", () => {
     }
   });
 
-  it("isolates throwing subscribers so later listeners still stay in sync", () => {
+  it("isolates throwing subscribers and ignores non-function listeners", () => {
     const storage = memoryStorage();
     hydrateVoiceModeStore(storage);
     const seen: string[] = [];
+    const unsubInvalid = subscribeVoiceMode(null as unknown as () => void);
     const unsubBad = subscribeVoiceMode(() => {
       throw new Error("subscriber boom");
     });
@@ -82,6 +86,7 @@ describe("voice mode store (single source of truth)", () => {
       setVoiceModeStore("orchestrator", storage);
       assert.deepEqual(seen, ["orchestrator"]);
     } finally {
+      unsubInvalid();
       unsubBad();
       unsubGood();
     }
@@ -96,11 +101,23 @@ describe("voice mode store (single source of truth)", () => {
     assert.equal(storage._map.get(VOICE_MODE_STORAGE_KEY), "direct");
   });
 
-  it("resets mode to direct on cross-tab localStorage.clear() (StorageEvent with key === null)", () => {
-    const listeners: Array<(e: { key: string | null; newValue: string | null }) => void> = [];
+  it("resets mode to direct on cross-tab localStorage.clear() and ignores non-localStorage storageArea", () => {
+    type SyntheticStorageEvent = {
+      key: string | null;
+      newValue: string | null;
+      storageArea?: unknown;
+    };
+    const listeners: Array<(e: SyntheticStorageEvent) => void> = [];
     const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const fakeLocal = memoryStorage();
+    const fakeSession = memoryStorage();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: fakeLocal,
+    });
     (globalThis as { window?: unknown }).window = {
-      addEventListener(type: string, fn: (e: { key: string | null; newValue: string | null }) => void) {
+      addEventListener(type: string, fn: (e: SyntheticStorageEvent) => void) {
         if (type === "storage") listeners.push(fn);
       },
     };
@@ -112,7 +129,12 @@ describe("voice mode store (single source of truth)", () => {
       assert.equal(getVoiceMode(), "orchestrator");
       unsub = subscribeVoiceMode(() => seen.push(getVoiceMode()));
       assert.ok(listeners.length >= 1, "expected storage listener to be bound");
-      for (const fn of listeners) fn({ key: null, newValue: null });
+      // sessionStorage.clear() must NOT clobber localStorage-backed voice mode
+      for (const fn of listeners) fn({ key: null, newValue: null, storageArea: fakeSession });
+      assert.equal(getVoiceMode(), "orchestrator");
+      assert.deepEqual(seen, []);
+      // localStorage.clear() resets to direct
+      for (const fn of listeners) fn({ key: null, newValue: null, storageArea: fakeLocal });
       assert.equal(getVoiceMode(), "direct");
       assert.deepEqual(seen, ["direct"]);
     } finally {
@@ -121,6 +143,11 @@ describe("voice mode store (single source of truth)", () => {
         delete (globalThis as { window?: unknown }).window;
       } else {
         (globalThis as { window?: unknown }).window = prevWindow;
+      }
+      if (prevLocalStorageDesc) {
+        Object.defineProperty(globalThis, "localStorage", prevLocalStorageDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
       }
     }
   });

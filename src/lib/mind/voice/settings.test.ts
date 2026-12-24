@@ -4,9 +4,13 @@ import {
   DEFAULT_VOICE_SETTINGS,
   liveVoiceMissingNotice,
   loadVoiceSettings,
+  normalizeVoiceSettings,
+  personalityPrompt,
   saveVoiceSettings,
   unusedUntilLiveNotice,
   VOICE_SETTINGS_KEY,
+  type VoicePersonality,
+  type VoiceSettings,
 } from "./settings.ts";
 
 describe("voice settings", () => {
@@ -27,30 +31,70 @@ describe("voice settings", () => {
     assert.equal(loaded.microphoneId, "");
   });
 
-  it("rejects non-object JSON payloads (null, array, primitives) cleanly", () => {
-    for (const raw of ["null", "[1,2,3]", "123", '"hello"', "true"]) {
+  it("rejects non-object JSON payloads (null, array, primitives) and oversized strings cleanly", () => {
+    for (const raw of ["null", "[1,2,3]", "123", '"hello"', "true", "x".repeat(20_000)]) {
       const storage = { getItem: () => raw };
       assert.deepEqual(loadVoiceSettings(storage), DEFAULT_VOICE_SETTINGS);
     }
+    assert.deepEqual(loadVoiceSettings(null), DEFAULT_VOICE_SETTINGS);
+    assert.deepEqual(loadVoiceSettings({} as unknown as Pick<Storage, "getItem">), DEFAULT_VOICE_SETTINGS);
   });
 
-  it("sanitizes invalid enum values, wrong field types, and unknown keys", () => {
+  it("sanitizes invalid enum values, wrong field types, control/BiDi chars, and unknown keys on load and save", () => {
     const storage = {
       getItem: () =>
         JSON.stringify({
           personality: "evil",
           activation: 42,
           speed: "warp",
-          audioSource: null,
-          microphoneId: 999,
+          audioSource: "   \u0000\u202e   ",
+          microphoneId: "mic-1\u0007\u202e" + "a".repeat(300),
           openInVoiceMode: "yes",
           voiceId: "bogus",
           injectedKey: "nope",
         }),
     };
     const loaded = loadVoiceSettings(storage);
-    assert.deepEqual(loaded, DEFAULT_VOICE_SETTINGS);
+    assert.equal(loaded.personality, DEFAULT_VOICE_SETTINGS.personality);
+    assert.equal(loaded.activation, DEFAULT_VOICE_SETTINGS.activation);
+    assert.equal(loaded.speed, DEFAULT_VOICE_SETTINGS.speed);
+    assert.equal(loaded.audioSource, DEFAULT_VOICE_SETTINGS.audioSource);
+    assert.equal(loaded.microphoneId.length, 256);
+    assert.ok(loaded.microphoneId.startsWith("mic-1a"));
+    assert.equal(loaded.openInVoiceMode, false);
+    assert.equal(loaded.voiceId, DEFAULT_VOICE_SETTINGS.voiceId);
     assert.equal("injectedKey" in loaded, false);
+
+    // saveVoiceSettings also sanitizes before writing
+    const mem = new Map<string, string>();
+    const writeStorage = {
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+    };
+    saveVoiceSettings(writeStorage, {
+      personality: "evil",
+      activation: "push_to_talk",
+      speed: "fast",
+      audioSource: "usb\u0000-mic",
+      microphoneId: "  dev-42\u202e ",
+      openInVoiceMode: true,
+      voiceId: "ara",
+      extra: "strip-me",
+    } as unknown as VoiceSettings);
+    const saved = JSON.parse(mem.get(VOICE_SETTINGS_KEY) ?? "{}") as Record<string, unknown>;
+    assert.equal(saved.personality, "adrian");
+    assert.equal(saved.audioSource, "usb-mic");
+    assert.equal(saved.microphoneId, "dev-42");
+    assert.equal("extra" in saved, false);
+  });
+
+  it("keeps DEFAULT_VOICE_SETTINGS frozen and defaults unknown personalityPrompt inputs to adrian", () => {
+    assert.equal(Object.isFrozen(DEFAULT_VOICE_SETTINGS), true);
+    assert.deepEqual(normalizeVoiceSettings(undefined), DEFAULT_VOICE_SETTINGS);
+    assert.match(personalityPrompt("adrian"), /Adrian's Mind/);
+    assert.match(personalityPrompt("therapist"), /therapist-style/);
+    assert.match(personalityPrompt("unknown" as unknown as VoicePersonality), /Adrian's Mind/);
   });
 
   it("labels unused prefs until live voice is connected", () => {
@@ -59,5 +103,6 @@ describe("voice settings", () => {
 
   it("refuses live voice without a provider key", () => {
     assert.match(liveVoiceMissingNotice(false), /XAI_API_KEY/);
+    assert.match(liveVoiceMissingNotice(true), /No live voice session/);
   });
 });
