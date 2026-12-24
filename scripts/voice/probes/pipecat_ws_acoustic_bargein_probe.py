@@ -213,7 +213,12 @@ async def run_case(
                                     turn2_audio_bytes += len(raw_bytes)
                                     turn2_audio_frames += 1
                         else:
-                            data = json.loads(msg)
+                            try:
+                                data = json.loads(msg)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(data, dict):
+                                continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
@@ -234,94 +239,100 @@ async def run_case(
                     pass
 
             recv_task = asyncio.create_task(receiver())
-
-            # Continuous full-duplex 20 ms mic + speaker-echo loop
-            t_base = time.perf_counter()
-            tick = 0
-            c1_pos = 0
-            c2_pos = 0
-            c2_active = False
-
-            while True:
-                now = time.perf_counter()
-                # Trigger Turn-2 user speech bargein_after_ms after Turn-1 audio starts
-                if (
-                    clip2 is not None
-                    and not c2_active
-                    and t1_first_audio_t is not None
-                    and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
-                ):
-                    c2_active = True
-                    t2_speech_start_t = now
-
-                # Build 20 ms user mic component
-                user_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                if c1_pos < len(clip1):
-                    end = min(c1_pos + chunk_samples, len(clip1))
-                    user_chunk[: end - c1_pos] += clip1[c1_pos:end]
-                    c1_pos = end
-                if c2_active and clip2 is not None and c2_pos < len(clip2):
-                    end = min(c2_pos + chunk_samples, len(clip2))
-                    user_chunk[: end - c2_pos] += clip2[c2_pos:end]
-                    c2_pos = end
-
-                # Build 20 ms continuous speaker-to-mic acoustic echo component
-                echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                for i in range(chunk_samples):
-                    s = echo_pending.popleft() if (echo_pending and not speaker_muted) else 0.0
-                    echo_buf.append(s)
-                    echo_chunk[i] = echo_buf.popleft() * echo_gain
-
-                mix = np.clip(np.rint(user_chunk + echo_chunk), -32768, 32767).astype(np.int16).tobytes()
-                await ws.send(mix)
-
-                tick += 1
-                target = t_base + tick * (chunk_ms / 1000.0)
-                dt = target - time.perf_counter()
-                if dt > 0:
-                    await asyncio.sleep(dt)
-
-                # Stop conditions
-                if clip2 is None:
-                    # Wait until Turn 1 finished playing + 0.8 s quiet tail (or 12 s cap)
-                    if (
-                        t1_first_audio_t is not None
-                        and last_t1_audio_t is not None
-                        and not echo_pending
-                        and (time.perf_counter() - last_t1_audio_t) >= 0.8
-                    ):
-                        break
-                    if tick * chunk_ms >= 12000:
-                        break
-                else:
-                    if c2_active and c2_pos >= len(clip2):
-                        # Finish waiting for Turn 2 TTS audio
-                        try:
-                            await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                        except asyncio.TimeoutError:
-                            pass
-                        await asyncio.sleep(0.3)
-                        break
-                    if tick * chunk_ms >= 15000:
-                        break
-
-            recv_task.cancel()
             try:
-                await recv_task
-            except asyncio.CancelledError:
-                pass
+
+                # Continuous full-duplex 20 ms mic + speaker-echo loop
+                t_base = time.perf_counter()
+                tick = 0
+                c1_pos = 0
+                c2_pos = 0
+                c2_active = False
+
+                while True:
+                    if recv_task.done():
+                        break
+                    now = time.perf_counter()
+                    # Trigger Turn-2 user speech bargein_after_ms after Turn-1 audio starts
+                    if (
+                        clip2 is not None
+                        and not c2_active
+                        and t1_first_audio_t is not None
+                        and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                    ):
+                        c2_active = True
+                        t2_speech_start_t = now
+
+                    # Build 20 ms user mic component
+                    user_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    if c1_pos < len(clip1):
+                        end = min(c1_pos + chunk_samples, len(clip1))
+                        user_chunk[: end - c1_pos] += clip1[c1_pos:end]
+                        c1_pos = end
+                    if c2_active and clip2 is not None and c2_pos < len(clip2):
+                        end = min(c2_pos + chunk_samples, len(clip2))
+                        user_chunk[: end - c2_pos] += clip2[c2_pos:end]
+                        c2_pos = end
+
+                    # Build 20 ms continuous speaker-to-mic acoustic echo component
+                    echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    for i in range(chunk_samples):
+                        s = echo_pending.popleft() if (echo_pending and not speaker_muted) else 0.0
+                        echo_buf.append(s)
+                        echo_chunk[i] = echo_buf.popleft() * echo_gain
+
+                    mix = np.clip(np.rint(user_chunk + echo_chunk), -32768, 32767).astype(np.int16).tobytes()
+                    try:
+                        await ws.send(mix)
+                    except websockets.ConnectionClosed:
+                        break
+
+                    tick += 1
+                    target = t_base + tick * (chunk_ms / 1000.0)
+                    dt = target - time.perf_counter()
+                    if dt > 0:
+                        await asyncio.sleep(dt)
+
+                    # Stop conditions
+                    if clip2 is None:
+                        # Wait until Turn 1 finished playing + 0.8 s quiet tail (or 12 s cap)
+                        if (
+                            t1_first_audio_t is not None
+                            and last_t1_audio_t is not None
+                            and not echo_pending
+                            and (time.perf_counter() - last_t1_audio_t) >= 0.8
+                        ):
+                            break
+                        if tick * chunk_ms >= 12000:
+                            break
+                    else:
+                        if c2_active and c2_pos >= len(clip2):
+                            # Finish waiting for Turn 2 TTS audio
+                            try:
+                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
+                            except asyncio.TimeoutError:
+                                pass
+                            await asyncio.sleep(0.3)
+                            break
+                        if tick * chunk_ms >= 15000:
+                            break
+
+
+                if recv_task.done() and not recv_task.cancelled():
+                    recv_exc = recv_task.exception()
+                    if recv_exc is not None:
+                        raise recv_exc
+            finally:
+                if not recv_task.done():
+                    recv_task.cancel()
+                await asyncio.gather(recv_task, return_exceptions=True)
     finally:
         try:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
+        except BaseException:
             if not server_task.done():
                 server_task.cancel()
-                try:
-                    await server_task
-                except BaseException:
-                    pass
-            raise
+            await asyncio.gather(server_task, return_exceptions=True)
 
     leading_silence_ms = 0.0
     if clip2 is not None and len(clip2) > 0:

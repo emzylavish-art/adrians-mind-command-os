@@ -4059,3 +4059,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 460.3 ms, `pipecat_ws`: 12.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 62.9 ms).
 - **Honest scope note**: Cycle 587 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28.2% < 90%; not pushed).
+
+
+### Cycle 588 (20261224T212602Z) — Harden Acoustic Barge-In Pipecat WS Probes Task Teardown, Send Guards & JSON Validation
+- **Files changed**:
+  1. **`scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py`**:
+     - Guard `json.loads(msg)` with `(json.JSONDecodeError, TypeError)` + `isinstance(data, dict)`.
+     - Wrap the full-duplex sender `while True:` loop in `try ... finally` with `if recv_task.done(): break`, guard `ws.send(mix)` against `websockets.ConnectionClosed`, propagate unexpected `recv_task.exception()`, and always cancel/await `recv_task` via `asyncio.gather(..., return_exceptions=True)`.
+     - Remove stray `raise` from outer `server_task` teardown and switch to `except BaseException:` so `queue_frame(EndFrame())` failures never mask active probe exceptions.
+  2. **`scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py`**, **`scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py`**, **`scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py`** (`run_multiturn_case` & `run_3g_case`), and **`scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py`**:
+     - Guard previously unguarded `json.loads(msg)` against `(json.JSONDecodeError, TypeError)` and non-dict JSON payloads.
+     - Wrap sender loops in `try ... finally` to cancel/await `recv_task`, break early when `recv_task.done()`, propagate non-cancel `recv_task.exception()`, and guard direct + uplink-heap `ws.send(...)` calls against `websockets.ConnectionClosed`.
+     - Move `await worker.queue_frame(EndFrame())` inside `try ... except BaseException:` so `server_task` is always cancelled/awaited without masking active probe exceptions.
+- **Tests**:
+  - Added behavioral regression test `test_cycle588_acoustic_bargein_probes_teardown_and_json_guards` covering all 5 probes (6 runner functions) in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ -q`: **82 passed, 7 warnings in 2.36 s** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 432.8 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 61.3 ms).
+- **Honest scope note**: Cycle 588 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28.5% < 90%; not pushed).

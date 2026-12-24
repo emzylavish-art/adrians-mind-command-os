@@ -492,7 +492,12 @@ async def run_multiturn_net_case(
                                 t3_audio_bytes += len(raw_bytes)
                                 t3_audio_frames += 1
                         else:
-                            data = json.loads(msg)
+                            try:
+                                data = json.loads(msg)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(data, dict):
+                                continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
@@ -542,113 +547,128 @@ async def run_multiturn_net_case(
                     pass
 
             recv_task = asyncio.create_task(receiver())
-            t_base = time.perf_counter()
-            tick = 0
-            c1_pos = c2_pos = c3_pos = 0
-            c2_active = c3_active = False
-
-            while True:
-                now = time.perf_counter()
-                while dl_heap and dl_heap[0][0] <= now:
-                    _, _, samples = heapq.heappop(dl_heap)
-                    if not speaker_muted:
-                        echo_pending.extend(samples)
-
-                if (
-                    bargein and not c2_active and t1_first_audio_t is not None
-                    and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
-                ):
-                    c2_active = True
-                    t2_speech_start_t = now
-                if (
-                    bargein and not c3_active and t2_first_audio_t is not None
-                    and (now - t2_first_audio_t) * 1000.0 >= bargein_after_ms
-                ):
-                    c3_active = True
-                    t3_speech_start_t = now
-
-                user_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                if c1_pos < len(clip1):
-                    end = min(c1_pos + chunk_samples, len(clip1))
-                    user_chunk[: end - c1_pos] += clip1[c1_pos:end]
-                    c1_pos = end
-                if c2_active and c2_pos < len(clip2):
-                    end = min(c2_pos + chunk_samples, len(clip2))
-                    user_chunk[: end - c2_pos] += clip2[c2_pos:end]
-                    c2_pos = end
-                if c3_active and c3_pos < len(clip3):
-                    end = min(c3_pos + chunk_samples, len(clip3))
-                    user_chunk[: end - c3_pos] += clip3[c3_pos:end]
-                    c3_pos = end
-                    if c3_pos >= len(clip3) and c3_done_t is None:
-                        c3_done_t = now
-
-                spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                if not speaker_muted and echo_pending:
-                    for i in range(chunk_samples):
-                        if echo_pending:
-                            spk_chunk[i] = echo_pending.popleft()
-                        else:
-                            break
-                echo_chunk = echo_path.process(spk_chunk)
-                mix_f = user_chunk + echo_chunk
-                if noise is not None:
-                    mix_f = mix_f + noise.chunk(chunk_samples)
-                mix = np.clip(np.rint(mix_f), -32768, 32767).astype(np.int16).tobytes()
-
-                if _loss():
-                    ul_drops += 1
-                else:
-                    ul_seq += 1
-                    heapq.heappush(ul_heap, (now + _net_delay_s(), ul_seq, mix))
-                while ul_heap and ul_heap[0][0] <= now:
-                    _, _, pkt = heapq.heappop(ul_heap)
-                    await ws.send(pkt)
-
-                if ec_proc is not None and tick % 5 == 0:
-                    ll = getattr(ec_proc, "last_lag", None)
-                    lag_trace.append((round(now - t_base, 2), net, None if ll is None else round(ll / 16.0, 1)))
-
-                tick += 1
-                target = t_base + tick * (chunk_ms / 1000.0)
-                dt = target - time.perf_counter()
-                if dt > 0:
-                    await asyncio.sleep(dt)
-
-                if not bargein:
-                    quiet_margin = 1.0 + rt60_ms / 1000.0 + 2.0 * sum(NET_PROFILES[net][:2]) / 1000.0
-                    if (
-                        t1_first_audio_t is not None and last_t1_audio_t is not None
-                        and not echo_pending and not dl_heap and not ul_heap
-                        and (time.perf_counter() - last_t1_audio_t) >= quiet_margin
-                    ):
-                        break
-                    if tick * chunk_ms >= 15000:
-                        break
-                else:
-                    quiet_margin = 1.0 + rt60_ms / 1000.0 + 2.0 * sum(NET_PROFILES[net][:2]) / 1000.0
-                    if (
-                        c3_active and c3_pos >= len(clip3)
-                        and t3_first_audio_t is not None and t3_last_audio_t is not None
-                        and t3_tts_end and not echo_pending and not dl_heap
-                        and (time.perf_counter() - t3_last_audio_t) >= quiet_margin
-                    ):
-                        break
-                    if tick * chunk_ms >= 28000:
-                        break
-
-            ec_stats = _ec_stats(ec_proc)
-            recv_task.cancel()
             try:
-                await recv_task
-            except asyncio.CancelledError:
-                pass
+                t_base = time.perf_counter()
+                tick = 0
+                c1_pos = c2_pos = c3_pos = 0
+                c2_active = c3_active = False
+
+                while True:
+                    if recv_task.done():
+                        break
+                    now = time.perf_counter()
+                    while dl_heap and dl_heap[0][0] <= now:
+                        _, _, samples = heapq.heappop(dl_heap)
+                        if not speaker_muted:
+                            echo_pending.extend(samples)
+
+                    if (
+                        bargein and not c2_active and t1_first_audio_t is not None
+                        and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                    ):
+                        c2_active = True
+                        t2_speech_start_t = now
+                    if (
+                        bargein and not c3_active and t2_first_audio_t is not None
+                        and (now - t2_first_audio_t) * 1000.0 >= bargein_after_ms
+                    ):
+                        c3_active = True
+                        t3_speech_start_t = now
+
+                    user_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    if c1_pos < len(clip1):
+                        end = min(c1_pos + chunk_samples, len(clip1))
+                        user_chunk[: end - c1_pos] += clip1[c1_pos:end]
+                        c1_pos = end
+                    if c2_active and c2_pos < len(clip2):
+                        end = min(c2_pos + chunk_samples, len(clip2))
+                        user_chunk[: end - c2_pos] += clip2[c2_pos:end]
+                        c2_pos = end
+                    if c3_active and c3_pos < len(clip3):
+                        end = min(c3_pos + chunk_samples, len(clip3))
+                        user_chunk[: end - c3_pos] += clip3[c3_pos:end]
+                        c3_pos = end
+                        if c3_pos >= len(clip3) and c3_done_t is None:
+                            c3_done_t = now
+
+                    spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    if not speaker_muted and echo_pending:
+                        for i in range(chunk_samples):
+                            if echo_pending:
+                                spk_chunk[i] = echo_pending.popleft()
+                            else:
+                                break
+                    echo_chunk = echo_path.process(spk_chunk)
+                    mix_f = user_chunk + echo_chunk
+                    if noise is not None:
+                        mix_f = mix_f + noise.chunk(chunk_samples)
+                    mix = np.clip(np.rint(mix_f), -32768, 32767).astype(np.int16).tobytes()
+
+                    if _loss():
+                        ul_drops += 1
+                    else:
+                        ul_seq += 1
+                        heapq.heappush(ul_heap, (now + _net_delay_s(), ul_seq, mix))
+                    ws_closed = False
+                    while ul_heap and ul_heap[0][0] <= now:
+                        _, _, pkt = heapq.heappop(ul_heap)
+                        try:
+                            await ws.send(pkt)
+                        except websockets.ConnectionClosed:
+                            ws_closed = True
+                            break
+                    if ws_closed:
+                        break
+
+                    if ec_proc is not None and tick % 5 == 0:
+                        ll = getattr(ec_proc, "last_lag", None)
+                        lag_trace.append((round(now - t_base, 2), net, None if ll is None else round(ll / 16.0, 1)))
+
+                    tick += 1
+                    target = t_base + tick * (chunk_ms / 1000.0)
+                    dt = target - time.perf_counter()
+                    if dt > 0:
+                        await asyncio.sleep(dt)
+
+                    if not bargein:
+                        quiet_margin = 1.0 + rt60_ms / 1000.0 + 2.0 * sum(NET_PROFILES[net][:2]) / 1000.0
+                        if (
+                            t1_first_audio_t is not None and last_t1_audio_t is not None
+                            and not echo_pending and not dl_heap and not ul_heap
+                            and (time.perf_counter() - last_t1_audio_t) >= quiet_margin
+                        ):
+                            break
+                        if tick * chunk_ms >= 15000:
+                            break
+                    else:
+                        quiet_margin = 1.0 + rt60_ms / 1000.0 + 2.0 * sum(NET_PROFILES[net][:2]) / 1000.0
+                        if (
+                            c3_active and c3_pos >= len(clip3)
+                            and t3_first_audio_t is not None and t3_last_audio_t is not None
+                            and t3_tts_end and not echo_pending and not dl_heap
+                            and (time.perf_counter() - t3_last_audio_t) >= quiet_margin
+                        ):
+                            break
+                        if tick * chunk_ms >= 28000:
+                            break
+
+                ec_stats = _ec_stats(ec_proc)
+
+                if recv_task.done() and not recv_task.cancelled():
+                    recv_exc = recv_task.exception()
+                    if recv_exc is not None:
+                        raise recv_exc
+            finally:
+                if not recv_task.done():
+                    recv_task.cancel()
+                await asyncio.gather(recv_task, return_exceptions=True)
     finally:
-        await worker.queue_frame(EndFrame())
         try:
+            await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
-            server_task.cancel()
+        except BaseException:
+            if not server_task.done():
+                server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 
     if ec_stats is None:

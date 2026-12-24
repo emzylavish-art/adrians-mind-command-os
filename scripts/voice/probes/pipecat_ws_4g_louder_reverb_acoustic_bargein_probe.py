@@ -350,7 +350,12 @@ async def run_case(
                                     turn2_audio_bytes += len(raw_bytes)
                                     turn2_audio_frames += 1
                         else:
-                            data = json.loads(msg)
+                            try:
+                                data = json.loads(msg)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(data, dict):
+                                continue
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
@@ -372,111 +377,129 @@ async def run_case(
                     pass
 
             recv_task = asyncio.create_task(receiver())
-
-            t_base = time.perf_counter()
-            tick = 0
-            c1_pos = 0
-            c2_pos = 0
-            c2_active = False
-
-            while True:
-                now = time.perf_counter()
-
-                # Drain arrived downlink frames into speaker buffer
-                while dl_heap and dl_heap[0][0] <= now:
-                    _, _, samples = heapq.heappop(dl_heap)
-                    if not speaker_muted:
-                        echo_pending.extend(samples)
-
-                if (
-                    clip2 is not None
-                    and not c2_active
-                    and t1_first_audio_t is not None
-                    and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
-                ):
-                    c2_active = True
-                    t2_speech_start_t = now
-
-                user_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                if c1_pos < len(clip1):
-                    end = min(c1_pos + chunk_samples, len(clip1))
-                    user_chunk[: end - c1_pos] += clip1[c1_pos:end]
-                    c1_pos = end
-                if c2_active and clip2 is not None and c2_pos < len(clip2):
-                    end = min(c2_pos + chunk_samples, len(clip2))
-                    user_chunk[: end - c2_pos] += clip2[c2_pos:end]
-                    c2_pos = end
-
-                spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                if not speaker_muted and echo_pending:
-                    for i in range(chunk_samples):
-                        if echo_pending:
-                            spk_chunk[i] = echo_pending.popleft()
-                        else:
-                            break
-                echo_chunk = echo_path.process(spk_chunk)
-
-                mix = np.clip(np.rint(user_chunk + echo_chunk), -32768, 32767).astype(np.int16).tobytes()
-
-                # Apply uplink 4G loss & jitter
-                if loss_pct > 0.0 and rng.random() * 100.0 < loss_pct:
-                    ul_drops += 1
-                else:
-                    d_ul = _net_delay_s()
-                    if d_ul > 0.0:
-                        ul_seq += 1
-                        heapq.heappush(ul_heap, (now + d_ul, ul_seq, mix))
-                    else:
-                        await ws.send(mix)
-                        ul_sent += 1
-
-                # Flush due uplink packets
-                while ul_heap and ul_heap[0][0] <= now:
-                    _, _, pkt = heapq.heappop(ul_heap)
-                    await ws.send(pkt)
-                    ul_sent += 1
-
-                tick += 1
-                target = t_base + tick * (chunk_ms / 1000.0)
-                dt = target - time.perf_counter()
-                if dt > 0:
-                    await asyncio.sleep(dt)
-
-                if clip2 is None:
-                    quiet_margin = 0.8 + (rt60_ms / 1000.0) + (2.0 * (one_way_ms + jitter_ms) / 1000.0)
-                    if (
-                        t1_first_audio_t is not None
-                        and last_t1_audio_t is not None
-                        and not echo_pending
-                        and not dl_heap
-                        and not ul_heap
-                        and (time.perf_counter() - last_t1_audio_t) >= quiet_margin
-                    ):
-                        break
-                    if tick * chunk_ms >= 14000:
-                        break
-                else:
-                    if c2_active and c2_pos >= len(clip2) and not ul_heap:
-                        try:
-                            await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                        except asyncio.TimeoutError:
-                            pass
-                        await asyncio.sleep(0.3)
-                        break
-                    if tick * chunk_ms >= 16000:
-                        break
-
-            recv_task.cancel()
             try:
-                await recv_task
-            except asyncio.CancelledError:
-                pass
+
+                t_base = time.perf_counter()
+                tick = 0
+                c1_pos = 0
+                c2_pos = 0
+                c2_active = False
+
+                while True:
+                    if recv_task.done():
+                        break
+                    now = time.perf_counter()
+
+                    # Drain arrived downlink frames into speaker buffer
+                    while dl_heap and dl_heap[0][0] <= now:
+                        _, _, samples = heapq.heappop(dl_heap)
+                        if not speaker_muted:
+                            echo_pending.extend(samples)
+
+                    if (
+                        clip2 is not None
+                        and not c2_active
+                        and t1_first_audio_t is not None
+                        and (now - t1_first_audio_t) * 1000.0 >= bargein_after_ms
+                    ):
+                        c2_active = True
+                        t2_speech_start_t = now
+
+                    user_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    if c1_pos < len(clip1):
+                        end = min(c1_pos + chunk_samples, len(clip1))
+                        user_chunk[: end - c1_pos] += clip1[c1_pos:end]
+                        c1_pos = end
+                    if c2_active and clip2 is not None and c2_pos < len(clip2):
+                        end = min(c2_pos + chunk_samples, len(clip2))
+                        user_chunk[: end - c2_pos] += clip2[c2_pos:end]
+                        c2_pos = end
+
+                    spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                    if not speaker_muted and echo_pending:
+                        for i in range(chunk_samples):
+                            if echo_pending:
+                                spk_chunk[i] = echo_pending.popleft()
+                            else:
+                                break
+                    echo_chunk = echo_path.process(spk_chunk)
+
+                    mix = np.clip(np.rint(user_chunk + echo_chunk), -32768, 32767).astype(np.int16).tobytes()
+
+                    # Apply uplink 4G loss & jitter
+                    if loss_pct > 0.0 and rng.random() * 100.0 < loss_pct:
+                        ul_drops += 1
+                    else:
+                        d_ul = _net_delay_s()
+                        if d_ul > 0.0:
+                            ul_seq += 1
+                            heapq.heappush(ul_heap, (now + d_ul, ul_seq, mix))
+                        else:
+                            try:
+                                await ws.send(mix)
+                            except websockets.ConnectionClosed:
+                                break
+                            ul_sent += 1
+
+                    # Flush due uplink packets
+                    ws_closed = False
+                    while ul_heap and ul_heap[0][0] <= now:
+                        _, _, pkt = heapq.heappop(ul_heap)
+                        try:
+                            await ws.send(pkt)
+                        except websockets.ConnectionClosed:
+                            ws_closed = True
+                            break
+                        ul_sent += 1
+                    if ws_closed:
+                        break
+
+                    tick += 1
+                    target = t_base + tick * (chunk_ms / 1000.0)
+                    dt = target - time.perf_counter()
+                    if dt > 0:
+                        await asyncio.sleep(dt)
+
+                    if clip2 is None:
+                        quiet_margin = 0.8 + (rt60_ms / 1000.0) + (2.0 * (one_way_ms + jitter_ms) / 1000.0)
+                        if (
+                            t1_first_audio_t is not None
+                            and last_t1_audio_t is not None
+                            and not echo_pending
+                            and not dl_heap
+                            and not ul_heap
+                            and (time.perf_counter() - last_t1_audio_t) >= quiet_margin
+                        ):
+                            break
+                        if tick * chunk_ms >= 14000:
+                            break
+                    else:
+                        if c2_active and c2_pos >= len(clip2) and not ul_heap:
+                            try:
+                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
+                            except asyncio.TimeoutError:
+                                pass
+                            await asyncio.sleep(0.3)
+                            break
+                        if tick * chunk_ms >= 16000:
+                            break
+
+
+                if recv_task.done() and not recv_task.cancelled():
+                    recv_exc = recv_task.exception()
+                    if recv_exc is not None:
+                        raise recv_exc
+            finally:
+                if not recv_task.done():
+                    recv_task.cancel()
+                await asyncio.gather(recv_task, return_exceptions=True)
     finally:
-        await worker.queue_frame(EndFrame())
         try:
+            await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
-            server_task.cancel()
+        except BaseException:
+            if not server_task.done():
+                server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 
     leading_silence_ms = 0.0

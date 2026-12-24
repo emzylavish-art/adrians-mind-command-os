@@ -528,3 +528,154 @@ def test_cycle587_bargein_resumption_and_mode_switch_probes_teardown_and_json_gu
     with pytest.raises(ValueError, match="mode_switch recv boom"):
         asyncio.run(ms.run_mode_switch_profile("m1", clip, clip, 8000, 0.0, 0.0, 0.0))
     assert rn_ms.cancelled is True
+
+
+def test_cycle588_acoustic_bargein_probes_teardown_and_json_guards(monkeypatch):
+    """Verify the 5 acoustic barge-in pipecat_ws probes (6 runner functions) ignore malformed/non-dict JSON,
+    propagate receiver errors instead of swallowing them, cancel recv_task & server_task on sender error,
+    preserve original errors when queue_frame(EndFrame()) raises, and exit cleanly on ConnectionClosed."""
+    import asyncio
+    import importlib
+    import numpy as np
+    import websockets
+
+    ac = importlib.import_module("pipecat_ws_acoustic_bargein_probe")
+    rv = importlib.import_module("pipecat_ws_reverb_phone_acoustic_bargein_probe")
+    fg = importlib.import_module("pipecat_ws_4g_louder_reverb_acoustic_bargein_probe")
+    m3 = importlib.import_module("pipecat_ws_multiturn_3g_acoustic_bargein_probe")
+    ha = importlib.import_module("pipecat_ws_handoff_ambient_acoustic_bargein_probe")
+
+    clip = np.zeros(1600, dtype=np.float32)
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, _name):
+            def _dec(fn):
+                self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, fail_queue=True):
+            self.fail_queue = fail_queue
+            self.queued = []
+
+        async def queue_frame(self, frame):
+            self.queued.append(frame)
+            if self.fail_queue:
+                raise RuntimeError("teardown queue boom")
+
+    class _FakeRunner:
+        def __init__(self, transport):
+            self._transport = transport
+            self.cancelled = False
+
+        async def add_workers(self, _w):
+            return None
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    class _FakePipeline:
+        _processors = []
+        processors = []
+
+    class _FakeWS:
+        def __init__(self, frames, *, raise_after=None, send_exc=None):
+            self._frames = list(frames)
+            self._raise_after = raise_after
+            self._send_exc = send_exc
+            self.sent = []
+            self.recv_cancelled = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            self.sent.append(payload)
+            if self._send_exc is not None:
+                await asyncio.sleep(0)
+                raise self._send_exc
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._frames:
+                return self._frames.pop(0)
+            if self._raise_after is not None:
+                exc = self._raise_after
+                self._raise_after = None
+                raise exc
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                self.recv_cancelled = True
+                raise
+            raise StopAsyncIteration
+
+    def _patch(mod, ws_inst, *, fail_queue=True):
+        tr = _FakeTransport()
+        wk = _FakeWorker(fail_queue=fail_queue)
+        rn = _FakeRunner(tr)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, _FakePipeline(), wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_inst)
+        return rn, wk
+
+    # 1) acoustic_bargein: bad/non-dict JSON ignored, receiver ValueError propagated & server_task cancelled
+    ws1 = _FakeWS(["{bad", "[1, 2]", "42", b"\x00\x01" * 160], raise_after=ValueError("acoustic recv boom"))
+    rn1, _ = _patch(ac, ws1)
+    with pytest.raises(ValueError, match="acoustic recv boom"):
+        asyncio.run(ac.run_case("a1", clip, clip))
+    assert rn1.cancelled is True
+
+    # 2) reverb_phone: sender error cancels recv_task & server_task, preserves sender ValueError despite fail_queue
+    ws2 = _FakeWS(["not-json", '"str"'], send_exc=ValueError("reverb send boom"))
+    rn2, _ = _patch(rv, ws2)
+    with pytest.raises(ValueError, match="reverb send boom"):
+        asyncio.run(rv.run_case("p1", "r1", 8000, clip, clip))
+    assert ws2.recv_cancelled is True
+    assert rn2.cancelled is True
+
+    # 3) 4g_louder_reverb: bad/non-dict JSON ignored, receiver ValueError propagated & server_task cancelled
+    ws3 = _FakeWS(["{oops", "null"], raise_after=ValueError("4g recv boom"))
+    rn3, _ = _patch(fg, ws3)
+    with pytest.raises(ValueError, match="4g recv boom"):
+        asyncio.run(fg.run_case("p1", "f1", 8000, clip, clip))
+    assert rn3.cancelled is True
+
+    # 4a) multiturn_3g.run_multiturn_case: bad/non-dict JSON ignored, receiver ValueError propagated
+    ws4a = _FakeWS(["{bad", "[3]"], raise_after=ValueError("mt recv boom"))
+    rn4a, _ = _patch(m3, ws4a)
+    with pytest.raises(ValueError, match="mt recv boom"):
+        asyncio.run(m3.run_multiturn_case("p1", 8000, clip, clip, clip))
+    assert rn4a.cancelled is True
+
+    # 4b) multiturn_3g.run_3g_case: bad/non-dict JSON ignored, receiver ValueError propagated
+    ws4b = _FakeWS(["{bad", "123"], raise_after=ValueError("3g recv boom"))
+    rn4b, _ = _patch(m3, ws4b)
+    with pytest.raises(ValueError, match="3g recv boom"):
+        asyncio.run(m3.run_3g_case("p1", "c1", 8000, clip, clip))
+    assert rn4b.cancelled is True
+
+    # 5) handoff_ambient: ConnectionClosed on receiver exits cleanly without hanging, bad JSON ignored
+    ws5 = _FakeWS(
+        ["{bad", "[1]", "true"],
+        raise_after=websockets.exceptions.ConnectionClosed(None, None),
+    )
+    rn5, _ = _patch(ha, ws5, fail_queue=True)
+    res5 = asyncio.run(ha.run_multiturn_net_case("p1", 8000, clip, clip, clip))
+    assert isinstance(res5, dict)
+    assert rn5.cancelled is True
