@@ -4261,3 +4261,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 428.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 76 ms).
 - **Honest scope note**: Cycle 597 verification ran locally on Node `--test` suites, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 30.8% < 90%; not pushed).
+
+### Cycle 598 (20261224T235242Z) — `RealtimeVoiceSession` Handshake Failure Status, Socket Listener Cleanup & Suspended Capture `AudioContext` Resume
+- **Root causes fixed**:
+  1. `RealtimeVoiceSession.connect()` failed-handshake path (`failHandshake` on socket `error`, `close` before `open`, or 15 s timeout) rejected without emitting `onStatus("closed")`, leaving the UI stuck in `"connecting"` when a connection failed (while superseding `connect()` calls must not be clobbered).
+  2. `RealtimeVoiceSession.connect()` registered anonymous `message` and `close` listeners on the WebSocket without ever removing them on `failHandshake`, `onClose`, `close()`, or superseding `connect()`, leaking socket listeners across reconnects.
+  3. `RealtimeVoiceSession.startCapture()` created `new AudioContext({ sampleRate: 24000 })` without resuming it when `audioCtx.state === "suspended"`, which can stall mic capture in browsers that start contexts suspended.
+- **Files changed**:
+  1. **`src/lib/mind/voice/realtime-session.ts`**:
+     - Tracked `detachSocketListeners` to remove `open`, `error`, `message`, and `close` listeners in `failHandshake`, `onCloseEvent`, `close()`, and superseding `connect()`.
+     - Emitted `onStatus("closed")` in `failHandshake()` when `this.connectToken === myToken` (so non-superseded handshake failures cleanly exit `"connecting"`).
+     - Resumed `audioCtx` in `startCapture()` when `audioCtx.state === "suspended"` and `resume` is callable.
+- **Tests**:
+  - Added 3 regression tests in `src/lib/mind/voice/realtime-session.test.ts` (failed handshake `onStatus("closed")` + full listener detachment, `close()` listener detachment, and `startCapture()` suspended `AudioContext.resume()`).
+  - `node --experimental-strip-types --test src/lib/mind/voice/{audio-output,realtime-session,barge-in,speak-control,attack-pass,dictation}.test.ts`: **60/60 passed in 0.72 s** (0 failures, 0 skips).
+  - Fast `src/lib/mind/voice-live/` + `src/components/mind/live-voice-bar/` unit suite (16 suites): **95/95 passed in 0.49 s** (0 failures, 0 skips).
+  - `npx tsc --noEmit`: **0 errors** in `voice`, `voice-live`, and `live-voice-bar`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 481.3 ms, `pipecat_ws`: 12.8 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 108.0 ms).
+- **Honest scope note**: Cycle 598 verification ran locally on Node `--test` suites, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31% < 90%; not pushed).

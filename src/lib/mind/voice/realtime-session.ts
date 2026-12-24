@@ -130,6 +130,7 @@ export class RealtimeVoiceSession {
   private connectToken = 0;
   private captureToken = 0;
   private pendingConnectReject: ((err: Error) => void) | null = null;
+  private detachSocketListeners: (() => void) | null = null;
   private handlers: RealtimeHandlers;
   private output: SharedAudioOutput;
   private socketFactory: RealtimeSocketFactory;
@@ -185,9 +186,12 @@ export class RealtimeVoiceSession {
     const prevReject = this.pendingConnectReject;
     this.pendingConnectReject = null;
     const prevWs = this.ws;
+    const prevDetach = this.detachSocketListeners;
+    this.detachSocketListeners = null;
     this.ws = null;
     this.open = false;
     const myToken = ++this.connectToken;
+    prevDetach?.();
     if (prevWs) {
       try {
         prevWs.close();
@@ -211,6 +215,19 @@ export class RealtimeVoiceSession {
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      const detachAll = () => {
+        try {
+          ws.removeEventListener?.("open", onOpen);
+          ws.removeEventListener?.("error", onError);
+          ws.removeEventListener?.("message", onMessageEvent);
+          ws.removeEventListener?.("close", onCloseEvent);
+        } catch {
+          /* ignore */
+        }
+        if (this.detachSocketListeners === detachAll) {
+          this.detachSocketListeners = null;
+        }
+      };
       const cleanupHandshake = () => {
         clearTimeout(timer);
         ws.removeEventListener?.("open", onOpen);
@@ -223,6 +240,8 @@ export class RealtimeVoiceSession {
         if (settled) return;
         settled = true;
         cleanupHandshake();
+        detachAll();
+        const isCurrent = this.connectToken === myToken;
         if (this.ws === ws) this.ws = null;
         this.open = false;
         if (closeSocket) {
@@ -232,10 +251,14 @@ export class RealtimeVoiceSession {
             /* ignore */
           }
         }
+        if (isCurrent) {
+          safeCall(() => this.handlers.onStatus?.("closed"));
+        }
         reject(err);
       };
       const abortPending = (err: Error) => failHandshake(err, true);
       this.pendingConnectReject = abortPending;
+      this.detachSocketListeners = detachAll;
 
       const timer = setTimeout(
         () => failHandshake(new Error("Voice realtime did not connect in time."), true),
@@ -255,17 +278,16 @@ export class RealtimeVoiceSession {
       const onError = () => {
         failHandshake(new Error("Voice realtime connection failed."), true);
       };
-      ws.addEventListener("open", onOpen);
-      ws.addEventListener("error", onError);
-      ws.addEventListener("message", (event) => {
+      const onMessageEvent = (event: MessageEvent | Event) => {
         if (this.ws !== ws || this.connectToken !== myToken) return;
         this.onMessage(event as MessageEvent);
-      });
-      ws.addEventListener("close", () => {
+      };
+      const onCloseEvent = () => {
         if (!settled) {
           failHandshake(new Error("Voice realtime closed before opening."), false);
           return;
         }
+        detachAll();
         if (this.ws !== ws || this.connectToken !== myToken) return;
         const unexpected =
           !this.intentionalClose &&
@@ -275,7 +297,11 @@ export class RealtimeVoiceSession {
         this.stopCapture();
         safeCall(() => this.handlers.onStatus?.("closed"));
         if (unexpected) safeCall(() => this.handlers.onUnexpectedClose?.());
-      });
+      };
+      ws.addEventListener("open", onOpen);
+      ws.addEventListener("error", onError);
+      ws.addEventListener("message", onMessageEvent);
+      ws.addEventListener("close", onCloseEvent);
     });
     if (this.connectToken !== myToken || !this.open || this.ws !== ws) return;
     this.send({
@@ -430,6 +456,9 @@ export class RealtimeVoiceSession {
       const Ctx = resolveAudioContextCtor();
       if (!Ctx) throw new Error("Web Audio API is not supported in this environment.");
       audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
+      if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+        void Promise.resolve(audioCtx.resume()).catch(() => undefined);
+      }
       source = audioCtx.createMediaStreamSource(media);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 2048;
@@ -557,6 +586,9 @@ export class RealtimeVoiceSession {
     const rejectPending = this.pendingConnectReject;
     this.pendingConnectReject = null;
     this.stopCapture();
+    const detach = this.detachSocketListeners;
+    this.detachSocketListeners = null;
+    detach?.();
     const ws = this.ws;
     this.ws = null;
     this.open = false;

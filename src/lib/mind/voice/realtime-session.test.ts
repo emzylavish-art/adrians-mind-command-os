@@ -16,6 +16,13 @@ class FakeSocket {
     list.push(listener);
     this.listeners.set(type, list);
   }
+  removeEventListener(type: string, listener: (event: MessageEvent | Event) => void) {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    const next = list.filter((fn) => fn !== listener);
+    if (next.length > 0) this.listeners.set(type, next);
+    else this.listeners.delete(type);
+  }
   send(data: string) {
     this.sent.push(data);
   }
@@ -505,5 +512,114 @@ describe("RealtimeVoiceSession", () => {
     assert.equal(interruptCalls, 2);
     assert.equal(statuses.at(-1), "idle");
     session.close();
+  });
+
+  it("failed handshake transitions status to closed and detaches all socket listeners", async () => {
+    let created: FakeSocket | null = null;
+    const statuses: string[] = [];
+    const session = new RealtimeVoiceSession(
+      { onStatus: (s) => statuses.push(s) },
+      new SharedAudioOutput(),
+      () => {
+        created = new FakeSocket();
+        queueMicrotask(() => {
+          for (const fn of [...(created?.listeners.get("error") ?? [])]) fn(new Event("error"));
+        });
+        return created;
+      },
+    );
+
+    await assert.rejects(() => session.connect("ephemeral-test"), /connection failed/i);
+    assert.equal(statuses.at(-1), "closed");
+    assert.equal(created!.listeners.size, 0);
+  });
+
+  it("close() detaches message and close listeners from the underlying socket", async () => {
+    let created: FakeSocket | null = null;
+    const session = new RealtimeVoiceSession(
+      {},
+      new SharedAudioOutput(),
+      () => {
+        created = new FakeSocket();
+        queueMicrotask(() => created?.openNow());
+        return created;
+      },
+    );
+
+    await session.connect("ephemeral-test");
+    assert.ok((created!.listeners.get("message")?.length ?? 0) > 0);
+    assert.ok((created!.listeners.get("close")?.length ?? 0) > 0);
+
+    session.close();
+    assert.equal(created!.listeners.size, 0);
+  });
+
+  it("startCapture() resumes a suspended AudioContext before pumping mic frames", async () => {
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevRaf = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+    const prevCancelRaf = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+
+    let resumeCalls = 0;
+    const fakeTrack = { stop() {} };
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => ({ getTracks: () => [fakeTrack] }),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class SuspendedAudioContext {
+        state = "suspended";
+        destination = {};
+        resume() {
+          resumeCalls += 1;
+          this.state = "running";
+          return Promise.resolve();
+        }
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() {} };
+        }
+        createAnalyser() {
+          return { fftSize: 2048, getByteTimeDomainData() {}, disconnect() {} };
+        }
+        createScriptProcessor() {
+          return { onaudioprocess: null, connect() {}, disconnect() {} };
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 1 });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
+
+    try {
+      const session = new RealtimeVoiceSession(
+        {},
+        new SharedAudioOutput(),
+        () => {
+          const ws = new FakeSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await session.startCapture();
+      assert.equal(resumeCalls, 1);
+      session.close();
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (prevRaf) Object.defineProperty(globalThis, "requestAnimationFrame", prevRaf);
+      else delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+      if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
+      else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    }
   });
 });
