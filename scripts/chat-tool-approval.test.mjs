@@ -71,3 +71,15 @@ test("the local schedule tool reports a check request, not an unobserved queue r
   const tool = tools.find(value => value.id === "run_due_schedules"); assert.equal(tool.confirm, true);
   const result = tool.run(); assert.equal(result.ok, true); assert.match(result.text, /check was requested/); assert.match(result.text, /may or may not be queued/); assert.doesNotMatch(result.text, /were queued/);
 });
+
+test("unavailable local tool messages do not infer provider or connection configuration", async () => {
+  const ts = await import("typescript"); const file = ts.createSourceFile("command-app.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX); let fn;
+  function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "agentTools") fn = node; if (!fn) ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
+  const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const notion of [null, { state: "disconnected" }, { state: "connected" }]) {
+    const tools = new Function("workspaceForChat", "notion", `${code}; return target;`)(ws => ws, notion)({ schedules: [] }, { id: "chat" });
+    const n = tools.find(item => item.id === "notion"), voice = tools.find(item => item.id === "realtime_voice");
+    assert.equal(n.available, notion?.state === "connected"); assert.match(n.unavailableReason, /access is not confirmed/); assert.match(n.unavailableReason, /Nothing was searched/);
+    assert.equal(voice.available, false); assert.match(voice.unavailableReason, /not available through this tool/); assert.match(voice.unavailableReason, /Nothing was spoken/); assert.doesNotMatch(voice.unavailableReason, /provider.*configured/);
+  }
+});

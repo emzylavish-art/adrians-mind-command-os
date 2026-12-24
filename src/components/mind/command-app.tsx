@@ -2858,14 +2858,14 @@ const controlsPopoverAnchor = useCallback(() => {
         id: "notion",
         confirm: true,
         available: notion?.state === "connected",
-        unavailableReason: "Notion is not connected. Nothing was searched.",
+        unavailableReason: "Notion access is not confirmed. Nothing was searched.",
         run: () => ({ ok: false, text: "Notion was not called from this path." }),
       },
       {
         id: "realtime_voice",
         confirm: false,
         available: false,
-        unavailableReason: "No realtime voice provider is configured. Nothing was spoken.",
+        unavailableReason: "Realtime voice is not available through this tool. Nothing was spoken.",
         run: () => ({ ok: false, text: "" }),
       },
     ];
