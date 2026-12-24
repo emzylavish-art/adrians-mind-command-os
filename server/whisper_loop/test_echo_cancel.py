@@ -2270,3 +2270,59 @@ def test_cycle568_released_memoryview_returns_none_in_pcm16_bytes():
     ref.write(mv, 16000)
     assert ref.segs == []
 
+
+
+def test_cycle584_echo_cancel_and_playback_tap_disconnect_cancel_reset():
+    import asyncio
+    from pipecat.frames.frames import CancelFrame, InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from echo_cancel import EchoCancelIn, PlaybackRef, SR, playback_tap
+
+    ref = PlaybackRef(clock=lambda: 1.0)
+    ec = EchoCancelIn(ref, taps_ms=40)
+    tap = playback_tap(ref)
+
+    async def _run():
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        ec.push_frame = capture
+
+        # Seed PlaybackRef and EchoCancelIn state
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        await ec.process_frame(
+            InputAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        assert float(ec.guard.mic_hist @ ec.guard.mic_hist) > 0.0
+
+        # Disconnect InterruptionFrame resets EchoCancelIn and PlaybackRef
+        f_disc = InterruptionFrame()
+        f_disc.metadata = {"source": "disconnect"}
+        await ec.process_frame(f_disc, FrameDirection.DOWNSTREAM)
+        assert ref.segs == []
+        assert ref.play_end == 0.0
+        assert float(ec.guard.mic_hist @ ec.guard.mic_hist) == 0.0
+        assert any(f is f_disc for f in pushed)
+
+        # playback_tap resets completely on CancelFrame and disconnect InterruptionFrame
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        tap(CancelFrame())
+        assert ref.segs == [] and ref.play_end == 0.0
+
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        tap(f_disc)
+        assert ref.segs == [] and ref.play_end == 0.0
+
+        # CancelFrame through EchoCancelIn resets and forwards
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        await ec.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert ref.segs == []
+        assert any(isinstance(f, CancelFrame) for f in pushed)
+
+    asyncio.run(_run())

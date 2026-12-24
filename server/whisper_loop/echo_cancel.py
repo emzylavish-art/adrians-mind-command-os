@@ -13,7 +13,7 @@ from collections import deque
 import time
 
 import numpy as np
-from pipecat.frames.frames import Frame, InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
+from pipecat.frames.frames import CancelFrame, Frame, InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from echo_guard import SR, MdfEchoGuard, NlmsEchoGuard
@@ -532,8 +532,21 @@ class EchoCancelIn(FrameProcessor):
                         self._level_erl = float(np.median(self._erl_hist))
         return gated
 
+    async def cleanup(self):
+        self.reset(clear_ref=True)
+        await super().cleanup()
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        meta = getattr(frame, "metadata", None)
+        if isinstance(frame, CancelFrame) or (
+            isinstance(frame, InterruptionFrame)
+            and isinstance(meta, dict)
+            and meta.get("source") == "disconnect"
+        ):
+            self.reset(clear_ref=True)
+            await self.push_frame(frame, direction)
+            return
         if (isinstance(frame, InputAudioRawFrame) and direction == FrameDirection.DOWNSTREAM
                 and frame.sample_rate == SR and frame.num_channels == 1):
             mv = _pcm16_bytes(frame.audio)
@@ -724,8 +737,14 @@ def playback_tap(ref: PlaybackRef, inner=None):
     def on_frame(frame):
         if isinstance(frame, TTSAudioRawFrame):
             ref.write(frame.audio, frame.sample_rate)
+        elif isinstance(frame, CancelFrame):
+            ref.reset()
         elif isinstance(frame, InterruptionFrame):
-            ref.cut()
+            meta = getattr(frame, "metadata", None)
+            if isinstance(meta, dict) and meta.get("source") == "disconnect":
+                ref.reset()
+            else:
+                ref.cut()
         if callable(inner):
             inner(frame)
     return on_frame

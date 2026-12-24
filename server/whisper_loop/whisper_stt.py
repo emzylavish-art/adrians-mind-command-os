@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ import numpy as np
 from loop_profile import setting
 from faster_whisper import WhisperModel
 from pipecat.frames.frames import (
+    CancelFrame,
     Frame,
     InputAudioRawFrame,
     InterruptionFrame,
@@ -32,6 +34,8 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 _MODELS = Path(__file__).resolve().parents[2] / ".models"
 _CACHE: dict[str, WhisperModel] = {}
+_CACHE_LOCK = threading.Lock()
+DEFAULT_MAX_BUFFER_S = 60.0
 TURN_SRC_KEY = "vs_turn_src_id"
 _MIN_SAMPLE_RATE = 100
 _MAX_SAMPLE_RATE = 1_000_000
@@ -121,11 +125,12 @@ def stt_threads() -> int:
 
 
 def load_model(name: str = "tiny.en") -> WhisperModel:
-    if name not in _CACHE:
-        _CACHE[name] = WhisperModel(name, device="cpu", compute_type="int8",
-                                    cpu_threads=stt_threads(),
-                                    download_root=str(_MODELS))
-    return _CACHE[name]
+    with _CACHE_LOCK:
+        if name not in _CACHE:
+            _CACHE[name] = WhisperModel(name, device="cpu", compute_type="int8",
+                                        cpu_threads=stt_threads(),
+                                        download_root=str(_MODELS))
+        return _CACHE[name]
 
 
 def warmup_model(name: str = "tiny.en") -> float:
@@ -193,7 +198,8 @@ class FasterWhisperSTT(FrameProcessor):
                  min_audio_rms: float | None = None,
                  max_compression_ratio: float | None = None,
                  temperature: float | None = None,
-                 trim_lead_silence: bool | None = None, **kwargs):
+                 trim_lead_silence: bool | None = None,
+                 max_buffer_s: float = DEFAULT_MAX_BUFFER_S, **kwargs):
         super().__init__(**kwargs)
         raw_model = model.strip() if isinstance(model, str) else ""
         self.model_name = raw_model or os.environ.get("VS_WHISPER_MODEL", "").strip() or "tiny.en"
@@ -282,6 +288,8 @@ class FasterWhisperSTT(FrameProcessor):
         self.filtered_segments = 0
         self.filtered_silence_calls = 0
         self.repetition_retries = 0
+        self.max_buffer_s = _finite_float(max_buffer_s, DEFAULT_MAX_BUFFER_S, lo=1.0, hi=600.0)
+        self.buffer_trims = 0
 
     @staticmethod
     def _parse_opt_float(explicit: float | None, env_key: str) -> float | None:
@@ -474,6 +482,7 @@ class FasterWhisperSTT(FrameProcessor):
     def _retire(self, job: asyncio.Task) -> None:
         """Drop a stale spec job: its result is ignored (and any error swallowed). The worker
         thread cannot be interrupted, so it is tracked until done to gate new launches."""
+        self._stale = [t for t in self._stale if not t.done()]
         job.add_done_callback(lambda t: t.cancelled() or t.exception())
         if not job.done():
             self._stale.append(job)
@@ -510,14 +519,37 @@ class FasterWhisperSTT(FrameProcessor):
         self._silent_ms = 0.0
         self._voiced = False
         self._voiced_ms = 0.0
+        self._stale = [t for t in self._stale if not t.done()]
         self._in_speech = False
         self._skip_noted = False
         self._turn_gen += 1
 
+    async def cleanup(self):
+        self.reset()
+        await super().cleanup()
+
+    def _cap_buffer(self) -> None:
+        max_bytes = int(self._rate * 2 * self.max_buffer_s) & ~1
+        if max_bytes <= 0 or len(self._buf) <= max_bytes:
+            return
+        drop = (len(self._buf) - max_bytes + 1) & ~1
+        if drop <= 0:
+            return
+        del self._buf[:drop]
+        self._commit = max(0, self._commit - drop)
+        if self._spec is not None:
+            s0, s1, job = self._spec
+            if s0 < drop:
+                self._retire(job)
+                self._spec = None
+            else:
+                self._spec = (s0 - drop, max(s0 - drop, s1 - drop), job)
+        self.buffer_trims += 1
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         meta = getattr(frame, "metadata", None)
-        if (
+        if isinstance(frame, CancelFrame) or (
             isinstance(frame, InterruptionFrame)
             and isinstance(meta, dict)
             and meta.get("source") == "disconnect"
@@ -545,6 +577,7 @@ class FasterWhisperSTT(FrameProcessor):
             if not audio_bytes:
                 return
             self._buf.extend(audio_bytes)
+            self._cap_buffer()
             if self.prefix and (not self._vad_seen or self._in_speech):
                 self._track_pause(audio_bytes)
             elif self.trim_lead_silence and self._commit == 0 and not self._jobs:

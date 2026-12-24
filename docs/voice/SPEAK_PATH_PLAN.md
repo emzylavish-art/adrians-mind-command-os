@@ -3987,3 +3987,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.8 ms, `pipecat_ws`: 10.6 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.3 ms).
 - **Honest scope note**: Cycle 583 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.3% < 90%; not pushed).
+
+### Cycle 584 (20261224T202912Z) — Harden FasterWhisperSTT Cache Lock/Buffer Cap/Cancel Teardown & EchoCancelIn/playback_tap Disconnect/Cancel Reset
+- **Files changed**:
+  1. **`server/whisper_loop/whisper_stt.py`**:
+     - Guard `_CACHE` in `load_model()` with `_CACHE_LOCK` (`threading.Lock`) for thread-safe parallel preload (matching `local_llm.py` and `piper_tts.py`).
+     - Add `max_buffer_s` bound (default `DEFAULT_MAX_BUFFER_S = 60.0`, clamped `[1.0, 600.0]`) and `_cap_buffer()` so stuck VAD or continuous audio with `trim_lead_silence=False` cannot grow `self._buf` unboundedly, adjusting `_commit` and retiring/shifting `_spec` safely while counting `buffer_trims`.
+     - Prune completed tasks from `self._stale` inside `_retire()` and `reset()` so completed stale tasks do not accumulate when `spec_ms` is inactive.
+     - Handle `CancelFrame` in `FasterWhisperSTT.process_frame()` (reset + forward) and implement `cleanup()` calling `self.reset()`.
+  2. **`server/whisper_loop/echo_cancel.py`**:
+     - Handle `CancelFrame` and disconnect `InterruptionFrame` (`metadata.source == "disconnect"`) in `EchoCancelIn.process_frame()` by calling `self.reset(clear_ref=True)` before forwarding, and implement `cleanup()` calling `self.reset(clear_ref=True)`.
+     - Update `playback_tap()` to call `ref.reset()` on `CancelFrame` and disconnect `InterruptionFrame` (preserving `ref.cut()` for normal barge-in interruptions).
+- **Tests**:
+  - Added regression tests `test_cycle584_whisper_stt_cancel_buffer_cap_and_stale_prune` (`server/whisper_loop/test_whisper_stt_guard.py`) and `test_cycle584_echo_cancel_and_playback_tap_disconnect_cancel_reset` (`server/whisper_loop/test_echo_cancel.py`).
+  - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop/ -q`: **189 passed, 5 warnings in 26.62 s** (0 failures, 0 skips; upstream Pipecat 1.15.0 `FrameProcessor.__process_frame_task_handler` teardown `RuntimeWarning`s).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 391.6 ms, `pipecat_ws`: 15.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.8 ms).
+- **Honest scope note**: Cycle 584 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.5% < 90%; not pushed).

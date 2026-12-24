@@ -713,3 +713,47 @@ def test_cycle568_whisper_stt_released_memoryview_and_warmup_clock_clamp(monkeyp
     monkeypatch.setattr(time, "perf_counter", lambda: next(ticks))
     assert whisper_stt.warmup_model("tiny.en") == 0.0
 
+
+
+def test_cycle584_whisper_stt_cancel_buffer_cap_and_stale_prune():
+    import asyncio
+    from pipecat.frames.frames import CancelFrame, InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    import whisper_stt
+    from whisper_stt import FasterWhisperSTT
+
+    assert hasattr(whisper_stt, "_CACHE_LOCK")
+
+    async def _run():
+        stt = FasterWhisperSTT(max_buffer_s=1.0, trim_lead_silence=False)
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = capture
+
+        # Buffer cap keeps _buf <= max_buffer_s (1.0 s @ 16 kHz = 32000 bytes)
+        chunk = b"\x01\x00" * 10000  # 20000 bytes each
+        for _ in range(3):
+            await stt.process_frame(
+                InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1),
+                FrameDirection.DOWNSTREAM,
+            )
+        assert len(stt._buf) == 32000
+        assert stt.buffer_trims >= 1
+
+        # Completed stale tasks are pruned on _retire and reset
+        done_task = asyncio.create_task(asyncio.sleep(0))
+        await done_task
+        stt._stale.append(done_task)
+        gen_before = stt._turn_gen
+
+        # CancelFrame resets buffer, bumps _turn_gen, prunes done _stale, and forwards frame
+        await stt.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == 0
+        assert stt._turn_gen == gen_before + 1
+        assert stt._stale == []
+        assert any(isinstance(f, CancelFrame) for f in pushed)
+
+    asyncio.run(_run())
