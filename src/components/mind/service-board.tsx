@@ -72,7 +72,7 @@ const SERVICES: Service[] = [
   { name: "Hyperbrowser", state: "Not connected", detail: "Connect a Hyperbrowser account to enable hosted web search, page extraction and approved cloud-browser tasks." },
   { name: "Gmail", state: "Not connected", detail: "No mailbox is connected. Nothing is read or sent." },
   { name: "Google Drive", state: "Not connected", detail: "No Drive connection. No files are listed." },
-  { name: "Google Docs", state: "Not connected", detail: "No Docs connection." },
+  { name: "Google Docs", state: "Status unavailable", detail: "Google Docs connection status is not checked here." },
   { name: "Google Calendar", state: "Not connected", detail: "No Calendar connection." },
   { name: "YouTube", state: "Not connected", detail: "No YouTube connection." },
   { name: "Slack", state: "Not connected", detail: "Slack is not configured." },
@@ -83,11 +83,11 @@ const SERVICES: Service[] = [
   // Do not duplicate it as a server-key-backed service row: that produced a stale
   // "Not connected" card beside a valid owner BYOK OpenRouter connection.
   { name: "Local model", state: "Not connected", detail: "No local runner is configured. It is not shown in the model selector." },
-  { name: "Web search", state: "Not configured", detail: "No search endpoint. No citations are created." },
+  { name: "Web search", state: "Status unavailable", detail: "Search configuration and live availability are not checked here." },
   { name: "Image and video", state: "Ready when the server key is set", detail: "Ask in chat with /imagine. The server uses the Grok image model. Nothing is generated until you ask." },
-  { name: "Voice", state: "Not configured", detail: "No speech key and no Grok model key. Nothing was started." },
-  { name: "MCP", state: "Not connected", detail: "No MCP server has answered a handshake. Nothing is called." },
-  { name: "Local computer", state: "Not paired", detail: "No HP laptop or phone is paired. No files are changed." },
+  { name: "Voice", state: "Status unavailable", detail: "Speech configuration and live availability are not checked here." },
+  { name: "MCP", state: "Status unavailable", detail: "Saved MCP server status has not been checked here." },
+  { name: "Local computer", state: "Status unavailable", detail: "Computer pairing status is not checked here." },
 ];
 
 type OauthStatus = OauthStatusPayload;
