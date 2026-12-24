@@ -2,10 +2,12 @@ import { useAccountPreferences } from "./account-preferences-context";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { loadVoiceSettings, saveVoiceSettings } from "@/lib/mind/voice/settings";
 import { SpeakFloat } from "./speak-float";
+import { SpeakTranscript } from "./speak-transcript";
 import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
 import { canvasJpeg, openCameraStream, openScreenStream } from "@/components/mind/live-voice-bar/frame-capture";
 import { sharedAudioOutput } from "@/lib/mind/voice/audio-output";
+import { cancelBrowserSpeech, isMessageSpeechStopUnconfirmed } from "@/lib/mind/voice/speak-control";
 import { readSavedSpeechPace } from "@/lib/mind/voice/stage-routing";
 import { keyboardPathHasOpenDialog } from "@/lib/mind/voice/shortcut";
 import {
@@ -184,7 +186,7 @@ export function SpeakStage(props: {
   const speechCutReason = useRef<"owner" | "tab" | null>(null);
   const tabReviewRef = useRef(false);
   const [tabReview, setTabReview] = useState(false);
-  const [audioStopPending, setAudioStopPending] = useState(() => sharedAudioOutput.recordedAudioShutdownUnconfirmed);
+  const [audioStopPending, setAudioStopPending] = useState(() => sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed());
   const haltedRef = useRef(Boolean(props.halted));
   haltedRef.current = Boolean(props.halted);
   const previousHalted = useRef(Boolean(props.halted));
@@ -196,9 +198,17 @@ export function SpeakStage(props: {
     callGeneration.current++;
     mediaGeneration.current++;
     let cleanupFailed = false;
-    const stops: Array<() => boolean | void> = [stopVideo, () => sharedAudioOutput.interrupt(), () => props.onStopSelected?.(), () => window.speechSynthesis?.cancel()];
+    let audioFailed = false;
+    const stops: Array<{ audio: boolean; run: () => boolean | void }> = [
+      { audio: false, run: stopVideo },
+      { audio: true, run: () => sharedAudioOutput.interrupt() },
+      { audio: true, run: () => props.onStopSelected?.() },
+      { audio: true, run: () => cancelBrowserSpeech(window.speechSynthesis) },
+    ];
     for (const stop of stops) {
-      try { if (stop() === false) cleanupFailed = true; } catch { cleanupFailed = true; }
+      try {
+        if (stop.run() === false) { cleanupFailed = true; if (stop.audio) audioFailed = true; }
+      } catch { cleanupFailed = true; if (stop.audio) audioFailed = true; }
     }
     if (reason === "tab") {
       try { if (props.onStopCapture ? !props.onStopCapture() : props.live || connecting) cleanupFailed = true; } catch { cleanupFailed = true; }
@@ -210,7 +220,7 @@ export function SpeakStage(props: {
       if (!props.onEmergencyStop) stopRequestFailed = true;
       else try { props.onEmergencyStop(); } catch { stopRequestFailed = true; }
     }
-    if (sharedAudioOutput.recordedAudioShutdownUnconfirmed) setAudioStopPending(true);
+    if (audioFailed || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed()) setAudioStopPending(true);
     if (cleanupFailed || stopRequestFailed) { tabReviewRef.current = true; setTabReview(true); }
     if (stopRequestFailed && !haltedRef.current) speechCutReason.current = "tab";
     setNotice(reason === "tab"
@@ -263,7 +273,7 @@ export function SpeakStage(props: {
 
   useEffect(() => {
     if (!props.open) return;
-    setAudioStopPending(sharedAudioOutput.recordedAudioShutdownUnconfirmed);
+    setAudioStopPending(sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed());
     setVoice(readStoredVoiceChoice(preferenceStorage));
     const saved = preferenceStorage.getItem("adrian-speak-rate");
     if (saved === "slow" || saved === "natural" || saved === "brisk") setRate(saved);
@@ -403,7 +413,7 @@ export function SpeakStage(props: {
 
   function stopSelectedForTransition(): boolean {
     try {
-      if (props.onStopSelected?.() !== false && !sharedAudioOutput.recordedAudioShutdownUnconfirmed) return true;
+      if (props.onStopSelected?.() !== false && !sharedAudioOutput.recordedAudioShutdownUnconfirmed && !isMessageSpeechStopUnconfirmed()) return true;
     } catch { /* Report the uncertain stop below. */ }
     setAudioStopPending(true);
     setNotice("Recorded audio shutdown could not be confirmed. Check your device audio and retry shutdown first.");
@@ -483,7 +493,7 @@ export function SpeakStage(props: {
 
   function chooseVolume(next: number) {
     const level = Math.min(100, Math.max(0, next));
-    if ((speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed) && level > volume) { setNotice("Media shutdown is unconfirmed. Check your devices before raising volume."); return; }
+    if ((speechCutRef.current || audioStopPending || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed()) && level > volume) { setNotice("Media shutdown is unconfirmed. Check your devices before raising volume."); return; }
     setVolume(level);
     sharedAudioOutput.setOutputVolume(speakerMutedRef.current ? 0 : level / 100);
     const stopped = props.onOutputSettings?.(speakerMutedRef.current, level / 100);
@@ -493,9 +503,15 @@ export function SpeakStage(props: {
   }
 
   function retryRecordedAudioStop() {
-    if (!sharedAudioOutput.stopHtmlAudio()) {
+    let confirmed = true;
+    try {
+      if (props.onStopSelected ? props.onStopSelected() === false : isMessageSpeechStopUnconfirmed()) confirmed = false;
+    } catch { confirmed = false; }
+    try { if (!sharedAudioOutput.stopHtmlAudio()) confirmed = false; } catch { confirmed = false; }
+    try { if (!cancelBrowserSpeech(window.speechSynthesis)) confirmed = false; } catch { confirmed = false; }
+    if (!confirmed || isMessageSpeechStopUnconfirmed()) {
       setAudioStopPending(true);
-      setNotice("Recorded audio shutdown is still unconfirmed. Check your device audio and retry.");
+      setNotice("Audio shutdown is still unconfirmed. Check your device audio and retry.");
       return;
     }
     setAudioStopPending(false);
@@ -504,8 +520,8 @@ export function SpeakStage(props: {
 
   function recordedAudioRecovery() {
     if (!audioStopPending) return null;
-    return <section className="rounded-panel border border-warning p-3 text-sm" aria-label="Recorded audio recovery">
-      <p>Recorded audio shutdown is unconfirmed. Check your device audio before continuing.</p>
+    return <section className="rounded-panel border border-warning p-3 text-sm" aria-label="Audio shutdown recovery">
+      <p>Audio shutdown is unconfirmed. Check your device audio before continuing.</p>
       <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={retryRecordedAudioStop}>Retry audio shutdown</button>
     </section>;
   }
@@ -525,7 +541,7 @@ export function SpeakStage(props: {
 
   function toggleSpeaker() {
     const next = !speakerMuted;
-    if (!next && (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed)) { setNotice("Media shutdown is unconfirmed. Check your devices before unmuting."); return; }
+    if (!next && (speechCutRef.current || audioStopPending || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed())) { setNotice("Media shutdown is unconfirmed. Check your devices before unmuting."); return; }
     speakerMutedRef.current = next;
     if (next) outputGeneration.current++;
     setSpeakerMuted(next);
@@ -534,8 +550,7 @@ export function SpeakStage(props: {
     if (stopped === false) { setAudioStopPending(true); setNotice("Recorded audio shutdown could not be confirmed. Check your device audio before continuing."); return; }
     if (next && !props.onOutputSettings) props.onStopSelected?.();
     if (next) {
-      try { window.speechSynthesis?.cancel(); }
-      catch { setNotice("Browser speech cancellation could not be confirmed. Check your device audio before continuing."); return; }
+      if (!cancelBrowserSpeech(window.speechSynthesis)) { setAudioStopPending(true); setNotice("Browser speech cancellation could not be confirmed. Check your device audio before continuing."); return; }
     }
     setNotice(next ? "Speaker output is set to mute. Live audio may continue silently and resume if unmuted." : "Speaker on.");
   }
@@ -543,7 +558,7 @@ export function SpeakStage(props: {
   async function ask() {
     const submitted = line;
     const text = submitted.trim() || (props.attachments?.length ? "Describe the attached image." : "");
-    if (!text || !props.onAsk || asking || props.selectedBusy || props.halted || speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed) return;
+    if (!text || !props.onAsk || asking || props.selectedBusy || props.halted || speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed()) return;
     if (!props.signedIn) { props.onSignIn(); return; }
     const generation = callGeneration.current, output = outputGeneration.current;
     const isCurrent = () => openRef.current && generation === callGeneration.current && !speechCutRef.current;
@@ -644,7 +659,7 @@ export function SpeakStage(props: {
             </div>
           </section>
         ) : null}
-        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || audioStopPending || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) stopSelectedForTransition(); else if (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed) return; else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
+        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || audioStopPending || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) stopSelectedForTransition(); else if (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed || isMessageSpeechStopUnconfirmed()) return; else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
         <label className="mx-auto mt-3 flex max-w-md flex-wrap items-center justify-center gap-2 text-sm">Read-aloud speed
           <select aria-label="Read-aloud speed" className="min-h-11 rounded-panel border border-line bg-bg px-2 text-fg" value={readAloudRate} onChange={(event) => {
             const next = event.target.value;
@@ -668,7 +683,7 @@ export function SpeakStage(props: {
           tabReviewRef.current = false; setTabReview(false); speechCutReason.current = null; speechCutRef.current = false;
           setNotice("Previous media shutdown remains unconfirmed. Acknowledgement does not stop a device; retry only after checking it.");
         }}>I checked my devices; allow a manual retry</button>}
-        {(showTranscript || props.recovery) && transcript && <p className="speak-call__transcript" data-testid="speak-transcript">{transcript}</p>}
+        {(showTranscript || (props.recovery && transcript)) && <SpeakTranscript heard={props.heard} answer={reply || props.spoken} />}
       </section>
       <div className="speak-call__dock">
       <details className="mx-2 mb-2 max-h-[34dvh] overflow-auto rounded-panel border border-line bg-surface p-2 text-fg"><summary className="min-h-10 cursor-pointer py-2 text-sm">Browser activity and screenshots</summary>{props.browserActivity}</details>

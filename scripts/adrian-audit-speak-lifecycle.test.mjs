@@ -24,6 +24,7 @@ function find(source, predicate) {
   return match;
 }
 function bind(node, source, context) {
+  context = { isMessageSpeechStopUnconfirmed: () => false, cancelBrowserSpeech: synthesis => { try { synthesis?.cancel(); return true; } catch { return false; } }, audioStopPending: false, setAudioStopPending: () => {}, ...context };
   const code = ts.transpileModule(`const selectedCallback = ${node.getText(source)};`, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(context), `${code}\nreturn selectedCallback;`)(...Object.values(context));
 }
@@ -787,7 +788,7 @@ test("Speak exposes failed recorded-audio shutdown and an explicit retry", () =>
   const retry = callback(stageSource, "retryRecordedAudioStop", context);
   retry(); assert.equal(pending, true); assert.match(notices.at(-1), /still unconfirmed/);
   retry(); assert.equal(pending, false); assert.match(notices.at(-1), /does not prove physical silence/);
-  assert.match(stageSource.text, /aria-label="Recorded audio recovery"/);
+  assert.match(stageSource.text, /aria-label="Audio shutdown recovery"/);
   assert.match(stageSource.text, /Retry audio shutdown/);
 });
 
@@ -798,4 +799,21 @@ test("Speak does not start another voice mode after a failed recorded-audio stop
   assert.equal(pending, true); assert.match(notice, /retry shutdown first/);
   state.props.onStopSelected = () => true; state.sharedAudioOutput.recordedAudioShutdownUnconfirmed = false;
   assert.equal(callback(stageSource, "stopSelectedForTransition", state)(), true);
+});
+
+test("audio retry remains available until browser synthesis also accepts cancellation", () => {
+  let pending = true, speechFailed = true, recordedStops = 0, notices = [];
+  const context = { props: { onStopSelected: () => !speechFailed }, sharedAudioOutput: { stopHtmlAudio: () => { recordedStops++; return true; } }, window: { speechSynthesis: {} }, cancelBrowserSpeech: () => !speechFailed, isMessageSpeechStopUnconfirmed: () => speechFailed, setAudioStopPending: value => { pending = value; }, setNotice: value => notices.push(value) };
+  const retry = callback(stageSource, "retryRecordedAudioStop", context);
+  retry(); assert.equal(pending, true); assert.equal(recordedStops, 1); assert.match(notices.at(-1), /still unconfirmed/);
+  speechFailed = false; retry(); assert.equal(pending, false); assert.equal(recordedStops, 2); assert.match(notices.at(-1), /does not prove physical silence/);
+});
+
+test("message speech shutdown still attempts other stops if playback abort throws", () => {
+  let attempts = 0, fails = true; const notices = [];
+  const token = { abort() {} };
+  const context = { browserPlaybackAbort: { current: { abort() { if (fails) throw Error("fixture"); } } }, speakAbortRef: { current: token }, sharedAudioOutput: {}, window: { speechSynthesis: {} }, interruptMessageSpeak: () => { attempts++; return true; }, setSpeakingMessageId: () => {}, setSpeaking: () => {}, setAvatarPresence: () => {}, setNotice: value => notices.push(value) };
+  const stop = callback(commandSource, "interruptSpeakPlayback", context);
+  assert.equal(stop(), false); assert.equal(attempts, 1); assert.equal(context.speakAbortRef.current, token); assert.match(notices.at(-1), /shutdown could not be confirmed/);
+  fails = false; assert.equal(stop(), true); assert.equal(attempts, 2); assert.equal(context.speakAbortRef.current, null);
 });

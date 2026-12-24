@@ -1899,17 +1899,16 @@ const controlsPopoverAnchor = useCallback(() => {
   }
 
   function interruptSpeakPlayback() {
-    browserPlaybackAbort.current?.abort();
-    browserPlaybackAbort.current = null;
+    let browserAbortFailed = false; try { browserPlaybackAbort.current?.abort(); browserPlaybackAbort.current = null; } catch { browserAbortFailed = true; }
     const stopped = interruptMessageSpeak({
       sharedAudio: sharedAudioOutput,
       abortSpeak: speakAbortRef.current,
       speechSynthesis: typeof window !== "undefined" ? window.speechSynthesis : null,
-    });
-    speakAbortRef.current = null;
+    }) && !browserAbortFailed;
+    if (stopped) speakAbortRef.current = null;
     setSpeakingMessageId(null);
     setSpeaking(false);
-    setAvatarPresence("interrupted"); if (!stopped) setNotice("Recorded audio shutdown could not be confirmed. Check your device audio before continuing."); return stopped;
+    setAvatarPresence("interrupted"); if (!stopped) setNotice("Audio shutdown could not be confirmed. Check your device audio before continuing."); return stopped;
   }
 
   useEffect(() => {
