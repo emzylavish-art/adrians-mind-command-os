@@ -6,8 +6,10 @@
 
 import { XAI_CHAT_URL, DEFAULT_XAI_MODEL } from "../xai-adapter.ts";
 import { sharedProviderCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 export const dictationRefineCircuitKey = "xai:dictation-refine";
+export const MAX_REFINE_RESPONSE_BYTES = 128_000;
 
 export const WHISPER_FLOW_LLM_REFINE_SYSTEM =
   "You polish short dictation transcripts for Adrian's Mind. " +
@@ -122,7 +124,15 @@ export async function polishDictationWithXai(input: {
   // half-open trial would stay leased and keep blocking refinement after cooldown.
   let payload: { choices?: Array<{ message?: { content?: string } }> };
   try {
-    payload = (await response.json()) as typeof payload;
+    if (response.body === undefined) payload = (await response.json()) as typeof payload;
+    else {
+      const capped = await readCappedBody(response, MAX_REFINE_RESPONSE_BYTES);
+      if (!capped.ok) {
+        circuits?.success(circuitKey);
+        return { ok: false, error: "Optional LLM refinement exceeded the response size limit. Local refinement was kept.", skipped: true };
+      }
+      payload = JSON.parse(capped.text) as typeof payload;
+    }
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
