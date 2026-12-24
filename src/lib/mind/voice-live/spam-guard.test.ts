@@ -9,6 +9,7 @@ import {
   endFlight,
   MAX_RECONNECT_ATTEMPTS,
   nextReconnectDelayMs,
+  secretNeedsRemint,
   shouldAcceptTranscript,
 } from "./spam-guard.ts";
 
@@ -59,5 +60,25 @@ describe("voice-live spam-guard", () => {
     assert.equal(nextReconnectDelayMs(Number.POSITIVE_INFINITY), 400);
     assert.equal(nextReconnectDelayMs(0), 400);
     assert.equal(nextReconnectDelayMs(99), 1600);
+  });
+
+  it("handles non-finite clocks/TTLs/skews safely without poisoning state", () => {
+    const budget = createCancelBudget(Number.NaN);
+    assert.equal(budget.windowStartMs, 0);
+    assert.equal(allowCancel(budget, Number.NaN), false);
+    assert.equal(Number.isFinite(budget.windowStartMs), true);
+    assert.equal(allowCancel(budget, 5000), true);
+
+    const dedupe = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(dedupe, "hi", 1000, Number.NaN), true);
+    assert.equal(shouldAcceptTranscript(dedupe, "hi", 1500, Number.NaN), false);
+    assert.equal(shouldAcceptTranscript(dedupe, "hi", Number.NaN, 2000), false);
+    assert.equal(shouldAcceptTranscript(dedupe, "next", Number.NaN, 2000), true);
+    assert.equal(Number.isFinite(dedupe.atMs), true);
+
+    assert.equal(secretNeedsRemint(Number.NaN, 1000), true);
+    assert.equal(secretNeedsRemint(100_000, Number.NaN), true);
+    assert.equal(secretNeedsRemint(100_000, 50_000, Number.NaN), false);
+    assert.equal(secretNeedsRemint(100_000, 90_000, Number.NaN), true);
   });
 });

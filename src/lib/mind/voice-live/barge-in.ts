@@ -19,7 +19,7 @@ export function decideBargeInCutoff(input: {
   assistantPlaying: boolean;
   speakingStartedAtMs: number | null;
   nowMs: number;
-  cancelAllowed: boolean;
+  cancelAllowed: boolean | (() => boolean);
   echoGuardMs?: number;
 }): BargeInCutoffResult {
   if (!input.assistantPlaying) {
@@ -33,10 +33,14 @@ export function decideBargeInCutoff(input: {
     typeof input.speakingStartedAtMs === "number" && Number.isFinite(input.speakingStartedAtMs)
       ? input.speakingStartedAtMs
       : 0;
-  if (started > 0 && guard > 0 && input.nowMs - started < guard) {
-    return { cut: false, sendCancel: false, reason: "echo_guard" };
+  if (started > 0 && guard > 0) {
+    if (typeof input.nowMs !== "number" || !Number.isFinite(input.nowMs) || input.nowMs - started < guard) {
+      return { cut: false, sendCancel: false, reason: "echo_guard" };
+    }
   }
-  if (!input.cancelAllowed) {
+  const allowed =
+    typeof input.cancelAllowed === "function" ? input.cancelAllowed() : input.cancelAllowed;
+  if (!allowed) {
     return { cut: false, sendCancel: false, reason: "budget_exhausted" };
   }
   return { cut: true, sendCancel: true, reason: "speech_started" };

@@ -1228,6 +1228,68 @@ describe("PipecatVoiceSession (unit)", () => {
 
     session.stop();
   });
+
+  it("releases flight gate when start() hits occupancy busy and avoids burning cancel budget on idle/echo-guard speech", async () => {
+    const sockets: FakePipecatSocket[] = [];
+    const notices: string[] = [];
+    let clock = 5000;
+    const session = new PipecatVoiceSession(
+      { onNotice: (msg) => notices.push(msg) },
+      {
+        url: "ws://127.0.0.1:8765",
+        skipMic: true,
+        now: () => clock,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    // 1. Another owner holds live-voice occupancy -> start() returns false, notifies, and MUST release flight gate
+    assert.equal(acquireLiveVoiceOccupancy("other-owner-cycle570"), true);
+    try {
+      assert.equal(await session.start(), false);
+      assert.equal(notices.length, 1);
+      assert.equal(notices[0], LIVE_VOICE_BUSY_MESSAGE);
+      assert.equal(sockets.length, 0);
+    } finally {
+      releaseLiveVoiceOccupancy("other-owner-cycle570");
+    }
+
+    // Subsequent start() must succeed cleanly once occupancy is released (flight gate not wedged)
+    assert.equal(await session.start(), true);
+    assert.equal(sockets.length, 1);
+    assert.equal(session.currentPhase, "listening");
+
+    // 2. Repeated notifyLocalSpeechStarted() while idle or within echo guard must NOT exhaust cancel budget
+    for (let i = 0; i < 12; i += 1) {
+      clock += 10;
+      const r = session.notifyLocalSpeechStarted();
+      assert.equal(r.cut, false);
+      assert.equal(r.reason, "idle");
+    }
+    sockets[0]!.emitJson({ type: "tts.start", utterance_id: "u-570" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    for (let i = 0; i < 12; i += 1) {
+      clock += 10;
+      const r = session.notifyLocalSpeechStarted();
+      assert.equal(r.cut, false);
+      assert.equal(r.reason, "echo_guard");
+    }
+
+    // Genuine barge-in after 400ms echo guard succeeds because budget was never burned by no-ops
+    clock += 500;
+    const realBarge = session.notifyLocalSpeechStarted();
+    assert.equal(realBarge.cut, true);
+    assert.equal(realBarge.reason, "speech_started");
+    assert.ok(realBarge.bargeId !== null);
+    assert.equal(session.currentPhase, "interrupted");
+
+    session.stop();
+  });
 });
 
 describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py)", () => {

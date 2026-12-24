@@ -30,12 +30,18 @@ export const CANCEL_BUDGET_WINDOW_MS = 3_000;
 export const CANCEL_BUDGET_MAX = 8;
 
 export function createCancelBudget(now = Date.now()): CancelBudget {
-  return { windowStartMs: now, count: 0 };
+  const safeNow = typeof now === "number" && Number.isFinite(now) ? now : 0;
+  return { windowStartMs: safeNow, count: 0 };
 }
 
 /** Returns whether another cancel/barge-in is allowed in the window. */
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
-  if (now < budget.windowStartMs || now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS) {
+  if (typeof now !== "number" || !Number.isFinite(now)) return false;
+  if (
+    !Number.isFinite(budget.windowStartMs) ||
+    now < budget.windowStartMs ||
+    now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS
+  ) {
     budget.windowStartMs = now;
     budget.count = 0;
   }
@@ -59,7 +65,21 @@ export function shouldAcceptTranscript(
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (trimmed === dedupe.last && now >= dedupe.atMs && now - dedupe.atMs < ttlMs) return false;
+  const safeTtl =
+    typeof ttlMs === "number" && Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : TRANSCRIPT_DEDUPE_TTL_MS;
+  if (typeof now !== "number" || !Number.isFinite(now)) {
+    if (trimmed === dedupe.last && safeTtl > 0) return false;
+    dedupe.last = trimmed;
+    return true;
+  }
+  if (
+    trimmed === dedupe.last &&
+    Number.isFinite(dedupe.atMs) &&
+    now >= dedupe.atMs &&
+    now - dedupe.atMs < safeTtl
+  ) {
+    return false;
+  }
   dedupe.last = trimmed;
   dedupe.atMs = now;
   return true;
@@ -68,8 +88,11 @@ export function shouldAcceptTranscript(
 export const SECRET_EXPIRY_SKEW_MS = 15_000;
 
 export function secretNeedsRemint(expiresAtMs: number, now = Date.now(), skewMs = SECRET_EXPIRY_SKEW_MS): boolean {
-  if (!expiresAtMs || expiresAtMs <= 0) return true;
-  return now >= expiresAtMs - skewMs;
+  if (typeof expiresAtMs !== "number" || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0) return true;
+  if (typeof now !== "number" || !Number.isFinite(now)) return true;
+  const safeSkew =
+    typeof skewMs === "number" && Number.isFinite(skewMs) ? Math.max(0, skewMs) : SECRET_EXPIRY_SKEW_MS;
+  return now >= expiresAtMs - safeSkew;
 }
 
 /** Cap reconnect attempts (WS drop). */

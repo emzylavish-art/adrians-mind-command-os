@@ -91,6 +91,7 @@ export type PipecatSessionHandlers = {
   onServerEvent?: (event: PipecatServerEvent) => void;
   onTryAgainExhausted?: (reason: string) => void;
   onError?: (message: string) => void;
+  onNotice?: (message: string) => void;
 };
 
 export type PipecatSessionDeps = {
@@ -228,7 +229,7 @@ export class PipecatVoiceSession {
     if (!started) return false;
     const generation = started.generation;
     if (!acquireLiveVoiceOccupancy(this.occupancyOwner)) {
-      endFlight(this.flight, started);
+      endFlight(this.flight, generation);
       this.handlers.onNotice?.(LIVE_VOICE_BUSY_MESSAGE);
       return false;
     }
@@ -659,7 +660,7 @@ export class PipecatVoiceSession {
       assistantPlaying,
       speakingStartedAtMs: this.assistantSpeakingStartedAt,
       nowMs,
-      cancelAllowed: allowCancel(this.cancelBudget, nowMs),
+      cancelAllowed: () => allowCancel(this.cancelBudget, nowMs),
       echoGuardMs: this.deps.echoGuardMs ?? BARGE_IN_ECHO_GUARD_MS,
     });
     if (!decision.cut) {
@@ -822,11 +823,13 @@ export class PipecatVoiceSession {
           typeof ev.source === "string" && ev.source.length > 0 ? ev.source : null;
         let ackMs: number | null = null;
         if (id && this.pendingBargeIns.has(id)) {
-          ackMs = Math.max(0, this.now() - this.pendingBargeIns.get(id)!);
+          const rawAck = this.now() - this.pendingBargeIns.get(id)!;
+          ackMs = Number.isFinite(rawAck) ? Math.max(0, rawAck) : null;
           this.pendingBargeIns.delete(id);
         } else if (!source && this.pendingBargeIns.size > 0) {
           const [firstKey, startedAt] = this.pendingBargeIns.entries().next().value!;
-          ackMs = Math.max(0, this.now() - startedAt);
+          const rawAck = this.now() - startedAt;
+          ackMs = Number.isFinite(rawAck) ? Math.max(0, rawAck) : null;
           this.pendingBargeIns.delete(firstKey);
         }
         this.playback?.interrupt();

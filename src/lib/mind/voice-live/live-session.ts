@@ -629,7 +629,7 @@ export class LiveVoiceSession {
       assistantPlaying: this.assistantPlaying || this.playback.isPlaying,
       speakingStartedAtMs: this.speakingStartedAtMs,
       nowMs: now,
-      cancelAllowed: allowCancel(this.cancelBudget, now),
+      cancelAllowed: () => allowCancel(this.cancelBudget, now),
     });
     if (!decision.cut) return;
     this.playback.interrupt();

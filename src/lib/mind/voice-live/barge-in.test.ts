@@ -88,5 +88,56 @@ describe("voice-live barge-in", () => {
       cancelAllowed: true,
     });
     assert.equal(nanStarted.cut, true);
+
+    // Non-finite nowMs during active echo-guard fails closed into echo_guard
+    const nanNow = decideBargeInCutoff({
+      assistantPlaying: true,
+      speakingStartedAtMs: 1000,
+      nowMs: Number.NaN,
+      cancelAllowed: true,
+      echoGuardMs: 400,
+    });
+    assert.equal(nanNow.cut, false);
+    assert.equal(nanNow.reason, "echo_guard");
+  });
+
+  it("evaluates lazy cancelAllowed callback only after idle and echo_guard checks pass", () => {
+    let calls = 0;
+    const consume = () => {
+      calls += 1;
+      return true;
+    };
+    assert.equal(
+      decideBargeInCutoff({
+        assistantPlaying: false,
+        speakingStartedAtMs: null,
+        nowMs: 1000,
+        cancelAllowed: consume,
+      }).reason,
+      "idle",
+    );
+    assert.equal(calls, 0, "idle must not burn cancel budget");
+
+    assert.equal(
+      decideBargeInCutoff({
+        assistantPlaying: true,
+        speakingStartedAtMs: 1000,
+        nowMs: 1200,
+        cancelAllowed: consume,
+        echoGuardMs: 400,
+      }).reason,
+      "echo_guard",
+    );
+    assert.equal(calls, 0, "echo_guard must not burn cancel budget");
+
+    const ok = decideBargeInCutoff({
+      assistantPlaying: true,
+      speakingStartedAtMs: 1000,
+      nowMs: 1500,
+      cancelAllowed: consume,
+      echoGuardMs: 400,
+    });
+    assert.equal(ok.cut, true);
+    assert.equal(calls, 1, "eligible barge-in consumes cancel budget exactly once");
   });
 });
