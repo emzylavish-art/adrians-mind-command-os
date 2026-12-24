@@ -37,14 +37,14 @@
     "BASELINE STYLE NOTE — Prettier --check warned on all four touched files, and the exact baseline HEAD copies of all four also warn. Targeted ESLint passed; no broad reformat was applied.",
     "PASS — npm run apex:guard passed on the staged five-file change: all three engineering files are covered by this record, six acceptance criteria and twelve verification entries were recognized.",
     "PASS — Fresh fetch of origin/dashboard/evolution-5h confirmed its head is still 212b950ef81df1da84a3c321b3c426e7f9c57ef9, matching the local base; final staged diff was reviewed and git diff --cached --check passed.",
-    "PENDING — commit/push to dashboard/evolution-5h, then fresh-fetch and verify the resulting remote head. No merge or deployment."
+    "PASS — Commit e015c318557a3c9f2bfb28957c6a3159ec6c70bb was pushed to origin/dashboard/evolution-5h; a fresh fetch confirms local and remote heads match exactly, and the working tree was clean. No merge or deployment."
   ],
   "risks": "Goals mapped to more than eight distinct tool steps will now be rejected for narrowing/splitting rather than queued partially. This is an intentional fail-closed behavior change; the existing persisted plan limit remains eight. No live provider, external tool, or database behavior is claimed. No merge or deployment.",
   "missionState": {
-    "state": "IN PROGRESS",
-    "phase": "implementation-and-verification-complete-awaiting-apex-push",
-    "lastSuccessfulAction": "The corrected regression reproduced baseline queue acceptance with one of nine tools silently omitted; after the fix, the focused batch passed 267/267, six-root scoped TypeScript, targeted ESLint, production build, architecture, APEX skill, staged APEX guard, and whitespace checks passed. A fresh fetch confirms the remote branch still equals the reviewed local base at 212b950ef81df1da84a3c321b3c426e7f9c57ef9.",
+    "state": "COMPLETE",
+    "phase": "plan-overflow-fix-pushed-and-remote-head-verified",
+    "lastSuccessfulAction": "Commit e015c318557a3c9f2bfb28957c6a3159ec6c70bb containing the plan-overflow fix was pushed to origin/dashboard/evolution-5h. A fresh fetch confirms local and remote heads match exactly and the working tree was clean. Staged APEX guard passed before the implementation commit.",
     "lastFailedAction": "The first draft of the overflow test omitted the repeated verb before 'chats' and selected only eight tools, so it did not reproduce truncation. The goal was corrected; the baseline slice then made enqueue incorrectly succeed, and the fixed implementation passes.",
-    "nextAction": "Commit and push only to dashboard/evolution-5h, then fetch and verify the resulting remote head. Do not merge or deploy."
+    "nextAction": "This plan-overflow scope is complete. Do not merge or deploy; track any follow-on Fleet improvements under a separate scope."
   }
 }
