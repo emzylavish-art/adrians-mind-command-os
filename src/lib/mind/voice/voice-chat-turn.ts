@@ -26,14 +26,10 @@ export function buildVoiceChatTurn(input: {
   const userText = cleanTurnText(input.userText);
   const assistantText = cleanTurnText(input.assistantText);
   if (!userText || !assistantText) return null;
-  const at =
-    typeof input.nowIso === "string" && input.nowIso.trim()
-      ? input.nowIso.trim()
-      : new Date().toISOString();
-  const model =
-    typeof input.model === "string" && input.model.trim()
-      ? input.model.trim()
-      : "voice-direct";
+  const cleanNowIso = cleanTurnText(input.nowIso);
+  const at = cleanNowIso || new Date().toISOString();
+  const cleanModel = cleanTurnText(input.model);
+  const model = cleanModel || "voice-direct";
   const id = typeof input.idFactory === "function" ? input.idFactory : () => crypto.randomUUID();
   return {
     user: { id: id(), role: "user", content: userText, at },

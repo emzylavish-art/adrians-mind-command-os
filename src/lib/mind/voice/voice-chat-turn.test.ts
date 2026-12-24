@@ -60,6 +60,17 @@ describe("voice chat turn", () => {
     assert.equal(turn!.assistant.content, "ok");
     assert.equal(turn!.assistant.model, "voice-direct");
     assert.ok(turn!.user.at.length > 0);
+
+    const ctrlMeta = buildVoiceChatTurn({
+      userText: "hello",
+      assistantText: "world",
+      model: "grok\u0007\u202E-voice",
+      nowIso: "2026-12-24T17:55:00Z\u0000\u009F",
+      idFactory: () => `t-${++n}`,
+    });
+    assert.ok(ctrlMeta);
+    assert.equal(ctrlMeta!.assistant.model, "grok-voice");
+    assert.equal(ctrlMeta!.user.at, "2026-12-24T17:55:00Z");
   });
 
   it("returns 0 for non-finite or negative PCM16 duration inputs", () => {

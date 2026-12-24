@@ -3822,3 +3822,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 415.9 ms, `pipecat_ws`: 11.2 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.3 ms).
 - **Honest scope note**: Cycle 573 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25% < 90%; not pushed).
+
+### Cycle 574 — Harden Test-Audio, Connection-Stages, Ollama-Probe, Voice-Chat-Turn & Settings Guards (2026-12-24, 20261224T175817Z)
+- **Scope**: Audited TypeScript speak-path helper/adapter modules under `src/lib/mind/voice/` (`test-audio.ts`, `connection-stages.ts`, `ollama-probe.ts`, `voice-chat-turn.ts`, `settings.ts`) and fixed verified URL/WAV/OOM, credential-echo, control-char, and surrogate-splitting bugs:
+  1. `src/lib/mind/voice/test-audio.ts`: hardened `resolveVoiceTestAudioUrl()` to reject protocol-relative (`//`), backslash, and control/BiDi-char URLs; hardened `decodeWavPcm()` to require a `fmt ` chunk, reject non-PCM `audioFormat !== 1` (e.g. IEEE float format 3), and enforce `sampleRate <= 384000` and `channels <= 16`; capped `resampleLinear()` output length against `MAX_RESAMPLED_SAMPLES` (23,040,000) to prevent extreme rate ratios from triggering OOM/`RangeError`.
+  2. `src/lib/mind/voice/connection-stages.ts`: sanitized `failStage()` and `normalizeVoiceConnectError()` outputs via `stripControlChars()` so C0/C1/BiDi control characters from upstream errors never reach UI status banners.
+  3. `src/lib/mind/voice/ollama-probe.ts`: sanitized rejected `baseUrl` values before returning `OllamaProbeResult.baseUrl` (stripping control/BiDi characters and removing embedded URL credentials when parseable so secrets are never echoed back).
+  4. `src/lib/mind/voice/voice-chat-turn.ts`: sanitized `model` and `nowIso` through `cleanTurnText()` in `buildVoiceChatTurn()` before falling back to defaults.
+  5. `src/lib/mind/voice/settings.ts`: expanded `CONTROL_AND_BIDI_RE` to strip C1 control characters (`\u0080-\u009f`) and guarded `sanitizeDeviceField()` against splitting trailing UTF-16 high surrogates at the 256-character cap.
+- **Tests**:
+  - Added targeted regression assertions across `test-audio.test.ts`, `connection-stages.test.ts`, `ollama-probe.test.ts`, `voice-chat-turn.test.ts`, and `settings.test.ts`.
+  - Targeted 5-file sweep (`test-audio`, `connection-stages`, `ollama-probe`, `voice-chat-turn`, `settings`): **22/22 passed in 230 ms** (0 failures, 0 skips).
+  - Full `src/lib/mind/voice/*.test.ts` sweep (38 suites): **211/211 passed in 751 ms** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 428.4 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.3 ms).
+- **Honest scope note**: Cycle 574 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25.2% < 90%; not pushed).

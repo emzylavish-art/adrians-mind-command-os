@@ -53,5 +53,9 @@ describe("voice connection stages", () => {
     assert.equal(enterStage(null as never).stage, "idle");
     assert.equal(failStage(null as never, null as never).error, "Voice mode failed: Unknown error");
     assert.match(stageTimeoutMessage(null as never), /^Voice timed out after 10s/);
+    // Strips C0/C1/BiDi control characters from error strings
+    assert.equal(failStage("connecting", "bad\u0007\u202Emsg\u009F").error, "Connecting… failed: badmsg");
+    assert.equal(failStage("connecting", "\u0000\u202E").error, "Connecting… failed: Unknown error");
+    assert.equal(normalizeVoiceConnectError(new Error("reset\u0000\u202E")), "reset");
   });
 });

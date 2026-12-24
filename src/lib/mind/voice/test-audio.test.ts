@@ -57,5 +57,35 @@ describe("voice test audio", () => {
     // fetchVoiceTestAudioBlob guards bad raw / traversal / bad fetchImpl
     assert.equal(await fetchVoiceTestAudioBlob("../bad.wav"), null);
     assert.equal(await fetchVoiceTestAudioBlob("hello", null as unknown as typeof fetch), null);
+
+    // Protocol-relative, backslash, and control-char URLs rejected
+    assert.equal(resolveVoiceTestAudioUrl("//evil.example/a.wav"), "");
+    assert.equal(resolveVoiceTestAudioUrl("foo\\bar.wav"), "");
+    assert.equal(resolveVoiceTestAudioUrl("hello\u0000.wav"), "");
+
+    // Non-PCM WAV (audioFormat=3 IEEE float) and missing-fmt WAV rejected
+    const floatWav = new ArrayBuffer(44);
+    const fv = new DataView(floatWav);
+    new Uint8Array(floatWav).set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+    fv.setUint32(4, 36, true);
+    new Uint8Array(floatWav).set([0x57, 0x41, 0x56, 0x45], 8); // WAVE
+    new Uint8Array(floatWav).set([0x66, 0x6d, 0x74, 0x20], 12); // fmt
+    fv.setUint32(16, 16, true);
+    fv.setUint16(20, 3, true); // IEEE float, not PCM (1)
+    fv.setUint16(22, 1, true);
+    fv.setUint32(24, 24000, true);
+    fv.setUint16(34, 16, true);
+    new Uint8Array(floatWav).set([0x64, 0x61, 0x74, 0x61], 36); // data
+    fv.setUint32(40, 0, true);
+    assert.throws(() => decodeWavPcm(floatWav), /Unsupported WAV audio format 3/);
+
+    const noFmtWav = new ArrayBuffer(44);
+    new Uint8Array(noFmtWav).set([0x52, 0x49, 0x46, 0x46], 0);
+    new Uint8Array(noFmtWav).set([0x57, 0x41, 0x56, 0x45], 8);
+    new Uint8Array(noFmtWav).set([0x64, 0x61, 0x74, 0x61], 12);
+    assert.throws(() => decodeWavPcm(noFmtWav), /WAV missing fmt chunk/);
+
+    // Extreme resample expansion capped against OOM
+    assert.equal(resampleLinear(new Float32Array([0.1, 0.2]), 1, 1e9).length, 0);
   });
 });

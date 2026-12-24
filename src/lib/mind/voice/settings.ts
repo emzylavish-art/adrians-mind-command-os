@@ -17,7 +17,7 @@ export const VOICE_SETTINGS_KEY = "amcos.voice.settings.v1";
 
 const MAX_SETTINGS_JSON_CHARS = 16_384;
 const MAX_DEVICE_FIELD_CHARS = 256;
-const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({
   personality: "adrian",
@@ -36,7 +36,14 @@ const VALID_VOICE_IDS = new Set<VoiceSettings["voiceId"]>(["eve", "ara", "defaul
 
 function sanitizeDeviceField(raw: unknown, fallback: string, allowEmpty: boolean): string {
   if (typeof raw !== "string") return fallback;
-  const cleaned = raw.replace(CONTROL_AND_BIDI_RE, "").trim().slice(0, MAX_DEVICE_FIELD_CHARS);
+  const stripped = raw.replace(CONTROL_AND_BIDI_RE, "").trim();
+  let cleaned = stripped;
+  if (cleaned.length > MAX_DEVICE_FIELD_CHARS) {
+    let end = MAX_DEVICE_FIELD_CHARS;
+    const lastCode = cleaned.charCodeAt(end - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
+    cleaned = cleaned.slice(0, end).trimEnd();
+  }
   if (cleaned.length === 0 && !allowEmpty) return fallback;
   return cleaned;
 }

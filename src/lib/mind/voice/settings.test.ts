@@ -87,6 +87,16 @@ describe("voice settings", () => {
     assert.equal(saved.audioSource, "usb-mic");
     assert.equal(saved.microphoneId, "dev-42");
     assert.equal("extra" in saved, false);
+
+    // Strips C1 controls and avoids splitting a UTF-16 surrogate pair at the 256-char boundary
+    const boundaryMic = "a".repeat(255) + "🎙️";
+    const norm = normalizeVoiceSettings({
+      audioSource: "mic\u0085\u009F-1",
+      microphoneId: boundaryMic,
+    });
+    assert.equal(norm.audioSource, "mic-1");
+    assert.equal(norm.microphoneId.length, 255);
+    assert.equal(norm.microphoneId, "a".repeat(255));
   });
 
   it("keeps DEFAULT_VOICE_SETTINGS frozen and defaults unknown personalityPrompt inputs to adrian", () => {

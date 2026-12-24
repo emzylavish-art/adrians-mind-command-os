@@ -1,3 +1,4 @@
+import { stripControlChars } from "./limits.ts";
 import { DEFAULT_OLLAMA_BASE, ollamaUnreachableMessage } from "./ollama-conductor.ts";
 import { ollamaAllowRemoteFromEnv, resolveSafeOllamaBase } from "./ollama-host.ts";
 
@@ -27,10 +28,21 @@ export async function probeOllama(options?: {
     fallback: DEFAULT_OLLAMA_BASE,
   });
   if (!resolved.ok) {
-    const rawBase = typeof options?.baseUrl === "string" ? options.baseUrl.trim() : "";
+    const rawBase = typeof options?.baseUrl === "string" ? stripControlChars(options.baseUrl).replace(/[\r\n\t]+/g, "").trim() : "";
+    let safeBase = rawBase || DEFAULT_OLLAMA_BASE;
+    if (rawBase) {
+      try {
+        const parsed = new URL(rawBase);
+        if (parsed.username || parsed.password) {
+          safeBase = `${parsed.protocol}//${parsed.host}`;
+        }
+      } catch {
+        /* keep control-stripped display string */
+      }
+    }
     return {
       ok: false,
-      baseUrl: rawBase || DEFAULT_OLLAMA_BASE,
+      baseUrl: safeBase,
       error: resolved.error,
       hint: "Ollama host not allowed",
     };

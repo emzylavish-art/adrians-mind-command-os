@@ -1,4 +1,5 @@
 /** Explicit Direct/Orchestrator voice connection stages with per-stage timeouts. */
+import { stripControlChars } from "./limits.ts";
 
 export type VoiceConnectStage =
   | "idle"
@@ -47,7 +48,8 @@ export function enterStage(stage: Exclude<VoiceConnectStage, "error">): VoiceCon
 
 export function failStage(stage: VoiceConnectStage, error: string): VoiceConnectState {
   const stageLabel = stage === "error" ? VOICE_STAGE_LABEL.idle : labelForStage(stage, VOICE_STAGE_LABEL.idle);
-  const cleanError = typeof error === "string" && error.trim() ? error.trim() : "Unknown error";
+  const cleaned = typeof error === "string" ? stripControlChars(error).trim() : "";
+  const cleanError = cleaned || "Unknown error";
   return {
     stage: "error",
     status: VOICE_STAGE_LABEL.error,
@@ -78,7 +80,7 @@ export function normalizeVoiceConnectError(caught: unknown): string {
   } catch {
     raw = "";
   }
-  const message = raw.trim() || "Unknown error";
+  const message = stripControlChars(raw).trim() || "Unknown error";
   if (message === "Unauthorized" || /unauthorized/i.test(message)) {
     return "Sign in is required to start voice (local preview: set VITE_AUTH_ENABLED=false in .grok/app-env.json).";
   }

@@ -54,5 +54,18 @@ describe("probeOllama", () => {
     });
     assert.equal(allowedRemote.ok, true);
     if (allowedRemote.ok) assert.equal(allowedRemote.baseUrl, "http://10.0.0.5:11434");
+
+    // Rejected URLs with credentials or control chars must not echo secrets or controls in baseUrl
+    const withCreds = await probeOllama({ baseUrl: "http://user:s3cr3t@127.0.0.1:11434", fetchImpl });
+    assert.equal(withCreds.ok, false);
+    if (!withCreds.ok) {
+      assert.equal(withCreds.baseUrl.includes("s3cr3t"), false);
+      assert.equal(withCreds.baseUrl, "http://127.0.0.1:11434");
+    }
+    const withCtrl = await probeOllama({ baseUrl: "http://127.0.0.1:11434\u0007\u202E", fetchImpl });
+    assert.equal(withCtrl.ok, false);
+    if (!withCtrl.ok) {
+      assert.equal(withCtrl.baseUrl, "http://127.0.0.1:11434");
+    }
   });
 });

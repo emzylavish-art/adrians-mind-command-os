@@ -4,6 +4,9 @@ export type VoiceTestAudioKind = "hello" | "tone" | "path";
 
 const MAX_TONE_SECONDS = 60;
 const MAX_SAMPLE_RATE = 384000;
+const MAX_WAV_CHANNELS = 16;
+const MAX_RESAMPLED_SAMPLES = MAX_SAMPLE_RATE * MAX_TONE_SECONDS;
+const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 
 export function readVoiceTestAudioParam(
   search: string | null | undefined,
@@ -25,7 +28,14 @@ export function resolveVoiceTestAudioUrl(raw: string): string {
   if (trimmed === "question") return "/voice-test/question.wav";
   if (trimmed === "tone") return "tone:440";
   const lower = trimmed.toLowerCase();
-  if (lower.startsWith("javascript:") || lower.startsWith("data:") || trimmed.includes("..")) {
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("data:") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("..") ||
+    trimmed.includes("\\") ||
+    URL_CONTROL_RE.test(trimmed)
+  ) {
     return "";
   }
   if (trimmed.startsWith("/") || lower.startsWith("http://") || lower.startsWith("https://")) {
@@ -44,6 +54,8 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
   const wave = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
   if (wave !== "WAVE") throw new Error("Not a RIFF WAV");
   let offset = 12;
+  let hasFmt = false;
+  let audioFormat = 1;
   let sampleRate = 24000;
   let channels = 1;
   let bits = 16;
@@ -57,6 +69,8 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
       if (size < 16 || offset + 16 > view.byteLength) {
         throw new Error("Truncated WAV fmt chunk");
       }
+      hasFmt = true;
+      audioFormat = view.getUint16(offset, true);
       channels = view.getUint16(offset + 2, true);
       sampleRate = view.getUint32(offset + 4, true);
       bits = view.getUint16(offset + 14, true);
@@ -73,10 +87,12 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
     }
     offset += advance;
   }
+  if (!hasFmt) throw new Error("WAV missing fmt chunk");
+  if (audioFormat !== 1) throw new Error(`Unsupported WAV audio format ${audioFormat}`);
   if (dataOffset < 0) throw new Error("WAV missing data chunk");
-  if (sampleRate <= 0) throw new Error("Invalid WAV sample rate");
+  if (sampleRate <= 0 || sampleRate > MAX_SAMPLE_RATE) throw new Error("Invalid WAV sample rate");
   const bytesPerFrame = (bits / 8) * channels;
-  if (channels <= 0 || bytesPerFrame <= 0) throw new Error("Invalid WAV format");
+  if (channels <= 0 || channels > MAX_WAV_CHANNELS || bytesPerFrame <= 0) throw new Error("Invalid WAV format");
   const frameCount = Math.floor(dataBytes / bytesPerFrame);
   const maxFrames = Math.floor((view.byteLength - dataOffset) / bytesPerFrame);
   const n = Math.min(frameCount, maxFrames);
@@ -122,7 +138,7 @@ export function resampleLinear(input: Float32Array, fromRate: number, toRate: nu
   if (fromRate === toRate) return input;
   const ratio = fromRate / toRate;
   const outLen = Math.floor(input.length / ratio);
-  if (!Number.isFinite(outLen) || outLen <= 0) return new Float32Array(0);
+  if (!Number.isFinite(outLen) || outLen <= 0 || outLen > MAX_RESAMPLED_SAMPLES) return new Float32Array(0);
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const src = i * ratio;
