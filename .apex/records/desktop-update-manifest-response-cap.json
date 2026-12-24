@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Desktop update feeds are remote input and must be bounded during body consumption before JSON parsing, so a malicious or misconfigured feed cannot force unbounded allocation in the update client.",
+  "constraints": "Keep manifest validation, signed hash/size checks, fallback between the live and public feed, and failure-as-no-update behavior unchanged.",
+  "sourceOfTruth": "src/lib/mind/desktop-update.ts; src/lib/mind/desktop-update.test.ts; src/lib/mind/mcp/http-body.ts.",
+  "scope": "Read both update feeds using the shared capped-body reader with a 64 KB actual-byte limit; reject oversized responses before JSON parsing and retain the existing fallback behavior.",
+  "acceptanceCriteria": [
+    "Both JSON and permitted plain-text manifest feeds are limited to 64 KB during response consumption.",
+    "Oversized responses are canceled before parsing and result in the existing no-manifest fallback.",
+    "Desktop update focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "readFeed now consumes response streams through readCappedBody with a 64 KB ceiling before JSON parsing. Overflow from either feed is treated like an unavailable feed, preserving chooseCloud and signed package validation. Added an oversized streaming regression asserting both feeds are canceled.",
+    "files": [
+      "src/lib/mind/desktop-update.ts",
+      "src/lib/mind/desktop-update.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/desktop-update.test.ts -> 11 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "The two manifests are intentionally small; future large release metadata must be delivered through separately bounded assets rather than increasing this limit casually."
+}

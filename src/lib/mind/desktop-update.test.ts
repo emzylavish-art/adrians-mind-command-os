@@ -122,6 +122,22 @@ test("retired single-file feeds and incomplete packages cannot install a release
   }
 });
 
+test("oversized cloud manifests are canceled before parsing", async () => {
+  let reads = 0;
+  let cancellations = 0;
+  const fetcher = async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads % 2 === 1 ? 64_000 : 1));
+    },
+    cancel() { cancellations++; },
+  }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "application/json" } });
+  const manifest = await readCloudManifest(fetcher as typeof fetch);
+  assert.equal(manifest, null);
+  assert.equal(reads, 4);
+  assert.equal(cancellations, 2);
+});
+
 test("cloud feed parsing keeps the complete split-file contract", async () => {
   const read = await readCloudManifest(async () => Response.json(remote));
   assert.equal(decideFullUpdate(1, read).action, "full-install");
