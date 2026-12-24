@@ -72,9 +72,14 @@ def _validate_finite(
     max_val: float | None = None,
     strict_min: bool = False,
 ) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {value!r}")
-    v = float(value)
+    try:
+        v = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(v):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
     if min_val is not None and (v <= min_val if strict_min else v < min_val):
         op = ">" if strict_min else ">="
         raise ValueError(f"{name} must be {op} {min_val}, got {value!r}")
@@ -91,8 +96,15 @@ def _load_clip_16k_f32(path: Path, max_secs: float, pad_silence_s: float = 0.9) 
         raw = raw[:-1]
     if not raw:
         raise ValueError(f"clip {path} is empty")
+    try:
+        n24_f = float(max_secs) * 24000
+        pad_f = float(pad_silence_s) * 16000
+    except OverflowError as exc:
+        raise ValueError(f"clip duration parameters overflow finite bounds for {path}") from exc
+    if not (math.isfinite(n24_f) and math.isfinite(pad_f)):
+        raise ValueError(f"clip duration parameters overflow finite bounds for {path}")
     pcm24 = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
-    n24 = min(len(pcm24), int(max_secs * 24000))
+    n24 = min(len(pcm24), int(n24_f))
     if n24 <= 0:
         raise ValueError(f"clip {path} slice is empty for max_secs={max_secs!r}")
     pcm24 = pcm24[:n24]
@@ -101,7 +113,7 @@ def _load_clip_16k_f32(path: Path, max_secs: float, pad_silence_s: float = 0.9) 
     x_new = np.linspace(0.0, 1.0, n16, endpoint=False)
     pcm16 = np.interp(x_new, x_old, pcm24).astype(np.float32)
     if pad_silence_s > 0:
-        pcm16 = np.concatenate([pcm16, np.zeros(int(pad_silence_s * 16000), dtype=np.float32)])
+        pcm16 = np.concatenate([pcm16, np.zeros(int(pad_f), dtype=np.float32)])
     return pcm16
 
 
@@ -192,7 +204,7 @@ async def _switch_wire_sr(
     t0 = time.perf_counter()
     await ws.send(json.dumps({"type": "wire.config", "sample_rate": wire_sr}))
     acked = await asyncio.wait_for(wire_ack_q.get(), timeout=5.0)
-    rtt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    rtt_ms = round(max(0.0, (time.perf_counter() - t0) * 1000.0), 2)
     return {
         "requested_sr": wire_sr,
         "acked_sr": acked,
@@ -222,6 +234,16 @@ async def run_case(
     _validate_finite(echo_db, "echo_db")
     _validate_nonneg_int(echo_delay_ms, "echo_delay_ms")
     _validate_finite(bargein_after_tts_s, "bargein_after_tts_s", min_val=0.0)
+    chunk_ms = 20
+    for sr in phases:
+        if sr * chunk_ms // 1000 <= 0:
+            raise ValueError(f"phase sample rate {sr!r} yields invalid {chunk_ms} ms chunk size")
+    try:
+        echo_gain = 10.0 ** (float(echo_db) / 20.0)
+    except OverflowError as exc:
+        raise ValueError(f"echo_db={echo_db!r} overflows finite echo_gain") from exc
+    if not math.isfinite(echo_gain):
+        raise ValueError(f"echo_db={echo_db!r} overflows finite echo_gain")
     port = _free_port()
     events: list[dict[str, Any]] = []
     transport, pipeline, worker = build_ws_worker(
@@ -250,8 +272,7 @@ async def run_case(
     await runner.add_workers(worker)
     server_task = asyncio.create_task(runner.run())
 
-    echo_gain = 10.0 ** (echo_db / 20.0)
-    chunk_ms = 20
+    # echo_gain & chunk_ms validated before spawning server_task
 
     # Per-phase mutable receiver state
     phase_state: dict[str, Any] = {}
@@ -297,24 +318,27 @@ async def run_case(
                 try:
                     async for msg in ws:
                         now = time.perf_counter()
-                        if isinstance(msg, bytes):
+                        if isinstance(msg, (bytes, bytearray, memoryview)):
                             if not phase_state.get("active"):
                                 continue
+                            raw_bytes = memoryview(msg).cast("B").tobytes()
                             if not phase_state["in_turn2_phase"]:
                                 if not phase_state["speaker_muted"]:
-                                    samples = np.frombuffer(msg, dtype=np.int16).astype(np.float32)
-                                    phase_state["echo_pending"].extend(samples.tolist())
+                                    even_bytes = raw_bytes[:-1] if len(raw_bytes) % 2 else raw_bytes
+                                    if even_bytes:
+                                        samples = np.frombuffer(even_bytes, dtype=np.int16).astype(np.float32)
+                                        phase_state["echo_pending"].extend(samples.tolist())
                                 if phase_state["t1_first_audio_t"] is None:
                                     phase_state["t1_first_audio_t"] = now
                                 phase_state["last_t1_audio_t"] = now
-                                phase_state["turn1_audio_bytes"] += len(msg)
+                                phase_state["turn1_audio_bytes"] += len(raw_bytes)
                                 if phase_state["acoustic_inter_t"] is not None:
-                                    phase_state["turn1_bleed_after_ack"] += len(msg)
+                                    phase_state["turn1_bleed_after_ack"] += len(raw_bytes)
                             else:
                                 if phase_state["turn2_first_audio_t"] is None:
                                     phase_state["turn2_first_audio_t"] = now
                                 phase_state["last_t2_audio_t"] = now
-                                phase_state["turn2_audio_bytes"] += len(msg)
+                                phase_state["turn2_audio_bytes"] += len(raw_bytes)
                                 phase_state["turn2_audio_frames"] += 1
                                 t2_done.set()
                         else:
@@ -442,13 +466,13 @@ async def run_case(
                 phase_state["active"] = False
                 leading_ms = _leading_silence_ms(clip2, sr, chunk_ms) if clip2 is not None else 0.0
                 detect_ms = (
-                    round((phase_state["acoustic_inter_t"] - phase_state["t2_speech_start_t"]) * 1000.0, 2)
+                    round(max(0.0, (phase_state["acoustic_inter_t"] - phase_state["t2_speech_start_t"]) * 1000.0), 2)
                     if (phase_state["acoustic_inter_t"] is not None and phase_state["t2_speech_start_t"] is not None)
                     else None
                 )
                 detect_from_onset_ms = round(detect_ms - leading_ms, 2) if detect_ms is not None else None
                 t2_v2v_ms = (
-                    round((phase_state["turn2_first_audio_t"] - phase_state["turn2_stt_final_t"]) * 1000.0, 2)
+                    round(max(0.0, (phase_state["turn2_first_audio_t"] - phase_state["turn2_stt_final_t"]) * 1000.0), 2)
                     if (phase_state["turn2_first_audio_t"] is not None and phase_state["turn2_stt_final_t"] is not None)
                     else None
                 )
@@ -543,9 +567,15 @@ async def main() -> None:
     for k in [k for k in os.environ if k.startswith(("VS_ECHO_", "VS_ACOUSTIC_"))]:
         del os.environ[k]
 
+    clip1_path = ROOT / "fixtures/audio/probe_clip_24k.pcm"
+    clip2_path = ROOT / "fixtures/audio/synth_pause_clip_24k.pcm"
+    if not clip1_path.is_file() or not clip2_path.is_file():
+        print(f"Missing fixtures: {clip1_path} / {clip2_path}", file=sys.stderr)
+        sys.exit(2)
+
     preload = wl.preload_models(parallel=True, warmup=True)
-    clip1 = _load_clip_16k_f32(ROOT / "fixtures/audio/probe_clip_24k.pcm", max_secs=3.2, pad_silence_s=1.0)
-    clip2 = _load_clip_16k_f32(ROOT / "fixtures/audio/synth_pause_clip_24k.pcm", max_secs=2.4, pad_silence_s=1.0)
+    clip1 = _load_clip_16k_f32(clip1_path, max_secs=3.2, pad_silence_s=1.0)
+    clip2 = _load_clip_16k_f32(clip2_path, max_secs=2.4, pad_silence_s=1.0)
 
     phases = [16000, 8000, 16000]
     c1 = await run_case("wire_switch_echo_only_16k_8k_16k", clip1, None, phases)

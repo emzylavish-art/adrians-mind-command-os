@@ -233,3 +233,34 @@ def test_cycle564_reconnect_and_mode_switch_overflow_memoryview_and_clock_guards
     assert "clip1.is_file()" in ms_src
     assert "max(0.0, (c2_connected_t - c1_disconnect_t) * 1000.0)" in rc_src
     assert "max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0)" in ms_src
+
+
+def test_cycle565_bargein_to_resumption_overflow_memoryview_and_clock_guards(tmp_path):
+    br = _load_mod(
+        "test_ws_bargein_to_resumption_565",
+        "scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+
+    with pytest.raises(ValueError, match="finite"):
+        br._validate_finite("rt60_ms", 10**400)
+    with pytest.raises(ValueError, match="overflow"):
+        br._load_slice_at_sr(clip, 16000, 0.0, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        br._silence(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        br._build_reverb_rir(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        br._StreamingEchoPath(16000, 10000.0, 40.0, 400.0, seed=1)
+    with pytest.raises(ValueError, match="overflow"):
+        br._StreamingEchoPath(16000, -12.0, 1e308, 400.0, seed=1)
+    with pytest.raises(ValueError, match="wire_sr"):
+        asyncio.run(br.run_bargein_to_resumption_profile("bad", clip, clip, 10, 0.0, 0.0, 0.0))
+
+    src = (ROOT / "scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py").read_text(encoding="utf-8")
+    assert "(bytes, bytearray, memoryview)" in src
+    assert "clip1.is_file()" in src
+    assert "max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0)" in src
+    assert "max(0.0, (t1_interrupted_t - bargein_inject_t) * 1000.0)" in src
+    assert "max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0)" in src

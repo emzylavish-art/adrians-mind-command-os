@@ -162,3 +162,50 @@ def test_teardown_and_json_nan_guards_in_remaining_probes():
         assert "allow_nan=False" in src, f"missing allow_nan=False in {rel}"
         assert "mkdir(parents=True, exist_ok=True)" in src, f"missing mkdir in {rel}"
         assert "asyncio.gather(server_task, return_exceptions=True)" in src, f"missing server_task cleanup in {rel}"
+
+
+def test_cycle565_acoustic_bargein_and_pre_tts_resumption_guards(tmp_path):
+    ab = _load(
+        "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py",
+        "probe_acoustic_bargein_565",
+    )
+    pt = _load(
+        "scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py",
+        "probe_pre_tts_resumption_565",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    arr = np.ones(320, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="finite"):
+        ab._validate_finite("echo_db", 10**400, allow_negative=True)
+    with pytest.raises(ValueError, match="overflow"):
+        ab._load_clip_16k_f32(clip, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ab._load_clip_16k_f32(clip, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(ab.run_case("bad", arr, None, echo_db=10000.0))
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(ab.run_case("bad", arr, None, echo_delay_ms=1e308))
+
+    with pytest.raises(ValueError, match="finite"):
+        pt._validate_finite(10**400, "rt60_ms")
+    with pytest.raises(ValueError, match="overflow"):
+        pt._load_slice_at_sr(clip, 16000, 0.0, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        pt._silence(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        pt._build_reverb_rir(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        pt._StreamingEchoPath(16000, 10000.0, 40.0, 400.0, seed=1)
+    with pytest.raises(ValueError, match="wire_sr"):
+        asyncio.run(pt.run_pre_tts_resumption_profile("bad", clip, clip, 10, 0.0, 0.0, 0.0))
+
+    ab_src = (ROOT / "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py").read_text(encoding="utf-8")
+    pt_src = (ROOT / "scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py").read_text(encoding="utf-8")
+    assert "(bytes, bytearray, memoryview)" in ab_src
+    assert "(bytes, bytearray, memoryview)" in pt_src
+    assert "clip1_path.is_file()" in ab_src
+    assert "clip1.is_file()" in pt_src
+    assert "max(0.0, (acoustic_inter_t - t2_speech_start_t) * 1000.0)" in ab_src
+    assert "max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0)" in pt_src

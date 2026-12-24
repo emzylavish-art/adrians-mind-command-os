@@ -150,3 +150,48 @@ def test_ws_wire_switch_and_rapid_bargein_source_guardrails():
         assert "await asyncio.gather(server_task, return_exceptions=True)" in src, (
             f"missing awaited server_task cancel in {rel}"
         )
+
+
+def test_cycle565_wire_switch_probes_overflow_memoryview_and_clock_guards(tmp_path):
+    ws_hf = _load_mod(
+        "probe_wire_switch_hf_565",
+        "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py",
+    )
+    ws_mu = _load_mod(
+        "probe_wire_switch_mu_565",
+        "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    arr = np.ones(320, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="finite"):
+        ws_hf._validate_finite(10**400, "echo_db")
+    with pytest.raises(ValueError, match="overflow"):
+        ws_hf._load_clip_16k_f32(clip, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ws_hf._load_clip_16k_f32(clip, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(ws_hf.run_case("bad", arr, None, [16000], echo_db=10000.0))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(ws_hf.run_case("bad", arr, None, [10]))
+
+    with pytest.raises(ValueError, match="finite"):
+        ws_mu._validate_finite(10**400, "echo_db")
+    with pytest.raises(ValueError, match="overflow"):
+        ws_mu._load_clip_16k_f32(clip, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ws_mu._load_clip_16k_f32(clip, max_secs=0.1, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        asyncio.run(ws_mu.run_mid_utterance_case("bad", 16000, 8000, arr, None, echo_db=10000.0))
+    with pytest.raises(ValueError, match="chunk size"):
+        asyncio.run(ws_mu.run_mid_utterance_case("bad", 10, 8000, arr, None))
+
+    hf_src = (ROOT / "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py").read_text(encoding="utf-8")
+    mu_src = (ROOT / "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py").read_text(encoding="utf-8")
+    assert "(bytes, bytearray, memoryview)" in hf_src
+    assert "(bytes, bytearray, memoryview)" in mu_src
+    assert "clip1_path.is_file()" in hf_src
+    assert "clip1_path.is_file()" in mu_src
+    assert "max(0.0, (time.perf_counter() - t0) * 1000.0)" in hf_src
+    assert 'max(0.0, (st["switch_ack_t"] - st["switch_sent_t"]) * 1000.0)' in mu_src

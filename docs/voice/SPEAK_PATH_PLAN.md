@@ -3651,3 +3651,33 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 447.5 ms, `pipecat_ws`: 15.8 ms, `whisper_loop`: 2.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 82.4 ms).
 - **Honest scope note**: Cycle 564 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.8% < 90%; not pushed).
+
+### Cycle 565 (2026-12-24) — Harden Acoustic Barge-In, Resumption & Wire-Switch Pipecat WS Probes
+- **Fixes**:
+  1. `scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py`:
+     - Hardened `_validate_finite()` against `OverflowError` on huge `int` values (`OverflowError` -> `ValueError`).
+     - Guarded `max_secs * src_sr`, `pad_silence_s * 16000`, `10.0 ** (echo_db / 20.0)`, and `sr * echo_delay_ms / 1000.0` against float overflow / non-finite values.
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` (via `memoryview(...).cast("B")`), trimming odd trailing bytes before `np.frombuffer(..., np.int16)`.
+     - Clamped `detect_ms` and `t2_v2v_ms` to `>= 0.0`, and added `clip1_path.is_file()` / `clip2_path.is_file()` checks in `main()`.
+  2. `scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py`:
+     - Hardened `_validate_finite()`, `_load_slice_at_sr()`, `_silence()`, `_build_reverb_rir()`, `_StreamingEchoPath.__init__()`, and fail-fast `wire_sr * 0.020` / `bargein_trigger_bytes` validation against `OverflowError`/non-finite/zero results before fixture I/O.
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` with odd-byte trimming.
+     - Clamped `t1_stt_to_audio_ms`, `bargein_to_interrupted_ms`, and `t3_stt_to_audio_ms` to `>= 0.0`, and switched `main()` fixture checks from `.exists()` to `.is_file()`.
+  3. `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`:
+     - Hardened `_validate_finite()`, `_load_slice_at_sr()`, `_silence()`, `_build_reverb_rir()`, `_StreamingEchoPath.__init__()`, and fail-fast `wire_sr * 0.020` chunk-size validation against `OverflowError`/non-finite/zero results before fixture I/O.
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` with odd-byte trimming.
+     - Clamped `t2_v2v_ms` to `>= 0.0`, and added `clip1.is_file()` / `clip2.is_file()` fixture checks in `main()`.
+  4. `scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py`:
+     - Hardened `_validate_finite()`, `_load_clip_16k_f32()`, and fail-fast `10.0 ** (echo_db / 20.0)` / phase `chunk_samples > 0` validation before spawning `server_task`.
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` with odd-byte trimming.
+     - Clamped `rtt_ms`, `detect_ms`, and `t2_v2v_ms` to `>= 0.0`, and added `clip1_path.is_file()` / `clip2_path.is_file()` checks in `main()`.
+  5. `scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py`:
+     - Hardened `_validate_finite()`, `_load_clip_16k_f32()`, and fail-fast `10.0 ** (echo_db / 20.0)` / `start_sr` & `target_sr` `chunk_samples > 0` validation before spawning `server_task`.
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` with odd-byte trimming.
+     - Clamped `ack_rtt_ms`, `raw_bargein_ms`, and `t2_v2v_ms` to `>= 0.0`, and added `clip1_path.is_file()` / `clip2_path.is_file()` checks in `main()`.
+- **Tests**:
+  - Added `test_cycle565_bargein_to_resumption_overflow_memoryview_and_clock_guards` (`test_ws_reconnect_mode_resumption_probes.py`), `test_cycle565_acoustic_bargein_and_pre_tts_resumption_guards` (`test_ws_remaining_bargein_and_resumption_probes.py`), and `test_cycle565_wire_switch_probes_overflow_memoryview_and_clock_guards` (`test_ws_wire_switch_and_rapid_bargein_probes.py`).
+  - Targeted suites (3 files): **17/17 passed in 0.53 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 399.9 ms, `pipecat_ws`: 10.4 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 98.6 ms).
+- **Honest scope note**: Cycle 565 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 22% < 90%; not pushed).
