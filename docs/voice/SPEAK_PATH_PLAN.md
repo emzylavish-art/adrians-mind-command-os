@@ -2856,3 +2856,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 465.6 ms, `pipecat_ws` 11.4 ms, `whisper_loop` 2.2 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 104.9 ms).
 - **Honest scope note**: Cycle 512 unit tests run in Node on pure TypeScript voice state/guard modules (no real browser hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 12.5% < 90%; not pushed).
+
+### Cycle 513 — `speak-control.ts`, `live-transcript.ts` & `transcript-routing.ts` Hardening (Interrupt Teardown Isolation, Non-Finite Cap/Generation Guards & Control/BiDi Sanitization)
+- **Problem**:
+  - `src/lib/mind/voice/speak-control.ts`: `interruptMessageSpeak()` did not guard `sharedAudio.interrupt()` with `try/catch` or a null check, allowing a speaker teardown failure to throw out of barge-in/cutoff paths; `shouldIgnoreSpeakResult()` returned `false` for `Infinity === Infinity` or negative generations instead of failing closed.
+  - `src/lib/mind/voice/live-transcript.ts`: `clampLiveTranscript()` did not guard `max = NaN` (bypassing length capping), `max < 0` (slicing from the end), C1/BiDi override controls (`\u0080-\u009F`, `\u202A-\u202E`, `\u2066-\u2069`), or UTF-16 surrogate-pair splits / trailing whitespace at the cap boundary; `resolveLiveTranscriptDisplay()` did not guard nullish input; `shouldClearLiveTranscriptOnModeSwitch()` treated whitespace-only mode strings as active modes and did not trim surrounding whitespace.
+  - `src/lib/mind/voice/transcript-routing.ts`: `routeVoiceModeTranscript()` threw on nullish/non-string runtime inputs and routed control-only STT artifacts (e.g. `"\u0000\u0007\u001B"`) as `sendAsChatTurn: true`.
+- **Changes**:
+  - `src/lib/mind/voice/speak-control.ts`: Isolated `abortSpeak`, `speechSynthesis.cancel`, and `sharedAudio.interrupt` in guarded `try/catch` blocks; made `shouldIgnoreSpeakResult()` fail closed on non-finite or negative generations.
+  - `src/lib/mind/voice/live-transcript.ts`: Hardened `clampLiveTranscript()` with finite/positive `max` normalization, C1 + BiDi control stripping, UTF-16 surrogate-pair boundary protection, and trailing whitespace trimming; guarded `resolveLiveTranscriptDisplay()` against nullish input; trimmed mode strings in `shouldClearLiveTranscriptOnModeSwitch()`.
+  - `src/lib/mind/voice/transcript-routing.ts`: Guarded non-string runtime inputs and stripped C0/DEL/C1/BiDi controls before trimming and evaluating `sendAsChatTurn`.
+- **Tests**:
+  - `speak-control.test.ts` (+2), `live-transcript.test.ts` (+3), `transcript-routing.test.ts` (+2) — 7 new deterministic unit tests.
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice/speak-control.test.ts src/lib/mind/voice/live-transcript.test.ts src/lib/mind/voice/transcript-routing.test.ts src/lib/mind/voice/attack-pass.test.ts`: **26/26 passed across 4 suites in 0.55 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 468.3 ms, `pipecat_ws` 12.3 ms, `whisper_loop` 2.4 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 89.6 ms).
+- **Honest scope note**: Cycle 513 unit tests run in Node on pure TypeScript voice control/transcript modules (no real browser hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 12.7% < 90%; not pushed).

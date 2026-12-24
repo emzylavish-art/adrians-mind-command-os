@@ -15,10 +15,33 @@ describe("live transcript harden", () => {
     assert.equal(clampLiveTranscript(null), "");
   });
 
+  it("guards non-finite, zero, and negative max limits and strips C1/BiDi controls", () => {
+    assert.equal(clampLiveTranscript("a".repeat(MAX_LIVE_TRANSCRIPT_CHARS + 20), Number.NaN).length, MAX_LIVE_TRANSCRIPT_CHARS);
+    assert.equal(clampLiveTranscript("a".repeat(MAX_LIVE_TRANSCRIPT_CHARS + 20), Number.POSITIVE_INFINITY).length, MAX_LIVE_TRANSCRIPT_CHARS);
+    assert.equal(clampLiveTranscript("hello world", 0), "");
+    assert.equal(clampLiveTranscript("hello world", -5), "");
+    assert.equal(clampLiveTranscript("hello world", 5.9), "hello");
+    assert.equal(clampLiveTranscript("\u0085\u202Ehello\u2066"), "hello");
+  });
+
+  it("avoids splitting UTF-16 surrogate pairs and trims trailing whitespace at cap", () => {
+    assert.equal(clampLiveTranscript("ab😀cd", 3), "ab");
+    assert.equal(clampLiveTranscript("ab😀cd", 4), "ab😀");
+    assert.equal(clampLiveTranscript("hello   world", 7), "hello");
+  });
+
   it("prefers final over interim and clears on mode switch", () => {
     assert.equal(resolveLiveTranscriptDisplay({ interim: "hel", final: "hello" }), "hello");
     assert.equal(resolveLiveTranscriptDisplay({ interim: "hel", final: "" }), "hel");
+    assert.equal(resolveLiveTranscriptDisplay(null), "");
     assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct", "orchestrator"), true);
     assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct", "direct"), false);
+  });
+
+  it("normalizes whitespace when checking mode switches", () => {
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch(" direct ", "direct"), false);
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch("direct", "   "), false);
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch("   ", "orchestrator"), false);
+    assert.equal(shouldClearLiveTranscriptOnModeSwitch(" direct ", " orchestrator "), true);
   });
 });

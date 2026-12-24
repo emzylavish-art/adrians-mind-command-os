@@ -2,23 +2,35 @@ import type { SharedAudioOutput } from "./audio-output.ts";
 
 /** Cancel message-level Speak (TTS fetch + shared speaker + browser speechSynthesis). */
 export function interruptMessageSpeak(input: {
-  sharedAudio: SharedAudioOutput;
+  sharedAudio?: Pick<SharedAudioOutput, "interrupt"> | null;
   abortSpeak?: AbortController | null;
   speechSynthesis?: { cancel: () => void } | null;
 }): void {
+  if (!input) return;
   try {
     input.abortSpeak?.abort();
   } catch {
     /* ignore */
   }
   try {
-    input.speechSynthesis?.cancel();
+    if (typeof input.speechSynthesis?.cancel === "function") {
+      input.speechSynthesis.cancel();
+    }
   } catch {
     /* ignore */
   }
-  input.sharedAudio.interrupt();
+  try {
+    if (typeof input.sharedAudio?.interrupt === "function") {
+      input.sharedAudio.interrupt();
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 export function shouldIgnoreSpeakResult(generation: number, activeGeneration: number, aborted: boolean): boolean {
-  return aborted || generation !== activeGeneration;
+  if (aborted) return true;
+  if (!Number.isFinite(generation) || !Number.isFinite(activeGeneration)) return true;
+  if (generation < 0 || activeGeneration < 0) return true;
+  return generation !== activeGeneration;
 }
