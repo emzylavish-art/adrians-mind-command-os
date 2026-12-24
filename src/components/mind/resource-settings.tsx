@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, type ResourcePolicy } from "@/lib/mind/resource-policy";
-import { filterResourceOperations, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
+import { exportResourceOperationsCsv, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
 
-type Operation = { operation_id: string; provider: string; model: string; status: string; estimated_usd_micros: number | null; calculated_usd_micros: number | null; pricing_revision: string | null; created_at?: unknown; usage?: unknown };
+type Operation = { operation_id: string; provider: string; model: string; status: string; estimated_usd_micros: number | string | null; calculated_usd_micros: number | string | null; pricing_revision: string | null; created_at?: unknown; usage?: unknown };
 /** Owner key remounts the form and invalidates responses from an earlier account. */
 export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string | null; accessToken?: string | null }) {
   const [policy, setPolicy] = useState<ResourcePolicy | null>(null);
@@ -24,6 +24,18 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
   }, [prices]);
   const visibleOperations = useMemo(() => filterResourceOperations(operations, usageWindow), [operations, usageWindow]);
   const usageSummary = useMemo(() => summarizeResourceOperations(visibleOperations), [visibleOperations]);
+  const downloadUsageCsv = useCallback(() => {
+    if (!visibleOperations.length) return;
+    const file = new Blob([exportResourceOperationsCsv(visibleOperations)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `resource-operations-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }, [visibleOperations]);
   const load = useCallback(async () => {
     if (!ownerKey) return;
     const generation = ++epoch.current;
@@ -80,17 +92,20 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
             </select>
           </label>
         </div>
-        <p className="text-xs text-muted">Summarizes {usageSummary.operationCount} matching operations from at most the 100 newest records returned by the server. Not a complete history or verified invoice.</p>
+        <p className="text-xs text-muted">Summarizes {usageSummary.operationCount} matching operations from at most the 100 newest records returned by the server. Not a complete history or verified invoice. CSV costs are exact micro-USD values; import high-digit values as text in spreadsheets to preserve precision. Unknown fields are marked unknown.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={!visibleOperations.length} onClick={downloadUsageCsv}>Download {visibleOperations.length} matching records as CSV</button>
+        </div>
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Reported tokens</p><strong>{usageSummary.reportedTokenCount.toLocaleString()}</strong><p>{usageSummary.reportedTokenOperations} operations with complete token counts · {usageSummary.unknownTokenCount} unknown</p></article>
-          <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Estimated cost</p><strong>${(usageSummary.estimatedUsdMicros / 1_000_000).toFixed(6)}</strong><p>{usageSummary.estimatedOperationCount} priced or free operations · {usageSummary.unknownEstimateCount} unknown</p></article>
-          <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Calculated cost</p><strong>${(usageSummary.calculatedUsdMicros / 1_000_000).toFixed(6)}</strong><p>{usageSummary.calculatedOperationCount} operations with a calculated value · provider billing unverified</p></article>
+          <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Estimated cost</p><strong>{formatResourceUsdMicros(usageSummary.estimatedUsdMicros)}</strong><p>{usageSummary.estimatedOperationCount} priced or free operations · {usageSummary.unknownEstimateCount} unknown</p></article>
+          <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Calculated cost</p><strong>{formatResourceUsdMicros(usageSummary.calculatedUsdMicros)}</strong><p>{usageSummary.calculatedOperationCount} operations with a calculated value · provider billing unverified</p></article>
           <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Provider operations</p><strong>{usageSummary.operationCount.toLocaleString()}</strong><p>Results are account-scoped and limited to the returned ledger page.</p></article>
         </div>
       </section>
       <details><summary className="min-h-11 content-center cursor-pointer">Recent provider operations ({visibleOperations.length} in this window)</summary>
         {visibleOperations.length ? <ul className="mt-2 space-y-2 text-sm">{visibleOperations.slice(0, 12).map((operation) => <li key={operation.operation_id} className="rounded-panel border border-line p-2"><strong>{operation.provider}</strong> · {operation.model} · {operation.status}
-          <p>Estimate: {operation.estimated_usd_micros === null ? "unknown" : `$${(Number(operation.estimated_usd_micros) / 1_000_000).toFixed(6)}`} · Calculated: {operation.calculated_usd_micros === null ? "unknown" : `$${(Number(operation.calculated_usd_micros) / 1_000_000).toFixed(6)}`} · billing unverified</p>
+          <p>Estimate: {formatResourceCost(operation.estimated_usd_micros) ?? "unknown"} · Calculated: {formatResourceCost(operation.calculated_usd_micros) ?? "unknown"} · billing unverified</p>
           {typeof operation.created_at === "string" && Number.isFinite(Date.parse(operation.created_at)) ? <time dateTime={operation.created_at}>{new Date(operation.created_at).toLocaleString()}</time> : <span>Timestamp unavailable</span>}
           {operation.pricing_revision ? <p>Price revision: {operation.pricing_revision}</p> : null}
         </li>)}</ul> : <p className="mt-2 text-muted">No operation records fall within this window.</p>}
