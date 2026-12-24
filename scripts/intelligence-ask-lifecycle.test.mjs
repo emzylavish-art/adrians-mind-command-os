@@ -14,7 +14,7 @@ test("Intelligence prevents duplicate asks and ignores old-owner streaming and r
   const pending = new Promise((r) => { resolve = r; });
   const replies = [], busy = [], drafts = [], receipts = [];
   const owner = { current: "owner-a" }, request = { current: 0 }, flight = { current: false };
-  const context = { ask: "question", onAsk: (_text, callback) => { calls++; stream = callback; return pending; }, askBusy: false, askFlight: flight, askRequest: request, askOwner: owner, ownerId: "owner-a", workspace: { halted: false }, pairingStatus: "unavailable", eveComputerDecision: () => ({ kind: "none" }), setAskBusy: (value) => busy.push(value), setAskReply: (value) => replies.push(value), setAsk: (value) => drafts.push(value), setReceipts: (value) => receipts.push(value), fetch: async () => ({ ok: true, json: async () => ({ ok: true, receipt: { id: "receipt" } }) }) };
+  const context = { ask: "question", onAsk: (_text, callback) => { calls++; stream = callback; return pending; }, askBusy: false, askFlight: flight, askRequest: request, askOwner: owner, ownerId: "owner-a", workspace: { halted: false }, pairingStatus: "unavailable", eveComputerDecision: () => ({ kind: "none" }), setAskBusy: (value) => busy.push(value), setAskReply: (value) => replies.push(value), setAsk: (value) => drafts.push(value), setReceipts: (value) => receipts.push(value), parseEveReceipts: body => body.ok === true && body.receipts.every(row => row && typeof row.id === "string" && typeof row.state === "string" && typeof row.action === "string" && typeof row.detail === "string") ? body.receipts : null, receiptWriteEpoch: { current: 0 }, setReceiptListStatus: () => {}, fetch: async () => ({ ok: true, json: async () => ({ ok: true, receipt: { id: "receipt", state: "EXECUTED", action: "ask-eve", detail: "fixture" } }) }) };
   const ask = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
   const event = { preventDefault() {} };
   const first = ask(event); await ask(event);
@@ -40,7 +40,7 @@ test("Intelligence retains normal replies and serializes computer-control refusa
     let resolveReceipt, calls = 0, receiptCalls = 0;
     const held = new Promise((resolve) => { resolveReceipt = resolve; });
     const replies = [], busy = [], drafts = [], receipts = [];
-    const context = { ask: "question", onAsk: async (_text, show) => { calls++; show("streamed"); return { ok: true, text: "final" }; }, askBusy: false, askFlight: { current: false }, askRequest: { current: 0 }, askOwner: { current: "owner" }, ownerId: "owner", workspace: { halted: false }, pairingStatus: "unavailable", eveComputerDecision: () => refusal ? { kind: "refused", message: "Nothing moved." } : { kind: "none" }, setAskBusy: (value) => busy.push(value), setAskReply: (value) => replies.push(value), setAsk: (value) => drafts.push(value), setReceipts: (update) => receipts.push(update([])), fetch: async (_url, options) => { receiptCalls++; const body = JSON.parse(options.body); if (refusal && body.action === "computer-control") await held; return { ok: true, json: async () => ({ ok: true, receipt: { id: "receipt" } }) }; } };
+    const context = { ask: "question", onAsk: async (_text, show) => { calls++; show("streamed"); return { ok: true, text: "final" }; }, askBusy: false, askFlight: { current: false }, askRequest: { current: 0 }, askOwner: { current: "owner" }, ownerId: "owner", workspace: { halted: false }, pairingStatus: "unavailable", eveComputerDecision: () => refusal ? { kind: "refused", message: "Nothing moved." } : { kind: "none" }, setAskBusy: (value) => busy.push(value), setAskReply: (value) => replies.push(value), setAsk: (value) => drafts.push(value), setReceipts: (update) => receipts.push(update([])), parseEveReceipts: body => body.ok === true && body.receipts.every(row => row && typeof row.id === "string" && typeof row.state === "string" && typeof row.action === "string" && typeof row.detail === "string") ? body.receipts : null, receiptWriteEpoch: { current: 0 }, setReceiptListStatus: () => {}, fetch: async (_url, options) => { receiptCalls++; const body = JSON.parse(options.body); if (refusal && body.action === "computer-control") await held; return { ok: true, json: async () => ({ ok: true, receipt: { id: "receipt", state: "EXECUTED", action: "ask-eve", detail: "fixture" } }) }; } };
     const ask = new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
     const event = { preventDefault() {} };
     const first = ask(event);
@@ -77,4 +77,29 @@ test("Intelligence answer playback does not start for a different owner", async 
   resolveTurn({ ok: true, text: "old answer" });
   assert.equal((await result).ok, false);
   assert.equal(playback, 0); assert.equal(shown, 0);
+});
+
+test("EVE keeps answers while rejecting malformed or unconfirmed recorded receipts", async () => {
+  const ts = await import("typescript"); const source = readFileSync(new URL("../src/components/mind/eve-workbench.tsx", import.meta.url), "utf8");
+  const file = ts.createSourceFile("eve-workbench.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX); let fn, parser;
+  function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "askEve") fn = node; if (ts.isFunctionDeclaration(node) && node.name?.text === "parseEveReceipts") parser = node; ts.forEachChild(node, visit); } visit(file); assert.ok(fn); assert.ok(parser);
+  const js = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const parseEveReceipts = new Function(`${js(parser.getText(file))};return parseEveReceipts;`)(); const code = js(`const target = ${fn.getText(file)};`);
+  const valid = { id: "id", state: "EXECUTED", action: "ask-eve", detail: "shown" };
+  for (const refusal of [false, true]) for (const body of [{ ok: true, receipt: valid }, { receipt: valid }, { ok: true, receipt: { id: "id", state: {} } }, null]) {
+    let rows = [valid], status = "ready"; const replies = [], epoch = { current: 0 };
+    const ctx = { ask: "question", onAsk: async () => ({ ok: true, text: "answer" }), askBusy: false, askFlight: { current: false }, askRequest: { current: 0 }, askOwner: { current: "owner" }, ownerId: "owner", workspace: { halted: false }, pairingStatus: "unavailable", eveComputerDecision: () => refusal ? { kind: "refused", message: "Nothing moved." } : { kind: "none" }, setAskBusy: () => {}, setAskReply: value => replies.push(value), setAsk: () => {}, setReceipts: update => { rows = update(rows); }, parseEveReceipts, receiptWriteEpoch: epoch, setReceiptListStatus: value => { status = value; }, fetch: async () => ({ ok: body !== null, json: async () => body }) };
+    await new Function(...Object.keys(ctx), `${code};return target;`)(...Object.values(ctx))({ preventDefault() {} });
+    assert.equal(replies.at(-1), refusal ? "Nothing moved." : "answer"); assert.deepEqual(rows, [valid]); assert.equal(status, body?.ok === true && body.receipt === valid ? "ready" : "unavailable"); assert.equal(epoch.current, body?.ok === true && body.receipt === valid ? 0 : 1);
+  }
+});
+
+test("a queued receipt state update cannot insert into a different owner", async () => {
+  const ts = await import("typescript"); const source = readFileSync(new URL("../src/components/mind/eve-workbench.tsx", import.meta.url), "utf8"); const file = ts.createSourceFile("eve-workbench.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX); let fn;
+  function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === "askEve") fn = node; if (!fn) ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
+  const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let update; const owner = { current: "owner-a" }, request = { current: 0 }, receipt = { id: "receipt", state: "EXECUTED", action: "ask-eve", detail: "answer" };
+  const ctx = { ask: "question", onAsk: async () => ({ ok: true, text: "answer" }), askBusy: false, askFlight: { current: false }, askRequest: request, askOwner: owner, ownerId: "owner-a", workspace: { halted: false }, pairingStatus: "unavailable", eveComputerDecision: () => ({ kind: "none" }), setAskBusy: () => {}, setAskReply: () => {}, setAsk: () => {}, setReceipts: value => { update = value; }, parseEveReceipts: body => body.ok === true ? body.receipts : null, receiptWriteEpoch: { current: 0 }, setReceiptListStatus: () => {}, fetch: async () => ({ ok: true, json: async () => ({ ok: true, receipt }) }) };
+  await new Function(...Object.keys(ctx), `${code};return target;`)(...Object.values(ctx))({ preventDefault() {} }); assert.ok(update);
+  owner.current = "owner-b"; request.current++; const existing = [{ id: "new-owner" }]; assert.equal(update(existing), existing);
 });

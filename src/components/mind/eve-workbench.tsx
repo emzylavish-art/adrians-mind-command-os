@@ -56,7 +56,7 @@ function parseEveReceipts(body: unknown): EveReceipt[] | null {
   if (!body || typeof body !== "object") return null;
   const value = body as Record<string, unknown>;
   if (value.ok !== true || !Array.isArray(value.receipts)) return null;
-  return value.receipts.every((row: unknown) => row && typeof row === "object" && ["id", "state", "action", "detail"].every((key) => typeof (row as Record<string, unknown>)[key] === "string")) ? value.receipts as EveReceipt[] : null;
+  return value.receipts.every((row: unknown) => row && typeof row === "object" && ["id", "state", "action", "detail"].every((key) => typeof (row as Record<string, unknown>)[key] === "string") && Boolean((row as EveReceipt).id.trim())) ? value.receipts as EveReceipt[] : null;
 }
 
 type PaperclipView = {
@@ -179,6 +179,7 @@ export function EveWorkbench({
   const [receipts, setReceipts] = useState<EveReceipt[]>([]);
   const [receiptListStatus, setReceiptListStatus] = useState<ReceiptListStatus>("checking");
   const [receiptListAttempt, setReceiptListAttempt] = useState(0);
+  const receiptWriteEpoch = useRef(0);
   const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
   const pairedComputer = pairingStatus === "paired";
   useEffect(() => {
@@ -202,6 +203,7 @@ export function EveWorkbench({
 
   useEffect(() => {
     let canceled = false;
+    const writeEpoch = receiptWriteEpoch.current;
     setReceiptListStatus(ownerId ? "checking" : "sign-in");
     if (!ownerId) return () => { canceled = true; };
     void fetch("/api/mind/receipts", {
@@ -216,11 +218,15 @@ export function EveWorkbench({
         return { status: rows ? "ready" as const : "unavailable" as const, rows };
       })
       .then(({ status, rows }) => {
-        if (canceled) return;
-        if (rows) setReceipts((current) => canceled ? current : [...current, ...rows.filter((row) => !current.some((item) => item.id === row.id))].slice(0, 8));
+        if (canceled || writeEpoch !== receiptWriteEpoch.current) return;
+        if (rows) setReceipts((current) => {
+          if (canceled || writeEpoch !== receiptWriteEpoch.current) return current;
+          const seen = new Set(current.map((item) => item.id));
+          return [...current, ...rows.filter((row) => { if (seen.has(row.id)) return false; seen.add(row.id); return true; })].slice(0, 8);
+        });
         setReceiptListStatus(status);
       })
-      .catch(() => { if (!canceled) setReceiptListStatus("unavailable"); });
+      .catch(() => { if (!canceled && writeEpoch === receiptWriteEpoch.current) setReceiptListStatus("unavailable"); });
     return () => { canceled = true; };
   }, [ownerId, receiptListAttempt]);
 
@@ -326,7 +332,7 @@ export function EveWorkbench({
       if (decision.kind !== "none") {
         setAskReply(decision.message);
         const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-        if (current() && recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+        if (current()) { const receipt = parseEveReceipts({ ok: recorded?.ok, receipts: [recorded?.receipt] })?.[0]; if (receipt) setReceipts((prev) => current() ? [receipt, ...prev.filter((item) => item.id !== receipt.id)].slice(0, 8) : prev); else { receiptWriteEpoch.current++; setReceiptListStatus("unavailable"); } }
         return;
       }
       setAskReply("EVE is answering.");
@@ -337,7 +343,7 @@ export function EveWorkbench({
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
       const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-      if (current() && recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      if (current()) { const receipt = parseEveReceipts({ ok: recorded?.ok, receipts: [recorded?.receipt] })?.[0]; if (receipt) setReceipts((prev) => current() ? [receipt, ...prev.filter((item) => item.id !== receipt.id)].slice(0, 8) : prev); else { receiptWriteEpoch.current++; setReceiptListStatus("unavailable"); } }
     } catch {
       if (current()) setAskReply("EVE did not finish that reply. Nothing was marked complete.");
     } finally {
@@ -414,7 +420,7 @@ export function EveWorkbench({
           </div>
           <div className="mt-3" data-testid="eve-receipts">
             <p className="text-xs uppercase tracking-wide text-muted">Receipts</p>
-            <p className="mt-1 text-sm text-muted" role="status">{receiptListStatus === "checking" ? "Checking account receipts…" : receiptListStatus === "sign-in" ? "Sign in to check account receipts." : receiptListStatus === "unavailable" ? "Account receipts could not be checked. The list may be incomplete." : receipts.length === 0 ? "No account receipts were reported." : "Recent account receipts"}</p>
+            <p className="mt-1 text-sm text-muted" role="status">{receiptListStatus === "checking" ? "Checking account receipts…" : receiptListStatus === "sign-in" ? "Sign in to check account receipts." : receiptListStatus === "unavailable" ? "Account receipts may be incomplete. Check them again." : receipts.length === 0 ? "No account receipts were reported." : "Recent account receipts"}</p>
             {receiptListStatus === "unavailable" && <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setReceiptListAttempt((attempt) => attempt + 1)}>Retry receipt check</button>}
             {receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
           </div>

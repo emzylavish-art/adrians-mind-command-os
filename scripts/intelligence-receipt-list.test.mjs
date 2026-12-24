@@ -19,15 +19,16 @@ const effectCode = transpile(`const target = ${effect.getText(file)};`);
 const receipt = (id) => ({ id, state: "EXECUTED", action: "ask-eve", detail: id });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 function setup(response, ownerId = "owner") {
-  let rows = [], status; let pending = response; const fetch = () => pending;
-  const run = new Function("ownerId", "setReceipts", "setReceiptListStatus", "fetch", "parseEveReceipts", `${effectCode}; return target;`)(ownerId, (value) => { rows = typeof value === "function" ? value(rows) : value; }, (value) => { status = value; }, fetch, parse);
+  let rows = [], status; let pending = response; const fetch = () => pending; const receiptWriteEpoch = { current: 0 };
+  const run = new Function("ownerId", "setReceipts", "setReceiptListStatus", "fetch", "parseEveReceipts", "receiptWriteEpoch", `${effectCode}; return target;`)(ownerId, (value) => { rows = typeof value === "function" ? value(rows) : value; }, (value) => { status = value; }, fetch, parse, receiptWriteEpoch);
   const cleanup = run();
-  return { cleanup, retry(next) { pending = next; return run(); }, get rows() { return rows; }, get status() { return status; }, add(row) { rows = [row, ...rows]; } };
+  return { cleanup, retry(next) { pending = next; return run(); }, get rows() { return rows; }, get status() { return status; }, add(row) { rows = [row, ...rows]; }, failWrite() { receiptWriteEpoch.current++; status = "unavailable"; } };
 }
 
 test("receipt parsing rejects malformed responses", () => {
   assert.equal(parse({ ok: false, receipts: [] }), null);
   assert.equal(parse({ ok: true, receipts: [{ id: "x" }] }), null);
+  assert.equal(parse({ ok: true, receipts: [{ ...receipt("x"), id: " " }] }), null);
   assert.deepEqual(parse({ ok: true, receipts: [receipt("x")] }), [receipt("x")]);
 });
 
@@ -65,4 +66,10 @@ test("retry preserves returned receipts and reports a later successful check", a
   await flush(); assert.equal(state.status, "ready"); assert.deepEqual(state.rows.map((row) => row.id), ["recorded", "older"]);
   assert.match(source, /receiptListStatus === "unavailable" && <button[^>]+onClick=\{\(\) => setReceiptListAttempt/);
   assert.match(source, /\[ownerId, receiptListAttempt\]/);
+});
+
+test("a list started before an unconfirmed write cannot clear the warning", async () => {
+  let resolve; const held = new Promise(r => { resolve = r; }); const state = setup(held); state.add(receipt("existing")); state.failWrite();
+  resolve({ ok: true, json: async () => ({ ok: true, receipts: [] }) }); await flush(); assert.equal(state.status, "unavailable"); assert.deepEqual(state.rows.map(row => row.id), ["existing"]);
+  state.cleanup(); state.retry(Promise.resolve({ ok: true, json: async () => ({ ok: true, receipts: [receipt("x"), receipt("x")] }) })); await flush(); assert.equal(state.status, "ready"); assert.deepEqual(state.rows.map(row => row.id), ["existing", "x"]);
 });
