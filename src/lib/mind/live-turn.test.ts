@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CHAT_DISCONNECT_REPLY, consumeMindTurn, prepareTurnId, shouldStoreReply, STOPPED_REPLY } from "./live-turn.ts";
+import { CHAT_DISCONNECT_REPLY, checkTurnReceipt, consumeMindTurn, prepareTurn, prepareTurnId, shouldStoreReply, STOPPED_REPLY } from "./live-turn.ts";
 import { CHAT_TIMEOUT_REPLY } from "./turn-timeouts.ts";
 import { prepareRetry } from "./transcript.ts";
 import { emptyWorkspace } from "./workspace.ts";
+
+function oversizedBody(limit: number) {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? limit : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  return { body, get reads() { return reads; }, get canceled() { return canceled; } };
+}
 
 describe("live turn", () => {
   it("takes its send ID from the server even when client and server clocks disagree", async () => {
@@ -14,6 +27,31 @@ describe("live turn", () => {
       return Response.json({ operationId: serverId });
     });
     assert.equal(id, serverId);
+  });
+
+  it("cancels an oversized send-preparation response before parsing", async () => {
+    const oversized = oversizedBody(16_000);
+    await assert.rejects(prepareTurn("/turn", {}, new AbortController().signal, async () => new Response(oversized.body, { status: 200 })), /response was too large/i);
+    assert.equal(oversized.reads, 2);
+    assert.equal(oversized.canceled, true);
+  });
+
+  it("cancels an oversized send receipt without implying a resend", async () => {
+    const oversized = oversizedBody(256_000);
+    await assert.rejects(checkTurnReceipt("/receipt", "operation", {}, undefined, async () => new Response(oversized.body, { status: 200 })), /too large.*No message was resent/i);
+    assert.equal(oversized.reads, 2);
+    assert.equal(oversized.canceled, true);
+  });
+
+  it("ignores oversized error metadata and keeps the safe HTTP status message", async () => {
+    const oversized = oversizedBody(64_000);
+    const result = await consumeMindTurn({
+      url: "/turn", body: {}, headers: {}, signal: new AbortController().signal, onDelta: () => {},
+      fetchImpl: async () => new Response(oversized.body, { status: 401, headers: { "content-type": "application/json" } }),
+    });
+    assert.deepEqual(result, { ok: false, error: "Sign in is required.", code: "auth_required" });
+    assert.equal(oversized.reads, 2);
+    assert.equal(oversized.canceled, true);
   });
 
   it("shows deltas and commits only the finished reply", async () => {
