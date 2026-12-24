@@ -188,6 +188,56 @@ def test_stub_llm_tts_non_dict_metadata_invalid_frame_id_and_callable_guards():
     asyncio.run(run())
 
 
+def test_cycle557_loop_overflow_unicode_and_non_str_text_guards():
+    import asyncio
+    from pipecat.frames.frames import InterimTranscriptionFrame, InterruptionFrame, TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    import loop as wl
+
+    # _valid_cut_id handles arbitrary-precision ints without OverflowError
+    huge = 10**400
+    assert wl._valid_cut_id(huge) == huge
+    assert wl._valid_cut_id(True) is None
+    assert wl._valid_cut_id(float("nan")) is None
+
+    # _parse_finite_float / _parse_finite_int reject bool and non-ASCII Unicode digits
+    assert wl._parse_finite_float(True, 0.2) == 0.2  # type: ignore[arg-type]
+    assert wl._parse_finite_float("٣.5", 0.2) == 0.2
+    assert wl._parse_finite_int(True, 5) == 5  # type: ignore[arg-type]
+    assert wl._parse_finite_int("٣", 5) == 5
+
+    # _BurstPlayTracker handles huge ints without OverflowError
+    b = wl._BurstPlayTracker(idle_reset_s=huge)  # type: ignore[arg-type]
+    assert b.idle_reset_s == 0.1
+    b.add(huge, 0.02)  # type: ignore[arg-type]
+    b.add(0.0, huge)  # type: ignore[arg-type]
+    assert b.burst_audio_s == 0.0
+    b.add(0.0, 0.05)
+    assert b.interrupt(huge) == (None, None)  # type: ignore[arg-type]
+
+    # StubLLM handles huge frame.id and non-str text without crashing
+    llm = wl.StubLLM()
+    llm.reset(huge)
+    assert llm.cut_below_id == huge
+
+    async def run():
+        out = []
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+        llm.push_frame = _push
+        itf = InterimTranscriptionFrame(text="ok", user_id="u", timestamp="0")
+        itf.text = None  # type: ignore[assignment]
+        itf.id = huge + 1
+        await llm.process_frame(itf, FrameDirection.DOWNSTREAM)
+        intr = InterruptionFrame()
+        intr.id = huge + 2
+        await llm.process_frame(intr, FrameDirection.UPSTREAM)
+        assert llm.cut_below_id == huge + 2
+        assert any(isinstance(f, InterimTranscriptionFrame) for f in out)
+
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

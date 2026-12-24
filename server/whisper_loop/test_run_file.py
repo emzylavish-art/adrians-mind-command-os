@@ -165,3 +165,31 @@ def test_run_file_rejects_invalid_numeric_args():
         asyncio.run(loop.run_file("/nonexistent.pcm", vad_trail_s=-1.0))
     with pytest.raises(ValueError, match="bargein_after_s"):
         asyncio.run(loop.run_file("/nonexistent.pcm", bargein_after_s=float("inf")))
+
+
+def test_cycle557_run_file_overflow_rate_bounds_and_odd_pcm(monkeypatch, tmp_path):
+    import pytest
+
+    for k in ("VS_WHISPER_STT", "VS_WHISPER_TTS", "VS_WHISPER_LLM", "VS_VAD", "VS_ECHO_GUARD"):
+        monkeypatch.delenv(k, raising=False)
+
+    # Empty/invalid pcm_path, out-of-range sample_rate (< 100 or > 1_000_000), and huge-int overflow
+    with pytest.raises(ValueError, match="pcm_path"):
+        asyncio.run(loop.run_file("   "))
+    with pytest.raises(ValueError, match="sample_rate"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", sample_rate=25))
+    with pytest.raises(ValueError, match="sample_rate"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", sample_rate=2_000_000))
+    with pytest.raises(ValueError, match="tail_s"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", tail_s=10**400))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="vad_trail_s"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", vad_trail_s=10**400))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="bargein_after_s"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", bargein_after_s=10**400))  # type: ignore[arg-type]
+
+    # Odd-byte PCM file + huge VS_SIM_ECHO_DB must not raise ValueError or OverflowError
+    monkeypatch.setenv("VS_SIM_ECHO_DB", "99999")
+    pcm = tmp_path / "odd_silence.pcm"
+    pcm.write_bytes(b"\x00\x00" * (24000 // 10) + b"\x00")
+    out = asyncio.run(asyncio.wait_for(loop.run_file(str(pcm), paced=False, tail_s=0.1), timeout=20))
+    assert out["mode"] == "whisper_loop"

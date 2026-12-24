@@ -3491,3 +3491,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 422.3 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.3 ms).
 - **Honest scope note**: Cycle 556 tests run locally on Python `server/whisper_loop/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.2% < 90%; not pushed).
+
+
+### Cycle 557 (2026-12-24) — Harden Whisper Loop Orchestrator & Profile Guards
+- **Fixes**:
+  1. `server/whisper_loop/loop_profile.py`:
+     - Normalized `setting()` env-var names with `name.strip()` before checking `os.environ` and `PROFILES[prof]` so leading/trailing whitespace cannot silently miss configured overrides.
+  2. `server/whisper_loop/loop.py`:
+     - Hardened `_valid_cut_id()` to accept arbitrary-precision `int` directly without calling `math.isfinite()` (preventing `OverflowError` on huge integers) while still rejecting `bool` and non-finite `float`.
+     - Hardened `_parse_finite_float()` and `_parse_finite_int()` to reject `bool` and non-ASCII Unicode digits (`isascii()`) and catch `OverflowError`.
+     - Added `_finite_float()` and `_finite_nonneg_float()` helpers and hardened `_BurstPlayTracker` (`__init__`, `add()`, `interrupt()`) against `OverflowError` on huge integers.
+     - Guarded `_reply()` and `StubLLM.process_frame()` against non-`str` `frame.text` on `InterimTranscriptionFrame` / transcript frames.
+     - Hardened `run_file()`: validated `pcm_path` as non-empty `str | os.PathLike`; bounded `sample_rate` to `[100, 1_000_000]` Hz (preventing `step == 0` `range()` crash below 50 Hz and OOM on huge rates); guarded `tail_s`, `vad_trail_s`, and `bargein_after_s` against huge-int `OverflowError`; bounded `VS_SIM_ECHO_DB` (`[-200, 120]`), `VS_SIM_ECHO_DELAY_MS` (`[0, 30000]`), `VS_SIM_ECHO_RT60_MS` (`[0, 30000]`), and `VS_VAD_TRAIL_S` (`[0, 600]`); guarded `on_out()` `TTSAudioRawFrame` byte/sample-rate/channel math against `ZeroDivisionError` and non-bytes buffers; and trimmed trailing odd byte on loaded 16-bit PCM files before `np.frombuffer(..., dtype=np.int16)`.
+- **Tests**:
+  - Added `test_cycle557_setting_strips_name_whitespace` (`server/whisper_loop/test_loop_profile.py`), `test_cycle557_loop_overflow_unicode_and_non_str_text_guards` (`server/whisper_loop/test_whisper_loop.py`), and `test_cycle557_run_file_overflow_rate_bounds_and_odd_pcm` (`server/whisper_loop/test_run_file.py`).
+  - Targeted suite (`test_loop_profile.py`, `test_whisper_loop.py`, `test_run_file.py`): **25/25 passed in 2.49 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 387.5 ms, `pipecat_ws`: 16.4 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 1.1 ms, `whisper_loop_fast`: 74.8 ms).
+- **Honest scope note**: Cycle 557 tests run locally on Python `server/whisper_loop/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.4% < 90%; not pushed).

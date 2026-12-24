@@ -53,3 +53,11 @@ def test_invalid_setting_name_rejected():
     for bad in ("", "   ", None, 123, ["VS_WHISPER_PREFIX"]):
         with pytest.raises(ValueError):
             setting(bad)  # type: ignore[arg-type]
+
+
+def test_cycle557_setting_strips_name_whitespace(monkeypatch):
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "fast")
+    monkeypatch.delenv("VS_WHISPER_PREFIX", raising=False)
+    assert setting("  VS_WHISPER_PREFIX  ") == "1"
+    monkeypatch.setenv("VS_WHISPER_PREFIX", "0")
+    assert setting("  VS_WHISPER_PREFIX  ") == "0"

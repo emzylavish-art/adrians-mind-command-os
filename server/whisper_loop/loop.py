@@ -68,14 +68,14 @@ def _parse_finite_float(
     max_val: float | None = None,
     strict_min: bool = False,
 ) -> float | None:
-    if raw is None:
+    if raw is None or isinstance(raw, bool):
         return default
     s = str(raw).strip()
-    if not s:
+    if not s or not s.isascii():
         return default
     try:
         v = float(s)
-    except ValueError:
+    except (ValueError, OverflowError):
         return default
     if not math.isfinite(v):
         return default
@@ -93,10 +93,10 @@ def _parse_finite_int(
     min_val: int | None = None,
     max_val: int | None = None,
 ) -> int:
-    if raw is None:
+    if raw is None or isinstance(raw, bool):
         return default
     s = str(raw).strip()
-    if not s:
+    if not s or not s.isascii():
         return default
     try:
         v = int(s)
@@ -110,11 +110,30 @@ def _parse_finite_int(
 
 
 def _valid_cut_id(val: object) -> int | None:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float) and math.isfinite(val):
+        return int(val)
+    return None
+
+
+def _finite_float(val: object) -> float | None:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
-    if not math.isfinite(val):
+    try:
+        v = float(val)
+    except OverflowError:
         return None
-    return int(val)
+    return v if math.isfinite(v) else None
+
+
+def _finite_nonneg_float(val: object) -> float | None:
+    v = _finite_float(val)
+    if v is None or v < 0.0:
+        return None
+    return v
 
 
 def _note_fallback(role: str, reason: str) -> None:
@@ -184,7 +203,9 @@ EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.f
 
 def _reply(src: Frame) -> TextFrame:
     """Reply tagged with the id of the transcript frame it answers (cancel-by-turn)."""
-    reply = TextFrame(text=f"[whisper-llm] {src.text}")
+    raw_text = getattr(src, "text", "")
+    txt = raw_text if isinstance(raw_text, str) else ""
+    reply = TextFrame(text=f"[whisper-llm] {txt}")
     src_id = _valid_cut_id(getattr(src, "id", None))
     if src_id is not None:
         reply.metadata[TURN_SRC_KEY] = src_id
@@ -239,9 +260,11 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, InterimTranscriptionFrame):
             await self.push_frame(frame, direction)
+            raw_text = getattr(frame, "text", None)
             if (not self._early_reply_live()
                     and (fid is None or fid >= self.cut_below_id)
-                    and len(frame.text.split()) >= EARLY_START_WORDS):
+                    and isinstance(raw_text, str)
+                    and len(raw_text.split()) >= EARLY_START_WORDS):
                 if fid is not None:
                     self.early_src_id = fid
                 await self.push_frame(_reply(frame), direction)
@@ -540,14 +563,8 @@ class _BurstPlayTracker:
     """
 
     def __init__(self, idle_reset_s: float = 0.1):
-        self.idle_reset_s = (
-            float(idle_reset_s)
-            if not isinstance(idle_reset_s, bool)
-            and isinstance(idle_reset_s, (int, float))
-            and math.isfinite(idle_reset_s)
-            and idle_reset_s >= 0.0
-            else 0.1
-        )
+        idle = _finite_nonneg_float(idle_reset_s)
+        self.idle_reset_s = idle if idle is not None else 0.1
         self.play_clock = 0.0
         self.burst_audio_s = 0.0
         self.in_burst = False
@@ -560,33 +577,24 @@ class _BurstPlayTracker:
         self.in_burst = False
 
     def add(self, now: float, dur: float) -> None:
-        if (
-            isinstance(now, bool)
-            or isinstance(dur, bool)
-            or not isinstance(now, (int, float))
-            or not isinstance(dur, (int, float))
-            or not (math.isfinite(now) and math.isfinite(dur))
-            or dur <= 0.0
-        ):
+        now_f = _finite_float(now)
+        dur_f = _finite_float(dur)
+        if now_f is None or dur_f is None or dur_f <= 0.0:
             return
-        if not self.in_burst and self.play_clock > 0.0 and now > self.play_clock + self.idle_reset_s:
+        if not self.in_burst and self.play_clock > 0.0 and now_f > self.play_clock + self.idle_reset_s:
             self.burst_audio_s = 0.0
-        pstart = max(self.play_clock, now)
-        self.play_clock = pstart + dur
-        self.burst_audio_s += dur
+        pstart = max(self.play_clock, now_f)
+        self.play_clock = pstart + dur_f
+        self.burst_audio_s += dur_f
 
     def interrupt(self, t_int: float) -> tuple[float | None, float | None]:
-        if (
-            isinstance(t_int, bool)
-            or not isinstance(t_int, (int, float))
-            or not math.isfinite(t_int)
-            or self.burst_audio_s <= 0.0
-        ):
+        t_f = _finite_float(t_int)
+        if t_f is None or self.burst_audio_s <= 0.0:
             self.in_burst = False
             return None, None
-        queued = max(0.0, self.play_clock - t_int)
+        queued = max(0.0, self.play_clock - t_f)
         heard = max(0.0, self.burst_audio_s - queued)
-        self.play_clock = min(self.play_clock, t_int)
+        self.play_clock = min(self.play_clock, t_f)
         self.in_burst = False
         return heard, queued
 
@@ -604,24 +612,29 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     reach AudioFrameOut after it. TTS is paced at playback rate here (no real output
     transport yet), so speech is still going out when the bargein lands."""
     import asyncio
+    import os
     import time
 
     from pipecat.frames.frames import EndFrame, InputAudioRawFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame, VADUserStoppedSpeakingFrame
     from pipecat.workers.runner import WorkerRunner
 
-    if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) or sample_rate <= 0:
-        raise ValueError(f"sample_rate must be a positive int, got {sample_rate!r}")
-    if isinstance(tail_s, bool) or not isinstance(tail_s, (int, float)) or not math.isfinite(tail_s) or tail_s < 0:
+    if not isinstance(pcm_path, (str, os.PathLike)) or not os.fspath(pcm_path) or (isinstance(pcm_path, str) and not pcm_path.strip()):
+        raise ValueError(f"pcm_path must be a non-empty path, got {pcm_path!r}")
+    if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) or sample_rate < 100 or sample_rate > 1_000_000:
+        raise ValueError(f"sample_rate must be an int in [100, 1000000], got {sample_rate!r}")
+    tail_f = _finite_nonneg_float(tail_s)
+    if tail_f is None:
         raise ValueError(f"tail_s must be a finite non-negative number, got {tail_s!r}")
-    if isinstance(vad_trail_s, bool) or not isinstance(vad_trail_s, (int, float)) or not math.isfinite(vad_trail_s) or vad_trail_s < 0:
+    tail_s = tail_f
+    vad_trail_f = _finite_nonneg_float(vad_trail_s)
+    if vad_trail_f is None:
         raise ValueError(f"vad_trail_s must be a finite non-negative number, got {vad_trail_s!r}")
-    if bargein_after_s is not None and (
-        isinstance(bargein_after_s, bool)
-        or not isinstance(bargein_after_s, (int, float))
-        or not math.isfinite(bargein_after_s)
-        or bargein_after_s < 0
-    ):
-        raise ValueError(f"bargein_after_s must be None or a finite non-negative number, got {bargein_after_s!r}")
+    vad_trail_s = vad_trail_f
+    if bargein_after_s is not None:
+        bargein_f = _finite_nonneg_float(bargein_after_s)
+        if bargein_f is None:
+            raise ValueError(f"bargein_after_s must be None or a finite non-negative number, got {bargein_after_s!r}")
+        bargein_after_s = bargein_f
 
     preload = preload_models()
     seen: dict[str, Any] = {"first_audio_t": None, "audio_bytes": 0, "texts": []}
@@ -632,16 +645,16 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     # opt-in simulated speaker echo (VS_SIM_ECHO_DB, VS_SIM_ECHO_DELAY_MS): modeled playback is mixed
     # back into the fed mic audio at that gain and delay. SIMULATED echo, not a real room or speaker.
     sim_ref = None
-    sim_db = _parse_finite_float(setting("VS_SIM_ECHO_DB"), None)
+    sim_db = _parse_finite_float(setting("VS_SIM_ECHO_DB"), None, min_val=-200.0, max_val=120.0)
     if sim_db is not None:
         from echo_cancel import PlaybackRef
         sim_ref = PlaybackRef()
         sim_gain = 10 ** (sim_db / 20.0)
-        _delay_ms = _parse_finite_float(setting("VS_SIM_ECHO_DELAY_MS", "60"), 60.0, min_val=0.0)
+        _delay_ms = _parse_finite_float(setting("VS_SIM_ECHO_DELAY_MS", "60"), 60.0, min_val=0.0, max_val=30000.0)
         sim_delay = (_delay_ms if _delay_ms is not None else 60.0) / 1000.0
         # optional room reverb (VS_SIM_ECHO_RT60_MS): direct path + exponentially decaying noise tail,
         # fixed seed, energy-normalised so VS_SIM_ECHO_DB stays the total echo level (cycle 077)
-        _rt60_ms = _parse_finite_float(setting("VS_SIM_ECHO_RT60_MS", "0"), 0.0, min_val=0.0)
+        _rt60_ms = _parse_finite_float(setting("VS_SIM_ECHO_RT60_MS", "0"), 0.0, min_val=0.0, max_val=30000.0)
         sim_rt60 = (_rt60_ms if _rt60_ms is not None else 0.0) / 1000.0
         sim_ir = None
         sim_ir_fft = None
@@ -681,10 +694,18 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 first_audio_ev.set()
             if seen.get("bargein_t") is not None:
                 seen["frames_after_bargein"] = seen.get("frames_after_bargein", 0) + 1
-            seen["audio_bytes"] += len(frame.audio)
-            dur = len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
-            seen["audio_s"] = seen.get("audio_s", 0.0) + dur
-            burst.add(now, dur)
+            audio_bytes = memoryview(frame.audio).nbytes if isinstance(frame.audio, (bytes, bytearray, memoryview)) else 0
+            seen["audio_bytes"] += audio_bytes
+            sr = getattr(frame, "sample_rate", None)
+            ch = getattr(frame, "num_channels", None)
+            if (
+                audio_bytes > 0
+                and isinstance(sr, int) and not isinstance(sr, bool) and sr > 0
+                and isinstance(ch, int) and not isinstance(ch, bool) and ch > 0
+            ):
+                dur = audio_bytes / (2 * sr * ch)
+                seen["audio_s"] = seen.get("audio_s", 0.0) + dur
+                burst.add(now, dur)
         elif isinstance(frame, TranscriptionFrame):
             seen["texts"].append(frame.text)
         elif isinstance(frame, InterruptionFrame):
@@ -722,6 +743,8 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     runner = WorkerRunner(handle_sigint=False)
     with open(pcm_path, "rb") as _f:
         pcm = _f.read()
+    if len(pcm) & 1:
+        pcm = pcm[:-1]
     step = sample_rate * 2 * 20 // 1000
 
     if off:  # real VAD: feed 16 kHz (Silero), add trailing silence, no injected stop
@@ -729,7 +752,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
         if sample_rate != 16000:
             x = np.interp(np.arange(0, len(x), sample_rate / 16000.0), np.arange(len(x)), x)
-        _trail_override = _parse_finite_float(setting("VS_VAD_TRAIL_S"), None, min_val=0.0)
+        _trail_override = _parse_finite_float(setting("VS_VAD_TRAIL_S"), None, min_val=0.0, max_val=600.0)
         if _trail_override is not None:  # longer trailing mic silence, e.g. to feed a reply's echo back
             vad_trail_s = _trail_override
         x = np.concatenate([x, np.zeros(int(16000 * vad_trail_s))])
