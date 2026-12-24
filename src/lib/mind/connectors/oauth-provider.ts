@@ -50,8 +50,44 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<{
   status: number;
   json: () => Promise<unknown>;
   text: () => Promise<string>;
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
   headers?: { get(name: string): string | null };
 }>;
+
+export const MAX_OAUTH_JSON_BYTES = 128_000;
+
+/** OAuth token/revocation payloads are small; cap them before JSON parsing or token handling. */
+export async function readBoundedOAuthJson(response: Awaited<ReturnType<FetchLike>>): Promise<unknown> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_OAUTH_JSON_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("OAuth response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    if (response.body === undefined) return response.json();
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_OAUTH_JSON_BYTES) throw new Error("OAuth response exceeded the configured size limit.");
+    return JSON.parse(text) as unknown;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_OAUTH_JSON_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("OAuth response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
 
 export type TokenAuthStyle = "basic" | "body" | "basic_and_body" | "public";
 export type RevokeStyle = "none" | "notion_basic" | "form_token" | "github_basic" | "slack_auth_revoke";
@@ -262,7 +298,7 @@ export async function exchangeAuthorizationCode(
   let json: Record<string, unknown> | null = null;
   let bodyTimedOut = false;
   try {
-    json = (await response.json()) as Record<string, unknown> | null;
+    json = await readBoundedOAuthJson(response) as Record<string, unknown> | null;
   } catch (caught) {
     bodyTimedOut = response.ok && ((caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError"));
@@ -522,7 +558,7 @@ export async function revocationSucceeded(style: RevokeStyle, response: Awaited<
   if (style === "slack_auth_revoke") {
     let result: { ok?: unknown; revoked?: unknown } | null = null;
     try {
-      result = await response.json() as { ok?: unknown; revoked?: unknown } | null;
+      result = await readBoundedOAuthJson(response) as { ok?: unknown; revoked?: unknown } | null;
     } catch (caught) {
       if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
         // Our own 10 s deadline aborted the revoke body read: an upstream

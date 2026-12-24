@@ -37,6 +37,28 @@ test("expired token renews once, retains exact account and rotates encrypted ref
   assert.equal(calls, 1);
 });
 
+test("oversized OAuth refresh reply is bounded and does not falsely mark the grant revoked", async () => {
+  setup();
+  storeAccessToken({ ownerId: "owner", connector: "google_drive", accessToken: "old-access", refreshToken: "old-refresh", expiresAt: new Date(0).toISOString(), scopes: "drive.readonly" });
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 128_000 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(20_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "google_drive", env, fetch: async () => new Response(stream, { status: 200 }) as never });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, false);
+  assert.equal(getAccessToken("owner", "google_drive"), "old-access");
+  assert.equal(getRefreshToken("owner", "google_drive"), "old-refresh");
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("rejected refresh persists reconnect state and does not loop on subsequent access", async () => {
   setup();
   storeAccessToken({ ownerId: "owner", connector: "notion", workspaceId: "A", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() });
