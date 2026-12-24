@@ -4,12 +4,26 @@ import {
   editImagineImage,
   generateImagineImages,
   GROK_IMAGINE_MODEL,
+  MAX_IMAGINE_RESPONSE_BYTES,
   normalizeImaginePrompt,
   parseImagineCommand,
 } from "./imagine.ts";
 
 const TINY_PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function oversizedImagineResponse(status: number) {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_IMAGINE_RESPONSE_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  return { response: new Response(body, { status, headers: { "content-type": "application/json" } }), get reads() { return reads; }, get canceled() { return canceled; } };
+}
 
 describe("imagine prompt helpers", () => {
   it("normalizes and rejects empty prompts", () => {
@@ -222,6 +236,34 @@ describe("adversarial: imagine download SSRF", () => {
 });
 
 describe("imagine circuit breaker", () => {
+  it("cancels oversized generation/edit JSON and preserves HTTP outage classification", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const circuits = new CircuitRegistry({ failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:img-size:media:imagine";
+    const generatedReply = oversizedImagineResponse(200);
+    const generated = await generateImagineImages({ prompt: "a red circle", n: 1 }, {
+      skipSpendControls: true, apiKey: "k", circuits, circuitKey: key,
+      fetchImpl: async () => generatedReply.response,
+    });
+    assert.equal(generated.ok, false);
+    if (!generated.ok) assert.match(generated.error, /response exceeded the supported size/i);
+    assert.equal(generatedReply.reads, 2);
+    assert.equal(generatedReply.canceled, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an oversized 2xx is an answered shape defect");
+
+    const image = `data:image/png;base64,${TINY_PNG_B64}`;
+    const failedReply = oversizedImagineResponse(503);
+    const edited = await editImagineImage({ prompt: "make it blue", imageDataUrl: image }, {
+      skipSpendControls: true, apiKey: "k", circuits, circuitKey: key,
+      fetchImpl: async () => failedReply.response,
+    });
+    assert.equal(edited.ok, false);
+    if (!edited.ok) assert.equal(edited.status, 503);
+    assert.equal(failedReply.reads, 2);
+    assert.equal(failedReply.canceled, true);
+    assert.equal(circuits.snapshot(key)?.state, "open", "an oversized 503 still counts as an outage");
+  });
+
   it("refuses without calling xAI while the owner breaker is open, and closes on a healthy generation", async () => {
     const { CircuitRegistry } = await import("../integration-resilience.ts");
     let clock = 8_000_000;

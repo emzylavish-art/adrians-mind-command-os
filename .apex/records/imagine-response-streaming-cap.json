@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Grok Imagine generation and edit replies can contain several large base64 images, but must still be bounded during stream reads before JSON parsing and image extraction.",
+  "constraints": "Allow the existing maximum of four images at the documented data-URL size, preserve dispatch/usage settlement, timeout outage classification, Retry-After, and half-open breaker settlement for answered shape defects.",
+  "sourceOfTruth": "src/lib/mind/media/imagine.ts; src/lib/mind/media/imagine.test.ts; src/lib/mind/mcp/http-body.ts; src/lib/mind/media/types.ts; docs/integrations/resilience.md.",
+  "scope": "Use the shared capped-body reader for generation and edit JSON with a bound of MAX_DATA_URL_CHARS * MAX_IMAGES_PER_TURN + 512 KB; reject/cancel over-limit payloads and settle the breaker according to the HTTP status.",
+  "acceptanceCriteria": [
+    "Generation and edit replies are limited during streaming to four documented maximum data URLs plus bounded metadata.",
+    "Oversized streams are canceled before parsing; 2xx shape defects resolve the breaker while retryable HTTP statuses remain outages.",
+    "Existing timeout and billing semantics, focused Imagine tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "Both Grok Imagine generation and edit JSON now use readCappedBody at MAX_DATA_URL_CHARS * MAX_IMAGES_PER_TURN + 512,000 bytes (7.7 MB). Overflow is canceled before parsing; 2xx shape failures release the circuit and 408/429/5xx preserve outage/Retry-After behavior. JSON-only test transports retain compatibility. Added oversized generation/edit stream and breaker-classification coverage.",
+    "files": [
+      "src/lib/mind/media/imagine.ts",
+      "src/lib/mind/media/imagine.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/imagine.test.ts -> 18 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "At the maximum configured image count and per-image output size, the response may approach the 7.7 MB cap. If the provider adds more metadata, the explicit cap should be revisited alongside bounded image count and data-URL acceptance rules."
+}
