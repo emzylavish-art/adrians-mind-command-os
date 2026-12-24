@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ChatRetryReview, type RetryReviewTarget } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -497,7 +497,7 @@ export function ChatPane({
               scheduledChatIds={scheduledChatIds}
               onOpen={onPick}
               onAction={onConversationAction}
-              extras={(ids) => (active && ids.length === 1 && ids[0] === active.id ? [{ label: "Download text transcript", onPick: () => onExport(true) }, { label: "Download transcript JSON with attachments", onPick: () => onExport(false) }] : [])}
+              extras={(ids) => (active && ids.length === 1 && ids[0] === active.id ? [{ label: "Download text transcript", onPick: () => onExport(true) }, { label: "Download transcript JSON (may contain attachment references)", onPick: () => onExport(false) }] : [])}
             />
           )}
         </div>
@@ -541,6 +541,7 @@ export function ChatPane({
               <div data-testid="chat-activity-detail"><ChatRailStatusDetails agentActivity={agentActivity} recentTasks={recentTasks} /></div>
             </details>
             <p className="text-sm text-muted">Only a configured provider can be selected. Another provider is not substituted.</p>
+            {active && <ChatTranscriptReview key={active.id} chat={active} />}
             <ConversationComparison chats={chats} activeId={active?.id} onOpen={onPick} />
            <div className="mt-2">
              <ConversationStylePicker personalityId={personalityId} customPersonality={customPersonality} onChange={onPersonalityChange} onCustomStyleSelect={onCustomPersonalityChange} disabled={!active || busy} />

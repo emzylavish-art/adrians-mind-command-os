@@ -22,7 +22,7 @@ import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches, chatTranscriptText, requestTranscriptDownload } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
@@ -647,6 +647,7 @@ function humanAction(action: string) {
     delete_chat: "Chat deleted",
     export: "Archive exported",
     export_chat: "Chat exported",
+    export_chat_request: "Chat download requested",
     rename_chat: "Chat renamed",
     workspace_lookup: "Workspace lookup",
     research_refused: "Research refused",
@@ -3959,18 +3960,12 @@ const controlsPopoverAnchor = useCallback(() => {
       setError(packed.error);
       return;
     }
-    const plain = active.messages.map((message) => {
-      const speaker = message.role === "user" ? "You" : [message.provider, message.model].filter(Boolean).join(" · ") || "Assistant";
-      return `${speaker}
-${message.content}`;
-    }).join("\n\n");
-    const blob = new Blob([textOnly ? plain : packed.json], { type: textOnly ? "text/plain;charset=utf-8" : "application/json" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = textOnly ? packed.filename.replace(/\.json$/, ".txt") : packed.filename;
-    link.click();
-    URL.revokeObjectURL(link.href);
-    setWs((prev) => pushAudit(prev, "export_chat", active.id, packed.filename));
+    const plain = textOnly ? chatTranscriptText(active) : "";
+    const filename = textOnly ? packed.filename.replace(/\.json$/, ".txt") : packed.filename;
+    const requested = requestTranscriptDownload(textOnly ? plain : packed.json, filename, textOnly ? "text/plain;charset=utf-8" : "application/json");
+    if (!requested) { setError("The transcript download could not be requested. Try again or review the text in Chat settings."); return; }
+    setNotice("Transcript download requested. Check browser downloads; saving is not confirmed here.");
+    setWs((prev) => pushAudit(prev, "export_chat_request", active.id, filename));
   }
 
   function runLookup(query: string) {
@@ -7103,7 +7098,7 @@ ${message.content}`;
                   setNavOpen(false);
                 }}
                 onAction={runConversationAction}
-                extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON with attachments", onPick: () => exportActive() }] : [])}
+                extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON (may contain attachment references)", onPick: () => exportActive() }] : [])}
               />
             </div>
           )}
@@ -7703,7 +7698,7 @@ ${message.content}`;
                           scheduledChatIds={ws.schedules.flatMap((job) => job.chatId ? [job.chatId] : [])}
                          onOpen={(id) => { setActiveId(id); setView("chat"); }}
                          onAction={runConversationAction}
-                         extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON with attachments", onPick: () => exportActive() }] : [])}
+                         extras={(ids) => (ids.length === 1 && ids[0] === activeId ? [{ label: "Download text transcript", onPick: () => exportActive(true) }, { label: "Download transcript JSON (may contain attachment references)", onPick: () => exportActive() }] : [])}
                        />
                       </div>
                     ) : null}
