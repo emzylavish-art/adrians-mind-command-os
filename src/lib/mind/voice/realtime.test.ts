@@ -96,4 +96,52 @@ describe("realtime voice helpers", () => {
       assert.equal(bad.ok, false);
     }
   });
+  it("rejects CRLF/control apiKeys before fetch, clamps extreme timeoutMs, and guards invalid WS subprotocol tokens", async () => {
+    let fetchCalls = 0;
+    const badMint = await mintRealtimeClientSecret({
+      apiKey: "key\r\nX-Injected: 1",
+      fetch: (async () => {
+        fetchCalls += 1;
+        return new Response();
+      }) as typeof fetch,
+    });
+    assert.equal(badMint.ok, false);
+    if (!badMint.ok) assert.match(badMint.error, /XAI_API_KEY/);
+
+    const badStt = await transcribeWithXai({
+      apiKey: "key\nX-Injected: 1",
+      bytes: new Uint8Array([1, 2]).buffer,
+      fetch: (async () => {
+        fetchCalls += 1;
+        return new Response();
+      }) as typeof fetch,
+    });
+    assert.equal(badStt.ok, false);
+    assert.equal(fetchCalls, 0);
+
+    assert.deepEqual(browserWsProtocols("bad token"), []);
+    assert.deepEqual(browserWsProtocols("tok,extra"), []);
+    assert.deepEqual(browserWsProtocols("tok\r\nbad"), []);
+
+    const clampedMint = await mintRealtimeClientSecret({
+      apiKey: "test-key-not-for-production",
+      timeoutMs: 1e15,
+      fetch: (async (_url, init) => {
+        assert.equal(init?.signal?.aborted, false);
+        return new Response(JSON.stringify({ value: "tok,comma" }), { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(clampedMint.ok, false);
+
+    const clampedStt = await transcribeWithXai({
+      apiKey: "test-key-not-for-production",
+      bytes: new Uint8Array([1, 2]).buffer,
+      timeoutMs: 1e15,
+      fetch: (async (_url, init) => {
+        assert.equal(init?.signal?.aborted, false);
+        return new Response(JSON.stringify({ text: "ok" }), { status: 200 });
+      }) as typeof fetch,
+    });
+    assert.equal(clampedStt.ok, true);
+  });
 });

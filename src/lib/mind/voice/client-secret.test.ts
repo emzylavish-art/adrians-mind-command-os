@@ -92,4 +92,32 @@ describe("mintRealtimeClientSecret", () => {
       assert.equal(result.expiresAt, 0);
     }
   });
+  it("clamps oversized/sub-ms timeoutMs and rejects ephemeral tokens with whitespace, commas, or control chars", async () => {
+    for (const timeoutMs of [0.5, 1e15]) {
+      const ok = await mintRealtimeClientSecret({
+        env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+        timeoutMs,
+        fetchImpl: async (_url, init) => {
+          assert.equal(init?.signal?.aborted, false);
+          return new Response(JSON.stringify({ value: "tok-ok", expires_at: 999 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      });
+      assert.equal(ok.ok, true);
+    }
+
+    for (const badToken of ["tok with space", "tok,comma", "tok\r\ninjected", "\u0000\u202e"]) {
+      const bad = await mintRealtimeClientSecret({
+        env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ value: badToken, expires_at: 999 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      });
+      assert.equal(bad.ok, false);
+    }
+  });
 });

@@ -3793,3 +3793,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 575.1 ms, `pipecat_ws`: 14.9 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 182.5 ms).
 - **Honest scope note**: Cycle 571 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 24.6% < 90%; not pushed).
+
+### Cycle 572 — Harden Voice Client-Secret, Realtime, STT & ListenGuard Guards (2026-12-24, 20261224T172717Z)
+- **Scope**: Audited TypeScript speak-path auth/STT/session-guard modules under `src/lib/mind/voice/` (`client-secret.ts`, `realtime.ts`, `stt.ts`, `listen-guard.ts`) and fixed verified `AbortSignal.timeout` overflow/underflow, CRLF/control API-key header injection, RFC 6455 WebSocket subprotocol token, and generation-overflow bugs:
+  1. `src/lib/mind/voice/client-secret.ts`: clamped `normalizeTimeoutMs()` to `[1, 120_000]` ms (preventing sub-1ms `0.5 -> 0` instant abort, `>= 2^31` Node `TimeoutOverflowWarning` 1ms clamp, and `> 2^32-1` `RangeError`); stripped control chars and rejected ephemeral `record.value` tokens containing control chars, whitespace, or commas illegal in `Sec-WebSocket-Protocol`.
+  2. `src/lib/mind/voice/realtime.ts`: clamped `normalizeTimeoutMs()` to `[1, 120_000]` ms in both `mintRealtimeClientSecret()` and `transcribeWithXai()`; added `normalizeApiKey()` to reject CRLF/control-char keys before calling `fetch` (avoiding misleading network-unreachable errors); hardened `browserWsProtocols()` and `mintRealtimeClientSecret()` to reject tokens containing whitespace, commas, or control chars that cause `new WebSocket(url, protocols)` `SyntaxError`.
+  3. `src/lib/mind/voice/stt.ts`: clamped `normalizeTimeoutMs()` to `[1, 120_000]` ms and rejected CRLF/control-char `apiKey` values before invoking `fetchImpl`.
+  4. `src/lib/mind/voice/listen-guard.ts`: guarded `generation` against `Number.MAX_SAFE_INTEGER` overflow in `begin()` (wrapping to `0` before incrementing, matching `spam-guard.ts`).
+- **Tests**:
+  - Added 3 targeted regression tests across `src/lib/mind/voice/client-secret.test.ts`, `src/lib/mind/voice/realtime.test.ts`, and `src/lib/mind/voice/stt.test.ts`.
+  - Targeted 4-file sweep (`client-secret`, `realtime`, `stt`, `listen-guard`): **24/24 passed in 231 ms** (0 failures, 0 skips).
+  - Full `src/lib/mind/voice/*.test.ts` sweep (38 suites): **211/211 passed in 817 ms** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 499.2 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 1.3 ms, `whisper_loop_fast`: 136.3 ms).
+- **Honest scope note**: Cycle 572 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 24.8% < 90%; not pushed).

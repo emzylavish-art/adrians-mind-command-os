@@ -1,10 +1,13 @@
 import { resolveVoiceApiKey } from "./keys.ts";
+import { stripControlChars } from "./limits.ts";
 
 export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 const DEFAULT_EXPIRES_SECONDS = 300;
 const MIN_EXPIRES_SECONDS = 10;
 const MAX_EXPIRES_SECONDS = 3600;
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_TIMEOUT_MS = 120_000;
+const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F\s,]/;
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
@@ -38,7 +41,7 @@ function normalizeTimeoutMs(raw: number | undefined): number {
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
     return DEFAULT_TIMEOUT_MS;
   }
-  return Math.floor(raw);
+  return Math.max(1, Math.min(MAX_TIMEOUT_MS, Math.trunc(raw)));
 }
 
 /**
@@ -92,8 +95,10 @@ export async function mintRealtimeClientSecret(input: {
     return { ok: false, error: "Voice secret service returned a response that could not be read." };
   }
   const record = payload as { value?: unknown; expires_at?: unknown };
-  const value = typeof record.value === "string" ? record.value.trim() : "";
-  if (!value) return { ok: false, error: "Voice secret service returned no token." };
+  const value = typeof record.value === "string" ? stripControlChars(record.value).trim() : "";
+  if (!value || INVALID_WS_TOKEN_RE.test(value)) {
+    return { ok: false, error: "Voice secret service returned no token." };
+  }
   const expiresAt =
     typeof record.expires_at === "number" && Number.isFinite(record.expires_at) && record.expires_at > 0
       ? record.expires_at

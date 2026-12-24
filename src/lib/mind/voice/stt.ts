@@ -6,6 +6,8 @@ import { audioMimeBase, isAllowedAudioMime, sanitizeAudioFilename } from "./voic
 export const STT_URL = "https://api.x.ai/v1/stt";
 export const STT_MODEL = "grok-voice-transcribe-2.0";
 const DEFAULT_STT_TIMEOUT_MS = 30_000;
+const MAX_STT_TIMEOUT_MS = 120_000;
+const HEADER_CONTROL_RE = /[\u0000-\u001F\u007F]/;
 
 export type SttResult =
   | { ok: true; text: string; duration: number | null }
@@ -15,7 +17,7 @@ function normalizeTimeoutMs(raw: number | undefined): number {
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
     return DEFAULT_STT_TIMEOUT_MS;
   }
-  return Math.floor(raw);
+  return Math.max(1, Math.min(MAX_STT_TIMEOUT_MS, Math.trunc(raw)));
 }
 
 export async function transcribeWavBytes(input: {
@@ -27,7 +29,9 @@ export async function transcribeWavBytes(input: {
   timeoutMs?: number;
 }): Promise<SttResult> {
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
-  if (!apiKey) return { ok: false, error: "No speech key is configured. Nothing was transcribed." };
+  if (!apiKey || HEADER_CONTROL_RE.test(apiKey)) {
+    return { ok: false, error: "No speech key is configured. Nothing was transcribed." };
+  }
   if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength === 0) {
     return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
   }

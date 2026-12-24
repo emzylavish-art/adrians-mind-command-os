@@ -94,4 +94,31 @@ describe("stt", () => {
       assert.equal(result.duration, null);
     }
   });
+  it("rejects CRLF/control apiKeys before calling fetchImpl and clamps oversized/sub-ms timeoutMs", async () => {
+    let called = false;
+    const badKey = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "test-key\r\nX-Evil: 1",
+      fetchImpl: async () => {
+        called = true;
+        return new Response();
+      },
+    });
+    assert.equal(badKey.ok, false);
+    assert.equal(called, false);
+    if (!badKey.ok) assert.match(badKey.error, /No speech key/);
+
+    for (const timeoutMs of [0.5, 1e15]) {
+      const ok = await transcribeWavBytes({
+        bytes: new Uint8Array([1, 2]),
+        apiKey: "test-key",
+        timeoutMs,
+        fetchImpl: async (_url, init) => {
+          assert.equal(init?.signal?.aborted, false);
+          return new Response(JSON.stringify({ text: "clamped ok" }), { status: 200 });
+        },
+      });
+      assert.equal(ok.ok, true);
+    }
+  });
 });

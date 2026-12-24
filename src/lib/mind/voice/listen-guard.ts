@@ -14,6 +14,9 @@ export function createListenGuard(): ListenGuard {
     begin() {
       if (busy) return false;
       busy = true;
+      if (!Number.isSafeInteger(generation) || generation < 0 || generation >= Number.MAX_SAFE_INTEGER) {
+        generation = 0;
+      }
       generation += 1;
       return true;
     },

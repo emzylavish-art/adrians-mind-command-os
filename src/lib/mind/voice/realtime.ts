@@ -9,10 +9,20 @@ const MIN_EXPIRES_SECONDS = 10;
 const MAX_EXPIRES_SECONDS = 3600;
 const DEFAULT_SECRET_TIMEOUT_MS = 15_000;
 const DEFAULT_STT_TIMEOUT_MS = 30_000;
+const MAX_TIMEOUT_MS = 120_000;
+const HEADER_CONTROL_RE = /[\u0000-\u001F\u007F]/;
+const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F\s,]/;
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
   | { ok: false; error: string };
+
+function normalizeApiKey(raw: string | undefined): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || HEADER_CONTROL_RE.test(trimmed)) return "";
+  return trimmed;
+}
 
 function normalizeExpiresSeconds(raw: number | undefined): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_EXPIRES_SECONDS;
@@ -21,7 +31,7 @@ function normalizeExpiresSeconds(raw: number | undefined): number {
 
 function normalizeTimeoutMs(raw: number | undefined, fallback: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return fallback;
-  return Math.floor(raw);
+  return Math.max(1, Math.min(MAX_TIMEOUT_MS, Math.trunc(raw)));
 }
 
 function formatHttpStatus(status: number): string {
@@ -37,7 +47,8 @@ export function realtimeWsUrl(model = DEFAULT_REALTIME_MODEL): string {
 
 export function browserWsProtocols(ephemeralValue: string): string[] {
   const normalized = typeof ephemeralValue === "string" ? stripControlChars(ephemeralValue).trim() : "";
-  return normalized ? [`xai-client-secret.${normalized}`] : [];
+  if (!normalized || INVALID_WS_TOKEN_RE.test(normalized)) return [];
+  return [`xai-client-secret.${normalized}`];
 }
 
 export async function mintRealtimeClientSecret(input: {
@@ -46,7 +57,7 @@ export async function mintRealtimeClientSecret(input: {
   expiresSeconds?: number;
   timeoutMs?: number;
 }): Promise<ClientSecretResult> {
-  const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  const apiKey = normalizeApiKey(input.apiKey);
   if (!apiKey) {
     return {
       ok: false,
@@ -75,7 +86,7 @@ export async function mintRealtimeClientSecret(input: {
     }
     const record = payload as { value?: unknown; expires_at?: unknown };
     const value = typeof record.value === "string" ? stripControlChars(record.value).trim() : "";
-    if (!value) {
+    if (!value || INVALID_WS_TOKEN_RE.test(value)) {
       return { ok: false, error: "The realtime client-secret response had no value. Live voice is not connected." };
     }
     const expiresAt =
@@ -95,7 +106,7 @@ export async function transcribeWithXai(input: {
   filename?: string;
   timeoutMs?: number;
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
-  const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  const apiKey = normalizeApiKey(input.apiKey);
   if (!apiKey) {
     return {
       ok: false,
