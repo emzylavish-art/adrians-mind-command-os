@@ -341,33 +341,11 @@ async def run_pre_tts_resumption_profile(
                 nonlocal chunks_dropped
                 t0 = time.perf_counter()
                 idx = 0
-                for off in range(0, len(full_pcm), chunk_bytes):
-                    chunk = full_pcm[off : off + chunk_bytes]
-                    if len(chunk) < chunk_bytes:
-                        chunk = chunk + bytes(chunk_bytes - len(chunk))
-                    target = t0 + idx * 0.020
-                    idx += 1
-                    if jitter_ms > 0:
-                        target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
-                    dt = target - time.perf_counter()
-                    if dt > 0:
-                        await asyncio.sleep(dt)
-                    # Advance local speaker playback and room echo before simulated uplink packet drop
-                    mixed_chunk = _mix_echo(chunk)
-                    if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
-                        chunks_dropped += 1
-                        continue
-                    if one_way_ms > 0 and idx == 1:
-                        await asyncio.sleep(one_way_ms / 1000.0)
-                    await ws.send(mixed_chunk)
-                stream_done.set()
-
-                # In hands-free echo mode, keep streaming mic frames (carrying reverberant
-                # speaker echo) until Turn-2 playback completes so EchoCancelIn and
-                # AcousticBargeIn are genuinely exercised under Turn-2 echo.
-                if echo_path is not None:
-                    zero_chunk = bytes(chunk_bytes)
-                    while not recv_done.is_set():
+                try:
+                    for off in range(0, len(full_pcm), chunk_bytes):
+                        chunk = full_pcm[off : off + chunk_bytes]
+                        if len(chunk) < chunk_bytes:
+                            chunk = chunk + bytes(chunk_bytes - len(chunk))
                         target = t0 + idx * 0.020
                         idx += 1
                         if jitter_ms > 0:
@@ -376,14 +354,42 @@ async def run_pre_tts_resumption_profile(
                         if dt > 0:
                             await asyncio.sleep(dt)
                         # Advance local speaker playback and room echo before simulated uplink packet drop
-                        mixed_chunk = _mix_echo(zero_chunk)
+                        mixed_chunk = _mix_echo(chunk)
                         if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                             chunks_dropped += 1
                             continue
+                        if one_way_ms > 0 and idx == 1:
+                            await asyncio.sleep(one_way_ms / 1000.0)
                         try:
                             await ws.send(mixed_chunk)
                         except websockets.exceptions.ConnectionClosed:
-                            break
+                            return
+                    stream_done.set()
+
+                    # In hands-free echo mode, keep streaming mic frames (carrying reverberant
+                    # speaker echo) until Turn-2 playback completes so EchoCancelIn and
+                    # AcousticBargeIn are genuinely exercised under Turn-2 echo.
+                    if echo_path is not None:
+                        zero_chunk = bytes(chunk_bytes)
+                        while not recv_done.is_set():
+                            target = t0 + idx * 0.020
+                            idx += 1
+                            if jitter_ms > 0:
+                                target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
+                            dt = target - time.perf_counter()
+                            if dt > 0:
+                                await asyncio.sleep(dt)
+                            # Advance local speaker playback and room echo before simulated uplink packet drop
+                            mixed_chunk = _mix_echo(zero_chunk)
+                            if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
+                                chunks_dropped += 1
+                                continue
+                            try:
+                                await ws.send(mixed_chunk)
+                            except websockets.exceptions.ConnectionClosed:
+                                break
+                finally:
+                    stream_done.set()
 
             async def _receiver():
                 nonlocal t1_stt_final_t, t2_stt_final_t
@@ -409,7 +415,9 @@ async def run_pre_tts_resumption_profile(
                         if isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except Exception:
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(msg, dict):
                                 continue
                             ws_json_msgs.append((now, msg))
                             mtype = msg.get("type")
@@ -446,13 +454,22 @@ async def run_pre_tts_resumption_profile(
                 finally:
                     recv_done.set()
 
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                await asyncio.gather(sender_task, recv_task)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
     finally:
-        await worker.queue_frame(EndFrame())
         try:
+            await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=5.0)
-        except Exception:
-            server_task.cancel()
+        except BaseException:
+            if not server_task.done():
+                server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 
     t1_transcript = stt_final_texts[0] if len(stt_final_texts) >= 1 else ""

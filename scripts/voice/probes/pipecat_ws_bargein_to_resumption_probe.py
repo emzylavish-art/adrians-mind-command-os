@@ -381,37 +381,37 @@ async def run_bargein_to_resumption_profile(
                     except websockets.exceptions.ConnectionClosed:
                         return False
 
-                # Phase 1: stream Turn 1
-                for off in range(0, len(t1_pcm), chunk_bytes):
-                    chunk = t1_pcm[off : off + chunk_bytes]
-                    if len(chunk) < chunk_bytes:
-                        chunk = chunk + bytes(chunk_bytes - len(chunk))
-                    if not await _send_chunk(chunk):
-                        stream_done.set()
-                        return
+                try:
+                    # Phase 1: stream Turn 1
+                    for off in range(0, len(t1_pcm), chunk_bytes):
+                        chunk = t1_pcm[off : off + chunk_bytes]
+                        if len(chunk) < chunk_bytes:
+                            chunk = chunk + bytes(chunk_bytes - len(chunk))
+                        if not await _send_chunk(chunk):
+                            return
 
-                # Wait for Turn-1 TTS audio to reach bargein_trigger_bytes while streaming echo-coupled mic
-                wait_deadline = time.perf_counter() + 10.0
-                while not bargein_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait_deadline:
-                    if not await _send_chunk(zero_chunk):
-                        stream_done.set()
-                        return
+                    # Wait for Turn-1 TTS audio to reach bargein_trigger_bytes while streaming echo-coupled mic
+                    wait_deadline = time.perf_counter() + 10.0
+                    while not bargein_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait_deadline:
+                        if not await _send_chunk(zero_chunk):
+                            return
 
-                # Phase 2: inject Turn-2 acoustic barge-in + 420 ms pause + Turn-3 resumption
-                bargein_inject_t = time.perf_counter()
-                for off in range(0, len(phase2_pcm), chunk_bytes):
-                    chunk = phase2_pcm[off : off + chunk_bytes]
-                    if len(chunk) < chunk_bytes:
-                        chunk = chunk + bytes(chunk_bytes - len(chunk))
-                    if not await _send_chunk(chunk):
-                        stream_done.set()
-                        return
-                stream_done.set()
+                    # Phase 2: inject Turn-2 acoustic barge-in + 420 ms pause + Turn-3 resumption
+                    bargein_inject_t = time.perf_counter()
+                    for off in range(0, len(phase2_pcm), chunk_bytes):
+                        chunk = phase2_pcm[off : off + chunk_bytes]
+                        if len(chunk) < chunk_bytes:
+                            chunk = chunk + bytes(chunk_bytes - len(chunk))
+                        if not await _send_chunk(chunk):
+                            return
+                    stream_done.set()
 
-                # Phase 3: stream echo-coupled mic until Turn-3 playback completes
-                while not recv_done.is_set():
-                    if not await _send_chunk(zero_chunk):
-                        break
+                    # Phase 3: stream echo-coupled mic until Turn-3 playback completes
+                    while not recv_done.is_set():
+                        if not await _send_chunk(zero_chunk):
+                            break
+                finally:
+                    stream_done.set()
 
             async def _receiver():
                 nonlocal t1_stt_final_t, t1_first_audio_t, t1_interrupted_t
@@ -438,7 +438,9 @@ async def run_bargein_to_resumption_profile(
                         if isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except Exception:
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(msg, dict):
                                 continue
                             ws_json_msgs.append((now, msg))
                             mtype = msg.get("type")
@@ -491,15 +493,23 @@ async def run_bargein_to_resumption_profile(
                 finally:
                     recv_done.set()
 
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                await asyncio.gather(sender_task, recv_task)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
     finally:
         try:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=8.0)
-        except Exception:
+        except BaseException:
             if not server_task.done():
                 server_task.cancel()
-                await asyncio.gather(server_task, return_exceptions=True)
+            await asyncio.gather(server_task, return_exceptions=True)
 
     t1_stt_to_audio_ms = (
         round(max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0), 2)

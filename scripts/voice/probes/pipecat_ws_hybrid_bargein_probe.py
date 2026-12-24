@@ -404,51 +404,51 @@ async def run_hybrid_bargein_profile(
                             return False
                     return True
 
-                # Phase 1: Turn 1 speech
-                if not await _stream_pcm(t1_pcm):
-                    stream_done.set()
-                    return
-
-                # Wait for Turn-1 TTS audio >= bargein_trigger_bytes
-                wait1_deadline = time.perf_counter() + 10.0
-                while not bargein1_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait1_deadline:
-                    if not await _send_chunk(zero_chunk):
-                        stream_done.set()
+                try:
+                    # Phase 1: Turn 1 speech
+                    if not await _stream_pcm(t1_pcm):
                         return
 
-                # Phase 2: Explicit JSON bargein first, then immediately speak Turn 2
-                explicit1_send_t = time.perf_counter()
-                await ws.send(json.dumps({"type": "bargein", "id": "explicit-t1"}))
-                # Wait briefly (up to 500 ms) for explicit-t1 ack while keeping mic cadence
-                ack_deadline = time.perf_counter() + 0.5
-                while not explicit1_acked.is_set() and time.perf_counter() < ack_deadline:
-                    if not await _send_chunk(zero_chunk):
-                        stream_done.set()
+                    # Wait for Turn-1 TTS audio >= bargein_trigger_bytes
+                    wait1_deadline = time.perf_counter() + 10.0
+                    while not bargein1_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait1_deadline:
+                        if not await _send_chunk(zero_chunk):
+                            return
+
+                    # Phase 2: Explicit JSON bargein first, then immediately speak Turn 2
+                    explicit1_send_t = time.perf_counter()
+                    try:
+                        await ws.send(json.dumps({"type": "bargein", "id": "explicit-t1"}))
+                    except websockets.exceptions.ConnectionClosed:
+                        return
+                    # Wait briefly (up to 500 ms) for explicit-t1 ack while keeping mic cadence
+                    ack_deadline = time.perf_counter() + 0.5
+                    while not explicit1_acked.is_set() and time.perf_counter() < ack_deadline:
+                        if not await _send_chunk(zero_chunk):
+                            return
+
+                    if not await _stream_pcm(t2_pcm):
                         return
 
-                if not await _stream_pcm(t2_pcm):
-                    stream_done.set()
-                    return
+                    # Wait for Turn-2 TTS audio >= bargein_trigger_bytes
+                    wait2_deadline = time.perf_counter() + 10.0
+                    while not bargein2_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait2_deadline:
+                        if not await _send_chunk(zero_chunk):
+                            return
 
-                # Wait for Turn-2 TTS audio >= bargein_trigger_bytes
-                wait2_deadline = time.perf_counter() + 10.0
-                while not bargein2_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait2_deadline:
-                    if not await _send_chunk(zero_chunk):
-                        stream_done.set()
+                    # Phase 3: Acoustic barge-in first (Turn 3 speech during Turn-2 TTS),
+                    # with redundant explicit JSON bargein fired 40 ms after acoustic interrupted
+                    acoustic2_inject_t = time.perf_counter()
+                    if not await _stream_pcm(t3_pcm):
                         return
-
-                # Phase 3: Acoustic barge-in first (Turn 3 speech during Turn-2 TTS),
-                # with redundant explicit JSON bargein fired 40 ms after acoustic interrupted
-                acoustic2_inject_t = time.perf_counter()
-                if not await _stream_pcm(t3_pcm):
                     stream_done.set()
-                    return
-                stream_done.set()
 
-                # Phase 4: stream echo-coupled mic until Turn-3 playback completes
-                while not recv_done.is_set():
-                    if not await _send_chunk(zero_chunk):
-                        break
+                    # Phase 4: stream echo-coupled mic until Turn-3 playback completes
+                    while not recv_done.is_set():
+                        if not await _send_chunk(zero_chunk):
+                            break
+                finally:
+                    stream_done.set()
 
             async def _receiver():
                 nonlocal t1_stt_final_t, t1_first_audio_t, explicit1_ack_t
@@ -476,7 +476,9 @@ async def run_hybrid_bargein_profile(
                         if isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except Exception:
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(msg, dict):
                                 continue
                             ws_json_msgs.append((now, msg))
                             mtype = msg.get("type")
@@ -541,17 +543,28 @@ async def run_hybrid_bargein_profile(
                                 t3_audio_bytes += len(raw_bytes)
                                 t3_audio_frames += 1
                 finally:
-                    if overlap_task is not None and not overlap_task.done():
-                        await overlap_task
+                    if overlap_task is not None:
+                        if not overlap_task.done():
+                            overlap_task.cancel()
+                        await asyncio.gather(overlap_task, return_exceptions=True)
                     recv_done.set()
 
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                await asyncio.gather(sender_task, recv_task)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
     finally:
-        await worker.queue_frame(EndFrame())
         try:
+            await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=5.0)
-        except Exception:
-            server_task.cancel()
+        except BaseException:
+            if not server_task.done():
+                server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 
     t1_stt_to_audio_ms = (

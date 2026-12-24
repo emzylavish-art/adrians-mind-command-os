@@ -387,3 +387,144 @@ def test_cycle586_ws_probes_teardown_cancels_tasks_preserves_error_and_ignores_b
     res = asyncio.run(lb.run_one_ws_trial(np.zeros(320, dtype=np.int16).tobytes(), bargein_after_ms=10.0))
     assert res["ok"] is True
     assert res["ws_json_types"] == ["interrupted", "interrupted"]
+
+
+def test_cycle587_bargein_resumption_and_mode_switch_probes_teardown_and_json_guards(monkeypatch, tmp_path):
+    """Verify hybrid_bargein, rapid_multi_bargein, pre_tts_resumption, bargein_to_resumption, and mode_switch
+    cancel sibling tasks & server_task on error, preserve the original exception when teardown fails,
+    cancel hybrid overlap_task on exit, and ignore malformed/non-dict JSON frames."""
+    import asyncio
+    import importlib
+    import numpy as np
+
+    hb = importlib.import_module("pipecat_ws_hybrid_bargein_probe")
+    rm = importlib.import_module("pipecat_ws_rapid_multi_bargein_probe")
+    pt = importlib.import_module("pipecat_ws_pre_tts_resumption_probe")
+    b2r = importlib.import_module("pipecat_ws_bargein_to_resumption_probe")
+    ms = importlib.import_module("pipecat_ws_mode_switch_probe")
+
+    clip = tmp_path / "c.pcm"
+    clip.write_bytes(np.zeros(24000 * 3, dtype=np.int16).tobytes())
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, _name):
+            def _dec(fn):
+                self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, fail_queue=False):
+            self.fail_queue = fail_queue
+            self.queued = []
+
+        async def queue_frame(self, frame):
+            self.queued.append(frame)
+            if self.fail_queue:
+                raise RuntimeError("teardown queue boom")
+
+    class _FakeRunner:
+        def __init__(self, transport):
+            self._transport = transport
+            self.cancelled = False
+
+        async def add_workers(self, _w):
+            return None
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    class _FakeWS:
+        def __init__(self, frames, *, raise_after=None):
+            self._frames = list(frames)
+            self._raise_after = raise_after
+            self.sent = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            self.sent.append(payload)
+
+        async def recv(self):
+            if self._frames:
+                return self._frames.pop(0)
+            if self._raise_after is not None:
+                raise self._raise_after
+            await asyncio.sleep(60.0)
+
+    def _patch(mod, ws_factory, *, fail_queue=True):
+        tr = _FakeTransport()
+        wk = _FakeWorker(fail_queue=fail_queue)
+        rn = _FakeRunner(tr)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, None, wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_factory())
+        return rn, wk
+
+    # 1) Hybrid bargein: triggers overlap_task via acoustic interrupted, ignores bad/non-dict JSON,
+    #    then raises ValueError -> overlap_task & server_task cancelled, ValueError preserved despite fail_queue.
+    rn_hb, _ = _patch(
+        hb,
+        lambda: _FakeWS(
+            [
+                "{bad",
+                "[1, 2]",
+                '{"type": "stt.final", "text": "one"}',
+                '{"type": "stt.final", "text": "two"}',
+                '{"type": "interrupted", "source": "acoustic_bargein"}',
+            ],
+            raise_after=ValueError("hybrid recv boom"),
+        ),
+    )
+    with pytest.raises(ValueError, match="hybrid recv boom"):
+        asyncio.run(hb.run_hybrid_bargein_profile("h1", clip, clip, 8000, 0.0, 0.0, 0.0, overlap_delay_ms=5000.0))
+    assert rn_hb.cancelled is True
+
+    # 2) Rapid multi-bargein: bad/non-dict JSON ignored, ValueError preserved & server_task cancelled.
+    rn_rm, _ = _patch(
+        rm,
+        lambda: _FakeWS(["not-json", "42", b"\x00\x01" * 160], raise_after=ValueError("rapid recv boom")),
+    )
+    with pytest.raises(ValueError, match="rapid recv boom"):
+        asyncio.run(rm.run_rapid_multi_bargein_profile("r1", clip, clip, 8000, 0.0, 0.0, 0.0))
+    assert rn_rm.cancelled is True
+
+    # 3) Pre-TTS resumption: bad/non-dict JSON ignored, ValueError preserved & server_task cancelled.
+    rn_pt, _ = _patch(
+        pt,
+        lambda: _FakeWS(["{oops", '"str"', b"\x00\x01" * 160], raise_after=ValueError("pre_tts recv boom")),
+    )
+    with pytest.raises(ValueError, match="pre_tts recv boom"):
+        asyncio.run(pt.run_pre_tts_resumption_profile("p1", clip, clip, 8000, 0.0, 0.0, 0.0))
+    assert rn_pt.cancelled is True
+
+    # 4) Barge-in to resumption: bad/non-dict JSON ignored, ValueError preserved & server_task cancelled.
+    rn_b2r, _ = _patch(
+        b2r,
+        lambda: _FakeWS(["bad", "null", b"\x00\x01" * 160], raise_after=ValueError("b2r recv boom")),
+    )
+    with pytest.raises(ValueError, match="b2r recv boom"):
+        asyncio.run(b2r.run_bargein_to_resumption_profile("b1", clip, clip, 8000, 0.0, 0.0, 0.0))
+    assert rn_b2r.cancelled is True
+
+    # 5) Mode switch: bad/non-dict JSON ignored (previously unguarded json.loads), ValueError preserved & server_task cancelled.
+    rn_ms, _ = _patch(
+        ms,
+        lambda: _FakeWS(["{not-json", "[1]", b"\x00\x01" * 160], raise_after=ValueError("mode_switch recv boom")),
+    )
+    with pytest.raises(ValueError, match="mode_switch recv boom"):
+        asyncio.run(ms.run_mode_switch_profile("m1", clip, clip, 8000, 0.0, 0.0, 0.0))
+    assert rn_ms.cancelled is True

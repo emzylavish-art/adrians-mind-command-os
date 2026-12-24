@@ -4037,3 +4037,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 447.6 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 62.2 ms).
 - **Honest scope note**: Cycle 586 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28% < 90%; not pushed).
+
+
+### Cycle 587 (20261224T211041Z) — Harden Barge-In, Resumption & Mode-Switch Pipecat WS Probes Task Teardown & JSON Guards
+- **Files changed**:
+  1. **`scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py`**:
+     - Wrap `_sender()` in `try ... finally` so `stream_done.set()` always fires, and guard `ws.send(bargein)` against `ConnectionClosed`.
+     - Guard `json.loads` with `json.JSONDecodeError` + `isinstance(msg, dict)`.
+     - Cancel and await `overlap_task` (`asyncio.gather(..., return_exceptions=True)`) in `_receiver()`'s `finally` block instead of bare `await overlap_task`.
+     - Run `_sender()` and `_receiver()` as explicit tasks with sibling cancellation in `finally`, and move `worker.queue_frame(EndFrame())` inside `try ... except BaseException:` so `server_task` is always cancelled/awaited without masking active exceptions.
+  2. **`scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py`**, **`scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`**, **`scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py`**:
+     - Wrap `_sender()` in `try ... finally` (`stream_done.set()`) and guard `ws.send` against `ConnectionClosed` in `pre_tts_resumption`.
+     - Guard `json.loads` with `json.JSONDecodeError` + `isinstance(msg, dict)`.
+     - Cancel and await sibling `sender_task`/`recv_task` on failure, and harden outer `server_task` teardown to `except BaseException:` with `worker.queue_frame(EndFrame())` inside `try:`.
+  3. **`scripts/voice/probes/pipecat_ws_mode_switch_probe.py`**:
+     - Guard previously unguarded `json.loads` in both `_receiver()` and the Client-2 `ws2` reconnect loop against `json.JSONDecodeError`, non-dict JSON payloads, and `ConnectionClosed`.
+     - Add sibling-task cancellation around `sender_task`/`recv_task` and switch outer `server_task` teardown to `except BaseException:`.
+- **Tests**:
+  - Added behavioral regression test `test_cycle587_bargein_resumption_and_mode_switch_probes_teardown_and_json_guards` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ -q`: **81 passed, 7 warnings in 2.24 s** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 460.3 ms, `pipecat_ws`: 12.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 62.9 ms).
+- **Honest scope note**: Cycle 587 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28.2% < 90%; not pushed).

@@ -470,7 +470,12 @@ async def run_mode_switch_profile(
                                 t2_audio_frames += 1
                                 speaker_q.extend(msg_b)
                         elif isinstance(msg, str):
-                            ev = json.loads(msg)
+                            try:
+                                ev = json.loads(msg)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(ev, dict):
+                                continue
                             ws_json_log.append(ev)
                             if first_ws_json is None:
                                 first_ws_json = ev
@@ -505,17 +510,34 @@ async def run_mode_switch_profile(
                 finally:
                     recv_done.set()
 
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                await asyncio.gather(sender_task, recv_task)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
 
         # Client 2 reconnect check: verify pipeline.mode = "pipecat" persists with 0 stale bytes
         await asyncio.sleep(0.05)
         async with websockets.connect(url, max_size=None) as ws2:
             for _ in range(5):
-                m = await asyncio.wait_for(ws2.recv(), timeout=3.0)
+                try:
+                    m = await asyncio.wait_for(ws2.recv(), timeout=3.0)
+                except websockets.exceptions.ConnectionClosed:
+                    break
                 if isinstance(m, (bytes, bytearray, memoryview)):
                     reconnect_stale_audio_bytes += len(memoryview(m).cast("B"))
-                else:
-                    reconnect_first_msg = json.loads(m)
+                elif isinstance(m, str):
+                    try:
+                        parsed = json.loads(m)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(parsed, dict):
+                        continue
+                    reconnect_first_msg = parsed
                     break
 
         bargein_proc = _find_processor(pipeline, "AcousticBargeIn")
@@ -648,10 +670,10 @@ async def run_mode_switch_profile(
         try:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
+        except BaseException:
             if not server_task.done():
                 server_task.cancel()
-                await asyncio.gather(server_task, return_exceptions=True)
+            await asyncio.gather(server_task, return_exceptions=True)
 
 
 def main() -> int:
