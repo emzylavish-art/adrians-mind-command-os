@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "objective": "Make Fleet's Unresolved total include canceled or otherwise terminal runs whose provider outcome is still uncertain.",
+  "constraints": "Continue on dashboard/evolution-5h from synchronized origin/dashboard/evolution-5h at a64c527f54bfacd690ceea4ea166294635232adc. Preserve existing execution, cancellation, capacity, scheduling and run-state behavior; change reporting only. Do not add providers, credentials, paid services, schema migrations, or settings. Do not merge or deploy.",
+  "sourceOfTruth": "src/lib/mind/core-runtime.ts countRuns() currently defines unresolved as the sum of nonterminal run-state buckets, while src/lib/mind/fleet.ts hasUnresolvedRunOutcome() also recognizes canceled/terminal runs with uncertain model/external/stop dispatch evidence. agentRunCapacity() counts such unresolved outcomes, but RunCountsView labels the displayed aggregate 'Unresolved total', and applyCorePass() exposes the same value as active. Existing aggregate coverage is in src/lib/mind/c1-runtime-regressions.test.ts and src/components/mind/run-evidence.test.ts.",
+  "scope": "Count each run once in unresolved totals when it is in an existing active/pending state or has an unresolved provider/stop outcome, including canceled/terminal uncertain operations. Keep the per-state counters unchanged. Add deterministic regressions for unique counting, normal active-state totals, and the UI summary. No runtime dispatch occurs in these tests.",
+  "acceptanceCriteria": [
+    "A canceled run with uncertain model, external, or stop-dispatch evidence contributes to Unresolved total even though its state is terminal.",
+    "A run that is both in an existing active state and has unresolved operation evidence is counted once, not twice.",
+    "Existing per-state counters and the existing unresolved total for ordinary active/pending states remain unchanged.",
+    "RunCountsView renders the corrected aggregate; tests use saved/fake workspaces and no provider calls.",
+    "Run focused count/core/UI tests, scoped TypeScript, targeted ESLint, architecture/APEX checks, staged APEX guard, and push only to dashboard/evolution-5h. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "countRuns() now computes Unresolved total from the unique set of runs in existing active/pending states or with hasUnresolvedRunOutcome() evidence, including terminal runs whose provider outcome remains unknown. Per-state buckets and execution/capacity policy are unchanged. Added core-count and rendered UI regressions.",
+    "files": [
+      "src/lib/mind/core-runtime.ts",
+      "src/lib/mind/c1-runtime-regressions.test.ts",
+      "src/components/mind/run-evidence.test.ts"
+    ],
+    "documentationFiles": []
+  },
+  "verification": [
+    "PASS — Baseline regression reproduced the reporting gap: countRuns() returned 1 for one active uncertain run plus three canceled/failed runs with unresolved model, external, or stop outcomes; expected unique total was 4.",
+    "PASS — After the fix, focused c1/core-runtime/UI tests passed 18/18. Existing state counts remain intact, terminal unknown operations count once, and RunCountsView renders the corrected total. Tests use fixture workspaces and make no provider calls.",
+    "PASS — Scoped TypeScript compiler-API check for four count/core/UI roots plus imported dependencies reported no diagnostics.",
+    "PASS — Targeted ESLint for core runtime and count/UI tests passed; git diff --check passed.",
+    "PASS — npm run check:architecture reported ok=true with zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
+    "PASS — npm run build completed client and SSR/Nitro builds and copied PGlite assets (exit 0). Existing non-fatal bundler warnings include externalized Node imports, chunk sizes, PGlite eval, dynamic imports, and module directives.",
+    "PENDING — Validate the evidence JSON and staged diff, pass the staged APEX guard, then commit/push only to dashboard/evolution-5h and fetch-verify the final head. No merge or deployment."
+  ],
+  "risks": "This change only corrects reporting. Capacity and execution safety already use hasUnresolvedRunOutcome(); no behavior or dispatch policy should change. No live provider calls are needed.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "implementation-and-verification-passed-awaiting-staged-apex-push",
+    "lastSuccessfulAction": "The 18-test count/core/UI batch, four-root scoped TypeScript, targeted lint, architecture/APEX skill checks, production build, and diff check passed. The baseline test reproduced the omitted terminal unresolved outcomes.",
+    "lastFailedAction": "No remaining failures. Baseline assertion observed actual total 1 versus expected 4; after the fix, all count/core/UI tests pass.",
+    "nextAction": "Validate the evidence JSON, stage exact files, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, fetch-verify, then continue the Fleet audit without waiting for another user prompt."
+  }
+}

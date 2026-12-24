@@ -22,10 +22,14 @@ test("AA020/021/023 real run evidence markup separates local completion, objecti
   const html = renderToStaticMarkup(createElement(RunEvidence, { run }));
   assert.match(html, /Browser local worker/); assert.match(html, /Planned local steps finished/); assert.match(html, /Unverified/); assert.match(html, /Completed results remain/); assert.match(html, /Agent revision/);
 });
-test("AA107 real count markup uses the same categories including paused and approval work", () => {
+test("AA107 real count markup includes paused, approval work, and terminal uncertain outcomes", () => {
   const added = addAgentFromTemplate(emptyWorkspace(), "Personal assistant"); assert(added.ok);
   const created = enqueueRun(added.ws, added.agent.id, "Read projects"); assert(created.ok);
-  const runs = ["queued", "waiting_approval", "waiting_external", "cancel_requested", "paused"].map((state, index) => ({ ...created.run, id: `fixture-${index}`, state: state as typeof created.run.state }));
-  const html = renderToStaticMarkup(createElement(RunCountsView, { runs }));
-  assert.match(html, /Waiting for approval/); assert.match(html, /Cancellation pending/); assert.match(html, /Unresolved total<\/dt><dd[^>]*>5<\/dd>/);
+  const pending = ["queued", "waiting_approval", "waiting_external", "cancel_requested", "paused"].map((state, index) => ({ ...created.run, id: `fixture-${index}`, state: state as typeof created.run.state }));
+  const canceledUnknown = {
+    ...created.run, id: "fixture-canceled-unknown", state: "canceled" as const,
+    modelOperation: { id: "fleet:fixture-uncertain", state: "uncertain" as const, provider: "gemini" },
+  };
+  const html = renderToStaticMarkup(createElement(RunCountsView, { runs: [...pending, canceledUnknown] }));
+  assert.match(html, /Waiting for approval/); assert.match(html, /Cancellation pending/); assert.match(html, /Unresolved total<\/dt><dd[^>]*>6<\/dd>/);
 });

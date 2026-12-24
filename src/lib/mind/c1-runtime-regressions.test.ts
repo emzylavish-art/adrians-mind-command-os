@@ -102,6 +102,27 @@ test("AA107 unresolved counts include waiting and paused work consistently", () 
   assert.deepEqual(countRuns(runs), { executing: 1, queued: 1, waitingApproval: 1, waitingExternal: 1, cancellationPending: 1, paused: 1, unresolved: 6 });
 });
 
+test("AA107 unresolved total includes terminal unknown outcomes once per run", () => {
+  const { workspace } = runFixture();
+  const base = workspace.runs[0]!;
+  const canceledModel = {
+    ...base, id: "canceled-model-unknown", state: "canceled" as const,
+    modelOperation: { id: "fleet:model-unknown", state: "uncertain" as const, provider: "gemini" },
+  };
+  const failedExternal = {
+    ...base, id: "failed-external-unknown", state: "failed" as const,
+    externalOperation: { id: "external:unknown", stepId: base.plan[0]!.id, state: "unknown" as const, startedAt: "2026-01-01T00:00:00Z" },
+  };
+  const canceledStop = { ...base, id: "canceled-stop-unknown", state: "canceled" as const, stopDispatchOutcome: "outcome_unknown" as const };
+  const activeUnknown = {
+    ...base, id: "waiting-model-unknown", state: "waiting_external" as const,
+    modelOperation: { id: "fleet:active-unknown", state: "uncertain" as const, provider: "gemini" },
+  };
+  const counts = countRuns([canceledModel, failedExternal, canceledStop, activeUnknown]);
+  assert.equal(counts.waitingExternal, 1);
+  assert.equal(counts.unresolved, 4, "terminal unresolved operations count, while an active uncertain run is counted once");
+});
+
 
 test("AA057 malformed emergency controls cannot become permission to resume", async () => {
   const { parseHaltControlRequest } = await import("./halt-request.ts");
