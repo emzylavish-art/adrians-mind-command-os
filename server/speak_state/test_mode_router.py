@@ -257,3 +257,49 @@ def test_unhashable_mode_invalid_targets_and_generator_adapter():
             raise AssertionError("expected ValueError")
         except ValueError:
             pass
+
+def test_invalid_target_does_not_increment_routed_and_on_speak_event_guards():
+    class SingleDictAdapter:
+        def on_speak_event(self, ev):
+            return {"type": "response.cancel"}
+
+    class AsyncAdapter:
+        async def on_speak_event(self, ev):
+            return [{"type": "response.cancel"}]
+
+    class BadStrAdapter:
+        def on_speak_event(self, ev):
+            return "not-a-list"
+
+    class BadIntAdapter:
+        def on_speak_event(self, ev):
+            return 42
+
+    async def go():
+        bad_r = SpeakModeRouter({"pipecat": object()}, "pipecat")
+        try:
+            await bad_r.handle({"type": "bargein"})
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+        assert bad_r.routed["pipecat"] == 0
+
+        sent = []
+        r1 = SpeakModeRouter({"xai_realtime": SingleDictAdapter()}, "xai_realtime", send=sent.append)
+        assert await r1.handle({"type": "bargein"}) is True
+        assert sent == [{"type": "response.cancel"}]
+
+        sent2 = []
+        r2 = SpeakModeRouter({"xai_realtime": AsyncAdapter()}, "xai_realtime", send=sent2.append)
+        assert await r2.handle({"type": "bargein"}) is True
+        assert sent2 == [{"type": "response.cancel"}]
+
+        for bad_target in (BadStrAdapter(), BadIntAdapter()):
+            r_bad = SpeakModeRouter({"xai_realtime": bad_target}, "xai_realtime")
+            try:
+                await r_bad.handle({"type": "bargein"})
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+
+    asyncio.run(go())

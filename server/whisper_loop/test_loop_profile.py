@@ -48,3 +48,8 @@ def test_profile_whitespace_case_and_empty_normalized(monkeypatch):
     assert setting("VS_WHISPER_CHUNK", "off") == "off"
     monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "  FAST  ")
     assert (setting("VS_WHISPER_PREFIX"), setting("VS_WHISPER_CHUNK"), setting("VS_LLM_STRIP_END")) == ("1", "auto", "1")
+
+def test_invalid_setting_name_rejected():
+    for bad in ("", "   ", None, 123, ["VS_WHISPER_PREFIX"]):
+        with pytest.raises(ValueError):
+            setting(bad)  # type: ignore[arg-type]

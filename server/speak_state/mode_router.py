@@ -76,9 +76,9 @@ class SpeakModeRouter:
 
     async def _deliver(self, mode: str, event: dict[str, Any]) -> bool:
         target = self.targets[mode]
-        self.routed[mode] += 1
         handler = getattr(target, "handle_speak_event", None)
         if callable(handler):
+            self.routed[mode] += 1
             r = handler(event)
             return bool(await r) if inspect.isawaitable(r) else bool(r)
         on_ev = getattr(target, "on_speak_event", None)
@@ -86,9 +86,27 @@ class SpeakModeRouter:
             raise ValueError(
                 f"target for mode {mode!r} must provide handle_speak_event or on_speak_event"
             )
-        out = on_ev(event) or ()
+        self.routed[mode] += 1
+        out = on_ev(event)
+        if inspect.isawaitable(out):
+            out = await out
+        if out is None:
+            msgs: Any = ()
+        elif isinstance(out, dict):
+            msgs = (out,)
+        elif isinstance(out, (str, bytes, bytearray)):
+            raise ValueError(
+                f"on_speak_event for mode {mode!r} must return an iterable of messages, got {type(out).__name__}"
+            )
+        else:
+            try:
+                msgs = iter(out)
+            except TypeError as exc:
+                raise ValueError(
+                    f"on_speak_event for mode {mode!r} must return an iterable of messages, got {type(out).__name__}"
+                ) from exc
         cancelled = False
-        for msg in out:
+        for msg in msgs:
             self.send(msg)
             if isinstance(msg, dict) and msg.get("type") == "response.cancel":
                 cancelled = True

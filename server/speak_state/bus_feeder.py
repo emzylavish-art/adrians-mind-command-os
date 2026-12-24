@@ -10,6 +10,7 @@ Timings are in-process only (no network, no audio) and must be labelled that way
 from __future__ import annotations
 
 import asyncio
+import inspect
 import math
 import time
 from typing import Any, Callable, Optional
@@ -122,7 +123,8 @@ class SpeakStateBusFeeder:
                 await asyncio.gather(*pending, return_exceptions=True)
             if stop_task in done:
                 if get_task in done and not get_task.cancelled():
-                    get_task.exception()
+                    if get_task.exception() is None:
+                        self.queue.put_nowait(get_task.result())
                 return None
             return get_task.result()
         except BaseException:
@@ -133,6 +135,10 @@ class SpeakStateBusFeeder:
             raise
 
     async def run(self, until: Optional[asyncio.Event] = None) -> None:
+        if until is not None and not (
+            callable(getattr(until, "is_set", None)) and callable(getattr(until, "wait", None))
+        ):
+            raise ValueError("until must be an asyncio.Event-like object or None")
         while True:
             ev = await self._next_event(until)
             if ev is None:
@@ -142,7 +148,8 @@ class SpeakStateBusFeeder:
                 continue
             if ev.get("type") == STOP["type"]:
                 return
-            if await self.bridge.handle_speak_event(ev):
+            res = self.bridge.handle_speak_event(ev)
+            if bool(await res) if inspect.isawaitable(res) else bool(res):
                 self.interrupts += 1
             self.handled += 1
             t_enq = ev.get("t_enq")

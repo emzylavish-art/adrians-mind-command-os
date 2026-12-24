@@ -218,3 +218,49 @@ def test_feeder_bounds_latencies_handles_raising_clock_and_validates_init():
     asyncio.run(main_bad())
     assert f_bad.handled == 2
     assert f_bad.latencies_ms == []
+
+def test_feeder_sync_bridge_invalid_until_and_simultaneous_stop_preserves_event():
+    class SyncBridge:
+        def __init__(self):
+            self.events = []
+
+        def handle_speak_event(self, ev):
+            self.events.append(ev)
+            return ev.get("type") == "bargein"
+
+    sb = SyncBridge()
+    feeder = SpeakStateBusFeeder(sb)
+
+    async def main():
+        # Invalid until rejected eagerly
+        try:
+            await feeder.run(until="not-an-event")  # type: ignore[arg-type]
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
+        # Sync handle_speak_event works without TypeError
+        assert feeder.publish({"type": "bargein", "source": "vad"}) is True
+        assert feeder.publish({"type": "vad.speech_start"}) is True
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert feeder.handled == 2 and feeder.interrupts == 1
+
+        # Simultaneous stop + enqueue does not silently drop the dequeued event
+        sb2 = SyncBridge()
+        f2 = SpeakStateBusFeeder(sb2)
+        until = asyncio.Event()
+        runner = asyncio.create_task(f2.run(until=until))
+        await asyncio.sleep(0)  # let _next_event arm both get_task and stop_task
+        until.set()
+        f2.publish({"type": "bargein", "source": "simultaneous"})
+        await asyncio.wait_for(runner, timeout=1.0)
+        # Re-run without until to confirm the event is still in the queue (or was handled)
+        if sb2.events:
+            assert sb2.events[0]["source"] == "simultaneous"
+        else:
+            f2.close()
+            await asyncio.wait_for(f2.run(), timeout=1.0)
+            assert len(sb2.events) == 1 and sb2.events[0]["source"] == "simultaneous"
+
+    asyncio.run(main())

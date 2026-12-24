@@ -15,6 +15,8 @@ PROFILES = {
 
 
 def setting(name: str, fallback: str = "") -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"setting name must be a non-empty string, got {name!r}")
     if name in os.environ:
         return os.environ[name]
     raw_prof = os.environ.get("VS_WHISPER_LOOP_PROFILE")

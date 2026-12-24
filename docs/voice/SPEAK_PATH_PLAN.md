@@ -3296,3 +3296,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 383.8 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.2 ms).
 - **Honest scope note**: Cycle 546 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18.3% < 90%; not pushed).
+
+### Cycle 547 (2026-12-24) — Harden `mode_router.py`, `bus_feeder.py`, & `loop_profile.py` Routing, Concurrency, & Input Guards
+- **Fixes**:
+  1. `server/speak_state/mode_router.py`:
+     - Deferred `self.routed[mode] += 1` in `_deliver()` until a callable `handle_speak_event` or `on_speak_event` is verified, so invalid targets do not inflate `routed` before raising `ValueError`.
+     - Added `inspect.isawaitable()` support for async `on_speak_event`, wrapped single-`dict` return values as `(out,)` instead of iterating dict keys, and rejected `str`/`bytes`/`bytearray` or non-iterable returns with `ValueError`.
+  2. `server/speak_state/bus_feeder.py`:
+     - Added eager validation of `until` in `run()` (must be `None` or expose callable `is_set` + `wait`).
+     - Added `inspect.isawaitable()` support in `run()` so synchronous `handle_speak_event` bridges work without `TypeError`.
+     - Fixed a simultaneous `stop_task` + `get_task` completion race in `_next_event()` by re-enqueuing the dequeued event instead of silently dropping it.
+  3. `server/whisper_loop/loop_profile.py`:
+     - Added eager validation of `name` in `setting()` so empty/whitespace or non-string setting names raise `ValueError` instead of silently returning fallback or raising `TypeError`.
+- **Tests**:
+  - Added 3 regression tests: `test_invalid_target_does_not_increment_routed_and_on_speak_event_guards` (`server/speak_state/test_mode_router.py`), `test_feeder_sync_bridge_invalid_until_and_simultaneous_stop_preserves_event` (`server/speak_state/test_bus_feeder.py`), and `test_invalid_setting_name_rejected` (`server/whisper_loop/test_loop_profile.py`).
+  - Targeted 3-file suite: **24/24 passed in 1.07 s**.
+  - Full `server/` suite (`server/pipecat/ server/whisper_loop/ server/xai_realtime/ server/speak_state/ --ignore=server/pipecat/.venv`): **271/271 passed in 76.06 s** (0 failures).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.7 ms, `pipecat_ws`: 11.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.7 ms).
+- **Honest scope note**: Cycle 547 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18.5% < 90%; not pushed).
