@@ -281,3 +281,72 @@ def test_piper_bool_and_fractional_rate_and_malformed_metadata_guards(monkeypatc
         assert not any(isinstance(f, TTSAudioRawFrame) for f in out)
 
     asyncio.run(_run())
+
+
+def test_cycle556_piper_tts_overflow_rate_bounds_memoryview_and_non_dict_meta(monkeypatch):
+    import array
+    import piper_tts
+    from pipecat.frames.frames import InterruptionFrame, VADUserStartedSpeakingFrame
+
+    huge = 10**400
+    assert piper_tts._valid_cut_id(huge) == huge
+    assert piper_tts._valid_cut_id(True) is None
+    assert piper_tts._valid_sample_rate(huge) is None
+    assert piper_tts._valid_sample_rate(0) is None
+    assert piper_tts._valid_sample_rate(-16000) is None
+    assert piper_tts._valid_sample_rate(2_000_000) is None
+    assert piper_tts._valid_sample_rate(22050) == 22050
+
+    samples = array.array("h", [100, -100, 200, -200])
+    mv = memoryview(samples)
+    assert piper_tts._pcm16_bytes(mv) == samples.tobytes()
+    assert piper_tts._pcm16_bytes("not-bytes") == b""
+
+    class _Chunk:
+        def __init__(self, data, rate):
+            self.audio_int16_bytes = data
+            self.sample_rate = rate
+
+    class _FakeVoice:
+        def synthesize(self, text):
+            yield _Chunk(b"\x01\x02\x03\x04", huge)
+            yield _Chunk(b"\x01\x02\x03\x04", -16000)
+            yield _Chunk(b"\x01\x02\x03\x04", 5_000_000)
+            yield _Chunk(mv, 16000)
+
+    monkeypatch.setattr(piper_tts, "load_voice", lambda _p: _FakeVoice())
+
+    async def _run():
+        tts = PiperTTS(pace=False)
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        tts.push_frame = _capture
+
+        # Non-int / bool frame.id on InterruptionFrame and VADUserStartedSpeakingFrame must not crash
+        f_int = InterruptionFrame()
+        f_int.id = True  # type: ignore[assignment]
+        await tts.process_frame(f_int, FrameDirection.DOWNSTREAM)
+        assert tts.cut_below_id == 0
+
+        f_vad = VADUserStartedSpeakingFrame()
+        f_vad.id = None  # type: ignore[assignment]
+        await tts.process_frame(f_vad, FrameDirection.DOWNSTREAM)
+        assert tts.cut_below_id == 0
+
+        # Non-dict truthy metadata on TextFrame must not raise AttributeError
+        f_txt = TextFrame(text="hello")
+        f_txt.metadata = ["bad-meta"]  # type: ignore[assignment]
+        await tts.process_frame(f_txt, FrameDirection.DOWNSTREAM)
+
+        audio_frames = [f for f in out if isinstance(f, TTSAudioRawFrame)]
+        assert len(audio_frames) == 1
+        assert audio_frames[0].sample_rate == 16000
+        assert audio_frames[0].audio == samples.tobytes()
+
+        tts.reset(cut_below_id=huge)
+        assert tts.cut_below_id == huge
+
+    asyncio.run(_run())

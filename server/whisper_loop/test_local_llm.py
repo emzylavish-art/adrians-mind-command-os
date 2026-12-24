@@ -348,3 +348,59 @@ def test_local_llm_strip_end_whitespace_padded_env(monkeypatch):
         assert seen == ["hello there"]
 
     asyncio.run(_run())
+
+
+def test_cycle556_local_llm_overflow_cut_id_non_dict_meta_and_malformed_choices(monkeypatch):
+    import local_llm
+    from pipecat.frames.frames import InterruptionFrame, VADUserStartedSpeakingFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    # Huge int cut_below_id must not raise OverflowError in _valid_cut_id / reset()
+    huge = 10**400
+    assert local_llm._valid_cut_id(huge) == huge
+    assert local_llm._valid_cut_id(True) is None
+    assert local_llm._valid_cut_id(float("inf")) is None
+
+    class _WeirdChoicesLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            yield {"choices": {"not": "a-list"}}
+            yield {"choices": 42}
+            yield {"choices": [{"delta": {"content": 123}}]}
+            yield {"choices": [{"delta": {"content": "clean reply."}}]}
+
+    monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _WeirdChoicesLLM())
+
+    async def _run():
+        llm = LocalLLM()
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _capture
+
+        # Non-int / bool frame.id on InterruptionFrame and VADUserStartedSpeakingFrame must not crash
+        f_int = InterruptionFrame()
+        f_int.id = True  # type: ignore[assignment]
+        await llm.process_frame(f_int, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 0
+
+        f_vad = VADUserStartedSpeakingFrame()
+        f_vad.id = None  # type: ignore[assignment]
+        await llm.process_frame(f_vad, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 0
+
+        # Non-dict truthy metadata on TranscriptionFrame must not raise AttributeError
+        tf = TranscriptionFrame(text="hello", user_id="u", timestamp="0")
+        tf.metadata = ["bad-meta"]  # type: ignore[assignment]
+        await llm.process_frame(tf, FrameDirection.DOWNSTREAM)
+        if llm._task is not None:
+            await llm._task
+
+        assert llm.errors == 0
+        assert llm.replies == ["clean reply."]
+        llm.reset(cut_below_id=huge)
+        assert llm.cut_below_id == huge
+        await llm.cleanup()
+
+    asyncio.run(_run())

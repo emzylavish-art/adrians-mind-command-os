@@ -607,3 +607,91 @@ def test_bool_and_fractional_sample_rate_and_whitespace_env_flags(monkeypatch):
         assert stt._rate == 16000
 
     asyncio.run(_run())
+
+
+def test_cycle556_whisper_stt_overflow_np_bool_rate_bounds_unicode_and_memoryview(monkeypatch):
+    import array
+    import asyncio
+    from types import SimpleNamespace
+    import numpy as np
+    import whisper_stt
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    huge = 10**400
+
+    # _finite_float and _parse_opt_float reject np.bool_ and huge-int OverflowError
+    assert whisper_stt._finite_float(np.bool_(True), 300.0) == 300.0
+    assert whisper_stt._finite_float(huge, 300.0) == 300.0
+    assert FasterWhisperSTT._parse_opt_float(np.bool_(True), "VS_WHISPER_TEMPERATURE") is None
+    assert FasterWhisperSTT._parse_opt_float(huge, "VS_WHISPER_TEMPERATURE") is None
+
+    # Unicode superscript digits in env vars must not crash int(), and upper bounds apply
+    monkeypatch.setenv("VS_WHISPER_THREADS", "\u00b2")
+    assert whisper_stt.stt_threads() >= 1
+    monkeypatch.setenv("VS_WHISPER_THREADS", "999")
+    assert whisper_stt.stt_threads() == whisper_stt._MAX_WHISPER_THREADS
+
+    monkeypatch.setenv("VS_WHISPER_CHUNK", "\u00b2")
+    stt_u = FasterWhisperSTT(model=123)  # type: ignore[arg-type]
+    assert stt_u.chunk_s is None
+    assert stt_u.model_name == "tiny.en"
+
+    monkeypatch.setenv("VS_WHISPER_CHUNK", "999")
+    stt_c = FasterWhisperSTT()
+    assert stt_c.chunk_s == whisper_stt._MAX_CHUNK_S
+
+    # to_16k must reject bool/np.bool_, huge int, and out-of-range sample rates (no OOM)
+    pcm = (b"\x00\x10" * 32)
+    assert len(whisper_stt.to_16k(pcm, True)) == 0
+    assert len(whisper_stt.to_16k(pcm, np.bool_(True))) == 0
+    assert len(whisper_stt.to_16k(pcm, 1e-6)) == 0
+    assert len(whisper_stt.to_16k(pcm, huge)) == 0
+    assert len(whisper_stt.to_16k(pcm, 5_000_000)) == 0
+
+    # Typed int16 memoryview must convert all bytes intact without dropping the last sample
+    arr = array.array("h", [1000, -1000, 2000])
+    mv = memoryview(arr)
+    assert whisper_stt._pcm16_bytes(mv) == arr.tobytes()
+    assert len(whisper_stt._pcm16_f32(mv)) == 3
+
+    # _filter_segments and _has_speech_repetition_loop handle bool, str, NaN, and huge ints
+    stt_g = FasterWhisperSTT(
+        max_no_speech_prob=0.5,
+        min_avg_logprob=-1.0,
+        max_compression_ratio=2.0,
+    )
+    bad_segs = [
+        SimpleNamespace(text="ok", no_speech_prob=True, avg_logprob=np.bool_(False), compression_ratio=huge),
+        SimpleNamespace(text="also ok", no_speech_prob="bad", avg_logprob=float("nan"), compression_ratio="bad"),
+    ]
+    assert stt_g._filter_segments(bad_segs) == "ok also ok"
+    assert stt_g._has_speech_repetition_loop(bad_segs) is False
+
+    async def _run():
+        stt = FasterWhisperSTT()
+        # Non-dict truthy metadata on InterruptionFrame must not raise AttributeError
+        f_int = InterruptionFrame()
+        f_int.metadata = ["bad-meta"]  # type: ignore[assignment]
+        await stt.process_frame(f_int, FrameDirection.DOWNSTREAM)
+
+        # Out-of-range / huge / np.bool_ sample_rate must not overwrite _rate
+        for bad_rate in (np.bool_(True), 50, 5_000_000, huge):
+            f = InputAudioRawFrame(audio=b"\x00\x00" * 4, sample_rate=16000, num_channels=1)
+            f.sample_rate = bad_rate  # type: ignore[assignment]
+            await stt.process_frame(f, FrameDirection.DOWNSTREAM)
+            assert stt._rate == 16000
+
+        # Non-bytes audio must be ignored safely; typed memoryview must append full bytes
+        f_bad_audio = InputAudioRawFrame(audio=b"\x00\x00", sample_rate=16000, num_channels=1)
+        f_bad_audio.audio = None  # type: ignore[assignment]
+        before = len(stt._buf)
+        await stt.process_frame(f_bad_audio, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == before
+
+        f_mv = InputAudioRawFrame(audio=b"\x00\x00", sample_rate=16000, num_channels=1)
+        f_mv.audio = mv  # type: ignore[assignment]
+        await stt.process_frame(f_mv, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == before + len(arr.tobytes())
+
+    asyncio.run(_run())

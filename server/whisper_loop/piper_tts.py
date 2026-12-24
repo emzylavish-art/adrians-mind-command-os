@@ -37,6 +37,49 @@ PREFIX = "[whisper-llm] "
 # Small sink pre-buffer lead when pace=True so the next 20 ms chunk arrives before
 # PlaybackRef.play_end despite asyncio.sleep wake jitter (eliminates zero micro-gaps).
 _PACE_LEAD_S = 0.004
+_MAX_SAMPLE_RATE = 1_000_000
+
+
+def _valid_cut_id(val: object) -> int | None:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float) and math.isfinite(val):
+        return int(val)
+    return None
+
+
+def _valid_sample_rate(val: object) -> int | None:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        rate_i = val
+    elif isinstance(val, float) and math.isfinite(val):
+        rate_i = int(val)
+    else:
+        return None
+    return rate_i if 1 <= rate_i <= _MAX_SAMPLE_RATE else None
+
+
+def _pcm16_bytes(data: object) -> bytes:
+    if isinstance(data, bytes):
+        raw = data
+    elif isinstance(data, bytearray):
+        raw = bytes(data)
+    elif isinstance(data, memoryview):
+        try:
+            raw = data.cast("B").tobytes()
+        except (TypeError, ValueError):
+            raw = data.tobytes()
+    else:
+        return b""
+    return raw[:-1] if (len(raw) & 1) else raw
+
+
+def _meta_dict(frame: object) -> dict:
+    meta = getattr(frame, "metadata", None)
+    return meta if isinstance(meta, dict) else {}
 
 
 def _resolve_voice_path(voice_path: Path | str | None = None) -> Path:
@@ -80,10 +123,9 @@ class PiperTTS(FrameProcessor):
         """Synchronously abort active synthesis and drop pre-disconnect turns."""
         self.speaking = False
         self._gen += 1
-        if not isinstance(cut_below_id, bool) and isinstance(cut_below_id, (int, float)) and math.isfinite(cut_below_id):
-            cut = int(cut_below_id)
-            if cut > self.cut_below_id:
-                self.cut_below_id = cut
+        cut = _valid_cut_id(cut_below_id)
+        if cut is not None and cut > self.cut_below_id:
+            self.cut_below_id = cut
 
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
@@ -101,20 +143,9 @@ class PiperTTS(FrameProcessor):
                 chunk = await loop.run_in_executor(None, next, it, None)
                 if chunk is None:
                     break
-                data, rate = chunk.audio_int16_bytes, chunk.sample_rate
-                if (
-                    not data
-                    or isinstance(rate, bool)
-                    or not isinstance(rate, (int, float))
-                    or not math.isfinite(rate)
-                ):
-                    continue
-                rate_i = int(rate)
-                if rate_i <= 0:
-                    continue
-                if len(data) & 1:
-                    data = data[:-1]
-                if not data:
+                data = _pcm16_bytes(getattr(chunk, "audio_int16_bytes", None))
+                rate_i = _valid_sample_rate(getattr(chunk, "sample_rate", None))
+                if not data or rate_i is None:
                     continue
                 step = max(2, (rate_i * 20 // 1000) * 2)
                 for i in range(0, len(data), step):
@@ -159,7 +190,9 @@ class PiperTTS(FrameProcessor):
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
             self._gen += 1
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if (
@@ -171,13 +204,15 @@ class PiperTTS(FrameProcessor):
                 self.speaking = False
                 self._gen += 1
                 self.vad_dropped += 1
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             if was_speaking:
                 await self.push_frame(TTSStoppedFrame(), direction)
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
-            raw_src = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
+            raw_src = _meta_dict(frame).get(TURN_SRC_KEY)
             src = raw_src if isinstance(raw_src, int) and not isinstance(raw_src, bool) else None
             if src is not None and src < self.cut_below_id:
                 self.dropped_replies += 1

@@ -33,14 +33,18 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 _MODELS = Path(__file__).resolve().parents[2] / ".models"
 _CACHE: dict[str, WhisperModel] = {}
 TURN_SRC_KEY = "vs_turn_src_id"
+_MIN_SAMPLE_RATE = 100
+_MAX_SAMPLE_RATE = 1_000_000
+_MAX_WHISPER_THREADS = 64
+_MAX_CHUNK_S = 30
 
 
 def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
-    if isinstance(val, bool):
+    if isinstance(val, (bool, np.bool_)):
         return default
     try:
         x = float(val)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     if not math.isfinite(x):
         return default
@@ -51,12 +55,54 @@ def _finite_float(val: object, default: float, lo: float | None = None, hi: floa
     return x
 
 
-def _pcm16_f32(pcm: bytes) -> np.ndarray:
-    if len(pcm) & 1:
-        pcm = pcm[:-1]
-    if not pcm:
+def _opt_finite_metric(val: object) -> float | None:
+    if isinstance(val, (bool, np.bool_)):
+        return None
+    try:
+        x = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _valid_sample_rate(val: object) -> int | None:
+    if isinstance(val, (bool, np.bool_)):
+        return None
+    if isinstance(val, (int, np.integer)):
+        rate_i = int(val)
+    elif isinstance(val, (float, np.floating)):
+        try:
+            f = float(val)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(f):
+            return None
+        rate_i = int(f)
+    else:
+        return None
+    return rate_i if _MIN_SAMPLE_RATE <= rate_i <= _MAX_SAMPLE_RATE else None
+
+
+def _pcm16_bytes(pcm: object) -> bytes:
+    if isinstance(pcm, bytes):
+        raw = pcm
+    elif isinstance(pcm, bytearray):
+        raw = bytes(pcm)
+    elif isinstance(pcm, memoryview):
+        try:
+            raw = pcm.cast("B").tobytes()
+        except (TypeError, ValueError):
+            raw = pcm.tobytes()
+    else:
+        return b""
+    return raw[:-1] if (len(raw) & 1) else raw
+
+
+def _pcm16_f32(pcm: object) -> np.ndarray:
+    raw = _pcm16_bytes(pcm)
+    if not raw:
         return np.zeros(0, dtype=np.float32)
-    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32)
 
 
 def stt_threads() -> int:
@@ -64,7 +110,11 @@ def stt_threads() -> int:
     probe-results/whisper_stt_tail_cost.json: 8 threads had a lower median than 4 on this
     8-core shared box but much worse outliers, so 4 stays the default."""
     v = os.environ.get("VS_WHISPER_THREADS", "").strip()
-    return int(v) if v.isdigit() and int(v) > 0 else min(4, os.cpu_count() or 1)
+    if v.isascii() and v.isdigit():
+        n = int(v)
+        if n > 0:
+            return min(n, _MAX_WHISPER_THREADS)
+    return min(4, os.cpu_count() or 1)
 
 
 def load_model(name: str = "tiny.en") -> WhisperModel:
@@ -92,12 +142,18 @@ def warmup_model(name: str = "tiny.en") -> float:
 
 
 def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
-    if not pcm16 or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+    if isinstance(rate, (bool, np.bool_)):
+        return np.zeros(0, dtype=np.float32)
+    try:
+        rate_f = float(rate)
+    except (TypeError, ValueError, OverflowError):
+        return np.zeros(0, dtype=np.float32)
+    if not math.isfinite(rate_f) or rate_f < _MIN_SAMPLE_RATE or rate_f > _MAX_SAMPLE_RATE:
         return np.zeros(0, dtype=np.float32)
     x = _pcm16_f32(pcm16) / 32768.0
-    if rate == 16000 or len(x) == 0:
+    if rate_f == 16000.0 or len(x) == 0:
         return x
-    n = int(len(x) * 16000 / rate)
+    n = int(len(x) * 16000.0 / rate_f)
     if n <= 0:
         return np.zeros(0, dtype=np.float32)
     if len(x) == 1:
@@ -136,13 +192,14 @@ class FasterWhisperSTT(FrameProcessor):
                  temperature: float | None = None,
                  trim_lead_silence: bool | None = None, **kwargs):
         super().__init__(**kwargs)
-        self.model_name = (model or os.environ.get("VS_WHISPER_MODEL", "")).strip() or "tiny.en"
+        raw_model = model.strip() if isinstance(model, str) else ""
+        self.model_name = raw_model or os.environ.get("VS_WHISPER_MODEL", "").strip() or "tiny.en"
         self.user_id = user_id
         # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK): a number (e.g. 10), or "auto" for the
         # smallest whole-second window that fits the audio plus 1 s (5 to 30 s). Unset keeps 30 s.
         c = setting("VS_WHISPER_CHUNK").strip().lower()
         self.chunk_auto = c == "auto"
-        self.chunk_s = int(c) if c.isdigit() and int(c) > 0 else None
+        self.chunk_s = min(int(c), _MAX_CHUNK_S) if c.isascii() and c.isdigit() and int(c) > 0 else None
         self._buf = bytearray()
         self._rate = 16000
         self.last_latency_ms: float | None = None
@@ -226,11 +283,11 @@ class FasterWhisperSTT(FrameProcessor):
     @staticmethod
     def _parse_opt_float(explicit: float | None, env_key: str) -> float | None:
         if explicit is not None:
-            if isinstance(explicit, bool):
+            if isinstance(explicit, (bool, np.bool_)):
                 return None
             try:
                 val = float(explicit)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return None
             return val if math.isfinite(val) else None
         raw = os.environ.get(env_key, "").strip()
@@ -238,7 +295,7 @@ class FasterWhisperSTT(FrameProcessor):
             return None
         try:
             val = float(raw)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return val if math.isfinite(val) else None
 
@@ -248,24 +305,21 @@ class FasterWhisperSTT(FrameProcessor):
             txt = (getattr(s, "text", "") or "").strip()
             if not txt:
                 continue
-            nsp = getattr(s, "no_speech_prob", None)
-            nsp_ok = isinstance(nsp, (int, float)) and math.isfinite(nsp)
-            if self.max_no_speech_prob is not None and nsp_ok and nsp > self.max_no_speech_prob:
+            nsp = _opt_finite_metric(getattr(s, "no_speech_prob", None))
+            if self.max_no_speech_prob is not None and nsp is not None and nsp > self.max_no_speech_prob:
                 self.filtered_segments += 1
                 continue
-            alp = getattr(s, "avg_logprob", None)
-            alp_ok = isinstance(alp, (int, float)) and math.isfinite(alp)
-            if self.min_avg_logprob is not None and alp_ok and alp < self.min_avg_logprob:
+            alp = _opt_finite_metric(getattr(s, "avg_logprob", None))
+            if self.min_avg_logprob is not None and alp is not None and alp < self.min_avg_logprob:
                 # Joint gate: when logprob_min_no_speech is set, preserve low-no_speech_prob
                 # degraded speech (e.g. 8 kHz 3G packet-dropped turns) while still dropping
                 # silence/reverb hallucinations (nsp >= gate) or extreme gibberish (< min - 0.8).
                 gate = self.logprob_min_no_speech
-                if gate is None or not nsp_ok or nsp >= gate or alp < (self.min_avg_logprob - 0.8):
+                if gate is None or nsp is None or nsp >= gate or alp < (self.min_avg_logprob - 0.8):
                     self.filtered_segments += 1
                     continue
-            cr = getattr(s, "compression_ratio", None)
-            cr_ok = isinstance(cr, (int, float)) and math.isfinite(cr)
-            if self.max_compression_ratio is not None and cr_ok and cr > self.max_compression_ratio:
+            cr = _opt_finite_metric(getattr(s, "compression_ratio", None))
+            if self.max_compression_ratio is not None and cr is not None and cr > self.max_compression_ratio:
                 self.filtered_segments += 1
                 continue
             kept.append(txt)
@@ -281,10 +335,10 @@ class FasterWhisperSTT(FrameProcessor):
             else (self.max_no_speech_prob if self.max_no_speech_prob is not None else 0.45)
         )
         for s in segs:
-            cr = getattr(s, "compression_ratio", None)
+            cr = _opt_finite_metric(getattr(s, "compression_ratio", None))
             if cr is None or cr <= self.max_compression_ratio:
                 continue
-            nsp = getattr(s, "no_speech_prob", None)
+            nsp = _opt_finite_metric(getattr(s, "no_speech_prob", None))
             if nsp is None or nsp < nsp_cap:
                 return True
         return False
@@ -459,9 +513,11 @@ class FasterWhisperSTT(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        meta = getattr(frame, "metadata", None)
         if (
             isinstance(frame, InterruptionFrame)
-            and (getattr(frame, "metadata", None) or {}).get("source") == "disconnect"
+            and isinstance(meta, dict)
+            and meta.get("source") == "disconnect"
         ):
             self.reset()
             await self.push_frame(frame, direction)
@@ -479,14 +535,10 @@ class FasterWhisperSTT(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InputAudioRawFrame):
-            if (
-                not isinstance(frame.sample_rate, bool)
-                and isinstance(frame.sample_rate, (int, float))
-                and math.isfinite(frame.sample_rate)
-                and int(frame.sample_rate) > 0
-            ):
-                self._rate = int(frame.sample_rate)
-            audio_bytes = frame.audio[:-1] if (len(frame.audio) & 1) else frame.audio
+            rate_i = _valid_sample_rate(getattr(frame, "sample_rate", None))
+            if rate_i is not None:
+                self._rate = rate_i
+            audio_bytes = _pcm16_bytes(getattr(frame, "audio", None))
             if not audio_bytes:
                 return
             self._buf.extend(audio_bytes)

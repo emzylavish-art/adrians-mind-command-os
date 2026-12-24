@@ -3471,3 +3471,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 415.9 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.8 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 76.8 ms).
 - **Honest scope note**: Cycle 555 tests run locally on Python `server/whisper_loop/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20% < 90%; not pushed).
 
+
+### Cycle 556 (2026-12-24) — Harden Local LLM, Piper TTS & Whisper STT Guards
+- **Fixes**:
+  1. `server/whisper_loop/local_llm.py`:
+     - Hardened `_valid_cut_id()` to accept arbitrary-precision `int` directly without calling `math.isfinite()` (preventing `OverflowError` on huge integers) while still rejecting `bool` and non-finite `float`.
+     - Added `_meta_dict()` and guarded `frame.id` / `frame.metadata` across `InterruptionFrame`, `VADUserStartedSpeakingFrame`, `UserStartedSpeakingFrame`, and `TranscriptionFrame` so non-dict metadata or non-int/bool frame IDs never crash `process_frame()`.
+     - Guarded streaming `choices` / `delta.content` parsing in `_generate()` to require `(list, tuple)` for `choices` and `str` for `content`.
+  2. `server/whisper_loop/piper_tts.py`:
+     - Added `_valid_cut_id()`, `_valid_sample_rate()` (bounded to `1..1_000_000 Hz`, rejecting `bool` and huge-int `OverflowError`), `_pcm16_bytes()` (converting `bytearray` and typed `memoryview` cleanly to even-length `bytes`), and `_meta_dict()`.
+     - Hardened `reset()`, `_speak()`, and `process_frame()` against huge-int `OverflowError`, out-of-range sample rates, non-bytes/memoryview audio chunks, non-int/bool `frame.id`, and non-dict `frame.metadata`.
+  3. `server/whisper_loop/whisper_stt.py`:
+     - Hardened `_finite_float()` and `_parse_opt_float()` to reject `np.bool_` and catch `OverflowError` on huge integers; added `_opt_finite_metric()`, `_valid_sample_rate()` (`100..1_000_000 Hz`), and `_pcm16_bytes()` (casting typed `memoryview` to byte view before parity trim).
+     - Hardened `to_16k()` to reject `bool`/`np.bool_`, huge-int `OverflowError`, and out-of-range sample rates (`< 100` or `> 1_000_000 Hz`) that could otherwise trigger resampling OOM.
+     - Hardened `stt_threads()` and `VS_WHISPER_CHUNK` parsing with `isascii()` + upper bounds (`64` threads, `30 s` chunk), guarded non-str `model` in `FasterWhisperSTT.__init__()`, hardened `_filter_segments()` and `_has_speech_repetition_loop()` with `_opt_finite_metric()`, and guarded disconnect `metadata`, `sample_rate`, and `audio` in `process_frame()`.
+- **Tests**:
+  - Added `test_cycle556_local_llm_overflow_cut_id_non_dict_meta_and_malformed_choices` in `server/whisper_loop/test_local_llm.py`, `test_cycle556_piper_tts_overflow_rate_bounds_memoryview_and_non_dict_meta` in `server/whisper_loop/test_piper_tts.py`, and `test_cycle556_whisper_stt_overflow_np_bool_rate_bounds_unicode_and_memoryview` in `server/whisper_loop/test_whisper_stt_guard.py`.
+  - Targeted suite (`test_local_llm.py`, `test_piper_tts.py`, `test_whisper_stt_guard.py`): **40/40 passed in 16.45 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 422.3 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.3 ms).
+- **Honest scope note**: Cycle 556 tests run locally on Python `server/whisper_loop/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.2% < 90%; not pushed).

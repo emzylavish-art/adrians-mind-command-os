@@ -89,11 +89,18 @@ def _clause_done(text: str) -> bool:
 
 
 def _valid_cut_id(val: object) -> int | None:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
+    if isinstance(val, bool):
         return None
-    if not math.isfinite(val):
-        return None
-    return int(val)
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float) and math.isfinite(val):
+        return int(val)
+    return None
+
+
+def _meta_dict(frame: object) -> dict:
+    meta = getattr(frame, "metadata", None)
+    return meta if isinstance(meta, dict) else {}
 
 
 class LocalLLM(FrameProcessor):
@@ -178,9 +185,13 @@ class LocalLLM(FrameProcessor):
                         if stop.is_set():
                             break
                         choices = ch.get("choices") if isinstance(ch, dict) else None
-                        delta = choices[0].get("delta") if choices and isinstance(choices[0], dict) else None
+                        delta = (
+                            choices[0].get("delta")
+                            if isinstance(choices, (list, tuple)) and choices and isinstance(choices[0], dict)
+                            else None
+                        )
                         d = delta.get("content") if isinstance(delta, dict) else None
-                        if d:
+                        if isinstance(d, str) and d:
                             _put(d)
             except Exception:
                 self.errors += 1
@@ -228,7 +239,9 @@ class LocalLLM(FrameProcessor):
                 self._stop.set()
                 self._stop = None
             self._gen += 1
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if (
@@ -240,7 +253,9 @@ class LocalLLM(FrameProcessor):
                 self._stop = None
                 self._gen += 1
                 self.vad_cancelled += 1
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            fid = _valid_cut_id(getattr(frame, "id", None))
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterimTranscriptionFrame):
@@ -248,11 +263,12 @@ class LocalLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
-            src_id = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
+            src_id = _meta_dict(frame).get(TURN_SRC_KEY)
+            fid = _valid_cut_id(getattr(frame, "id", None))
             turn_id = (
                 src_id
                 if isinstance(src_id, int) and not isinstance(src_id, bool)
-                else frame.id
+                else (fid if fid is not None else 0)
             )
             if turn_id < self.cut_below_id:
                 self.stale_transcripts_dropped += 1
