@@ -21,3 +21,11 @@ test("handoff outcome only marks a terminal report complete or not complete", as
   for (const status of ["error", "cancelled"]) assert.equal(buildHandoffCompleted(status), false);
   for (const status of [undefined, null, "queued", "running", "cancel_requested", "timeout", "unknown"]) assert.equal(buildHandoffCompleted(status), undefined);
 });
+
+test("only a complete successful direct ACP turn receipt reports completion", async () => {
+  const { directBuildTurnCompleted } = await import("../src/components/mind/work-task-status.ts");
+  const acp = { ok: true, executed: true, requestDispatched: true, sessionId: "session", operationId: "operation", mode: "default", processAlive: true, output: "result", outputComplete: true, toolReceipts: [], verification: { implementation: "unverified", checks: [] } };
+  assert.equal(directBuildTurnCompleted(true, acp), true);
+  for (const value of [null, {}, { ...acp, runtime: "session_created" }, { ...acp, jobId: "job" }, { ...acp, requestDispatched: false }, { ...acp, sessionId: "" }, { ...acp, outputComplete: undefined }, { ...acp, error: "failed" }, { ...acp, verification: {} }]) assert.equal(directBuildTurnCompleted(true, value), false);
+  assert.equal(directBuildTurnCompleted(false, acp), false);
+});

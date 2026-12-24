@@ -4,7 +4,7 @@ import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Te
 import { KimiPhase4Panel } from "@/components/mind/kimi-phase4-panel";
 import { GitReview, type GitReport } from "@/components/mind/git-review";
 import { companionStatusLabel, parseCompanionStatus, type CompanionState } from "@/components/mind/companion-presentation";
-import { buildHandoffCompleted, workTaskStatus } from "@/components/mind/work-task-status";
+import { buildHandoffCompleted, directBuildTurnCompleted, workTaskStatus } from "@/components/mind/work-task-status";
 import { CodeIde } from "@/components/mind/code-ide";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { collectAccountSkillApplications, skillReceiptSummary } from "@/lib/mind/skill-activation";
@@ -1143,6 +1143,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       if (!mounted.current) return;
       if (!response.ok || !data.ok || !data.jobId) {
         if (data.executed || data.toolReceipts?.length || data.filesChanged?.length) {
+          const completed = directBuildTurnCompleted(response.ok, data);
           let sessionWarning = "";
           setBuildReceipt(data);
           if (data.sessionId) {
@@ -1154,10 +1155,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           if (change) setLastDiff(change);
           const alive = data.processAlive === true;
           const reused = data.reused === true;
-          setNotice(`Coding request outcome is unconfirmed${data.error ? `: ${data.error}` : "."} Recorded changes were preserved for review. Check session history before retrying. ${sessionWarning}${data.outputComplete === false ? "Output exceeded the supported limit; review the incomplete receipt. " : ""}${data.mode || mode} mode ${reused ? "used the same running process" : data.resumed ? "resumed the last session" : "was requested"}. ${alive ? "The process is still running for this session." : ""} ${change ? `Recorded change: ${change.path}.` : "No file change was reported."}`);
-          const result = buildResultHandoff(data.filesChanged || [], data.output || "", data.operationId, { error: data.error, outputComplete: data.outputComplete });
+          setNotice(`${completed ? "Coding request completed; implementation verification is still pending." : `Coding request outcome is unconfirmed${data.error ? `: ${data.error}` : "."} Recorded changes were preserved for review. Check session history before retrying.`} ${sessionWarning}${data.outputComplete === false ? "Output exceeded the supported limit; review the incomplete receipt. " : ""}${data.mode || mode} mode ${reused ? "used the same running process" : data.resumed ? "resumed the last session" : "was requested"}. ${alive ? "The process is still running for this session." : ""} ${change ? `Recorded change: ${change.path}.` : "No file change was reported."}`);
+          const result = buildResultHandoff(data.filesChanged || [], data.output || "", data.operationId, { completed: completed ? true : undefined, error: data.error, outputComplete: data.outputComplete });
           if (projectId === null && !runSource && sessionStorage.getItem(`adrian-human-return.${ownerKey}`)) props.onResult?.(result);
-          setJob({ id: "local", status: "unconfirmed", output: [data.package, data.mode ? `mode ${data.mode}` : "", data.resumed ? "resumed" : "", data.forkedSessionId ? `fork ${data.forkedSessionId}` : "", data.output].filter(Boolean).join("\n") || "No textual output returned.", error: data.error || "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+          setJob({ id: "local", status: completed ? "done" : "unconfirmed", output: [data.package, data.mode ? `mode ${data.mode}` : "", data.resumed ? "resumed" : "", data.forkedSessionId ? `fork ${data.forkedSessionId}` : "", data.output].filter(Boolean).join("\n") || "No textual output returned.", error: data.error || "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
           setResultSource(runSource);
           setPanel("agent");
           setBand("editor");

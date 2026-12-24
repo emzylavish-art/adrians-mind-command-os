@@ -37,16 +37,22 @@ test("actual Intelligence handoff preserves pending and unconfirmed Build status
 test("hosted response with execution evidence remains unconfirmed and survives recovery", async () => {
   const { buildResultHandoff } = await import("../src/lib/mind/kimi/build-review.ts");
   const { parseBuildResult, serializeBuildResult, canReturnBuildResult } = await import("../src/lib/mind/kimi/build-result.ts");
-  const { workTaskStatus, buildHandoffCompleted } = await import("../src/components/mind/work-task-status.ts");
+  const { workTaskStatus, buildHandoffCompleted, directBuildTurnCompleted } = await import("../src/components/mind/work-task-status.ts");
   let branch; function visit(node) { if (ts.isIfStatement(node) && node.expression.getText(file) === "data.executed || data.toolReceipts?.length || data.filesChanged?.length") branch = node; ts.forEachChild(node, visit); } visit(file); assert.ok(branch);
   const code = ts.transpileModule(`function target() { ${branch.getText(file)} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const [ok, error] of [[true, undefined], [false, "Worker response failed"], [undefined, "Transport outcome unknown"]]) {
     let job, notice = "", handoff = "", receipt;
     const data = { ok, error, executed: true, filesChanged: [{ path: "a.ts", before: "old", after: "new" }], output: "partial output", operationId: "operation" };
-    const ctx = { data, setBuildReceipt: v => { receipt = v; }, setSessionId: () => {}, sessionStorage: { setItem() {}, getItem: () => "return" }, localStorage: { removeItem() {} }, liveKey: "live", lastJobKey: "last", ownerKey: "owner", setLastDiff: () => {}, setNotice: v => { notice = v; }, mode: "default", buildResultHandoff, projectId: null, runSource: undefined, props: { onResult: v => { handoff = v; } }, setJob: v => { job = v; }, setResultSource: () => {}, setPanel: () => {}, setBand: () => {} };
+    const ctx = { data, response: { ok: true }, directBuildTurnCompleted, setBuildReceipt: v => { receipt = v; }, setSessionId: () => {}, sessionStorage: { setItem() {}, getItem: () => "return" }, localStorage: { removeItem() {} }, liveKey: "live", lastJobKey: "last", ownerKey: "owner", setLastDiff: () => {}, setNotice: v => { notice = v; }, mode: "default", buildResultHandoff, projectId: null, runSource: undefined, props: { onResult: v => { handoff = v; } }, setJob: v => { job = v; }, setResultSource: () => {}, setPanel: () => {}, setBand: () => {} };
     new Function(...Object.keys(ctx), `${code};return target;`)(...Object.values(ctx))();
     assert.equal(job.status, "unconfirmed"); assert.match(notice, /outcome is unconfirmed/); assert.match(notice, /Check session history before retrying/); assert.match(handoff, /outcome is unconfirmed/); assert.match(handoff, /partial output/); assert.doesNotMatch(handoff, /request completed|did not complete according/);
     const recovered = parseBuildResult(serializeBuildResult({ owner: "owner", job, receipt }), "owner");
     assert.equal(recovered.job.status, "unconfirmed"); assert.equal(recovered.job.output, "partial output"); assert.equal(buildHandoffCompleted(recovered.job.status), undefined); assert.match(workTaskStatus(recovered.job.status).label, /unconfirmed/); assert.equal(canReturnBuildResult(recovered.job, { runtime: "hosted", runId: "a".repeat(32), chatId: "chat" }), false);
   }
+  let completedJob, completedHandoff = "";
+  const data = { ok: true, executed: true, requestDispatched: true, sessionId: "session", operationId: "operation", mode: "default", processAlive: true, output: "answer", outputComplete: true, toolReceipts: [], filesChanged: [], verification: { implementation: "unverified", checks: [] } };
+  const ctx = { data, response: { ok: true }, directBuildTurnCompleted, setBuildReceipt: () => {}, setSessionId: () => {}, sessionStorage: { setItem() {}, getItem: () => "return" }, localStorage: { removeItem() {} }, liveKey: "live", lastJobKey: "last", ownerKey: "owner", setLastDiff: () => {}, setNotice: () => {}, mode: "default", buildResultHandoff, projectId: null, runSource: undefined, props: { onResult: v => { completedHandoff = v; } }, setJob: v => { completedJob = v; }, setResultSource: () => {}, setPanel: () => {}, setBand: () => {} };
+  new Function(...Object.keys(ctx), `${code};return target;`)(...Object.values(ctx))();
+  assert.equal(completedJob.status, "done"); assert.match(completedHandoff, /request completed/); assert.match(completedHandoff, /implementation verification remains pending/);
+  assert.equal(parseBuildResult(serializeBuildResult({ owner: "owner", job: completedJob, receipt: data }), "owner").job.status, "done");
 });
