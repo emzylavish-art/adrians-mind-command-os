@@ -30,14 +30,15 @@
     "PASS — npm run check:architecture completed with ok=true and zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
     "PASS — npm run build completed client and SSR/Nitro bundles and copied PGlite assets; exit 0. Existing non-fatal bundler warnings (externalized Node imports, chunk sizes, PGlite eval, dynamic imports, module directives, and plugin timing) remain.",
     "PASS — git diff --check passed and the temporary TypeScript test loader was removed.",
-    "PENDING — Pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the final remote head. No merge or deployment."
+    "PASS — npm run apex:guard passed the staged change, covering both Fleet engineering files with this record; all six acceptance criteria and eight verification entries were recognized.",
+    "PASS — Implementation commit 7881887489803c1c359752e2dff3b48124ca5236 was pushed to origin/dashboard/evolution-5h. A fresh fetch confirmed local and remote heads matched exactly and the working tree was clean. No merge or deployment."
   ],
   "risks": "A stop read exception after claim means no adapter invocation has happened because the read precedes execute(). Converting that path to not_sent is therefore safe under this control flow. Failures of the database transaction that persists the terminal transition remain separately conservative: if the database cannot save, the durable claim may still require reconciliation. No real provider or hosted-worker behavior is asserted.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "implementation-and-verification-passed-awaiting-apex-push",
-    "lastSuccessfulAction": "The corrected stop-exception regression batch passed 57/57 across three Fleet files; scoped TypeScript, targeted ESLint, architecture, APEX skill, production build, and diff checks passed.",
+    "state": "COMPLETE",
+    "phase": "stop-read-exception-fix-pushed-and-verified",
+    "lastSuccessfulAction": "Commit 7881887489803c1c359752e2dff3b48124ca5236 was pushed to origin/dashboard/evolution-5h. Fresh fetch confirmed the remote and local heads matched exactly and the working tree was clean. The staged APEX guard passed before the implementation commit.",
     "lastFailedAction": "The initial baseline regression correctly exposed both escaping stop-read exceptions. A subsequent snapshot assertion first failed because JSON persistence omits explicit undefined optionals; the assertion was corrected to compare serialized snapshots, and the new focused regressions then passed.",
-    "nextAction": "Stage the exact code, test, documentation, and APEX evidence files; pass npm run apex:guard; commit and push only to dashboard/evolution-5h; fetch and verify the final remote head. Do not merge or deploy."
+    "nextAction": "This stop-read failure scope is complete. Do not merge or deploy; track any additional Fleet work under a separate scope."
   }
 }
