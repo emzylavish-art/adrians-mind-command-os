@@ -404,3 +404,43 @@ def test_cycle556_local_llm_overflow_cut_id_non_dict_meta_and_malformed_choices(
         await llm.cleanup()
 
     asyncio.run(_run())
+def test_cycle583_cancel_frame_and_task_cancellation_set_stop_event():
+    import threading
+    from pipecat.frames.frames import CancelFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        llm = LocalLLM(max_tokens=16)
+        pushed = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        llm.push_frame = fake_push
+
+        # CancelFrame resets active stop event and increments generation
+        stop1 = threading.Event()
+        llm._stop = stop1
+        gen_before = llm._gen
+        await llm.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert stop1.is_set()
+        assert llm._stop is None
+        assert llm._gen == gen_before + 1
+        assert any(isinstance(f, CancelFrame) for f in pushed)
+
+        # Cancelling _generate externally must still set stop event in finally
+        stop2 = threading.Event()
+        llm._stop = stop2
+        task = asyncio.create_task(
+            llm._generate("hello", src_id=1, gen=llm._gen, direction=FrameDirection.DOWNSTREAM, stop=stop2)
+        )
+        await asyncio.sleep(0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        assert stop2.is_set()
+        assert llm._stop is None
+
+    asyncio.run(run())

@@ -15,8 +15,8 @@ import asyncio
 from datetime import datetime, timezone
 import math
 
-from pipecat.frames.frames import (Frame, InterruptionFrame, TranscriptionFrame, VADUserStartedSpeakingFrame,
-                                   VADUserStoppedSpeakingFrame)
+from pipecat.frames.frames import (CancelFrame, EndFrame, Frame, InterruptionFrame, TranscriptionFrame,
+                                   VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
@@ -34,9 +34,22 @@ def _finite_nonneg(value: object, default: float, hi: float | None = 60_000.0) -
     return f
 
 
+DEFAULT_MAX_EVENTS = 1024
+
+
 class TurnGate(FrameProcessor):
-    def __init__(self, grace_ms: float, mode: str = "hold", revoke_ms: float | None = None, **kwargs):
+    def __init__(
+        self,
+        grace_ms: float,
+        mode: str = "hold",
+        revoke_ms: float | None = None,
+        max_events: int = DEFAULT_MAX_EVENTS,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
+        if isinstance(max_events, bool) or not isinstance(max_events, int) or max_events < 1:
+            raise ValueError(f"max_events must be a positive int, got {max_events!r}")
+        self.max_events = max_events
         self.grace_ms = _finite_nonneg(grace_ms, 0.0)
         # cancel mode: how long after a release a VAD start still revokes it (defaults to grace_ms)
         self.revoke_ms = self.grace_ms if revoke_ms is None else _finite_nonneg(revoke_ms, self.grace_ms)
@@ -73,6 +86,8 @@ class TurnGate(FrameProcessor):
         except asyncio.CancelledError:
             return
         self._timer = None
+        if self._speaking:
+            return
         await self._flush(direction)
 
     async def _flush(self, direction: FrameDirection) -> None:
@@ -91,6 +106,10 @@ class TurnGate(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, (EndFrame, CancelFrame)):
+            self._cancel_timer()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
             if isinstance(meta, dict) and meta.get("source") == "disconnect":
@@ -100,6 +119,8 @@ class TurnGate(FrameProcessor):
         if isinstance(frame, (TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)):
             self.events.append((asyncio.get_running_loop().time(),
                                 f"{type(frame).__name__}:{direction.name}:{getattr(frame, 'text', '')}"))
+            if len(self.events) > self.max_events:
+                del self.events[:-self.max_events]
         if isinstance(frame, TranscriptionFrame) and direction == FrameDirection.DOWNSTREAM:
             clean_text = frame.text.strip() if isinstance(frame.text, str) else ""
             if not clean_text:

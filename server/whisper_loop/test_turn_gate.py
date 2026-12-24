@@ -245,3 +245,54 @@ def test_cycle555_turn_gate_huge_int_and_upper_bound_guards():
     g3 = TurnGate(grace_ms=True, mode="hold", revoke_ms=False)  # type: ignore[arg-type]
     assert g3.grace_ms == 0.0
     assert g3.revoke_ms == 0.0
+def test_cycle583_max_events_bound_speaking_guard_and_cancel_end_teardown(monkeypatch):
+    import pytest
+    from pipecat.frames.frames import CancelFrame, EndFrame
+
+    with pytest.raises(ValueError):
+        TurnGate(grace_ms=50, max_events=0)
+    with pytest.raises(ValueError):
+        TurnGate(grace_ms=50, max_events=True)
+
+    async def run():
+        g = TurnGate(grace_ms=80, max_events=3)
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g.push_frame = push
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        for i in range(6):
+            await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        assert len(g.events) == 3
+
+        # _release_after must not flush if _speaking is True when timer wakes
+        g.reset()
+        out.clear()
+        g._held = ["still speaking"]
+        g._speaking = True
+        g.grace_ms = 5.0
+        await g._release_after(D)
+        assert out == []
+        assert g._held == ["still speaking"]
+
+        # CancelFrame and EndFrame cancel pending hold timer
+        g.reset()
+        out.clear()
+        g.grace_ms = 200.0
+        await g.process_frame(_tf("pending before cancel"), D)
+        assert g._timer is not None and not g._timer.done()
+        await g.process_frame(CancelFrame(), D)
+        assert g._timer is None
+        assert any(isinstance(f, CancelFrame) for f in out)
+
+        g.reset()
+        out.clear()
+        await g.process_frame(_tf("pending before end"), D)
+        assert g._timer is not None and not g._timer.done()
+        await g.process_frame(EndFrame(), D)
+        assert g._timer is None
+        assert any(isinstance(f, EndFrame) for f in out)
+
+    asyncio.run(run())

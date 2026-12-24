@@ -12,11 +12,13 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import threading
 import time
 from pathlib import Path
 
 from piper import PiperVoice
 from pipecat.frames.frames import (
+    CancelFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -32,6 +34,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 VOICE = Path(__file__).resolve().parents[2] / ".models" / "piper" / "en_US-lessac-low.onnx"
 _CACHE: dict[str, PiperVoice] = {}
+_CACHE_LOCK = threading.Lock()
 TURN_SRC_KEY = "vs_turn_src_id"
 PREFIX = "[whisper-llm] "
 # Small sink pre-buffer lead when pace=True so the next 20 ms chunk arrives before
@@ -101,9 +104,10 @@ def voice_available(path: Path | str | None = None) -> bool:
 def load_voice(path: Path | str | None = None) -> PiperVoice:
     resolved = _resolve_voice_path(path)
     key = str(resolved)
-    if key not in _CACHE:
-        _CACHE[key] = PiperVoice.load(key)
-    return _CACHE[key]
+    with _CACHE_LOCK:
+        if key not in _CACHE:
+            _CACHE[key] = PiperVoice.load(key)
+        return _CACHE[key]
 
 
 class PiperTTS(FrameProcessor):
@@ -133,8 +137,12 @@ class PiperTTS(FrameProcessor):
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
         try:
-            voice = load_voice(self.voice_path)
+            if gen != self._gen:
+                return
             loop = asyncio.get_running_loop()
+            voice = await loop.run_in_executor(None, load_voice, self.voice_path)
+            if gen != self._gen:
+                return
             it = iter(voice.synthesize(text))
             first = True
             pace_end: float | None = None
@@ -190,6 +198,10 @@ class PiperTTS(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, CancelFrame):
+            self.reset()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
             self._gen += 1
@@ -227,7 +239,14 @@ class PiperTTS(FrameProcessor):
                 return
             self.speaking = True
             self._gen += 1
+            gen = self._gen
             await self.push_frame(frame, direction)
-            await self._speak(text, self._gen, direction, src_id=src)
+            if gen != self._gen:
+                return
+            await self._speak(text, gen, direction, src_id=src)
             return
         await self.push_frame(frame, direction)
+
+    async def cleanup(self):
+        self.reset()
+        await super().cleanup()

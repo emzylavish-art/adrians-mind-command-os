@@ -357,4 +357,30 @@ def test_cycle568_piper_tts_released_memoryview_returns_empty():
     rel_mv = memoryview(bytearray(b"\x01\x02\x03\x04"))
     rel_mv.release()
     assert piper_tts._pcm16_bytes(rel_mv) == b""
+def test_cycle583_bargein_during_text_push_aborts_speak_and_cancel_frame_resets():
+    from pipecat.frames.frames import CancelFrame, TTSStartedFrame
 
+    async def run():
+        tts = PiperTTS(pace=False)
+        pushed = []
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+            if isinstance(frame, TextFrame):
+                # Simulate an InterruptionFrame/reset racing during await push_frame(TextFrame)
+                tts.reset()
+
+        tts.push_frame = fake_push
+        await tts.process_frame(TextFrame(text="Should not synthesize after race."), FrameDirection.DOWNSTREAM)
+        assert not any(isinstance(f, (TTSStartedFrame, TTSAudioRawFrame)) for f in pushed)
+        assert tts.speaking is False
+
+        # Verify CancelFrame aborts active state and increments generation
+        tts.speaking = True
+        gen_before = tts._gen
+        await tts.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert tts.speaking is False
+        assert tts._gen == gen_before + 1
+        assert any(isinstance(f, CancelFrame) for f in pushed)
+
+    asyncio.run(run())

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from loop_profile import setting
 from pipecat.frames.frames import (
+    CancelFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -229,11 +230,16 @@ class LocalLLM(FrameProcessor):
             if gen == self._gen and full.strip():
                 self.replies.append(full.strip())
         finally:
+            stop.set()
             if self._stop is stop:
                 self._stop = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, CancelFrame):
+            self.reset()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             if self._stop is not None:
                 self._stop.set()

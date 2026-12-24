@@ -3967,3 +3967,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 382.4 ms, `pipecat_ws`: 17.6 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.7 ms).
 - **Honest scope note**: Cycle 582 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.1% < 90%; not pushed).
+
+### Cycle 583 (20261224T201736Z) — Harden PiperTTS Barge-In Race & Thread-Safe Load, TurnGate Bounds/Teardown & LocalLLM Worker Stop
+- **Files changed**:
+  1. **`server/whisper_loop/piper_tts.py`**:
+     - `PiperTTS.process_frame(TextFrame)` / `_speak()`: capture `gen = self._gen` before `await self.push_frame(frame, direction)` and re-check `gen != self._gen` before and after voice load so a barge-in or `reset()` racing during `push_frame` aborts synthesis instead of leaking a post-barge-in utterance.
+     - `load_voice()`: guard `_CACHE` with `_CACHE_LOCK` (matching `local_llm.py` for parallel preload safety) and load via `loop.run_in_executor` inside `_speak()` so cold loads never block the asyncio event loop.
+     - Handle `CancelFrame` (reset + forward) and implement `cleanup()` calling `self.reset()`.
+  2. **`server/whisper_loop/turn_gate.py`**:
+     - Bound `TurnGate.events` via `max_events` (default `DEFAULT_MAX_EVENTS = 1024`, validated positive int) to prevent unbounded memory growth in long sessions.
+     - Guard `TurnGate._release_after()` against flushing when `self._speaking` flipped `True` on the same event-loop tick.
+     - Cancel pending hold timer immediately on `EndFrame` and `CancelFrame`.
+  3. **`server/whisper_loop/local_llm.py`**:
+     - Call `stop.set()` inside `LocalLLM._generate()`'s `finally:` block so external task cancellation stops the background llama.cpp daemon thread immediately instead of holding the shared model lock.
+     - Handle `CancelFrame` in `LocalLLM.process_frame()` by calling `self.reset()` before forwarding.
+- **Tests**:
+  - Added regression tests `test_cycle583_bargein_during_text_push_aborts_speak_and_cancel_frame_resets` (`server/whisper_loop/test_piper_tts.py`), `test_cycle583_max_events_bound_speaking_guard_and_cancel_end_teardown` (`server/whisper_loop/test_turn_gate.py`), and `test_cycle583_cancel_frame_and_task_cancellation_set_stop_event` (`server/whisper_loop/test_local_llm.py`).
+  - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop/ -q`: **187 passed, 4 warnings in 27.03 s** (0 failures, 0 skips; the 4 `RuntimeWarning: coroutine 'FrameProcessor.__process_frame_task_handler' was never awaited` warnings are upstream Pipecat 1.15.0 `FrameProcessor` teardown warnings in tests that invoke `process_frame` directly or tear down during GC).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.8 ms, `pipecat_ws`: 10.6 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.3 ms).
+- **Honest scope note**: Cycle 583 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.3% < 90%; not pushed).
