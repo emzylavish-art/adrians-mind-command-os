@@ -12,6 +12,7 @@ Pure mapping, no network, no secrets.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any, Callable, Optional
 
@@ -37,6 +38,15 @@ INBOUND_TYPES = (
 )
 
 
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _frame_metadata(frame: Frame) -> dict[str, Any]:
+    meta = getattr(frame, "metadata", None)
+    return meta if isinstance(meta, dict) else {}
+
+
 def mode_event(mode: str) -> dict[str, Any]:
     if mode not in PIPELINE_MODES:
         raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
@@ -54,7 +64,8 @@ class BridgeState:
         self.stale_bargeins = 0
 
     def mark_speech_end(self) -> None:
-        self.speech_end_t = self.clock()
+        now = self.clock()
+        self.speech_end_t = float(now) if _is_finite_number(now) else None
 
     def reset(self) -> None:
         """Clear per-session utterance and STT timing state on client disconnect."""
@@ -62,20 +73,30 @@ class BridgeState:
         self.speech_end_t = None
 
     def _stt_latency_ms(self) -> int:
-        if self.speech_end_t is None:
+        if not _is_finite_number(self.speech_end_t):
             return 0
-        return max(0, int((self.clock() - self.speech_end_t) * 1000))
+        now = self.clock()
+        if not _is_finite_number(now):
+            return 0
+        delta_ms = (now - self.speech_end_t) * 1000.0
+        if not math.isfinite(delta_ms) or delta_ms <= 0.0:
+            return 0
+        return int(delta_ms)
 
     def frame_to_inbound(self, frame: Frame) -> Optional[dict[str, Any]]:
         if isinstance(frame, InterruptionFrame):
-            if (getattr(frame, "metadata", None) or {}).get("source") == "disconnect":
+            if _frame_metadata(frame).get("source") == "disconnect":
                 self.reset()
             else:
                 self.utterance_id = None
             return None
         if isinstance(frame, TTSStartedFrame):
             self.utterance_seq += 1
-            self.utterance_id = frame.context_id or f"utt-{self.utterance_seq}"
+            ctx = getattr(frame, "context_id", None)
+            if isinstance(ctx, str) and ctx.strip():
+                self.utterance_id = ctx.strip()
+            else:
+                self.utterance_id = f"utt-{self.utterance_seq}"
             return {"type": "tts.start", "utterance_id": self.utterance_id}
         if isinstance(frame, TTSAudioRawFrame) and self.utterance_id:
             return {"type": "tts.chunk_played", "utterance_id": self.utterance_id}
@@ -84,13 +105,17 @@ class BridgeState:
             self.utterance_id = None
             return ev
         if isinstance(frame, InterimTranscriptionFrame):
-            return {"type": "stt.partial", "text": frame.text, "latency_ms": self._stt_latency_ms()}
+            text = frame.text if isinstance(frame.text, str) else ""
+            return {"type": "stt.partial", "text": text, "latency_ms": self._stt_latency_ms()}
         if isinstance(frame, TranscriptionFrame):
-            return {"type": "stt.final", "text": frame.text, "latency_ms": self._stt_latency_ms()}
+            text = frame.text if isinstance(frame.text, str) else ""
+            return {"type": "stt.final", "text": text, "latency_ms": self._stt_latency_ms()}
         return None
 
     def on_speak_event(self, event: dict[str, Any]) -> Optional[Frame]:
         """Speak State -> pipeline. bargein cancels TTS; speech_end starts the STT clock."""
+        if not isinstance(event, dict):
+            return None
         t = event.get("type")
         if t == "vad.speech_end":
             self.mark_speech_end()
@@ -111,6 +136,8 @@ class SpeakStateBridge(FrameProcessor):
     """Pass-through tap that emits PipelineInbound events to a sink callback."""
 
     def __init__(self, emit: Callable[[dict[str, Any]], None], mode: str = "pipecat", **kwargs):
+        if mode not in PIPELINE_MODES:
+            raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
         super().__init__(**kwargs)
         self.emit = emit
         self.state = BridgeState()
@@ -150,17 +177,16 @@ class SpeakStateBridge(FrameProcessor):
         await super().process_frame(frame, direction)
         if not self._announced:
             self.announce_mode()
-        if (
-            isinstance(frame, InterruptionFrame)
-            and (getattr(frame, "metadata", None) or {}).get("source") == "mode_switch"
-        ):
-            target_mode = (getattr(frame, "metadata", None) or {}).get("mode")
-            if isinstance(target_mode, str) and target_mode in PIPELINE_MODES:
-                self.set_mode(target_mode)
-            else:
-                self.state.reset()
-            await self.push_frame(frame, direction)
-            return
+        if isinstance(frame, InterruptionFrame):
+            meta = _frame_metadata(frame)
+            if meta.get("source") == "mode_switch":
+                target_mode = meta.get("mode")
+                if isinstance(target_mode, str) and target_mode in PIPELINE_MODES:
+                    self.set_mode(target_mode)
+                else:
+                    self.state.reset()
+                await self.push_frame(frame, direction)
+                return
         ev = self.state.frame_to_inbound(frame)
         if ev is not None:
             self.emit(ev)

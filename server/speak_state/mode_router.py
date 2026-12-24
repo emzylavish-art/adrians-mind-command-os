@@ -14,6 +14,7 @@ no network.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from typing import Any, Callable, Optional
 
@@ -24,17 +25,20 @@ class SpeakModeRouter:
     def __init__(self, targets: dict[str, Any], mode: str,
                  emit: Callable[[dict[str, Any]], None] = lambda e: None,
                  send: Callable[[dict[str, Any]], None] = lambda m: None):
+        if not isinstance(targets, dict):
+            raise ValueError("targets must be a dict mapping pipeline.mode to target")
         for m in targets:
             if m not in PIPELINE_MODES:
                 raise ValueError(f"unknown pipeline.mode {m!r}")
         if mode not in targets:
             raise ValueError(f"no target for mode {mode!r}")
-        self.targets = targets
+        self.targets = dict(targets)
         self.mode = mode
         self.emit = emit
         self.send = send
-        self.routed: dict[str, int] = {m: 0 for m in targets}
+        self.routed: dict[str, int] = {m: 0 for m in self.targets}
         self.switches = 0
+        self._switch_lock = asyncio.Lock()
         self.emit(mode_event(mode))
 
     def announce_mode(self) -> None:
@@ -45,11 +49,19 @@ class SpeakModeRouter:
         """Clear per-session state on every target on client disconnect/reconnect.
 
         Preserves the active mode and cumulative counters (routed, switches).
+        Always attempts to reset every target even if one raises.
         """
+        first_err: Optional[BaseException] = None
         for target in self.targets.values():
             reset_fn = getattr(target, "reset", None)
             if callable(reset_fn):
-                reset_fn()
+                try:
+                    reset_fn()
+                except BaseException as exc:
+                    if first_err is None:
+                        first_err = exc
+        if first_err is not None:
+            raise first_err
         if reannounce:
             self.announce_mode()
 
@@ -62,10 +74,12 @@ class SpeakModeRouter:
         out = target.on_speak_event(event) or []
         for msg in out:
             self.send(msg)
-        return any(m.get("type") == "response.cancel" for m in out)
+        return any(isinstance(m, dict) and m.get("type") == "response.cancel" for m in out)
 
     async def handle(self, event: dict[str, Any]) -> bool:
         """Route one bus event to the active mode. Returns True if it interrupted."""
+        if not isinstance(event, dict):
+            return False
         if event.get("type") == "pipeline.mode":
             await self.set_mode(event.get("mode"))  # type: ignore[arg-type]
             return False
@@ -77,14 +91,18 @@ class SpeakModeRouter:
     async def set_mode(self, mode: str) -> Optional[bool]:
         if mode not in self.targets:
             raise ValueError(f"no target for mode {mode!r}")
-        if mode == self.mode:
-            return None
-        old_target = self.targets[self.mode]
-        cut = await self._deliver(self.mode, {"type": "bargein", "source": "mode_switch"})
-        reset_fn = getattr(old_target, "reset", None)
-        if callable(reset_fn):
-            reset_fn()
-        self.mode = mode
-        self.switches += 1
-        self.emit(mode_event(mode))
-        return cut
+        async with self._switch_lock:
+            if mode == self.mode:
+                return None
+            old_mode = self.mode
+            old_target = self.targets[old_mode]
+            try:
+                cut = await self._deliver(old_mode, {"type": "bargein", "source": "mode_switch"})
+            finally:
+                reset_fn = getattr(old_target, "reset", None)
+                if callable(reset_fn):
+                    reset_fn()
+            self.mode = mode
+            self.switches += 1
+            self.emit(mode_event(mode))
+            return cut

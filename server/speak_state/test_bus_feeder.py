@@ -125,3 +125,48 @@ def test_feeder_run_honors_until_event():
 
     asyncio.run(main())
     assert feeder.handled == 0
+
+
+def test_feeder_rejects_malformed_and_spoofed_stop_and_guards_bad_t_enq():
+    bridge = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+    now_box = [100.0]
+    feeder = SpeakStateBusFeeder(bridge, clock=lambda: now_box[0])
+
+    async def main():
+        # Malformed payloads and spoofed STOP are rejected by publish()
+        assert feeder.publish(None) is False  # type: ignore[arg-type]
+        assert feeder.publish("bargein") is False  # type: ignore[arg-type]
+        assert feeder.publish({"type": "__stop__"}) is False
+        assert feeder.dropped_malformed == 3
+
+        # Direct non-dict item in queue is safely skipped in run()
+        feeder.queue.put_nowait("corrupt")  # type: ignore[arg-type]
+
+        # Bad t_enq values never crash run(); backwards clock clamps latency to 0.0
+        assert feeder.publish({"type": "vad.speech_start", "t_enq": None}) is True
+        assert feeder.publish({"type": "vad.speech_start", "t_enq": "bad"}) is True
+        assert feeder.publish({"type": "vad.speech_start", "t_enq": True}) is True
+        assert feeder.publish({"type": "vad.speech_start", "t_enq": float("nan")}) is True
+        assert feeder.publish({"type": "vad.speech_start", "t_enq": float("inf")}) is True
+        assert feeder.publish({"type": "vad.speech_start", "t_enq": 105.0}) is True  # skew > now
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+
+    asyncio.run(main())
+    assert feeder.dropped_malformed == 4
+    assert feeder.handled == 6
+    assert feeder.latencies_ms == [0.0]
+
+
+def test_feeder_until_wins_when_already_set_with_queued_events():
+    bridge = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+    feeder = SpeakStateBusFeeder(bridge)
+
+    async def main():
+        until = asyncio.Event()
+        until.set()
+        feeder.publish({"type": "bargein", "source": "vad"})
+        await asyncio.wait_for(feeder.run(until=until), timeout=1.0)
+
+    asyncio.run(main())
+    assert feeder.handled == 0 and feeder.interrupts == 0

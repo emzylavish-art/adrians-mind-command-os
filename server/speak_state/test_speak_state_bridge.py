@@ -148,6 +148,43 @@ def test_bridge_runtime_set_mode_and_mode_switch_frame():
     assert seen[-1] == {"type": "pipeline.mode", "mode": "pipecat"}
 
 
+
+def test_malformed_events_non_finite_clock_and_invalid_init_mode():
+    # Non-dict speak events are ignored without crashing
+    st = BridgeState(clock=lambda: 10.0)
+    for bad in (None, "bargein", ["bargein"], 42):
+        assert st.on_speak_event(bad) is None  # type: ignore[arg-type]
+
+    # Non-finite clocks (NaN / inf / bool) never raise in mark_speech_end or _stt_latency_ms
+    for bad_now in (float("nan"), float("inf"), float("-inf"), True):
+        st_bad = BridgeState(clock=lambda v=bad_now: v)  # type: ignore[arg-type]
+        st_bad.mark_speech_end()
+        assert st_bad.speech_end_t is None
+        ev = st_bad.frame_to_inbound(TranscriptionFrame(text="hi", user_id="u", timestamp="0"))
+        assert ev == {"type": "stt.final", "text": "hi", "latency_ms": 0}
+
+    # Clock returns NaN after valid mark_speech_end
+    ticks = iter([5.0, float("nan"), 4.0])
+    st_skew = BridgeState(clock=lambda: next(ticks))
+    st_skew.mark_speech_end()
+    assert st_skew._stt_latency_ms() == 0
+    assert st_skew._stt_latency_ms() == 0  # backwards clock clamped to 0
+
+    # Whitespace-only context_id falls back to utt-<seq>, non-dict metadata doesn't crash
+    ev_start = st.frame_to_inbound(TTSStartedFrame(context_id="   "))
+    assert ev_start == {"type": "tts.start", "utterance_id": "utt-1"}
+    inter = InterruptionFrame()
+    inter.metadata = "not-a-dict"  # type: ignore[assignment]
+    assert st.frame_to_inbound(inter) is None
+    assert st.utterance_id is None
+
+    # Invalid mode rejected eagerly in SpeakStateBridge.__init__
+    try:
+        SpeakStateBridge(emit=lambda e: None, mode="bogus")
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

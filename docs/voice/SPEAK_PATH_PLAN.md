@@ -3016,3 +3016,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 435.0 ms, `pipecat_ws` 10.3 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.5 ms).
 - **Honest scope note**: Cycle 524 unit tests run in Node on pure TypeScript `voice-live/attachments.ts` and related `voice-live` modules with synthetic stubs (no live browser tab, hardware mic/speaker, or live xAI WebSocket); `server/pipecat/` pytest includes local loopback WS + local CPU model tests; live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14% < 90%; not pushed).
+
+### Cycle 525 — `server/speak_state/` Hardening (`speak_state_bridge.py`, `mode_router.py`, `bus_feeder.py`)
+- **What changed**:
+  1. `server/speak_state/speak_state_bridge.py`: guarded `BridgeState.on_speak_event()` against non-dict event payloads; hardened `mark_speech_end()` and `_stt_latency_ms()` against non-finite clocks (`NaN`/`inf`/`bool`) and backwards clock steps; safely normalized non-dict `InterruptionFrame.metadata`, whitespace-only `TTSStartedFrame.context_id`, and non-string transcription text; validated `mode` eagerly in `SpeakStateBridge.__init__()`.
+  2. `server/speak_state/mode_router.py`: guarded `SpeakModeRouter.__init__()` against non-dict `targets` and copied the dict to prevent external mutation; guarded `handle()` against non-dict events and `_deliver()` against non-dict adapter outputs; serialized concurrent `set_mode()` calls with `asyncio.Lock` and guaranteed outgoing `old_target.reset()` in `finally` even if `_deliver()` raises; ensured `reset()` attempts every target before re-raising any failure.
+  3. `server/speak_state/bus_feeder.py`: hardened `publish()` to reject non-dict events and spoofed `{"type": "__stop__"}` payloads (returning `False` and incrementing `dropped_malformed`) and guard non-finite clock values; hardened `run()` against non-dict queue items and malformed/non-finite/skewed `t_enq` timestamps (clamping negative latency to `0.0`); ensured `_next_event()` prioritizes `until` when both `stop_task` and `get_task` complete together.
+- **Tests**:
+  - `test_speak_state_bridge.py` (+1 regression case), `test_mode_router.py` (+2 regression cases), `test_bus_feeder.py` (+2 regression cases) — **21/21 passed in 0.82 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server/speak_state/ server/pipecat/`: **74/74 passed in 50.31 s** (21 `server/speak_state/` + 53 `server/pipecat/`, 0 failures).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 404.8 ms, `pipecat_ws` 10.1 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 45.6 ms).
+- **Honest scope note**: Cycle 525 tests run in-process on Python `server/speak_state/` and `server/pipecat/` (local loopback WS + local CPU models; no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.3% < 90%; not pushed).
+

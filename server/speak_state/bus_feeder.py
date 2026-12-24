@@ -10,10 +10,15 @@ Timings are in-process only (no network, no audio) and must be labelled that way
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from typing import Any, Callable, Optional
 
 STOP = {"type": "__stop__"}
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 class SpeakStateBusFeeder:
@@ -24,13 +29,25 @@ class SpeakStateBusFeeder:
         self.handled = 0
         self.interrupts = 0
         self.dropped_on_reset = 0
+        self.dropped_malformed = 0
         self.latencies_ms: list[float] = []
 
-    def publish(self, event: dict[str, Any]) -> None:
-        """Producer side (bus subscriber callback). Stamps the enqueue time."""
+    def publish(self, event: dict[str, Any]) -> bool:
+        """Producer side (bus subscriber callback). Stamps the enqueue time.
+
+        Returns False and increments dropped_malformed if event is not a dict
+        or tries to spoof the internal STOP sentinel.
+        """
+        if not isinstance(event, dict) or event.get("type") == STOP["type"]:
+            self.dropped_malformed += 1
+            return False
         ev = dict(event)
-        ev.setdefault("t_enq", self.clock())
+        if "t_enq" not in ev:
+            now = self.clock()
+            if _is_finite_number(now):
+                ev["t_enq"] = float(now)
         self.queue.put_nowait(ev)
+        return True
 
     def close(self) -> None:
         self.queue.put_nowait(dict(STOP))
@@ -48,7 +65,7 @@ class SpeakStateBusFeeder:
                 ev = self.queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if ev.get("type") == STOP["type"]:
+            if isinstance(ev, dict) and ev.get("type") == STOP["type"]:
                 saw_stop = True
             else:
                 dropped += 1
@@ -76,7 +93,9 @@ class SpeakStateBusFeeder:
                 t.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
-            if stop_task in done and get_task not in done:
+            if stop_task in done:
+                if get_task in done and not get_task.cancelled():
+                    get_task.exception()
                 return None
             return get_task.result()
         except BaseException:
@@ -89,10 +108,20 @@ class SpeakStateBusFeeder:
     async def run(self, until: Optional[asyncio.Event] = None) -> None:
         while True:
             ev = await self._next_event(until)
-            if ev is None or ev.get("type") == STOP["type"]:
+            if ev is None:
+                return
+            if not isinstance(ev, dict):
+                self.dropped_malformed += 1
+                continue
+            if ev.get("type") == STOP["type"]:
                 return
             if await self.bridge.handle_speak_event(ev):
                 self.interrupts += 1
             self.handled += 1
-            if "t_enq" in ev:
-                self.latencies_ms.append((self.clock() - ev["t_enq"]) * 1000.0)
+            t_enq = ev.get("t_enq")
+            if _is_finite_number(t_enq):
+                now = self.clock()
+                if _is_finite_number(now):
+                    latency_ms = (now - t_enq) * 1000.0
+                    if math.isfinite(latency_ms):
+                        self.latencies_ms.append(max(0.0, latency_ms))

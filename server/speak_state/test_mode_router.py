@@ -125,3 +125,80 @@ def test_pipeline_mode_event_missing_mode_raises_value_error():
         raise AssertionError("expected ValueError")
 
     asyncio.run(go())
+
+
+def test_malformed_events_non_dict_adapter_output_and_external_dict_mutation():
+    class WeirdAdapter:
+        def on_speak_event(self, ev):
+            return ["not-a-dict", {"type": "response.cancel"}]
+
+    async def go():
+        sent = []
+        raw_targets = {"pipecat": FakeBridge(), "xai_realtime": WeirdAdapter()}
+        r = SpeakModeRouter(raw_targets, "pipecat", send=sent.append)
+        raw_targets["pipecat"] = None  # mutating caller dict must not corrupt router
+        for bad in (None, "bargein", [1, 2], 99):
+            assert await r.handle(bad) is False  # type: ignore[arg-type]
+        await r.set_mode("xai_realtime")
+        assert await r.handle({"type": "bargein"}) is True
+        assert sent == ["not-a-dict", {"type": "response.cancel"}]
+
+    asyncio.run(go())
+
+
+def test_concurrent_set_mode_serializes_and_resets_even_on_deliver_error():
+    class SlowBridge:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.resets = 0
+            self.calls = 0
+
+        async def handle_speak_event(self, ev):
+            self.calls += 1
+            await asyncio.sleep(0.01)
+            if self.fail:
+                raise RuntimeError("boom")
+            return True
+
+        def reset(self):
+            self.resets += 1
+
+    async def go():
+        emitted = []
+        pc = SlowBridge()
+        wl = SlowBridge()
+        xai = SlowBridge()
+        r = SpeakModeRouter({"pipecat": pc, "whisper_loop": wl, "xai_realtime": xai},
+                            "pipecat", emit=emitted.append)
+        await asyncio.gather(r.set_mode("whisper_loop"), r.set_mode("xai_realtime"))
+        assert r.mode == emitted[-1]["mode"]
+        assert r.switches == 2
+        assert pc.resets == 1
+
+        # Failing _deliver still resets outgoing target
+        failing = SlowBridge(fail=True)
+        other = SlowBridge()
+        r2 = SpeakModeRouter({"pipecat": failing, "whisper_loop": other}, "pipecat")
+        try:
+            await r2.set_mode("whisper_loop")
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError:
+            pass
+        assert failing.resets == 1
+        assert r2.mode == "pipecat"
+
+        # reset() resets remaining targets even if one target's reset() raises
+        class BadReset:
+            def reset(self):
+                raise RuntimeError("reset fail")
+
+        good = SlowBridge()
+        r3 = SpeakModeRouter({"pipecat": BadReset(), "whisper_loop": good}, "pipecat")
+        try:
+            r3.reset()
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError:
+            pass
+        assert good.resets == 1
+
+    asyncio.run(go())
