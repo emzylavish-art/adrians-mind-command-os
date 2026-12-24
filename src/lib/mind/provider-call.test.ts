@@ -38,6 +38,28 @@ describe("provider calls", () => {
     }
   });
 
+  it("caps buffered provider JSON replies while streaming and rejects oversized output", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 500_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(40_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await callConfiguredProvider({
+      id: "openai", key: "fixture", prompt: "read this",
+      fetch: async () => new Response(stream, { status: 200 }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, true);
+    assert.match(result.error, /larger than the supported limit/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("forwards cancellation to the actual pending vendor fetch", async () => {
     const controller = new AbortController();
     let sawAbort = false;

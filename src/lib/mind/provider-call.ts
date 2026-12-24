@@ -62,6 +62,38 @@ export function selectProvider(id: unknown, env: Record<string, string | undefin
   return { ok: true, id: name, model };
 }
 type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; headers?: Pick<Headers, "get">; body?: ReadableStream<Uint8Array> | null; text: () => Promise<string> }>;
+const MAX_PROVIDER_RESPONSE_BYTES = 500_000;
+
+async function readBoundedProviderText(response: Awaited<ReturnType<FetchLike>>): Promise<string> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_PROVIDER_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Provider response exceeded the supported byte limit.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_PROVIDER_RESPONSE_BYTES) throw new Error("Provider response exceeded the supported byte limit.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_PROVIDER_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Provider response exceeded the supported byte limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
 
 /**
  * Optional per-call circuit/backoff controls. When omitted, provider calls keep
@@ -240,8 +272,8 @@ export async function callConfiguredProvider(input: {
   let errorMetadata: unknown = null;
   if (!response.ok) {
     try {
-      const raw = await response.text();
-      if (raw.length <= 500_000) {
+      const raw = await readBoundedProviderText(response);
+      if (raw.length <= MAX_PROVIDER_RESPONSE_BYTES) {
         const payload = JSON.parse(raw);
         errorMetadata = payload;
         const label = input.id === "gemini" ? payload?.modelVersion : payload?.model;
@@ -274,17 +306,19 @@ export async function callConfiguredProvider(input: {
   }
   let raw: string;
   try {
-    raw = await response.text();
+    raw = await readBoundedProviderText(response);
   } catch (caught) {
     if (circuits) {
       if (caught instanceof Error && caught.name === "TimeoutError") circuits.failure(circuitKey, { status: null });
       else circuits.success(circuitKey);
     }
-    return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: input.id + " returned an unreadable response." };
+    const oversized = caught instanceof Error && caught.message.includes("exceeded the supported byte limit");
+    return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: oversized
+      ? input.id + " returned a response larger than the supported limit."
+      : input.id + " returned an unreadable response." };
   }
   circuits?.success(circuitKey);
   try {
-    if (raw.length > 500_000) return { dispatched: true, executionLocation: "hosted", ok: false, text: "", model: errorModel, ...responseReceipt, error: input.id + " returned a response larger than the supported limit." };
     const payload = JSON.parse(raw);
     const parsed = payload && typeof payload === "object" ? extractAssistantText(input.id, payload) : "";
     const receipt = readProviderReceipt(input.id, payload, response.headers);
