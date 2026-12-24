@@ -58,6 +58,29 @@ test("GitHub skill source is pinned to exact commit, size-limited, licensed and 
   assert.ok(result.sourceUrl.includes("/blob/" + commit + "/"));
 });
 
+test("cancels an oversized GitHub skill metadata stream before materializing it", async () => {
+  let reads = 0;
+  let canceled = false;
+  const request = async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    body: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 1_000_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(16_000));
+      },
+      cancel() { canceled = true; },
+    }),
+    text: async () => "{}",
+  });
+  const result = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md" }, { request });
+  assert.equal(result.ok, false);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("unchanged pinned commit is acknowledged without downloading content", async () => {
   const f = fixture();
   const result = await inspectPublicGitHubSkillSource({ repository: "example/skills", path: "agent/SKILL.md", knownCommit: commit }, { request: f.request });

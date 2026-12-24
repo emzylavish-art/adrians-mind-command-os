@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
 import type { SkillSourceWatch } from "./types.ts";
 import { circuitFailureStatus, sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+import { readCappedBody } from "./mcp/http-body.ts";
 
 export const SKILL_SOURCE_CIRCUIT_KEY = "github:skill-source";
 
@@ -11,7 +12,7 @@ const MAX_RESPONSE_BYTES = 1_000_000;
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const REPO_PART = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 
-type GithubReply = { status: number; ok: boolean; text: () => Promise<string>; headers?: { get(name: string): string | null } };
+type GithubReply = { status: number; ok: boolean; text: () => Promise<string>; headers?: { get(name: string): string | null }; body?: unknown };
 type Request = (url: URL, signal: AbortSignal) => Promise<GithubReply>;
 export type PublicSkillSourceRequest = { repository: string; path: string; knownCommit?: string | null };
 export type PublicSkillSourceResult =
@@ -43,6 +44,7 @@ async function defaultRequest(url: URL, signal: AbortSignal, lookup = resolveAnd
     method: "GET",
     headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "Adrians-MindOS-Skill-Source", ...(token ? { authorization: "Bearer " + token } : {}) },
     signal,
+    streamResponse: "all",
   });
 }
 /** Marks a failure the endpoint itself answered: not an outage, so a half-open trial is released. */
@@ -61,7 +63,13 @@ async function readJson(request: Request, path: string, signal: AbortSignal): Pr
   }
   let raw = "";
   try {
-    raw = await response.text();
+    const capped = await readCappedBody({
+      headers: response.headers ?? { get: () => null },
+      body: response.body,
+      text: () => response.text(),
+    }, MAX_RESPONSE_BYTES);
+    if (!capped.ok) throw answeredError("GitHub returned a response that exceeded the size limit.");
+    raw = capped.text;
   } catch (error) {
     // The status line arrived: settle on it. The provider's own timeout budget
     // expiring mid-body is an upstream timeout, not an answered malformed reply.
@@ -71,6 +79,7 @@ async function readJson(request: Request, path: string, signal: AbortSignal): Pr
       timeout.outage = true;
       throw timeout;
     }
+    if (error instanceof Error && (error as ClassifiedError).answered) throw error;
     throw answeredError("GitHub could not verify this skill source (HTTP " + response.status + ").");
   }
   if (Buffer.byteLength(raw, "utf8") > MAX_RESPONSE_BYTES) throw answeredError("GitHub returned a response that exceeded the size limit.");

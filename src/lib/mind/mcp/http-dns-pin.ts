@@ -205,7 +205,7 @@ export function pinnedHttpFetch(
   url: URL,
   pinnedAddress: string,
   hostname: string,
-  init: RequestInit & { signal?: AbortSignal; streamResponse?: boolean } = {},
+  init: RequestInit & { signal?: AbortSignal; streamResponse?: boolean | "all" } = {},
 ): Promise<FetchLikeResponse> {
   const lib = url.protocol === "https:" ? https : http;
   const path = `${url.pathname}${url.search}`;
@@ -251,7 +251,7 @@ export function pinnedHttpFetch(
           if (Array.isArray(value)) return value[0] ?? null;
           return value ?? null;
         };
-        if (init.streamResponse && headerGet("content-type")?.includes("text/event-stream")) {
+        if (init.streamResponse === "all" || (init.streamResponse && headerGet("content-type")?.includes("text/event-stream"))) {
           // Preserve the validated socket pin while allowing model answer deltas
           // to arrive before upstream completion. Existing MCP callers retain
           // their buffered transport unless they explicitly select this mode.
