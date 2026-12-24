@@ -2222,4 +2222,53 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     session.stop();
     setLiveVoiceOccupied(false);
   });
+
+  it("ignores inbound JSON and binary/Blob frames arriving while socket readyState is CLOSING or CLOSED", async () => {
+    setLiveVoiceOccupied(false);
+    let wsRef: FakePipecatSocket | null = null;
+    const interrupted: Array<{ id: string | null; ackMs: number | null }> = [];
+    const chunks: ArrayBuffer[] = [];
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {
+        onInterrupted: (ev) => interrupted.push(ev),
+        onAudioChunk: (pcm) => chunks.push(pcm),
+      },
+      {
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.ok(wsRef);
+    wsRef!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.equal(session.sendBargeIn("bi-closing-595"), "bi-closing-595");
+
+    // Queue an async Blob frame before closing, then transition readyState -> CLOSING (2).
+    let resolveBlob!: (buf: ArrayBuffer) => void;
+    const slowBlob = new Blob([new Uint8Array([1, 2, 3, 4])]);
+    slowBlob.arrayBuffer = () => new Promise<ArrayBuffer>((r) => { resolveBlob = r; });
+    wsRef!.emitBinary(slowBlob as unknown as ArrayBuffer);
+
+    wsRef!.readyState = 2; // CLOSING
+    wsRef!.emitJson({ type: "interrupted", id: "bi-closing-595" });
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "utt-closing" });
+    wsRef!.emitBinary(new Uint8Array([9, 8, 7, 6]).buffer);
+    resolveBlob(new Uint8Array([1, 2, 3, 4]).buffer);
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.deepEqual(interrupted, []);
+    assert.deepEqual(chunks, []);
+    assert.equal(pb.deltas.length, 0);
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
 });

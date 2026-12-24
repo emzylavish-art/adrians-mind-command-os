@@ -485,7 +485,7 @@ export class LiveVoiceSession {
           ws.addEventListener("open", onOpen);
           ws.addEventListener("error", onError);
           ws.addEventListener("message", (event) => {
-            if (this.ws !== ws) return;
+            if (this.ws !== ws || ws.readyState !== 1) return;
             this.onMessage(event as MessageEvent);
           });
           ws.addEventListener("close", () => {

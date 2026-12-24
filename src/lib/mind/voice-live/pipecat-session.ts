@@ -260,7 +260,7 @@ export class PipecatVoiceSession {
       ws.binaryType = "arraybuffer";
       this.ws = ws;
       ws.addEventListener("message", (event) => {
-        if (this.stopped || this.ws !== ws) return;
+        if (this.stopped || this.ws !== ws || ws.readyState !== 1) return;
         void this.handleMessage(ws, event as MessageEvent);
       });
 
@@ -770,7 +770,7 @@ export class PipecatVoiceSession {
       } catch {
         return;
       }
-      if (this.stopped || this.ws !== ws) return;
+      if (this.stopped || this.ws !== ws || ws.readyState !== 1) return;
     }
     if (!pcm || pcm.byteLength === 0) return;
 

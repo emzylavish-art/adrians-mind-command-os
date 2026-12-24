@@ -8088,4 +8088,67 @@ describe("VoiceTransportController hardening (cycle 508)", () => {
     assert.equal(await ctrl.setPipecatWsUrl("wss://voice.example.com:8443/ws"), "wss://voice.example.com:8443/ws");
     ctrl.end();
   });
+
+  it("suppresses stale callbacks from an inactive cached transport and routes end(notice) cleanly", async () => {
+    let pipecatHandlers: PipecatSessionHandlers | null = null;
+    let xaiHandlers: LiveSessionHandlers | null = null;
+    const interrupted: Array<{ id: string | null; ackMs: number | null }> = [];
+    const chunks: number[] = [];
+    const assistantTranscripts: string[] = [];
+    const notices: string[] = [];
+    const errors: string[] = [];
+
+    const ctrl = new VoiceTransportController(
+      {
+        onInterrupted: (ev) => interrupted.push(ev),
+        onAudioChunk: (_pcm, sr) => chunks.push(sr),
+        onAssistantTranscript: (t) => assistantTranscripts.push(t),
+        onNotice: (n) => notices.push(n),
+        onError: (e) => errors.push(e),
+      },
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (h) => {
+          pipecatHandlers = h;
+          return makeFakePipecat(h);
+        },
+        createXaiSession: (h, d) => {
+          xaiHandlers = h;
+          return makeFakeXai(h, d.speaker!);
+        },
+      },
+    );
+
+    // Start on Pipecat, switch to xAI Realtime (pipecatSession remains cached)
+    await ctrl.start();
+    assert.equal(ctrl.transport, "pipecat");
+    await ctrl.setPipelineMode("xai_realtime");
+    assert.equal(ctrl.transport, "xai_realtime");
+
+    // Stale callbacks from cached pipecatSession must be ignored while activeTransport === "xai_realtime"
+    pipecatHandlers!.onInterrupted?.({ id: "bi-stale-pipecat", ackMs: 5 });
+    pipecatHandlers!.onAudioChunk?.(new ArrayBuffer(640), 16_000);
+    pipecatHandlers!.onError?.("stale pipecat error");
+    assert.deepEqual(interrupted, []);
+    assert.deepEqual(chunks, []);
+    assert.deepEqual(errors, []);
+
+    // Switch back to Pipecat (xaiSession remains cached)
+    await ctrl.setPipelineMode("pipecat");
+    assert.equal(ctrl.transport, "pipecat");
+
+    // Stale callbacks from cached xaiSession must be ignored while activeTransport === "pipecat"
+    xaiHandlers!.onAssistantTranscript?.("stale xai text");
+    xaiHandlers!.onError?.("stale xai error");
+    xaiHandlers!.onNotice?.("stale xai notice");
+    assert.deepEqual(assistantTranscripts, []);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(notices, []);
+
+    // end(notice) while activeTransport === "pipecat" with cached xaiSession must still deliver notice once
+    ctrl.end("Call ended cleanly");
+    assert.deepEqual(notices, ["Call ended cleanly"]);
+  });
 });

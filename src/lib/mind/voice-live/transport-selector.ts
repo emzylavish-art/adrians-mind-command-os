@@ -453,7 +453,7 @@ export class VoiceTransportController {
     const session = factory(
       {
         onState: (next) => {
-          if (this.pipecatSession !== session) return;
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
           if (next.active) {
             acquireLiveVoiceOccupancy(this.occupancyOwner);
           } else {
@@ -482,20 +482,20 @@ export class VoiceTransportController {
           this.emitResolution();
         },
         onUserTranscript: (text) => {
-          if (this.pipecatSession !== session) return;
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
           this.lastUserTranscript = text;
           this.handlers.onUserTranscript?.(text);
         },
         onAudioChunk: (pcm16, sampleRate) => {
-          if (this.pipecatSession !== session) return;
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
           this.handlers.onAudioChunk?.(pcm16, sampleRate);
         },
         onInterrupted: (info) => {
-          if (this.pipecatSession !== session) return;
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
           this.handlers.onInterrupted?.(info);
         },
         onWireConfig: (sampleRate) => {
-          if (this.pipecatSession !== session) return;
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
           if (sampleRate !== this.currentWireSampleRate) return;
           this.setNegotiatedWireSampleRate(sampleRate);
           this.handlers.onWireConfig?.(sampleRate);
@@ -537,7 +537,7 @@ export class VoiceTransportController {
           this.handlers.onNotice?.(`Pipecat server busy (${reason}).`);
         },
         onError: (msg) => {
-          if (this.pipecatSession !== session) return;
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
           this.lastPipecatError = msg;
           if (!this.deps.allowFallback) {
             this.handlers.onError?.(msg);
@@ -563,24 +563,24 @@ export class VoiceTransportController {
     const session = factory(
       {
         onState: (next) => {
-          if (this.xaiSession !== session) return;
+          if (this.xaiSession !== session || this.activeTransport !== "xai_realtime") return;
           this.handlers.onState?.(next);
         },
         onUserTranscript: (text) => {
-          if (this.xaiSession !== session) return;
+          if (this.xaiSession !== session || this.activeTransport !== "xai_realtime") return;
           this.lastUserTranscript = text;
           this.handlers.onUserTranscript?.(text);
         },
         onAssistantTranscript: (text) => {
-          if (this.xaiSession !== session) return;
+          if (this.xaiSession !== session || this.activeTransport !== "xai_realtime") return;
           this.handlers.onAssistantTranscript?.(text);
         },
         onError: (msg) => {
-          if (this.xaiSession !== session) return;
+          if (this.xaiSession !== session || this.activeTransport !== "xai_realtime") return;
           this.handlers.onError?.(msg);
         },
         onNotice: (msg) => {
-          if (this.xaiSession !== session) return;
+          if (this.xaiSession !== session || this.activeTransport !== "xai_realtime") return;
           this.handlers.onNotice?.(msg);
         },
       },
@@ -772,7 +772,12 @@ export class VoiceTransportController {
       this.pipecatSession.stop();
     }
     if (this.xaiSession) {
-      this.xaiSession.end(notice);
+      if (this.activeTransport === "xai_realtime") {
+        this.xaiSession.end(notice);
+      } else {
+        this.xaiSession.end();
+        if (notice) this.handlers.onNotice?.(notice);
+      }
     } else if (notice) {
       this.handlers.onNotice?.(notice);
     }

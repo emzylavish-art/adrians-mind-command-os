@@ -224,8 +224,10 @@ class RawPcmSpeakSerializer(FrameSerializer):
         self.on_wire_config: Callable[[int], None] | None = None
         self.get_mode: Callable[[], str] | None = None
         self._pending_mode: str | None = None
+        self._session_epoch: int = 0
 
     def reset_session(self) -> None:
+        self._session_epoch += 1
         self._pending_bargein_ids.clear()
         self._pending_mode = None
         self.input_sample_rate = self._default_input_sample_rate
@@ -234,6 +236,15 @@ class RawPcmSpeakSerializer(FrameSerializer):
     async def serialize(self, frame: Frame) -> str | bytes | None:
         if self.should_ignore_frame(frame):
             return None
+        frame_meta = getattr(frame, "metadata", None)
+        if isinstance(frame_meta, dict):
+            frame_epoch = frame_meta.get("session_epoch")
+            if (
+                isinstance(frame_epoch, int)
+                and not isinstance(frame_epoch, bool)
+                and frame_epoch != self._session_epoch
+            ):
+                return None
         if isinstance(frame, OutputAudioRawFrame):
             raw = _safe_bytes(getattr(frame, "audio", None))
             if not raw:
@@ -348,6 +359,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     self._pending_bargein_ids.append(bid_s)
                 inter = InterruptionFrame()
                 inter.metadata["bargein_id"] = bid_s
+                inter.metadata["session_epoch"] = self._session_epoch
                 return inter
             if mtype == "pipeline.mode":
                 new_mode = msg.get("mode")
@@ -370,6 +382,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 inter = InterruptionFrame()
                 inter.metadata["source"] = "mode_switch"
                 inter.metadata["mode"] = new_mode
+                inter.metadata["session_epoch"] = self._session_epoch
                 return inter
             if mtype == "wire.config":
                 sr = msg.get("sample_rate")
@@ -380,9 +393,11 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 self.output_sample_rate = sr
                 if changed and self.on_wire_config is not None:
                     self.on_wire_config(sr)
-                return OutputTransportMessageUrgentFrame(
+                wire_frame = OutputTransportMessageUrgentFrame(
                     message={"type": "wire.config", "sample_rate": sr}
                 )
+                wire_frame.metadata["session_epoch"] = self._session_epoch
+                return wire_frame
             if mtype in ("text", "transcription"):
                 raw_text = msg.get("text")
                 if not isinstance(raw_text, str):

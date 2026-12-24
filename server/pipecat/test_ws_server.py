@@ -4047,3 +4047,41 @@ def test_cycle593_ws_server_cancel_frame_disconnect_isolation_and_deep_json():
         assert await ser.deserialize(deep) is None
 
     asyncio.run(_run())
+
+
+def test_serializer_session_epoch_drops_stale_pre_disconnect_frames():
+    """Frames created before reset_session() must not serialize onto a reconnected socket."""
+
+    async def _run():
+        ser = RawPcmSpeakSerializer()
+        interruption_callbacks = 0
+
+        def _on_inter():
+            nonlocal interruption_callbacks
+            interruption_callbacks += 1
+
+        ser.on_interruption = _on_inter
+
+        # Session epoch 0: deserialize barge-in, mode_switch, and wire.config frames
+        barge_f = await ser.deserialize(json.dumps({"type": "bargein", "id": "bi-pre-drop-595"}))
+        mode_f = await ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+        wire_f = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert barge_f is not None and mode_f is not None and wire_f is not None
+
+        # Client disconnects -> reset_session() increments _session_epoch
+        ser.reset_session()
+
+        # Stale epoch-0 frames reaching serialize() on epoch-1 socket must be dropped silently
+        assert await ser.serialize(barge_f) is None
+        assert await ser.serialize(mode_f) is None
+        assert await ser.serialize(wire_f) is None
+        assert interruption_callbacks == 0
+
+        # Fresh epoch-1 frames serialize normally
+        fresh_barge = await ser.deserialize(json.dumps({"type": "bargein", "id": "bi-fresh-595"}))
+        assert fresh_barge is not None
+        out = await ser.serialize(fresh_barge)
+        assert out is not None and json.loads(out) == {"type": "interrupted", "id": "bi-fresh-595"}
+        assert interruption_callbacks == 1
+
+    asyncio.run(_run())

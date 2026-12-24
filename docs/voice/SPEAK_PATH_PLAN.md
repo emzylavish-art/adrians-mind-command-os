@@ -4190,3 +4190,28 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 398.8 ms, `pipecat_ws`: 11.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.7 ms).
 - **Honest scope note**: Cycle 594 verification ran locally on Node `--test` suites (including live `ws_server.py --real-local` loopback), Python pytest, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29.8% < 90%; not pushed).
+
+
+### Cycle 595 (20261224T231642Z) — Fix Cross-Reconnect Stale Barge-In Leak (`ws_server.py` Session Epoch) & Harden Closing-Socket / Inactive-Transport Guards
+- **Root cause fixed**:
+  - In `server/pipecat/ws_server.py`, when Socket #1 sent a `bargein` (e.g. `bi-pre-drop-487`) and immediately dropped, the `InterruptionFrame` created by `RawPcmSpeakSerializer.deserialize()` could still be traversing Pipecat's async pipeline queues when `reset_session()` ran and Socket #2 connected, causing `serialize()` to emit the pre-drop `{"type": "interrupted", "id": "bi-pre-drop-487"}` onto Socket #2 (reproduced deterministically under full `transport-selector.test.ts` load as `[{"id":"bi-pre-drop-487","ackMs":null}]`).
+- **Files changed**:
+  1. **`server/pipecat/ws_server.py`**:
+     - Added monotonic `_session_epoch` to `RawPcmSpeakSerializer`, incremented in `reset_session()`.
+     - Tagged `bargein`/`interrupt`, `pipeline.mode`, and `wire.config` frames produced in `deserialize()` with `metadata["session_epoch"] = self._session_epoch`.
+     - Dropped any frame in `serialize()` whose `metadata["session_epoch"]` does not match the active `self._session_epoch` before invoking `on_interruption` or emitting on the wire.
+  2. **`src/lib/mind/voice-live/pipecat-session.ts` & `src/lib/mind/voice-live/live-session.ts`**:
+     - Guarded WebSocket `message` listeners (and post-`Blob.arrayBuffer()` resume in `PipecatVoiceSession.handleMessage()`) with `ws.readyState !== 1` so late queued frames arriving on a `CLOSING`/`CLOSED` socket are ignored.
+  3. **`src/lib/mind/voice-live/transport-selector.ts`**:
+     - Guarded cached `pipecatSession` and `xaiSession` callbacks against `this.activeTransport` mismatch so an inactive cached transport cannot leak stale `onState`/`onAudioChunk`/`onInterrupted`/`onError`/`onNotice` events into the active transport.
+     - Routed `end(notice)` directly to `this.handlers.onNotice` when `xaiSession` is cached while `activeTransport === "pipecat"`.
+- **Tests**:
+  - Added `test_serializer_session_epoch_drops_stale_pre_disconnect_frames` (`server/pipecat/test_ws_server.py`) and closing-socket / inactive-transport regression tests in `pipecat-session.test.ts`, `live-session.test.ts`, and `transport-selector.test.ts`.
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/transport-selector.test.ts`: **47/47 passed in 49.44 s** (0 failures, 0 skips; includes live `ws_server.py --real-local --hands-free` reconnect & jitter suites).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts`: **29/29 passed in 12.47 s**.
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts`: **14/14 passed in 0.34 s**.
+  - 12-file fast `src/lib/mind/voice-live/` unit suite: **74/74 passed in 0.36 s**.
+  - `server/pipecat/.venv/bin/python -m pytest server/pipecat/test_ws_server.py -k "session_epoch or cancel_frame_and_disconnect" -q`: **1 passed in 0.69 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 384.9 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.2 ms).
+- **Honest scope note**: Cycle 595 verification ran locally on Node `--test` suites (including live `ws_server.py --real-local --hands-free` loopback), Python pytest, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 30.4% < 90%; not pushed).

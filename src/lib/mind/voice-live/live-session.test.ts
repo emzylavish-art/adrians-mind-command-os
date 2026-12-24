@@ -533,4 +533,45 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("ignores inbound messages arriving while socket readyState is CLOSING or CLOSED", async () => {
+    setLiveVoiceOccupied(false);
+    const sockets: FakeSocket[] = [];
+    const phases: string[] = [];
+    const assistantTranscripts: string[] = [];
+    const session = new LiveVoiceSession(
+      {
+        onState: (st) => phases.push(st.phase),
+        onAssistantTranscript: (t) => assistantTranscripts.push(t),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: async () => ({ ok: true }),
+        socketFactory: () => {
+          const s = new FakeSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    await session.start();
+    const ws = sockets[0]!;
+    assert.equal(phases.at(-1), "listening");
+
+    ws.readyState = 2; // CLOSING
+    ws.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    ws.emitMessage({ type: "response.output_audio_transcript.delta", delta: "late text" });
+    ws.emitMessage({ type: "response.done" });
+    assert.equal(phases.at(-1), "listening");
+    assert.deepEqual(assistantTranscripts, []);
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
 });
