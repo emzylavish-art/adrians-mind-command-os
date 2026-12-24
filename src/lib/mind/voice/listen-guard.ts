@@ -18,7 +18,10 @@ export function createListenGuard(): ListenGuard {
       return true;
     },
     end(expectedGeneration?: number) {
-      if (expectedGeneration !== undefined && expectedGeneration !== generation) return;
+      if (expectedGeneration !== undefined) {
+        if (typeof expectedGeneration !== "number" || expectedGeneration !== generation) return;
+      }
+      if (!busy) return;
       busy = false;
     },
     get busy() {
@@ -40,8 +43,10 @@ export function resolveListenAction(
   mode: ListenInvokeMode,
   active: boolean,
 ): "start" | "stop" | "ignore" {
-  if (mode === "stop" || (mode === "toggle" && active)) return "stop";
-  if (mode === "start" && active) return "ignore";
+  if (typeof mode !== "string") return "ignore";
+  const isActive = Boolean(active);
+  if (mode === "stop" || (mode === "toggle" && isActive)) return "stop";
+  if (mode === "start" && isActive) return "ignore";
   if (mode === "start" || mode === "toggle") return "start";
   return "ignore";
 }

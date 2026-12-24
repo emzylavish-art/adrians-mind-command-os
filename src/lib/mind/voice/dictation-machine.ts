@@ -22,13 +22,19 @@ export type DictationAction =
   | { type: "overlay_open" };
 
 export function createDictationMachine(draft = ""): DictationMachineState {
-  return { phase: "idle", draft, status: null, peakLevel: 0 };
+  return {
+    phase: "idle",
+    draft: typeof draft === "string" ? draft : "",
+    status: null,
+    peakLevel: 0,
+  };
 }
 
 export function reduceDictation(
   state: DictationMachineState,
   action: DictationAction,
 ): DictationMachineState {
+  if (!action || typeof action !== "object") return state;
   switch (action.type) {
     case "start":
       if (state.phase !== "idle") return state;
@@ -46,15 +52,17 @@ export function reduceDictation(
       if (state.phase !== "recording") return state;
       if (!Number.isFinite(action.level)) return state;
       const clamped = Math.max(0, Math.min(1, action.level));
-      return { ...state, peakLevel: Math.max(state.peakLevel, clamped) };
+      const currentPeak = Number.isFinite(state.peakLevel) ? state.peakLevel : 0;
+      return { ...state, peakLevel: Math.max(currentPeak, clamped) };
     }
     case "stop_begin":
       if (state.phase !== "recording") return state;
       return { ...state, phase: "transcribing", status: "Transcribing dictation…" };
     case "stop_inserted": {
-      const text = action.text.trim();
+      if (state.phase === "idle") return state;
+      const text = typeof action.text === "string" ? action.text.trim() : "";
       if (!text) return reduceDictation(state, { type: "stop_empty" });
-      const base = state.draft.trimEnd();
+      const base = typeof state.draft === "string" ? state.draft.trimEnd() : "";
       const nextDraft = !base ? text : `${base} ${text}`;
       return {
         phase: "idle",
@@ -64,6 +72,7 @@ export function reduceDictation(
       };
     }
     case "stop_empty":
+      if (state.phase === "idle") return state;
       return {
         phase: "idle",
         draft: state.draft,
@@ -71,6 +80,7 @@ export function reduceDictation(
         peakLevel: 0,
       };
     case "stop_silent":
+      if (state.phase === "idle") return state;
       return {
         phase: "idle",
         draft: state.draft,
@@ -78,7 +88,9 @@ export function reduceDictation(
         peakLevel: 0,
       };
     case "stop_error": {
-      const message = action.message.trim() || "Dictation failed. Nothing was inserted.";
+      if (state.phase === "idle") return state;
+      const rawMessage = typeof action.message === "string" ? action.message.trim() : "";
+      const message = rawMessage || "Dictation failed. Nothing was inserted.";
       return {
         phase: "idle",
         draft: state.draft,

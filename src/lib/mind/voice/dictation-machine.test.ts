@@ -78,4 +78,32 @@ describe("dictation state machine", () => {
     assert.equal(state.draft, "draft");
     assert.match(state.status ?? "", /Dictation failed/);
   });
+
+  it("ignores stale stop_* events once idle and tolerates malformed runtime actions/payloads", () => {
+    const initial = createDictationMachine(null as unknown as string);
+    assert.equal(initial.draft, "");
+
+    // After cancel or overlay_open, stale async STT completions must not mutate draft or status
+    let state = reduceDictation(createDictationMachine("Keep"), { type: "start" });
+    state = reduceDictation(state, { type: "stop_begin" });
+    state = reduceDictation(state, { type: "cancel" });
+    const cancelledSnapshot = state;
+    assert.equal(reduceDictation(state, { type: "stop_inserted", text: "stale" }), cancelledSnapshot);
+    assert.equal(reduceDictation(state, { type: "stop_empty" }), cancelledSnapshot);
+    assert.equal(reduceDictation(state, { type: "stop_silent" }), cancelledSnapshot);
+    assert.equal(reduceDictation(state, { type: "stop_error", message: "late err" }), cancelledSnapshot);
+
+    // Nullish/malformed action and non-string payloads during active dictation
+    assert.equal(reduceDictation(state, null as never), state);
+    let rec = reduceDictation(createDictationMachine("Base"), { type: "start" });
+    rec = reduceDictation(rec, { type: "stop_inserted", text: null as unknown as string });
+    assert.equal(rec.phase, "idle");
+    assert.equal(rec.draft, "Base");
+    assert.match(rec.status ?? "", /No speech detected/);
+
+    let errRec = reduceDictation(createDictationMachine("Base"), { type: "start" });
+    errRec = reduceDictation(errRec, { type: "stop_error", message: null as unknown as string });
+    assert.equal(errRec.phase, "idle");
+    assert.match(errRec.status ?? "", /Dictation failed/);
+  });
 });

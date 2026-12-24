@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   appendDictationText,
+  blobToBase64,
   createDictationRecorder,
   preferredDictationMime,
 } from "./dictation.ts";
@@ -167,6 +168,53 @@ describe("dictation helpers", () => {
       assert.equal(preferredDictationMime(), "audio/webm");
     } finally {
       (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+    }
+  });
+
+  it("hardens non-string inputs, malformed streams, nullish data events, and handler detachment", async () => {
+    assert.equal(appendDictationText(null as unknown as string, "hi"), "hi");
+    assert.equal(appendDictationText("hi", null as unknown as string), "hi");
+    assert.equal(await blobToBase64(null as unknown as Blob), "");
+    assert.equal(await blobToBase64(new Blob([])), "");
+    assert.equal(await blobToBase64(new Blob(["ok"])), btoa("ok"));
+
+    await assert.rejects(
+      () => createDictationRecorder({ getUserMedia: async () => null as unknown as MediaStream }),
+      /stream is unavailable/i,
+    );
+
+    const prevMR = globalThis.MediaRecorder;
+    const prevAC = globalThis.AudioContext;
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnConstruct = false;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
+
+    try {
+      const { stream } = makeFakeStream();
+      const rec = await createDictationRecorder({
+        getUserMedia: async () => stream,
+        mimeType: "   ",
+      });
+      const mr = FakeMediaRecorder.instances.at(-1)!;
+      await rec.start();
+      // Malformed / nullish ondataavailable events do not throw
+      assert.doesNotThrow(() => mr.ondataavailable?.(null as unknown as { data: Blob }));
+      assert.doesNotThrow(() => mr.ondataavailable?.({ data: null as unknown as Blob }));
+      mr.ondataavailable?.({ data: new Blob(["hi"], { type: "audio/webm" }) });
+
+      const first = await rec.stop();
+      assert.equal(first.blob.size, 2);
+      assert.equal(mr.ondataavailable, null);
+      assert.equal(mr.onstop, null);
+      assert.equal(mr.onerror, null);
+
+      // Subsequent stop() after synchronous onstop settles cleanly with empty blob
+      const second = await rec.stop();
+      assert.equal(second.blob.size, 0);
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
 });

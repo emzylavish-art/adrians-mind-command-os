@@ -36,4 +36,22 @@ describe("listen guard (spam / single-flight)", () => {
     assert.equal(resolveListenAction("stop", false), "stop");
     assert.equal(resolveListenAction("unknown" as never, false), "ignore");
   });
+
+  it("ignores non-number/NaN expectedGeneration and handles non-string modes safely", () => {
+    const g = createListenGuard();
+    g.end();
+    assert.equal(g.busy, false);
+    assert.equal(g.begin(), true);
+    const gen = g.generation;
+    g.end(Number.NaN);
+    g.end(null as unknown as number);
+    g.end(String(gen) as unknown as number);
+    assert.equal(g.busy, true);
+    g.end(gen);
+    assert.equal(g.busy, false);
+
+    assert.equal(resolveListenAction(null as never, true), "ignore");
+    assert.equal(resolveListenAction(undefined as never, false), "ignore");
+    assert.equal(resolveListenAction(123 as never, true), "ignore");
+  });
 });

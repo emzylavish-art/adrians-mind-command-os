@@ -26,17 +26,21 @@ export function preferredDictationMime(): string {
 }
 
 export function appendDictationText(current: string, transcript: string): string {
-  const next = transcript.trim();
-  if (!next) return current;
-  const base = current.trimEnd();
+  const baseRaw = typeof current === "string" ? current : "";
+  const next = typeof transcript === "string" ? transcript.trim() : "";
+  if (!next) return baseRaw;
+  const base = baseRaw.trimEnd();
   if (!base) return next;
   const needsSpace = !/\s$/.test(base);
   return needsSpace ? `${base} ${next}` : `${base}${next}`;
 }
 
 export async function blobToBase64(blob: Blob): Promise<string> {
+  if (!blob || typeof blob.arrayBuffer !== "function") return "";
+  if (typeof blob.size === "number" && blob.size === 0) return "";
   const buffer = await blob.arrayBuffer();
   const bytes = new Uint8Array(buffer);
+  if (bytes.length === 0) return "";
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -56,13 +60,17 @@ export async function createDictationRecorder(options?: {
   const getUserMedia =
     options?.getUserMedia ??
     ((constraints: MediaStreamConstraints) => {
-      if (!navigator.mediaDevices?.getUserMedia) {
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         return Promise.reject(new Error("Microphone access is not available in this browser."));
       }
       return navigator.mediaDevices.getUserMedia(constraints);
     });
 
   const stream = await getUserMedia({ audio: true, video: false });
+  if (!stream || typeof stream.getTracks !== "function") {
+    throw new Error("Microphone stream is unavailable.");
+  }
+
   const stopTracks = () => {
     try {
       for (const track of stream.getTracks()) {
@@ -77,7 +85,8 @@ export async function createDictationRecorder(options?: {
     }
   };
 
-  const mimeType = options?.mimeType || preferredDictationMime();
+  const requestedMime = typeof options?.mimeType === "string" ? options.mimeType.trim() : "";
+  const mimeType = requestedMime || preferredDictationMime();
   const chunks: BlobPart[] = [];
   let recorder: MediaRecorder;
   try {
@@ -116,12 +125,18 @@ export async function createDictationRecorder(options?: {
   };
 
   try {
-    audioCtx = new AudioContext();
-    void Promise.resolve(audioCtx.resume()).catch(() => undefined);
-    source = audioCtx.createMediaStreamSource(stream);
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 512;
-    source.connect(analyser);
+    const AudioCtxCtor =
+      typeof AudioContext !== "undefined"
+        ? AudioContext
+        : (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (typeof AudioCtxCtor === "function") {
+      audioCtx = new AudioCtxCtor();
+      void Promise.resolve(audioCtx.resume()).catch(() => undefined);
+      source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+    }
   } catch {
     // Level meter is optional; clean up any partial AudioContext and continue recording.
     closeAudioGraph();
@@ -133,7 +148,33 @@ export async function createDictationRecorder(options?: {
   let stopReject: ((reason?: unknown) => void) | null = null;
   let stopPromise: Promise<{ blob: Blob; mime: string }> | null = null;
 
-  const resolveMime = () => recorder.mimeType || mimeType || "audio/webm";
+  const safeRecorderState = (): RecordingState | "inactive" => {
+    try {
+      return recorder.state;
+    } catch {
+      return "inactive";
+    }
+  };
+
+  const resolveMime = (): string => {
+    try {
+      const recMime = typeof recorder.mimeType === "string" ? recorder.mimeType.trim() : "";
+      if (recMime) return recMime;
+    } catch {
+      /* ignore */
+    }
+    return mimeType || "audio/webm";
+  };
+
+  const detachRecorderHandlers = () => {
+    try {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+    } catch {
+      /* ignore */
+    }
+  };
 
   const cleanup = () => {
     if (cleanedUp) return;
@@ -149,14 +190,17 @@ export async function createDictationRecorder(options?: {
   };
 
   recorder.ondataavailable = (event) => {
-    if (cancelled) return;
-    if (event.data && event.data.size > 0) chunks.push(event.data);
+    if (cancelled || !event?.data) return;
+    if (typeof event.data.size === "number" && event.data.size > 0) {
+      chunks.push(event.data);
+    }
   };
 
   recorder.onstop = () => {
     const mime = resolveMime();
     const resolve = stopResolve;
     clearStopWaiter();
+    detachRecorderHandlers();
     const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
     chunks.length = 0;
     cleanup();
@@ -166,6 +210,7 @@ export async function createDictationRecorder(options?: {
   recorder.onerror = (event) => {
     const reject = stopReject;
     clearStopWaiter();
+    detachRecorderHandlers();
     chunks.length = 0;
     cleanup();
     if (reject) {
@@ -183,45 +228,59 @@ export async function createDictationRecorder(options?: {
       if (cancelled || cleanedUp) {
         throw new Error("Dictation recorder has been stopped or cancelled.");
       }
-      if (recorder.state === "recording") return;
+      if (safeRecorderState() === "recording") return;
       chunks.length = 0;
       recorder.start(250);
     },
     stop: () => {
       if (stopPromise) return stopPromise;
-      if (recorder.state === "inactive") {
+      if (safeRecorderState() === "inactive") {
         const mime = resolveMime();
         const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
         chunks.length = 0;
+        detachRecorderHandlers();
         cleanup();
         return Promise.resolve({ blob, mime });
       }
-      stopPromise = new Promise((resolve, reject) => {
-        stopResolve = resolve;
-        stopReject = reject;
+      let settled = false;
+      const pending = new Promise<{ blob: Blob; mime: string }>((resolve, reject) => {
+        stopResolve = (value) => {
+          settled = true;
+          resolve(value);
+        };
+        stopReject = (reason) => {
+          settled = true;
+          reject(reason);
+        };
         try {
           recorder.stop();
         } catch (error) {
+          settled = true;
           clearStopWaiter();
+          detachRecorderHandlers();
           cleanup();
           reject(error);
           return;
         }
         cleanup();
       });
-      return stopPromise;
+      if (!settled) {
+        stopPromise = pending;
+      }
+      return pending;
     },
     cancel: () => {
       cancelled = true;
       chunks.length = 0;
       const resolve = stopResolve;
       clearStopWaiter();
+      detachRecorderHandlers();
       if (resolve) {
         const mime = resolveMime();
         resolve({ blob: new Blob([], { type: mime }), mime });
       }
       try {
-        if (recorder.state !== "inactive") recorder.stop();
+        if (safeRecorderState() !== "inactive") recorder.stop();
       } catch {
         /* ignore */
       }
@@ -236,7 +295,8 @@ export async function createDictationRecorder(options?: {
       }
       let sum = 0;
       for (let i = 0; i < data.length; i++) {
-        const v = (data[i]! - 128) / 128;
+        const sample = data[i];
+        const v = Number.isFinite(sample) ? (sample! - 128) / 128 : 0;
         sum += v * v;
       }
       const level = Math.sqrt(sum / data.length) * 4;
