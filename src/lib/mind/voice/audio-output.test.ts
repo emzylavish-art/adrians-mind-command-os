@@ -56,4 +56,139 @@ describe("SharedAudioOutput", () => {
       g.Blob = prevBlob;
     }
   });
+
+  it("playPcm16 ignores empty / 1-byte buffers without calling createBuffer", async () => {
+    const out = new SharedAudioOutput();
+    await out.playPcm16(new Uint8Array(0));
+    await out.playPcm16(new Uint8Array([42]));
+    assert.equal(out.isPlaying, false);
+  });
+
+  it("interrupt during suspended AudioContext resume aborts without sticking isPlaying", async () => {
+    let resolveResume!: () => void;
+    let startCalls = 0;
+    const FakeCtx = class {
+      state = "suspended";
+      destination = {};
+      resume() {
+        return new Promise<void>((resolve) => {
+          resolveResume = () => {
+            this.state = "running";
+            resolve();
+          };
+        });
+      }
+      createBuffer(_ch: number, len: number) {
+        return { getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          start() { startCalls++; },
+          stop() {},
+        };
+      }
+    };
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      const pending = out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      await Promise.resolve();
+      out.interrupt();
+      resolveResume();
+      await pending;
+      assert.equal(startCalls, 0);
+      assert.equal(out.isPlaying, false);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
+
+  it("interrupt settles an in-flight playPcm16 promise and clears isPlaying", async () => {
+    let stopped = false;
+    const FakeCtx = class {
+      state = "running";
+      destination = {};
+      createBuffer(_ch: number, len: number) {
+        return { getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        return {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          start() {},
+          stop() { stopped = true; },
+        };
+      }
+    };
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      const pending = out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      await Promise.resolve();
+      assert.equal(out.isPlaying, true);
+      out.interrupt();
+      await Promise.race([
+        pending,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("playPcm16 did not settle after interrupt")), 500)),
+      ]);
+      assert.equal(stopped, true);
+      assert.equal(out.isPlaying, false);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
+
+  it("overlapping playMpegBase64 stops prior Audio, revokes its URL, and settles its promise", async () => {
+    const revoked: string[] = [];
+    let urlSeq = 0;
+    const AudioStub = class {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      paused = false;
+      play() { return new Promise<void>(() => {}); }
+      pause() { this.paused = true; }
+      removeAttribute() {}
+      load() {}
+    };
+    const g = globalThis as unknown as { Audio?: typeof Audio; URL?: typeof URL; Blob?: typeof Blob };
+    const prevAudio = g.Audio;
+    const prevURL = g.URL;
+    const prevBlob = g.Blob;
+    g.Audio = AudioStub as unknown as typeof Audio;
+    g.URL = {
+      createObjectURL: () => `blob:test-${++urlSeq}`,
+      revokeObjectURL: (u: string) => { revoked.push(u); },
+    } as unknown as typeof URL;
+    g.Blob = class {
+      constructor(_parts?: unknown[], _opts?: unknown) {}
+    } as unknown as typeof Blob;
+    try {
+      const out = new SharedAudioOutput();
+      const p1 = out.playMpegBase64(Buffer.from("ID3").toString("base64"));
+      await Promise.resolve();
+      const p2 = out.playMpegBase64(Buffer.from("ID3").toString("base64"));
+      await Promise.race([
+        p1,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("first playMpeg did not settle")), 500)),
+      ]);
+      assert.deepEqual(revoked, ["blob:test-1"]);
+      assert.equal(out.isPlaying, true);
+      out.interrupt();
+      await p2;
+      assert.deepEqual(revoked, ["blob:test-1", "blob:test-2"]);
+      assert.equal(out.isPlaying, false);
+    } finally {
+      g.Audio = prevAudio;
+      g.URL = prevURL;
+      g.Blob = prevBlob;
+    }
+  });
 });

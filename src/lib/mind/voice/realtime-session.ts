@@ -67,6 +67,10 @@ export class RealtimeVoiceSession {
   private source: MediaStreamAudioSourceNode | null = null;
   private open = false;
   private capturing = false;
+  private startingCapture = false;
+  private connectToken = 0;
+  private captureToken = 0;
+  private pendingConnectReject: ((err: Error) => void) | null = null;
   private handlers: RealtimeHandlers;
   private output: SharedAudioOutput;
   private socketFactory: RealtimeSocketFactory;
@@ -117,32 +121,95 @@ export class RealtimeVoiceSession {
 
   async connect(ephemeralSecret: string) {
     if (!ephemeralSecret) throw new Error("Missing ephemeral voice secret.");
+    // Tear down any prior socket/handshake cleanly without triggering onUnexpectedClose.
+    const prevReject = this.pendingConnectReject;
+    this.pendingConnectReject = null;
+    const prevWs = this.ws;
+    this.ws = null;
+    this.open = false;
+    const myToken = ++this.connectToken;
+    if (prevWs) {
+      try {
+        prevWs.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    prevReject?.(new Error("Voice realtime connection superseded."));
+
     this.intentionalClose = false;
     this.handlers.onStatus?.("connecting");
     const ws = this.socketFactory(REALTIME_ENDPOINT, [`xai-client-secret.${ephemeralSecret}`]);
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Voice realtime did not connect in time.")), 15_000);
-      const onOpen = () => {
+      let settled = false;
+      const cleanupHandshake = () => {
         clearTimeout(timer);
+        ws.removeEventListener?.("open", onOpen);
+        ws.removeEventListener?.("error", onError);
+        if (this.pendingConnectReject === abortPending) {
+          this.pendingConnectReject = null;
+        }
+      };
+      const failHandshake = (err: Error, closeSocket: boolean) => {
+        if (settled) return;
+        settled = true;
+        cleanupHandshake();
+        if (this.ws === ws) this.ws = null;
+        this.open = false;
+        if (closeSocket) {
+          try {
+            ws.close();
+          } catch {
+            /* ignore */
+          }
+        }
+        reject(err);
+      };
+      const abortPending = (err: Error) => failHandshake(err, true);
+      this.pendingConnectReject = abortPending;
+
+      const timer = setTimeout(
+        () => failHandshake(new Error("Voice realtime did not connect in time."), true),
+        15_000,
+      );
+      const onOpen = () => {
+        if (settled) return;
+        if (this.connectToken !== myToken || this.ws !== ws || this.intentionalClose) {
+          failHandshake(new Error("Voice realtime session closed."), true);
+          return;
+        }
+        settled = true;
+        cleanupHandshake();
         this.open = true;
         resolve();
       };
       const onError = () => {
-        clearTimeout(timer);
-        reject(new Error("Voice realtime connection failed."));
+        failHandshake(new Error("Voice realtime connection failed."), true);
       };
       ws.addEventListener("open", onOpen);
       ws.addEventListener("error", onError);
-      ws.addEventListener("message", (event) => this.onMessage(event as MessageEvent));
+      ws.addEventListener("message", (event) => {
+        if (this.ws !== ws || this.connectToken !== myToken) return;
+        this.onMessage(event as MessageEvent);
+      });
       ws.addEventListener("close", () => {
-        const unexpected = !this.intentionalClose && (this.open || this.capturing || this.media != null);
+        if (!settled) {
+          failHandshake(new Error("Voice realtime closed before opening."), false);
+          return;
+        }
+        if (this.ws !== ws || this.connectToken !== myToken) return;
+        const unexpected =
+          !this.intentionalClose &&
+          (this.open || this.capturing || this.startingCapture || this.media != null);
         this.open = false;
+        this.ws = null;
         this.stopCapture();
         this.handlers.onStatus?.("closed");
         if (unexpected) this.handlers.onUnexpectedClose?.();
       });
     });
+    if (this.connectToken !== myToken || !this.open || this.ws !== ws) return;
     this.send({
       type: "session.update",
       session: {
@@ -160,7 +227,11 @@ export class RealtimeVoiceSession {
 
   private send(payload: unknown) {
     if (!this.ws || this.ws.readyState !== 1) return;
-    this.ws.send(JSON.stringify(payload));
+    try {
+      this.ws.send(JSON.stringify(payload));
+    } catch {
+      /* ignore closing/closed socket send races */
+    }
   }
 
   private onMessage(event: MessageEvent) {
@@ -211,7 +282,7 @@ export class RealtimeVoiceSession {
     if (type === "response.output_audio.delta" || type === "response.audio.delta") {
       if (msg.delta) {
         this.handlers.onStatus?.("speaking");
-        void this.output.playPcm16Base64(msg.delta, { sampleRate: REALTIME_SAMPLE_RATE });
+        void this.output.playPcm16Base64(msg.delta, { sampleRate: REALTIME_SAMPLE_RATE }).catch(() => undefined);
       }
       return;
     }
@@ -228,7 +299,9 @@ export class RealtimeVoiceSession {
 
   async startCapture() {
     if (!this.open) throw new Error("Voice session is not connected.");
-    if (this.capturing) return;
+    if (this.capturing || this.startingCapture) return;
+    this.startingCapture = true;
+    const myCaptureToken = ++this.captureToken;
     let media: MediaStream;
     try {
       media = await navigator.mediaDevices.getUserMedia({
@@ -239,28 +312,49 @@ export class RealtimeVoiceSession {
         },
       });
     } catch (err) {
+      if (this.captureToken === myCaptureToken) this.startingCapture = false;
       // Preserve DOMException name (NotAllowedError / NotFoundError) for UI mapping.
       throw err;
     }
-    this.media = media;
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
-    this.source = this.audioCtx.createMediaStreamSource(media);
-    this.analyser = this.audioCtx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    this.processor = this.audioCtx.createScriptProcessor(4096, 1, 1);
-    this.processor.onaudioprocess = (ev) => {
-      if (!this.capturing || this.muted) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      const pcm = floatTo16BitPCM(input);
-      this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(pcm) });
-    };
-    this.source.connect(this.analyser);
-    this.source.connect(this.processor);
-    this.processor.connect(this.audioCtx.destination);
-    this.capturing = true;
-    this.handlers.onStatus?.("listening");
-    this.startLevelPump();
+    if (!this.open || this.intentionalClose || this.captureToken !== myCaptureToken) {
+      media.getTracks().forEach((track) => track.stop());
+      if (this.captureToken === myCaptureToken) this.startingCapture = false;
+      return;
+    }
+    let audioCtx: AudioContext | null = null;
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
+      const source = audioCtx.createMediaStreamSource(media);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (ev) => {
+        if (!this.capturing || this.muted) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const pcm = floatTo16BitPCM(input);
+        this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(pcm) });
+      };
+      source.connect(analyser);
+      source.connect(processor);
+      processor.connect(audioCtx.destination);
+      this.media = media;
+      this.audioCtx = audioCtx;
+      this.source = source;
+      this.analyser = analyser;
+      this.processor = processor;
+      this.startingCapture = false;
+      this.capturing = true;
+      this.handlers.onStatus?.("listening");
+      this.startLevelPump();
+    } catch (err) {
+      media.getTracks().forEach((track) => track.stop());
+      void audioCtx?.close().catch(() => undefined);
+      if (this.captureToken === myCaptureToken) this.startingCapture = false;
+      throw err;
+    }
   }
 
   private startLevelPump() {
@@ -279,6 +373,8 @@ export class RealtimeVoiceSession {
   }
 
   stopCapture() {
+    this.captureToken++;
+    this.startingCapture = false;
     this.capturing = false;
     if (this.levelRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.levelRaf);
     this.levelRaf = 0;
@@ -320,14 +416,19 @@ export class RealtimeVoiceSession {
 
   close() {
     this.intentionalClose = true;
+    this.connectToken++;
+    const rejectPending = this.pendingConnectReject;
+    this.pendingConnectReject = null;
     this.stopCapture();
+    const ws = this.ws;
+    this.ws = null;
+    this.open = false;
     try {
-      this.ws?.close();
+      ws?.close();
     } catch {
       /* ignore */
     }
-    this.ws = null;
-    this.open = false;
+    rejectPending?.(new Error("Voice realtime session closed."));
     this.handlers.onStatus?.("closed");
   }
 }

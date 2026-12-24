@@ -35,7 +35,7 @@ const BLOCKED_ROLE_SET = new Set<string>(HOLD_TO_TALK_BLOCKED_ROLES);
 
 /** Selector for closest() — interactive hosts + open modal ancestors. */
 export const HOLD_TO_TALK_BLOCKED_CLOSEST =
-  "button, a, summary, input, textarea, select, [contenteditable='true'], [role='button'], [role='link'], [role='tab'], [role='option'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='checkbox'], [role='radio'], [role='switch'], [role='slider'], [role='spinbutton'], [role='listbox'], [role='combobox'], [role='treeitem'], [role='gridcell'], [role='summary'], [role='searchbox'], [role='textbox'], [aria-modal='true'], [role='dialog'], [role='alertdialog']";
+  "button, a, summary, input, textarea, select, [contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only'], [role='button'], [role='link'], [role='tab'], [role='option'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='checkbox'], [role='radio'], [role='switch'], [role='slider'], [role='spinbutton'], [role='listbox'], [role='combobox'], [role='treeitem'], [role='gridcell'], [role='summary'], [role='searchbox'], [role='textbox'], [aria-modal='true'], [role='dialog'], [role='alertdialog']";
 
 function tagNameOf(target: EventTarget | null): string {
   if (!target || typeof target !== "object") return "";
@@ -141,7 +141,10 @@ export function shouldEndHoldToTalk(event: {
 
 /** After keyup, only treat as a real hold if pressed long enough. */
 export function heldLongEnough(downAtMs: number, upAtMs: number, thresholdMs = HOLD_TO_TALK_TAP_THRESHOLD_MS): boolean {
-  return upAtMs - downAtMs >= thresholdMs;
+  if (!Number.isFinite(downAtMs) || !Number.isFinite(upAtMs) || !Number.isFinite(thresholdMs)) {
+    return false;
+  }
+  return upAtMs - downAtMs >= Math.max(0, thresholdMs);
 }
 
 /**
@@ -188,13 +191,17 @@ export function createHoldToTalkController(input: {
   getDocument?: () => { querySelector?: (selectors: string) => unknown } | null;
 }): HoldToTalkController {
   const now = input.now ?? (() => Date.now());
-  const threshold = input.thresholdMs ?? HOLD_TO_TALK_TAP_THRESHOLD_MS;
+  const threshold =
+    typeof input.thresholdMs === "number" && Number.isFinite(input.thresholdMs)
+      ? Math.max(0, input.thresholdMs)
+      : HOLD_TO_TALK_TAP_THRESHOLD_MS;
   const getDocument =
     input.getDocument ??
     (() => (typeof document !== "undefined" ? document : null));
   let downAt: number | null = null;
   let armed = false;
   let holdStarted = false;
+  let disposed = false;
   let thresholdTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearTimer = () => {
@@ -219,28 +226,43 @@ export function createHoldToTalkController(input: {
     if (wasHolding) input.stop();
   };
 
+  const scheduleCheck = (delayMs: number, retriesLeft: number) => {
+    clearTimer();
+    thresholdTimer = setTimeout(() => {
+      thresholdTimer = null;
+      if (disposed || !armed || downAt == null) return;
+      const elapsed = now() - downAt;
+      if (!heldLongEnough(downAt, downAt + elapsed, threshold)) {
+        const remaining = threshold - elapsed;
+        if (retriesLeft > 0 && Number.isFinite(remaining) && remaining > 0) {
+          scheduleCheck(Math.max(1, Math.ceil(remaining)), retriesLeft - 1);
+          return;
+        }
+        cancelPending();
+        holdStarted = false;
+        return;
+      }
+      // Modal may have opened after keydown (e.g. palette); re-check.
+      if (isVoiceModalOpen(getDocument())) {
+        cancelPending();
+        holdStarted = false;
+        return;
+      }
+      holdStarted = true;
+      if (!input.isListening()) input.start();
+    }, delayMs);
+  };
+
   return {
     onKeyDown(event) {
+      if (disposed) return;
       if (!shouldBeginHoldToTalk(event, getDocument())) return;
       if (downAt != null) return;
       event.preventDefault();
       downAt = now();
       armed = true;
       holdStarted = false;
-      clearTimer();
-      thresholdTimer = setTimeout(() => {
-        thresholdTimer = null;
-        if (!armed || downAt == null) return;
-        if (!heldLongEnough(downAt, now(), threshold)) return;
-        // Modal may have opened after keydown (e.g. palette); re-check.
-        if (isVoiceModalOpen(getDocument())) {
-          cancelPending();
-          holdStarted = false;
-          return;
-        }
-        holdStarted = true;
-        if (!input.isListening()) input.start();
-      }, threshold);
+      scheduleCheck(threshold, 3);
     },
     onKeyUp(event) {
       if (!shouldEndHoldToTalk(event)) return;
@@ -258,6 +280,7 @@ export function createHoldToTalkController(input: {
       forceStopIfHolding();
     },
     dispose() {
+      disposed = true;
       forceStopIfHolding();
     },
     isHolding() {

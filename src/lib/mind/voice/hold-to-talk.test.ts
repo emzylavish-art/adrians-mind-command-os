@@ -158,4 +158,54 @@ describe("hold-to-talk Space", () => {
     ctl.onBlurOrHide();
     assert.deepEqual(log, ["start", "stop"]);
   });
+
+  it("heldLongEnough rejects non-finite timestamps/thresholds", () => {
+    assert.equal(heldLongEnough(Number.NaN, 500), false);
+    assert.equal(heldLongEnough(0, Number.POSITIVE_INFINITY), false);
+    assert.equal(heldLongEnough(0, 500, Number.NaN), false);
+  });
+
+  it("dispose() ignores subsequent keydown events", async () => {
+    const log: string[] = [];
+    const ctl = createHoldToTalkController({
+      start: () => log.push("start"),
+      stop: () => log.push("stop"),
+      isListening: () => false,
+      thresholdMs: 20,
+      getDocument: () => ({ querySelector: () => null }),
+    });
+    ctl.dispose();
+    const target = el({ tagName: "DIV" });
+    ctl.onKeyDown({ key: " ", repeat: false, target, preventDefault() {} } as unknown as KeyboardEvent);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(log, []);
+    assert.equal(ctl.isHolding(), false);
+  });
+
+  it("reschedules when threshold timer fires 1ms early instead of wedging hold state", async () => {
+    let clock = 1000;
+    let calls = 0;
+    const log: string[] = [];
+    const ctl = createHoldToTalkController({
+      start: () => log.push("start"),
+      stop: () => log.push("stop"),
+      isListening: () => false,
+      thresholdMs: 20,
+      now: () => {
+        calls++;
+        // Call 1 (onKeyDown): 1000; Call 2 (first timer check): 1019 (1ms early); Call 3 (retry): 1025
+        if (calls === 1) return clock;
+        if (calls === 2) return clock + 19;
+        return clock + 25;
+      },
+      getDocument: () => ({ querySelector: () => null }),
+    });
+    const target = el({ tagName: "DIV" });
+    ctl.onKeyDown({ key: " ", repeat: false, target, preventDefault() {} } as unknown as KeyboardEvent);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(log, ["start"]);
+    assert.equal(ctl.isHolding(), true);
+    ctl.onKeyUp({ key: " ", preventDefault() {} } as unknown as KeyboardEvent);
+    assert.deepEqual(log, ["start", "stop"]);
+  });
 });

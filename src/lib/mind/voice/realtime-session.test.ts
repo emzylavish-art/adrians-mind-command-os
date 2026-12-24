@@ -95,4 +95,103 @@ describe("RealtimeVoiceSession", () => {
     assert.equal(session.isMuted, false);
     session.close();
   });
+
+  it("close() during pending connect() rejects immediately and closes socket", async () => {
+    let created: FakeSocket | undefined;
+    let unexpectedCloses = 0;
+    const session = new RealtimeVoiceSession(
+      { onUnexpectedClose: () => { unexpectedCloses++; } },
+      new SharedAudioOutput(),
+      () => {
+        created = new FakeSocket();
+        return created;
+      },
+    );
+    const pending = session.connect("ephemeral-test");
+    session.close();
+    await assert.rejects(pending, /closed/i);
+    assert.equal(created?.readyState, 3);
+    assert.equal(session.isOpen, false);
+    assert.equal(unexpectedCloses, 0);
+  });
+
+  it("socket close before open rejects connect() without firing onUnexpectedClose", async () => {
+    let created: FakeSocket | undefined;
+    let unexpectedCloses = 0;
+    const session = new RealtimeVoiceSession(
+      { onUnexpectedClose: () => { unexpectedCloses++; } },
+      new SharedAudioOutput(),
+      () => {
+        created = new FakeSocket();
+        queueMicrotask(() => created?.close());
+        return created;
+      },
+    );
+    await assert.rejects(session.connect("ephemeral-test"), /closed before opening/i);
+    assert.equal(session.isOpen, false);
+    assert.equal(unexpectedCloses, 0);
+  });
+
+  it("stale socket close after reconnect does not clobber the active session", async () => {
+    const sockets: FakeSocket[] = [];
+    let unexpectedCloses = 0;
+    const session = new RealtimeVoiceSession(
+      { onUnexpectedClose: () => { unexpectedCloses++; } },
+      new SharedAudioOutput(),
+      () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        queueMicrotask(() => s.openNow());
+        return s;
+      },
+    );
+    await session.connect("secret-1");
+    await session.connect("secret-2");
+    assert.equal(sockets.length, 2);
+    assert.equal(session.isOpen, true);
+    // Simulate late close event on superseded socket 0
+    sockets[0]!.close();
+    assert.equal(session.isOpen, true);
+    assert.equal(unexpectedCloses, 0);
+    session.close();
+  });
+
+  it("close() during pending getUserMedia stops the resolved track instead of leaking mic", async () => {
+    let resolveGum!: (stream: MediaStream) => void;
+    let trackStopped = false;
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: () =>
+            new Promise<MediaStream>((resolve) => {
+              resolveGum = resolve;
+            }),
+        },
+      },
+    });
+    try {
+      const session = new RealtimeVoiceSession(
+        {},
+        new SharedAudioOutput(),
+        () => {
+          const s = new FakeSocket();
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      );
+      await session.connect("ephemeral-test");
+      const capPromise = session.startCapture();
+      session.close();
+      resolveGum({
+        getTracks: () => [{ stop: () => { trackStopped = true; } }],
+      } as unknown as MediaStream);
+      await capPromise;
+      assert.equal(trackStopped, true);
+      assert.equal(session.isCapturing, false);
+    } finally {
+      if (prevDesc) Object.defineProperty(globalThis, "navigator", prevDesc);
+    }
+  });
 });
