@@ -4151,3 +4151,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.6 ms, `pipecat_ws`: 12.0 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.0 ms).
 - **Honest scope note**: Cycle 592 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29.4% < 90%; not pushed).
+
+
+### Cycle 593 (20261224T224505Z) — Harden `ws_server.py` `CancelFrame` Teardown, Fault-Tolerant Disconnect Cleanup & Deep-JSON Guard
+- **Files changed**:
+  1. **`server/pipecat/ws_server.py`**:
+     - Imported `CancelFrame` and handled it across `SpeakStateForwarder.process_frame` (clears `_pending` and pushes `CancelFrame` without flushing stale events), `BotSpeechMonitor.on_frame` (marks interrupted so `speaking` clears immediately and stale TTS frames drop), `BotSpeechTap.process_frame` (upstream `CancelFrame` marks interrupted), and `AcousticBargeIn.process_frame` (marks interrupted, resets double-talk streak/grace state, and forwards `CancelFrame`).
+     - Wrapped `reset_vad_processor()`'s analyzer/executor reset in `try ... finally:` so `VADController` (`_vad_state = VADState.QUIET`, `_speech_activity_time = 0`, `_last_audio_time`) is always reset even if the ONNX model `reset_states()` raises.
+     - Hardened `_on_disconnect()` inside `build_ws_processors()` with per-step error isolation (`_run_sync` / guarded `await`) so a failure in one component's `.reset()` never skips resetting remaining components (`SpeakStateBridge`, `SpeakStateForwarder.drop_pending()`, `RawPcmSpeakSerializer.reset_session()`, or downstream disconnect `InterruptionFrame` propagation), while preserving and re-raising `first_err`.
+     - Guarded `json.loads(data)` in `RawPcmSpeakSerializer.deserialize()` against `RecursionError` (alongside `json.JSONDecodeError`) so deeply nested malformed WebSocket text frames return `None` cleanly instead of crashing the receive loop.
+  2. **`server/pipecat/pipeline.py` & `server/speak_state/` audited (no defects found)**:
+     - Confirmed `pipeline.py`, `mode_router.py` (already isolates per-target `reset()` with `first_err`), `bus_feeder.py`, and `speak_state_bridge.py` already enforce strict-JSON, bounded queues, and clean teardown.
+- **Tests**:
+  - Added `test_cycle593_ws_server_cancel_frame_disconnect_isolation_and_deep_json` (`server/pipecat/test_ws_server.py`).
+  - `server/pipecat/.venv/bin/python -m pytest server/pipecat/ -q`: **67 passed in 50.51 s** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.1 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 49.2 ms).
+- **Honest scope note**: Cycle 593 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29.6% < 90%; not pushed).

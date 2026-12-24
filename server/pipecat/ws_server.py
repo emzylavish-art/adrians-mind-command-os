@@ -36,6 +36,7 @@ from typing import Any, Callable, List
 
 import numpy as np
 from pipecat.frames.frames import (
+    CancelFrame,
     ClientConnectedFrame,
     Frame,
     InputAudioRawFrame,
@@ -326,7 +327,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
         if isinstance(data, str):
             try:
                 msg = json.loads(data)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 return None
             if not isinstance(msg, dict):
                 return None
@@ -445,6 +446,10 @@ class SpeakStateForwarder(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        if isinstance(frame, CancelFrame):
+            self._pending.clear()
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)
             src = meta.get("source") if isinstance(meta, dict) else None
@@ -518,7 +523,7 @@ class BotSpeechMonitor:
 
     def on_frame(self, frame: Frame) -> bool:
         now = _safe_clock(self._clock)
-        if isinstance(frame, InterruptionFrame):
+        if isinstance(frame, (InterruptionFrame, CancelFrame)):
             self.mark_interrupted(getattr(frame, "id", 0) or 0)
             return True
         if isinstance(frame, (TTSStartedFrame, TTSAudioRawFrame, OutputAudioRawFrame, TTSStoppedFrame)):
@@ -578,7 +583,7 @@ class BotSpeechTap(FrameProcessor):
         if direction == FrameDirection.DOWNSTREAM:
             if not self.monitor.on_frame(frame):
                 return
-        elif direction == FrameDirection.UPSTREAM and isinstance(frame, InterruptionFrame):
+        elif direction == FrameDirection.UPSTREAM and isinstance(frame, (InterruptionFrame, CancelFrame)):
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
         await self.push_frame(frame, direction)
 
@@ -628,7 +633,7 @@ class AcousticBargeIn(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, InterruptionFrame):
+        if isinstance(frame, (InterruptionFrame, CancelFrame)):
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
             self.reset()
             await self.push_frame(frame, direction)
@@ -802,18 +807,19 @@ async def reset_vad_processor(vad_proc: Any) -> None:
             ana._low_confidence_windows = 0
 
     executor = getattr(ana, "_executor", None) if ana is not None else None
-    if executor is not None:
-        try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(executor, _reset_analyzer)
-        except RuntimeError:
+    try:
+        if executor is not None:
+            try:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(executor, _reset_analyzer)
+            except RuntimeError:
+                _reset_analyzer()
+        else:
             _reset_analyzer()
-    else:
-        _reset_analyzer()
-
-    ctrl._vad_state = VADState.QUIET
-    ctrl._speech_activity_time = 0
-    ctrl._last_audio_time = time.monotonic()
+    finally:
+        ctrl._vad_state = VADState.QUIET
+        ctrl._speech_activity_time = 0
+        ctrl._last_audio_time = time.monotonic()
 
 
 def build_ws_processors(
@@ -854,38 +860,62 @@ def build_ws_processors(
         async def _on_disconnect() -> None:
             inter = InterruptionFrame()
             inter.metadata["source"] = "disconnect"
+            first_err: BaseException | None = None
+
+            def _run_sync(fn: Callable[[], Any]) -> None:
+                nonlocal first_err
+                try:
+                    fn()
+                except BaseException as exc:
+                    if first_err is None:
+                        first_err = exc
+
             if monitor_ref is not None:
-                monitor_ref.mark_interrupted(inter.id)
+                _run_sync(lambda: monitor_ref.mark_interrupted(inter.id))
             if bargein_ref is not None:
-                bargein_ref.reset()
+                _run_sync(bargein_ref.reset)
             if ec_ref is not None:
                 if hasattr(ec_ref, "reset"):
-                    ec_ref.reset(clear_ref=True)
+                    _run_sync(lambda: ec_ref.reset(clear_ref=True))
                 else:
-                    ec_ref.ref.cut()
+                    _run_sync(ec_ref.ref.cut)
             if vad_ref is not None:
-                await reset_vad_processor(vad_ref)
+                try:
+                    await reset_vad_processor(vad_ref)
+                except BaseException as exc:
+                    if first_err is None:
+                        first_err = exc
             if stt_ref is not None and hasattr(stt_ref, "reset"):
-                stt_ref.reset()
+                _run_sync(stt_ref.reset)
             if turn_gate_ref is not None and hasattr(turn_gate_ref, "reset"):
-                turn_gate_ref.reset()
+                _run_sync(turn_gate_ref.reset)
             if llm_ref is not None and hasattr(llm_ref, "reset"):
-                try:
-                    llm_ref.reset(cut_below_id=inter.id)
-                except TypeError:
-                    llm_ref.reset()
+                def _reset_llm() -> None:
+                    try:
+                        llm_ref.reset(cut_below_id=inter.id)
+                    except TypeError:
+                        llm_ref.reset()
+                _run_sync(_reset_llm)
             if tts_ref is not None and hasattr(tts_ref, "reset"):
-                try:
-                    tts_ref.reset(cut_below_id=inter.id)
-                except TypeError:
-                    tts_ref.reset()
+                def _reset_tts() -> None:
+                    try:
+                        tts_ref.reset(cut_below_id=inter.id)
+                    except TypeError:
+                        tts_ref.reset()
+                _run_sync(_reset_tts)
             if bridge_ref is not None and hasattr(bridge_ref, "reset"):
-                bridge_ref.reset()
+                _run_sync(bridge_ref.reset)
             if fwd is not None:
-                fwd.drop_pending()
+                _run_sync(fwd.drop_pending)
             if isinstance(ser, RawPcmSpeakSerializer):
-                ser.reset_session()
-            await transport.input().push_frame(inter, FrameDirection.DOWNSTREAM)
+                _run_sync(ser.reset_session)
+            try:
+                await transport.input().push_frame(inter, FrameDirection.DOWNSTREAM)
+            except BaseException as exc:
+                if first_err is None:
+                    first_err = exc
+            if first_err is not None:
+                raise first_err
 
         already_hooked = hasattr(transport, "_vs_disconnect_cb")
         transport._vs_disconnect_cb = _on_disconnect  # type: ignore[attr-defined]

@@ -3888,3 +3888,162 @@ def test_cycle581_bargein_id_correlation_pending_mode_sync_and_no_ec_wire_config
         assert bi._dt_streak == 0
 
     asyncio.run(_run())
+
+
+def test_cycle593_ws_server_cancel_frame_disconnect_isolation_and_deep_json():
+    """Cycle 593:
+    1. CancelFrame clears SpeakStateForwarder pending queue without flushing stale events,
+       clears BotSpeechMonitor / BotSpeechTap speaking state, and resets AcousticBargeIn.
+    2. reset_vad_processor() still resets VADController state to QUIET even when analyzer
+       model.reset_states() raises.
+    3. _on_disconnect() runs every remaining cleanup step (bridge, forwarder, serializer
+       reset_session, and downstream disconnect InterruptionFrame) even if an earlier reset
+       raises, then re-raises the first error.
+    4. RawPcmSpeakSerializer.deserialize() returns None cleanly on deeply nested JSON
+       triggering RecursionError.
+    """
+    import ws_server as ws_mod
+    from pipecat.audio.vad.vad_analyzer import VADState
+    from pipecat.frames.frames import (
+        CancelFrame,
+        InterruptionFrame,
+        OutputTransportMessageUrgentFrame,
+        TTSStartedFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        # 1a. SpeakStateForwarder drops pending events on CancelFrame instead of flushing them.
+        fwd = ws_mod.SpeakStateForwarder()
+        pushed_fwd = []
+
+        async def _capture_fwd(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed_fwd.append((frame, direction))
+
+        fwd.push_frame = _capture_fwd  # type: ignore[method-assign]
+        fwd.record({"type": "tts.start", "utterance_id": "u-stale"})
+        assert len(fwd._pending) == 1
+        cf = CancelFrame()
+        await fwd.process_frame(cf, FrameDirection.DOWNSTREAM)
+        assert fwd._pending == []
+        assert len(pushed_fwd) == 1
+        assert pushed_fwd[0][0] is cf
+        assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f, _ in pushed_fwd)
+
+        # 1b. BotSpeechMonitor + BotSpeechTap + AcousticBargeIn reset on CancelFrame.
+        mon = ws_mod.BotSpeechMonitor()
+        tap = ws_mod.BotSpeechTap(mon)
+        bi = ws_mod.AcousticBargeIn(mon, fast_dt_frames=4, fast_dt_min_rms=3000.0)
+        pushed_tap = []
+        pushed_bi = []
+
+        async def _cap_tap(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed_tap.append((frame, direction))
+
+        async def _cap_bi(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed_bi.append((frame, direction))
+
+        tap.push_frame = _cap_tap  # type: ignore[method-assign]
+        bi.push_frame = _cap_bi  # type: ignore[method-assign]
+
+        mon.on_frame(TTSStartedFrame())
+        assert mon.speaking is True
+        bi._dt_streak = 3
+        bi._dt_misses = 1
+        cf_bi = CancelFrame()
+        await bi.process_frame(cf_bi, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is False
+        assert bi._dt_streak == 0
+        assert bi._dt_misses == 0
+        assert pushed_bi == [(cf_bi, FrameDirection.DOWNSTREAM)]
+
+        # Upstream CancelFrame through BotSpeechTap clears speaking state too.
+        mon.speaking = True
+        cf_up = CancelFrame()
+        await tap.process_frame(cf_up, FrameDirection.UPSTREAM)
+        assert mon.speaking is False
+        assert pushed_tap == [(cf_up, FrameDirection.UPSTREAM)]
+
+        # 2. reset_vad_processor resets controller even if analyzer model.reset_states raises.
+        class _BoomModel:
+            def reset_states(self):
+                raise RuntimeError("onnx-boom")
+
+        class _FakeAnalyzer:
+            _vad_buffer = b"abc"
+            _vad_state = VADState.SPEAKING
+            _vad_starting_count = 2
+            _vad_stopping_count = 1
+            _prev_volume = 0.8
+            _model = _BoomModel()
+            _executor = None
+
+        class _FakeCtrl:
+            _vad_analyzer = _FakeAnalyzer()
+            _vad_state = VADState.SPEAKING
+            _speech_activity_time = 12.3
+            _last_audio_time = 0.0
+
+        class _FakeVad:
+            _vad_controller = _FakeCtrl()
+
+        vad = _FakeVad()
+        try:
+            await ws_mod.reset_vad_processor(vad)
+            assert False, "expected RuntimeError from _BoomModel.reset_states"
+        except RuntimeError as exc:
+            assert "onnx-boom" in str(exc)
+        assert vad._vad_controller._vad_state == VADState.QUIET
+        assert vad._vad_controller._speech_activity_time == 0
+        assert vad._vad_controller._last_audio_time > 0.0
+
+        # 3. _on_disconnect isolates per-component errors and still finishes remaining resets.
+        transport = ws_mod.build_ws_transport(host="127.0.0.1", port=0)
+        procs = ws_mod.build_ws_processors(transport=transport, mode="pipecat", use_real_local=False)
+        stub_llm = next(p for p in procs if type(p).__name__ == "StubLLM")
+        stub_tts = next(p for p in procs if type(p).__name__ == "StubTTS")
+        fwd_proc = next(p for p in procs if type(p).__name__ == "SpeakStateForwarder")
+        ser = transport._params.serializer
+        assert isinstance(ser, ws_mod.RawPcmSpeakSerializer)
+
+        # Mutate session state that must be cleaned up despite StubLLM.reset raising.
+        stub_tts.speaking = True
+        fwd_proc.record({"type": "tts.start", "utterance_id": "u-disc"})
+        ser.input_sample_rate = 8000
+        ser.output_sample_rate = 8000
+        ser._pending_bargein_ids.append("b-disc")
+        ser._pending_mode = "whisper_loop"
+
+        def _boom_llm_reset(cut_below_id: int = 0) -> None:
+            raise RuntimeError("llm-reset-boom")
+
+        stub_llm.reset = _boom_llm_reset  # type: ignore[method-assign]
+        pushed_in = []
+
+        async def _cap_in(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed_in.append((frame, direction))
+
+        transport.input().push_frame = _cap_in  # type: ignore[method-assign]
+
+        try:
+            await transport._vs_disconnect_cb()  # type: ignore[attr-defined]
+            assert False, "expected RuntimeError from StubLLM.reset"
+        except RuntimeError as exc:
+            assert "llm-reset-boom" in str(exc)
+
+        # Every downstream cleanup step still ran!
+        assert stub_tts.speaking is False
+        assert fwd_proc._pending == []
+        assert ser.input_sample_rate == 16000
+        assert ser.output_sample_rate == 16000
+        assert ser._pending_bargein_ids == []
+        assert ser._pending_mode is None
+        assert len(pushed_in) == 1
+        assert isinstance(pushed_in[0][0], InterruptionFrame)
+        assert pushed_in[0][0].metadata.get("source") == "disconnect"
+
+        # 4. Deeply nested JSON does not crash RawPcmSpeakSerializer.deserialize().
+        deep = "[" * 5000 + "]" * 5000
+        assert await ser.deserialize(deep) is None
+
+    asyncio.run(_run())
