@@ -205,3 +205,45 @@ def test_mdf_postfilter_scale_bypasses_and_preserves_ef():
     # Switching back to postfilter_scale=1.0 stays finite and clean
     tail = g_scale.process(mic[320 * 10:320 * 11], ref[320 * 10:320 * 11], postfilter_scale=1.0)
     assert np.all(np.isfinite(tail))
+
+
+def test_echo_guard_handles_empty_odd_bytes_nan_and_bad_config():
+    g = EchoGuard(ref_ms=float("nan"), max_lag_ms=-10.0, lag_step_ms=0.0, threshold=float("inf"))
+    assert len(g.ref) >= 1 and g.max_lag == 0 and g.step >= 1 and g.threshold == 0.5
+    # Empty & odd-length playback must not crash
+    g.push_playback(b"")
+    g.push_playback(b"\x01")
+    g.push_playback(b"\x01\x02\x03")
+    g.push_playback(np.zeros(0, dtype=np.float32))
+    g.push_playback(np.array([np.nan, np.inf, -np.inf, 1000.0], dtype=np.float32))
+    assert np.all(np.isfinite(g.ref))
+    assert g.residual_ratio(np.zeros(0, dtype=np.float32)) == 0.0
+    r = g.residual_ratio(np.array([np.nan, np.inf, 500.0, -500.0], dtype=np.float32))
+    assert 0.0 <= r <= 1.0
+    g.reset()
+    assert float(np.abs(g.ref).max()) == 0.0
+
+
+def test_nlms_and_mdf_handle_nan_empty_and_mismatched_lengths():
+    from echo_guard import MdfEchoGuard, NlmsEchoGuard
+
+    nlms = NlmsEchoGuard(taps_ms=float("nan"), mu=-1.0, window_ms=0.0, floor_rms=0.0, threshold=float("nan"))
+    assert nlms.L >= 1 and nlms.win >= 1 and nlms.mu == 0.0 and nlms.delta > 0.0 and nlms.threshold == 0.5
+    assert len(nlms.process(np.zeros(0), np.zeros(0))) == 0
+    bad_mic = np.array([np.nan, np.inf, -np.inf, 1000.0, -1000.0], dtype=np.float64)
+    short_ref = np.array([500.0, np.nan], dtype=np.float64)
+    out_n = nlms.process(bad_mic, short_ref)
+    assert len(out_n) == len(bad_mic) and np.all(np.isfinite(out_n))
+    assert 0.0 <= nlms.residual_ratio() <= 1.0
+
+    mdf = MdfEchoGuard(taps_ms=-5.0, block_ms=float("nan"), mu=float("inf"), window_ms=-1.0,
+                       floor_rms=-10.0, psd_beta=2.0, postfilter=1.0, postfilter_floor=-0.5,
+                       fg_reset_ratio=0.0, fg_reset_frames=0)
+    assert mdf.B >= 1 and mdf.M >= 1 and mdf.win >= 1 and mdf.delta > 0.0
+    assert 0.0 <= mdf.psd_beta <= 1.0 and 0.0 <= mdf.postfilter_floor <= 1.0 and mdf.fg_reset_frames >= 1
+    assert len(mdf.process(np.zeros(0), np.zeros(0))) == 0
+    mic_block = np.full(mdf.B, 1000.0, dtype=np.float64)
+    mic_block[0] = np.nan; mic_block[1] = np.inf
+    out_m = mdf.process(mic_block, short_ref, postfilter_scale=float("nan"))
+    assert len(out_m) == mdf.B and np.all(np.isfinite(out_m))
+    assert 0.0 <= mdf.residual_ratio() <= 1.0

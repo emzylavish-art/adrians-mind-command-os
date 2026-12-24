@@ -8,22 +8,70 @@ window is mostly a scaled, delayed copy of the playback (echo); a high ratio mea
 Limits: one tap per lag, so long room reverb is only partly explained (see vad_echo_guard probe).
 """
 from __future__ import annotations
+import math
 import numpy as np
 
 SR = 16000
 
 
+def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        f = default
+    else:
+        f = float(val)
+        if not math.isfinite(f):
+            f = default
+    if lo is not None and f < lo:
+        f = lo
+    if hi is not None and f > hi:
+        f = hi
+    return f
+
+
+def _sanitize_1d(arr: np.ndarray, dtype: np.dtype | type) -> np.ndarray:
+    x = np.asarray(arr, dtype=dtype).reshape(-1)
+    if x.size and not np.all(np.isfinite(x)):
+        x = np.nan_to_num(x, copy=True, nan=0.0, posinf=0.0, neginf=0.0)
+    return x
+
+
+def _align_ref(ref: np.ndarray, n: int) -> np.ndarray:
+    if len(ref) == n:
+        return ref
+    if len(ref) > n:
+        return ref[:n]
+    out = np.zeros(n, dtype=ref.dtype)
+    if len(ref) > 0:
+        out[:len(ref)] = ref
+    return out
+
+
 class EchoGuard:
     def __init__(self, ref_ms: float = 1500, max_lag_ms: float = 300, lag_step_ms: float = 1.0,
                  threshold: float = 0.5):
-        self.ref = np.zeros(int(SR * ref_ms / 1000), dtype=np.float32)
-        self.max_lag = int(SR * max_lag_ms / 1000)
-        self.step = max(1, int(SR * lag_step_ms / 1000))
-        self.threshold = threshold
+        safe_ref_ms = _finite_float(ref_ms, 1500.0, lo=1.0)
+        safe_max_lag_ms = _finite_float(max_lag_ms, 300.0, lo=0.0)
+        safe_lag_step_ms = _finite_float(lag_step_ms, 1.0, lo=1e-3)
+        self.ref = np.zeros(max(1, int(SR * safe_ref_ms / 1000)), dtype=np.float32)
+        self.max_lag = max(0, int(SR * safe_max_lag_ms / 1000))
+        self.step = max(1, int(SR * safe_lag_step_ms / 1000))
+        self.threshold = _finite_float(threshold, 0.5, lo=0.0, hi=1.0)
 
-    def push_playback(self, pcm: bytes | np.ndarray) -> None:
-        x = np.frombuffer(pcm, dtype=np.int16) if isinstance(pcm, (bytes, bytearray)) else pcm
-        x = x.astype(np.float32)
+    def reset(self) -> None:
+        """Clear the playback reference ring buffer."""
+        self.ref.fill(0.0)
+
+    def push_playback(self, pcm: bytes | bytearray | memoryview | np.ndarray) -> None:
+        if isinstance(pcm, (bytes, bytearray, memoryview)):
+            mv = memoryview(pcm)
+            even_len = len(mv) - (len(mv) % 2)
+            if even_len == 0:
+                return
+            x = np.frombuffer(mv[:even_len], dtype=np.int16).astype(np.float32)
+        else:
+            x = _sanitize_1d(pcm, np.float32)
+            if len(x) == 0:
+                return
         if len(x) >= len(self.ref):
             self.ref[:] = x[-len(self.ref):]
         else:
@@ -31,8 +79,11 @@ class EchoGuard:
 
     def residual_ratio(self, mic: np.ndarray) -> float:
         """mic: the most recent mic samples, aligned so mic[-1] is 'now' (same clock as ref[-1])."""
-        m = mic.astype(np.float32); n = len(m); me = float(m @ m)
-        if me <= 1e-6:
+        m = _sanitize_1d(mic, np.float32); n = len(m)
+        if n == 0:
+            return 0.0
+        me = float(m @ m)
+        if not math.isfinite(me) or me <= 1e-6:
             return 0.0
         best = 1.0
         for lag in range(0, self.max_lag + 1, self.step):
@@ -40,11 +91,13 @@ class EchoGuard:
             if end - n < 0:
                 break
             r = self.ref[end - n:end]; re = float(r @ r)
-            if re <= 1e-6:
+            if not math.isfinite(re) or re <= 1e-6:
                 continue
             c = float(m @ r)
-            best = min(best, 1.0 - (c * c) / (me * re))
-        return best
+            if not math.isfinite(c):
+                continue
+            best = min(best, max(0.0, 1.0 - (c * c) / (me * re)))
+        return max(0.0, min(1.0, best))
 
     def is_user(self, mic: np.ndarray) -> bool:
         return self.residual_ratio(mic) > self.threshold
@@ -58,25 +111,29 @@ class NlmsEchoGuard:
     def __init__(self, taps_ms: float = 400, mu: float = 0.5, window_ms: float = 200, threshold: float = 0.5,
                  floor_rms: float = 100.0, dual: bool = False, copy_ratio: float = 0.5,
                  copy_erle: float | None = None):
-        self.L = int(SR * taps_ms / 1000)
+        safe_taps_ms = _finite_float(taps_ms, 400.0, lo=1e-3)
+        safe_win_ms = _finite_float(window_ms, 200.0, lo=1e-3)
+        self.L = max(1, int(SR * safe_taps_ms / 1000))
         # dual (two-filter double-talk guard): the background filter w always adapts; the output uses a
         # frozen foreground copy wf, refreshed only when w clearly cancels (window residual < copy_ratio
         # of mic energy and below the foreground's). Adapting on the user's own speech then cannot leak
         # into the output (cycle 069 injected the bot's reply that way).
-        self.dual, self.copy_ratio = dual, copy_ratio
+        self.dual = bool(dual)
+        self.copy_ratio = _finite_float(copy_ratio, 0.5, lo=0.0)
         # copy_erle (opt-in): also copy whenever w merely beats wf, as long as w itself cancels
         # (window residual < copy_erle of mic). The 2x rule alone left wf lagging on short, interrupted
         # replies (cycle 073 offline: median 0 dB echo reduction on live-dumped echo).
-        self.copy_erle = copy_erle
+        self.copy_erle = None if copy_erle is None else _finite_float(copy_erle, 0.5, lo=0.0)
         self.wf = np.zeros(self.L, dtype=np.float64)
         self.copies = 0; self.resets = 0
         # regulariser: without it, near-silent playback plus mic noise blows the update up (measured cycle 068)
-        self.floor_rms = floor_rms
-        self.delta = self.L * floor_rms ** 2
+        self.floor_rms = _finite_float(floor_rms, 100.0, lo=1e-3)
+        self.delta = self.L * self.floor_rms ** 2
         self.w = np.zeros(self.L, dtype=np.float64)
-        self.mu, self.threshold = mu, threshold
+        self.mu = _finite_float(mu, 0.5, lo=0.0)
+        self.threshold = _finite_float(threshold, 0.5, lo=0.0, hi=1.0)
         self.buf = np.zeros(self.L, dtype=np.float64)   # newest reference sample at index 0
-        self.win = int(SR * window_ms / 1000)
+        self.win = max(1, int(SR * safe_win_ms / 1000))
         self.mic_hist = np.zeros(self.win); self.res_hist = np.zeros(self.win); self.bg_hist = np.zeros(self.win)
         self.adapt = True  # caller may freeze adaptation (e.g. during detected double-talk)
 
@@ -91,16 +148,20 @@ class NlmsEchoGuard:
         self.adapt = True
 
     def process(self, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
-        mic = mic.astype(np.float64); ref = ref.astype(np.float64)
+        mic = _sanitize_1d(mic, np.float64)
+        n = len(mic)
+        if n == 0:
+            return np.zeros(0, dtype=np.float64)
+        ref = _align_ref(_sanitize_1d(ref, np.float64), n)
         e = np.empty_like(mic); eb = np.empty_like(mic)
         buf, w, wf, mu, dual = self.buf, self.w, self.wf, self.mu, self.dual
-        for i in range(len(mic)):
+        for i in range(n):
             buf[1:] = buf[:-1]; buf[0] = ref[i]
             ei = mic[i] - w @ buf; eb[i] = ei
             e[i] = mic[i] - wf @ buf if dual else ei
             if self.adapt:
                 w += (mu * ei / (buf @ buf + self.delta)) * buf
-        k = min(len(mic), self.win)
+        k = min(n, self.win)
         self.mic_hist = np.concatenate([self.mic_hist, mic[-k:]])[-self.win:]
         self.res_hist = np.concatenate([self.res_hist, e[-k:]])[-self.win:]
         self.bg_hist = np.concatenate([self.bg_hist, eb[-k:]])[-self.win:]
@@ -119,7 +180,12 @@ class NlmsEchoGuard:
 
     def residual_ratio(self) -> float:
         me = float(self.mic_hist @ self.mic_hist)
-        return 0.0 if me <= 1e-6 else min(1.0, float(self.res_hist @ self.res_hist) / me)
+        if not math.isfinite(me) or me <= 1e-6:
+            return 0.0
+        re = float(self.res_hist @ self.res_hist)
+        if not math.isfinite(re):
+            return 0.0
+        return max(0.0, min(1.0, re / me))
 
     def is_user(self) -> bool:
         return self.residual_ratio() > self.threshold
@@ -140,22 +206,25 @@ class MdfEchoGuard:
                  dual: bool = True, copy_ratio: float = 0.85, copy_erle: float | None = 0.5,
                  psd_beta: float = 0.65, postfilter: float = 0.0, postfilter_floor: float = 0.01,
                  fg_reset_ratio: float = 1.1, fg_reset_frames: int = 1):
-        self.B = int(round(SR * block_ms / 1000.0))
+        safe_taps_ms = _finite_float(taps_ms, 480.0, lo=1e-3)
+        safe_block_ms = _finite_float(block_ms, 20.0, lo=1e-3)
+        safe_win_ms = _finite_float(window_ms, 200.0, lo=1e-3)
+        self.B = max(1, int(round(SR * safe_block_ms / 1000.0)))
         self.N = 2 * self.B
         self.K = self.B + 1
-        self.M = max(1, int(np.ceil(taps_ms / block_ms)))
+        self.M = max(1, int(np.ceil(safe_taps_ms / safe_block_ms)))
         self.L = self.M * self.B
-        self.mu = mu
-        self.threshold = threshold
-        self.dual = dual
-        self.copy_ratio = copy_ratio
-        self.copy_erle = copy_erle
-        self.psd_beta = psd_beta
-        self.postfilter = postfilter
-        self.postfilter_floor = postfilter_floor
-        self.floor_rms = floor_rms
-        self.delta = self.N * (floor_rms ** 2)
-        self.ref_floor_e = self.B * (floor_rms ** 2)
+        self.mu = _finite_float(mu, 1.5, lo=0.0)
+        self.threshold = _finite_float(threshold, 0.5, lo=0.0, hi=1.0)
+        self.dual = bool(dual)
+        self.copy_ratio = _finite_float(copy_ratio, 0.85, lo=0.0)
+        self.copy_erle = None if copy_erle is None else _finite_float(copy_erle, 0.5, lo=0.0)
+        self.psd_beta = _finite_float(psd_beta, 0.65, lo=0.0, hi=1.0)
+        self.postfilter = _finite_float(postfilter, 0.0, lo=0.0)
+        self.postfilter_floor = _finite_float(postfilter_floor, 0.01, lo=0.0, hi=1.0)
+        self.floor_rms = _finite_float(floor_rms, 30.0, lo=1e-3)
+        self.delta = self.N * (self.floor_rms ** 2)
+        self.ref_floor_e = self.B * (self.floor_rms ** 2)
         self.W = np.zeros((self.M, self.K), dtype=np.complex128)
         self.Wf = np.zeros((self.M, self.K), dtype=np.complex128)
         self.X_hist = np.zeros((self.M, self.K), dtype=np.complex128)
@@ -164,12 +233,12 @@ class MdfEchoGuard:
         self.e_psd = np.zeros(self.K, dtype=np.float64)
         self.y_psd = np.zeros(self.K, dtype=np.float64)
         self.e_prev = np.zeros(self.B, dtype=np.float64)
-        self.fg_reset_ratio = fg_reset_ratio
-        self.fg_reset_frames = max(1, int(fg_reset_frames))
+        self.fg_reset_ratio = _finite_float(fg_reset_ratio, 1.1, lo=1e-3)
+        self.fg_reset_frames = max(1, int(_finite_float(fg_reset_frames, 1.0, lo=1.0)))
         self._fg_reset_streak = 0
         self.copies = 0
         self.resets = 0
-        self.win = int(SR * window_ms / 1000)
+        self.win = max(1, int(SR * safe_win_ms / 1000))
         self.mic_hist = np.zeros(self.win)
         self.res_hist = np.zeros(self.win)
         self.bg_hist = np.zeros(self.win)
@@ -244,18 +313,19 @@ class MdfEchoGuard:
 
     def process(self, mic: np.ndarray, ref: np.ndarray, allow_fg_reset: bool = True,
                 postfilter_scale: float = 1.0, allow_fg_copy: bool = True) -> np.ndarray:
-        mic = mic.astype(np.float64)
-        ref = ref.astype(np.float64)
+        mic = _sanitize_1d(mic, np.float64)
         n = len(mic)
         if n == 0:
             return np.zeros(0, dtype=np.float64)
+        ref = _align_ref(_sanitize_1d(ref, np.float64), n)
+        safe_pf_scale = _finite_float(postfilter_scale, 0.0, lo=0.0)
         if n % self.B == 0 and len(self._m_rem) == 0:
             out = np.empty(n, dtype=np.float64)
             ef = np.empty(n, dtype=np.float64)
             eb = np.empty(n, dtype=np.float64)
             for i in range(0, n, self.B):
                 out[i:i + self.B], ef[i:i + self.B], eb[i:i + self.B] = self._process_block(
-                    mic[i:i + self.B], ref[i:i + self.B], postfilter_scale=postfilter_scale
+                    mic[i:i + self.B], ref[i:i + self.B], postfilter_scale=safe_pf_scale
                 )
         else:
             m_all = np.concatenate([self._m_rem, mic])
@@ -264,7 +334,7 @@ class MdfEchoGuard:
             o_list, f_list, b_list = [], [], []
             for b in range(n_blocks):
                 s = b * self.B
-                ob, fb, bb = self._process_block(m_all[s:s + self.B], r_all[s:s + self.B], postfilter_scale=postfilter_scale)
+                ob, fb, bb = self._process_block(m_all[s:s + self.B], r_all[s:s + self.B], postfilter_scale=safe_pf_scale)
                 o_list.append(ob); f_list.append(fb); b_list.append(bb)
             self._m_rem = m_all[n_blocks * self.B:]
             self._r_rem = r_all[n_blocks * self.B:]
@@ -310,7 +380,12 @@ class MdfEchoGuard:
 
     def residual_ratio(self) -> float:
         me = float(self.mic_hist @ self.mic_hist)
-        return 0.0 if me <= 1e-6 else min(1.0, float(self.res_hist @ self.res_hist) / me)
+        if not math.isfinite(me) or me <= 1e-6:
+            return 0.0
+        re = float(self.res_hist @ self.res_hist)
+        if not math.isfinite(re):
+            return 0.0
+        return max(0.0, min(1.0, re / me))
 
     def is_user(self) -> bool:
         return self.residual_ratio() > self.threshold

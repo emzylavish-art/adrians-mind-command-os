@@ -170,3 +170,37 @@ def test_turn_gate_reset_and_disconnect_interruption(monkeypatch):
         assert [f.text for f in out_barge if isinstance(f, TranscriptionFrame)] == ["keep me"]
 
     asyncio.run(run())
+
+
+def test_turn_gate_sanitizes_config_and_ignores_blank_finals(monkeypatch):
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=float("nan"), mode="  UNKNOWN  ", revoke_ms=-50.0)
+        assert g.grace_ms == 0.0
+        assert g.mode == "hold"
+        assert g.revoke_ms == 0.0
+
+        g2 = TurnGate(grace_ms=30, mode=" CANCEL ", revoke_ms=float("inf"))
+        assert g2.mode == "cancel"
+        assert g2.revoke_ms == 30.0
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g2.push_frame = push
+
+        await g2.process_frame(_tf("   "), D)
+        await g2.process_frame(_tf(""), D)
+        assert out == [] and g2.released == 0 and g2.merged_turns == 0
+
+        await g2.process_frame(_tf("  hello world  "), D)
+        texts = [f.text for f in out if isinstance(f, TranscriptionFrame)]
+        assert texts == ["hello world"] and g2.released == 1 and g2.merged_turns == 0
+
+        # Non-finite or backwards _sent_t must not falsely revoke
+        g2._sent_t = asyncio.get_running_loop().time() + 10.0
+        await g2.process_frame(VADUserStartedSpeakingFrame(), D)
+        assert g2.cancelled_replies == 0
+
+    asyncio.run(run())

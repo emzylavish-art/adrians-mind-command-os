@@ -3042,3 +3042,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/xai_realtime/ server/speak_state/ scripts/voice/probes/test_live_xai_realtime_probe.py`: 35 passed in 0.79s
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 460.7 ms, `pipecat_ws` 15.5 ms, `whisper_loop` 2.2 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 117.1 ms).
 - **Honest scope note**: Cycle 526 tests run in-process on Python `server/xai_realtime/`, `server/speak_state/`, and probe unit tests (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.5% < 90%; not pushed).
+
+
+### Cycle 527 (20261224T055721Z) — `server/whisper_loop/` Hardening (`turn_gate.py`, `echo_guard.py`)
+- **Changes**:
+  1. `server/whisper_loop/turn_gate.py`: added `_finite_nonneg()` to sanitize `grace_ms` and `revoke_ms` against `NaN`/`inf`/`bool`/negative values; normalized `mode` (`hold`|`cancel`, defaulting safely to `hold`); ignored empty/whitespace/non-string `TranscriptionFrame.text` so blank finals never emit phantom releases or bump `merged_turns`; guarded `user_id` type and cancel-mode `revoke_ms` clock delta against non-finite or backwards loop clocks.
+  2. `server/whisper_loop/echo_guard.py`: added `_finite_float()`, `_sanitize_1d()`, and `_align_ref()` across `EchoGuard`, `NlmsEchoGuard`, and `MdfEchoGuard` to validate all config bounds (preventing zero-length buffers, zero `delta` division, or out-of-range thresholds/betas), sanitize `NaN`/`inf` audio samples without poisoning filter weights or ring buffers, guard empty and odd-length PCM byte chunks (fixing `EchoGuard.push_playback(b"")` `-0:` broadcast crash), align mismatched `mic`/`ref` lengths, clamp `residual_ratio()` to `[0.0, 1.0]`, sanitize `postfilter_scale`, and add `EchoGuard.reset()`.
+- **Tests**:
+  - `server/whisper_loop/test_turn_gate.py` (+1 regression case) & `server/whisper_loop/test_echo_guard.py` (+2 regression cases) — **21/21 passed in 2.23 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_echo_cancel.py`: **51 passed in 5.08 s**.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 408.0 ms, `pipecat_ws` 11.3 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 60.6 ms).
+- **Honest scope note**: Cycle 527 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.6% < 90%; not pushed).
+

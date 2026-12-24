@@ -13,19 +13,30 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import math
 
 from pipecat.frames.frames import (Frame, InterruptionFrame, TranscriptionFrame, VADUserStartedSpeakingFrame,
                                    VADUserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
+def _finite_nonneg(value: object, default: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    f = float(value)
+    if not math.isfinite(f) or f < 0.0:
+        return default
+    return f
+
+
 class TurnGate(FrameProcessor):
     def __init__(self, grace_ms: float, mode: str = "hold", revoke_ms: float | None = None, **kwargs):
         super().__init__(**kwargs)
-        self.grace_ms = grace_ms
+        self.grace_ms = _finite_nonneg(grace_ms, 0.0)
         # cancel mode: how long after a release a VAD start still revokes it (defaults to grace_ms)
-        self.revoke_ms = grace_ms if revoke_ms is None else revoke_ms
-        self.mode = mode
+        self.revoke_ms = self.grace_ms if revoke_ms is None else _finite_nonneg(revoke_ms, self.grace_ms)
+        raw_mode = mode.strip().lower() if isinstance(mode, str) else "hold"
+        self.mode = raw_mode if raw_mode in ("hold", "cancel") else "hold"
         self._sent: list[str] = []          # cancel mode: last released text, still revocable
         self._sent_t = 0.0
         self.cancelled_replies = 0
@@ -62,7 +73,10 @@ class TurnGate(FrameProcessor):
     async def _flush(self, direction: FrameDirection) -> None:
         if not self._held:
             return
-        text = " ".join(t.strip() for t in self._held if t.strip())
+        text = " ".join(t.strip() for t in self._held if isinstance(t, str) and t.strip())
+        if not text:
+            self._held = []
+            return
         if self.mode == "cancel":
             self._sent, self._sent_t = list(self._held), asyncio.get_running_loop().time()
         self._held = []
@@ -81,10 +95,14 @@ class TurnGate(FrameProcessor):
             self.events.append((asyncio.get_running_loop().time(),
                                 f"{type(frame).__name__}:{direction.name}:{getattr(frame, 'text', '')}"))
         if isinstance(frame, TranscriptionFrame) and direction == FrameDirection.DOWNSTREAM:
+            clean_text = frame.text.strip() if isinstance(frame.text, str) else ""
+            if not clean_text:
+                return
             if self._held:
                 self.merged_turns += 1
-            self._held.append(frame.text)
-            self._user_id = frame.user_id
+            self._held.append(clean_text)
+            if isinstance(frame.user_id, str):
+                self._user_id = frame.user_id
             self._cancel_timer()
             if self.mode == "cancel":
                 if not self._speaking:
@@ -95,8 +113,9 @@ class TurnGate(FrameProcessor):
             return
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self._speaking = True
+            dt = asyncio.get_running_loop().time() - self._sent_t
             if (self.mode == "cancel" and self._sent
-                    and asyncio.get_running_loop().time() - self._sent_t <= self.revoke_ms / 1000.0):
+                    and math.isfinite(dt) and 0.0 <= dt <= self.revoke_ms / 1000.0):
                 # resumed right after a release: revoke that reply, merge its text forward
                 await self.push_frame(InterruptionFrame(), direction)
                 self.cancelled_replies += 1
