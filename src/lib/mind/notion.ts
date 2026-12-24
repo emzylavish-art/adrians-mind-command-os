@@ -6,6 +6,9 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { localDataPath } from "../local-data.ts";
 import { sharedIntegrationCircuits, type CircuitRegistry } from "./integration-resilience.ts";
+import { readCappedBody } from "./mcp/http-body.ts";
+
+export const MAX_NOTION_RESPONSE_BYTES = 1_000_000;
 
 export const NOTION_SETUP =
   "Notion is not connected. Open Plugins, connect your Notion workspace and choose the pages to share. Nothing was searched or updated. The secret is not shown here.";
@@ -45,7 +48,7 @@ export type NotionTurn = {
   writeOutcome?: NotionWriteOutcome;
 };
 
-type NotionResponse = { ok: boolean; status: number; json: () => Promise<unknown>; headers?: Pick<Headers, "get"> };
+type NotionResponse = { ok: boolean; status: number; json: () => Promise<unknown>; text?: () => Promise<string>; body?: ReadableStream<Uint8Array> | null; headers?: Pick<Headers, "get"> };
 type FetchLike = (url: string, init?: RequestInit) => Promise<NotionResponse>;
 
 let directory = localDataPath("mind-notion");
@@ -221,8 +224,17 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
     return { ok: false, error: write ? "Notion did not return a write result. Its outcome is unknown; check the existing operation before any new write." : "Notion could not be reached. Retry this read when the connection recovers.", errorCode: "unavailable", uncertain: write };
   }
   let body: unknown = null;
+  let oversized = false;
   try {
-    body = await response.json();
+    if (response.body !== undefined && response.text) {
+      const capped = await readCappedBody({
+        body: response.body,
+        headers: { get: (name) => response.headers?.get(name) ?? null },
+        text: () => response.text!(),
+      }, MAX_NOTION_RESPONSE_BYTES);
+      if (capped.ok) body = JSON.parse(capped.text);
+      else oversized = true;
+    } else body = await response.json();
   } catch (caught) {
     if (response.ok && caught instanceof Error && caught.name === "TimeoutError") {
       // The 2xx status arrived but our own 15 s deadline aborted the body read:
@@ -231,6 +243,11 @@ async function callNotion(fetchImpl: FetchLike, token: string, path: string, ini
       const write = init.method === "PATCH";
       return { ok: false, error: write ? "Notion did not return a write result. Its outcome is unknown; check the existing operation before any new write." : "Notion could not be reached. Retry this read when the connection recovers.", errorCode: "unavailable", uncertain: write };
     }
+  }
+  if (response.ok && oversized) {
+    circuits?.success(circuitKey);
+    const write = init.method === "PATCH";
+    return { ok: false, error: write ? "Notion returned an oversized write result. Its outcome is unknown; check the existing operation before any new write." : "Notion returned an oversized response. Nothing was changed.", errorCode: "unavailable", httpStatus: response.status, uncertain: write };
   }
   if (!response.ok) {
     const status = response.status;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
 import { readToolRuns, writeToolRun } from "./notion-record.ts";
-import { NOTION_SETUP, notionConnection, pagesFromSearch, parseNotionIntent, readNotionPref, runNotionTurn, setNotionPrefDirectory, textFromBlocks, writeNotionPref } from "./notion.ts";
+import { MAX_NOTION_RESPONSE_BYTES, NOTION_SETUP, notionConnection, pagesFromSearch, parseNotionIntent, readNotionPref, runNotionTurn, setNotionPrefDirectory, textFromBlocks, writeNotionPref } from "./notion.ts";
 
 const page = (id: string, title: string) => ({
   object: "page",
@@ -78,6 +78,27 @@ describe("notion", () => {
       fetch: fakeFetch({ "POST /search": { body: { results: [] } } }).fetch,
     });
     assert.match(empty.error, /no matching pages/);
+  });
+
+  it("cancels oversized Notion JSON before parsing and reports no mutation", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? MAX_NOTION_RESPONSE_BYTES : 1));
+      },
+      cancel() { canceled = true; },
+    }, { highWaterMark: 0 });
+    const fetch = (async () => ({
+      ok: true, status: 200, body: stream, headers: new Headers(), text: async () => "", json: async () => { throw new Error("must not parse"); },
+    })) as Parameters<typeof runNotionTurn>[0]["fetch"];
+    const result = await runNotionTurn({ token: "secret", disabled: false, text: "Search my Notion for roadmap", confirmed: false, pageId: null, fetch });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /oversized response/i);
+    assert.equal(result.wrote, false);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
   });
 
   it("asks which page when a read matches more than one and does not write", async () => {
