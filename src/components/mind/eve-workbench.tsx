@@ -180,6 +180,9 @@ export function EveWorkbench({
   const [receiptListStatus, setReceiptListStatus] = useState<ReceiptListStatus>("checking");
   const [receiptListAttempt, setReceiptListAttempt] = useState(0);
   const receiptWriteEpoch = useRef(0);
+  const receiptScope = useRef({ owner: ownerId, generation: 0 });
+  if (receiptScope.current.owner !== ownerId) receiptScope.current = { owner: ownerId, generation: receiptScope.current.generation + 1 };
+  useEffect(() => () => { receiptScope.current.generation++; }, [ownerId]);
   const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
   const pairedComputer = pairingStatus === "paired";
   useEffect(() => {
@@ -325,6 +328,14 @@ export function EveWorkbench({
     if (!text || !onAsk || askBusy || askFlight.current) return;
     const request = ++askRequest.current;
     const current = () => askRequest.current === request && askOwner.current === ownerId;
+    const scope = receiptScope.current, generation = scope.generation;
+    const receiptCurrent = () => receiptScope.current === scope && scope.generation === generation;
+    const rememberReceipt = (body: unknown) => {
+      if (!receiptCurrent()) return;
+      const receipt = parseEveReceipts({ ok: (body as { ok?: unknown } | null)?.ok, receipts: [(body as { receipt?: unknown } | null)?.receipt] })?.[0];
+      if (receipt) setReceipts((prev) => receiptCurrent() ? [receipt, ...prev.filter((item) => item.id !== receipt.id)].slice(0, 8) : prev);
+      else { receiptWriteEpoch.current++; setReceiptListStatus("unavailable"); }
+    };
     askFlight.current = true;
     setAskBusy(true);
     try {
@@ -332,18 +343,18 @@ export function EveWorkbench({
       if (decision.kind !== "none") {
         setAskReply(decision.message);
         const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-        if (current()) { const receipt = parseEveReceipts({ ok: recorded?.ok, receipts: [recorded?.receipt] })?.[0]; if (receipt) setReceipts((prev) => current() ? [receipt, ...prev.filter((item) => item.id !== receipt.id)].slice(0, 8) : prev); else { receiptWriteEpoch.current++; setReceiptListStatus("unavailable"); } }
+        rememberReceipt(recorded);
         return;
       }
       setAskReply("EVE is answering.");
-      void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).catch(() => undefined);
+      void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).then((response) => response.ok ? response.json() : null).then(rememberReceipt).catch(() => rememberReceipt(null));
       const result = await onAsk(text, (answer) => { if (current()) setAskReply(answer); });
       if (!current()) return;
       if (!result.ok) { setAskReply(result.error); return; }
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
       const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-      if (current()) { const receipt = parseEveReceipts({ ok: recorded?.ok, receipts: [recorded?.receipt] })?.[0]; if (receipt) setReceipts((prev) => current() ? [receipt, ...prev.filter((item) => item.id !== receipt.id)].slice(0, 8) : prev); else { receiptWriteEpoch.current++; setReceiptListStatus("unavailable"); } }
+      rememberReceipt(recorded);
     } catch {
       if (current()) setAskReply("EVE did not finish that reply. Nothing was marked complete.");
     } finally {
