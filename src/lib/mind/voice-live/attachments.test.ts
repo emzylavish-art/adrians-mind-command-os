@@ -17,6 +17,7 @@ import {
   SCREEN_FRAME_PROMPT,
   dispatchVisionAttachment,
   endFrame,
+  extOf,
   REALTIME_NATIVE_INPUT_IMAGE,
   runVisionFallback,
   validateAttachment,
@@ -986,5 +987,162 @@ describe("live-voice attachments", () => {
     assert.equal(sent5.length, 1);
     assert.match(sent5[0], /Coffee mug on desk/);
     assert.deepEqual(attached5, ["jpeg-data"]);
+  });
+
+  it("hardens extOf, validateAttachment, FrameGate, and buildVisionFallbackPrompt against NaN/MIME-params/malformed inputs", () => {
+    // extOf handles dotfiles, paths, trailing whitespace, and non-strings
+    assert.equal(extOf(".gitignore"), "");
+    assert.equal(extOf("/tmp/folder.v1/photo.PNG "), ".png");
+    assert.equal(extOf(null as unknown as string), "");
+
+    // validateAttachment rejects NaN/Infinity/non-number size instead of bypassing <= 0 and > MAX_ATTACH_BYTES
+    for (const badSize of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, 0, "100" as unknown as number]) {
+      const r = validateAttachment({ name: "photo.jpg", type: "image/jpeg", size: badSize }, "photo");
+      assert.equal(r.ok, false);
+    }
+    // MIME parameters and whitespace normalize cleanly
+    const jsonMime = validateAttachment({ name: "payload", type: " application/json; charset=utf-8 ", size: 128 }, "files");
+    assert.equal(jsonMime.ok, true);
+    if (jsonMime.ok) {
+      assert.equal(jsonMime.kind, "text");
+      assert.equal(jsonMime.mime, "application/json");
+    }
+    // Non-string name/type do not throw
+    const nonStr = validateAttachment({ name: null as unknown as string, type: undefined as unknown as string, size: 128 }, "photo");
+    assert.equal(nonStr.ok, false);
+
+    // FrameGate guards nullish gate and non-finite dropped counter
+    assert.equal(beginFrame(null as unknown as ReturnType<typeof createFrameGate>), false);
+    assert.doesNotThrow(() => endFrame(null as unknown as ReturnType<typeof createFrameGate>));
+    const poisonedGate = { inflight: true, dropped: Number.NaN };
+    assert.equal(beginFrame(poisonedGate), false);
+    assert.equal(poisonedGate.dropped, 1);
+
+    // buildVisionFallbackPrompt guards non-strings and omits whitespace-only analysis
+    assert.equal(
+      buildVisionFallbackPrompt(null as unknown as string, "   "),
+      "Describe this attached image briefly for the live conversation.",
+    );
+    assert.equal(
+      buildVisionFallbackPrompt("  Look here  ", "  A mug  "),
+      "Look here\nVision summary: A mug",
+    );
+  });
+
+  it("hardens ensureLiveSession, dispatchAskSubmit, dispatchVideoAttachment, and createScreenShareController against NaN/rejections", async () => {
+    // ensureLiveSession does not loop infinitely on NaN/Infinity timeoutMs or pollMs
+    let ticks = 0;
+    const ens = await ensureLiveSession({
+      getLiveState: () => ({ active: false, phase: "connecting" }),
+      pressMic: () => {},
+      timeoutMs: Number.NaN,
+      pollMs: Number.NaN,
+      now: () => {
+        ticks += 500;
+        return ticks;
+      },
+      sleep: async () => {},
+    });
+    assert.equal(ens.status, "connecting");
+    assert.ok(ticks < 10_000);
+
+    // dispatchAskSubmit handles non-string rawText without throwing
+    assert.deepEqual(
+      dispatchAskSubmit({
+        rawText: null as unknown as string,
+        active: true,
+        phase: "listening",
+        sendText: () => true,
+      }),
+      { outcome: "empty" },
+    );
+
+    // dispatchVideoAttachment handles non-array frames and NaN maxFrames
+    assert.deepEqual(
+      await dispatchVideoAttachment({
+        fileName: "clip.mp4",
+        frames: null as unknown as string[],
+        isCancelled: () => false,
+        getLiveActive: () => true,
+        pushFrame: async () => {},
+      }),
+      { sent: 0, aborted: true, reason: "empty" },
+    );
+    const sentFrames: string[] = [];
+    const vid = await dispatchVideoAttachment({
+      fileName: "clip.mp4",
+      frames: ["f1", "f2", "f3", "f4"],
+      maxFrames: Number.NaN,
+      isCancelled: () => false,
+      getLiveActive: () => true,
+      pushFrame: async (f) => {
+        sentFrames.push(f);
+      },
+    });
+    assert.deepEqual(vid, { sent: 3, aborted: false });
+    assert.deepEqual(sentFrames, ["f1", "f2", "f3"]);
+
+    // createScreenShareController resets starting on openScreenStream() rejection
+    const errors: string[] = [];
+    const ctrl1 = createScreenShareController({
+      openScreenStream: async () => {
+        throw new Error("Permission dismissed");
+      },
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({ stop() {} }),
+      onScreenOnChange: () => {},
+      onError: (m) => errors.push(m),
+    });
+    const r1 = await ctrl1.toggle();
+    assert.deepEqual(r1, { status: "open_failed", error: "Permission dismissed" });
+    assert.equal(ctrl1.isStarting(), false);
+    assert.deepEqual(errors, ["Permission dismissed"]);
+
+    // createScreenShareController stops tracks and resets starting if ensureLive() rejects
+    let tracksStopped = 0;
+    let screenOn = true;
+    const ctrl2 = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true,
+        stream: {
+          getTracks: () => [{ stop: () => { tracksStopped += 1; } }],
+          getVideoTracks: () => [],
+        },
+      }),
+      getLiveActive: () => false,
+      ensureLive: async () => {
+        throw new Error("Live bootstrap crashed");
+      },
+      startFrameStream: async () => ({ stop() {} }),
+      onScreenOnChange: (on) => { screenOn = on; },
+    });
+    const r2 = await ctrl2.toggle();
+    assert.deepEqual(r2, { status: "live_failed", error: "Live bootstrap crashed" });
+    assert.equal(tracksStopped, 1);
+    assert.equal(ctrl2.isStarting(), false);
+
+    // stop() still notifies onScreenOnChange(false) when handle.stop() throws
+    const ctrl3 = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true,
+        stream: {
+          getTracks: () => [{ stop() {} }],
+          getVideoTracks: () => [],
+        },
+      }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({
+        stop() {
+          throw new Error("handle teardown failed");
+        },
+      }),
+      onScreenOnChange: (on) => { screenOn = on; },
+    });
+    assert.deepEqual(await ctrl3.toggle(), { status: "started" });
+    assert.equal(screenOn, true);
+    assert.doesNotThrow(() => ctrl3.stop());
+    assert.equal(screenOn, false);
   });
 });

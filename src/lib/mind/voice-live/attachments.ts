@@ -45,33 +45,40 @@ export type AttachValidation =
   | { ok: false; error: string };
 
 export function extOf(name: string): string {
-  const i = name.lastIndexOf(".");
-  return i >= 0 ? name.slice(i).toLowerCase() : "";
+  if (typeof name !== "string") return "";
+  const trimmed = name.trim();
+  const base = trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1);
+  const i = base.lastIndexOf(".");
+  return i > 0 ? base.slice(i).toLowerCase() : "";
 }
 
 export function validateAttachment(file: { name: string; type: string; size: number }, expect: AttachKind): AttachValidation {
-  if (!file || file.size <= 0) return { ok: false, error: "That file was empty." };
+  if (!file || typeof file.size !== "number" || !Number.isFinite(file.size) || file.size <= 0) {
+    return { ok: false, error: "That file was empty." };
+  }
   if (file.size > MAX_ATTACH_BYTES) {
     return { ok: false, error: `That file is too large (${Math.round(file.size / 1024)} KB). Max is ${Math.round(MAX_ATTACH_BYTES / 1024)} KB.` };
   }
-  const mime = (file.type || "").toLowerCase();
-  const ext = extOf(file.name || "file");
+  const rawMime = typeof file.type === "string" ? file.type.trim().toLowerCase() : "";
+  const mime = rawMime.split(";")[0]?.trim() ?? "";
+  const safeName = typeof file.name === "string" && file.name.trim() ? file.name.trim() : "";
+  const ext = extOf(safeName || "file");
 
   if (expect === "photo" || expect === "camera") {
     if (!mime.startsWith("image/") && !/\.(png|jpe?g|gif|webp|bmp)$/i.test(ext)) {
       return { ok: false, error: "Only image files can be attached as a photo." };
     }
-    return { ok: true, kind: "image", mime: mime || "image/jpeg", name: file.name || "photo.jpg", size: file.size };
+    return { ok: true, kind: "image", mime: mime || "image/jpeg", name: safeName || "photo.jpg", size: file.size };
   }
   if (expect === "video") {
     if (!mime.startsWith("video/") && !/\.(mp4|webm|mov|mkv)$/i.test(ext)) {
       return { ok: false, error: "Only video files can be attached here." };
     }
-    return { ok: true, kind: "video", mime: mime || "video/mp4", name: file.name || "video.mp4", size: file.size };
+    return { ok: true, kind: "video", mime: mime || "video/mp4", name: safeName || "video.mp4", size: file.size };
   }
   // files
   if (TEXT_FILE_EXTS.has(ext) || mime.startsWith("text/") || mime === "application/json") {
-    return { ok: true, kind: "text", mime: mime || "text/plain", name: file.name || "file.txt", size: file.size };
+    return { ok: true, kind: "text", mime: mime || "text/plain", name: safeName || "file.txt", size: file.size };
   }
   return {
     ok: false,
@@ -87,8 +94,9 @@ export function createFrameGate(): FrameGate {
 }
 
 export function beginFrame(gate: FrameGate): boolean {
+  if (!gate) return false;
   if (gate.inflight) {
-    gate.dropped += 1;
+    gate.dropped = (typeof gate.dropped === "number" && Number.isFinite(gate.dropped) ? gate.dropped : 0) + 1;
     return false;
   }
   gate.inflight = true;
@@ -96,6 +104,7 @@ export function beginFrame(gate: FrameGate): boolean {
 }
 
 export function endFrame(gate: FrameGate): void {
+  if (!gate) return;
   gate.inflight = false;
 }
 
@@ -118,9 +127,11 @@ export type ImageContextResult = {
 };
 
 export function buildVisionFallbackPrompt(caption: string, analysis: string): string {
+  const safeCaption = typeof caption === "string" ? caption.trim() : "";
+  const safeAnalysis = typeof analysis === "string" ? analysis.trim() : "";
   return [
-    caption.trim() || "Describe this attached image briefly for the live conversation.",
-    analysis ? `Vision summary: ${analysis}` : "",
+    safeCaption || "Describe this attached image briefly for the live conversation.",
+    safeAnalysis ? `Vision summary: ${safeAnalysis}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -299,8 +310,14 @@ export async function ensureLiveSession(params: {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }): Promise<EnsureLiveResult> {
-  const timeoutMs = Math.max(0, params.timeoutMs ?? 1500);
-  const pollMs = Math.max(1, params.pollMs ?? 25);
+  const timeoutMs =
+    typeof params.timeoutMs === "number" && Number.isFinite(params.timeoutMs)
+      ? Math.max(0, params.timeoutMs)
+      : 1500;
+  const pollMs =
+    typeof params.pollMs === "number" && Number.isFinite(params.pollMs)
+      ? Math.max(1, params.pollMs)
+      : 25;
   const sleep = params.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = params.now ?? Date.now;
 
@@ -374,7 +391,7 @@ export function dispatchAskSubmit(params: {
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }): AskSubmitResult {
-  const text = params.rawText.trim();
+  const text = typeof params.rawText === "string" ? params.rawText.trim() : "";
   if (!text) return { outcome: "empty" };
 
   let reason: AskSubmitFallbackReason = "inactive";
@@ -500,7 +517,7 @@ export async function dispatchVideoAttachment(params: {
   pushFrame: (frameBase64: string, caption: string) => Promise<void>;
   onNotice?: (message: string) => void;
 }): Promise<VideoAttachmentResult> {
-  if (params.frames.length === 0) {
+  if (!Array.isArray(params.frames) || params.frames.length === 0) {
     return { sent: 0, aborted: true, reason: "empty" };
   }
   if (params.isCancelled()) {
@@ -509,7 +526,10 @@ export async function dispatchVideoAttachment(params: {
 
   params.onNotice?.(`Sampled ${params.frames.length} video frame(s).`);
 
-  const maxFrames = Math.max(1, params.maxFrames ?? 3);
+  const maxFrames =
+    typeof params.maxFrames === "number" && Number.isFinite(params.maxFrames)
+      ? Math.max(1, Math.floor(params.maxFrames))
+      : 3;
   const batch = params.frames.slice(0, maxFrames);
   let sent = 0;
   let wasLiveActive = params.getLiveActive();
@@ -554,7 +574,8 @@ export type ScreenShareToggleResult =
   | { status: "live_failed"; error: string }
   | { status: "stream_failed"; error: string };
 
-function stopStreamTracks(stream: ScreenShareStreamLike): void {
+function stopStreamTracks(stream: ScreenShareStreamLike | null | undefined): void {
+  if (!stream || typeof stream.getTracks !== "function") return;
   for (const track of stream.getTracks()) {
     try {
       track.stop();
@@ -586,6 +607,14 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
   let seq = 0;
   let handle: ScreenShareHandleLike | null = null;
 
+  const safeStopHandle = (target: ScreenShareHandleLike): void => {
+    try {
+      target.stop();
+    } catch {
+      /* ignore handle stop errors */
+    }
+  };
+
   const stop = (): void => {
     seq += 1;
     starting = false;
@@ -593,7 +622,7 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     if (handle) {
       const current = handle;
       handle = null;
-      current.stop();
+      safeStopHandle(current);
     }
     if (!disposed) {
       params.onScreenOnChange(false);
@@ -608,7 +637,7 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     if (handle) {
       const current = handle;
       handle = null;
-      current.stop();
+      safeStopHandle(current);
     }
   };
 
@@ -623,7 +652,19 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     starting = true;
     const isCancelled = () => disposed || seq !== mySeq;
 
-    const opened = await params.openScreenStream();
+    let opened: { ok: true; stream: S } | { ok: false; error?: string };
+    try {
+      opened = await params.openScreenStream();
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : "Screen share was cancelled or isn't available.";
+      if (!isCancelled()) {
+        starting = false;
+        params.onAttachMsg?.(msg);
+        params.onError?.(msg);
+        params.onNotice?.(msg);
+      }
+      return { status: "open_failed", error: msg };
+    }
     if (!opened.ok) {
       const msg = opened.error || "Screen share was cancelled or isn't available.";
       if (!isCancelled()) {
@@ -642,7 +683,19 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
 
     if (!params.getLiveActive()) {
       params.onNotice?.("Starting live voice for screen share…");
-      const started = await params.ensureLive();
+      let started: EnsureLiveResult;
+      try {
+        started = await params.ensureLive();
+      } catch (err) {
+        stopStreamTracks(opened.stream);
+        const msg = err instanceof Error && err.message ? err.message : "Could not start live voice for screen share.";
+        if (!isCancelled()) {
+          starting = false;
+          params.onAttachMsg?.(msg);
+          params.onError?.(msg);
+        }
+        return { status: "live_failed", error: msg };
+      }
       if (isCancelled()) {
         stopStreamTracks(opened.stream);
         return { status: "cancelled" };
