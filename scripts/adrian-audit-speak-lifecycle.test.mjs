@@ -1,3 +1,4 @@
+import { SpeakCaptureRecovery } from "../src/components/mind/speak-capture-recovery.ts";
 import { loadVoiceSettings } from "../src/lib/mind/voice/settings.ts";
 import { loadVoiceStages, VOICE_STAGES_KEY } from "../src/lib/mind/voice/provider-selection.ts";
 import { onceRetry, snapshotImages } from "../src/lib/mind/retry-fidelity.ts";
@@ -505,12 +506,15 @@ test("emergency stop reports a voice cleanup failure returned without throwing",
   assert.equal(wsRef.current.halted, true); assert.match(sync.at(-1).detail, /Voice shutdown could not be confirmed/);
 });
 
-test("video shutdown attempts every track and retains the stream if one fails", () => {
+test("video shutdown attempts every track and retains the stream if one fails", async () => {
   const calls = [], stream = { getTracks: () => [{ stop: () => { calls.push("first"); throw Error("fixture"); } }, { stop: () => calls.push("second") }] };
-  const context = { streamRef: { current: stream }, videoRef: { current: { srcObject: stream } }, setSource: value => calls.push(value) };
+  const speakCaptureRecovery = new SpeakCaptureRecovery();
+  await speakCaptureRecovery.open(async () => ({ ok: true, stream }));
+  const context = { speakCaptureRecovery, streamRef: { current: stream }, videoRef: { current: { srcObject: stream } }, setSource: value => calls.push(value) };
   const stop = callback(stageSource, "stopVideo", context);
   assert.throws(stop, /shutdown could not be confirmed/); assert.deepEqual(calls, ["first", "second"]);
   assert.equal(context.streamRef.current, stream); assert.equal(context.videoRef.current.srcObject, stream);
+  assert.equal(speakCaptureRecovery.snapshot().shutdownUnconfirmed, true);
 });
 
 test("end call still closes after video cleanup failure and warns on either failure", () => {

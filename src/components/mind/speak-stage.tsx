@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { loadVoiceSettings, saveVoiceSettings } from "@/lib/mind/voice/settings";
 import { SpeakFloat } from "./speak-float";
 import { SpeakTranscript } from "./speak-transcript";
+import { speakCaptureRecovery } from "./speak-capture-recovery";
 import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
 import { canvasJpeg, openCameraStream, openScreenStream } from "@/components/mind/live-voice-bar/frame-capture";
@@ -164,6 +165,8 @@ export function SpeakStage(props: {
   const keepRef = useRef(props.onKeepRecording);
   keepRef.current = props.onKeepRecording;
   const [source, setSource] = useState<"none" | "camera" | "screen">("none");
+  const [captureState, setCaptureState] = useState(() => speakCaptureRecovery.snapshot());
+  useEffect(() => speakCaptureRecovery.subscribe(setCaptureState), []);
   const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [line, setLine] = useState("");
@@ -311,10 +314,10 @@ export function SpeakStage(props: {
   }, [props.minimized]);
 
   function stopVideo() {
-    let failed = false;
-    streamRef.current?.getTracks().forEach((track) => { try { track.stop(); } catch { failed = true; } });
-    if (!failed) { streamRef.current = null; if (videoRef.current) videoRef.current.srcObject = null; setSource("none"); }
-    if (failed) throw new Error("Video capture shutdown could not be confirmed.");
+    if (!speakCaptureRecovery.stop()) throw new Error("Video capture shutdown could not be confirmed.");
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setSource("none");
   }
 
   function tryStopVideo(): boolean {
@@ -368,15 +371,18 @@ export function SpeakStage(props: {
   }
 
   async function show(next: "camera" | "screen") {
+    const state = speakCaptureRecovery.snapshot();
+    if (state.opening || state.shutdownUnconfirmed) return;
     if (source === next) {
       if (tryStopVideo()) setNotice(null);
       return;
     }
     if (speechCutRef.current || !tryStopVideo()) return;
     const generation = ++mediaGeneration.current;
-    const opened = next === "camera" ? await openCameraStream() : await openScreenStream();
+    const opened = await speakCaptureRecovery.open(next === "camera" ? openCameraStream : openScreenStream);
     if (generation !== mediaGeneration.current || !openRef.current) {
-      if (opened.ok) opened.stream.getTracks().forEach((track) => track.stop());
+      if (opened.ok) speakCaptureRecovery.stop();
+      if (speakCaptureRecovery.snapshot().shutdownUnconfirmed) props.onCleanupFailure?.();
       return;
     }
     if (!opened.ok) {
@@ -384,21 +390,26 @@ export function SpeakStage(props: {
       return;
     }
     streamRef.current = opened.stream;
-    opened.stream.getVideoTracks()[0]?.addEventListener("ended", () => {
-      if (streamRef.current !== opened.stream) return;
-      if (tryStopVideo()) setNotice(next === "screen" ? "Screen share ended." : "Camera ended.");
-    });
+    try {
+      opened.stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (streamRef.current !== opened.stream) return;
+        if (tryStopVideo()) setNotice(next === "screen" ? "Screen share ended." : "Camera ended.");
+      });
+    } catch {
+      if (tryStopVideo()) setNotice("Camera or screen tracks could not be inspected. Capture was stopped; check device indicators.");
+      return;
+    }
     if (videoRef.current) {
       videoRef.current.srcObject = opened.stream;
       await videoRef.current.play().catch(() => undefined);
     }
-    if (streamRef.current !== opened.stream) return;
+    if (streamRef.current !== opened.stream || generation !== mediaGeneration.current || !openRef.current || speakCaptureRecovery.snapshot().shutdownUnconfirmed) return;
     setSource(next);
     setNotice("Preview is on. Attach a frame to include it in your next turn.");
   }
 
   async function attachFrame() {
-    if (!props.onAttachImage || !videoRef.current || !streamRef.current || props.halted || speechCutRef.current) return;
+    if (!props.onAttachImage || !videoRef.current || !streamRef.current || props.halted || speechCutRef.current || speakCaptureRecovery.snapshot().shutdownUnconfirmed) return;
     const generation = mediaGeneration.current;
     try {
       const jpeg = canvasJpeg(videoRef.current);
@@ -677,6 +688,16 @@ export function SpeakStage(props: {
           {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { if (speechCutRef.current) return; setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
         </div>}
         {!settingsOpen && recordedAudioRecovery()}
+        {(captureState.opening || captureState.shutdownUnconfirmed) && <section className="mx-auto mt-3 w-full max-w-3xl rounded-panel border border-warning p-3 text-left text-sm" aria-label="Camera and screen capture recovery">
+          <h3 className="font-semibold">{captureState.shutdownUnconfirmed ? "Capture shutdown needs review" : "Waiting for browser permission"}</h3>
+          {captureState.opening && <p className="mt-1 text-xs text-muted">The browser permission prompt may still be open. Canceling here does not dismiss it; a late stream will be stopped when it arrives.</p>}
+          {captureState.shutdownUnconfirmed && <>
+            <p className="mt-1 text-xs text-muted">{captureState.pendingStreams} capture {captureState.pendingStreams === 1 ? "stream has" : "streams have"} unconfirmed shutdown. {captureState.pendingTracks === null ? "The track list could not be confirmed." : `${captureState.pendingTracks} track stop ${captureState.pendingTracks === 1 ? "request remains" : "requests remain"} unconfirmed.`}</p>
+            <p className="mt-1 text-xs text-muted">Check browser and device indicators. A successful stop request does not independently prove the camera or screen is off.</p>
+            <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { const stopped = tryStopVideo(); setNotice(stopped ? "Capture stop requests were accepted. Check browser and device indicators." : "Capture shutdown is still unconfirmed. Check browser controls and retry."); }}>Retry capture shutdown</button>
+          </>}
+          {captureState.opening && <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3" onClick={() => { mediaGeneration.current++; speakCaptureRecovery.stop(); setNotice("Cancellation requested. Resolve the browser prompt and check device indicators."); }}>Cancel capture request</button>}
+        </section>}
         {notice && !settingsOpen && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
         {tabReview && !props.halted && speechCutReason.current === "tab" && <button type="button" className="min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => {
           if (haltedRef.current || speechCutReason.current !== "tab") return;
@@ -688,9 +709,9 @@ export function SpeakStage(props: {
       <div className="speak-call__dock">
       <details className="mx-2 mb-2 max-h-[34dvh] overflow-auto rounded-panel border border-line bg-surface p-2 text-fg"><summary className="min-h-10 cursor-pointer py-2 text-sm">Browser activity and screenshots</summary>{props.browserActivity}</details>
       <div className="speak-call__pills" aria-label="Call controls">
-        <button type="button" aria-label="Camera" aria-pressed={source === "camera"} disabled={props.halted} onClick={() => void show("camera")}><Camera /></button>
-        {source !== "none" && <button type="button" disabled={props.halted || tabReview || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
-        <button type="button" disabled={props.halted} aria-label="Screen share" aria-pressed={source === "screen"} onClick={() => void show("screen")}><MonitorUp /></button>
+        <button type="button" aria-label="Camera" aria-pressed={source === "camera"} disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed} onClick={() => void show("camera")}><Camera /></button>
+        {source !== "none" && <button type="button" disabled={props.halted || tabReview || captureState.shutdownUnconfirmed || !props.onAttachImage} onClick={() => void attachFrame()}>Attach frame</button>}
+        <button type="button" disabled={props.halted || captureState.opening || captureState.shutdownUnconfirmed} aria-label="Screen share" aria-pressed={source === "screen"} onClick={() => void show("screen")}><MonitorUp /></button>
         <button type="button" aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"} aria-pressed={speakerMuted} onClick={toggleSpeaker}>{speakerMuted ? <VolumeX /> : <Volume2 />}</button>
         <SpeakMicrophone {...micProps} />
         <button ref={settingsButton} type="button" aria-label="Voice settings" aria-pressed={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><Settings /></button>
