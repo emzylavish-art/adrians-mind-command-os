@@ -13,6 +13,45 @@ import numpy as np
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 
 
+def _resolve_dump_path(raw: str | None = None) -> str:
+    val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
+    if val is None or not str(val).strip():
+        return DEFAULT_DUMP
+    return str(val).strip()
+
+
+def _safe_norm(x: np.ndarray) -> float:
+    if x.size == 0:
+        return 0.0
+    scale = float(np.max(np.abs(x)))
+    if scale == 0.0 or not math.isfinite(scale):
+        return 0.0
+    if scale > 1e150 or scale < 1e-150:
+        scaled = x / scale
+        return scale * math.sqrt(float(scaled @ scaled))
+    return math.sqrt(float(x @ x))
+
+
+def _safe_erle_db(m: np.ndarray, e: np.ndarray) -> float:
+    nm = _safe_norm(m)
+    ne = _safe_norm(e)
+    if nm > 1e150 or ne > 1e150:
+        return 20.0 * (math.log10(max(nm, 1.0)) - math.log10(max(ne, 1.0)))
+    return 10.0 * math.log10((nm * nm + 1.0) / (ne * ne + 1.0))
+
+
+def _safe_residual_ratio(mf: np.ndarray, prev_r: np.ndarray) -> float:
+    nm = _safe_norm(mf)
+    nr = _safe_norm(prev_r)
+    scale = max(nm, nr, 1.0)
+    if scale > 1e150:
+        diff_n = _safe_norm((mf / scale) - 0.2512 * (prev_r / scale))
+        mf_n = nm / scale
+        return (diff_n * diff_n) / max(mf_n * mf_n, 1e-300)
+    diff_n = _safe_norm(mf - 0.2512 * prev_r)
+    return (diff_n * diff_n) / max(nm * nm, 1.0)
+
+
 def _load_dump(path: str | Path = DEFAULT_DUMP) -> list[tuple[np.ndarray, np.ndarray]]:
     p = Path(path)
     if not p.is_file():
@@ -36,18 +75,27 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> list[tuple[np.ndarray, np.nda
 
 
 def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
+    process = getattr(g, "process", None)
+    if not callable(process):
+        raise ValueError("echo guard must expose a callable process(mic, ref) method")
     ex: list[float] = []
     dt: list[float] = []
-    for n, (m, r) in enumerate(frames):
-        e = np.asarray(g.process(m, r), dtype=np.float64).ravel()
+    for n, entry in enumerate(frames):
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            raise ValueError(f"frame {n} must have at least 2 elements (mic, ref)")
+        m, r = entry[0], entry[1]
         mf = np.asarray(m, dtype=np.float64).ravel()
+        rf = np.asarray(r, dtype=np.float64).ravel()
+        if mf.size == 0 or rf.size != mf.size or not np.all(np.isfinite(mf)) or not np.all(np.isfinite(rf)):
+            raise ValueError(f"frame {n} has invalid or non-finite mic/ref samples")
+        e = np.asarray(process(m, r), dtype=np.float64).ravel()
         if e.size != mf.size or not np.all(np.isfinite(e)):
             raise ValueError(f"echo guard returned invalid output at frame {n}")
         if n >= 3:
             prev_r = np.asarray(frames[n - 3][1], dtype=np.float64).ravel()
-            if prev_r.size == mf.size and float((prev_r ** 2).sum()) > 1e6:
-                st = float(((mf - 0.2512 * prev_r) ** 2).sum()) / max(float((mf ** 2).sum()), 1.0)
-                erle = 10.0 * math.log10((float(mf @ mf) + 1.0) / (float(e @ e) + 1.0))
+            if prev_r.size == mf.size and _safe_norm(prev_r) > 1e3:
+                st = _safe_residual_ratio(mf, prev_r)
+                erle = _safe_erle_db(mf, e)
                 if st < 0.01:
                     ex.append(erle)
                 elif st > 0.5:
@@ -68,8 +116,7 @@ def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
 def main() -> None:
     import echo_guard as eg
 
-    dump_path = os.environ.get("VS_ECHO_DUMP_PATH", DEFAULT_DUMP)
-    frames = _load_dump(dump_path)
+    frames = _load_dump(_resolve_dump_path())
     for taps in (120, 400):
         print(taps, "single", run(eg.NlmsEchoGuard(taps_ms=taps), frames))
         print(taps, "dual-old", run(eg.NlmsEchoGuard(taps_ms=taps, dual=True), frames))

@@ -159,3 +159,78 @@ def test_echo_doubletalk_probe_writes_strict_json_without_nan(tmp_path: Path):
     loaded = json.loads(out_file.read_text(encoding="utf-8"))
     assert loaded["frames"] == 60
     assert len(loaded["rows"]) == len(result["rows"]) == 16
+
+
+def test_cycle553_echo_probes_bool_int_overflow_and_sweep_guards():
+    m = np.zeros(3200, dtype=np.float64)
+    r = np.zeros(3200, dtype=np.float64)
+
+    # 1. Bool and non-int rejections across all 4 gate probes
+    dt_mod = _load("echo_doubletalk_reverb_probe")
+    assert dt_mod._resolve_dump_path("   ") == dt_mod.DEFAULT_DUMP
+    with pytest.raises(ValueError):
+        dt_mod.gate_frames(m, r, True)
+    with pytest.raises(ValueError):
+        dt_mod.gate_frames(m, r, 0.7, L=1.5)
+    with pytest.raises(ValueError):
+        dt_mod.fe(m, frame_size=True)
+
+    fdaf_mod = _load("echo_fdaf_gate_probe")
+    with pytest.raises(ValueError):
+        fdaf_mod.fdaf_gate(m, r, "0.6", tail_ms=200)
+    with pytest.raises(ValueError):
+        fdaf_mod.fdaf_gate(m, r, (True,), tail_ms=200)
+    with pytest.raises(ValueError):
+        fdaf_mod.fdaf_gate(m, r, (0.6,), tail_ms=True)
+    with pytest.raises(ValueError):
+        fdaf_mod.fdaf_gate(m, r, (0.6,), tail_ms=200, warm=False)
+
+    lvl_mod = _load("echo_level_gate_probe")
+    with pytest.raises(ValueError):
+        lvl_mod.level_gate(m, r, K=True, tau_ms=200.0)
+    with pytest.raises(ValueError):
+        lvl_mod.level_gate(m, r, K=4.0, tau_ms=200.0, lag_fr=1.5)
+    with pytest.raises(ValueError):
+        lvl_mod.corr_gate(m, r, th=True)
+
+    rev_mod = _load("echo_reverb_aware_gate_probe")
+    with pytest.raises(ValueError):
+        rev_mod._parse_train_s(True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        rev_mod.wiener(m, r, end=-1, nfft=512, hop=256, taps=128)
+    with pytest.raises(ValueError):
+        rev_mod.wiener(m, r, end=len(m), nfft=512.5, hop=256, taps=128)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        rev_mod.gate(m, r, r, th=0.7, start=True)
+
+    # 2. Overflow-safe correlation on large finite float64 signals (no NaN / overflow)
+    huge_a = np.full(320, 1e200, dtype=np.float64)
+    huge_b = np.full(320, 1e200, dtype=np.float64)
+    for mod in (dt_mod, fdaf_mod, lvl_mod, rev_mod):
+        c = mod._safe_corr(huge_a, huge_b)
+        assert math.isfinite(c) and abs(c - 1.0) < 1e-9
+
+    # 3. Direct-call validation & overflow-safe ERLE in dump sweep probes
+    corr_mod = _load("echo_dump_corr_gate_sweep")
+    assert corr_mod._resolve_dump_path("") == corr_mod.DEFAULT_DUMP
+    silent = [(np.zeros(320), np.zeros(320)) for _ in range(5)]
+    with pytest.raises(ValueError):
+        corr_mod.run(True, silent, np.zeros(1600), np.zeros(1600))
+    with pytest.raises(ValueError):
+        corr_mod.run(0.7, silent, np.zeros(320), np.zeros(1600))  # mic too short
+    with pytest.raises(ValueError):
+        corr_mod.run(0.7, silent, np.full(1600, math.nan), np.zeros(1600))
+    assert math.isfinite(corr_mod._safe_erle_db(huge_a, huge_a * 0.1))
+
+    erle_mod = _load("echo_dump_erle_sweep")
+    assert erle_mod._resolve_dump_path("  ") == erle_mod.DEFAULT_DUMP
+    with pytest.raises(ValueError):
+        erle_mod.run(object(), silent)  # missing callable .process
+    class _PassThroughGuard:
+        def process(self, m_in, r_in):
+            return np.asarray(m_in, dtype=np.float64) * 0.5
+    with pytest.raises(ValueError):
+        erle_mod.run(_PassThroughGuard(), [(np.full(320, math.nan), np.zeros(320))])
+    huge_frames = [(np.full(320, 1e200), np.full(320, 1e200)) for _ in range(5)]
+    huge_out = erle_mod.run(_PassThroughGuard(), huge_frames)
+    assert "nan" not in huge_out.lower() and "inf" not in huge_out.lower()

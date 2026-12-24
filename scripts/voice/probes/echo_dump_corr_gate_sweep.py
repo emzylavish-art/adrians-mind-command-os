@@ -6,12 +6,73 @@ import os
 import pickle
 import time
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
 B = 320
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
+
+
+def _validate_finite(val: Any, name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    try:
+        out = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} out of float range: {val!r}") from exc
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    return out
+
+
+def _resolve_dump_path(raw: str | None = None) -> str:
+    val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
+    if val is None or not str(val).strip():
+        return DEFAULT_DUMP
+    return str(val).strip()
+
+
+def _safe_norm(x: np.ndarray) -> float:
+    if x.size == 0:
+        return 0.0
+    scale = float(np.max(np.abs(x)))
+    if scale == 0.0 or not math.isfinite(scale):
+        return 0.0
+    if scale > 1e150 or scale < 1e-150:
+        scaled = x / scale
+        return scale * math.sqrt(float(scaled @ scaled))
+    return math.sqrt(float(x @ x))
+
+
+def _safe_corr(a: np.ndarray, b: np.ndarray) -> float:
+    na = _safe_norm(a)
+    nb = _safe_norm(b)
+    if na == 0.0 or nb == 0.0 or not math.isfinite(na) or not math.isfinite(nb):
+        return 0.0
+    if na > 1e150 or nb > 1e150 or na < 1e-150 or nb < 1e-150:
+        return abs(float((a / na) @ (b / nb)))
+    return abs(float(a @ b)) / (na * nb + 1e-9)
+
+
+def _safe_erle_db(m: np.ndarray, out: np.ndarray) -> float:
+    nm = _safe_norm(m)
+    no = _safe_norm(out)
+    if nm > 1e150 or no > 1e150:
+        return 20.0 * (math.log10(max(nm, 1.0)) - math.log10(max(no, 1.0)))
+    return 10.0 * math.log10((nm * nm + 1.0) / (no * no + 1.0))
+
+
+def _safe_residual_ratio(mf: np.ndarray, prev_r: np.ndarray) -> float:
+    nm = _safe_norm(mf)
+    nr = _safe_norm(prev_r)
+    scale = max(nm, nr, 1.0)
+    if scale > 1e150:
+        diff_n = _safe_norm((mf / scale) - 0.2512 * (prev_r / scale))
+        mf_n = nm / scale
+        return (diff_n * diff_n) / max(mf_n * mf_n, 1e-300)
+    diff_n = _safe_norm(mf - 0.2512 * prev_r)
+    return (diff_n * diff_n) / max(nm * nm, 1.0)
 
 
 def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[list[tuple[np.ndarray, np.ndarray]], np.ndarray, np.ndarray]:
@@ -46,45 +107,62 @@ def run(
     maxlag_ms: float = 200,
     hist_ms: float = 400,
 ) -> str:
-    if not math.isfinite(th):
-        raise ValueError(f"th must be finite, got {th!r}")
-    if not math.isfinite(maxlag_ms) or maxlag_ms < 0:
+    th_f = _validate_finite(th, "th")
+    maxlag_f = _validate_finite(maxlag_ms, "maxlag_ms")
+    if maxlag_f < 0:
         raise ValueError(f"maxlag_ms must be finite and >= 0, got {maxlag_ms!r}")
-    if not math.isfinite(hist_ms) or hist_ms <= 0:
+    hist_f = _validate_finite(hist_ms, "hist_ms")
+    if hist_f <= 0:
         raise ValueError(f"hist_ms must be finite and > 0, got {hist_ms!r}")
-    L = int(16 * maxlag_ms)
-    H = max(1, int(16 * hist_ms))
+    mic_arr = np.asarray(mic, dtype=np.float64).ravel()
+    ref_arr = np.asarray(ref, dtype=np.float64).ravel()
+    if not np.all(np.isfinite(mic_arr)) or not np.all(np.isfinite(ref_arr)):
+        raise ValueError("mic and ref must contain only finite samples")
     N = len(frames)
+    if mic_arr.size < N * B or ref_arr.size < N * B:
+        raise ValueError(f"mic ({mic_arr.size}) and ref ({ref_arr.size}) must have at least {N * B} samples for {N} frames")
+
+    L = int(16 * maxlag_f)
+    H = max(1, int(16 * hist_f))
     ex: list[float] = []
     ud: list[float] = []
+    min_m_norm = math.sqrt(B) * 100.0
     for n in range(N):
         a, b = n * B, (n + 1) * B
-        mf = mic[a:b]
+        mf = mic_arr[a:b]
         out = mf
-        if (ref[max(0, b - L - B) : b] ** 2).sum() > 1e6 and float(mf @ mf) > B * (100 ** 2):
+        r_norm = _safe_norm(ref_arr[max(0, b - L - B) : b])
+        m_norm = _safe_norm(mf)
+        if r_norm > 1e3 and m_norm > min_m_norm:
             # delay: best lag of mic history vs ref history (only past samples: causal)
-            mh = mic[max(0, b - H) : b]
+            mh = mic_arr[max(0, b - H) : b]
             best = (0.0, 0)
             for lag in range(0, L + 1, 16):
-                rr = ref[max(0, b - H) - lag : b - lag] if b - H - lag >= 0 else None
+                rr = ref_arr[max(0, b - H) - lag : b - lag] if b - H - lag >= 0 else None
                 if rr is None or len(rr) != len(mh):
                     continue
-                den = math.sqrt(float((mh @ mh) * (rr @ rr))) + 1e-9
-                c = abs(float(mh @ rr)) / den
+                c = _safe_corr(mh, rr)
                 if c > best[0]:
                     best = (c, lag)
             lag = best[1]
-            rc = ref[a - lag : b - lag] if a - lag >= 0 else np.zeros(B, dtype=np.float64)
-            rho = abs(float(mf @ rc)) / (math.sqrt(float((mf @ mf) * (rc @ rc))) + 1e-9)
-            if rho > th:
+            rc = ref_arr[a - lag : b - lag] if a - lag >= 0 else np.zeros(B, dtype=np.float64)
+            rho = _safe_corr(mf, rc)
+            if rho > th_f:
                 out = mf * 0.1
-        if n >= 3 and (frames[n - 3][1] ** 2).sum() > 1e6:
-            st = float(((mf - 0.2512 * frames[n - 3][1]) ** 2).sum()) / max(float((mf ** 2).sum()), 1.0)
-            red = 10.0 * math.log10((float(mf @ mf) + 1.0) / (float(out @ out) + 1.0))
-            if st < 0.01:
-                ex.append(red)
-            elif st > 0.5:
-                ud.append(red)
+        if n >= 3:
+            entry_prev = frames[n - 3]
+            if not isinstance(entry_prev, (list, tuple)) or len(entry_prev) < 2:
+                raise ValueError(f"frame {n - 3} must have at least 2 elements (mic, ref)")
+            prev_r = np.asarray(entry_prev[1], dtype=np.float64).ravel()
+            if prev_r.size != B or not np.all(np.isfinite(prev_r)):
+                raise ValueError(f"frame {n - 3} ref must be finite and {B} samples long")
+            if _safe_norm(prev_r) > 1e3:
+                st = _safe_residual_ratio(mf, prev_r)
+                red = _safe_erle_db(mf, out)
+                if st < 0.01:
+                    ex.append(red)
+                elif st > 0.5:
+                    ud.append(red)
     ex_arr = np.asarray(ex, dtype=np.float64)
     ud_arr = np.asarray(ud, dtype=np.float64)
     ex_sup = f"{float((ex_arr > 6).mean()):.2f}" if ex_arr.size else "n/a"
@@ -93,13 +171,12 @@ def run(
 
 
 def main() -> None:
-    dump_path = os.environ.get("VS_ECHO_DUMP_PATH", DEFAULT_DUMP)
-    frames, mic, ref = _load_dump(dump_path)
+    frames, mic, ref = _load_dump(_resolve_dump_path())
     N = max(1, len(frames))
     for th in (0.5, 0.7, 0.85):
-        t0 = time.time()
+        t0 = time.monotonic()
         summary = run(th, frames, mic, ref)
-        print(th, summary, f"{(time.time() - t0) / N * 1000.0:.2f} ms/frame")
+        print(th, summary, f"{(time.monotonic() - t0) / N * 1000.0:.2f} ms/frame")
 
 
 if __name__ == "__main__":

@@ -3414,3 +3414,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 416.5 ms, `pipecat_ws`: 10.4 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.0 ms).
 - **Honest scope note**: Cycle 552 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.4% < 90%; not pushed).
+
+### Cycle 553 (2026-12-24) — Harden Echo & Dump-Sweep Probe Guards
+- **Fixes**:
+  1. `scripts/voice/probes/echo_doubletalk_reverb_probe.py`, `echo_fdaf_gate_probe.py`, `echo_level_gate_probe.py`, `echo_reverb_aware_gate_probe.py`:
+     - Added `_validate_finite()` and `_validate_int()` rejecting `bool`, non-integer floats on integer parameters (`frame_size`, `window`, `L`, `H`, `warm`, `lag_fr`, `end`, `nfft`, `hop`, `taps`, `start`), non-finite floats, and `OverflowError` on huge integers; rejected `str`/`bytes` `ths` in `fdaf_gate()` and negative `end` in `wiener()`; rejected `bool` in `_parse_train_s()`.
+     - Added `_safe_norm()` and `_safe_corr()` using max-magnitude scaling for extreme finite float64 signals so correlation checks never overflow to `inf`/`nan` or emit NumPy overflow warnings.
+     - Replaced `time.time()` with `time.monotonic()` for `ms_per_frame` timing and added `_resolve_dump_path()` falling back to `DEFAULT_DUMP` on unset/whitespace `VS_ECHO_DUMP_PATH`.
+  2. `scripts/voice/probes/echo_dump_corr_gate_sweep.py` & `echo_dump_erle_sweep.py`:
+     - Added `_validate_finite()`, `_resolve_dump_path()`, `_safe_norm()`, `_safe_corr()`, `_safe_erle_db()`, and `_safe_residual_ratio()` to guard direct `run()` calls against `bool`/non-finite parameters, short/non-finite `mic`/`ref` arrays, missing callable `.process`, malformed frames, and float64 overflow in ERLE/residual calculations; switched `echo_dump_corr_gate_sweep.main()` timing to `time.monotonic()`.
+- **Tests**:
+  - Added `test_cycle553_echo_probes_bool_int_overflow_and_sweep_guards` in `scripts/voice/probes/test_echo_probes.py`.
+  - Targeted suite (`scripts/voice/probes/test_echo_probes.py`): **6/6 passed in 1.59 s** (0 warnings).
+  - Full `scripts/voice/probes/test_*.py` suite: **62/62 passed in 2.09 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 427.2 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 56.0 ms).
+- **Honest scope note**: Cycle 553 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.5% < 90%; not pushed).
+

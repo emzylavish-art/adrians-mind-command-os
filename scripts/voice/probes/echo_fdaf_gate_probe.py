@@ -24,6 +24,53 @@ DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 DEFAULT_OUT = Path("probe-results/echo_fdaf_gate_probe.json")
 
 
+def _validate_finite(val: Any, name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    try:
+        out = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} out of float range: {val!r}") from exc
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    return out
+
+
+def _validate_int(val: Any, name: str, *, min_value: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val < min_value:
+        raise ValueError(f"{name} must be an int >= {min_value}, got {val!r}")
+    return val
+
+
+def _resolve_dump_path(raw: str | None = None) -> str:
+    val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
+    if val is None or not str(val).strip():
+        return DEFAULT_DUMP
+    return str(val).strip()
+
+
+def _safe_norm(x: np.ndarray) -> float:
+    if x.size == 0:
+        return 0.0
+    scale = float(np.max(np.abs(x)))
+    if scale == 0.0 or not math.isfinite(scale):
+        return 0.0
+    if scale > 1e150 or scale < 1e-150:
+        scaled = x / scale
+        return scale * math.sqrt(float(scaled @ scaled))
+    return math.sqrt(float(x @ x))
+
+
+def _safe_corr(a: np.ndarray, b: np.ndarray) -> float:
+    na = _safe_norm(a)
+    nb = _safe_norm(b)
+    if na == 0.0 or nb == 0.0 or not math.isfinite(na) or not math.isfinite(nb):
+        return 0.0
+    if na > 1e150 or nb > 1e150 or na < 1e-150 or nb < 1e-150:
+        return abs(float((a / na) @ (b / nb)))
+    return abs(float(a @ b)) / (na * nb + 1e-9)
+
+
 def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]:
     p = Path(path)
     if not p.is_file():
@@ -50,13 +97,12 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]
 
 
 def ir(rt60: float) -> np.ndarray:
-    if not isinstance(rt60, (int, float)) or isinstance(rt60, bool) or not math.isfinite(rt60):
-        raise ValueError(f"rt60 must be finite, got {rt60!r}")
-    if rt60 <= 0:
+    rt = _validate_finite(rt60, "rt60")
+    if rt <= 0:
         return np.array([1.0], dtype=np.float64)
-    n = max(2, int(SR * rt60))
+    n = max(2, int(SR * rt))
     t = np.arange(n, dtype=np.float64) / float(SR)
-    tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt60))
+    tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt))
     tail[0] = 0.0
     tail_norm = float(np.sqrt((tail ** 2).sum()))
     if tail_norm > 0.0:
@@ -67,20 +113,20 @@ def ir(rt60: float) -> np.ndarray:
 
 
 def fe(x: np.ndarray, frame_size: int = B) -> np.ndarray:
-    if frame_size <= 0:
-        raise ValueError(f"frame_size must be positive, got {frame_size}")
+    fs = _validate_int(frame_size, "frame_size", min_value=1)
     arr = np.asarray(x, dtype=np.float64).ravel()
-    n = arr.size // frame_size
+    n = arr.size // fs
     if n == 0:
         return np.empty(0, dtype=np.float64)
-    return (arr[: n * frame_size].reshape(n, frame_size) ** 2).sum(axis=1)
+    return (arr[: n * fs].reshape(n, fs) ** 2).sum(axis=1)
 
 
 def _compute_doubletalk_shift(user: np.ndarray, refd: np.ndarray, window: int = 100) -> int:
+    win = _validate_int(window, "window", min_value=1)
     ue, re_ = fe(user), fe(refd)
     if ue.size == 0 or re_.size == 0:
         return 0
-    w = max(1, min(window, int(ue.size), int(re_.size)))
+    w = max(1, min(win, int(ue.size), int(re_.size)))
     us = int(np.argmax(np.convolve(ue, np.ones(w, dtype=np.float64), "valid")))
     rs = int(np.argmax(np.convolve(re_, np.ones(w, dtype=np.float64), "valid")))
     return rs - us
@@ -94,27 +140,29 @@ def fdaf_gate(
     mu: float = 0.5,
     warm: int = 50,
 ) -> dict[float, np.ndarray]:
-    if not math.isfinite(tail_ms) or tail_ms <= 0:
+    if isinstance(ths, (str, bytes, bytearray)):
+        raise ValueError("ths must be a sequence of finite numeric thresholds, not str/bytes")
+    tail_f = _validate_finite(tail_ms, "tail_ms")
+    if tail_f <= 0:
         raise ValueError(f"tail_ms must be finite and > 0, got {tail_ms!r}")
-    if not math.isfinite(mu) or not (0.0 < mu <= 2.0):
+    mu_f = _validate_finite(mu, "mu")
+    if not (0.0 < mu_f <= 2.0):
         raise ValueError(f"mu must be in (0, 2], got {mu!r}")
-    if warm < 0:
-        raise ValueError(f"warm must be >= 0, got {warm!r}")
-    for th in ths:
-        if not math.isfinite(th):
-            raise ValueError(f"threshold must be finite, got {th!r}")
+    warm_i = _validate_int(warm, "warm", min_value=0)
+    validated_ths = [_validate_finite(th, "threshold") for th in ths]
     m_arr = np.asarray(m, dtype=np.float64).ravel()
     r_arr = np.asarray(ref, dtype=np.float64).ravel()
     if not np.all(np.isfinite(m_arr)) or not np.all(np.isfinite(r_arr)):
         raise ValueError("m and ref must contain only finite samples")
 
-    P = max(1, int(math.ceil(tail_ms * 16.0 / B)))
+    P = max(1, int(math.ceil(tail_f * 16.0 / B)))
     N = min(m_arr.size, r_arr.size) // B
     W = np.zeros((P, B + 1), dtype=np.complex128)
     X = np.zeros((P, B + 1), dtype=np.complex128)
     pw = np.full(B + 1, 1e3, dtype=np.float64)
     rho = np.zeros(N, dtype=np.float64)
     prev = np.zeros(B, dtype=np.float64)
+    min_m_norm = math.sqrt(B) * 100.0
     for n in range(N):
         a, b = n * B, (n + 1) * B
         r = r_arr[a:b]
@@ -124,8 +172,10 @@ def fdaf_gate(
         y = np.fft.irfft((W * X).sum(0))[B:]
         mf = m_arr[a:b]
         e = mf - y
-        if (r_arr[max(0, b - 3520) : b] ** 2).sum() > 1e6 and float(mf @ mf) > B * (100 ** 2) and n >= warm:
-            rho[n] = abs(float(mf @ y)) / (math.sqrt(float((mf @ mf) * (y @ y))) + 1e-9)
+        r_norm = _safe_norm(r_arr[max(0, b - 3520) : b])
+        m_norm = _safe_norm(mf)
+        if r_norm > 1e3 and m_norm > min_m_norm and n >= warm_i:
+            rho[n] = _safe_corr(mf, y)
         pw = 0.9 * pw + 0.1 * (np.abs(X[0]) ** 2)
         ref_win = r_arr[max(0, b - P * B) : b]
         if ref_win.size > 0 and float(np.abs(mf).max()) < 0.5 * float(np.abs(ref_win).max()):  # Geigel double-talk hold
@@ -133,8 +183,8 @@ def fdaf_gate(
             for p in range(P):
                 g = np.fft.irfft(np.conj(X[p]) * E / (P * pw + 1e-6))
                 g[B:] = 0.0
-                W[p] += mu * np.fft.rfft(g)
-    return {th: rho > th for th in ths}
+                W[p] += mu_f * np.fft.rfft(g)
+    return {th: rho > th for th in validated_ths}
 
 
 def run_probe(dump_path: str | Path = DEFAULT_DUMP, out_path: str | Path | None = DEFAULT_OUT) -> dict[str, Any]:
@@ -159,9 +209,9 @@ def run_probe(dump_path: str | Path = DEFAULT_DUMP, out_path: str | Path | None 
             eo[:warm] = False
             ud[:warm] = False
             for tail in (200, 500, 900):
-                t0 = time.time()
+                t0 = time.monotonic()
                 gs = fdaf_gate(m, ref, (0.6, 0.7, 0.85), tail, warm=warm)
-                dt = (time.time() - t0) / max(1, len(E)) * 1000.0
+                dt = (time.monotonic() - t0) / max(1, len(E)) * 1000.0
                 for th, g in gs.items():
                     n = len(g)
                     f = lambda k: round(float(g[k[:n]].mean()), 3) if k[:n].any() else None
@@ -187,8 +237,7 @@ def run_probe(dump_path: str | Path = DEFAULT_DUMP, out_path: str | Path | None 
 
 
 def main() -> None:
-    dump_path = os.environ.get("VS_ECHO_DUMP_PATH", DEFAULT_DUMP)
-    run_probe(dump_path=dump_path, out_path=DEFAULT_OUT)
+    run_probe(dump_path=_resolve_dump_path(), out_path=DEFAULT_OUT)
 
 
 if __name__ == "__main__":

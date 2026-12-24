@@ -21,7 +21,56 @@ SR = 16000
 DEFAULT_DUMP = "/tmp/ecdbg.pkl"
 
 
+def _validate_finite(val: Any, name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    try:
+        out = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} out of float range: {val!r}") from exc
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    return out
+
+
+def _validate_int(val: Any, name: str, *, min_value: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val < min_value:
+        raise ValueError(f"{name} must be an int >= {min_value}, got {val!r}")
+    return val
+
+
+def _resolve_dump_path(raw: str | None = None) -> str:
+    val = os.environ.get("VS_ECHO_DUMP_PATH") if raw is None else raw
+    if val is None or not str(val).strip():
+        return DEFAULT_DUMP
+    return str(val).strip()
+
+
+def _safe_norm(x: np.ndarray) -> float:
+    if x.size == 0:
+        return 0.0
+    scale = float(np.max(np.abs(x)))
+    if scale == 0.0 or not math.isfinite(scale):
+        return 0.0
+    if scale > 1e150 or scale < 1e-150:
+        scaled = x / scale
+        return scale * math.sqrt(float(scaled @ scaled))
+    return math.sqrt(float(x @ x))
+
+
+def _safe_corr(a: np.ndarray, b: np.ndarray) -> float:
+    na = _safe_norm(a)
+    nb = _safe_norm(b)
+    if na == 0.0 or nb == 0.0 or not math.isfinite(na) or not math.isfinite(nb):
+        return 0.0
+    if na > 1e150 or nb > 1e150 or na < 1e-150 or nb < 1e-150:
+        return abs(float((a / na) @ (b / nb)))
+    return abs(float(a @ b)) / (na * nb + 1e-9)
+
+
 def _parse_train_s(raw: str | None) -> float:
+    if isinstance(raw, bool):
+        raise ValueError(f"VS_PROBE_TRAIN_S must be finite and > 0, got {raw!r}")
     val = float("4" if raw is None else raw)
     if not math.isfinite(val) or val <= 0.0:
         raise ValueError(f"VS_PROBE_TRAIN_S must be finite and > 0, got {raw!r}")
@@ -54,13 +103,12 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]
 
 
 def ir(rt60: float) -> np.ndarray:
-    if not isinstance(rt60, (int, float)) or isinstance(rt60, bool) or not math.isfinite(rt60):
-        raise ValueError(f"rt60 must be finite, got {rt60!r}")
-    if rt60 <= 0:
+    rt = _validate_finite(rt60, "rt60")
+    if rt <= 0:
         return np.array([1.0], dtype=np.float64)
-    n = max(2, int(SR * rt60))
+    n = max(2, int(SR * rt))
     t = np.arange(n, dtype=np.float64) / float(SR)
-    tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt60))
+    tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt))
     tail[0] = 0.0
     tail_norm = float(np.sqrt((tail ** 2).sum()))
     if tail_norm > 0.0:
@@ -71,45 +119,47 @@ def ir(rt60: float) -> np.ndarray:
 
 
 def fe(x: np.ndarray, frame_size: int = B) -> np.ndarray:
-    if frame_size <= 0:
-        raise ValueError(f"frame_size must be positive, got {frame_size}")
+    fs = _validate_int(frame_size, "frame_size", min_value=1)
     arr = np.asarray(x, dtype=np.float64).ravel()
-    n = arr.size // frame_size
+    n = arr.size // fs
     if n == 0:
         return np.empty(0, dtype=np.float64)
-    return (arr[: n * frame_size].reshape(n, frame_size) ** 2).sum(axis=1)
+    return (arr[: n * fs].reshape(n, fs) ** 2).sum(axis=1)
 
 
 def _compute_doubletalk_shift(user: np.ndarray, refd: np.ndarray, window: int = 100) -> int:
+    win = _validate_int(window, "window", min_value=1)
     ue, re_ = fe(user), fe(refd)
     if ue.size == 0 or re_.size == 0:
         return 0
-    w = max(1, min(window, int(ue.size), int(re_.size)))
+    w = max(1, min(win, int(ue.size), int(re_.size)))
     us = int(np.argmax(np.convolve(ue, np.ones(w, dtype=np.float64), "valid")))
     rs = int(np.argmax(np.convolve(re_, np.ones(w, dtype=np.float64), "valid")))
     return rs - us
 
 
 def wiener(m: np.ndarray, r: np.ndarray, end: int, nfft: int = 16384, hop: int = 4096, taps: int = 9600) -> np.ndarray:
-    if nfft <= 0 or hop <= 0 or taps <= 0:
-        raise ValueError(f"nfft, hop, taps must be > 0, got {nfft}, {hop}, {taps}")
-    if taps > nfft:
-        raise ValueError(f"taps ({taps}) must be <= nfft ({nfft})")
+    end_i = _validate_int(end, "end", min_value=0)
+    nfft_i = _validate_int(nfft, "nfft", min_value=1)
+    hop_i = _validate_int(hop, "hop", min_value=1)
+    taps_i = _validate_int(taps, "taps", min_value=1)
+    if taps_i > nfft_i:
+        raise ValueError(f"taps ({taps_i}) must be <= nfft ({nfft_i})")
     m_arr = np.asarray(m, dtype=np.float64).ravel()
     r_arr = np.asarray(r, dtype=np.float64).ravel()
     if not np.all(np.isfinite(m_arr)) or not np.all(np.isfinite(r_arr)):
         raise ValueError("m and r must contain only finite samples")
-    limit = min(int(end), m_arr.size, r_arr.size)
-    Sxy = np.zeros(nfft // 2 + 1, dtype=np.complex128)
-    Sxx = np.zeros(nfft // 2 + 1, dtype=np.float64)
-    w = np.hanning(nfft)
-    for s in range(0, limit - nfft + 1, hop):
-        X = np.fft.rfft(w * r_arr[s : s + nfft])
-        Y = np.fft.rfft(w * m_arr[s : s + nfft])
+    limit = min(end_i, m_arr.size, r_arr.size)
+    Sxy = np.zeros(nfft_i // 2 + 1, dtype=np.complex128)
+    Sxx = np.zeros(nfft_i // 2 + 1, dtype=np.float64)
+    w = np.hanning(nfft_i)
+    for s in range(0, limit - nfft_i + 1, hop_i):
+        X = np.fft.rfft(w * r_arr[s : s + nfft_i])
+        Y = np.fft.rfft(w * m_arr[s : s + nfft_i])
         Sxy += Y * np.conj(X)
         Sxx += np.abs(X) ** 2
     denom = Sxx + 1e-3 * float(Sxx.max()) + 1e-9
-    h = np.fft.irfft(Sxy / denom, nfft)[:taps]
+    h = np.fft.irfft(Sxy / denom, nfft_i)[:taps_i]
     return h
 
 
@@ -122,10 +172,10 @@ def gate(
     L: int = 3200,
     H: int = 6400,
 ) -> np.ndarray:
-    if not math.isfinite(th):
-        raise ValueError(f"th must be finite, got {th!r}")
-    if start < 0 or L < 0 or H <= 0:
-        raise ValueError(f"invalid gate params: start={start}, L={L}, H={H}")
+    th_f = _validate_finite(th, "th")
+    start_i = _validate_int(start, "start", min_value=0)
+    L_i = _validate_int(L, "L", min_value=0)
+    H_i = _validate_int(H, "H", min_value=1)
     m_arr = np.asarray(m, dtype=np.float64).ravel()
     ref_arr = np.asarray(ref, dtype=np.float64).ravel()
     rr_arr = np.asarray(rr, dtype=np.float64).ravel()
@@ -133,19 +183,22 @@ def gate(
         raise ValueError("m, ref, and rr must contain only finite samples")
     N = min(m_arr.size, ref_arr.size, rr_arr.size) // B
     g = np.zeros(N, dtype=bool)
-    for n in range(min(start, N), N):
+    min_m_norm = math.sqrt(B) * 100.0
+    for n in range(min(start_i, N), N):
         a, b = n * B, (n + 1) * B
         mf = m_arr[a:b]
-        if (ref_arr[max(0, b - L - B) : b] ** 2).sum() > 1e6 and float(mf @ mf) > B * (100 ** 2) and b - H - L >= 0:
-            mh = m_arr[b - H : b]
+        r_norm = _safe_norm(ref_arr[max(0, b - L_i - B) : b])
+        m_norm = _safe_norm(mf)
+        if r_norm > 1e3 and m_norm > min_m_norm and b - H_i - L_i >= 0:
+            mh = m_arr[b - H_i : b]
             best = (0.0, 0)
-            for lag in range(0, L + 1, 16):
-                x = rr_arr[b - H - lag : b - lag]
-                c = abs(float(mh @ x)) / (math.sqrt(float((mh @ mh) * (x @ x))) + 1e-9)
+            for lag in range(0, L_i + 1, 16):
+                x = rr_arr[b - H_i - lag : b - lag]
+                c = _safe_corr(mh, x)
                 if c > best[0]:
                     best = (c, lag)
             rc = rr_arr[a - best[1] : b - best[1]]
-            g[n] = abs(float(mf @ rc)) / (math.sqrt(float((mf @ mf) * (rc @ rc))) + 1e-9) > th
+            g[n] = _safe_corr(mf, rc) > th_f
     return g
 
 
@@ -154,7 +207,8 @@ def run_probe(
     train_s: float = 4.0,
     out_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    if not math.isfinite(train_s) or train_s <= 0.0:
+    train_f = _validate_finite(train_s, "train_s")
+    if train_f <= 0.0:
         raise ValueError(f"train_s must be finite and > 0, got {train_s!r}")
     mic, ref = _load_dump(dump_path)
     dly = min(DLY, ref.size)
@@ -162,12 +216,12 @@ def run_probe(
     user = mic - G * refd
     shift_frames = _compute_doubletalk_shift(user, refd, window=100)
     user_dt = np.roll(user, shift_frames * B)
-    tr = int(train_s * SR)
+    tr = int(train_f * SR)
     start = tr // B
     out: dict[str, Any] = {
         "note": (
             "SIMULATED echo and double-talk; audio from real models (cycle-072 dump); "
-            "Wiener echo-path fit on first %.0f s only, scoring after it" % train_s
+            "Wiener echo-path fit on first %.0f s only, scoring after it" % train_f
         ),
         "rows": [],
     }
@@ -184,7 +238,7 @@ def run_probe(
             rr_w = np.convolve(ref, h)[: ref.size]
             for refmode, rr in (("raw", ref), ("wiener", rr_w)):
                 for th in (0.6, 0.7, 0.85):
-                    t0 = time.time()
+                    t0 = time.monotonic()
                     g = gate(m, ref, rr, th, start)
                     n = len(g)
                     f = lambda mask: round(float(g[mask[:n]].mean()), 3) if mask[:n].any() else None
@@ -197,7 +251,7 @@ def run_probe(
                         "echo_only_gated": f(eo),
                         "user_dom_n": int(ud[:n].sum()),
                         "user_dom_gated": f(ud),
-                        "ms_per_frame": round((time.time() - t0) / max(1, n - start) * 1000.0, 2),
+                        "ms_per_frame": round((time.monotonic() - t0) / max(1, n - start) * 1000.0, 2),
                     }
                     out["rows"].append(row)
                     print(row, flush=True)
@@ -211,9 +265,8 @@ def run_probe(
 
 def main() -> None:
     train_s = _parse_train_s(os.environ.get("VS_PROBE_TRAIN_S", "4"))
-    dump_path = os.environ.get("VS_ECHO_DUMP_PATH", DEFAULT_DUMP)
     out_path = Path("probe-results/echo_reverb_aware_gate_probe_train%gs.json" % train_s)
-    run_probe(dump_path=dump_path, train_s=train_s, out_path=out_path)
+    run_probe(dump_path=_resolve_dump_path(), train_s=train_s, out_path=out_path)
 
 
 if __name__ == "__main__":
