@@ -248,9 +248,9 @@ class EchoCancelIn(FrameProcessor):
         self._last_eff_ratio: float | None = None
         self.level_cut_release = bool(level_cut_release)
         self.level_cut_released = 0
-        self.fg_reset_dt_guard = fg_reset_dt_guard
+        self.fg_reset_dt_guard = bool(fg_reset_dt_guard)
         self.fg_reset_dt_blocked = 0
-        self.copy_dt_guard = copy_dt_guard
+        self.copy_dt_guard = bool(copy_dt_guard)
         self.copy_dt_k = _opt_finite_float(copy_dt_k, lo=0.0)
         self.fg_copy_dt_blocked = 0
         self.postfilter_dt_scale = _opt_finite_float(postfilter_dt_scale, lo=0.0)
@@ -258,8 +258,8 @@ class EchoCancelIn(FrameProcessor):
         self.dt_bypass_ratio = _opt_finite_float(dt_bypass_ratio, lo=0.0, hi=1.0)
         self.dt_bypass_min_erl = _opt_finite_float(dt_bypass_min_erl, lo=0.0)
         self.dt_bypassed = 0
-        self.postfilter_erl_ref = postfilter_erl_ref
-        self.postfilter_erl_max_scale = max(1.0, float(postfilter_erl_max_scale))
+        self.postfilter_erl_ref = _opt_finite_float(postfilter_erl_ref, lo=1e-6)
+        self.postfilter_erl_max_scale = _finite_float(postfilter_erl_max_scale, 1.5, lo=1.0)
         self.postfilter_erl_boosted = 0
         self._unlock_ratio = (10.0 ** (-self.level_cold_erle_db / 10.0)) if self.level_cold_erle_db is not None else None
         self._unlock_total_ratio = (10.0 ** (-self.level_cold_total_db / 10.0)) if self.level_cold_total_db is not None else None

@@ -86,6 +86,29 @@ def _parse_finite_float(
     return v
 
 
+def _parse_finite_int(
+    raw: str | None,
+    default: int,
+    *,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int:
+    if raw is None:
+        return default
+    s = str(raw).strip()
+    if not s:
+        return default
+    try:
+        v = int(s)
+    except ValueError:
+        return default
+    if min_val is not None and v < min_val:
+        return default
+    if max_val is not None and v > max_val:
+        return default
+    return v
+
+
 def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
@@ -339,57 +362,55 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         revoke_ms = _parse_finite_float(setting("VS_TURN_REVOKE_MS"), None, min_val=0.0)
         gate = TurnGate(grace_ms=grace_ms, mode=setting("VS_TURN_MODE", "hold"), revoke_ms=revoke_ms)
     ec = None
-    _eg_mode = setting("VS_ECHO_GUARD")
+    _eg_mode = setting("VS_ECHO_GUARD").strip().lower()
     if _eg_mode in ("nlms", "mdf") and vad is not None:  # opt-in echo cancel ahead of the VAD
         from echo_cancel import EchoCancelIn, PlaybackRef, playback_tap
         import os
-        _rk = os.environ.get("VS_ECHO_RES_K")
-        _lk = os.environ.get("VS_ECHO_LEVEL_K")
-        _default_taps = "480" if _eg_mode == "mdf" else "400"
-        ec = EchoCancelIn(PlaybackRef(), taps_ms=float(os.environ.get("VS_ECHO_TAPS_MS", _default_taps)),
-                          dual=os.environ.get("VS_ECHO_DUAL", "1") != "0", res_k=float(_rk) if _rk else None,
-                          res_rho=float(os.environ["VS_ECHO_RES_RHO"]) if os.environ.get("VS_ECHO_RES_RHO") else None,
-                          res_gain=float(os.environ.get("VS_ECHO_RES_GAIN", "0.1")),
-                          maxlag_ms=float(os.environ.get("VS_ECHO_MAXLAG_MS", "200")),
-                          level_k=float(_lk) if _lk else None,
-                          level_tau_ms=float(os.environ.get("VS_ECHO_LEVEL_TAU_MS", "60")),
-                          level_lag_ms=float(os.environ.get("VS_ECHO_LEVEL_LAG_MS", "60")),
-                          level_cold_erle_db=float(os.environ["VS_ECHO_LEVEL_COLD_ERLE_DB"]) if os.environ.get("VS_ECHO_LEVEL_COLD_ERLE_DB") else None,
-                          level_cold_frames=int(os.environ.get("VS_ECHO_LEVEL_COLD_FRAMES", "3")),
-                          level_cold_total_db=float(os.environ["VS_ECHO_LEVEL_COLD_TOTAL_DB"]) if os.environ.get("VS_ECHO_LEVEL_COLD_TOTAL_DB") else None,
-                          res_gain_erl_ref=float(os.environ["VS_ECHO_RES_GAIN_ERL_REF"]) if os.environ.get("VS_ECHO_RES_GAIN_ERL_REF") else None,
-                          level_erl_cap=float(os.environ.get("VS_ECHO_LEVEL_ERL_CAP", "0.25")),
-                          level_erl_peak_ratio=float(os.environ.get("VS_ECHO_LEVEL_ERL_PEAK_RATIO", "0.5")),
-                          level_max_ratio=float(os.environ["VS_ECHO_LEVEL_MAX_RATIO"]) if os.environ.get("VS_ECHO_LEVEL_MAX_RATIO") else None,
-                          level_soft_knee=os.environ.get("VS_ECHO_LEVEL_SOFT_KNEE", "0") == "1",
-                          level_soft_knee_floor=float(os.environ.get("VS_ECHO_LEVEL_SOFT_KNEE_FLOOR", "2.0")),
-                          level_soft_knee_release=float(os.environ.get("VS_ECHO_LEVEL_SOFT_KNEE_RELEASE", "0.0")),
-                          level_soft_knee_erl_ref=(float(os.environ["VS_ECHO_LEVEL_SOFT_KNEE_ERL_REF"])
-                                                   if os.environ.get("VS_ECHO_LEVEL_SOFT_KNEE_ERL_REF") else None),
-                          level_soft_knee_max_ratio=(float(os.environ["VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO"])
-                                                     if os.environ.get("VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO") else None),
-                          level_cut_release=os.environ.get("VS_ECHO_LEVEL_CUT_RELEASE", "0") == "1",
-                          fg_reset_dt_guard=os.environ.get("VS_ECHO_FG_RESET_DT_GUARD", "0") == "1",
-                          fg_reset_ratio=float(os.environ.get("VS_ECHO_FG_RESET_RATIO", "1.1")),
-                          fg_reset_frames=int(os.environ.get("VS_ECHO_FG_RESET_FRAMES", "1")),
-                          copy_ratio=float(os.environ.get("VS_ECHO_COPY_RATIO", "0.85")),
-                          copy_erle=float(os.environ["VS_ECHO_COPY_ERLE"]) if os.environ.get("VS_ECHO_COPY_ERLE") else 0.5,
-                          copy_dt_guard=os.environ.get("VS_ECHO_COPY_DT_GUARD", "0") == "1",
-                          copy_dt_k=(float(os.environ["VS_ECHO_COPY_DT_K"]) if os.environ.get("VS_ECHO_COPY_DT_K") else None),
-                          backend=_eg_mode,
-                          mu=(float(os.environ["VS_ECHO_MU"]) if os.environ.get("VS_ECHO_MU") else None),
-                          psd_beta=(float(os.environ["VS_ECHO_PSD_BETA"]) if os.environ.get("VS_ECHO_PSD_BETA") else None),
-                          floor_rms=(float(os.environ["VS_ECHO_FLOOR_RMS"]) if os.environ.get("VS_ECHO_FLOOR_RMS") else None),
-                          postfilter=float(os.environ.get("VS_ECHO_POSTFILTER", "0.0")),
-                          postfilter_dt_scale=(float(os.environ["VS_ECHO_POSTFILTER_DT_SCALE"])
-                                               if os.environ.get("VS_ECHO_POSTFILTER_DT_SCALE") else None),
-                          dt_bypass_ratio=(float(os.environ["VS_ECHO_DT_BYPASS_RATIO"])
-                                           if os.environ.get("VS_ECHO_DT_BYPASS_RATIO") else None),
-                          dt_bypass_min_erl=(float(os.environ["VS_ECHO_DT_BYPASS_MIN_ERL"])
-                                             if os.environ.get("VS_ECHO_DT_BYPASS_MIN_ERL") else None),
-                          postfilter_erl_ref=(float(os.environ["VS_ECHO_POSTFILTER_ERL_REF"])
-                                              if os.environ.get("VS_ECHO_POSTFILTER_ERL_REF") else None),
-                          postfilter_erl_max_scale=float(os.environ.get("VS_ECHO_POSTFILTER_ERL_MAX_SCALE", "1.5")))
+
+        _env = os.environ.get
+        _default_taps = 480.0 if _eg_mode == "mdf" else 400.0
+        ec = EchoCancelIn(
+            PlaybackRef(),
+            taps_ms=_parse_finite_float(_env("VS_ECHO_TAPS_MS"), _default_taps, min_val=1.0),
+            dual=_env("VS_ECHO_DUAL", "1").strip() != "0",
+            res_k=_parse_finite_float(_env("VS_ECHO_RES_K"), None, min_val=0.0),
+            res_rho=_parse_finite_float(_env("VS_ECHO_RES_RHO"), None, min_val=0.0, max_val=1.0),
+            res_gain=_parse_finite_float(_env("VS_ECHO_RES_GAIN"), 0.1, min_val=0.0, max_val=1.0),
+            maxlag_ms=_parse_finite_float(_env("VS_ECHO_MAXLAG_MS"), 200.0, min_val=1.0),
+            level_k=_parse_finite_float(_env("VS_ECHO_LEVEL_K"), None, min_val=0.0),
+            level_tau_ms=_parse_finite_float(_env("VS_ECHO_LEVEL_TAU_MS"), 60.0, min_val=1.0),
+            level_lag_ms=_parse_finite_float(_env("VS_ECHO_LEVEL_LAG_MS"), 60.0, min_val=0.0),
+            level_cold_erle_db=_parse_finite_float(_env("VS_ECHO_LEVEL_COLD_ERLE_DB"), None),
+            level_cold_frames=_parse_finite_int(_env("VS_ECHO_LEVEL_COLD_FRAMES"), 3, min_val=1),
+            level_cold_total_db=_parse_finite_float(_env("VS_ECHO_LEVEL_COLD_TOTAL_DB"), None),
+            res_gain_erl_ref=_parse_finite_float(_env("VS_ECHO_RES_GAIN_ERL_REF"), None, min_val=1e-6),
+            level_erl_cap=_parse_finite_float(_env("VS_ECHO_LEVEL_ERL_CAP"), 0.25, min_val=1e-4),
+            level_erl_peak_ratio=_parse_finite_float(_env("VS_ECHO_LEVEL_ERL_PEAK_RATIO"), 0.5, min_val=1e-4),
+            level_max_ratio=_parse_finite_float(_env("VS_ECHO_LEVEL_MAX_RATIO"), None, min_val=0.0),
+            level_soft_knee=_env("VS_ECHO_LEVEL_SOFT_KNEE", "0").strip() == "1",
+            level_soft_knee_floor=_parse_finite_float(_env("VS_ECHO_LEVEL_SOFT_KNEE_FLOOR"), 2.0, min_val=0.0),
+            level_soft_knee_release=_parse_finite_float(_env("VS_ECHO_LEVEL_SOFT_KNEE_RELEASE"), 0.0, min_val=0.0, max_val=0.99),
+            level_soft_knee_erl_ref=_parse_finite_float(_env("VS_ECHO_LEVEL_SOFT_KNEE_ERL_REF"), None, min_val=1e-6),
+            level_soft_knee_max_ratio=_parse_finite_float(_env("VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO"), None, min_val=0.05, max_val=0.99),
+            level_cut_release=_env("VS_ECHO_LEVEL_CUT_RELEASE", "0").strip() == "1",
+            fg_reset_dt_guard=_env("VS_ECHO_FG_RESET_DT_GUARD", "0").strip() == "1",
+            fg_reset_ratio=_parse_finite_float(_env("VS_ECHO_FG_RESET_RATIO"), 1.1, min_val=0.0, strict_min=True),
+            fg_reset_frames=_parse_finite_int(_env("VS_ECHO_FG_RESET_FRAMES"), 1, min_val=1),
+            copy_ratio=_parse_finite_float(_env("VS_ECHO_COPY_RATIO"), 0.85, min_val=0.0, strict_min=True),
+            copy_erle=_parse_finite_float(_env("VS_ECHO_COPY_ERLE"), 0.5, min_val=0.0),
+            copy_dt_guard=_env("VS_ECHO_COPY_DT_GUARD", "0").strip() == "1",
+            copy_dt_k=_parse_finite_float(_env("VS_ECHO_COPY_DT_K"), None, min_val=0.0),
+            backend=_eg_mode,
+            mu=_parse_finite_float(_env("VS_ECHO_MU"), None, min_val=0.0, strict_min=True),
+            psd_beta=_parse_finite_float(_env("VS_ECHO_PSD_BETA"), None, min_val=0.0, max_val=1.0),
+            floor_rms=_parse_finite_float(_env("VS_ECHO_FLOOR_RMS"), None, min_val=0.0),
+            postfilter=_parse_finite_float(_env("VS_ECHO_POSTFILTER"), 0.0, min_val=0.0),
+            postfilter_dt_scale=_parse_finite_float(_env("VS_ECHO_POSTFILTER_DT_SCALE"), None, min_val=0.0),
+            dt_bypass_ratio=_parse_finite_float(_env("VS_ECHO_DT_BYPASS_RATIO"), None, min_val=0.0, max_val=1.0),
+            dt_bypass_min_erl=_parse_finite_float(_env("VS_ECHO_DT_BYPASS_MIN_ERL"), None, min_val=0.0),
+            postfilter_erl_ref=_parse_finite_float(_env("VS_ECHO_POSTFILTER_ERL_REF"), None, min_val=1e-6),
+            postfilter_erl_max_scale=_parse_finite_float(_env("VS_ECHO_POSTFILTER_ERL_MAX_SCALE"), 1.5, min_val=1.0),
+        )
         on_out = playback_tap(ec.ref, on_out)
     return [
         AudioFrameIn(),

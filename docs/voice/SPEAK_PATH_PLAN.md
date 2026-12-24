@@ -3238,3 +3238,15 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 385.6 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.2 ms).
 - **Honest scope note**: Cycle 542 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.4% < 90%; not pushed).
+
+## Cycle 543 — Harden `VS_ECHO_*` Env Parsing & `EchoCancelIn` Non-Finite Guards (2026-12-24)
+- **Changes**:
+  1. `server/whisper_loop/loop.py`: added `_parse_finite_int()` helper and replaced all ~30 unguarded `float(os.environ[...])` / `int(os.environ.get(...))` casts for `VS_ECHO_*` parameters in `build_processors()` with finite, bounded `_parse_finite_float()` / `_parse_finite_int()` calls (plus `.strip().lower()` on `VS_ECHO_GUARD` and `.strip()` on boolean flags). Malformed, empty, non-finite (`nan`/`inf`/`-inf`), or out-of-range env values now fall back cleanly to safe defaults instead of crashing pipeline construction or leaking `NaN`/`Inf` into `EchoCancelIn`.
+  2. `server/whisper_loop/echo_cancel.py` (`EchoCancelIn.__init__`): guarded `postfilter_erl_ref` with `_opt_finite_float(..., lo=1e-6)`, `postfilter_erl_max_scale` with `_finite_float(..., 1.5, lo=1.0)`, and coerced `fg_reset_dt_guard` / `copy_dt_guard` with `bool(...)`.
+- **Tests**:
+  - Added 3 regression tests in `server/whisper_loop/test_echo_cancel.py`: `test_echo_cancel_postfilter_erl_nonfinite_guard`, `test_build_processors_echo_env_malformed_and_nonfinite_fallback`, and `test_build_processors_echo_env_valid_overrides`.
+  - `server/whisper_loop/` suite: **162/162 passed in 26.06 s**.
+  - Full `server/` suite (`server/pipecat/ server/whisper_loop/ server/xai_realtime/ server/speak_state/ --ignore=server/pipecat/.venv`): **259/259 passed in 72.70 s** (0 failures).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 374.1 ms, `pipecat_ws`: 9.5 ms, `whisper_loop`: 1.7 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 45.8 ms).
+- **Honest scope note**: Cycle 543 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.6% < 90%; not pushed).

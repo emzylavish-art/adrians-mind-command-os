@@ -2074,3 +2074,124 @@ def test_echo_cancel_in_sanitizes_bad_config_and_malformed_frames():
         assert np.isfinite(ec.proc_ms_max)
 
     asyncio.run(_run())
+
+
+def test_echo_cancel_postfilter_erl_nonfinite_guard():
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ec_nan = EchoCancelIn(ref, postfilter_erl_ref=float("nan"), postfilter_erl_max_scale=float("nan"))
+    assert ec_nan.postfilter_erl_ref is None
+    assert ec_nan.postfilter_erl_max_scale == 1.5
+
+    ec_inf = EchoCancelIn(ref, postfilter_erl_ref=float("inf"), postfilter_erl_max_scale=float("inf"))
+    assert ec_inf.postfilter_erl_ref is None
+    assert ec_inf.postfilter_erl_max_scale == 1.5
+
+    ec_bad = EchoCancelIn(ref, postfilter_erl_ref="bad", postfilter_erl_max_scale="bad")
+    assert ec_bad.postfilter_erl_ref is None
+    assert ec_bad.postfilter_erl_max_scale == 1.5
+
+    ec_lo = EchoCancelIn(ref, postfilter_erl_ref=-1.0, postfilter_erl_max_scale=0.2)
+    assert ec_lo.postfilter_erl_ref == 1e-6
+    assert ec_lo.postfilter_erl_max_scale == 1.0
+
+
+def test_build_processors_echo_env_malformed_and_nonfinite_fallback(monkeypatch):
+    import math
+    import loop as wl
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_ECHO_GUARD", "mdf")
+    bad_env = {
+        "VS_ECHO_TAPS_MS": "nan",
+        "VS_ECHO_RES_K": "inf",
+        "VS_ECHO_RES_RHO": "2.5",
+        "VS_ECHO_RES_GAIN": "-inf",
+        "VS_ECHO_MAXLAG_MS": "abc",
+        "VS_ECHO_LEVEL_K": "-1.0",
+        "VS_ECHO_LEVEL_TAU_MS": "0",
+        "VS_ECHO_LEVEL_LAG_MS": "-5",
+        "VS_ECHO_LEVEL_COLD_ERLE_DB": "nan",
+        "VS_ECHO_LEVEL_COLD_FRAMES": "3.5",
+        "VS_ECHO_LEVEL_COLD_TOTAL_DB": "inf",
+        "VS_ECHO_RES_GAIN_ERL_REF": "0",
+        "VS_ECHO_LEVEL_ERL_CAP": "bad",
+        "VS_ECHO_LEVEL_ERL_PEAK_RATIO": "-0.5",
+        "VS_ECHO_LEVEL_MAX_RATIO": "nan",
+        "VS_ECHO_LEVEL_SOFT_KNEE_FLOOR": "-2",
+        "VS_ECHO_LEVEL_SOFT_KNEE_RELEASE": "1.5",
+        "VS_ECHO_LEVEL_SOFT_KNEE_ERL_REF": "-1",
+        "VS_ECHO_LEVEL_SOFT_KNEE_MAX_RATIO": "0.01",
+        "VS_ECHO_FG_RESET_RATIO": "0",
+        "VS_ECHO_FG_RESET_FRAMES": "0",
+        "VS_ECHO_COPY_RATIO": "-0.2",
+        "VS_ECHO_COPY_ERLE": "inf",
+        "VS_ECHO_COPY_DT_K": "abc",
+        "VS_ECHO_MU": "0",
+        "VS_ECHO_PSD_BETA": "1.5",
+        "VS_ECHO_FLOOR_RMS": "-10",
+        "VS_ECHO_POSTFILTER": "nan",
+        "VS_ECHO_POSTFILTER_DT_SCALE": "-1",
+        "VS_ECHO_DT_BYPASS_RATIO": "2.0",
+        "VS_ECHO_DT_BYPASS_MIN_ERL": "nan",
+        "VS_ECHO_POSTFILTER_ERL_REF": "inf",
+        "VS_ECHO_POSTFILTER_ERL_MAX_SCALE": "0.5",
+    }
+    for k, v in bad_env.items():
+        monkeypatch.setenv(k, v)
+
+    procs = wl.build_processors()
+    ec = next(p for p in procs if isinstance(p, EchoCancelIn))
+    assert ec.backend == "mdf"
+    assert ec.res_k is None
+    assert ec.res_rho is None
+    assert ec.res_gain == 0.1
+    assert ec.level_k is None
+    assert ec.level_tau_ms == 60.0
+    assert ec.level_lag_ms == 60.0
+    assert ec.level_cold_erle_db is None
+    assert ec.level_cold_frames == 3
+    assert ec.level_cold_total_db is None
+    assert ec.res_gain_erl_ref is None
+    assert ec.level_erl_cap == 0.25
+    assert ec.level_erl_peak_ratio == 0.5
+    assert ec.level_max_ratio is None
+    assert ec.level_soft_knee_floor == 2.0
+    assert ec.level_soft_knee_release == 0.0
+    assert ec.level_soft_knee_erl_ref is None
+    assert ec.level_soft_knee_max_ratio is None
+    assert ec.copy_dt_k is None
+    assert ec.postfilter == 0.0
+    assert ec.postfilter_dt_scale is None
+    assert ec.dt_bypass_ratio is None
+    assert ec.dt_bypass_min_erl is None
+    assert ec.postfilter_erl_ref is None
+    assert ec.postfilter_erl_max_scale == 1.5
+    assert math.isfinite(ec.postfilter_erl_max_scale)
+
+
+def test_build_processors_echo_env_valid_overrides(monkeypatch):
+    import loop as wl
+
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_ECHO_GUARD", " MDF ")
+    monkeypatch.setenv("VS_ECHO_TAPS_MS", "320")
+    monkeypatch.setenv("VS_ECHO_MAXLAG_MS", "360")
+    monkeypatch.setenv("VS_ECHO_LEVEL_K", "4.0")
+    monkeypatch.setenv("VS_ECHO_LEVEL_COLD_FRAMES", "5")
+    monkeypatch.setenv("VS_ECHO_FG_RESET_FRAMES", "4")
+    monkeypatch.setenv("VS_ECHO_POSTFILTER", "0.75")
+    monkeypatch.setenv("VS_ECHO_POSTFILTER_ERL_REF", "0.12")
+    monkeypatch.setenv("VS_ECHO_POSTFILTER_ERL_MAX_SCALE", "2.25")
+    monkeypatch.setenv("VS_ECHO_LEVEL_SOFT_KNEE", "1")
+    monkeypatch.setenv("VS_ECHO_DUAL", "0")
+
+    procs = wl.build_processors()
+    ec = next(p for p in procs if isinstance(p, EchoCancelIn))
+    assert ec.backend == "mdf"
+    assert ec.L == int(SR * 360 / 1000)
+    assert ec.level_k == 4.0
+    assert ec.level_cold_frames == 5
+    assert ec.postfilter == 0.75
+    assert ec.postfilter_erl_ref == 0.12
+    assert ec.postfilter_erl_max_scale == 2.25
+    assert ec.level_soft_knee is True
