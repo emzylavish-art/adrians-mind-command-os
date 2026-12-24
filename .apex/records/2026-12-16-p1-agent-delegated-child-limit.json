@@ -46,14 +46,16 @@
     "PASS — npm run check:architecture reported ok=true and zero violations.",
     "PASS — npm run apex:skill:check verified all 11 required repository/host discovery entry points, including V3.",
     "PASS — npm run apex:guard staged gate passed with exact coverage of all 15 changed engineering files; Markdown documentation is tracked separately because it is not classified as engineering by this guard.",
-    "PASS — git diff --cached --check and APEX JSON parsing."
+    "PASS — git diff --cached --check and APEX JSON parsing.",
+    "PASS — Fresh fetch confirmed origin/dashboard/evolution-5h at 9ad172c842ad5b94f6ac579f2d83296b384ee14a, matching the local branch; implementation commit 5ee18a2ad62dcb05bbcd4e6729463fa8bbef7685 is an ancestor of that verified remote head, so the fan-out change and its original APEX record are present in remote history.",
+    "PASS — This close-out changes only the stale APEX record. JSON parsing and the staged APEX contract-integrity guard passed; no engineering code was changed or revalidated here."
   ],
   "risks": "The cap controls only child-run fan-out; it is not a model-call or spend budget, a permission-tier system, or general delegation policy. Legacy default two preserves prior behavior. Grouping parts into one child does not prove that child fulfills the combined objective. Step receipts remain structural evidence, not authenticated producer claims or semantic truth. Full-project typecheck was not run. Existing production-build warnings remain. No provider connectivity, hosted readiness, merge, or deployment is claimed.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "verified-and-apex-gated-awaiting-push",
-    "lastSuccessfulAction": "The 205-test focused batch, scoped TypeScript check, targeted ESLint, production build, architecture check, APEX skill check, staged APEX guard (15 engineering files), and whitespace review passed.",
+    "state": "COMPLETE",
+    "phase": "verified-and-present-on-current-remote",
+    "lastSuccessfulAction": "The prior 205-test focused batch, scoped TypeScript check, targeted ESLint, production build, architecture check, APEX skill check, and exact 15-engineering-file staged APEX gate are recorded above. Fresh fetch verified current origin/dashboard/evolution-5h at 9ad172c842ad5b94f6ac579f2d83296b384ee14a, with feature commit 5ee18a2ad62dcb05bbcd4e6729463fa8bbef7685 in its ancestry.",
     "lastFailedAction": "The first scoped TypeScript pass exposed an optional-limit narrowing issue, which was corrected and rechecked. The first temporary test-loader run missed an extensionless TSX import; the loader was corrected, the full focused rerun passed 205/205, and the loader was removed. The first staged APEX attempt incorrectly listed Markdown docs as engineering files; the exact 15-file engineering list was corrected and the gate passed.",
-    "nextAction": "Review the full staged diff, commit and push without force, then verify local and live remote heads."
+    "nextAction": "No additional implementation is pending under this record. Preserve the two-child hard maximum and one-level delegation. Do not merge or deploy."
   }
 }
