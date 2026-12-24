@@ -3200,3 +3200,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 437.2 ms, `pipecat_ws`: 14.9 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 83.6 ms).
 - **Honest scope note**: Cycle 539 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 16.9% < 90%; not pushed).
+
+### Cycle 540 — Echo/AEC Probes Hardening (2026-12-24)
+- **Changes**: Hardened all 6 echo/AEC probes under `scripts/voice/probes/` so they are import-safe (no top-level `pickle.load` side effects), validate dumps/parameters/finite samples, close file handles, create output directories, and emit strict JSON (`allow_nan=False`):
+  1. `scripts/voice/probes/echo_doubletalk_reverb_probe.py`: wrapped execution in `run_probe()` / `main()`, added `_load_dump()` and `_compute_doubletalk_shift()`, passed `ref` explicitly to `gate_frames()`, replaced `float('nan')` with `None`, guarded `ir()` for tiny `rt60` and `max(1, n)` division, and enabled `mkdir(parents=True, exist_ok=True)` + `allow_nan=False`.
+  2. `scripts/voice/probes/echo_dump_corr_gate_sweep.py`: wrapped execution in `main()`, passed `frames, mic, ref` explicitly to `run()`, validated `th, maxlag_ms, hist_ms`, and formatted empty echo-only/user-dom slices as `n/a` instead of `nan`.
+  3. `scripts/voice/probes/echo_dump_erle_sweep.py`: wrapped execution in `main()`, added `_load_dump()`, passed `frames` explicitly to `run()`, guarded finite echo-guard output, and handled empty `ex` safely (`echo n=0 (n/a)`) instead of crashing `np.median`/`np.percentile`.
+  4. `scripts/voice/probes/echo_fdaf_gate_probe.py`: wrapped execution in `run_probe()` / `main()`, passed `ref` explicitly to `fdaf_gate()`, validated `tail_ms, mu, warm, ths`, guarded `ir()` and empty `ref_win`, and enabled `mkdir(parents=True, exist_ok=True)` + `allow_nan=False`.
+  5. `scripts/voice/probes/echo_level_gate_probe.py`: wrapped execution in `run_probe()` / `main()`, passed `ref` explicitly to `corr_gate()` and `level_gate()`, validated `K, tau_ms, lag_fr`, guarded `env > 0`, and enabled `mkdir(parents=True, exist_ok=True)` + `allow_nan=False`.
+  6. `scripts/voice/probes/echo_reverb_aware_gate_probe.py`: wrapped execution in `run_probe()` / `main()`, added `_parse_train_s()` validation for `VS_PROBE_TRAIN_S`, validated `wiener()` (`nfft, hop, taps`) and `gate()` params, passed `ref` explicitly, and enabled `mkdir(parents=True, exist_ok=True)` + `allow_nan=False`.
+- **Tests**:
+  - Added `scripts/voice/probes/test_echo_probes.py` (+5 regression test functions covering all 6 echo probes); `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/` — **45/45 passed in 1.25 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 417.4 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 55.3 ms).
+- **Honest scope note**: Cycle 540 tests run locally on Python `scripts/voice/probes/` unit tests (synthetic echo/double-talk dumps) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.1% < 90%; not pushed).
