@@ -22,7 +22,7 @@ import type { SettingsPane } from "@/lib/mind/app-location";
 import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
-import { stamp, PRODUCT_LOGO, savedMcpPresentation } from "./chat-presentation";
+import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches } from "./chat-presentation";
 import { useExclusiveMenus } from "@/lib/mind/use-exclusive-menus";
 import { useViewScrollPosition, useWorkspaceViewHistory } from "@/lib/mind/use-view-scroll-position";
 import { ResourceState } from "./resource-state";
@@ -8153,7 +8153,7 @@ ${message.content}`;
               revealMessageId={cardFocus?.id.startsWith("message-") ? cardFocus.id.slice(8) : undefined}
               readingPositions={chatReadingPositions.current}
               onRegenerate={regenerate}
-              onRetry={retryLast}
+              onRetry={(target) => { if (!target || retryTargetMatches(activeId, wsRef.current.chats.find(chat => chat.id === activeId)?.messages ?? [], target)) retryLast(); else setError("The conversation changed before retry. Review the latest request again."); }}
               onExport={exportActive}
               onExportStaged={(format) => void exportStagedLongText(staged, format, setError, setNotice)}
               onRemoveStaged={() => { setStaged(null); setNotice(null); setError(null); }}

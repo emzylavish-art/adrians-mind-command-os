@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ChatRetryReview, type RetryReviewTarget } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -261,7 +261,7 @@ export function ChatPane({
   revealMessageId?: string;
   readingPositions: ChatReadingPositions;
   onRegenerate: () => void;
-  onRetry: () => void;
+  onRetry: (target?: RetryReviewTarget) => void;
   onExport: (textOnly?: boolean) => void;
   onExportStaged: (format: "txt" | "pdf" | "copy" | "code") => void;
   onRemoveStaged?: () => void;
@@ -754,7 +754,7 @@ export function ChatPane({
               <div className="mt-2 flex flex-wrap items-center gap-2" role="toolbar" aria-label="Reply actions">
                 {msg.kind === "error" ? (
                   <>
-                    <button type="button" className="min-h-11 rounded-full px-3 text-xs" onClick={onRetry}>Retry</button>
+                    <ChatRetryReview key={`${active?.id}:${msg.id}`} chatId={active?.id ?? ""} messages={active?.messages ?? []} errorId={msg.id} busy={busy} halted={halted} onRetry={onRetry} />
                     <button type="button" className="min-h-11 rounded-full px-3 text-xs" onClick={() => onViewAudit(null)}>View log</button>
                     <button type="button" className="min-h-11 rounded-full px-3 text-xs" onClick={() => setDismissedMessages((current) => new Set([...current, msg.id]))}>Dismiss</button>
                   </>
