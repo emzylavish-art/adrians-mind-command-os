@@ -31,6 +31,27 @@ describe("mintRealtimeClientSecret", () => {
     }
   });
 
+  it("cancels an oversized ephemeral-secret response before parsing token data", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 64_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(10_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: async () => new Response(stream, { status: 200 }),
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /oversized response/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("maps secret HTTP failures to distinct visible messages", () => {
     assert.match(formatClientSecretHttpError(401), /refused/);
     assert.match(formatClientSecretHttpError(403), /refused/);

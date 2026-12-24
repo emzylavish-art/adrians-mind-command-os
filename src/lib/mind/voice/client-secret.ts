@@ -1,5 +1,6 @@
 import { resolveVoiceApiKey } from "./keys.ts";
 import type { CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
 
@@ -77,7 +78,14 @@ export async function mintRealtimeClientSecret(input: {
   }
   let payload: { value?: string; expires_at?: number };
   try {
-    payload = (await response.json()) as { value?: string; expires_at?: number };
+    let raw: string;
+    if (response.body === undefined) raw = JSON.stringify(await response.json());
+    else {
+      const capped = await readCappedBody(response, 64_000);
+      if (!capped.ok) throw new Error("Voice secret response exceeded the supported size.");
+      raw = capped.text;
+    }
+    payload = JSON.parse(raw) as { value?: string; expires_at?: number };
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
@@ -85,9 +93,11 @@ export async function mintRealtimeClientSecret(input: {
       circuits?.failure(circuitKey, { status: null });
       return { ok: false, error: "Voice secret service timed out." };
     }
-    // The service answered 2xx; an unreadable body is not a transport outage.
+    // The service answered 2xx; unreadable or oversize bodies are shape defects, not outages.
     circuits?.success(circuitKey);
-    return { ok: false, error: "Voice secret service returned a response that could not be read." };
+    return { ok: false, error: caught instanceof Error && caught.message.includes("exceeded the supported size")
+      ? "Voice secret service returned an oversized response."
+      : "Voice secret service returned a response that could not be read." };
   }
   if (!payload.value) {
     circuits?.success(circuitKey);
