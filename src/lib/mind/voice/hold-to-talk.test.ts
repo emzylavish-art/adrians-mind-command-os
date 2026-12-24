@@ -208,4 +208,35 @@ describe("hold-to-talk Space", () => {
     ctl.onKeyUp({ key: " ", preventDefault() {} } as unknown as KeyboardEvent);
     assert.deepEqual(log, ["start", "stop"]);
   });
+
+  it("guards frozen roles, hostile target getters, composing events, missing preventDefault, and throwing start()", async () => {
+    assert.equal(Object.isFrozen(HOLD_TO_TALK_BLOCKED_ROLES), true);
+    const hostileTarget = {
+      get tagName(): string { throw new Error("boom"); },
+      get isContentEditable(): boolean { throw new Error("boom"); },
+      getAttribute() { throw new Error("boom"); },
+      closest() { throw new Error("boom"); },
+    } as unknown as EventTarget;
+    assert.equal(isHoldToTalkBlockedTarget(hostileTarget), false);
+    assert.equal(shouldBeginHoldToTalk(null as unknown as { key: string }), false);
+    assert.equal(shouldEndHoldToTalk(null as unknown as { key: string }), false);
+    assert.equal(shouldToggleVoiceShortcut(null as unknown as { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }), false);
+    assert.equal(shouldBeginHoldToTalk({ key: " ", isComposing: true }, { querySelector: () => null }), false);
+
+    // Missing preventDefault + throwing start() must not wedge isHolding()
+    let stopCalls = 0;
+    const ctl = createHoldToTalkController({
+      start: () => { throw new Error("mic failed"); },
+      stop: () => { stopCalls++; },
+      isListening: () => false,
+      thresholdMs: 5,
+      getDocument: () => ({ querySelector: () => null }),
+    });
+    ctl.onKeyDown({ key: " ", repeat: false, target: el({ tagName: "DIV" }) } as unknown as KeyboardEvent);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(ctl.isHolding(), false);
+    ctl.onKeyUp({ key: " " } as unknown as KeyboardEvent);
+    assert.equal(stopCalls, 0);
+    ctl.dispose();
+  });
 });

@@ -2,14 +2,37 @@
 
 export type PcmFormat = { sampleRate: number; channels?: number };
 
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const MIN_SAMPLE_RATE = 3000;
+const MAX_SAMPLE_RATE = 384000;
+
 function decodeBase64(b64: string): Uint8Array {
-  if (typeof atob === "function") {
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+  if (typeof b64 !== "string") return new Uint8Array(0);
+  const cleaned = b64.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 === 1 || !BASE64_RE.test(cleaned)) {
+    return new Uint8Array(0);
   }
-  return Uint8Array.from(Buffer.from(b64, "base64"));
+  if (typeof atob === "function") {
+    try {
+      const bin = atob(cleaned);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch {
+      return new Uint8Array(0);
+    }
+  }
+  try {
+    return Uint8Array.from(Buffer.from(cleaned, "base64"));
+  } catch {
+    return new Uint8Array(0);
+  }
+}
+
+function normalizeSampleRate(format?: PcmFormat | null): number {
+  const raw = format && typeof format === "object" ? format.sampleRate : 24000;
+  if (!Number.isFinite(raw) || raw <= 0) return 24000;
+  return Math.min(MAX_SAMPLE_RATE, Math.max(MIN_SAMPLE_RATE, Math.round(raw)));
 }
 
 export class SharedAudioOutput {
@@ -21,14 +44,22 @@ export class SharedAudioOutput {
   private playing = false;
   private onEnded: (() => void) | null = null;
   private htmlAudio: HTMLAudioElement | null = null;
-  private htmlFinish: (() => void) | null = null;
+  private htmlFinish: ((notifyEnded?: boolean) => void) | null = null;
 
   get isPlaying() {
     return this.playing;
   }
 
   setEndedListener(listener: (() => void) | null) {
-    this.onEnded = listener;
+    this.onEnded = typeof listener === "function" ? listener : null;
+  }
+
+  private safeNotifyEnded() {
+    try {
+      this.onEnded?.();
+    } catch {
+      /* ignore listener errors */
+    }
   }
 
   private ensureCtx(sampleRate: number) {
@@ -68,14 +99,14 @@ export class SharedAudioOutput {
   }
 
   async playPcm16(bytes: Uint8Array, format: PcmFormat = { sampleRate: 24000 }) {
+    if (!(bytes instanceof Uint8Array)) return;
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const sampleCount = Math.floor(aligned.byteLength / 2);
     if (sampleCount <= 0) return;
 
     this.stopped = false;
     const myGen = this.generation;
-    const sampleRate =
-      Number.isFinite(format.sampleRate) && format.sampleRate > 0 ? format.sampleRate : 24000;
+    const sampleRate = normalizeSampleRate(format);
     const ctx = this.ensureCtx(sampleRate);
     if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
     if (this.stopped || myGen !== this.generation) return;
@@ -99,7 +130,7 @@ export class SharedAudioOutput {
         this.sources = this.sources.filter((item) => item !== source);
         if (this.sources.length === 0 && !this.htmlAudio) {
           this.playing = false;
-          if (notifyEnded) this.onEnded?.();
+          if (notifyEnded) this.safeNotifyEnded();
         }
         resolve();
       };
@@ -118,13 +149,15 @@ export class SharedAudioOutput {
   }
 
   async playMpegBase64(b64: string) {
+    const bytes = decodeBase64(b64);
+    if (bytes.byteLength === 0) return;
+
     // Stop any previous HTML audio first so its blob URL and pending promise never leak.
     if (this.htmlAudio || this.htmlFinish) {
       this.stopHtmlAudio();
     }
     this.stopped = false;
     const myGen = this.generation;
-    const bytes = decodeBase64(b64);
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const blob = new Blob([copy], { type: "audio/mpeg" });
@@ -133,14 +166,18 @@ export class SharedAudioOutput {
     try {
       audio = new Audio(url);
     } catch (err) {
-      URL.revokeObjectURL(url);
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        /* ignore */
+      }
       throw err;
     }
     this.htmlAudio = audio;
     this.playing = true;
     await new Promise<void>((resolve) => {
       let settled = false;
-      const finish = () => {
+      const finish = (notifyEnded = true) => {
         if (settled) return;
         settled = true;
         audio.onended = null;
@@ -150,18 +187,29 @@ export class SharedAudioOutput {
         if (this.sources.length === 0 && !this.htmlAudio) {
           this.playing = false;
         }
-        URL.revokeObjectURL(url);
-        this.onEnded?.();
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          /* ignore */
+        }
+        if (notifyEnded) this.safeNotifyEnded();
         resolve();
       };
       this.htmlFinish = finish;
       if (this.stopped || myGen !== this.generation) {
-        finish();
+        finish(false);
         return;
       }
-      audio.onended = finish;
-      audio.onerror = finish;
-      audio.play().catch(finish);
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(true);
+      try {
+        const result = audio.play();
+        if (result && typeof (result as Promise<unknown>).catch === "function") {
+          (result as Promise<unknown>).catch(() => finish(true));
+        }
+      } catch {
+        finish(true);
+      }
     });
   }
 
@@ -181,8 +229,11 @@ export class SharedAudioOutput {
       this.htmlAudio = null;
     }
     // Always resolve a pending playMpeg await so Speaking can clear.
-    finish?.();
+    finish?.(false);
     if (this.htmlFinish === finish) this.htmlFinish = null;
+    if (this.sources.length === 0 && !this.htmlAudio) {
+      this.playing = false;
+    }
   }
 
   /** Hard cut used for barge-in / mic stop / Speak cancel. */

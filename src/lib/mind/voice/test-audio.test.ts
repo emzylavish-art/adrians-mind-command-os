@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  decodeWavPcm,
   dictationTranscriptForTestAudio,
   expectedTranscriptForTestAudio,
+  fetchVoiceTestAudioBlob,
   readVoiceTestAudioParam,
+  resampleLinear,
   resolveVoiceTestAudioUrl,
   synthesizeTone,
 } from "./test-audio.ts";
@@ -21,5 +24,38 @@ describe("voice test audio", () => {
     assert.equal(dictationTranscriptForTestAudio("hello"), "hello");
     assert.equal(dictationTranscriptForTestAudio("question"), "What time is it?");
     assert.equal(dictationTranscriptForTestAudio(null), null);
+    assert.equal(expectedTranscriptForTestAudio(123 as unknown as string), null);
+  });
+
+  it("hardens malformed URLs, WAV headers, tone bounds, resample rates, and fetch inputs", async () => {
+    assert.equal(readVoiceTestAudioParam(123 as unknown as string, true), null);
+    assert.equal(resolveVoiceTestAudioUrl("  hello  "), "/voice-test/hello.wav");
+    assert.equal(resolveVoiceTestAudioUrl(""), "");
+    assert.equal(resolveVoiceTestAudioUrl("../secret.wav"), "");
+    assert.equal(resolveVoiceTestAudioUrl("javascript:alert(1)"), "");
+    assert.equal(resolveVoiceTestAudioUrl("data:audio/wav;base64,AA=="), "");
+
+    // Non-ArrayBuffer and RIFF-non-WAVE rejected cleanly
+    assert.throws(() => decodeWavPcm(null as unknown as ArrayBuffer), /Invalid WAV buffer/);
+    const aviBuf = new ArrayBuffer(48);
+    const aviBytes = new Uint8Array(aviBuf);
+    aviBytes.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+    aviBytes.set([0x41, 0x56, 0x49, 0x20], 8); // AVI
+    assert.throws(() => decodeWavPcm(aviBuf), /Not a RIFF WAV/);
+
+    // Non-finite / negative / zero inputs for synthesizeTone and resampleLinear
+    assert.equal(synthesizeTone(24000, -1).length, 0);
+    assert.equal(synthesizeTone(24000, Number.NaN).length, 0);
+    assert.equal(synthesizeTone(Number.NaN, 0.01, Number.NaN).length, 240);
+    assert.equal(resampleLinear(new Float32Array([0.5, -0.5]), 0, 24000).length, 0);
+    assert.equal(resampleLinear(new Float32Array([0.5, -0.5]), 24000, -16000).length, 0);
+    assert.equal(resampleLinear(new Float32Array(0), 24000, 16000).length, 0);
+    const resampled = resampleLinear(new Float32Array([Number.NaN, 0.5, Number.POSITIVE_INFINITY, 0.5]), 24000, 12000);
+    assert.equal(resampled.length, 2);
+    assert.ok(Number.isFinite(resampled[0]) && Number.isFinite(resampled[1]));
+
+    // fetchVoiceTestAudioBlob guards bad raw / traversal / bad fetchImpl
+    assert.equal(await fetchVoiceTestAudioBlob("../bad.wav"), null);
+    assert.equal(await fetchVoiceTestAudioBlob("hello", null as unknown as typeof fetch), null);
   });
 });

@@ -191,4 +191,68 @@ describe("SharedAudioOutput", () => {
       g.Blob = prevBlob;
     }
   });
+
+  it("handles malformed base64, non-Uint8Array PCM, throwing onEnded, and non-Promise Audio.play safely", async () => {
+    const out = new SharedAudioOutput();
+    // Malformed / empty base64 and non-Uint8Array inputs are no-ops
+    await out.playPcm16Base64("!!!not-base64!!!");
+    await out.playPcm16Base64("   ");
+    await out.playPcm16(null as unknown as Uint8Array);
+    await out.playMpegBase64("!!!not-base64!!!");
+    await out.playMpegBase64("");
+    assert.equal(out.isPlaying, false);
+
+    // Non-Promise Audio.play() + throwing onEnded listener + interrupt suppresses onEnded
+    let endedCalls = 0;
+    out.setEndedListener(() => {
+      endedCalls++;
+      throw new Error("boom listener");
+    });
+    const revoked: string[] = [];
+    let activeAudio: { onended: (() => void) | null } | null = null;
+    const AudioStub = class {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        activeAudio = this;
+      }
+      play() {
+        return undefined; // non-Promise play()
+      }
+      pause() {}
+      removeAttribute() {}
+      load() {}
+    };
+    const g = globalThis as unknown as { Audio?: typeof Audio; URL?: typeof URL; Blob?: typeof Blob };
+    const prevAudio = g.Audio;
+    const prevURL = g.URL;
+    const prevBlob = g.Blob;
+    g.Audio = AudioStub as unknown as typeof Audio;
+    g.URL = {
+      createObjectURL: () => "blob:non-promise",
+      revokeObjectURL: (u: string) => { revoked.push(u); },
+    } as unknown as typeof URL;
+    g.Blob = class {
+      constructor(_parts?: unknown[], _opts?: unknown) {}
+    } as unknown as typeof Blob;
+    try {
+      const p1 = out.playMpegBase64(Buffer.from("ID3").toString("base64"));
+      await Promise.resolve();
+      out.interrupt();
+      await p1;
+      assert.equal(endedCalls, 0); // interrupt does not fire onEnded
+
+      const p2 = out.playMpegBase64(Buffer.from("ID3").toString("base64"));
+      await Promise.resolve();
+      (activeAudio as unknown as { onended?: () => void })?.onended?.();
+      await p2;
+      assert.equal(endedCalls, 1); // natural completion fires onEnded and survives throw
+      assert.equal(out.isPlaying, false);
+      assert.equal(revoked.length, 2);
+    } finally {
+      g.Audio = prevAudio;
+      g.URL = prevURL;
+      g.Blob = prevBlob;
+    }
+  });
 });

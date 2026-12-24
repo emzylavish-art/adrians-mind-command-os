@@ -2,12 +2,15 @@
 
 export type VoiceTestAudioKind = "hello" | "tone" | "path";
 
+const MAX_TONE_SECONDS = 60;
+const MAX_SAMPLE_RATE = 384000;
+
 export function readVoiceTestAudioParam(
   search: string | null | undefined,
   isDev: boolean,
 ): string | null {
   if (!isDev) return null;
-  if (!search) return null;
+  if (typeof search !== "string" || !search) return null;
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const raw = params.get("voiceTestAudio");
   if (!raw) return null;
@@ -15,19 +18,31 @@ export function readVoiceTestAudioParam(
 }
 
 export function resolveVoiceTestAudioUrl(raw: string): string {
-  if (raw === "hello") return "/voice-test/hello.wav";
-  if (raw === "question") return "/voice-test/question.wav";
-  if (raw === "tone") return "tone:440";
-  if (raw.startsWith("/") || raw.startsWith("http://") || raw.startsWith("https://")) return raw;
-  return `/voice-test/${raw.replace(/^\.?\/?/, "")}`;
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed === "hello") return "/voice-test/hello.wav";
+  if (trimmed === "question") return "/voice-test/question.wav";
+  if (trimmed === "tone") return "tone:440";
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("data:") || trimmed.includes("..")) {
+    return "";
+  }
+  if (trimmed.startsWith("/") || lower.startsWith("http://") || lower.startsWith("https://")) {
+    return trimmed;
+  }
+  return `/voice-test/${trimmed.replace(/^\.?\/?/, "")}`;
 }
 
 /** Decode a WAV ArrayBuffer into mono Float32 PCM + sample rate. */
 export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; sampleRate: number } {
+  if (!(buffer instanceof ArrayBuffer)) throw new Error("Invalid WAV buffer");
   const view = new DataView(buffer);
   if (view.byteLength < 44) throw new Error("WAV too short");
   const riff = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
   if (riff !== "RIFF") throw new Error("Not a RIFF WAV");
+  const wave = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+  if (wave !== "WAVE") throw new Error("Not a RIFF WAV");
   let offset = 12;
   let sampleRate = 24000;
   let channels = 1;
@@ -39,6 +54,9 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
     const size = view.getUint32(offset + 4, true);
     offset += 8;
     if (id === "fmt ") {
+      if (size < 16 || offset + 16 > view.byteLength) {
+        throw new Error("Truncated WAV fmt chunk");
+      }
       channels = view.getUint16(offset + 2, true);
       sampleRate = view.getUint32(offset + 4, true);
       bits = view.getUint16(offset + 14, true);
@@ -49,11 +67,16 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
       dataBytes = Math.min(size > 0 ? size : remaining, remaining);
       break;
     }
-    offset += size + (size % 2);
+    const advance = size + (size % 2);
+    if (!Number.isFinite(advance) || advance < 0 || offset + advance > view.byteLength) {
+      break;
+    }
+    offset += advance;
   }
   if (dataOffset < 0) throw new Error("WAV missing data chunk");
+  if (sampleRate <= 0) throw new Error("Invalid WAV sample rate");
   const bytesPerFrame = (bits / 8) * channels;
-  if (bytesPerFrame <= 0) throw new Error("Invalid WAV format");
+  if (channels <= 0 || bytesPerFrame <= 0) throw new Error("Invalid WAV format");
   const frameCount = Math.floor(dataBytes / bytesPerFrame);
   const maxFrames = Math.floor((view.byteLength - dataOffset) / bytesPerFrame);
   const n = Math.min(frameCount, maxFrames);
@@ -74,27 +97,41 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
 
 /** Synthesize a short mono tone (Float32). */
 export function synthesizeTone(sampleRate = 24000, seconds = 1.2, hz = 440): Float32Array {
-  const n = Math.floor(sampleRate * seconds);
+  const safeRate =
+    Number.isFinite(sampleRate) && sampleRate > 0
+      ? Math.min(MAX_SAMPLE_RATE, Math.round(sampleRate))
+      : 24000;
+  if (!Number.isFinite(seconds) || seconds <= 0) return new Float32Array(0);
+  const safeSeconds = Math.min(MAX_TONE_SECONDS, seconds);
+  const safeHz = Number.isFinite(hz) && hz >= 0 ? hz : 440;
+  const n = Math.floor(safeRate * safeSeconds);
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const t = i / sampleRate;
-    const env = Math.min(1, t * 8) * Math.min(1, (seconds - t) * 8);
-    out[i] = Math.sin(2 * Math.PI * hz * t) * 0.35 * env;
+    const t = i / safeRate;
+    const env = Math.min(1, t * 8) * Math.min(1, (safeSeconds - t) * 8);
+    out[i] = Math.sin(2 * Math.PI * safeHz * t) * 0.35 * env;
   }
   return out;
 }
 
 export function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {
+  if (!(input instanceof Float32Array) || input.length === 0) return new Float32Array(0);
+  if (!Number.isFinite(fromRate) || !Number.isFinite(toRate) || fromRate <= 0 || toRate <= 0) {
+    return new Float32Array(0);
+  }
   if (fromRate === toRate) return input;
   const ratio = fromRate / toRate;
   const outLen = Math.floor(input.length / ratio);
+  if (!Number.isFinite(outLen) || outLen <= 0) return new Float32Array(0);
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const src = i * ratio;
     const i0 = Math.floor(src);
     const i1 = Math.min(input.length - 1, i0 + 1);
     const frac = src - i0;
-    out[i] = input[i0]! * (1 - frac) + input[i1]! * frac;
+    const s0 = Number.isFinite(input[i0]) ? input[i0]! : 0;
+    const s1 = Number.isFinite(input[i1]) ? input[i1]! : 0;
+    out[i] = s0 * (1 - frac) + s1 * frac;
   }
   return out;
 }
@@ -105,8 +142,9 @@ export function resampleLinear(input: Float32Array, fromRate: number, toRate: nu
  */
 /** Honest named-clip transcripts shared by dictation + realtime testAudio. */
 export function expectedTranscriptForTestAudio(raw: string | null | undefined): string | null {
-  if (!raw) return null;
+  if (typeof raw !== "string" || !raw) return null;
   const key = raw.trim().toLowerCase();
+  if (!key) return null;
   if (key === "hello") return "hello";
   if (key === "question") return "What time is it?";
   if (key === "tone") return "tone";
@@ -125,8 +163,9 @@ export async function fetchVoiceTestAudioBlob(
   raw: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ blob: Blob; mime: string } | null> {
+  if (typeof raw !== "string" || !raw.trim() || typeof fetchImpl !== "function") return null;
   const url = resolveVoiceTestAudioUrl(raw);
-  if (url.startsWith("tone:")) return null;
+  if (!url || url.startsWith("tone:")) return null;
   try {
     const res = await fetchImpl(url);
     if (!res.ok) return null;

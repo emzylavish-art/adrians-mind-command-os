@@ -9,7 +9,7 @@ export const HOLD_TO_TALK_KEY = " ";
  * ARIA roles that use Space as the native activation / control key.
  * Holding Space on these must never open the mic (H14).
  */
-export const HOLD_TO_TALK_BLOCKED_ROLES = [
+export const HOLD_TO_TALK_BLOCKED_ROLES = Object.freeze([
   "tab",
   "option",
   "menuitem",
@@ -29,7 +29,7 @@ export const HOLD_TO_TALK_BLOCKED_ROLES = [
   "summary",
   "searchbox",
   "textbox",
-] as const;
+] as const);
 
 const BLOCKED_ROLE_SET = new Set<string>(HOLD_TO_TALK_BLOCKED_ROLES);
 
@@ -39,15 +39,20 @@ export const HOLD_TO_TALK_BLOCKED_CLOSEST =
 
 function tagNameOf(target: EventTarget | null): string {
   if (!target || typeof target !== "object") return "";
-  const el = target as { tagName?: unknown; nodeName?: unknown };
-  const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
-  return raw.toUpperCase();
+  try {
+    const el = target as { tagName?: unknown; nodeName?: unknown };
+    const raw = typeof el.tagName === "string" ? el.tagName : typeof el.nodeName === "string" ? el.nodeName : "";
+    return raw.toUpperCase();
+  } catch {
+    return "";
+  }
 }
 
 function roleOf(el: { getAttribute?: (name: string) => string | null }): string {
   if (typeof el.getAttribute !== "function") return "";
   try {
-    return (el.getAttribute("role") || "").trim().toLowerCase();
+    const raw = el.getAttribute("role");
+    return typeof raw === "string" ? raw.trim().toLowerCase() : "";
   } catch {
     return "";
   }
@@ -81,7 +86,11 @@ export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
     closest?: (selector: string) => unknown;
     getAttribute?: (name: string) => string | null;
   };
-  if (el.isContentEditable === true) return true;
+  try {
+    if (el.isContentEditable === true) return true;
+  } catch {
+    /* ignore hostile getter */
+  }
   const ownRole = roleOf(el);
   if (ownRole && BLOCKED_ROLE_SET.has(ownRole)) return true;
   if (typeof el.closest === "function") {
@@ -95,18 +104,26 @@ export function isHoldToTalkBlockedTarget(target: EventTarget | null): boolean {
 }
 
 export function isHoldToTalkSpaceKey(event: { key?: string; code?: string }): boolean {
-  return event.key === " " || event.key === "Spacebar" || event.code === "Space";
+  if (!event || typeof event !== "object") return false;
+  try {
+    const key = typeof event.key === "string" ? event.key : "";
+    const code = typeof event.code === "string" ? event.code : "";
+    return key === " " || key === "Spacebar" || code === "Space";
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Returns whether a keydown should begin hold-to-talk.
- * Ignores auto-repeat, ARIA/editable targets, open modals, and Ctrl+Shift+V.
+ * Ignores auto-repeat, IME composition, ARIA/editable targets, open modals, and Ctrl+Shift+V.
  */
 export function shouldBeginHoldToTalk(
   event: {
     key: string;
     code?: string;
     repeat?: boolean;
+    isComposing?: boolean;
     ctrlKey?: boolean;
     metaKey?: boolean;
     altKey?: boolean;
@@ -115,6 +132,8 @@ export function shouldBeginHoldToTalk(
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
+  if (!event || typeof event !== "object") return false;
+  if (event.isComposing) return false;
   if (matchesVoiceToggleShortcut({
     key: event.key,
     shiftKey: !!event.shiftKey,
@@ -162,6 +181,7 @@ export function shouldToggleVoiceShortcut(
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
+  if (!event || typeof event !== "object") return false;
   if (!matchesVoiceToggleShortcut(event)) return false;
   if (isEditableKeyboardTarget(event.target ?? null)) return false;
   if (isVoiceModalOpen(doc)) return false;
@@ -231,7 +251,13 @@ export function createHoldToTalkController(input: {
     thresholdTimer = setTimeout(() => {
       thresholdTimer = null;
       if (disposed || !armed || downAt == null) return;
-      const elapsed = now() - downAt;
+      const current = now();
+      if (!Number.isFinite(current)) {
+        cancelPending();
+        holdStarted = false;
+        return;
+      }
+      const elapsed = current - downAt;
       if (!heldLongEnough(downAt, downAt + elapsed, threshold)) {
         const remaining = threshold - elapsed;
         if (retriesLeft > 0 && Number.isFinite(remaining) && remaining > 0) {
@@ -249,7 +275,13 @@ export function createHoldToTalkController(input: {
         return;
       }
       holdStarted = true;
-      if (!input.isListening()) input.start();
+      if (!input.isListening()) {
+        try {
+          input.start();
+        } catch {
+          holdStarted = false;
+        }
+      }
     }, delayMs);
   };
 
@@ -258,16 +290,19 @@ export function createHoldToTalkController(input: {
       if (disposed) return;
       if (!shouldBeginHoldToTalk(event, getDocument())) return;
       if (downAt != null) return;
-      event.preventDefault();
-      downAt = now();
+      const startedAt = now();
+      if (!Number.isFinite(startedAt)) return;
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      downAt = startedAt;
       armed = true;
       holdStarted = false;
       scheduleCheck(threshold, 3);
     },
     onKeyUp(event) {
+      if (disposed) return;
       if (!shouldEndHoldToTalk(event)) return;
       if (!armed) return;
-      event.preventDefault();
+      if (typeof event.preventDefault === "function") event.preventDefault();
       const started = holdStarted;
       cancelPending();
       holdStarted = false;
