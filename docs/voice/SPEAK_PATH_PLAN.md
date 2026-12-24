@@ -2784,3 +2784,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 404.0 ms, `pipecat_ws` 18.2 ms, `whisper_loop` 3.8 ms, `xai_realtime` 0.9 ms, `whisper_loop_fast` 48.8 ms).
 - **Honest scope note**: Cycle 508 unit tests run in Node with synthetic speaker/socket/probe fakes (no real hardware mic/speaker); the live loopback tests inside the 146-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 11.7% < 90%; not pushed).
+
+### Cycle 509 — `live-speak-control.tsx`, `mode-store.ts`, `voices.ts` & `settings.ts` Hardening (Safe `localStorage`, Subscriber Isolation, Strict JSON Validation & Non-Finite Clamp)
+- **Problem**:
+  - `src/components/mind/voice-ui/live-speak-control.tsx`: `clampLevel()` checked `Number.isNaN(n)` rather than `!Number.isFinite(n)`, allowing `+Infinity` to clamp to `1` instead of `0`.
+  - `src/lib/mind/voice/mode-store.ts`: direct `localStorage` access in `hydrateVoiceModeStore()` and `setVoiceModeStore()` threw uncaught `SecurityError` in sandboxed iframes / strict privacy browsers; `emit()` did not snapshot listeners or isolate throwing subscribers; cross-tab `StorageEvent` ignored `event.key === null` (`localStorage.clear()`), leaving `current` stale; `setVoiceModeStore()` did not normalize invalid runtime values through `parseVoiceMode()`.
+  - `src/lib/mind/voice/voices.ts`: `readStoredVoiceChoice()` wrote `"eve"` to `localStorage` on every pure read when the key was unset (`raw === null`), and `resolveXaiVoiceId()` did not validate an invalid runtime `fallback`.
+  - `src/lib/mind/voice/settings.ts`: `loadVoiceSettings()` blindly spread parsed JSON (`{ ...DEFAULT_VOICE_SETTINGS, ...parsed }`), allowing arrays (`"[1,2]"`), invalid enum strings, wrong primitive types, and arbitrary extra keys from corrupt storage to poison `VoiceSettings`.
+- **Changes**:
+  - `src/components/mind/voice-ui/live-speak-control.tsx`: Tightened `clampLevel()` to reject all non-finite values (`!Number.isFinite(n)` → `0`).
+  - `src/lib/mind/voice/mode-store.ts`: Added `getSafeLocalStorage()`, snapshot + `try/catch` subscriber isolation in `emit()`, `event.key === null` reset handling in `bindStorage()`, and `parseVoiceMode()` normalization in `setVoiceModeStore()`.
+  - `src/lib/mind/voice/voices.ts`: Restricted `readStoredVoiceChoice()` storage rewrite to corrupt non-null values (`raw != null && raw !== resolved`) and guarded `resolveXaiVoiceId()` fallback against invalid runtime values.
+  - `src/lib/mind/voice/settings.ts`: Validated parsed JSON is a plain non-array object and allowlist/type-checked every `VoiceSettings` field in `loadVoiceSettings()`.
+- **Tests**:
+  - `mode-store.test.ts` (+4), `voices.test.ts` (+2), `settings.test.ts` (+2) — 8 new deterministic unit tests.
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice/mode.test.ts src/lib/mind/voice/mode-store.test.ts src/lib/mind/voice/voices.test.ts src/lib/mind/voice/settings.test.ts src/lib/mind/voice/attack-pass.test.ts`: **33/33 passed across 5 suites in 0.54 s** (0 failures).
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice-live/transport-selector.test.ts`: passed (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 687.5 ms, `pipecat_ws` 21.5 ms, `whisper_loop` 3.0 ms, `xai_realtime` 0.5 ms, `whisper_loop_fast` 205.3 ms).
+- **Honest scope note**: Cycle 509 unit tests run in Node with synthetic storage/window/socket fakes (no real browser hardware mic/speaker); the live loopback tests in `transport-selector.test.ts` run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 12% < 90%; not pushed).

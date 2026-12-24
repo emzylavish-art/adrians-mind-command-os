@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { VOICE_MODE_STORAGE_KEY } from "./mode.ts";
+import { VOICE_MODE_STORAGE_KEY, type VoiceRoutingMode } from "./mode.ts";
 import {
   getVoiceMode,
   hydrateVoiceModeStore,
@@ -45,5 +45,83 @@ describe("voice mode store (single source of truth)", () => {
     setVoiceModeStore("orchestrator", storage);
     assert.equal(home(), "orchestrator");
     assert.equal(thread(), "orchestrator");
+  });
+
+  it("survives throwing localStorage getter without crashing hydrate or set", () => {
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: blocked in sandboxed iframe");
+      },
+    });
+    try {
+      assert.equal(hydrateVoiceModeStore(), "direct");
+      assert.equal(setVoiceModeStore("orchestrator"), "orchestrator");
+      assert.equal(getVoiceMode(), "orchestrator");
+    } finally {
+      if (prevDesc) {
+        Object.defineProperty(globalThis, "localStorage", prevDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+    }
+  });
+
+  it("isolates throwing subscribers so later listeners still stay in sync", () => {
+    const storage = memoryStorage();
+    hydrateVoiceModeStore(storage);
+    const seen: string[] = [];
+    const unsubBad = subscribeVoiceMode(() => {
+      throw new Error("subscriber boom");
+    });
+    const unsubGood = subscribeVoiceMode(() => {
+      seen.push(getVoiceMode());
+    });
+    try {
+      setVoiceModeStore("orchestrator", storage);
+      assert.deepEqual(seen, ["orchestrator"]);
+    } finally {
+      unsubBad();
+      unsubGood();
+    }
+  });
+
+  it("normalizes invalid runtime mode values to direct", () => {
+    const storage = memoryStorage();
+    hydrateVoiceModeStore(storage);
+    const result = setVoiceModeStore("bogus" as unknown as VoiceRoutingMode, storage);
+    assert.equal(result, "direct");
+    assert.equal(getVoiceMode(), "direct");
+    assert.equal(storage._map.get(VOICE_MODE_STORAGE_KEY), "direct");
+  });
+
+  it("resets mode to direct on cross-tab localStorage.clear() (StorageEvent with key === null)", () => {
+    const listeners: Array<(e: { key: string | null; newValue: string | null }) => void> = [];
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      addEventListener(type: string, fn: (e: { key: string | null; newValue: string | null }) => void) {
+        if (type === "storage") listeners.push(fn);
+      },
+    };
+    const storage = memoryStorage({ [VOICE_MODE_STORAGE_KEY]: "orchestrator" });
+    const seen: string[] = [];
+    let unsub: (() => void) | undefined;
+    try {
+      hydrateVoiceModeStore(storage);
+      assert.equal(getVoiceMode(), "orchestrator");
+      unsub = subscribeVoiceMode(() => seen.push(getVoiceMode()));
+      assert.ok(listeners.length >= 1, "expected storage listener to be bound");
+      for (const fn of listeners) fn({ key: null, newValue: null });
+      assert.equal(getVoiceMode(), "direct");
+      assert.deepEqual(seen, ["direct"]);
+    } finally {
+      unsub?.();
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 });

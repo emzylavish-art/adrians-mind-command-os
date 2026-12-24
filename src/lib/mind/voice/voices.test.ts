@@ -9,16 +9,19 @@ import {
   readStoredVoiceChoice,
   resolveXaiVoiceId,
   writeStoredVoiceChoice,
+  type XaiBuiltinVoice,
 } from "./voices.ts";
 
 function memoryStorage(seed: Record<string, string> = {}) {
-  const map = new Map(Object.entries(seed));
+  const map = new Map<string, string>(Object.entries(seed));
   return {
     _map: map,
+    writes: 0,
     getItem(key: string) {
       return map.has(key) ? map.get(key)! : null;
     },
     setItem(key: string, value: string) {
+      this.writes += 1;
       map.set(key, value);
     },
   };
@@ -44,5 +47,17 @@ describe("xAI voice picker allowlist", () => {
     assert.equal(storage._map.get(VOICE_CHOICE_STORAGE_KEY), "eve");
     assert.equal(writeStoredVoiceChoice("leo", storage), "leo");
     assert.equal(storage._map.get(VOICE_CHOICE_STORAGE_KEY), "leo");
+  });
+
+  it("does not write to empty storage on pure read", () => {
+    const storage = memoryStorage();
+    assert.equal(readStoredVoiceChoice(storage), "eve");
+    assert.equal(storage.writes, 0);
+    assert.equal(storage._map.has(VOICE_CHOICE_STORAGE_KEY), false);
+  });
+
+  it("guards invalid runtime fallback in resolveXaiVoiceId", () => {
+    assert.equal(resolveXaiVoiceId("invalid", "also-invalid" as unknown as XaiBuiltinVoice), DEFAULT_XAI_VOICE);
+    assert.equal(resolveXaiVoiceId("invalid", "ara"), "ara");
   });
 });

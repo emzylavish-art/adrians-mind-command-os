@@ -54,7 +54,7 @@ export function isAllowedXaiVoice(value: unknown): value is XaiBuiltinVoice {
 /** Server/client allowlist: unknown or corrupt → default eve. */
 export function resolveXaiVoiceId(raw: unknown, fallback: XaiBuiltinVoice = DEFAULT_XAI_VOICE): XaiBuiltinVoice {
   if (isAllowedXaiVoice(raw)) return raw;
-  return fallback;
+  return isAllowedXaiVoice(fallback) ? fallback : DEFAULT_XAI_VOICE;
 }
 
 export function readStoredVoiceChoice(storage: Pick<Storage, "getItem" | "setItem"> | null | undefined): XaiBuiltinVoice {
@@ -66,7 +66,7 @@ export function readStoredVoiceChoice(storage: Pick<Storage, "getItem" | "setIte
     return DEFAULT_XAI_VOICE;
   }
   const resolved = resolveXaiVoiceId(raw);
-  if (raw !== resolved) {
+  if (raw != null && raw !== resolved) {
     try {
       storage.setItem(VOICE_CHOICE_STORAGE_KEY, resolved);
     } catch {

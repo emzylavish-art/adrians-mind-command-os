@@ -33,7 +33,7 @@ const LABELS: Record<LiveSpeakState, string> = {
 };
 
 function clampLevel(n: number | undefined): number {
-  if (typeof n !== "number" || Number.isNaN(n)) return 0;
+  if (typeof n !== "number" || !Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(1, n));
 }
 

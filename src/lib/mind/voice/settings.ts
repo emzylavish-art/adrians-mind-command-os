@@ -25,12 +25,42 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   voiceId: "eve",
 };
 
+const VALID_PERSONALITIES = new Set<VoicePersonality>(["new", "adrian", "assistant", "therapist"]);
+const VALID_ACTIVATIONS = new Set<VoiceActivation>(["default", "isolation", "push_to_talk"]);
+const VALID_SPEEDS = new Set<VoiceSpeed>(["slow", "normal", "fast"]);
+const VALID_VOICE_IDS = new Set<VoiceSettings["voiceId"]>(["eve", "ara", "default"]);
+
 export function loadVoiceSettings(storage: Pick<Storage, "getItem"> | null | undefined): VoiceSettings {
   try {
     const raw = storage?.getItem(VOICE_SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_VOICE_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<VoiceSettings>;
-    return { ...DEFAULT_VOICE_SETTINGS, ...parsed };
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { ...DEFAULT_VOICE_SETTINGS };
+    }
+    const obj = parsed as Record<string, unknown>;
+    return {
+      personality:
+        typeof obj.personality === "string" && VALID_PERSONALITIES.has(obj.personality as VoicePersonality)
+          ? (obj.personality as VoicePersonality)
+          : DEFAULT_VOICE_SETTINGS.personality,
+      activation:
+        typeof obj.activation === "string" && VALID_ACTIVATIONS.has(obj.activation as VoiceActivation)
+          ? (obj.activation as VoiceActivation)
+          : DEFAULT_VOICE_SETTINGS.activation,
+      speed:
+        typeof obj.speed === "string" && VALID_SPEEDS.has(obj.speed as VoiceSpeed)
+          ? (obj.speed as VoiceSpeed)
+          : DEFAULT_VOICE_SETTINGS.speed,
+      audioSource: typeof obj.audioSource === "string" ? obj.audioSource : DEFAULT_VOICE_SETTINGS.audioSource,
+      microphoneId: typeof obj.microphoneId === "string" ? obj.microphoneId : DEFAULT_VOICE_SETTINGS.microphoneId,
+      openInVoiceMode:
+        typeof obj.openInVoiceMode === "boolean" ? obj.openInVoiceMode : DEFAULT_VOICE_SETTINGS.openInVoiceMode,
+      voiceId:
+        typeof obj.voiceId === "string" && VALID_VOICE_IDS.has(obj.voiceId as VoiceSettings["voiceId"])
+          ? (obj.voiceId as VoiceSettings["voiceId"])
+          : DEFAULT_VOICE_SETTINGS.voiceId,
+    };
   } catch {
     return { ...DEFAULT_VOICE_SETTINGS };
   }

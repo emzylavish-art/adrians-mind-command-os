@@ -27,6 +27,32 @@ describe("voice settings", () => {
     assert.equal(loaded.microphoneId, "");
   });
 
+  it("rejects non-object JSON payloads (null, array, primitives) cleanly", () => {
+    for (const raw of ["null", "[1,2,3]", "123", '"hello"', "true"]) {
+      const storage = { getItem: () => raw };
+      assert.deepEqual(loadVoiceSettings(storage), DEFAULT_VOICE_SETTINGS);
+    }
+  });
+
+  it("sanitizes invalid enum values, wrong field types, and unknown keys", () => {
+    const storage = {
+      getItem: () =>
+        JSON.stringify({
+          personality: "evil",
+          activation: 42,
+          speed: "warp",
+          audioSource: null,
+          microphoneId: 999,
+          openInVoiceMode: "yes",
+          voiceId: "bogus",
+          injectedKey: "nope",
+        }),
+    };
+    const loaded = loadVoiceSettings(storage);
+    assert.deepEqual(loaded, DEFAULT_VOICE_SETTINGS);
+    assert.equal("injectedKey" in loaded, false);
+  });
+
   it("labels unused prefs until live voice is connected", () => {
     assert.match(unusedUntilLiveNotice(), /not used until live voice/i);
   });
