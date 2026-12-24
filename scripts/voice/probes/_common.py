@@ -246,6 +246,8 @@ def auth_headers() -> dict[str, str]:
     key = os.environ.get(KEY_ENV, "").strip()
     if not key:
         raise ValueError(f"{KEY_ENV} is not set")
+    if any(c in key for c in ("\r", "\n")):
+        raise ValueError(f"{KEY_ENV} must not contain CR/LF characters")
     return {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",

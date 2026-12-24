@@ -30,7 +30,7 @@ import time
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import KEY_ENV, fail, key_present, ok, skip  # noqa: E402
+from _common import KEY_ENV, auth_headers, fail, key_present, ok, skip  # noqa: E402
 
 _ADAPTER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "server", "xai_realtime"))
 sys.path.insert(0, _ADAPTER_DIR)
@@ -93,6 +93,8 @@ def _resolve_endpoint(url: str | None = None) -> str:
     cleaned = raw.strip()
     if not cleaned:
         return DEFAULT_ENDPOINT
+    if any(c in cleaned for c in ("\r", "\n")):
+        raise ValueError(f"XAI_REALTIME_URL must not contain CR/LF characters, got {cleaned!r}")
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
         raise ValueError(f"XAI_REALTIME_URL must be a valid ws:// or wss:// URL, got {cleaned!r}")
@@ -153,10 +155,10 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 raw = await asyncio.wait_for(ws.recv(), timeout=max(0.01, deadline - _read_clock(clock)))
             except asyncio.TimeoutError:
                 break
-            if isinstance(raw, (bytes, bytearray)):
+            if isinstance(raw, (bytes, bytearray, memoryview)):
                 try:
-                    raw = raw.decode("utf-8")
-                except UnicodeDecodeError:
+                    raw = bytes(raw).decode("utf-8")
+                except (UnicodeDecodeError, ValueError):
                     m["ignored_frames"] = m.get("ignored_frames", 0) + 1
                     continue
             try:
@@ -191,7 +193,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 elif now - t["first_audio"] >= BARGE_AFTER_AUDIO_MS / 1000:
                     tb = _read_clock(clock)
                     outs = adapter.on_speak_event({"type": "bargein", "source": "probe"})
-                    barge_ms = _safe_round((_read_clock(clock) - tb) * 1000.0, 4)
+                    barge_ms = _safe_round(max(0.0, (_read_clock(clock) - tb) * 1000.0), 4)
                     if barge_ms is not None:
                         m["bargein_to_cancel_sent_ms"] = barge_ms
                     for out in outs:
@@ -199,7 +201,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                     if outs:
                         t["cancel_sent"] = _read_clock(clock)
             if typ in ("response.done", "response.cancelled") and "cancel_sent" in t:
-                cancel_ms = _safe_round((now - t["cancel_sent"]) * 1000.0, 1)
+                cancel_ms = _safe_round(max(0.0, (now - t["cancel_sent"]) * 1000.0), 1)
                 if cancel_ms is not None:
                     m["cancel_to_done_ms"] = cancel_ms
                 break
@@ -215,7 +217,7 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
         except Exception:
             pass
     if "speech_stopped" in t and "first_audio" in t:
-        v2v_ms = _safe_round((t["first_audio"] - t["speech_stopped"]) * 1000.0, 1)
+        v2v_ms = _safe_round(max(0.0, (t["first_audio"] - t["speech_stopped"]) * 1000.0), 1)
         if v2v_ms is not None:
             m["v2v_ms"] = v2v_ms
     m["adapter_v2v_ms"] = _safe_round(adapter.v2v_ms, 1)
@@ -226,13 +228,13 @@ async def _live(pcm: bytes, endpoint: str | None = None) -> dict:
     import websockets
 
     resolved = _resolve_endpoint(endpoint)
-    headers = {"Authorization": f"Bearer {os.environ[KEY_ENV].strip()}"}
+    headers = {"Authorization": auth_headers()["Authorization"]}
     t0 = time.perf_counter()
     try:
         ws = await websockets.connect(resolved, additional_headers=headers, open_timeout=10)
     except TypeError:  # older websockets
         ws = await websockets.connect(resolved, extra_headers=headers, open_timeout=10)
-    connect_ms = _safe_round((time.perf_counter() - t0) * 1000.0, 1)
+    connect_ms = _safe_round(max(0.0, (time.perf_counter() - t0) * 1000.0), 1)
     try:
         m = await run_session(ws, pcm)
     finally:
@@ -254,8 +256,11 @@ def main() -> int:
         return skip(PROBE, f"{KEY_ENV} absent on box — live xai_realtime session not opened", base)
     if not clip or not os.path.isfile(clip):
         return skip(PROBE, "VS_PROBE_PCM (raw PCM16 mono 24 kHz speech clip) not provided — live session not opened", base)
-    with open(clip, "rb") as f:
-        pcm = f.read()
+    try:
+        with open(clip, "rb") as f:
+            pcm = f.read()
+    except OSError as e:
+        return fail(PROBE, f"OSError: {e}")
     if len(pcm) == 0 or len(pcm) % 2 != 0:
         return fail(PROBE, f"VS_PROBE_PCM must be non-empty even-length PCM16 bytes, got {len(pcm)} bytes")
     try:

@@ -149,3 +149,113 @@ def test_cycle552_live_xai_endpoint_pcm_non_dict_error_and_clock_guards(monkeypa
     payload2 = json.loads(capsys.readouterr().out)
     assert payload2["status"] == "FAIL"
     assert "even-length" in payload2["error"]
+
+def test_cycle562_live_xai_crlf_auth_memoryview_clock_clamp_and_io_guards(monkeypatch, tmp_path, capsys):
+    import pytest
+    import _common
+
+    # auth_headers rejects CR/LF in XAI_VOICE_API_KEY without echoing the secret
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "sk-secret\r\nX-Inject: 1")
+    with pytest.raises(ValueError) as exc_info:
+        _common.auth_headers()
+    assert "CR/LF" in str(exc_info.value)
+    assert "sk-secret" not in str(exc_info.value)
+
+    # _resolve_endpoint rejects CR/LF injection in XAI_REALTIME_URL
+    for bad_url in (
+        "wss://api.x.ai/v1/realtime\r\nX-Inject: 1",
+        "wss://api.x.ai/v1/realtime\nfoo",
+    ):
+        with pytest.raises(ValueError):
+            probe._resolve_endpoint(bad_url)
+
+    # run_session decodes memoryview JSON frames, ignores released memoryview, and clamps negative deltas
+    class MemoryviewAndJitterWS:
+        def __init__(self):
+            self.sent = []
+            mv_released = memoryview(b'{"type": "ignored"}')
+            mv_released.release()
+            self._frames = [
+                mv_released,
+                memoryview(b'{"type": "input_audio_buffer.speech_stopped"}'),
+                memoryview(b'{"type": "response.output_audio.delta", "delta": "AAAA"}'),
+                memoryview(b'{"type": "response.output_audio.delta", "delta": "BBBB"}'),
+                memoryview(b'{"type": "response.done"}'),
+            ]
+
+        async def send(self, payload):
+            self.sent.append(payload)
+
+        async def recv(self):
+            if self._frames:
+                return self._frames.pop(0)
+            await asyncio.sleep(0.05)
+            return '{"type": "response.done"}'
+
+    # Frame-driven clock that steps backward across speech_stopped -> first_audio,
+    # during bargein, and before response.done so every delta clamp is exercised.
+    class JitterClock:
+        def __init__(self):
+            self.t = 10.0
+            self.after_barge_read = False
+
+        def __call__(self):
+            val = self.t
+            if self.after_barge_read:
+                self.t -= 0.05
+            return val
+
+    jclock = JitterClock()
+
+    class TimedMemoryviewWS(MemoryviewAndJitterWS):
+        async def recv(self):
+            frame = await super().recv()
+            if isinstance(frame, memoryview):
+                try:
+                    raw = bytes(frame)
+                except ValueError:
+                    return frame
+                if b"speech_stopped" in raw:
+                    jclock.t = 10.5
+                elif b"AAAA" in raw:
+                    jclock.t = 10.2  # earlier than speech_stopped -> v2v_ms clamps to 0.0
+                elif b"BBBB" in raw:
+                    jclock.t = 10.6  # >= 0.3s after first_audio (10.2) -> triggers barge-in
+                    jclock.after_barge_read = True  # ticks backward during barge-in & done
+                elif b"response.done" in raw:
+                    jclock.t = 10.0  # earlier than cancel_sent -> cancel_to_done_ms clamps to 0.0
+            return frame
+
+    ws = TimedMemoryviewWS()
+    metrics = asyncio.run(probe.run_session(ws, b"\x00\x00" * 480, clock=jclock, pace=False))
+    assert metrics.get("ignored_frames") == 1
+    assert metrics.get("v2v_ms") == 0.0
+    assert metrics.get("bargein_to_cancel_sent_ms") == 0.0
+    assert metrics.get("cancel_to_done_ms") == 0.0
+
+    # _live rejects CR/LF key via auth_headers before opening a socket
+    with pytest.raises(ValueError) as live_exc:
+        asyncio.run(probe._live(b"\x00\x00", endpoint="wss://api.x.ai/v1/realtime"))
+    assert "CR/LF" in str(live_exc.value)
+    assert "sk-secret" not in str(live_exc.value)
+
+    # main() returns FAIL JSON cleanly when clip file cannot be opened (OSError)
+    clip = tmp_path / "unreadable.pcm"
+    clip.write_bytes(b"\x00\x00")
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "sk-valid-test-key")
+    monkeypatch.setenv("VS_PROBE_PCM", str(clip))
+    monkeypatch.delenv("XAI_REALTIME_URL", raising=False)
+    real_open = open
+
+    def failing_open(path, *args, **kwargs):
+        if str(path) == str(clip):
+            raise PermissionError("permission denied")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", failing_open)
+    rc = probe.main()
+    assert rc == 1
+    out = capsys.readouterr().out
+    payload = json.loads(out)
+    assert payload["status"] == "FAIL"
+    assert "OSError" in payload["error"]

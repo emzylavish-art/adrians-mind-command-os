@@ -3579,3 +3579,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 502.7 ms, `pipecat_ws`: 16.5 ms, `whisper_loop`: 3.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 231.6 ms).
 - **Honest scope note**: Cycle 561 tests run locally on Python core probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.3% < 90%; not pushed).
+
+### Cycle 562 (2026-12-24) — Harden Live xAI Realtime Probe & Auth Header CRLF, Memoryview, Clock-Clamp & I/O Guards
+- **Fixes**:
+  1. `scripts/voice/probes/_common.py`:
+     - Rejected CR/LF characters in `auth_headers()` for `XAI_VOICE_API_KEY` with a redacted `ValueError` (never echoing the secret).
+  2. `scripts/voice/probes/live_xai_realtime_probe.py`:
+     - Rejected CR/LF characters in `_resolve_endpoint()` for `XAI_REALTIME_URL`.
+     - Extended `run_session()` frame decoding to accept `memoryview` alongside `bytes`/`bytearray` (converting via `bytes(raw).decode("utf-8")` and counting released/invalid buffers in `ignored_frames`).
+     - Clamped elapsed timing deltas (`v2v_ms`, `bargein_to_cancel_sent_ms`, `cancel_to_done_ms`, and `connect_ms`) to `>= 0.0` so backward clock jitter or out-of-order server events cannot trip `_validate_timings()` in `ok()`.
+     - Routed `_live()` Authorization header construction through `auth_headers()` so blank or CR/LF keys fail consistently before opening a WebSocket.
+     - Wrapped `open(clip, "rb")` in `main()` with `try ... except OSError` so unreadable clip paths return structured `FAIL` JSON instead of an uncaught traceback.
+- **Tests**:
+  - Added `test_cycle562_live_xai_crlf_auth_memoryview_clock_clamp_and_io_guards` (`scripts/voice/probes/test_live_xai_realtime_probe.py`).
+  - Targeted suites (`test_core_probes.py` + `test_live_xai_realtime_probe.py`): **20/20 passed in 0.34 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 512.7 ms, `pipecat_ws`: 14.4 ms, `whisper_loop`: 2.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 70.6 ms).
+- **Honest scope note**: Cycle 562 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.4% < 90%; not pushed).
