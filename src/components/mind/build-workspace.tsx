@@ -378,10 +378,11 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   async function runFileOperation(operation: "list" | "read" | "write" | "search" | "rename" | "delete", path?: string, content?: string, extra?: { query?: string; cursor?: string; to?: string; confirm?: boolean; workspace?: string; cwd?: string; expectedMissing?: boolean; expectedContent?: string }): Promise<FileResult | null> {
     const paging = operation === "list" || operation === "search";
     const scope = filePageScope.current;
-    const current = () => mounted.current && (!paging || filePageScope.current === scope);
-    const report = (message: unknown) => {
+    const scopeBound = paging || operation === "read";
+    const current = () => mounted.current && (!scopeBound || filePageScope.current === scope);
+    const report = (message: unknown, retryable = true) => {
       const text = typeof message === "string" && message.trim() ? message : "File operation could not be confirmed.";
-      if (paging && current()) throw new WorkFilePageError(text);
+      if (paging && current()) throw new WorkFilePageError(text, retryable);
       if (!paging && current()) setFileNotice(text);
     };
     setFileRequests((pending) => pending + 1);
@@ -392,9 +393,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       if (!current()) return null;
       if (response.ok && queued.ok && !queued.jobId) {
         const workspace = response.headers.get("X-Mind-Workspace");
-        if (!workspace) { report("The server did not identify the workspace. Reload after updating Mind OS."); return null; }
+        if (!workspace) { report("The server did not identify the workspace. Reload after updating Mind OS.", false); return null; }
         if (workspace === "hosted" && projectId && props.ownerId !== "dev-user" && response.headers.get("X-Mind-Project") !== projectId) {
-          report("The server did not confirm the selected project scope. Do not retry this operation until the file location has been reviewed."); return null;
+          report("The server did not confirm the selected project scope. Do not retry this operation until the file location has been reviewed.", false); return null;
         }
         return { ...(queued.result || queued), workspace };
       }
@@ -495,6 +496,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function openFile(path: string, target?: FileTarget) {
+    const scope = filePageScope.current;
     const cached = target && bufferKey(target, path);
     if (cached && buffersRef.current[cached]) {
       setSelectedFile(cached);
@@ -503,6 +505,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       return;
     }
     const result = await runFileOperation("read", path, undefined, target);
+    if (!mounted.current || filePageScope.current !== scope) return;
     if (result?.truncated) { setFileNotice("This file exceeds the editable size limit."); return; }
     if (typeof result?.content === "string") showFile({ workspace: result.workspace, cwd: result.cwd }, path, result.content);
   }
@@ -1801,7 +1804,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
             {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} needsReview={gitNeedsReview} onAcknowledge={() => { gitReviewRequired.current = false; setGitNeedsReview(false); setFileNotice("The previous Git mutation outcome is still unconfirmed. Review Git before repeating an action."); }} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
             {panel === "changes" ? <WorkChangeReview key={`${props.ownerId}:${projectId ?? "no-project"}:${job?.id ?? "no-job"}`} events={changedFiles} receipt={buildReceipt?.filesChanged ?? []} save={lastDiff} /> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
-            {panel === "editor" ? <WorkFilePageControls pages={filePages} /> : null}
+            {panel === "editor" ? <WorkFilePageControls key={filePageKey} pages={filePages} onOpen={(path, target) => void openFile(path, target)} /> : null}
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}
             {panel === "capabilities" ? <div className="space-y-2">{capabilities.map((item) => <div key={item.id} className="rounded-panel border border-line p-3 text-sm"><div className="flex items-center justify-between gap-2"><span className="font-medium">{item.label}</span><span className="text-xs text-muted">{item.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-muted">{item.evidence}</p></div>)}{!capabilities.length ? <p className="text-sm text-muted">Capability inventory has not loaded.</p> : null}<div className="rounded-panel border border-line p-3 text-xs text-muted"><p>Projects: {storageError || projects.map((project) => project.label).join(", ") || "none"}</p><p>Sessions: {storageError || sessions.map((session) => session.name).join(", ") || "none"}</p><p>Providers: {storageError || providers.map((provider) => `${provider.model}${provider.hasKey ? " (key stored)" : ""} · ${provider.runtimeUse}`).join(", ") || "none"}</p></div></div> : null}
             {panel === "capabilities" ? <KimiPhase4Panel initializeResponse={null} updates={events} /> : null}
