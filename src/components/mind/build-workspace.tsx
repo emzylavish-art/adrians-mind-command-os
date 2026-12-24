@@ -49,7 +49,7 @@ type BuildEvent = {
 type BuildJob = {
   sourceReceipt?: { workspace: string; cwd: string; files: { path: string; sha256: string }[]; policy: string } | null;
   id: string;
-  status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout";
+  status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout" | "unconfirmed";
   output: string;
   error: string;
   createdAt: string;
@@ -1143,7 +1143,6 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       if (!mounted.current) return;
       if (!response.ok || !data.ok || !data.jobId) {
         if (data.executed || data.toolReceipts?.length || data.filesChanged?.length) {
-          const completed = data.ok === true;
           let sessionWarning = "";
           setBuildReceipt(data);
           if (data.sessionId) {
@@ -1155,10 +1154,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           if (change) setLastDiff(change);
           const alive = data.processAlive === true;
           const reused = data.reused === true;
-          setNotice(`${completed ? "Coding request completed; implementation verification is still pending." : `Coding request did not complete: ${data.error || "Completion was not confirmed"}. Recorded changes were preserved for review.`} ${sessionWarning}${data.outputComplete === false ? "Output exceeded the supported limit; review the incomplete receipt. " : ""}${data.mode || mode} mode ${reused ? "used the same running process" : data.resumed ? "resumed the last session" : "was requested"}. ${alive ? "The process is still running for this session." : ""} ${change ? `Recorded change: ${change.path}.` : "No file change was reported."}`);
-          const result = buildResultHandoff(data.filesChanged || [], data.output || "", data.operationId, { completed, error: data.error, outputComplete: data.outputComplete });
+          setNotice(`Coding request outcome is unconfirmed${data.error ? `: ${data.error}` : "."} Recorded changes were preserved for review. Check session history before retrying. ${sessionWarning}${data.outputComplete === false ? "Output exceeded the supported limit; review the incomplete receipt. " : ""}${data.mode || mode} mode ${reused ? "used the same running process" : data.resumed ? "resumed the last session" : "was requested"}. ${alive ? "The process is still running for this session." : ""} ${change ? `Recorded change: ${change.path}.` : "No file change was reported."}`);
+          const result = buildResultHandoff(data.filesChanged || [], data.output || "", data.operationId, { error: data.error, outputComplete: data.outputComplete });
           if (projectId === null && !runSource && sessionStorage.getItem(`adrian-human-return.${ownerKey}`)) props.onResult?.(result);
-          setJob({ id: "local", status: completed ? "done" : "error", output: [data.package, data.mode ? `mode ${data.mode}` : "", data.resumed ? "resumed" : "", data.forkedSessionId ? `fork ${data.forkedSessionId}` : "", data.output].filter(Boolean).join("\n") || "No textual output returned.", error: completed ? "" : data.error || "Coding request did not complete.", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+          setJob({ id: "local", status: "unconfirmed", output: [data.package, data.mode ? `mode ${data.mode}` : "", data.resumed ? "resumed" : "", data.forkedSessionId ? `fork ${data.forkedSessionId}` : "", data.output].filter(Boolean).join("\n") || "No textual output returned.", error: data.error || "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
           setResultSource(runSource);
           setPanel("agent");
           setBand("editor");
