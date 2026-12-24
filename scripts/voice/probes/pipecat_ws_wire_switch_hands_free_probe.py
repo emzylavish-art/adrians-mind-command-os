@@ -52,12 +52,51 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _validate_pos_int(value: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    return value
+
+
+def _validate_nonneg_int(value: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    return value
+
+
+def _validate_finite(
+    value: float,
+    name: str,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    strict_min: bool = False,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    v = float(value)
+    if min_val is not None and (v <= min_val if strict_min else v < min_val):
+        op = ">" if strict_min else ">="
+        raise ValueError(f"{name} must be {op} {min_val}, got {value!r}")
+    if max_val is not None and v > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {value!r}")
+    return v
+
+
 def _load_clip_16k_f32(path: Path, max_secs: float, pad_silence_s: float = 0.9) -> np.ndarray:
+    _validate_finite(max_secs, "max_secs", min_val=0.0, strict_min=True)
+    _validate_finite(pad_silence_s, "pad_silence_s", min_val=0.0)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if not raw:
+        raise ValueError(f"clip {path} is empty")
     pcm24 = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
     n24 = min(len(pcm24), int(max_secs * 24000))
+    if n24 <= 0:
+        raise ValueError(f"clip {path} slice is empty for max_secs={max_secs!r}")
     pcm24 = pcm24[:n24]
-    n16 = int(round(len(pcm24) * 16000 / 24000))
+    n16 = max(1, int(round(len(pcm24) * 16000 / 24000)))
     x_old = np.linspace(0.0, 1.0, len(pcm24), endpoint=False)
     x_new = np.linspace(0.0, 1.0, n16, endpoint=False)
     pcm16 = np.interp(x_new, x_old, pcm24).astype(np.float32)
@@ -67,6 +106,11 @@ def _load_clip_16k_f32(path: Path, max_secs: float, pad_silence_s: float = 0.9) 
 
 
 def _clip_for_wire_sr(clip_16k: np.ndarray, wire_sr: int) -> np.ndarray:
+    _validate_pos_int(wire_sr, "wire_sr")
+    if len(clip_16k) == 0:
+        raise ValueError("clip_16k must not be empty")
+    if not np.all(np.isfinite(clip_16k)):
+        raise ValueError("clip_16k must contain finite samples")
     if wire_sr == 16000:
         return clip_16k.copy()
     pcm_bytes = np.clip(np.round(clip_16k), -32768, 32767).astype(np.int16).tobytes()
@@ -75,7 +119,11 @@ def _clip_for_wire_sr(clip_16k: np.ndarray, wire_sr: int) -> np.ndarray:
 
 
 def _leading_silence_ms(clip: np.ndarray, sr: int, chunk_ms: int = 20) -> float:
-    chunk_samples = sr * chunk_ms // 1000
+    _validate_pos_int(sr, "sr")
+    _validate_pos_int(chunk_ms, "chunk_ms")
+    if len(clip) > 0 and not np.all(np.isfinite(clip)):
+        raise ValueError("clip must contain finite samples")
+    chunk_samples = max(1, sr * chunk_ms // 1000)
     for off in range(0, len(clip), chunk_samples):
         frame = clip[off : off + chunk_samples]
         if len(frame) and float(np.sqrt(np.mean(frame * frame))) >= 300.0:
@@ -94,8 +142,9 @@ class _ErleTap(FrameProcessor):
 
     async def process_frame(self, frame: Any, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
-        if isinstance(frame, InputAudioRawFrame) and self._ref.clock() < self._ref.play_end:
-            arr = np.frombuffer(frame.audio, dtype=np.int16).astype(np.float64)
+        if isinstance(frame, InputAudioRawFrame) and frame.audio and self._ref.clock() < self._ref.play_end:
+            raw = frame.audio[:-1] if len(frame.audio) % 2 else frame.audio
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float64)
             if len(arr) > 0:
                 self._bucket[self._key] += float(arr @ arr)
                 self._bucket[f"{self._key}_frames"] += 1.0
@@ -162,6 +211,17 @@ async def run_case(
     echo_delay_ms: int = 40,
     bargein_after_tts_s: float = 0.50,
 ) -> dict[str, Any]:
+    if not phases:
+        raise ValueError("phases must not be empty")
+    for sr in phases:
+        _validate_pos_int(sr, "phases sample rate")
+    if len(clip1_16k) == 0 or not np.all(np.isfinite(clip1_16k)):
+        raise ValueError("clip1_16k must be non-empty and finite")
+    if clip2_16k is not None and (len(clip2_16k) == 0 or not np.all(np.isfinite(clip2_16k))):
+        raise ValueError("clip2_16k must be non-empty and finite when provided")
+    _validate_finite(echo_db, "echo_db")
+    _validate_nonneg_int(echo_delay_ms, "echo_delay_ms")
+    _validate_finite(bargein_after_tts_s, "bargein_after_tts_s", min_val=0.0)
     port = _free_port()
     events: list[dict[str, Any]] = []
     transport, pipeline, worker = build_ws_worker(
@@ -450,8 +510,12 @@ async def run_case(
             except asyncio.CancelledError:
                 pass
     finally:
-        await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
 
     switches_ok = all(
         sw["acked_sr"] == sw["requested_sr"]
@@ -501,8 +565,9 @@ async def main() -> None:
         "cases": [c1, c2],
     }
     out_path = ROOT / "probe-results/pipecat_ws_wire_switch_hands_free_cycle472.json"
-    out_path.write_text(json.dumps(result, indent=2) + "\n")
-    print(json.dumps(result, indent=2))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    print(json.dumps(result, indent=2, allow_nan=False))
     if not result["ok"]:
         sys.exit(1)
 
