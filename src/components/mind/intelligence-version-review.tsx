@@ -1,8 +1,9 @@
 import { useId, useMemo, useState } from "react";
+import { IntelligenceComparisonExport } from "./intelligence-comparison-export";
 import type { LocalFile } from "@/lib/mind/types";
 
-type TextVersion = { key: string; label: string; text: string; partial: boolean; at: string; bytes: number };
-type TextComparison = { equal: boolean; prefixLines: number; suffixLines: number; beforeLines: number; afterLines: number; before: string; after: string; beforeTruncated: boolean; afterTruncated: boolean };
+export type TextVersion = { key: string; label: string; text: string; partial: boolean; at: string; bytes: number };
+export type TextComparison = { equal: boolean; prefixLines: number; suffixLines: number; beforeLines: number; afterLines: number; before: string; after: string; beforeTruncated: boolean; afterTruncated: boolean; beforeFull: string; afterFull: string };
 const PREVIEW_LIMIT = 8000;
 
 /** Versions are read-only snapshots; ambiguous duplicate IDs are never silently selected. */
@@ -31,6 +32,8 @@ export function compareArtifactText(before: string, after: string): TextComparis
     suffixLines: suffix,
     beforeLines: removed.length,
     afterLines: added.length,
+    beforeFull: removedText,
+    afterFull: addedText,
     before: removedText.slice(0, PREVIEW_LIMIT),
     after: addedText.slice(0, PREVIEW_LIMIT),
     beforeTruncated: removedText.length > PREVIEW_LIMIT,
@@ -65,14 +68,14 @@ export function IntelligenceVersionReview({ file }: { file: LocalFile }) {
     <p className="text-xs text-muted">Review text already stored in this workspace. This does not restore a version, read the original file, contact a provider or prove document completeness.</p>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       <div>
-        <label htmlFor={beforeId} className="block text-xs font-semibold">Earlier selection</label>
+        <label htmlFor={beforeId} className="block text-xs font-semibold">First selection</label>
         <select id={beforeId} value={beforeKey} onChange={event => setBeforeKey(event.target.value)} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-2 text-fg">
           {versions.map((version, index) => <option key={version.key} value={version.key}>{index === 0 ? "Current" : `Previous ${index}`} · {version.label}</option>)}
         </select>
         {before && <VersionMetadata version={before} />}
       </div>
       <div>
-        <label htmlFor={afterId} className="block text-xs font-semibold">Later selection</label>
+        <label htmlFor={afterId} className="block text-xs font-semibold">Second selection</label>
         <select id={afterId} value={afterKey} onChange={event => setAfterKey(event.target.value)} className="mt-1 min-h-11 w-full rounded-panel border border-line bg-bg px-2 text-fg">
           {versions.map((version, index) => <option key={version.key} value={version.key}>{index === 0 ? "Current" : `Previous ${index}`} · {version.label}</option>)}
         </select>
@@ -85,15 +88,16 @@ export function IntelligenceVersionReview({ file }: { file: LocalFile }) {
       {comparison.equal ? <p role="status" className="mt-2">The selected stored text is identical. This does not compare original files or metadata.</p> : <>
         <p className="mt-2 text-xs text-muted">{comparison.prefixLines} matching leading lines · {comparison.suffixLines} matching trailing lines.</p>
         <div className="mt-2 grid gap-3 sm:grid-cols-2">
-          <label className="block text-xs font-semibold">Earlier differing region · {comparison.beforeLines} lines{comparison.beforeTruncated ? ` · first ${PREVIEW_LIMIT} characters only` : ""}
+          <label className="block text-xs font-semibold">First differing region · {comparison.beforeLines} lines{comparison.beforeTruncated ? ` · first ${PREVIEW_LIMIT} characters only` : ""}
             <textarea readOnly value={comparison.before} rows={9} className="mt-1 w-full rounded-panel border border-line bg-bg p-2 font-mono text-xs text-fg" />
           </label>
-          <label className="block text-xs font-semibold">Later differing region · {comparison.afterLines} lines{comparison.afterTruncated ? ` · first ${PREVIEW_LIMIT} characters only` : ""}
+          <label className="block text-xs font-semibold">Second differing region · {comparison.afterLines} lines{comparison.afterTruncated ? ` · first ${PREVIEW_LIMIT} characters only` : ""}
             <textarea readOnly value={comparison.after} rows={9} className="mt-1 w-full rounded-panel border border-line bg-bg p-2 font-mono text-xs text-fg" />
           </label>
         </div>
         {(comparison.beforeTruncated || comparison.afterTruncated) && <p role="status" className="mt-1 text-xs text-warning">A differing region is truncated in this comparison. Review the full stored texts before drawing conclusions.</p>}
       </>}
+      <IntelligenceComparisonExport fileId={file.id} before={before} after={after} comparison={comparison} />
     </section>}
   </details>;
 }

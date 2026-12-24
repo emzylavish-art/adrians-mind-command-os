@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("../src/components/mind/intelligence-version-review.tsx", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-const exports = {}; vm.runInNewContext(compiled, { exports, require, Date });
+const exports = {}; vm.runInNewContext(compiled, { exports, require: name => name === "./intelligence-comparison-export" ? { IntelligenceComparisonExport: () => null } : require(name), Date });
 const fixture = () => ({ id: "file", name: "Report.pdf", text: "heading\nnew\nend", bytes: 20, createdAt: "2026-01-01", updatedAt: "2026-01-02", versions: [{ versionId: "old", name: "Original.pdf", text: "heading\nold\nend", at: "2026-01-01", bytes: 19, partial: true }] });
 
 test("version choices include current and saved text without mutating the artifact", () => {
@@ -30,6 +30,8 @@ test("comparison reports bounded contiguous changed regions and does not claim a
 test("actual review labels partial and truncated text without claiming original-file comparison", () => {
   const file = fixture(); file.versions[0].text = "x".repeat(10000);
   const html = renderToStaticMarkup(React.createElement(exports.IntelligenceVersionReview, { file }));
+  assert.match(html, /First selection/); assert.match(html, /Second selection/);
+  assert.doesNotMatch(html, /Earlier selection|Later selection/);
   assert.match(html, /Partial extracted text/); assert.match(html, /at least one|At least one/); assert.match(html, /truncated/); assert.match(html, /does not restore a version/);
   assert.doesNotMatch(html, /Restore as a new version/);
   file.versions.push({ ...file.versions[0] });
