@@ -4,7 +4,7 @@ import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Te
 import { KimiPhase4Panel } from "@/components/mind/kimi-phase4-panel";
 import { GitReview, type GitReport } from "@/components/mind/git-review";
 import { companionStatusLabel, parseCompanionStatus, type CompanionState } from "@/components/mind/companion-presentation";
-import { workTaskStatus } from "@/components/mind/work-task-status";
+import { buildHandoffCompleted, workTaskStatus } from "@/components/mind/work-task-status";
 import { CodeIde } from "@/components/mind/code-ide";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { collectAccountSkillApplications, skillReceiptSummary } from "@/lib/mind/skill-activation";
@@ -167,7 +167,7 @@ function BuildRunReview({ owner, projectId, runId, onBack }: { owner?: string; p
   return <section className="dense-card min-w-0 space-y-3" aria-label="Saved Build run">
     <button type="button" className="min-h-11 underline" onClick={onBack}>Back to Work draft</button>
     <h2 className="font-semibold">Build run receipt</h2>
-    {result ? <>{result.receipt?.verifiedBranch && <p className="text-sm text-muted">Git branch verified before dispatch · {result.receipt.verifiedBranch}</p>}{result.receipt?.artifact && <BuildArtifactLink artifact={result.receipt.artifact} runId={runId} projectId={projectId} />}<div className="build-reading-result">{buildResultHandoff(result.receipt?.filesChanged || [], result.job.output, result.receipt?.operationId || runId, { outputComplete: result.receipt?.outputComplete })}</div></>
+    {result ? <>{result.receipt?.verifiedBranch && <p className="text-sm text-muted">Git branch verified before dispatch · {result.receipt.verifiedBranch}</p>}{result.receipt?.artifact && <BuildArtifactLink artifact={result.receipt.artifact} runId={runId} projectId={projectId} />}<div className="build-reading-result">{buildResultHandoff(result.receipt?.filesChanged || [], result.job.output, result.receipt?.operationId || runId, { completed: true, outputComplete: result.receipt?.outputComplete })}</div></>
       : <p role="status">{result === undefined ? "Loading saved receipt…" : "This receipt is unavailable for the current account, project, or browser. No task was started."}</p>}
   </section>;
 }
@@ -1719,7 +1719,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           <button type="button" disabled={!transcript.trim() || voiceSubmitting || props.halted} onClick={() => void submitVoice()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{voiceSubmitting ? "Sending transcript…" : "Send transcript"}</button>
           <button type="button" onClick={speakResult} className="min-h-11 rounded-panel border border-line px-3 text-sm">Read result</button>
           <button type="button" disabled={!prompt.trim()} onClick={() => props.onDiscuss?.(prompt)} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discuss in Intelligence</button>
-          <button type="button" onClick={() => props.onResult?.(buildResultHandoff(buildReceipt?.filesChanged?.length ? buildReceipt.filesChanged : lastDiff ? [lastDiff] : [], job?.output || notice || prompt || "Build has no result yet.", buildReceipt?.operationId, { completed: job?.status === "done", error: job?.error, outputComplete: buildReceipt?.outputComplete }))} className="min-h-11 rounded-panel border border-line px-3 text-sm">Save result in Intelligence</button>
+          <button type="button" onClick={() => props.onResult?.(buildResultHandoff(buildReceipt?.filesChanged?.length ? buildReceipt.filesChanged : lastDiff ? [lastDiff] : [], job?.output || notice || prompt || "Build has no result yet.", buildReceipt?.operationId, { completed: buildHandoffCompleted(job?.status), error: job?.error, outputComplete: buildReceipt?.outputComplete }))} className="min-h-11 rounded-panel border border-line px-3 text-sm">Save result in Intelligence</button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
           <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Grok" className="min-h-11 w-40 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Build model" />

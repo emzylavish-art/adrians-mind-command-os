@@ -73,3 +73,12 @@ test("rename and empty creation/deletion remain visible, and failed requests nev
   const handoff = buildResultHandoff([{ path: "partial", before: "old", after: "new" }], "observed output", "op-failed", { completed: false, error: "Process closed", outputComplete: false });
   assert.match(handoff, /did not complete/); assert.match(handoff, /Process closed/); assert.match(handoff, /output is incomplete/); assert.doesNotMatch(handoff, /request completed/);
 });
+
+test("handoffs do not invent a completed outcome when status is unavailable", () => {
+  for (const outcome of [{}, { completed: undefined }]) {
+    const text = buildResultHandoff([], "partial output", "op-unconfirmed", outcome);
+    assert.match(text, /outcome is unconfirmed/); assert.doesNotMatch(text, /request completed|did not complete/);
+    assert.match(text, /partial output/); assert.match(text, /op-unconfirmed/);
+  }
+  assert.match(buildResultHandoff([], "output", "op-done", { completed: true }), /request completed/);
+});

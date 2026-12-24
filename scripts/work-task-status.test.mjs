@@ -14,3 +14,10 @@ test("Work panel displays task-specific status rather than a generic success ico
   assert.match(source, /data-testid="work-task-status"/);
   assert.doesNotMatch(source, /aria-label="Task settled"/);
 });
+
+test("handoff outcome only marks a terminal report complete or not complete", async () => {
+  const { buildHandoffCompleted } = await import("../src/components/mind/work-task-status.ts");
+  assert.equal(buildHandoffCompleted("done"), true);
+  for (const status of ["error", "cancelled"]) assert.equal(buildHandoffCompleted(status), false);
+  for (const status of [undefined, null, "queued", "running", "cancel_requested", "timeout", "unknown"]) assert.equal(buildHandoffCompleted(status), undefined);
+});

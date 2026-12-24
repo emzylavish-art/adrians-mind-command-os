@@ -12,3 +12,10 @@ export function workTaskStatus(status: unknown): { label: string; tone: "muted" 
     default: return { label: "Build task status unconfirmed", tone: "attention" };
   }
 }
+
+/** Only terminal reports can describe a handoff as completed or not completed. */
+export function buildHandoffCompleted(status: unknown): boolean | undefined {
+  if (status === "done") return true;
+  if (status === "error" || status === "cancelled") return false;
+  return undefined;
+}

@@ -21,3 +21,15 @@ test("an unconfirmed Build response preserves error detail and warns before retr
     assert.doesNotMatch(notice, /not.*queued/);
   }
 });
+
+test("actual Intelligence handoff preserves pending and unconfirmed Build status", async () => {
+  const { buildHandoffCompleted } = await import("../src/components/mind/work-task-status.ts");
+  const { buildResultHandoff } = await import("../src/lib/mind/kimi/build-review.ts");
+  let button; function visit(node) { if (ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "button" && node.children.some(child => ts.isJsxText(child) && child.getText(file).trim() === "Save result in Intelligence")) button = node; ts.forEachChild(node, visit); } visit(file); assert.ok(button);
+  const handler = button.openingElement.attributes.properties.find(attr => attr.name?.getText(file) === "onClick")?.initializer?.expression; assert.ok(handler);
+  const js = ts.transpileModule(`const target = ${handler.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const [status, expected] of [[undefined, /outcome is unconfirmed/], ["queued", /outcome is unconfirmed/], ["running", /outcome is unconfirmed/], ["cancel_requested", /outcome is unconfirmed/], ["timeout", /outcome is unconfirmed/], ["done", /request completed/], ["error", /did not complete according to the last report/]]) {
+    let saved = ""; const ctx = { props: { onResult: value => { saved = value; } }, buildReceipt: null, lastDiff: null, job: status ? { status, output: "captured" } : null, notice: "", prompt: "", buildResultHandoff, buildHandoffCompleted };
+    new Function(...Object.keys(ctx), `${js}; return target;`)(...Object.values(ctx))(); assert.match(saved, expected);
+  }
+});
