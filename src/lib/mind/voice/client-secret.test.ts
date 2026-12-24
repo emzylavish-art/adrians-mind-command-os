@@ -36,6 +36,8 @@ describe("mintRealtimeClientSecret", () => {
     assert.match(formatClientSecretHttpError(403), /refused/);
     assert.match(formatClientSecretHttpError(429), /rate limit/);
     assert.match(formatClientSecretHttpError(503), /unavailable/);
+    assert.match(formatClientSecretHttpError(Number.NaN), /unexpected status/);
+    assert.match(formatClientSecretHttpError(Number.POSITIVE_INFINITY), /unexpected status/);
   });
 
   it("surfaces timeout when the secret service hangs", async () => {
@@ -56,5 +58,38 @@ describe("mintRealtimeClientSecret", () => {
     });
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.error, /refused \(401\)/);
+  });
+
+  it("rejects null, array, non-string token, and whitespace-only token JSON payloads without throwing", async () => {
+    for (const raw of ["null", "[]", JSON.stringify({ value: 42 }), JSON.stringify({ value: "   " })]) {
+      const result = await mintRealtimeClientSecret({
+        env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+        fetchImpl: async () => new Response(raw, { status: 200, headers: { "content-type": "application/json" } }),
+      });
+      assert.equal(result.ok, false);
+    }
+  });
+
+  it("normalizes non-finite expiresSeconds/timeoutMs and non-finite expires_at safely", async () => {
+    let seenSeconds: unknown;
+    const result = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      expiresSeconds: Number.NaN,
+      timeoutMs: -5,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body || "{}")) as { expires_after?: { seconds?: unknown } };
+        seenSeconds = body.expires_after?.seconds;
+        return new Response(JSON.stringify({ value: "  tok-123  ", expires_at: "not-a-number" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    assert.equal(seenSeconds, 300);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.value, "tok-123");
+      assert.equal(result.expiresAt, 0);
+    }
   });
 });

@@ -1,22 +1,44 @@
 import { resolveVoiceApiKey } from "./keys.ts";
 
 export const CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
+const DEFAULT_EXPIRES_SECONDS = 300;
+const MIN_EXPIRES_SECONDS = 10;
+const MAX_EXPIRES_SECONDS = 3600;
+const DEFAULT_TIMEOUT_MS = 15_000;
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
   | { ok: false; error: string };
 
 export function formatClientSecretHttpError(status: number): string {
-  if (status === 401 || status === 403) {
-    return `Voice secret was refused (${status}). Check the speech key ACLs, then try Start voice again.`;
+  if (typeof status !== "number" || !Number.isFinite(status) || status < 100 || status > 599) {
+    return "Voice secret service returned an unexpected status.";
   }
-  if (status === 429) {
+  const code = Math.trunc(status);
+  if (code === 401 || code === 403) {
+    return `Voice secret was refused (${code}). Check the speech key ACLs, then try Start voice again.`;
+  }
+  if (code === 429) {
     return "Voice secret rate limit hit (429). Wait a moment, then try Start voice again.";
   }
-  if (status >= 500) {
-    return `Voice secret service is unavailable (${status}). Try again in a moment.`;
+  if (code >= 500) {
+    return `Voice secret service is unavailable (${code}). Try again in a moment.`;
   }
-  return `Voice secret service returned ${status}.`;
+  return `Voice secret service returned ${code}.`;
+}
+
+function normalizeExpiresSeconds(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_EXPIRES_SECONDS;
+  }
+  return Math.min(MAX_EXPIRES_SECONDS, Math.max(MIN_EXPIRES_SECONDS, Math.floor(raw)));
+}
+
+function normalizeTimeoutMs(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_TIMEOUT_MS;
+  }
+  return Math.floor(raw);
 }
 
 /**
@@ -28,6 +50,7 @@ export async function mintRealtimeClientSecret(input: {
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
   expiresSeconds?: number;
+  timeoutMs?: number;
   secretsPath?: string;
 }): Promise<ClientSecretResult> {
   const apiKey = resolveVoiceApiKey(input.env ?? process.env, input.secretsPath);
@@ -38,6 +61,8 @@ export async function mintRealtimeClientSecret(input: {
     };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
+  const expiresSeconds = normalizeExpiresSeconds(input.expiresSeconds);
+  const timeoutMs = normalizeTimeoutMs(input.timeoutMs);
   let response: Response;
   try {
     response = await fetchImpl(CLIENT_SECRETS_URL, {
@@ -46,9 +71,9 @@ export async function mintRealtimeClientSecret(input: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
-        expires_after: { seconds: input.expiresSeconds ?? 300 },
+        expires_after: { seconds: expiresSeconds },
       }),
     });
   } catch {
@@ -57,12 +82,21 @@ export async function mintRealtimeClientSecret(input: {
   if (!response.ok) {
     return { ok: false, error: formatClientSecretHttpError(response.status) };
   }
-  let payload: { value?: string; expires_at?: number };
+  let payload: unknown;
   try {
-    payload = (await response.json()) as { value?: string; expires_at?: number };
+    payload = await response.json();
   } catch {
     return { ok: false, error: "Voice secret service returned a response that could not be read." };
   }
-  if (!payload.value) return { ok: false, error: "Voice secret service returned no token." };
-  return { ok: true, value: payload.value, expiresAt: payload.expires_at ?? 0 };
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { ok: false, error: "Voice secret service returned a response that could not be read." };
+  }
+  const record = payload as { value?: unknown; expires_at?: unknown };
+  const value = typeof record.value === "string" ? record.value.trim() : "";
+  if (!value) return { ok: false, error: "Voice secret service returned no token." };
+  const expiresAt =
+    typeof record.expires_at === "number" && Number.isFinite(record.expires_at) && record.expires_at > 0
+      ? record.expires_at
+      : 0;
+  return { ok: true, value, expiresAt };
 }

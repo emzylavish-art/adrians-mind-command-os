@@ -15,18 +15,28 @@ describe("formatVoiceClientError", () => {
   it("surfaces Unauthorized as a visible sign-in message", () => {
     assert.equal(formatVoiceClientError(new Error("Unauthorized")), VOICE_SIGN_IN_REQUIRED);
     assert.equal(formatVoiceClientError({ ok: false, error: "Unauthorized" }), VOICE_SIGN_IN_REQUIRED);
+    assert.equal(formatVoiceClientError({ ok: false, error: "unauthorized: expired" }), VOICE_SIGN_IN_REQUIRED);
   });
 
   it("never returns an empty string", () => {
     assert.equal(formatVoiceClientError(null), VOICE_START_FAILED);
     assert.equal(formatVoiceClientError(""), VOICE_START_FAILED);
+    assert.equal(formatVoiceClientError({ ok: false, error: "\u0000\u202e" }), VOICE_START_FAILED);
+    assert.equal(formatVoiceClientError({ ok: false, error: { nested: true } }), VOICE_START_FAILED);
     assert.equal(formatVoiceClientError(new Error("cable unplugged")), "cable unplugged");
   });
 
-  it("maps mic permission and missing-device errors", () => {
+  it("maps mic permission and missing-device errors across Error and plain DOMException-like objects", () => {
     assert.equal(formatMicCaptureError({ name: "NotAllowedError", message: "Permission denied" }), VOICE_MIC_DENIED);
     assert.equal(formatMicCaptureError({ name: "NotFoundError", message: "Requested device not found" }), VOICE_MIC_MISSING);
+    assert.equal(formatMicCaptureError({ message: "Permission denied by user" }), VOICE_MIC_DENIED);
+    assert.equal(formatVoiceClientError({ name: "NotAllowedError" }), VOICE_MIC_DENIED);
+    assert.equal(formatVoiceClientError({ ok: false, error: "Permission denied" }), VOICE_MIC_DENIED);
     assert.equal(formatVoiceClientError(Object.assign(new Error("Permission denied"), { name: "NotAllowedError" })), VOICE_MIC_DENIED);
+  });
+
+  it("strips control and BiDi characters from user-visible error messages", () => {
+    assert.equal(formatVoiceClientError(new Error("bad\u0007\u202e state")), "bad state");
   });
 });
 

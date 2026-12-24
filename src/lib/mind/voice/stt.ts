@@ -1,13 +1,22 @@
 /** Server-side xAI speech-to-text (POST /v1/stt). Never log the API key. */
 
+import { stripControlChars } from "./limits.ts";
 import { audioMimeBase, isAllowedAudioMime, sanitizeAudioFilename } from "./voice-input.ts";
 
 export const STT_URL = "https://api.x.ai/v1/stt";
 export const STT_MODEL = "grok-voice-transcribe-2.0";
+const DEFAULT_STT_TIMEOUT_MS = 30_000;
 
 export type SttResult =
   | { ok: true; text: string; duration: number | null }
   | { ok: false; error: string };
+
+function normalizeTimeoutMs(raw: number | undefined): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_STT_TIMEOUT_MS;
+  }
+  return Math.floor(raw);
+}
 
 export async function transcribeWavBytes(input: {
   bytes: Uint8Array;
@@ -17,11 +26,14 @@ export async function transcribeWavBytes(input: {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<SttResult> {
-  if (!input.apiKey) return { ok: false, error: "No speech key is configured. Nothing was transcribed." };
-  if (!input.bytes.length) return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
+  const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  if (!apiKey) return { ok: false, error: "No speech key is configured. Nothing was transcribed." };
+  if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength === 0) {
+    return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
+  }
   const fetchImpl = input.fetchImpl ?? fetch;
   const form = new FormData();
-  const rawMime = input.mime || "audio/wav";
+  const rawMime = typeof input.mime === "string" && input.mime ? input.mime : "audio/wav";
   const mime = isAllowedAudioMime(rawMime) ? audioMimeBase(rawMime) : "audio/wav";
   const filename = sanitizeAudioFilename(input.filename, mime);
   // Uint8Array → ArrayBuffer copy so BlobPart typing is happy across runtimes.
@@ -32,8 +44,8 @@ export async function transcribeWavBytes(input: {
   try {
     response = await fetchImpl(STT_URL, {
       method: "POST",
-      signal: AbortSignal.timeout(input.timeoutMs ?? 30_000),
-      headers: { Authorization: `Bearer ${input.apiKey}` },
+      signal: AbortSignal.timeout(normalizeTimeoutMs(input.timeoutMs)),
+      headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
     });
   } catch {
@@ -42,13 +54,21 @@ export async function transcribeWavBytes(input: {
   if (!response.ok) {
     return { ok: false, error: `Speech-to-text returned ${response.status}. Nothing was transcribed.` };
   }
-  let payload: { text?: string; duration?: number };
+  let payload: unknown;
   try {
-    payload = (await response.json()) as { text?: string; duration?: number };
+    payload = await response.json();
   } catch {
     return { ok: false, error: "Speech-to-text returned a response that could not be read." };
   }
-  const text = (payload.text || "").trim();
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { ok: false, error: "Speech-to-text returned a response that could not be read." };
+  }
+  const record = payload as { text?: unknown; duration?: unknown };
+  const text = typeof record.text === "string" ? stripControlChars(record.text).trim() : "";
   if (!text) return { ok: false, error: "No words were recognized. Nothing was inserted." };
-  return { ok: true, text, duration: typeof payload.duration === "number" ? payload.duration : null };
+  const duration =
+    typeof record.duration === "number" && Number.isFinite(record.duration) && record.duration >= 0
+      ? record.duration
+      : null;
+  return { ok: true, text, duration };
 }

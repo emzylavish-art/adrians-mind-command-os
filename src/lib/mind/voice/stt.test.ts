@@ -6,8 +6,12 @@ describe("stt", () => {
   it("refuses without a key or bytes", async () => {
     const noKey = await transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "" });
     assert.equal(noKey.ok, false);
+    const blankKey = await transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "   \n  " });
+    assert.equal(blankKey.ok, false);
     const empty = await transcribeWavBytes({ bytes: new Uint8Array(), apiKey: "k" });
     assert.equal(empty.ok, false);
+    const badBytes = await transcribeWavBytes({ bytes: null as unknown as Uint8Array, apiKey: "k" });
+    assert.equal(badBytes.ok, false);
   });
 
   it("posts multipart audio to /v1/stt and returns text", async () => {
@@ -16,7 +20,7 @@ describe("stt", () => {
     let seenModel = "";
     const result = await transcribeWavBytes({
       bytes: new Uint8Array([1, 2, 3, 4]),
-      apiKey: "test-key",
+      apiKey: "  test-key  ",
       mime: "audio/webm",
       filename: "clip.webm",
       fetchImpl: async (url, init) => {
@@ -41,7 +45,6 @@ describe("stt", () => {
     }
   });
 
-
   it("falls back unsafe mime and sanitises path filenames before upload", async () => {
     let seenName = "";
     let seenType = "";
@@ -61,5 +64,34 @@ describe("stt", () => {
     assert.equal(seenType, "audio/wav");
     assert.equal(seenName.includes("/"), false);
     assert.equal(seenName.includes(".."), false);
+  });
+
+  it("rejects null/array/non-string text JSON payloads and control-only text without throwing", async () => {
+    for (const raw of ["null", "[]", JSON.stringify({ text: 123 }), JSON.stringify({ text: "\u0000\u202e\u0007" })]) {
+      const result = await transcribeWavBytes({
+        bytes: new Uint8Array([1, 2]),
+        apiKey: "test-key",
+        fetchImpl: async () => new Response(raw, { status: 200, headers: { "content-type": "application/json" } }),
+      });
+      assert.equal(result.ok, false);
+    }
+  });
+
+  it("normalizes non-finite/negative duration and invalid timeoutMs safely", async () => {
+    const result = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "test-key",
+      timeoutMs: Number.NaN,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ text: "hi\u202e there", duration: -3 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.text, "hi there");
+      assert.equal(result.duration, null);
+    }
   });
 });

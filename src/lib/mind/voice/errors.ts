@@ -1,5 +1,7 @@
 /** Map thrown / returned voice failures to always-visible user text. Never silent. */
 
+import { stripControlChars } from "./limits.ts";
+
 export const VOICE_SIGN_IN_REQUIRED =
   "Sign in is required. Open Sign in, then try Start voice again.";
 
@@ -14,26 +16,54 @@ export const VOICE_MIC_MISSING =
 export const VOICE_CONNECTION_DROPPED =
   "Voice connection dropped. The mic was released. Press Start voice to try again.";
 
-export function formatVoiceClientError(err: unknown): string {
-  if (err && typeof err === "object" && "ok" in err && (err as { ok?: boolean }).ok === false) {
-    const message = String((err as { error?: string }).error ?? "").trim();
-    if (message === "Unauthorized") return VOICE_SIGN_IN_REQUIRED;
-    if (message) return message;
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string") {
+    return (err as { message: string }).message;
   }
-  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
-  const trimmed = message.trim();
-  if (!trimmed) return VOICE_START_FAILED;
-  if (trimmed === "Unauthorized" || /^unauthorized\b/i.test(trimmed)) return VOICE_SIGN_IN_REQUIRED;
+  return "";
+}
+
+export function formatVoiceClientError(err: unknown): string {
+  if (err && typeof err === "object" && "ok" in err && (err as { ok?: unknown }).ok === false) {
+    const rawError = (err as { error?: unknown }).error;
+    const message = typeof rawError === "string" ? stripControlChars(rawError).trim() : "";
+    if (/^unauthorized\b/i.test(message)) return VOICE_SIGN_IN_REQUIRED;
+    if (message) {
+      const micFromError = formatMicCaptureError(message);
+      if (micFromError) return micFromError;
+      return message;
+    }
+  }
   const mic = formatMicCaptureError(err);
   if (mic) return mic;
+  const trimmed = stripControlChars(extractErrorMessage(err)).trim();
+  if (!trimmed) return VOICE_START_FAILED;
+  if (/^unauthorized\b/i.test(trimmed)) return VOICE_SIGN_IN_REQUIRED;
   return trimmed;
 }
 
 export function formatMicCaptureError(err: unknown): string | null {
-  const name = err && typeof err === "object" && "name" in err ? String((err as { name?: string }).name) : "";
-  const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
-  if (name === "NotAllowedError" || /permission|not allowed|denied/i.test(message)) return VOICE_MIC_DENIED;
-  if (name === "NotFoundError" || /not found|no device|Requested device not found/i.test(message)) return VOICE_MIC_MISSING;
+  const name =
+    err && typeof err === "object" && "name" in err && typeof (err as { name?: unknown }).name === "string"
+      ? (err as { name: string }).name.trim()
+      : "";
+  const message = stripControlChars(extractErrorMessage(err)).trim();
+  if (
+    name === "NotAllowedError" ||
+    name === "PermissionDeniedError" ||
+    /permission|not allowed|denied/i.test(message)
+  ) {
+    return VOICE_MIC_DENIED;
+  }
+  if (
+    name === "NotFoundError" ||
+    name === "DevicesNotFoundError" ||
+    /not found|no device|Requested device not found/i.test(message)
+  ) {
+    return VOICE_MIC_MISSING;
+  }
   return null;
 }
 
