@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import random
 import socket
@@ -57,11 +58,45 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(val: int, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    return val
+
+
+def _validate_finite(
+    val: float,
+    name: str,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    strict_min: bool = False,
+) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    f = float(val)
+    if min_val is not None:
+        if strict_min and f <= min_val:
+            raise ValueError(f"{name} must be > {min_val}, got {val!r}")
+        if not strict_min and f < min_val:
+            raise ValueError(f"{name} must be >= {min_val}, got {val!r}")
+    if max_val is not None and f > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {val!r}")
+    return f
+
+
 def _load_clip_at_sr(path: Path, target_sr: int, max_secs: float, pad_silence_s: float = 1.0) -> bytes:
+    _validate_pos_int(target_sr, "target_sr")
+    _validate_finite(max_secs, "max_secs", min_val=0.0, strict_min=True)
+    _validate_finite(pad_silence_s, "pad_silence_s", min_val=0.0)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
     src_sr = 24000
     max_samples_src = int(max_secs * src_sr)
     clipped = raw[: max_samples_src * 2]
+    if not clipped:
+        raise ValueError(f"clip {path} is empty")
     pcm = resample_pcm16_mono(clipped, src_sr, target_sr)
     pad = np.zeros(int(pad_silence_s * target_sr), dtype=np.int16).tobytes()
     return pcm + pad
@@ -79,6 +114,12 @@ async def run_multiturn_profile(
     turn2_delay_after_bargein_ms: float = 50.0,
     seed: int = 144,
 ) -> dict:
+    _validate_pos_int(wire_sr, "wire_sr")
+    _validate_finite(one_way_ms, "one_way_ms", min_val=0.0)
+    _validate_finite(jitter_ms, "jitter_ms", min_val=0.0)
+    _validate_finite(loss_pct, "loss_pct", min_val=0.0, max_val=100.0)
+    _validate_finite(bargein_after_ms, "bargein_after_ms", min_val=0.0)
+    _validate_finite(turn2_delay_after_bargein_ms, "turn2_delay_after_bargein_ms", min_val=0.0)
     rng = random.Random(seed)
     pcm1 = _load_clip_at_sr(clip1_path, target_sr=wire_sr, max_secs=3.2, pad_silence_s=1.0)
     # First clause of synth_pause_clip_24k.pcm ("What is the weather like in Lagos") + 1.0 s silence
@@ -247,7 +288,11 @@ async def run_multiturn_profile(
             await asyncio.gather(_sender(), _receiver())
     finally:
         await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
 
     stt_finals = [(t, ev) for t, ev in events if ev.get("type") == "stt.final"]
     t1_transcript = stt_finals[0][1].get("text", "") if len(stt_finals) >= 1 else ""
@@ -370,8 +415,9 @@ def main() -> int:
         "profiles": results,
     }
     out_path = ROOT / "probe-results" / "pipecat_ws_multiturn_bargein_cycle144.json"
-    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(payload, indent=2))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(json.dumps(payload, indent=2, allow_nan=False))
     return 0 if all(r["ok"] for r in results.values()) else 1
 
 

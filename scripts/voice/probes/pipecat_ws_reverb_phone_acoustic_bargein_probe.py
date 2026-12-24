@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import json
+import math
 import os
 import socket
 import sys
@@ -52,10 +53,55 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(val: int, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    return val
+
+
+def _validate_finite(
+    val: float,
+    name: str,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    strict_min: bool = False,
+) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    f = float(val)
+    if min_val is not None:
+        if strict_min and f <= min_val:
+            raise ValueError(f"{name} must be > {min_val}, got {val!r}")
+        if not strict_min and f < min_val:
+            raise ValueError(f"{name} must be >= {min_val}, got {val!r}")
+    if max_val is not None and f > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {val!r}")
+    return f
+
+
+def _validate_clip(clip: np.ndarray, name: str, *, allow_empty: bool = False) -> np.ndarray:
+    arr = np.asarray(clip, dtype=np.float32)
+    if arr.ndim != 1:
+        raise ValueError(f"{name} must be 1-D, got shape {arr.shape}")
+    if not allow_empty and len(arr) == 0:
+        raise ValueError(f"{name} must be non-empty")
+    if len(arr) > 0 and not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must contain only finite samples")
+    return arr
+
+
 def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: float = 1.0) -> np.ndarray:
+    _validate_pos_int(wire_sr, "wire_sr")
+    _validate_finite(max_secs, "max_secs", min_val=0.0, strict_min=True)
+    _validate_finite(pad_silence_s, "pad_silence_s", min_val=0.0)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
     src_sr = 24000
     clipped = raw[: int(max_secs * src_sr) * 2]
+    if not clipped:
+        raise ValueError(f"clip {path} is empty")
     pcm = resample_pcm16_mono(clipped, src_sr, wire_sr)
     samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
     pad = np.zeros(int(pad_silence_s * wire_sr), dtype=np.float32)
@@ -64,6 +110,8 @@ def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: flo
 
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     """Synthetic exponential-decay room impulse response matching echo_doubletalk_reverb_probe.py."""
+    _validate_pos_int(sr, "sr")
+    _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -83,6 +131,10 @@ class StreamingEchoPath:
     """Causal sample-accurate delay + FIR (RIR) echo simulator at wire sample rate."""
 
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 77) -> None:
+        _validate_pos_int(sr, "sr")
+        _validate_finite(echo_db, "echo_db")
+        _validate_finite(delay_ms, "delay_ms", min_val=0.0)
+        _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
         self.gain = float(10.0 ** (echo_db / 20.0))
         self.delay_samples = int(sr * delay_ms / 1000.0)
         self.rir = build_reverb_rir(sr, rt60_ms, seed=seed)
@@ -90,14 +142,19 @@ class StreamingEchoPath:
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
 
     def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
+        arr = np.asarray(speaker_chunk, dtype=np.float32)
+        if len(arr) == 0:
+            return np.zeros(0, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("speaker_chunk must contain only finite samples")
         # Apply fixed acoustic delay
-        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        delayed = np.empty(len(arr), dtype=np.float32)
         if self.delay_samples > 0:
-            for i, s in enumerate(speaker_chunk):
+            for i, s in enumerate(arr):
                 self._delay_buf.append(float(s))
                 delayed[i] = self._delay_buf.popleft()
         else:
-            delayed[:] = speaker_chunk
+            delayed[:] = arr
 
         if len(self.rir) == 1:
             return delayed * (self.gain * float(self.rir[0]))
@@ -120,6 +177,14 @@ async def run_case(
     rt60_ms: float = 0.0,
     bargein_after_ms: float = 400.0,
 ) -> dict:
+    _validate_pos_int(wire_sr, "wire_sr")
+    clip1 = _validate_clip(clip1, "clip1")
+    if clip2 is not None:
+        clip2 = _validate_clip(clip2, "clip2")
+    _validate_finite(echo_db, "echo_db")
+    _validate_finite(echo_delay_ms, "echo_delay_ms", min_val=0.0)
+    _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
+    _validate_finite(bargein_after_ms, "bargein_after_ms", min_val=0.0)
     port = _free_port()
     events: list[dict] = []
     pipeline_sr = 16000
@@ -299,7 +364,11 @@ async def run_case(
                 pass
     finally:
         await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
 
     # Measure Turn-2 clip leading silence (20 ms frames below RMS 200 / -44 dBFS)
     leading_silence_ms = 0.0
@@ -423,7 +492,8 @@ async def main() -> None:
         "cases": cases,
     }
     out_path = ROOT / "probe-results/pipecat_ws_reverb_phone_acoustic_bargein_cycle146.json"
-    out_path.write_text(json.dumps(result, indent=2) + "\n")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print(f"ALL_OK={all_ok} ({result['passed']}/{result['total']}) -> {out_path}")
     if not all_ok:
         sys.exit(1)
