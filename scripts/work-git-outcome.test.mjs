@@ -1,9 +1,13 @@
+import { GitRecoveryRegistry } from "../src/components/mind/work-git-registry.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 const file = ts.createSourceFile("build-workspace.tsx", readFileSync(new URL("../src/components/mind/build-workspace.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 function handler(name, context) {
+  context.gitRecoveryRegistry ??= new GitRecoveryRegistry();
+  context.ownerKey ??= "owner";
+  context.projectId ??= null;
   let fn; function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === name) fn = node; if (!fn) ts.forEachChild(node, visit); } visit(file); assert.ok(fn);
   const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context));
@@ -84,12 +88,12 @@ test("an unconfirmed Git mutation blocks new mutations while allowing inspection
     const review = { current: false };
     const context = { gitFlight: { current: false }, gitReviewRequired: review, setGitNeedsReview: value => { needsReview = value; }, mounted: { current: true }, planOwner: { current: "owner" }, props: { ownerId: "owner" }, haltedRef: { current: false }, workScope: { current: { generation: 0 } },
       setFileRequests: update => { requests = update(requests); }, setFileNotice: value => { notice = value; }, setGitReport: () => {}, fetch: async (_url, init) => { calls++; const body = JSON.parse(init.body); if (body.operation !== "git") throw Error("lost response"); return { ok: true, json: async () => ({ ok: true }) }; } };
-    await handler(name, context)(arg); assert.equal(needsReview, true); assert.equal(review.current, true); assert.equal(calls, 1);
+    await handler(name, context)(arg); assert.equal(context.gitRecoveryRegistry.get("owner")?.phase, "review"); assert.equal(calls, 1);
     await handler("commitGit", context)("another"); await handler("branchGit", context)("another"); await handler("readGit", context)(true); assert.equal(calls, 1); assert.match(notice, /unconfirmed/);
-    await handler("readGit", context)(false); assert.equal(calls, 2); assert.equal(review.current, true, "reading does not itself acknowledge uncertainty"); assert.equal(requests, 0);
+    await handler("readGit", context)(false); assert.equal(calls, 2); assert.equal(context.gitRecoveryRegistry.get("owner")?.phase, "review", "reading does not itself acknowledge uncertainty"); assert.equal(requests, 0);
   }
-  assert.match(file.text, /gitReviewRequired\.current = false; setGitNeedsReview\(false\)/);
-  assert.match(file.text, /previous Git mutation outcome is still unconfirmed/);
+  assert.match(file.text, /gitRecoveryRegistry\.acknowledge\(ownerKey, gitGate\.lease\)/);
+  assert.match(file.text, /previous Git outcome remains unconfirmed/);
 });
 
 test("the Git review panel exposes the unconfirmed-outcome gate without disabling inspection", async () => {
@@ -114,4 +118,49 @@ test("Git evidence wraps long paths and unbroken output within the review panel"
   const html = renderToStaticMarkup(React.createElement(exports.GitReview, { report, busy: false, needsReview: false, onAcknowledge: noop, onRead: noop, onInit: noop, onCommit: noop, onBranch: noop, onOpen: noop }));
   assert.match(html, /max-w-full break-all/); assert.equal((html.match(/\[overflow-wrap:anywhere\]/g) || []).length, 4);
   assert.ok(html.includes(path));
+});
+
+test("Git mutation ownership survives a remount and keeps late responses for review", async () => {
+  for (const [name, arg] of [["readGit", true], ["commitGit", "message"], ["branchGit", "branch"]]) {
+    let resolve, calls = 0;
+    const pendingResponse = new Promise(done => { resolve = done; });
+    const registry = new GitRecoveryRegistry();
+    function view(owner = "owner") {
+      let notice = "", requests = 0;
+      const context = { gitRecoveryRegistry: registry, ownerKey: owner, projectId: "project", gitFlight: { current: false }, gitReviewRequired: { current: false }, setGitNeedsReview: () => {}, mounted: { current: true }, planOwner: { current: owner }, props: { ownerId: owner }, haltedRef: { current: false }, workScope: { current: { generation: 0 } }, setFileRequests: update => { requests = update(requests); }, setFileNotice: value => { notice = value; }, setGitReport: () => {}, fetch: () => { calls++; return pendingResponse; } };
+      return { context, get notice() { return notice; } };
+    }
+    const original = view(), replacement = view();
+    const pending = handler(name, original.context)(arg);
+    assert.equal(registry.get("owner").phase, "pending");
+    original.context.mounted.current = false;
+    await handler("branchGit", replacement.context)("second");
+    assert.equal(calls, 1); assert.match(replacement.notice, /pending or unconfirmed/);
+    resolve({ ok: true, json: async () => ({ ok: true, notice: "reported success" }) }); await pending;
+    assert.equal(registry.get("owner").phase, "review");
+    assert.match(registry.get("owner").note, /Check Git history/);
+    await handler("commitGit", replacement.context)("third"); assert.equal(calls, 1);
+    assert.equal(registry.acknowledge("owner", registry.get("owner").lease), true);
+  }
+});
+
+test("lost Git response retains an owner-scoped review without a commit message or branch name", async () => {
+  const registry = new GitRecoveryRegistry(); let calls = 0;
+  const context = { gitRecoveryRegistry: registry, ownerKey: "owner", projectId: "project", gitFlight: { current: false }, gitReviewRequired: { current: false }, setGitNeedsReview: () => {}, mounted: { current: true }, planOwner: { current: "owner" }, props: { ownerId: "owner" }, haltedRef: { current: false }, workScope: { current: { generation: 0 } }, setFileRequests: () => {}, setFileNotice: () => {}, setGitReport: () => {}, fetch: async () => { calls++; throw Error("lost"); } };
+  await handler("commitGit", context)("private commit message");
+  const record = registry.get("owner"); assert.equal(record.phase, "review"); assert.doesNotMatch(JSON.stringify(record), /private commit message/);
+  assert.ok(registry.begin("other-owner", null, "git-init")); assert.equal(calls, 1);
+});
+
+test("Git recovery panel distinguishes pending requests from unconfirmed outcomes", async () => {
+  const { createRequire } = await import("node:module"); const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL("../src/components/mind/work-git-recovery.tsx", import.meta.url), "utf8");
+  const code = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {}; new Function("require", "exports", code)(name => name === "./work-git-registry" ? { gitRecoveryRegistry: new GitRecoveryRegistry() } : require(name), exports);
+  const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
+  const record = { owner: "owner", lease: 1, project: "project", operation: "git-commit", phase: "pending", note: "Request pending" };
+  const pending = renderToStaticMarkup(React.createElement(exports.WorkGitRecovery, { record, onAcknowledge: () => {} }));
+  assert.match(pending, /Git mutation in progress/); assert.doesNotMatch(pending, /I checked; allow another/);
+  const review = renderToStaticMarkup(React.createElement(exports.WorkGitRecovery, { record: { ...record, phase: "review", note: "Outcome unconfirmed" }, onAcknowledge: () => {} }));
+  assert.match(review, /Earlier Git mutation needs review/); assert.match(review, /does not cancel or reconcile/); assert.match(review, /does not survive reload/);
 });

@@ -7,6 +7,7 @@ import { companionStatusLabel, parseCompanionStatus, type CompanionState } from 
 import { buildHandoffCompleted, directBuildTurnCompleted, workTaskStatus } from "@/components/mind/work-task-status";
 import { CodeIde } from "@/components/mind/code-ide";
 import { WorkChangeReview } from "./work-change-review";
+import { gitRecoveryRegistry, useGitRecovery, WorkGitRecovery } from "./work-git-recovery";
 import { terminalRecoveryRegistry, useTerminalRecovery, WorkTerminalRecovery } from "./work-terminal-recovery";
 import { useWorkFilePages, WorkFilePageControls, WorkFilePageError } from "./work-file-pages";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
@@ -275,8 +276,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [terminalReference, setTerminalReference] = useState<{ id: string; command: string; hosted: boolean } | null>(null);
   const [gitReport, setGitReport] = useState<{ generation: number; report: GitReport } | null>(null);
   const gitFlight = useRef(false);
-  const gitReviewRequired = useRef(false);
-  const [gitNeedsReview, setGitNeedsReview] = useState(false);
+  const gitGate = useGitRecovery(ownerKey);
   const [terminalBusy, setTerminalBusy] = useState(false);
   const [terminalNeedsReview, setTerminalNeedsReview] = useState(false);
   const terminalFlight = useRef(false);
@@ -664,8 +664,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   async function readGit(init = false) {
     if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
-    if (init && gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
     if (init && haltedRef.current) { setFileNotice("Emergency stop is on. Git initialization was not requested."); return; }
+    const lease = init ? gitRecoveryRegistry.begin(ownerKey, projectId, "git-init") : null;
+    if (init && lease === null) { setFileNotice("A previous Git mutation is pending or unconfirmed. Review it before another mutation."); return; }
     const owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
     const current = () => sameOwner() && workScope.current.generation === scope;
@@ -674,27 +675,30 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     setGitReport(null);
     setFileNotice(null);
     try {
-      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: init ? "git-init" : "git", confirm: init }) });
+      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: init ? "git-init" : "git", confirm: init }), signal: AbortSignal.timeout(30_000) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
-      if (!current()) return;
-      if (!response.ok || data.ok !== true) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
+      if (!current()) { if (lease !== null) gitRecoveryRegistry.review(ownerKey, lease, "The Work view changed while Git initialization was pending. Check Git history before repeating it."); return; }
+      if (!response.ok || data.ok !== true) { if (init && lease !== null) gitRecoveryRegistry.review(ownerKey, lease, "Git initialization was not confirmed. Check the workspace before repeating it."); setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
+      if (lease !== null) gitRecoveryRegistry.finish(ownerKey, lease);
       setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Git read finished. Nothing was pushed.");
     } catch {
-      if (current()) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setGitReport(null); setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed."); }
+      if (lease !== null) gitRecoveryRegistry.review(ownerKey, lease, "Git initialization response was lost or timed out. Check the workspace before repeating it.");
+      if (current()) { if (init && lease !== null) gitRecoveryRegistry.review(ownerKey, lease, "Git initialization was not confirmed. Check the workspace before repeating it."); setGitReport(null); setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed."); }
     } finally {
       gitFlight.current = false;
       if (sameOwner()) {
         setFileRequests((pending) => pending - 1);
-        if (!current()) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setFileNotice(init ? "The Work project changed during Git initialization. Its outcome is unconfirmed; read Git before retrying." : "The Work project changed during the Git read. No status was shown."); }
+        if (!current()) { setFileNotice(init ? "The Work project changed during Git initialization. Its outcome is unconfirmed; read Git before retrying." : "The Work project changed during the Git read. No status was shown."); }
       }
     }
   }
 
   async function commitGit(message: string) {
     if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
-    if (gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
     if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git commit was requested."); return; }
+    const lease = gitRecoveryRegistry.begin(ownerKey, projectId, "git-commit");
+    if (lease === null) { setFileNotice("A previous Git mutation is pending or unconfirmed. Review it before another mutation."); return; }
     const owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
     const current = () => sameOwner() && workScope.current.generation === scope;
@@ -703,27 +707,30 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     setGitReport(null);
     setFileNotice(null);
     try {
-      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-commit", confirm: true, content: message }) });
+      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-commit", confirm: true, content: message }), signal: AbortSignal.timeout(30_000) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
-      if (!current()) return;
-      if (!response.ok || data.ok !== true) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
+      if (!current()) { gitRecoveryRegistry.review(ownerKey, lease, "The Work view changed during the mutation. Check Git history before repeating it."); return; }
+      if (!response.ok || data.ok !== true) { gitRecoveryRegistry.review(ownerKey, lease, "The Git mutation was not confirmed. Check workspace history before repeating it."); setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
+      gitRecoveryRegistry.finish(ownerKey, lease);
       setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Local commit reported success. Read Git to review it.");
     } catch {
-      if (current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying."); }
+      gitRecoveryRegistry.review(ownerKey, lease, "The Git mutation response was lost or timed out. Check workspace history before repeating it.");
+      if (current()) { setGitReport(null); setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying."); }
     } finally {
       gitFlight.current = false;
       if (sameOwner()) {
         setFileRequests((pending) => pending - 1);
-        if (!current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setFileNotice("The Work project changed during the Git commit. Its outcome is unconfirmed; read Git history before retrying."); }
+        if (!current()) { setFileNotice("The Work project changed during the Git commit. Its outcome is unconfirmed; read Git history before retrying."); }
       }
     }
   }
 
   async function branchGit(name: string) {
     if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
-    if (gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
     if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git branch change was requested."); return; }
+    const lease = gitRecoveryRegistry.begin(ownerKey, projectId, "git-branch");
+    if (lease === null) { setFileNotice("A previous Git mutation is pending or unconfirmed. Review it before another mutation."); return; }
     const owner = props.ownerId, scope = workScope.current.generation;
     const sameOwner = () => mounted.current && planOwner.current === owner;
     const current = () => sameOwner() && workScope.current.generation === scope;
@@ -732,19 +739,21 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     setGitReport(null);
     setFileNotice(null);
     try {
-      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-branch", confirm: true, to: name }) });
+      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-branch", confirm: true, to: name }), signal: AbortSignal.timeout(30_000) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
-      if (!current()) return;
-      if (!response.ok || data.ok !== true) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
+      if (!current()) { gitRecoveryRegistry.review(ownerKey, lease, "The Work view changed during the mutation. Check Git history before repeating it."); return; }
+      if (!response.ok || data.ok !== true) { gitRecoveryRegistry.review(ownerKey, lease, "The Git mutation was not confirmed. Check workspace history before repeating it."); setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
+      gitRecoveryRegistry.finish(ownerKey, lease);
       setGitReport({ generation: scope, report: data });
       setFileNotice(data.notice || "Local branch change reported success. Read Git to review it.");
     } catch {
-      if (current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying."); }
+      gitRecoveryRegistry.review(ownerKey, lease, "The Git mutation response was lost or timed out. Check workspace history before repeating it.");
+      if (current()) { setGitReport(null); setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying."); }
     } finally {
       gitFlight.current = false;
       if (sameOwner()) {
         setFileRequests((pending) => pending - 1);
-        if (!current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setFileNotice("The Work project changed during the Git branch request. Its outcome is unconfirmed; read Git before retrying."); }
+        if (!current()) { setFileNotice("The Work project changed during the Git branch request. Its outcome is unconfirmed; read Git before retrying."); }
       }
     }
   }
@@ -1815,7 +1824,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
               id: item.id, label: eventLabel(item), detail: updateText(item).slice(0, 240), meta: new Date(item.createdAt).toLocaleTimeString(),
             }))} /></div> : <p className="text-sm text-muted">No events yet.</p>)}
             {panel === "changes" && fileNotice ? <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p> : null}
-            {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} needsReview={gitNeedsReview} onAcknowledge={() => { gitReviewRequired.current = false; setGitNeedsReview(false); setFileNotice("The previous Git mutation outcome is still unconfirmed. Review Git before repeating an action."); }} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
+            {panel === "changes" && gitGate ? <WorkGitRecovery record={gitGate} onAcknowledge={() => { if (gitRecoveryRegistry.acknowledge(ownerKey, gitGate.lease)) { setFileNotice("Acknowledged locally. The previous Git outcome remains unconfirmed."); } }} /> : null}
+            {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy || gitGate?.phase === "pending"} needsReview={Boolean(gitGate)} showAcknowledgement={false} onAcknowledge={() => {}} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
             {panel === "changes" ? <WorkChangeReview key={`${props.ownerId}:${projectId ?? "no-project"}:${job?.id ?? "no-job"}`} events={changedFiles} receipt={buildReceipt?.filesChanged ?? []} save={lastDiff} /> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
             {panel === "editor" ? <WorkFilePageControls key={filePageKey} pages={filePages} onOpen={(path, target) => void openFile(path, target)} /> : null}
