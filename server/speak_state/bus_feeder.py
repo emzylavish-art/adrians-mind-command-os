@@ -10,6 +10,7 @@ Timings are in-process only (no network, no audio) and must be labelled that way
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import inspect
 import math
 import sys
@@ -65,6 +66,7 @@ class SpeakStateBusFeeder:
         self.clock = clock
         self.max_latency_samples = max_latency_samples
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._requeued: deque[dict[str, Any]] = deque()
         self.handled = 0
         self.interrupts = 0
         self.dropped_on_reset = 0
@@ -99,6 +101,12 @@ class SpeakStateBusFeeder:
         """
         dropped = 0
         saw_stop = False
+        while self._requeued:
+            ev = self._requeued.popleft()
+            if isinstance(ev, dict) and ev.get("type") == STOP["type"]:
+                saw_stop = True
+            else:
+                dropped += 1
         while True:
             try:
                 ev = self.queue.get_nowait()
@@ -118,10 +126,12 @@ class SpeakStateBusFeeder:
         return dropped
 
     async def _next_event(self, until: Optional[asyncio.Event]) -> Optional[dict[str, Any]]:
+        if until is not None and until.is_set():
+            return None
+        if self._requeued:
+            return self._requeued.popleft()
         if until is None:
             return await self.queue.get()
-        if until.is_set():
-            return None
         get_task = asyncio.create_task(self.queue.get())
         stop_task = asyncio.create_task(until.wait())
         try:
@@ -135,7 +145,7 @@ class SpeakStateBusFeeder:
             if stop_task in done:
                 if get_task in done and not get_task.cancelled():
                     if get_task.exception() is None:
-                        self.queue.put_nowait(get_task.result())
+                        self._requeued.appendleft(get_task.result())
                 return None
             return get_task.result()
         except BaseException:

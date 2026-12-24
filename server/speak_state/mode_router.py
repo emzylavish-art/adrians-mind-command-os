@@ -107,7 +107,9 @@ class SpeakModeRouter:
                 ) from exc
         cancelled = False
         for msg in msgs:
-            self.send(msg)
+            r = self.send(msg)
+            if inspect.isawaitable(r):
+                await r
             if isinstance(msg, dict) and msg.get("type") == "response.cancel":
                 cancelled = True
         return cancelled
@@ -119,7 +121,8 @@ class SpeakModeRouter:
         if event.get("type") == "pipeline.mode":
             await self.set_mode(event.get("mode"))  # type: ignore[arg-type]
             return False
-        return await self._deliver(self.mode, event)
+        async with self._switch_lock:
+            return await self._deliver(self.mode, event)
 
     # SpeakStateBusFeeder calls bridge.handle_speak_event(); the router can stand in.
     handle_speak_event = handle

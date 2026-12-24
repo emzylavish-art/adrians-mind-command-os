@@ -317,3 +317,43 @@ def test_cycle560_adapter_huge_int_overflow_guards():
     assert ev[-1] == {"type": "stt.final", "text": "overflow-safe", "latency_ms": 0}
     a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r-huge"})
     assert a.v2v_ms == []
+
+
+def test_cycle582_v2v_cap_response_cancelled_and_stale_speech_end_clear():
+    # Invalid max_v2v_samples rejected eagerly
+    for bad in (0, -1, True, 1.5, 10**400):
+        try:
+            XaiRealtimeAdapter(emit=lambda e: None, max_v2v_samples=bad)  # type: ignore[arg-type]
+            raise AssertionError(f"expected ValueError for {bad!r}")
+        except ValueError:
+            pass
+
+    ev: list[dict] = []
+    t = [1000.0]
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: t[0], max_v2v_samples=3)
+    for i in range(5):
+        t[0] = 1000.0 + i * 1000.0
+        a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+        t[0] += 100.0 + i * 10.0
+        a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": f"r-{i}"})
+        a.on_server_message({"type": "response.cancelled"})
+        assert a.utterance_id is None
+        assert a.speech_end_ms is None
+        assert a._await_first_audio is False
+    # Capped to newest 3 samples
+    assert a.v2v_ms == [120, 130, 140]
+
+    # Barge-in clears speech_end_ms and _await_first_audio so late audio cannot log bogus v2v
+    t[0] = 10000.0
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    t[0] = 10200.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r-barge"})
+    t[0] = 10800.0
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == [{"type": "response.cancel"}]
+    assert a.speech_end_ms is None and a._await_first_audio is False
+    # Idle speech_started clears any pending speech_end_ms
+    t[0] = 11000.0
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    t[0] = 11100.0
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == []
+    assert a.speech_end_ms is None and a._await_first_audio is False

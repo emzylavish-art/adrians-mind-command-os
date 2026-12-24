@@ -138,7 +138,9 @@ class BridgeState:
             return {"type": "stt.partial", "text": text, "latency_ms": self._stt_latency_ms()}
         if isinstance(frame, TranscriptionFrame):
             text = frame.text if isinstance(frame.text, str) else ""
-            return {"type": "stt.final", "text": text, "latency_ms": self._stt_latency_ms()}
+            latency_ms = self._stt_latency_ms()
+            self.speech_end_t = None
+            return {"type": "stt.final", "text": text, "latency_ms": latency_ms}
         return None
 
     def on_speak_event(self, event: dict[str, Any]) -> Optional[Frame]:

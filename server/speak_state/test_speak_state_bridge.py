@@ -317,6 +317,22 @@ def test_cycle558_bridge_huge_int_clock_and_memoryview_guards():
     f_empty.audio = empty_mv  # type: ignore[assignment]
     assert st.frame_to_inbound(f_empty) is None
 
+
+def test_cycle582_stt_final_clears_speech_end_t():
+    t = [10.0]
+    s = BridgeState(clock=lambda: t[0])
+    s.on_speak_event({"type": "vad.speech_end"})
+    t[0] = 10.3
+    ev1 = s.frame_to_inbound(TranscriptionFrame(text="first", user_id="u", timestamp=""))
+    assert ev1 == {"type": "stt.final", "text": "first", "latency_ms": 300}
+    assert s.speech_end_t is None
+    # Subsequent turn without a new vad.speech_end must not report stale 50s latency
+    t[0] = 60.3
+    ev2 = s.frame_to_inbound(InterimTranscriptionFrame(text="sec", user_id="u", timestamp=""))
+    ev3 = s.frame_to_inbound(TranscriptionFrame(text="second", user_id="u", timestamp=""))
+    assert ev2 == {"type": "stt.partial", "text": "sec", "latency_ms": 0}
+    assert ev3 == {"type": "stt.final", "text": "second", "latency_ms": 0}
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -3948,3 +3948,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.9 ms).
 - **Honest scope note**: Cycle 581 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 26.8% < 90%; not pushed).
+
+### Cycle 582 (20261224T195758Z) — Harden Speak State Bridge, Bus Feeder, Mode Router & xAI Realtime Adapter
+- **Files changed**:
+  1. **`server/speak_state/speak_state_bridge.py`**:
+     - `BridgeState.frame_to_inbound(TranscriptionFrame)`: clear `speech_end_t` after emitting `stt.final` so a prior turn's `vad.speech_end` timestamp cannot leak stale multi-second STT latencies into subsequent turns.
+  2. **`server/speak_state/bus_feeder.py`**:
+     - `SpeakStateBusFeeder._next_event()` / `reset()`: replace tail-requeue `self.queue.put_nowait()` with a head-preserving `_requeued` deque when `until` wins a race against `queue.get()`, preserving exact FIFO event ordering across restarts and draining `_requeued` on `reset()`.
+  3. **`server/speak_state/mode_router.py`**:
+     - `SpeakModeRouter._deliver()`: await async `send` callbacks when `inspect.isawaitable(r)` so async WebSocket senders never drop `response.cancel` coroutines.
+     - `SpeakModeRouter.handle()`: serialize non-mode event delivery under `_switch_lock` so concurrent events arriving mid-`set_mode()` wait for the switch and route cleanly to the new active mode instead of slipping into the outgoing mode mid-teardown.
+  4. **`server/xai_realtime/adapter.py`**:
+     - `XaiRealtimeAdapter`: bound `v2v_ms` to `max_v2v_samples` (default `DEFAULT_MAX_V2V_SAMPLES = 4096`, validated positive int), handle `response.cancelled` alongside `response.done`, and clear `speech_end_ms` / `_await_first_audio` on turn completion, cancellation, and barge-in / idle `speech_started` so late audio deltas or next-turn transcripts never log bogus V2V or stale STT latency.
+- **Tests**:
+  - Added regression tests in `server/speak_state/test_speak_state_bridge.py`, `server/speak_state/test_bus_feeder.py`, `server/speak_state/test_mode_router.py`, and `server/xai_realtime/test_adapter.py`.
+  - `server/pipecat/.venv/bin/python -m pytest server/speak_state/ server/xai_realtime/ -q`: **48 passed in 0.95 s** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python -m pytest server/pipecat/test_ws_server.py server/pipecat/test_pipecat_streaming.py -q`: **exit 0** (elapsed_ms: 48923 | ended_at: 2026-12-24T19:57:42.460Z | ---).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 382.4 ms, `pipecat_ws`: 17.6 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.7 ms).
+- **Honest scope note**: Cycle 582 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.1% < 90%; not pushed).

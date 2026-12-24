@@ -23,6 +23,7 @@ from speak_state_bridge import INBOUND_TYPES, PIPELINE_MODES, mode_event  # noqa
 
 MODE = "xai_realtime"
 BARGE_IN_ECHO_GUARD_MS = 400  # barge-in.ts @ a53ed1b
+DEFAULT_MAX_V2V_SAMPLES = 4096
 
 AUDIO_DELTA = ("response.output_audio.delta", "response.audio.delta")
 STT_PARTIAL = (
@@ -76,13 +77,17 @@ class XaiRealtimeAdapter:
     messages to send back upstream (e.g. response.cancel on barge-in)."""
 
     def __init__(self, emit: Callable[[dict[str, Any]], None],
-                 clock_ms: Callable[[], float] = lambda: time.monotonic() * 1000):
+                 clock_ms: Callable[[], float] = lambda: time.monotonic() * 1000,
+                 max_v2v_samples: int = DEFAULT_MAX_V2V_SAMPLES):
         if not callable(emit):
             raise ValueError("emit must be callable")
         if not callable(clock_ms):
             raise ValueError("clock_ms must be callable")
+        if not (isinstance(max_v2v_samples, int) and not isinstance(max_v2v_samples, bool) and 0 < max_v2v_samples <= sys.maxsize):
+            raise ValueError(f"max_v2v_samples must be a positive int, got {max_v2v_samples!r}")
         self.emit = emit
         self.clock_ms = clock_ms
+        self.max_v2v_samples = max_v2v_samples
         self.utterance_seq = 0
         self.utterance_id: Optional[str] = None
         self.speaking_started_at_ms: Optional[float] = None
@@ -162,8 +167,13 @@ class XaiRealtimeAdapter:
             )
             if d["cut"]:
                 self._end_utterance()
+                self.speech_end_ms = None
+                self._await_first_audio = False
                 if d["send_cancel"]:
                     out.append({"type": "response.cancel"})
+            elif self.utterance_id is None:
+                self.speech_end_ms = None
+                self._await_first_audio = False
         elif t == "input_audio_buffer.speech_stopped":
             self._mark_speech_end()
         elif t in STT_PARTIAL:
@@ -196,10 +206,14 @@ class XaiRealtimeAdapter:
                         delta = now - start
                         if math.isfinite(delta):
                             self.v2v_ms.append(max(0, int(delta)))
+                            if len(self.v2v_ms) > self.max_v2v_samples:
+                                del self.v2v_ms[:-self.max_v2v_samples]
                     self._await_first_audio = False
                 self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
-        elif t == "response.done":
+        elif t in ("response.done", "response.cancelled"):
             self._end_utterance()
+            self.speech_end_ms = None
+            self._await_first_audio = False
         return out
 
     def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -224,6 +238,7 @@ class XaiRealtimeAdapter:
                 self.stale_bargeins += 1
                 return []
         self._end_utterance()
+        self._await_first_audio = False
         self.bus_cancels += 1
         return [{"type": "response.cancel"}]
 

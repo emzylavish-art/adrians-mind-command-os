@@ -328,3 +328,52 @@ def test_cycle558_router_rejects_memoryview_return():
             assert sent == []
 
     asyncio.run(go())
+
+
+def test_cycle582_async_send_awaited_and_handle_serializes_with_set_mode():
+    class AsyncSendAdapter:
+        def on_speak_event(self, ev):
+            return [{"type": "response.cancel"}]
+
+    class SlowSwitchBridge:
+        def __init__(self, name, log):
+            self.name = name
+            self.log = log
+
+        async def handle_speak_event(self, ev):
+            self.log.append((self.name, ev.get("type"), ev.get("source")))
+            if ev.get("source") == "mode_switch":
+                await asyncio.sleep(0.02)
+            return ev.get("type") == "bargein"
+
+        def reset(self):
+            self.log.append((self.name, "reset", None))
+
+    async def go():
+        sent = []
+
+        async def async_send(msg):
+            await asyncio.sleep(0)
+            sent.append(msg)
+
+        r = SpeakModeRouter({"xai_realtime": AsyncSendAdapter()}, "xai_realtime", send=async_send)
+        assert await r.handle({"type": "bargein"}) is True
+        assert sent == [{"type": "response.cancel"}]
+
+        log = []
+        pc = SlowSwitchBridge("pipecat", log)
+        wl = SlowSwitchBridge("whisper_loop", log)
+        r2 = SpeakModeRouter({"pipecat": pc, "whisper_loop": wl}, "pipecat")
+
+        switch_task = asyncio.create_task(r2.set_mode("whisper_loop"))
+        await asyncio.sleep(0.005)
+        # Concurrent handle() while set_mode() is mid-switch must wait and route to whisper_loop
+        handle_task = asyncio.create_task(r2.handle({"type": "vad.speech_end"}))
+        await asyncio.gather(switch_task, handle_task)
+        assert log == [
+            ("pipecat", "bargein", "mode_switch"),
+            ("pipecat", "reset", None),
+            ("whisper_loop", "vad.speech_end", None),
+        ]
+
+    asyncio.run(go())

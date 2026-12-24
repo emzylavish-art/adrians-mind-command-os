@@ -294,3 +294,38 @@ def test_cycle558_feeder_huge_int_overflow_guards():
         assert feeder.latencies_ms == []
 
     asyncio.run(main())
+
+
+def test_cycle582_requeued_event_preserves_fifo_order_and_reset_drains_it():
+    class SyncBridge:
+        def __init__(self):
+            self.events = []
+
+        def handle_speak_event(self, ev):
+            self.events.append(ev)
+            return False
+
+    async def main():
+        sb = SyncBridge()
+        feeder = SpeakStateBusFeeder(sb)
+        # Simulate an event requeued at the head when until won a race with queue.get()
+        feeder._requeued.appendleft({"type": "vad.speech_end", "seq": 1})
+        feeder.publish({"type": "bargein", "seq": 2})
+        feeder.publish({"type": "vad.speech_start", "seq": 3})
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert [e["seq"] for e in sb.events] == [1, 2, 3]
+
+        # reset() must drain _requeued too and preserve STOP if present
+        sb2 = SyncBridge()
+        feeder2 = SpeakStateBusFeeder(sb2)
+        feeder2._requeued.appendleft({"type": "bargein", "seq": 10})
+        feeder2.publish({"type": "vad.speech_end", "seq": 11})
+        feeder2.close()
+        dropped = feeder2.reset()
+        assert dropped == 2
+        assert len(feeder2._requeued) == 0
+        await asyncio.wait_for(feeder2.run(), timeout=1.0)
+        assert sb2.events == []
+
+    asyncio.run(main())
