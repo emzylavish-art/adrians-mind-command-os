@@ -3214,3 +3214,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 417.4 ms, `pipecat_ws`: 11.4 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 55.3 ms).
 - **Honest scope note**: Cycle 540 tests run locally on Python `scripts/voice/probes/` unit tests (synthetic echo/double-talk dumps) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.1% < 90%; not pushed).
+
+## Cycle 541 — Standalone Probes Hardening (Silero VAD, Echo Guard, LLM Punctuation & Gap Fixtures)
+- **Changes**:
+  1. `scripts/voice/probes/silero_vad_stop_probe.py`: added `_load_pcm24_to_16k()` with closed file I/O and empty/odd-byte PCM checks, validated `stop_secs` and `trail_ms`, guarded silent clips with no frames >= 400 RMS (`None` instead of `ValueError`), wrapped execution in `run_probe()` / `main()`, and enabled strict JSON (`allow_nan=False`).
+  2. `scripts/voice/probes/vad_echo_guard_probe.py`: eliminated top-level `asyncio.run(main())` import side effect, moved `VS_GUARD` mode reading/validation (`onetap | nlms | nlms_dual`) into `run_probe()`, hardened `load24()`, `pink()`, and `onsets()` (closed I/O, odd-byte/empty/finite guards, zero-RMS guard), guarded non-finite residual ratios, and enabled strict JSON (`allow_nan=False`).
+  3. `scripts/voice/probes/vad_false_start_probe.py`: eliminated top-level `asyncio.run(main())` import side effect, hardened `load24()`, `scale()`, `pink()`, and `onsets()` (closed I/O, odd-byte/empty/finite/positive-`start_secs` guards), clipped `CONTROL_jfk_real_speech` before `int16` cast, and enabled strict JSON (`allow_nan=False`).
+  4. `scripts/voice/probes/llm_punctuation_probe.py`: added `extract_reply()` response structure/type validation and `run_variants()` helper with `system_prompt`, `variants`, and `max_tokens` validation.
+  5. `scripts/voice/probes/make_gap_fixtures.py`: eliminated top-level file-write side effect on import, wrapped in `build_gap_fixtures()` / `main()`, added closed I/O, odd-byte and minimum-length (`108 * 960` bytes) checks, and `gaps_ms` positive multiple-of-20 validation.
+- **Tests**:
+  - Added `scripts/voice/probes/test_standalone_probes.py` (+5 regression test functions covering all 5 standalone probes); `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/` — **50/50 passed in 1.43 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 520.4 ms, `pipecat_ws`: 14.5 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 50.4 ms).
+- **Honest scope note**: Cycle 541 tests run locally on Python `scripts/voice/probes/` unit tests (synthetic/silent PCM clips and mocked LLM response validation) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.3% < 90%; not pushed).
+

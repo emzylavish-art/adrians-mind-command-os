@@ -4,28 +4,68 @@ of mic before it against the bot's own playback reference. An onset passes as ba
 residual ratio is over threshold. Echo is the Piper bot clip delayed and attenuated, optionally
 through a synthetic exponential-decay room response; 'barge' cases add the real JFK clip on top.
 Usage: python vad_echo_guard_probe.py > probe-results/vad_echo_guard.json"""
-import asyncio, json, os, sys
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import os
+import sys
+from pathlib import Path
+
 import numpy as np
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../server/whisper_loop"))
-from echo_guard import EchoGuard, NlmsEchoGuard, SR
-MODE = os.environ.get('VS_GUARD', 'onetap')  # onetap | nlms
-from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.audio.vad.vad_analyzer import VADParams, VADState
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "server" / "whisper_loop"))
+from echo_guard import EchoGuard, NlmsEchoGuard, SR  # noqa: E402
+from pipecat.audio.vad.silero import SileroVADAnalyzer  # noqa: E402
+from pipecat.audio.vad.vad_analyzer import VADParams, VADState  # noqa: E402
+
+VALID_MODES = ("onetap", "nlms", "nlms_dual")
+DEFAULT_BOT_CLIP = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
+DEFAULT_USER_CLIP = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
 
 
-def load24(p):
-    x = np.frombuffer(open(p, "rb").read(), dtype=np.int16).astype(np.float32)
+def load24(p: str | Path) -> np.ndarray:
+    path = Path(p)
+    if not path.is_file():
+        alt = ROOT / path
+        if alt.is_file():
+            path = alt
+        else:
+            raise FileNotFoundError(f"PCM clip not found: {p}")
+    raw = path.read_bytes()
+    if not raw:
+        raise ValueError(f"PCM clip is empty: {path}")
+    if len(raw) % 2 != 0:
+        raise ValueError(f"PCM clip has odd byte length ({len(raw)}): {path}")
+    x = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
     return np.interp(np.arange(0, len(x), 1.5), np.arange(len(x)), x)
 
 
-def pink(n, rng, rms):
-    w = np.fft.rfft(rng.standard_normal(n)); f = np.arange(len(w)); f[0] = 1
-    y = np.fft.irfft(w / np.sqrt(f), n); return y * rms / np.sqrt((y ** 2).mean())
+def pink(n: int, rng: np.random.Generator, rms: float) -> np.ndarray:
+    if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+        raise ValueError(f"n must be a positive int, got {n!r}")
+    if isinstance(rms, bool) or not isinstance(rms, (int, float)) or not math.isfinite(rms) or rms < 0:
+        raise ValueError(f"rms must be a non-negative finite number, got {rms!r}")
+    w = np.fft.rfft(rng.standard_normal(n))
+    f = np.arange(len(w), dtype=np.float64)
+    f[0] = 1.0
+    y = np.fft.irfft(w / np.sqrt(f), n)
+    cur_rms = float(np.sqrt((y ** 2).mean()))
+    if cur_rms <= 1e-12 or rms == 0:
+        return np.zeros(n, dtype=np.float64)
+    return y * (float(rms) / cur_rms)
 
 
-async def onsets(pcm):
-    vad = SileroVADAnalyzer(sample_rate=SR, params=VADParams(start_secs=0.1, stop_secs=0.2)); vad.set_sample_rate(SR)
-    b, prev, on = pcm.astype(np.int16).tobytes(), VADState.QUIET, []
+async def onsets(pcm: np.ndarray) -> list[int]:
+    arr = np.asarray(pcm, dtype=np.float64)
+    if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise ValueError("pcm must be a non-empty 1D array of finite samples")
+    vad = SileroVADAnalyzer(sample_rate=SR, params=VADParams(start_secs=0.1, stop_secs=0.2))
+    vad.set_sample_rate(SR)
+    b = np.clip(np.rint(arr), -32768, 32767).astype(np.int16).tobytes()
+    prev, on = VADState.QUIET, []
     for i in range(0, len(b) - 639, 640):
         st = await vad.analyze_audio(b[i:i + 640])
         if st == VADState.SPEAKING and prev not in (VADState.SPEAKING, VADState.STOPPING):
@@ -34,17 +74,35 @@ async def onsets(pcm):
     return on
 
 
-async def main():
-    rng = np.random.default_rng(7)
-    bot = load24("fixtures/audio/synth_pause_clip_24k.pcm"); n = len(bot)
-    jfk = load24("fixtures/audio/probe_clip_24k.pcm")[:n]; jfk = np.pad(jfk, (0, n - len(jfk)))
-    t = np.arange(int(0.25 * SR)); ir_rev = rng.standard_normal(len(t)) * np.exp(-t / (0.06 * SR)); ir_rev[0] = 4.0
-    ir_rev /= np.sqrt((ir_rev ** 2).sum())
+async def run_probe(
+    mode: str | None = None,
+    bot_clip: str | Path = DEFAULT_BOT_CLIP,
+    user_clip: str | Path = DEFAULT_USER_CLIP,
+) -> dict:
+    guard_mode = os.environ.get("VS_GUARD", "onetap") if mode is None else mode
+    if guard_mode not in VALID_MODES:
+        raise ValueError(f"unsupported VS_GUARD mode {guard_mode!r}; expected one of {VALID_MODES}")
 
-    def echo(db, delay_ms, room):
+    rng = np.random.default_rng(7)
+    bot = load24(bot_clip)
+    n = len(bot)
+    jfk = load24(user_clip)[:n]
+    jfk = np.pad(jfk, (0, n - len(jfk)))
+    t = np.arange(int(0.25 * SR))
+    ir_rev = rng.standard_normal(len(t)) * np.exp(-t / (0.06 * SR))
+    ir_rev[0] = 4.0
+    ir_norm = float(np.sqrt((ir_rev ** 2).sum()))
+    if ir_norm > 0:
+        ir_rev /= ir_norm
+
+    def echo(db: float, delay_ms: float, room: bool) -> np.ndarray:
         x = np.convolve(bot, ir_rev)[:n] if room else bot
-        d = int(SR * delay_ms / 1000); return np.concatenate([np.zeros(d), x[:n - d]]) * 10 ** (db / 20)
-    cases = {}
+        d = int(SR * delay_ms / 1000)
+        if d >= n:
+            return np.zeros(n, dtype=np.float64)
+        return np.concatenate([np.zeros(d), x[:n - d]]) * (10.0 ** (db / 20.0))
+
+    cases: dict[str, np.ndarray] = {}
     for db in (-20, -6):
         for dl in (40, 120):
             cases[f"echo_{db}dB_{dl}ms"] = echo(db, dl, False)
@@ -52,26 +110,49 @@ async def main():
             cases[f"echo_room_{db}dB_{dl}ms"] = echo(db, dl, True)
     cases["barge_jfk_plus_echo_-12dB_40ms"] = jfk + echo(-12, 40, False)
     cases["barge_jfk_plus_room_echo_-12dB_40ms"] = jfk + echo(-12, 40, True)
-    out = {"label": "MEASURED LOCAL: real Silero VAD + EchoGuard decisions on SYNTHETIC mic mixes (Piper bot voice as echo, synthetic room response, real JFK clip as the barging user). Not a real room, mic, or echo canceller.",
-           "guard": ({"type": MODE, "taps_ms": 400, "mu": 0.5, "window_ms": 200, "threshold": 0.5, "adapts_during_double_talk": True} if MODE in ("nlms", "nlms_dual") else {"type": "onetap", "window_ms": 200, "max_lag_ms": 300, "threshold": 0.5}), "cases": {}}
+
+    guard_meta = (
+        {"type": guard_mode, "taps_ms": 400, "mu": 0.5, "window_ms": 200, "threshold": 0.5, "adapts_during_double_talk": True}
+        if guard_mode in ("nlms", "nlms_dual")
+        else {"type": "onetap", "window_ms": 200, "max_lag_ms": 300, "threshold": 0.5}
+    )
+    out = {
+        "label": "MEASURED LOCAL: real Silero VAD + EchoGuard decisions on SYNTHETIC mic mixes (Piper bot voice as echo, synthetic room response, real JFK clip as the barging user). Not a real room, mic, or echo canceller.",
+        "guard": guard_meta,
+        "cases": {},
+    }
     w = int(0.2 * SR)
     for name, mic in cases.items():
-        g = EchoGuard(ref_ms=len(bot) / SR * 1000 + 50, max_lag_ms=300, lag_step_ms=1.0)
         rows = []
-        if MODE in ("nlms", "nlms_dual"):  # stream mic + playback in 20 ms blocks; ratio after each block
-            ng = NlmsEchoGuard(taps_ms=400, mu=0.5, window_ms=200, dual=(MODE == "nlms_dual")); ratios = {}
+        if guard_mode in ("nlms", "nlms_dual"):
+            ng = NlmsEchoGuard(taps_ms=400, mu=0.5, window_ms=200, dual=(guard_mode == "nlms_dual"))
+            ratios: dict[int, float] = {}
             for i in range(0, n - 319, 320):
-                ng.process(mic[i:i + 320], bot[i:i + 320]); ratios[i + 320] = ng.residual_ratio()
+                ng.process(mic[i:i + 320], bot[i:i + 320])
+                r_val = float(ng.residual_ratio())
+                ratios[i + 320] = r_val if math.isfinite(r_val) else 1.0
             for s in await onsets(np.clip(mic, -32768, 32767)):
                 r = ratios.get(s, 1.0)
                 rows.append({"onset_ms": round(s / 16), "residual_ratio": round(r, 3), "passes_as_user": r > 0.5})
             out["cases"][name] = {"onsets": len(rows), "passed_as_user": sum(x["passes_as_user"] for x in rows), "detail": rows}
             continue
+        g = EchoGuard(ref_ms=len(bot) / SR * 1000 + 50, max_lag_ms=300, lag_step_ms=1.0)
         for s in await onsets(np.clip(mic, -32768, 32767)):
-            g.ref[:] = 0; seg = bot[:s]; g.push_playback(np.clip(seg, -32768, 32767).astype(np.int16))
-            r = g.residual_ratio(mic[max(0, s - w):s]) if s >= w else 1.0
+            g.ref[:] = 0
+            seg = bot[:s]
+            g.push_playback(np.clip(seg, -32768, 32767).astype(np.int16))
+            r_raw = float(g.residual_ratio(mic[max(0, s - w):s])) if s >= w else 1.0
+            r = r_raw if math.isfinite(r_raw) else 1.0
             rows.append({"onset_ms": round(s / 16), "residual_ratio": round(r, 3), "passes_as_user": r > 0.5})
         out["cases"][name] = {"onsets": len(rows), "passed_as_user": sum(x["passes_as_user"] for x in rows), "detail": rows}
-    print(json.dumps(out, indent=1))
+    return out
 
-asyncio.run(main())
+
+async def main() -> int:
+    out = await run_probe()
+    print(json.dumps(out, indent=1, allow_nan=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Any, Sequence
 
 sys.path.insert(0, os.path.dirname(__file__))
 from _common import fail, ok, skip  # noqa: E402
@@ -25,6 +26,53 @@ VARIANTS = [
 ]
 
 
+def extract_reply(resp: Any) -> str:
+    if not isinstance(resp, dict):
+        raise ValueError(f"LLM response must be a dict, got {type(resp).__name__}")
+    choices = resp.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ValueError("LLM response missing non-empty 'choices'")
+    first = choices[0]
+    if not isinstance(first, dict) or not isinstance(first.get("message"), dict):
+        raise ValueError("LLM response choice missing 'message' dict")
+    content = first["message"].get("content")
+    if not isinstance(content, str):
+        raise ValueError(f"LLM message content must be str, got {type(content).__name__}")
+    return content.strip()
+
+
+def run_variants(
+    llm: Any,
+    system_prompt: str,
+    variants: Sequence[str] = VARIANTS,
+    max_tokens: int = 48,
+) -> dict[str, str]:
+    if not isinstance(system_prompt, str) or not system_prompt.strip():
+        raise ValueError("system_prompt must be a non-empty string")
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
+        raise ValueError(f"max_tokens must be a positive int, got {max_tokens!r}")
+    if not variants:
+        raise ValueError("variants must not be empty")
+    out: dict[str, str] = {}
+    for v in variants:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(f"variant must be a non-empty string, got {v!r}")
+        if hasattr(llm, "reset"):
+            llm.reset()
+        if hasattr(llm, "set_cache"):
+            llm.set_cache(None)
+        r = llm.create_chat_completion(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": v},
+            ],
+            max_tokens=max_tokens,
+            temperature=0,
+        )
+        out[v] = extract_reply(r)
+    return out
+
+
 def main() -> int:
     try:
         from local_llm import SYSTEM, load_llm, model_available
@@ -34,19 +82,18 @@ def main() -> int:
         return skip(PROBE, "GGUF model missing")
     try:
         llm = load_llm()
-        out = {}
-        for v in VARIANTS:
-            llm.reset()
-            llm.set_cache(None)
-            r = llm.create_chat_completion(messages=[{"role": "system", "content": SYSTEM},
-                                                     {"role": "user", "content": v}],
-                                           max_tokens=48, temperature=0)
-            out[v] = r["choices"][0]["message"]["content"].strip()
+        out = run_variants(llm, SYSTEM, VARIANTS, max_tokens=48)
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
-    return ok(PROBE, {}, {"kind": "MEASURED LOCAL (real llama.cpp Qwen2.5-0.5B q4_k_m on box CPU, temperature 0)",
-                          "replies": out})
+    return ok(
+        PROBE,
+        {},
+        {
+            "kind": "MEASURED LOCAL (real llama.cpp Qwen2.5-0.5B q4_k_m on box CPU, temperature 0)",
+            "replies": out,
+        },
+    )
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
