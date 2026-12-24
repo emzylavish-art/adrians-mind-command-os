@@ -74,15 +74,24 @@ export type PipecatWsUrlValidation =
   | { ok: false; error: string };
 
 export function validatePipecatWsUrl(raw: string): PipecatWsUrlValidation {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Enter a ws:// or wss:// endpoint URL." };
+  }
   const trimmed = raw.trim();
   if (!trimmed) {
     return { ok: false, error: "Enter a ws:// or wss:// endpoint URL." };
+  }
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+    return { ok: false, error: "URL must not contain control characters." };
   }
   if (!/^wss?:\/\//i.test(trimmed)) {
     return { ok: false, error: "URL must start with ws:// or wss://." };
   }
   try {
     const parsed = new URL(trimmed);
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+      return { ok: false, error: "URL must start with ws:// or wss://." };
+    }
     if (!parsed.hostname) {
       return { ok: false, error: "URL must include a hostname." };
     }
@@ -114,8 +123,10 @@ export function formatPipecatHealthStatus(
     return { label: "Checking...", tone: "checking", detail: state.url };
   }
   if (state.status === "ok") {
+    const hasLatency =
+      typeof state.latencyMs === "number" && Number.isFinite(state.latencyMs) && state.latencyMs >= 0;
     return {
-      label: `Reachable (${state.latencyMs} ms)`,
+      label: hasLatency ? `Reachable (${Math.round(state.latencyMs)} ms)` : "Reachable",
       tone: "ok",
       detail: state.url,
     };
@@ -187,7 +198,11 @@ export function formatWireSampleRateStatus(
     return { ...base, negotiationLabel: null, negotiationTone: "idle" };
   }
 
-  const negotiated = options?.negotiatedRate ?? null;
+  const rawNegotiated = options?.negotiatedRate ?? null;
+  const negotiated =
+    typeof rawNegotiated === "number" && Number.isFinite(rawNegotiated) && rawNegotiated > 0
+      ? rawNegotiated
+      : null;
   if (negotiated === null) {
     return {
       ...base,

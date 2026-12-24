@@ -31,6 +31,13 @@ export type SampleVideoFramesOptions = {
   seekTimeoutMs?: number;
 };
 
+const MAX_TIMER_MS = 2_147_483_647;
+
+function clampTimerMs(value: number | undefined, fallback: number, min: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(MAX_TIMER_MS, Math.max(min, Math.floor(value)));
+}
+
 function getErrorName(caught: unknown): string {
   if (typeof caught === "object" && caught !== null && "name" in caught) {
     const name = (caught as { name?: unknown }).name;
@@ -40,10 +47,16 @@ function getErrorName(caught: unknown): string {
 }
 
 function stopStreamTracks(stream: MediaStream | null | undefined): void {
-  if (!stream) return;
-  for (const track of stream.getTracks()) {
+  if (!stream || typeof stream.getTracks !== "function") return;
+  let tracks: MediaStreamTrack[] = [];
+  try {
+    tracks = stream.getTracks() ?? [];
+  } catch {
+    return;
+  }
+  for (const track of tracks) {
     try {
-      track.stop();
+      track?.stop?.();
     } catch {
       /* ignore */
     }
@@ -90,7 +103,8 @@ function detachVideo(video: HTMLVideoElement | null | undefined, clearSrc = fals
 function canvasJpeg(video: HTMLVideoElement, quality = 0.7): string | null {
   const w = video.videoWidth || 0;
   const h = video.videoHeight || 0;
-  if (!w || !h) return null;
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+  const safeQuality = Number.isFinite(quality) ? Math.min(1, Math.max(0, quality)) : 0.7;
   try {
     const canvas = document.createElement("canvas");
     const max = 1280;
@@ -100,7 +114,7 @@ function canvasJpeg(video: HTMLVideoElement, quality = 0.7): string | null {
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", quality);
+    const dataUrl = canvas.toDataURL("image/jpeg", safeQuality);
     const comma = dataUrl.indexOf(",");
     return comma >= 0 ? dataUrl.slice(comma + 1) : null;
   } catch {
@@ -197,7 +211,7 @@ export async function startMediaFrameStream(
 
   timer = setInterval(() => {
     void tick();
-  }, Math.max(500, intervalMs));
+  }, clampTimerMs(intervalMs, SCREEN_FRAME_INTERVAL_MS, 500));
   void tick();
 
   return {
@@ -211,10 +225,10 @@ export async function startMediaFrameStream(
 export async function captureCameraJpeg(
   options?: CaptureCameraOptions,
 ): Promise<{ ok: true; base64: string } | { ok: false; error: string }> {
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     return { ok: false, error: "Camera is not available in this browser." };
   }
-  const warmupMs = Math.max(0, options?.warmupMs ?? 250);
+  const warmupMs = clampTimerMs(options?.warmupMs, 250, 0);
   let stream: MediaStream | null = null;
   let video: HTMLVideoElement | null = null;
   try {
@@ -255,7 +269,7 @@ export async function captureCameraJpeg(
 }
 
 export async function openCameraStream(): Promise<{ ok: true; stream: MediaStream } | { ok: false; error: string }> {
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     return { ok: false, error: "Camera is not available in this browser." };
   }
   try {
@@ -278,7 +292,7 @@ export async function openCameraStream(): Promise<{ ok: true; stream: MediaStrea
 }
 
 export async function openScreenStream(): Promise<{ ok: true; stream: MediaStream } | { ok: false; error: string }> {
-  if (!navigator.mediaDevices?.getDisplayMedia) {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getDisplayMedia) {
     return { ok: false, error: "Screen share was cancelled or isn't available." };
   }
   try {
@@ -299,11 +313,12 @@ export async function sampleVideoFrames(
   maxFrames: number,
   options?: SampleVideoFramesOptions,
 ): Promise<{ ok: true; frames: string[] } | { ok: false; error: string }> {
-  const loadTimeoutMs = Math.max(50, options?.loadTimeoutMs ?? 10_000);
-  const seekTimeoutMs = Math.max(50, options?.seekTimeoutMs ?? 5_000);
-  const url = URL.createObjectURL(file);
+  const loadTimeoutMs = clampTimerMs(options?.loadTimeoutMs, 10_000, 50);
+  const seekTimeoutMs = clampTimerMs(options?.seekTimeoutMs, 5_000, 50);
+  let url: string | null = null;
   let video: HTMLVideoElement | null = null;
   try {
+    url = URL.createObjectURL(file);
     const el = document.createElement("video");
     video = el;
     el.muted = true;
@@ -364,7 +379,13 @@ export async function sampleVideoFrames(
     return { ok: false, error: "Could not read that video file." };
   } finally {
     detachVideo(video, true);
-    URL.revokeObjectURL(url);
+    if (url) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }
 
@@ -387,7 +408,12 @@ export function readTextFile(file: File, maxChars: number): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result || "");
-      resolve(text.slice(0, maxChars));
+      const limit = Number.isFinite(maxChars)
+        ? Math.max(0, Math.floor(maxChars))
+        : maxChars === Infinity
+          ? text.length
+          : 0;
+      resolve(text.slice(0, limit));
     };
     reader.onerror = () => reject(new Error("read failed"));
     reader.onabort = () => reject(new Error("read aborted"));

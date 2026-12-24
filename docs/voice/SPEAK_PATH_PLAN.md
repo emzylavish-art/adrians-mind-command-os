@@ -3870,3 +3870,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 395.1 ms, `pipecat_ws`: 17.0 ms, `whisper_loop`: 4.9 ms, `xai_realtime`: 4.0 ms, `whisper_loop_fast`: 105.8 ms).
 - **Honest scope note**: Cycle 576 verification ran locally on Node TypeScript unit tests, local `ws_server.py --real-local` loopback tests (PiperTTS + local server), `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25.7% < 90%; not pushed).
+
+### Cycle 577 — Harden Live-Voice-Bar Frame-Capture, Settings-Popover & Mic-Probe Guards (2026-12-24)
+- **Audit scope**: audited `src/components/mind/live-voice-bar/frame-capture.ts`, `src/components/mind/live-voice-bar/settings-popover.ts`, and `src/lib/mind/voice-live/mic-probe.ts`.
+- **Fixes**:
+  1. `src/components/mind/live-voice-bar/frame-capture.ts`: clamped `startMediaFrameStream` interval, `captureCameraJpeg` warmup, and `sampleVideoFrames` load/seek timeouts to signed 32-bit safe bounds (`MAX_TIMER_MS = 2_147_483_647`, with safe fallbacks for `NaN`/`Infinity`) to prevent 1 ms busy-loop/immediate-timeout overflows; added `typeof navigator === "undefined"` SSR guards to `captureCameraJpeg`, `openCameraStream`, and `openScreenStream`; hardened `stopStreamTracks` against missing/throwing `getTracks()` and nullish tracks; moved `URL.createObjectURL(file)` inside `try` and guarded `URL.revokeObjectURL` in `finally`; validated finite positive video dimensions and `[0, 1]` JPEG quality in `canvasJpeg`; clamped negative/`NaN` `maxChars` in `readTextFile` so negative limits return `""` instead of slicing from the end.
+  2. `src/components/mind/live-voice-bar/settings-popover.ts`: hardened `validatePipecatWsUrl` to reject non-string inputs and ASCII control characters (`[\x00-\x1f\x7f]`, preventing WHATWG `new URL()` CRLF stripping from accepting injected URLs) and verified `parsed.protocol` is `ws:` or `wss:`; guarded `formatPipecatHealthStatus` against `NaN`/negative/non-finite `latencyMs` (rounding finite non-negative values); treated non-finite or `<= 0` `negotiatedRate` in `formatWireSampleRateStatus` as pending rather than rendering `Server @ NaN kHz`.
+  3. `src/lib/mind/voice-live/mic-probe.ts`: hardened `extractErrorFields` with `safeToString` and property-access `try/catch` so `mapGetUserMediaError` never throws on null-prototype objects, `Symbol` fields, or throwing getters.
+- **Tests**:
+  - Added regression tests in `frame-capture.test.ts`, `settings-popover.test.ts`, and `mic-probe.test.ts`.
+  - 3 touched unit suites (`frame-capture.test.ts`, `settings-popover.test.ts`, `mic-probe.test.ts`): **22/22 passed in 179 ms** (0 failures, 0 skips).
+  - 12 non-loopback `src/lib/mind/voice-live/*.test.ts` unit suites: **71/71 passed in 448 ms** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 461.5 ms, `pipecat_ws`: 10.9 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 61.1 ms).
+- **Honest scope note**: Cycle 577 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25.9% < 90%; not pushed).

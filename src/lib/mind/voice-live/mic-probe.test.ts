@@ -166,4 +166,33 @@ describe("voice-live mic-probe", () => {
     if (!res.ok) assert.equal(res.code, "no_device");
     assert.equal(gumCalled, false);
   });
+
+  it("handles null-prototype, symbol, and throwing-getter error objects in mapGetUserMediaError without throwing", () => {
+    const nullProto = Object.assign(Object.create(null), { name: Object.create(null), message: Object.create(null) });
+    const res1 = mapGetUserMediaError(nullProto);
+    assert.equal(res1.ok, false);
+    if (!res1.ok) {
+      assert.equal(res1.code, "other");
+      assert.equal(res1.error, "Microphone could not be opened.");
+    }
+
+    const throwingObj = {
+      get name() {
+        throw new Error("boom name");
+      },
+      get message() {
+        throw new Error("boom message");
+      },
+    };
+    const res2 = mapGetUserMediaError(throwingObj);
+    assert.equal(res2.ok, false);
+    if (!res2.ok) {
+      assert.equal(res2.code, "other");
+      assert.equal(res2.error, "Microphone could not be opened.");
+    }
+
+    const symObj = { name: Symbol("denied"), message: Symbol("msg") };
+    const res3 = mapGetUserMediaError(symObj);
+    assert.equal(res3.ok, false);
+  });
 });

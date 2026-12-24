@@ -4,6 +4,7 @@ import {
   captureCameraJpeg,
   openCameraStream,
   openScreenStream,
+  readTextFile,
   sampleVideoFrames,
   startMediaFrameStream,
 } from "./frame-capture.ts";
@@ -381,5 +382,75 @@ describe("frame-capture resource & cleanup hardening", () => {
         assert.equal(video3.src, "");
       },
     );
+  });
+
+  it("handles non-finite/overflow timers, throwing createObjectURL, SSR navigator, and negative readTextFile maxChars", async () => {
+    // SSR / missing navigator guards do not throw ReferenceError
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    try {
+      Object.defineProperty(globalThis, "navigator", { value: undefined, configurable: true, writable: true });
+      const camSnap = await captureCameraJpeg({ warmupMs: Number.NaN });
+      assert.equal(camSnap.ok, false);
+      const camStream = await openCameraStream();
+      assert.equal(camStream.ok, false);
+      const scrStream = await openScreenStream();
+      assert.equal(scrStream.ok, false);
+    } finally {
+      if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
+    }
+
+    // Throwing URL.createObjectURL returns { ok: false } instead of rejecting
+    const fakeFile = new Blob(["bad"], { type: "video/mp4" }) as unknown as File;
+    await withFakeBrowserEnv(
+      {
+        video: makeFakeVideo({ duration: 1 }),
+        onCreateObjectURL: () => {
+          throw new Error("createObjectURL failed");
+        },
+      },
+      async () => {
+        const res = await sampleVideoFrames(fakeFile, 2, {
+          loadTimeoutMs: Number.POSITIVE_INFINITY,
+          seekTimeoutMs: Number.NaN,
+        });
+        assert.deepEqual(res, { ok: false, error: "Could not read that video file." });
+      },
+    );
+
+    // startMediaFrameStream clamps NaN / >32-bit intervalMs without crashing or tight-looping
+    const video = makeFakeVideo({ duration: 1 });
+    const stream = {
+      getVideoTracks: () => [{ readyState: "live", stop() {}, addEventListener() {}, removeEventListener() {} }],
+      getTracks: () => [{ readyState: "live", stop() {}, addEventListener() {}, removeEventListener() {} }],
+    } as unknown as MediaStream;
+    await withFakeBrowserEnv({ video, canvas: makeFakeCanvas({ jpegBase64: "FRAME" }) }, async () => {
+      const handle = await startMediaFrameStream(stream, () => undefined, Number.NaN);
+      assert.equal(handle.active(), true);
+      handle.stop();
+      assert.equal(handle.active(), false);
+    });
+
+    // readTextFile clamps negative / NaN maxChars to 0 instead of slicing from end
+    const origFR = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
+    try {
+      class FakeFileReader {
+        result: string | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        readAsText() {
+          this.result = "hello world";
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+      Object.defineProperty(globalThis, "FileReader", { value: FakeFileReader, configurable: true, writable: true });
+      assert.equal(await readTextFile(fakeFile, -5), "");
+      assert.equal(await readTextFile(fakeFile, Number.NaN), "");
+      assert.equal(await readTextFile(fakeFile, 5), "hello");
+      assert.equal(await readTextFile(fakeFile, Number.POSITIVE_INFINITY), "hello world");
+    } finally {
+      if (origFR) Object.defineProperty(globalThis, "FileReader", origFR);
+      else delete (globalThis as Record<string, unknown>).FileReader;
+    }
   });
 });

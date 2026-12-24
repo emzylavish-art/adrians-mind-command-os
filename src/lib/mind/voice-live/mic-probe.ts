@@ -30,20 +30,35 @@ export async function hasAudioInputDevice(
   }
 }
 
+function safeToString(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value == null) return "";
+  try {
+    return String(value);
+  } catch {
+    return "";
+  }
+}
+
 function extractErrorFields(caught: unknown): { name: string; message: string } {
   if (caught instanceof Error) {
-    return { name: String(caught.name || ""), message: String(caught.message || "") };
+    return { name: safeToString(caught.name), message: safeToString(caught.message) };
   }
   if (caught && typeof caught === "object") {
     const obj = caught as { name?: unknown; message?: unknown };
-    const name = typeof obj.name === "string" ? obj.name : obj.name ? String(obj.name) : "";
-    const message =
-      typeof obj.message === "string"
-        ? obj.message
-        : obj.message != null
-          ? String(obj.message)
-          : "";
-    return { name, message };
+    let rawName: unknown;
+    let rawMessage: unknown;
+    try {
+      rawName = obj.name;
+    } catch {
+      rawName = "";
+    }
+    try {
+      rawMessage = obj.message;
+    } catch {
+      rawMessage = "";
+    }
+    return { name: safeToString(rawName), message: safeToString(rawMessage) };
   }
   if (typeof caught === "string") {
     return { name: "", message: caught };

@@ -289,4 +289,36 @@ describe("live-voice settings popover", () => {
     assert.equal(s2.isCurrent(), false);
     assert.equal(h4.isCurrent(), false);
   });
+
+  it("rejects control characters in Pipecat WS URLs and guards non-finite health latency & negotiated sample rate", () => {
+    const crlf = validatePipecatWsUrl("ws://127.0.0.1:8765/ws\r\nX-Injected: 1");
+    assert.equal(crlf.ok, false);
+    const nul = validatePipecatWsUrl("wss://voice.example.com/ws\u0000");
+    assert.equal(nul.ok, false);
+    const nonStr = validatePipecatWsUrl(null as unknown as string);
+    assert.equal(nonStr.ok, false);
+
+    assert.deepEqual(
+      formatPipecatHealthStatus({ status: "ok", url: "ws://127.0.0.1:8765/ws", latencyMs: Number.NaN }),
+      { label: "Reachable", tone: "ok", detail: "ws://127.0.0.1:8765/ws" },
+    );
+    assert.deepEqual(
+      formatPipecatHealthStatus({ status: "ok", url: "ws://127.0.0.1:8765/ws", latencyMs: -10 }),
+      { label: "Reachable", tone: "ok", detail: "ws://127.0.0.1:8765/ws" },
+    );
+    assert.deepEqual(
+      formatPipecatHealthStatus({ status: "ok", url: "ws://127.0.0.1:8765/ws", latencyMs: 12.7 }),
+      { label: "Reachable (13 ms)", tone: "ok", detail: "ws://127.0.0.1:8765/ws" },
+    );
+
+    for (const badRate of [Number.NaN, Number.POSITIVE_INFINITY, 0, -8_000]) {
+      const status = formatWireSampleRateStatus(16_000, {
+        active: true,
+        activeTransport: "pipecat",
+        negotiatedRate: badRate,
+      });
+      assert.equal(status.negotiationTone, "pending");
+      assert.equal(status.negotiationLabel, "Negotiating...");
+    }
+  });
 });
