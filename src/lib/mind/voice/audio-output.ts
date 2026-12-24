@@ -62,12 +62,19 @@ export class SharedAudioOutput {
     if (rate !== null && (!Number.isFinite(rate) || rate < 0.75 || rate > 3)) return false;
     if (!Number.isFinite(fallback) || fallback < 0.75 || fallback > 3) return false;
     if (this.htmlAudio) {
+      const audio = this.htmlAudio;
+      let previous: number | undefined;
       try {
-        const previous = this.htmlAudio.playbackRate;
+        previous = audio.playbackRate;
         const next = rate ?? fallback;
-        this.htmlAudio.playbackRate = next;
-        if (Math.abs(this.htmlAudio.playbackRate - next) > 0.0001) { this.htmlAudio.playbackRate = previous; return false; }
-      } catch { return false; }
+        audio.playbackRate = next;
+        if (!Number.isFinite(audio.playbackRate) || Math.abs(audio.playbackRate - next) > 0.0001) throw new Error("Playback speed was not accepted");
+      } catch {
+        if (previous !== undefined && Number.isFinite(previous)) {
+          try { audio.playbackRate = previous; } catch { /* Current playback speed remains unconfirmed. */ }
+        }
+        return false;
+      }
     }
     this.readAloudRate = rate;
     return true;
@@ -209,7 +216,7 @@ export class SharedAudioOutput {
       try {
         const requested = Math.min(3, Math.max(0.75, options.rate));
         audio.playbackRate = requested;
-        if (Math.abs(audio.playbackRate - requested) > 0.0001) throw new Error();
+        if (!Number.isFinite(audio.playbackRate) || Math.abs(audio.playbackRate - requested) > 0.0001) throw new Error();
       } catch { URL.revokeObjectURL(url); throw new Error("This browser could not use that playback speed."); }
     }
     audio.volume = options?.volume != null && Number.isFinite(options.volume) ? Math.min(this.outputVolume, Math.max(0, options.volume)) : this.outputVolume;

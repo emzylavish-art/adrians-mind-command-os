@@ -612,7 +612,7 @@ export function SpeakStage(props: {
           <select aria-label="Read-aloud speed" className="min-h-11 rounded-panel border border-line bg-bg px-2 text-fg" value={readAloudRate} onChange={(event) => {
             const next = event.target.value;
             if (sharedAudioOutput.setReadAloudRate(next === "saved" ? null : Number(next), readSavedSpeechPace(preferenceStorage))) setReadAloudRate(next);
-            else setNotice("This browser could not change the current playback speed.");
+            else setNotice("The speed change was not confirmed. The current playback speed may differ; stop playback if needed.");
           }}><option value="saved">Use saved pace</option>{READ_ALOUD_RATES.map((value) => <option key={value} value={value}>{value}×</option>)}</select>
           <span className="text-xs text-muted">Until Speak closes. Recorded replies only; browser speech changes on the next reply and may limit speed. Live calls are unchanged.</span>
         </label>

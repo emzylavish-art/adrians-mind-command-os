@@ -240,6 +240,38 @@ describe("temporary recorded-reply playback rate", () => {
   });
 });
 
+describe("unconfirmed playback speed changes", () => {
+  it("rejects non-finite readback and attempts to restore an active player's prior rate", async () => {
+    let rate = 1, bad = false, restoreAttempts = 0;
+    const audio = { get playbackRate() { return bad ? NaN : rate; }, set playbackRate(value: number) { if (value === 3) { bad = true; return; } restoreAttempts++; bad = false; rate = value; }, onended: null, onerror: null, play: () => new Promise<void>(() => {}), pause() {}, removeAttribute() {}, load() {} };
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    globalThis.Audio = function () { return audio; } as unknown as typeof Audio; URL.createObjectURL = () => "blob:rate"; URL.revokeObjectURL = () => {};
+    try {
+      const out = new SharedAudioOutput(); const pending = out.playMpegBase64("SUQz");
+      assert.equal(out.setReadAloudRate(3), false); assert.equal(restoreAttempts, 1); assert.equal(rate, 1); assert.equal(out.getReadAloudRate(), 1);
+      out.interrupt(); assert.equal(await pending, "interrupted");
+    } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+
+  it("attempts restoration when the browser changes the rate before throwing", async () => {
+    let rate = 1, restores = 0;
+    const audio = { get playbackRate() { return rate; }, set playbackRate(value: number) { rate = value; if (value === 3) throw new Error("failed after mutation"); restores++; }, onended: null, onerror: null, play: () => new Promise<void>(() => {}), pause() {}, removeAttribute() {}, load() {} };
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    globalThis.Audio = function () { return audio; } as unknown as typeof Audio; URL.createObjectURL = () => "blob:rate"; URL.revokeObjectURL = () => {};
+    try { const out = new SharedAudioOutput(); const pending = out.playMpegBase64("SUQz"); assert.equal(out.setReadAloudRate(3), false); assert.equal(rate, 1); assert.equal(restores, 1); assert.equal(out.getReadAloudRate(), 1); out.interrupt(); await pending; }
+    finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+
+  it("does not start recorded playback if the requested speed cannot be read back", async () => {
+    let played = 0, revoked = 0;
+    const audio = { get playbackRate() { return NaN; }, set playbackRate(_value: number) {}, play() { played++; return Promise.resolve(); } };
+    const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+    globalThis.Audio = function () { return audio; } as unknown as typeof Audio; URL.createObjectURL = () => "blob:rate"; URL.revokeObjectURL = () => { revoked++; };
+    try { const out = new SharedAudioOutput(); await assert.rejects(out.playMpegBase64("SUQz", { rate: 3 }), /could not use that playback speed/); assert.equal(played, 0); assert.equal(revoked, 1); assert.equal(out.isPlaying, false); }
+    finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+  });
+});
+
 describe("recorded reply replacement", () => {
   it("stops and settles the previous detached player before a new reply starts", async () => {
     const audios: Array<{ onended: (() => void) | null; onerror: (() => void) | null; paused: boolean; pause(): void; play(): Promise<void>; removeAttribute(): void; load(): void }> = [];
