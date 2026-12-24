@@ -21,16 +21,25 @@ from typing import Any, Callable, Optional
 from speak_state_bridge import PIPELINE_MODES, mode_event
 
 
+
+
+
 class SpeakModeRouter:
     def __init__(self, targets: dict[str, Any], mode: str,
                  emit: Callable[[dict[str, Any]], None] = lambda e: None,
                  send: Callable[[dict[str, Any]], None] = lambda m: None):
         if not isinstance(targets, dict):
             raise ValueError("targets must be a dict mapping pipeline.mode to target")
-        for m in targets:
-            if m not in PIPELINE_MODES:
+        if not callable(emit):
+            raise ValueError("emit must be callable")
+        if not callable(send):
+            raise ValueError("send must be callable")
+        for m, target in targets.items():
+            if not isinstance(m, str) or m not in PIPELINE_MODES:
                 raise ValueError(f"unknown pipeline.mode {m!r}")
-        if mode not in targets:
+            if target is None:
+                raise ValueError(f"target for mode {m!r} cannot be None")
+        if not isinstance(mode, str) or mode not in targets:
             raise ValueError(f"no target for mode {mode!r}")
         self.targets = dict(targets)
         self.mode = mode
@@ -68,13 +77,22 @@ class SpeakModeRouter:
     async def _deliver(self, mode: str, event: dict[str, Any]) -> bool:
         target = self.targets[mode]
         self.routed[mode] += 1
-        if hasattr(target, "handle_speak_event"):
-            r = target.handle_speak_event(event)
+        handler = getattr(target, "handle_speak_event", None)
+        if callable(handler):
+            r = handler(event)
             return bool(await r) if inspect.isawaitable(r) else bool(r)
-        out = target.on_speak_event(event) or []
+        on_ev = getattr(target, "on_speak_event", None)
+        if not callable(on_ev):
+            raise ValueError(
+                f"target for mode {mode!r} must provide handle_speak_event or on_speak_event"
+            )
+        out = on_ev(event) or ()
+        cancelled = False
         for msg in out:
             self.send(msg)
-        return any(isinstance(m, dict) and m.get("type") == "response.cancel" for m in out)
+            if isinstance(msg, dict) and msg.get("type") == "response.cancel":
+                cancelled = True
+        return cancelled
 
     async def handle(self, event: dict[str, Any]) -> bool:
         """Route one bus event to the active mode. Returns True if it interrupted."""
@@ -89,7 +107,7 @@ class SpeakModeRouter:
     handle_speak_event = handle
 
     async def set_mode(self, mode: str) -> Optional[bool]:
-        if mode not in self.targets:
+        if not isinstance(mode, str) or mode not in self.targets:
             raise ValueError(f"no target for mode {mode!r}")
         async with self._switch_lock:
             if mode == self.mode:

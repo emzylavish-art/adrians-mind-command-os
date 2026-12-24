@@ -50,6 +50,13 @@ def test_routes_to_active_and_switch_drops_no_bargein():
         assert await r.handle({"type": "bargein", "source": "vad"}) is True
         assert r.routed == {"pipecat": 1, "whisper_loop": 1, "xai_realtime": 2} and r.switches == 2
 
+        bad_r = SpeakModeRouter({"pipecat": object()}, "pipecat")
+        try:
+            await bad_r.handle({"type": "bargein"})
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
     asyncio.run(go())
 
 
@@ -202,3 +209,51 @@ def test_concurrent_set_mode_serializes_and_resets_even_on_deliver_error():
         assert good.resets == 1
 
     asyncio.run(go())
+
+
+def test_unhashable_mode_invalid_targets_and_generator_adapter():
+    class GeneratorAdapter:
+        handle_speak_event = None  # non-callable attribute must fall back to on_speak_event
+
+        def on_speak_event(self, ev):
+            yield {"type": "response.cancel"}
+            yield {"type": "input_audio_buffer.clear"}
+
+    async def go():
+        sent = []
+        r = SpeakModeRouter(
+            {"pipecat": FakeBridge(), "xai_realtime": GeneratorAdapter()},
+            "xai_realtime",
+            send=sent.append,
+        )
+        # Generator return value must still detect response.cancel and send all items
+        assert await r.handle({"type": "bargein", "source": "vad"}) is True
+        assert sent == [{"type": "response.cancel"}, {"type": "input_audio_buffer.clear"}]
+
+        # Unhashable mode raises ValueError (not TypeError)
+        for bad_mode in (["pipecat"], {"mode": "pipecat"}):
+            try:
+                await r.set_mode(bad_mode)  # type: ignore[arg-type]
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+            try:
+                await r.handle({"type": "pipeline.mode", "mode": bad_mode})
+                raise AssertionError("expected ValueError")
+            except ValueError:
+                pass
+
+    asyncio.run(go())
+
+    # Eager constructor validation
+    for fn in (
+        lambda: SpeakModeRouter({"pipecat": None}, "pipecat"),
+        lambda: SpeakModeRouter({"pipecat": FakeBridge()}, ["pipecat"]),  # type: ignore[arg-type]
+        lambda: SpeakModeRouter({"pipecat": FakeBridge()}, "pipecat", emit=None),  # type: ignore[arg-type]
+        lambda: SpeakModeRouter({"pipecat": FakeBridge()}, "pipecat", send="nope"),  # type: ignore[arg-type]
+    ):
+        try:
+            fn()
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass

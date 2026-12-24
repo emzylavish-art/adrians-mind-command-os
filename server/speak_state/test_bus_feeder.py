@@ -170,3 +170,51 @@ def test_feeder_until_wins_when_already_set_with_queued_events():
 
     asyncio.run(main())
     assert feeder.handled == 0 and feeder.interrupts == 0
+
+
+def test_feeder_bounds_latencies_handles_raising_clock_and_validates_init():
+    bridge = SpeakStateBridge(emit=lambda e: None, mode="pipecat")
+
+    # Eager validation of bridge, clock, and max_latency_samples
+    for fn in (
+        lambda: SpeakStateBusFeeder(object()),
+        lambda: SpeakStateBusFeeder(bridge, clock="bad"),  # type: ignore[arg-type]
+        lambda: SpeakStateBusFeeder(bridge, max_latency_samples=0),
+        lambda: SpeakStateBusFeeder(bridge, max_latency_samples=-5),
+        lambda: SpeakStateBusFeeder(bridge, max_latency_samples=True),
+    ):
+        try:
+            fn()
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
+    # Latency list is capped to the most recent max_latency_samples entries
+    ticks = iter([1.0, 1.01, 2.0, 2.02, 3.0, 3.03, 4.0, 4.04])
+    feeder = SpeakStateBusFeeder(bridge, clock=lambda: next(ticks), max_latency_samples=2)
+
+    async def main():
+        for i in range(4):
+            assert feeder.publish({"type": "vad.speech_start", "seq": i}) is True
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+
+    asyncio.run(main())
+    assert feeder.handled == 4
+    assert len(feeder.latencies_ms) == 2
+
+    # Raising clock never crashes publish() or run()
+    def broken_clock():
+        raise RuntimeError("clock failed")
+
+    f_bad = SpeakStateBusFeeder(bridge, clock=broken_clock)
+
+    async def main_bad():
+        assert f_bad.publish({"type": "vad.speech_start"}) is True
+        assert f_bad.publish({"type": "vad.speech_start", "t_enq": 1.0}) is True
+        f_bad.close()
+        await asyncio.wait_for(f_bad.run(), timeout=1.0)
+
+    asyncio.run(main_bad())
+    assert f_bad.handled == 2
+    assert f_bad.latencies_ms == []

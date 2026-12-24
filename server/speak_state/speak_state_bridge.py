@@ -42,13 +42,21 @@ def _is_finite_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
+    try:
+        now = clock()
+    except Exception:
+        return None
+    return float(now) if _is_finite_number(now) else None
+
+
 def _frame_metadata(frame: Frame) -> dict[str, Any]:
     meta = getattr(frame, "metadata", None)
     return meta if isinstance(meta, dict) else {}
 
 
 def mode_event(mode: str) -> dict[str, Any]:
-    if mode not in PIPELINE_MODES:
+    if not isinstance(mode, str) or mode not in PIPELINE_MODES:
         raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
     return {"type": "pipeline.mode", "mode": mode}
 
@@ -57,6 +65,8 @@ class BridgeState:
     """Tracks utterance id and STT timing so events carry contract fields."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic):
+        if not callable(clock):
+            raise ValueError("clock must be callable")
         self.clock = clock
         self.utterance_seq = 0
         self.utterance_id: Optional[str] = None
@@ -64,8 +74,7 @@ class BridgeState:
         self.stale_bargeins = 0
 
     def mark_speech_end(self) -> None:
-        now = self.clock()
-        self.speech_end_t = float(now) if _is_finite_number(now) else None
+        self.speech_end_t = _safe_clock(self.clock)
 
     def reset(self) -> None:
         """Clear per-session utterance and STT timing state on client disconnect."""
@@ -75,8 +84,8 @@ class BridgeState:
     def _stt_latency_ms(self) -> int:
         if not _is_finite_number(self.speech_end_t):
             return 0
-        now = self.clock()
-        if not _is_finite_number(now):
+        now = _safe_clock(self.clock)
+        if now is None:
             return 0
         delta_ms = (now - self.speech_end_t) * 1000.0
         if not math.isfinite(delta_ms) or delta_ms <= 0.0:
@@ -99,6 +108,9 @@ class BridgeState:
                 self.utterance_id = f"utt-{self.utterance_seq}"
             return {"type": "tts.start", "utterance_id": self.utterance_id}
         if isinstance(frame, TTSAudioRawFrame) and self.utterance_id:
+            audio = getattr(frame, "audio", None)
+            if not isinstance(audio, (bytes, bytearray, memoryview)) or len(audio) == 0:
+                return None
             return {"type": "tts.chunk_played", "utterance_id": self.utterance_id}
         if isinstance(frame, TTSStoppedFrame) and self.utterance_id:
             ev = {"type": "tts.end", "utterance_id": self.utterance_id}
@@ -135,12 +147,22 @@ class BridgeState:
 class SpeakStateBridge(FrameProcessor):
     """Pass-through tap that emits PipelineInbound events to a sink callback."""
 
-    def __init__(self, emit: Callable[[dict[str, Any]], None], mode: str = "pipecat", **kwargs):
-        if mode not in PIPELINE_MODES:
+    def __init__(
+        self,
+        emit: Callable[[dict[str, Any]], None],
+        mode: str = "pipecat",
+        clock: Callable[[], float] = time.monotonic,
+        **kwargs,
+    ):
+        if not callable(emit):
+            raise ValueError("emit must be callable")
+        if not isinstance(mode, str) or mode not in PIPELINE_MODES:
             raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
+        if not callable(clock):
+            raise ValueError("clock must be callable")
         super().__init__(**kwargs)
         self.emit = emit
-        self.state = BridgeState()
+        self.state = BridgeState(clock=clock)
         self.mode = mode
         self._announced = False
 
@@ -150,7 +172,7 @@ class SpeakStateBridge(FrameProcessor):
 
     def set_mode(self, mode: str) -> bool:
         """Switch announced pipeline.mode at runtime; resets utterance state and re-announces."""
-        if mode not in PIPELINE_MODES:
+        if not isinstance(mode, str) or mode not in PIPELINE_MODES:
             raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
         if mode == self.mode:
             return False
@@ -159,9 +181,16 @@ class SpeakStateBridge(FrameProcessor):
         self.announce_mode()
         return True
 
-    def reset(self) -> None:
-        """Clear per-session BridgeState on WebSocket client disconnect."""
+    def reset(self, *, reannounce: bool = False) -> None:
+        """Clear per-session BridgeState on WebSocket client disconnect.
+
+        Preserves _announced by default so transport-level reconnect announcements do
+        not duplicate server-side emit() callbacks; pass reannounce=True to emit
+        pipeline.mode again on the next frame.
+        """
         self.state.reset()
+        if reannounce:
+            self._announced = False
 
     async def handle_speak_event(self, event: dict[str, Any]) -> bool:
         """Speak State bus -> running pipeline. A live bargein broadcasts an
@@ -182,7 +211,8 @@ class SpeakStateBridge(FrameProcessor):
             if meta.get("source") == "mode_switch":
                 target_mode = meta.get("mode")
                 if isinstance(target_mode, str) and target_mode in PIPELINE_MODES:
-                    self.set_mode(target_mode)
+                    if not self.set_mode(target_mode):
+                        self.state.reset()
                 else:
                     self.state.reset()
                 await self.push_frame(frame, direction)

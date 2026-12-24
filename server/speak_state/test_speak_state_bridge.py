@@ -185,6 +185,93 @@ def test_malformed_events_non_finite_clock_and_invalid_init_mode():
     except ValueError:
         pass
 
+
+
+def test_same_mode_switch_frame_resets_state_and_reset_reannounces_on_reconnect():
+    import asyncio
+    from pipecat.frames.frames import EndFrame
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.runner import WorkerRunner
+    from pipecat.pipeline.worker import PipelineWorker
+
+    seen = []
+    b = SpeakStateBridge(emit=seen.append, mode="pipecat", clock=lambda: 50.0)
+    b.announce_mode()
+    b.state.mark_speech_end()
+    b.state.frame_to_inbound(TTSStartedFrame(context_id="utt-same"))
+    assert b.state.utterance_id == "utt-same" and b.state.speech_end_t == 50.0
+
+    # Same-mode mode_switch InterruptionFrame must still reset utterance/STT state
+    inter = InterruptionFrame()
+    inter.metadata["source"] = "mode_switch"
+    inter.metadata["mode"] = "pipecat"
+
+    async def _run_both():
+        w = PipelineWorker(Pipeline([b]), enable_rtvi=False)
+        r = WorkerRunner(handle_sigint=False)
+        await r.add_workers(w)
+        t = asyncio.create_task(r.run())
+        await w.queue_frame(inter)
+        # Wait until inter is processed, then simulate disconnect reset() + reconnect frame
+        for _ in range(50):
+            if b.state.utterance_id is None and b.state.speech_end_t is None:
+                break
+            await asyncio.sleep(0.01)
+        assert b.state.utterance_id is None
+        assert b.state.speech_end_t is None
+        assert seen == [{"type": "pipeline.mode", "mode": "pipecat"}]
+
+        # Default reset() preserves _announced; reset(reannounce=True) clears it
+        b.reset()
+        assert b._announced is True
+        b.reset(reannounce=True)
+        assert b._announced is False
+        await w.queue_frame(TTSStartedFrame(context_id="utt-reconn"))
+        await w.queue_frame(EndFrame())
+        await asyncio.wait_for(t, timeout=5.0)
+
+    asyncio.run(_run_both())
+    assert seen == [
+        {"type": "pipeline.mode", "mode": "pipecat"},
+        {"type": "pipeline.mode", "mode": "pipecat"},
+        {"type": "tts.start", "utterance_id": "utt-reconn"},
+    ]
+
+
+def test_empty_audio_frame_and_raising_clock_and_callable_validation():
+    def broken_clock():
+        raise RuntimeError("clock unavailable")
+
+    st = BridgeState(clock=broken_clock)
+    st.mark_speech_end()
+    assert st.speech_end_t is None
+    st.speech_end_t = 1.0  # force _stt_latency_ms to invoke broken_clock
+    assert st._stt_latency_ms() == 0
+
+    # Empty TTSAudioRawFrame while utterance is active must not emit tts.chunk_played
+    assert st.frame_to_inbound(TTSStartedFrame(context_id="u-empty")) == {
+        "type": "tts.start",
+        "utterance_id": "u-empty",
+    }
+    assert st.frame_to_inbound(TTSAudioRawFrame(audio=b"", sample_rate=16000, num_channels=1)) is None
+    assert st.frame_to_inbound(TTSAudioRawFrame(audio=b"\x00\x01", sample_rate=16000, num_channels=1)) == {
+        "type": "tts.chunk_played",
+        "utterance_id": "u-empty",
+    }
+
+    # Non-callable clock or emit rejected eagerly
+    for fn in (
+        lambda: BridgeState(clock="not-callable"),  # type: ignore[arg-type]
+        lambda: SpeakStateBridge(emit=None, mode="pipecat"),  # type: ignore[arg-type]
+        lambda: SpeakStateBridge(emit=lambda e: None, mode="pipecat", clock=123),  # type: ignore[arg-type]
+    ):
+        try:
+            fn()
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -15,16 +15,43 @@ import time
 from typing import Any, Callable, Optional
 
 STOP = {"type": "__stop__"}
+DEFAULT_MAX_LATENCY_SAMPLES = 4096
 
 
 def _is_finite_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _is_pos_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
+    try:
+        now = clock()
+    except Exception:
+        return None
+    return float(now) if _is_finite_number(now) else None
+
+
 class SpeakStateBusFeeder:
-    def __init__(self, bridge, clock: Callable[[], float] = time.perf_counter):
+    def __init__(
+        self,
+        bridge,
+        clock: Callable[[], float] = time.perf_counter,
+        max_latency_samples: int = DEFAULT_MAX_LATENCY_SAMPLES,
+    ):
+        if not callable(getattr(bridge, "handle_speak_event", None)):
+            raise ValueError("bridge must provide a callable handle_speak_event")
+        if not callable(clock):
+            raise ValueError("clock must be callable")
+        if not _is_pos_int(max_latency_samples):
+            raise ValueError(
+                f"max_latency_samples must be a positive int, got {max_latency_samples!r}"
+            )
         self.bridge = bridge
         self.clock = clock
+        self.max_latency_samples = max_latency_samples
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.handled = 0
         self.interrupts = 0
@@ -43,9 +70,9 @@ class SpeakStateBusFeeder:
             return False
         ev = dict(event)
         if "t_enq" not in ev:
-            now = self.clock()
-            if _is_finite_number(now):
-                ev["t_enq"] = float(now)
+            now = _safe_clock(self.clock)
+            if now is not None:
+                ev["t_enq"] = now
         self.queue.put_nowait(ev)
         return True
 
@@ -120,8 +147,10 @@ class SpeakStateBusFeeder:
             self.handled += 1
             t_enq = ev.get("t_enq")
             if _is_finite_number(t_enq):
-                now = self.clock()
-                if _is_finite_number(now):
+                now = _safe_clock(self.clock)
+                if now is not None:
                     latency_ms = (now - t_enq) * 1000.0
                     if math.isfinite(latency_ms):
                         self.latencies_ms.append(max(0.0, latency_ms))
+                        if len(self.latencies_ms) > self.max_latency_samples:
+                            del self.latencies_ms[:-self.max_latency_samples]
