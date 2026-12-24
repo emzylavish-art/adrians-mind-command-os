@@ -55,7 +55,7 @@ export function LiveSpeakControl(props: {
   const state = props.state;
   const level = clampLevel(props.level);
   const open = state !== "off";
-  const statusText = props.label ?? LABELS[state];
+  const statusText = props.label ?? LABELS[state] ?? LABELS.off;
   const style = { ["--live-level" as string]: String(Math.round(level * 100) / 100) };
 
   return (

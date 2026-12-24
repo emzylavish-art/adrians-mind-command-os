@@ -54,6 +54,7 @@ import {
   validatePipecatWsUrl,
   type PipecatHealthUiState,
 } from "./settings-popover";
+import { attachMobileNavClearance } from "./mobile-nav-clearance";
 import "./mobile-nav-clearance.css";
 
 export type LiveVoiceBarProps = {
@@ -220,12 +221,17 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     if (!live.active) stopScreen();
   }, [live.active, stopScreen]);
 
-  useEffect(() => () => {
-    mountedRef.current = false;
-    videoDispatchSeqRef.current += 1;
-    visionDispatchSeqRef.current += 1;
-    screenControllerRef.current?.dispose();
-    wsConfigGuardRef.current.dispose();
+  useEffect(() => {
+    mountedRef.current = true;
+    screenControllerRef.current?.rearm();
+    wsConfigGuardRef.current.rearm();
+    return () => {
+      mountedRef.current = false;
+      videoDispatchSeqRef.current += 1;
+      visionDispatchSeqRef.current += 1;
+      screenControllerRef.current?.dispose();
+      wsConfigGuardRef.current.dispose();
+    };
   }, []);
 
   useEffect(() => {
@@ -333,14 +339,22 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     if (id === "camera") {
       const seq = visionDispatchSeqRef.current;
       const isCancelled = () => !mountedRef.current || visionDispatchSeqRef.current !== seq;
-      const snap = await captureCameraJpeg();
-      if (isCancelled()) return;
-      if (!snap.ok) {
-        setAttachMsg(snap.error);
-        props.onError?.(snap.error);
-        return;
+      try {
+        const snap = await captureCameraJpeg();
+        if (isCancelled()) return;
+        if (!snap.ok) {
+          setAttachMsg(snap.error);
+          props.onError?.(snap.error);
+          return;
+        }
+        await pushVisionFallback(snap.base64, "Camera snapshot", isCancelled);
+      } catch {
+        if (!isCancelled()) {
+          const msg = "Could not capture camera snapshot.";
+          setAttachMsg(msg);
+          props.onError?.(msg);
+        }
       }
-      await pushVisionFallback(snap.base64, "Camera snapshot", isCancelled);
       return;
     }
     if (id === "photo") photoInputRef.current?.click();
@@ -428,38 +442,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     }
   };
 
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const mq = window.matchMedia("(max-width: 767.98px)");
-    const apply = () => {
-      if (!mq.matches) {
-        root.style.removeProperty("--spv-f1-clearance");
-        return;
-      }
-      const nav = document.querySelector('nav[aria-label="Primary"]');
-      if (!nav) return;
-      const plus = nav.querySelector('button[aria-label="New chat"]');
-      const navTop = nav.getBoundingClientRect().top;
-      const plusTop = plus?.getBoundingClientRect().top ?? navTop;
-      const obstruct = Math.min(navTop, plusTop);
-      const px = Math.max(0, Math.ceil(window.innerHeight - obstruct + 8));
-      root.style.setProperty("--spv-f1-clearance", `${px}px`);
-    };
-    apply();
-    const nav = document.querySelector('nav[aria-label="Primary"]');
-    const ro = new ResizeObserver(apply);
-    if (nav) ro.observe(nav);
-    const plus = nav?.querySelector('button[aria-label="New chat"]');
-    if (plus) ro.observe(plus);
-    window.addEventListener("resize", apply);
-    mq.addEventListener("change", apply);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", apply);
-      mq.removeEventListener("change", apply);
-      root.style.removeProperty("--spv-f1-clearance");
-    };
-  }, []);
+  useLayoutEffect(() => attachMobileNavClearance(), []);
 
   const style = barRootStyle(live.level) as CSSProperties;
   const muted = live.muted || uiAttr === "muted";
@@ -485,9 +468,14 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     setWsUrlError(null);
     const token = wsConfigGuardRef.current.beginUrlSave();
     setWsHealth({ status: "idle" });
-    const saved = await live.setPipecatWsUrl(validated.url);
-    if (!token.isCurrent()) return;
-    setWsUrlDraft(saved);
+    try {
+      const saved = await live.setPipecatWsUrl(validated.url);
+      if (!token.isCurrent()) return;
+      setWsUrlDraft(saved);
+    } catch (err) {
+      if (!token.isCurrent()) return;
+      setWsUrlError(err instanceof Error ? err.message : "Could not save Pipecat WS URL.");
+    }
   };
 
   const onCheckWsHealth = async () => {
@@ -501,16 +489,25 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
     setWsUrlError(null);
     const token = wsConfigGuardRef.current.beginHealthCheck();
     setWsHealth({ status: "checking", url: validated.url });
-    const res = await live.checkPipecatHealth(validated.url);
-    if (!token.isCurrent()) return;
-    if (res.ok) {
-      setWsHealth({ status: "ok", url: res.url, latencyMs: res.latencyMs });
-    } else {
+    try {
+      const res = await live.checkPipecatHealth(validated.url);
+      if (!token.isCurrent()) return;
+      if (res.ok) {
+        setWsHealth({ status: "ok", url: res.url, latencyMs: res.latencyMs });
+      } else {
+        setWsHealth({
+          status: "error",
+          url: res.url,
+          error: res.error,
+          latencyMs: res.latencyMs,
+        });
+      }
+    } catch (err) {
+      if (!token.isCurrent()) return;
       setWsHealth({
         status: "error",
-        url: res.url,
-        error: res.error,
-        latencyMs: res.latencyMs,
+        url: validated.url,
+        error: err instanceof Error ? err.message : "Health check failed.",
       });
     }
   };

@@ -11,6 +11,7 @@
 
 import type { ReactNode } from "react";
 import type { LiveSpeakState } from "./live-speak-control";
+import { clampVoiceLevel } from "./levels-presentational";
 
 export type ComposerDictationState = "idle" | "recording";
 
@@ -40,17 +41,14 @@ export type ComposerVoiceButtonsProps = {
   className?: string;
 };
 
-function clampLevel(n: number | undefined): number {
-  if (typeof n !== "number" || Number.isNaN(n)) return 0;
-  return Math.max(0, Math.min(1, n));
-}
+
 
 /** Mic + Speak pair only (composer right edge). */
 export function ComposerVoiceButtons(props: ComposerVoiceButtonsProps) {
   const dictation = props.dictationState ?? "idle";
   const speak = props.speakState ?? "off";
   const speakActive = speak !== "off";
-  const level = clampLevel(props.level);
+  const level = clampVoiceLevel(props.level);
   const style = { ["--live-level" as string]: String(level) };
 
   return (

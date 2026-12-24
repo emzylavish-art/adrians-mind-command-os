@@ -1145,4 +1145,32 @@ describe("live-voice attachments", () => {
     assert.doesNotThrow(() => ctrl3.stop());
     assert.equal(screenOn, false);
   });
+
+  it("createScreenShareController.rearm() restores toggling after StrictMode dispose without reviving pre-dispose starts", async () => {
+    let screenOn: boolean | null = null;
+    let stopped = 0;
+    const ctrl = createScreenShareController({
+      openScreenStream: async () => ({
+        ok: true,
+        stream: {
+          getTracks: () => [{ stop: () => { stopped++; } }],
+          getVideoTracks: () => [],
+        },
+      }),
+      getLiveActive: () => true,
+      ensureLive: async () => ({ ok: true, status: "already_ready", phase: "listening", started: false }),
+      startFrameStream: async () => ({ stop: () => { stopped++; } }),
+      onScreenOnChange: (on) => { screenOn = on; },
+    });
+
+    ctrl.dispose();
+    assert.deepEqual(await ctrl.toggle(), { status: "cancelled" });
+
+    ctrl.rearm();
+    assert.deepEqual(await ctrl.toggle(), { status: "started" });
+    assert.equal(screenOn, true);
+    assert.deepEqual(await ctrl.toggle(), { status: "stopped" });
+    assert.equal(screenOn, false);
+    assert.ok(stopped >= 1);
+  });
 });

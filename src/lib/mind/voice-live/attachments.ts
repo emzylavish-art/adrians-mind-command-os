@@ -740,9 +740,14 @@ export function createScreenShareController<S extends ScreenShareStreamLike>(par
     return { status: "started" };
   };
 
+  const rearm = (): void => {
+    disposed = false;
+  };
+
   return {
     toggle,
     stop,
+    rearm,
     dispose,
     isActive: () => active,
     isStarting: () => starting,

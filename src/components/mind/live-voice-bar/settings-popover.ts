@@ -249,6 +249,7 @@ export type WsConfigGuard = {
   beginHealthCheck: () => AsyncRequestToken;
   invalidateHealthChecks: () => void;
   beginUrlSave: () => AsyncRequestToken;
+  rearm: () => void;
   dispose: () => void;
 };
 
@@ -283,6 +284,9 @@ export function createWsConfigGuard(): WsConfigGuard {
         seq,
         isCurrent: () => !disposed && seq === saveSeq,
       };
+    },
+    rearm() {
+      disposed = false;
     },
     dispose() {
       disposed = true;

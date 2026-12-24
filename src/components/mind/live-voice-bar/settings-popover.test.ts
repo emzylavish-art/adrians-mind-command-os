@@ -288,6 +288,17 @@ describe("live-voice settings popover", () => {
     guard.dispose();
     assert.equal(s2.isCurrent(), false);
     assert.equal(h4.isCurrent(), false);
+
+    // React StrictMode remount: rearm() re-enables new requests while keeping pre-dispose tokens invalid
+    guard.rearm();
+    assert.equal(s2.isCurrent(), false);
+    assert.equal(h4.isCurrent(), false);
+    const h5 = guard.beginHealthCheck();
+    const s3 = guard.beginUrlSave();
+    assert.equal(h5.isCurrent(), false);
+    assert.equal(s3.isCurrent(), true);
+    const h6 = guard.beginHealthCheck();
+    assert.equal(h6.isCurrent(), true);
   });
 
   it("rejects control characters in Pipecat WS URLs and guards non-finite health latency & negotiated sample rate", () => {
