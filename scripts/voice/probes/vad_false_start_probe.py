@@ -9,7 +9,7 @@ import asyncio
 import json
 import math
 from pathlib import Path
-from typing import Sequence
+from typing import Iterable, Sequence
 
 import numpy as np
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -20,6 +20,35 @@ ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_BOT_CLIP = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
 DEFAULT_USER_CLIP = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
 DEFAULT_START_SECS = (0.2, 0.1, 0.05)
+
+
+def _validate_finite(val: object, name: str, *, min_val: float | None = None, positive: bool = False) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    try:
+        f = float(val)
+    except OverflowError as e:
+        raise ValueError(f"{name} overflows float64: {val!r}") from e
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    if positive and f <= 0.0:
+        raise ValueError(f"{name} must be positive, got {val!r}")
+    if min_val is not None and f < min_val:
+        raise ValueError(f"{name} must be >= {min_val}, got {val!r}")
+    return f
+
+
+def _validate_1d_audio(x: object, name: str = "x") -> np.ndarray:
+    raw = np.asarray(x)
+    if raw.dtype == np.bool_:
+        raise ValueError(f"{name} must be numeric audio, not bool")
+    try:
+        arr = raw.astype(np.float64, copy=False)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"{name} must be a numeric 1D array") from e
+    if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be a non-empty 1D array of finite samples")
+    return arr
 
 
 def load24(path: str | Path) -> np.ndarray:
@@ -40,20 +69,23 @@ def load24(path: str | Path) -> np.ndarray:
 
 
 def scale(x: np.ndarray, rms: float) -> np.ndarray:
-    arr = np.asarray(x, dtype=np.float64)
-    if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
-        raise ValueError("x must be a non-empty 1D array of finite samples")
-    if isinstance(rms, bool) or not isinstance(rms, (int, float)) or not math.isfinite(rms) or rms < 0:
-        raise ValueError(f"rms must be a non-negative finite number, got {rms!r}")
-    cur = float(np.sqrt((arr ** 2).mean()))
-    if cur <= 1e-12 or rms == 0:
+    arr = _validate_1d_audio(x, "x")
+    target_rms = _validate_finite(rms, "rms", min_val=0.0)
+    peak = float(np.max(np.abs(arr)))
+    if peak <= 1e-12 or target_rms == 0.0:
         return np.zeros(arr.size, dtype=np.int16)
-    return np.clip(np.rint(arr * (float(rms) / cur)), -32768, 32767).astype(np.int16)
+    normed = arr / peak
+    unit_rms = float(np.sqrt((normed ** 2).mean()))
+    if unit_rms <= 1e-12:
+        return np.zeros(arr.size, dtype=np.int16)
+    return np.clip(np.rint(normed * (target_rms / unit_rms)), -32768, 32767).astype(np.int16)
 
 
 def pink(n: int, rng: np.random.Generator) -> np.ndarray:
     if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
         raise ValueError(f"n must be a positive int, got {n!r}")
+    if not callable(getattr(rng, "standard_normal", None)):
+        raise ValueError("rng must provide a callable standard_normal method")
     w = np.fft.rfft(rng.standard_normal(n))
     f = np.arange(len(w), dtype=np.float64)
     f[0] = 1.0
@@ -61,13 +93,18 @@ def pink(n: int, rng: np.random.Generator) -> np.ndarray:
 
 
 async def onsets(pcm: np.ndarray, start_secs: float) -> list[int]:
-    if isinstance(start_secs, bool) or not isinstance(start_secs, (int, float)) or not math.isfinite(start_secs) or start_secs <= 0:
-        raise ValueError(f"start_secs must be a positive finite number, got {start_secs!r}")
-    arr = np.asarray(pcm)
-    if arr.ndim != 1 or arr.size == 0 or not np.all(np.isfinite(arr)):
-        raise ValueError("pcm must be a non-empty 1D array of finite samples")
-    pcm16 = np.clip(np.rint(arr), -32768, 32767).astype(np.int16) if arr.dtype != np.int16 else arr
-    vad = SileroVADAnalyzer(sample_rate=SR, params=VADParams(start_secs=float(start_secs), stop_secs=0.2))
+    s_val = _validate_finite(start_secs, "start_secs", positive=True)
+    raw = np.asarray(pcm)
+    if raw.dtype == np.bool_:
+        raise ValueError("pcm must be numeric audio, not bool")
+    if raw.dtype == np.int16:
+        if raw.ndim != 1 or raw.size == 0:
+            raise ValueError("pcm must be a non-empty 1D array of finite samples")
+        pcm16 = raw
+    else:
+        arr = _validate_1d_audio(raw, "pcm")
+        pcm16 = np.clip(np.rint(arr), -32768, 32767).astype(np.int16)
+    vad = SileroVADAnalyzer(sample_rate=SR, params=VADParams(start_secs=s_val, stop_secs=0.2))
     vad.set_sample_rate(SR)
     b, f, prev, on = pcm16.tobytes(), 640, VADState.QUIET, []
     for i in range(0, len(b) - f + 1, f):
@@ -81,9 +118,14 @@ async def onsets(pcm: np.ndarray, start_secs: float) -> list[int]:
 async def run_probe(
     bot_clip: str | Path = DEFAULT_BOT_CLIP,
     user_clip: str | Path = DEFAULT_USER_CLIP,
-    start_secs_list: Sequence[float] = DEFAULT_START_SECS,
+    start_secs_list: Sequence[float] | Iterable[float] = DEFAULT_START_SECS,
 ) -> dict:
-    if not start_secs_list:
+    if isinstance(start_secs_list, (str, bytes, bytearray)):
+        raise ValueError("start_secs_list must be a sequence of positive finite numbers, not str/bytes")
+    validated_starts = tuple(
+        (s, _validate_finite(s, "start_secs", positive=True)) for s in start_secs_list
+    )
+    if not validated_starts:
         raise ValueError("start_secs_list must not be empty")
     rng = np.random.default_rng(1234)
     n = SR * 10
@@ -107,7 +149,9 @@ async def run_probe(
         "onsets_ms_by_case": {},
     }
     for name, pcm in cases.items():
-        out["onsets_ms_by_case"][name] = {str(s): await onsets(pcm, float(s)) for s in start_secs_list}
+        out["onsets_ms_by_case"][name] = {
+            str(raw_s): await onsets(pcm, val_s) for raw_s, val_s in validated_starts
+        }
     return out
 
 

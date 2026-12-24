@@ -155,3 +155,103 @@ def test_make_gap_fixtures_validation_and_build(tmp_path: Path):
     # A(20f) + gap + B(20f) + gap + A(20f) + gap + B(20f) = 80 frames + 3*gap frames
     assert written[0].stat().st_size == (80 + 3 * 6) * mod.FRAME_BYTES
     assert written[1].stat().st_size == (80 + 3 * 10) * mod.FRAME_BYTES
+
+
+def test_cycle554_standalone_probes_bool_overflow_iterable_and_cli_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    eg = _load("vad_echo_guard_probe")
+    fs = _load("vad_false_start_probe")
+    sv = _load("silero_vad_stop_probe")
+    lp = _load("llm_punctuation_probe")
+    mg = _load("make_gap_fixtures")
+    rng = np.random.default_rng(0)
+
+    # 1. vad_echo_guard_probe: bool audio, huge-int OverflowError, invalid rng, whitespace VS_GUARD
+    with pytest.raises(ValueError):
+        asyncio.run(eg.onsets(np.array([True, False, True])))
+    with pytest.raises(ValueError):
+        eg.pink(320, rng, 10**400)
+    with pytest.raises(ValueError):
+        eg.pink(320, None, 100.0)
+    with pytest.raises(ValueError):
+        asyncio.run(eg.run_probe(mode=123))
+    monkeypatch.setenv("VS_GUARD", "   ")
+    # Blank VS_GUARD falls back to "onetap" instead of raising unsupported mode "";
+    # verify fallback reaches clip loading rather than rejecting mode "".
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(eg.run_probe(mode=None, bot_clip=tmp_path / "missing.pcm"))
+
+    # 2. vad_false_start_probe: bool audio, huge-int OverflowError, float64 overflow in scale(),
+    #    and start_secs_list str/bytes/bool rejection
+    with pytest.raises(ValueError):
+        fs.scale(np.array([True, False]), 100.0)
+    with pytest.raises(ValueError):
+        fs.scale(np.array([1.0, -1.0]), 10**400)
+    # Extreme finite float64 input must not overflow to inf/0 in scale()
+    scaled_big = fs.scale(np.array([1e200, -1e200] * 80, dtype=np.float64), 1000.0)
+    assert scaled_big.dtype == np.int16
+    assert np.all(np.abs(scaled_big) == 1000)
+    with pytest.raises(ValueError):
+        fs.pink(320, object())
+    with pytest.raises(ValueError):
+        asyncio.run(fs.onsets(np.array([True, False] * 320), 0.1))
+    with pytest.raises(ValueError):
+        asyncio.run(fs.onsets(np.zeros(640, dtype=np.int16), 10**400))
+    with pytest.raises(ValueError):
+        asyncio.run(fs.run_probe(start_secs_list="0.2"))
+    with pytest.raises(ValueError):
+        asyncio.run(fs.run_probe(start_secs_list=(True,)))
+    with pytest.raises(ValueError):
+        asyncio.run(fs.run_probe(start_secs_list=(10**400,)))
+
+    # 3. silero_vad_stop_probe: huge-int OverflowError, stop_secs_list str/bytes/bool/generator, CLI parser
+    with pytest.raises(ValueError):
+        asyncio.run(sv.run(b"\x00" * 640, 10**400))
+    with pytest.raises(ValueError):
+        asyncio.run(sv.run_probe(trail_ms=10**400))
+    with pytest.raises(ValueError):
+        asyncio.run(sv.run_probe(stop_secs_list="0.2"))
+    with pytest.raises(ValueError):
+        asyncio.run(sv.run_probe(stop_secs_list=(True,)))
+    with pytest.raises(ValueError):
+        sv._parse_trail_ms("nan")
+    with pytest.raises(ValueError):
+        sv._parse_trail_ms("-5")
+    with pytest.raises(ValueError):
+        sv._parse_trail_ms("   ")
+    assert sv._parse_trail_ms("250.5") == 250.5
+    silent = tmp_path / "silent.pcm"
+    silent.write_bytes(b"\x00" * (480 * 2 * 10))
+    res = asyncio.run(sv.run_probe(silent, trail_ms=100.0, stop_secs_list=(x for x in (0.2, 0.3))))
+    assert set(res["by_stop_secs"].keys()) == {"0.2", "0.3"}
+
+    # 4. llm_punctuation_probe: str/bytes variants, missing/non-callable llm hooks, generator variants
+    class _MinimalLLM:
+        reset = "not-callable"
+        set_cache = 123
+
+        def create_chat_completion(self, messages, max_tokens, temperature):
+            return {"choices": [{"message": {"content": f"ok:{messages[-1]['content']}"}}]}
+
+    with pytest.raises(ValueError):
+        lp.run_variants(object(), "Be concise.", ["hello"])
+    with pytest.raises(ValueError):
+        lp.run_variants(_MinimalLLM(), "Be concise.", "hello")
+    with pytest.raises(ValueError):
+        lp.run_variants(_MinimalLLM(), "Be concise.", b"hello")
+    gen_res = lp.run_variants(_MinimalLLM(), "Be concise.", (v for v in ("hi", "hi!")), max_tokens=8)
+    assert gen_res == {"hi": "ok:hi", "hi!": "ok:hi!"}
+
+    # 5. make_gap_fixtures: str/bytes gaps_ms (including b"\x14" == [20]), blank out_dir, generator gaps_ms
+    src = tmp_path / "valid.pcm"
+    src.write_bytes(b"\x01\x00" * (mg.MIN_FRAMES * 480))
+    with pytest.raises(ValueError):
+        mg.build_gap_fixtures(src, "   ", gaps_ms=(120,))
+    with pytest.raises(ValueError):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms=b"\x14")
+    with pytest.raises(ValueError):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms="120")
+    gen_out = tmp_path / "gen_gaps"
+    written = mg.build_gap_fixtures(src, gen_out, gaps_ms=(g for g in (120, 160)))
+    assert [p.name for p in written] == ["gap120.pcm", "gap160.pcm"]

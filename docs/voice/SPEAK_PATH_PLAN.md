@@ -3431,3 +3431,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 427.2 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 56.0 ms).
 - **Honest scope note**: Cycle 553 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.5% < 90%; not pushed).
 
+
+### Cycle 554 (2026-12-24) — Harden Standalone VAD, LLM Punctuation & Gap-Fixture Probe Guards
+- **Fixes**:
+  1. `scripts/voice/probes/vad_echo_guard_probe.py`:
+     - Added `_validate_finite()` and `_validate_1d_audio()` rejecting `bool` arrays/parameters, `OverflowError` on huge integers, and non-numeric/non-finite samples; validated callable `rng.standard_normal` and switched `pink()` RMS normalization to max-magnitude scaling; resolved unset/whitespace `VS_GUARD` cleanly to `"onetap"` while rejecting non-string/invalid explicit modes.
+  2. `scripts/voice/probes/vad_false_start_probe.py`:
+     - Added `_validate_finite()` and `_validate_1d_audio()` rejecting `bool` audio/parameters and huge-int `OverflowError`; switched `scale()` to max-magnitude RMS scaling so extreme finite float64 signals never overflow to `inf`/zero; rejected `str`/`bytes`/`bool` elements in `start_secs_list` upfront and materialized iterables before the case loop so generators are not exhausted after case 1.
+  3. `scripts/voice/probes/silero_vad_stop_probe.py`:
+     - Added `_validate_finite()` and `_parse_trail_ms()` rejecting `bool`, non-finite, negative, and huge-int `OverflowError` values; rejected `str`/`bytes`/`bool` elements in `stop_secs_list` upfront (closing the `float(True)` bypass) and materialized iterables once.
+  4. `scripts/voice/probes/llm_punctuation_probe.py`:
+     - Validated callable `llm.create_chat_completion` upfront, guarded optional `reset`/`set_cache` with `callable()`, rejected `str`/`bytes` `variants`, and materialized iterables before calling the LLM.
+  5. `scripts/voice/probes/make_gap_fixtures.py`:
+     - Rejected blank `out_dir` strings and `str`/`bytes`/`bytearray` `gaps_ms` (closing the `b"\x14"` == `[20]` bypass) and materialized iterables once so generators are not exhausted during validation.
+- **Tests**:
+  - Added `test_cycle554_standalone_probes_bool_overflow_iterable_and_cli_guards` in `scripts/voice/probes/test_standalone_probes.py`.
+  - Targeted suite (`scripts/voice/probes/test_standalone_probes.py`): **6/6 passed in 0.76 s** (0 warnings).
+  - Full `scripts/voice/probes/test_*.py` suite: **63/63 passed in 2.30 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 404.5 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.5 ms).
+- **Honest scope note**: Cycle 554 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.8% < 90%; not pushed).
+

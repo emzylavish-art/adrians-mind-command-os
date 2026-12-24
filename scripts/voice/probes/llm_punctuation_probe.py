@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 sys.path.insert(0, os.path.dirname(__file__))
 from _common import fail, ok, skip  # noqa: E402
@@ -44,23 +44,31 @@ def extract_reply(resp: Any) -> str:
 def run_variants(
     llm: Any,
     system_prompt: str,
-    variants: Sequence[str] = VARIANTS,
+    variants: Sequence[str] | Iterable[str] = VARIANTS,
     max_tokens: int = 48,
 ) -> dict[str, str]:
+    if not callable(getattr(llm, "create_chat_completion", None)):
+        raise ValueError("llm must provide a callable create_chat_completion method")
     if not isinstance(system_prompt, str) or not system_prompt.strip():
         raise ValueError("system_prompt must be a non-empty string")
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
         raise ValueError(f"max_tokens must be a positive int, got {max_tokens!r}")
-    if not variants:
+    if isinstance(variants, (str, bytes, bytearray)):
+        raise ValueError("variants must be a sequence of non-empty strings, not str/bytes")
+    variant_list = tuple(variants)
+    if not variant_list:
         raise ValueError("variants must not be empty")
-    out: dict[str, str] = {}
-    for v in variants:
+    for v in variant_list:
         if not isinstance(v, str) or not v.strip():
             raise ValueError(f"variant must be a non-empty string, got {v!r}")
-        if hasattr(llm, "reset"):
-            llm.reset()
-        if hasattr(llm, "set_cache"):
-            llm.set_cache(None)
+    reset_fn = getattr(llm, "reset", None)
+    set_cache_fn = getattr(llm, "set_cache", None)
+    out: dict[str, str] = {}
+    for v in variant_list:
+        if callable(reset_fn):
+            reset_fn()
+        if callable(set_cache_fn):
+            set_cache_fn(None)
         r = llm.create_chat_completion(
             messages=[
                 {"role": "system", "content": system_prompt},
