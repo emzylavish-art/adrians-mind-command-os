@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "The shared capped-body reader is used by both server and browser-facing code; its text-only compatibility path must not depend on Node globals and must enforce the byte limit in UTF-8 bytes rather than JavaScript character count.",
+  "constraints": "Keep streaming reader behavior, content-length short-circuiting, overflow cancellation, and all existing caller classifications unchanged.",
+  "sourceOfTruth": "src/lib/mind/mcp/http-body.ts; src/lib/mind/mcp/http-body.test.ts; docs/integrations/resilience.md.",
+  "scope": "Replace Buffer.byteLength in the text fallback with TextEncoder byte measurement and test with global Buffer unavailable, including a multibyte boundary case.",
+  "acceptanceCriteria": [
+    "The compatibility fallback correctly counts UTF-8 bytes for multibyte text.",
+    "The fallback works when the Node Buffer global is absent, as in browser runtimes.",
+    "Focused test, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "readCappedBody now measures fallback text bytes with TextEncoder instead of Node Buffer. Added a browser-like test that removes the Buffer global and verifies a multibyte UTF-8 string is rejected at 3 bytes and accepted at 4.",
+    "files": [
+      "src/lib/mind/mcp/http-body.ts",
+      "src/lib/mind/mcp/http-body.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp/http-body.test.ts -> 1 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "None identified; streaming and server-side callers keep the same response-size semantics."
+}
