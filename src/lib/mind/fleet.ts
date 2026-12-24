@@ -11,6 +11,7 @@ import {
   AgentTaskRecordSchema,
   AgentTaskRequestSchema,
   ExternalOperationEvidenceSchema,
+  ExternalOperationReconciliationSchema,
   FleetStepResultSchema,
   FleetToolCallSchema,
   FLEET_TOOL_IDS,
@@ -104,7 +105,7 @@ export type AgentRun = {
   configuration?: RunConfiguration;
   stepResults?: FleetStepResult[];
   verification?: { state: "unverified" | "verified" | "not_met"; detail: string };
-  externalOperation?: { id: string; stepId: string; state: "dispatching" | "succeeded" | "failed" | "unknown" | "not_sent"; startedAt: string; finishedAt?: string };
+  externalOperation?: { id: string; stepId: string; state: "dispatching" | "succeeded" | "failed" | "unknown" | "not_sent" | "reconciled_not_sent" | "reconciled_dispatched"; startedAt: string; finishedAt?: string; reconciliation?: { disposition: "confirmed_not_sent" | "confirmed_dispatched_no_result"; at: string } };
   delegationScope?: { tools: FleetTool[]; projectId: string | null; memory: "on" | "off" };
   plan: PlanStep[];
   definition?: RunDefinition;
@@ -564,14 +565,22 @@ function readExternalOperation(value: unknown): AgentRun["externalOperation"] {
   const id = typeof record.id === "string" ? record.id.slice(0, 200) : "";
   const stepId = typeof record.stepId === "string" ? record.stepId.slice(0, 40) : "";
   const startedAt = typeof record.startedAt === "string" ? record.startedAt.slice(0, 80) : "";
-  const knownState = record.state === "dispatching" || record.state === "succeeded" || record.state === "failed" || record.state === "unknown" || record.state === "not_sent";
+  const knownStates = ["dispatching", "succeeded", "failed", "unknown", "not_sent", "reconciled_not_sent", "reconciled_dispatched"] as const;
+  const knownState = knownStates.includes(record.state as typeof knownStates[number]);
   const identityValid = typeof record.id === "string" && !!record.id.trim() && record.id.length <= 200
     && typeof record.stepId === "string" && !!record.stepId.trim() && record.stepId.length <= 40;
-  const state = knownState && identityValid && !!startedAt ? record.state : "unknown";
+  let state = knownState && identityValid && !!startedAt ? record.state as typeof knownStates[number] : "unknown";
+  const parsedReconciliation = ExternalOperationReconciliationSchema.safeParse(record.reconciliation);
+  const validReconciliation = parsedReconciliation.success ? parsedReconciliation.data : undefined;
+  if (state === "reconciled_not_sent" && validReconciliation?.disposition !== "confirmed_not_sent"
+    || state === "reconciled_dispatched" && validReconciliation?.disposition !== "confirmed_dispatched_no_result") state = "unknown";
+  const reconciliation = state === "reconciled_not_sent" && validReconciliation?.disposition === "confirmed_not_sent"
+    || state === "reconciled_dispatched" && validReconciliation?.disposition === "confirmed_dispatched_no_result" ? validReconciliation : undefined;
   const parsed = ExternalOperationEvidenceSchema.safeParse({
     id, stepId, state,
     startedAt,
     ...(typeof record.finishedAt === "string" ? { finishedAt: record.finishedAt.slice(0, 80) } : {}),
+    ...(reconciliation ? { reconciliation } : {}),
   });
   return parsed.success ? parsed.data : { id, stepId, state: "unknown", startedAt };
 }
@@ -581,19 +590,18 @@ function readModelOperation(value: unknown): AgentRun["modelOperation"] {
     || typeof value.provider !== "string" || !value.provider.trim() || value.provider.length > 120) return undefined;
   const known = ["claimed", "uncertain", "completed", "reconciled_not_sent", "reconciled_dispatched"] as const;
   let state = known.includes(value.state as typeof known[number]) ? value.state as typeof known[number] : "uncertain";
-  const rawReconciliation = isRecord(value.reconciliation) ? value.reconciliation : undefined;
-  const disposition: "confirmed_not_sent" | "confirmed_dispatched_no_result" | undefined = rawReconciliation?.disposition === "confirmed_not_sent"
-    ? "confirmed_not_sent" : rawReconciliation?.disposition === "confirmed_dispatched_no_result" ? "confirmed_dispatched_no_result" : undefined;
-  const at = typeof rawReconciliation?.at === "string" && rawReconciliation.at.length <= 80 ? rawReconciliation.at : undefined;
-  const validReconciliation = disposition && at ? { disposition, at } : undefined;
+  const parsedReconciliation = ExternalOperationReconciliationSchema.safeParse(value.reconciliation);
+  const validReconciliation = parsedReconciliation.success ? parsedReconciliation.data : undefined;
   if (state === "reconciled_not_sent" && validReconciliation?.disposition !== "confirmed_not_sent"
     || state === "reconciled_dispatched" && validReconciliation?.disposition !== "confirmed_dispatched_no_result") state = "uncertain";
+  const reconciliation = (state === "reconciled_not_sent" && validReconciliation?.disposition === "confirmed_not_sent"
+    || state === "reconciled_dispatched" && validReconciliation?.disposition === "confirmed_dispatched_no_result") ? validReconciliation : undefined;
   return {
     id: value.id, provider: value.provider, state,
     ...(typeof value.model === "string" && value.model.length <= 120 ? { model: value.model } : {}),
     ...(typeof value.approvalId === "string" && value.approvalId.length <= 200 ? { approvalId: value.approvalId } : {}),
     ...(value.budgetCounted === true ? { budgetCounted: true } : {}),
-    ...(validReconciliation ? { reconciliation: validReconciliation } : {}),
+    ...(reconciliation ? { reconciliation } : {}),
   };
 }
 
@@ -1336,6 +1344,162 @@ export function hasUnresolvedRunOutcome(run: AgentRun): boolean {
   return run.stopDispatchOutcome === "outcome_unknown"
     || run.externalOperation?.state === "dispatching" || run.externalOperation?.state === "unknown"
     || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain";
+}
+
+/** Keep owner-actionable failures visible even after a run is canceled or paused. */
+export function isFleetRunAttentionRequired(run: AgentRun): boolean {
+  return run.state === "waiting_approval" || run.state === "waiting_external" || run.state === "failed"
+    || hasUnresolvedRunOutcome(run);
+}
+
+/** Match the saved timestamp form and the locale-formatted timestamp visible to the owner. */
+function fleetSearchTimestamp(value?: string): string[] {
+  if (!value) return [];
+  const parsed = Date.parse(value);
+  return [value, ...(Number.isFinite(parsed) ? [new Date(parsed).toLocaleString()] : [])];
+}
+
+/** Search saved run and event evidence without mutating records or crossing run boundaries. */
+export function fleetRunMatchesSearch(run: AgentRun, query: string, agentName = "", events: RunEvent[] = []): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const history = events.filter(event => event.runId === run.id);
+  const values = [
+    run.id, run.goal, run.state, run.state.replaceAll("_", " "), run.error, run.result, agentName,
+    run.externalOperation?.id, run.externalOperation?.reconciliation?.disposition,
+    run.externalOperation?.reconciliation?.disposition.replaceAll("_", " "),
+    ...fleetSearchTimestamp(run.externalOperation?.reconciliation?.at),
+    run.modelOperation?.id, run.modelOperation?.reconciliation?.disposition,
+    run.modelOperation?.reconciliation?.disposition.replaceAll("_", " "),
+    ...fleetSearchTimestamp(run.modelOperation?.reconciliation?.at),
+    ...run.plan.map(step => step.tool),
+    ...history.flatMap(event => [event.kind, event.kind.replaceAll("_", " "), event.detail, event.detail.replaceAll("_", " "), ...fleetSearchTimestamp(event.at)]),
+  ];
+  return values.some(value => typeof value === "string" && value.toLowerCase().includes(needle));
+}
+
+/** Apply the active history filters before promoting a focused run to the top. */
+export function selectFleetRunHistory(
+  runs: AgentRun[],
+  filter: "all" | "attention",
+  query: string,
+  focusRunId?: string | null,
+  getAgentName: (run: AgentRun) => string = () => "",
+  events: RunEvent[] = [],
+): AgentRun[] {
+  const eventsByRun = new Map<string, RunEvent[]>();
+  for (const item of events) {
+    const existing = eventsByRun.get(item.runId);
+    if (existing) existing.push(item);
+    else eventsByRun.set(item.runId, [item]);
+  }
+  const matching = runs.filter(run => (filter === "all" || isFleetRunAttentionRequired(run))
+    && fleetRunMatchesSearch(run, query, getAgentName(run), eventsByRun.get(run.id)));
+  const focused = matching.find(run => run.id === focusRunId);
+  return focused ? [focused, ...matching.filter(run => run.id !== focused.id)] : matching;
+}
+
+/** Merge an owner reconciliation response without dropping or duplicating its persisted history event. */
+export function mergeFleetReconciliationResult(ws: Workspace, run: AgentRun, event?: RunEvent): Workspace {
+  if (!ws.runs.some(item => item.id === run.id)) return ws;
+  const external = run.externalOperation?.reconciliation;
+  const model = run.modelOperation?.reconciliation;
+  const matchesExternal = !!event && !!external && event.runId === run.id && event.kind === "external_operation_reconciled"
+    && event.detail === `${run.externalOperation!.id} · ${external.disposition}` && event.at === external.at;
+  const matchesModel = !!event && !!model && event.runId === run.id && event.kind === "model_outcome_reconciled"
+    && event.detail === `${run.modelOperation!.id} · ${model.disposition}` && event.at === model.at;
+  let runEvents = ws.runEvents;
+  if (event && (matchesExternal || matchesModel)) {
+    const previousIndex = ws.runEvents.findIndex(item => item.id === event.id);
+    const nextEvents = ws.runEvents.filter(item => item.id !== event.id);
+    if (previousIndex < 0) nextEvents.unshift(event);
+    else nextEvents.splice(Math.min(previousIndex, nextEvents.length), 0, event);
+    runEvents = nextEvents.slice(0, 400);
+  }
+  return { ...ws, runs: ws.runs.map(item => item.id === run.id ? run : item), runEvents };
+}
+
+export const FLEET_EXTERNAL_RECONCILIATION_DELAY_MS = 2 * 60_000;
+export type FleetExternalResolution = "confirmed_not_sent" | "confirmed_dispatched_no_result";
+
+/** Structural UI eligibility; the owner route still checks fresh persisted state and the dispatch grace period. */
+export function isFleetExternalReconciliationCandidate(run: AgentRun): boolean {
+  const operation = run.externalOperation;
+  const step = run.plan[run.step];
+  if (!operation || !operation.id.trim() || operation.id.length > 200
+    || (operation.state !== "dispatching" && operation.state !== "unknown")
+    || !step || step.id !== operation.stepId) return false;
+  if (["completed", "queued", "waiting_approval"].includes(run.state)
+    || run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain"
+    || run.stepResults?.some(result => result.stepId === operation.stepId)) return false;
+  return step.tool !== "model" || !run.modelOperation;
+}
+
+/** Owner-reviewed disposition of one exact external operation. This function never dispatches. */
+export function reconcileFleetExternalOperation(
+  ws: Workspace,
+  runId: string,
+  operationId: string,
+  disposition: FleetExternalResolution,
+  now = stamp(),
+): { ok: true; workspace: Workspace; run: AgentRun; message: string } | { ok: false; error: string } {
+  if (!runId.trim() || runId.length > 200 || !operationId.trim() || operationId.length > 200
+    || !["confirmed_not_sent", "confirmed_dispatched_no_result"].includes(disposition)) {
+    return { ok: false, error: "Select a saved run, exact external operation and supported reconciliation outcome." };
+  }
+  const atMs = Date.parse(now);
+  if (!Number.isFinite(atMs)) return { ok: false, error: "The reconciliation timestamp is invalid. No run state changed." };
+  const fleet = readFleet(ws);
+  const run = fleet.runs.find(item => item.id === runId);
+  if (!run) return { ok: false, error: "This run is not saved for the signed-in owner." };
+  const operation = run.externalOperation;
+  if (!operation || operation.id !== operationId) return { ok: false, error: "The exact external operation is no longer unresolved. Refresh the run before making another choice." };
+  if (operation.state === "reconciled_not_sent" || operation.state === "reconciled_dispatched") {
+    if (operation.reconciliation?.disposition !== disposition) return { ok: false, error: "This external operation was already reconciled with a different outcome." };
+    return { ok: true, workspace: ws, run, message: "This exact external operation was already reconciled. No provider call was started." };
+  }
+  if (operation.state !== "unknown" && operation.state !== "dispatching") return { ok: false, error: "The exact external operation is already settled. Refresh the run before making another choice." };
+  if (["completed", "queued", "waiting_approval"].includes(run.state)) return { ok: false, error: "This run state cannot own an unresolved external operation. Keep it fenced and inspect the saved run." };
+  if (run.modelOperation?.state === "claimed" || run.modelOperation?.state === "uncertain") return { ok: false, error: "A separate model operation is unresolved. Reconcile that exact model operation first." };
+  const step = run.plan[run.step];
+  if (!step || step.id !== operation.stepId || run.stepResults?.some(result => result.stepId === operation.stepId)) {
+    return { ok: false, error: "The external operation does not match the current unrecorded plan step. Keep it fenced and inspect the saved run." };
+  }
+  if (step.tool === "model" && run.modelOperation) return { ok: false, error: "This model operation has a separate saved receipt. Use model reconciliation for that exact operation." };
+  if (operation.state === "dispatching") {
+    const startedAt = Date.parse(operation.startedAt);
+    if (!Number.isFinite(startedAt) || atMs < startedAt || atMs - startedAt < FLEET_EXTERNAL_RECONCILIATION_DELAY_MS) {
+      return { ok: false, error: "This external claim may still be running. Wait at least two minutes after its saved claim time, then refresh and check the native activity before reconciling." };
+    }
+  }
+
+  const canceled = run.state === "canceled" || run.state === "cancel_requested";
+  const notSent = disposition === "confirmed_not_sent";
+  const reconciledOperation: NonNullable<AgentRun["externalOperation"]> = {
+    ...operation,
+    state: notSent ? "reconciled_not_sent" : "reconciled_dispatched",
+    finishedAt: now,
+    reconciliation: { disposition, at: now },
+  };
+  const nextRun: AgentRun = {
+    ...run,
+    state: canceled ? "canceled" : notSent ? "paused" : "failed",
+    externalOperation: reconciledOperation,
+    stopDispatchOutcome: notSent ? (run.stepResults?.length ? "confirmed_result" : "not_dispatched") : undefined,
+    pendingApproval: undefined,
+    approvedActions: [],
+    workerId: null,
+    leaseUntil: null,
+    updatedAt: now,
+    error: notSent
+      ? canceled
+        ? "The owner reconciled this external operation as not sent. The canceled run remains closed; no provider call was started."
+        : "The owner reconciled this external operation as not sent. The run remains paused; resume only to request fresh approval before another attempt."
+      : "The owner reconciled this external operation as dispatched, but no usable result was recovered. This run is closed without retry. Start a new run for another reviewed operation.",
+  };
+  const runEvents = [{ id: `external-reconciliation-${operationId}`, runId, at: now, kind: "external_operation_reconciled", detail: `${operationId} · ${disposition}` }, ...fleet.runEvents].slice(0, 400);
+  const workspace = withFleet(ws, { ...fleet, runs: fleet.runs.map(item => item.id === runId ? nextRun : item), runEvents });
+  return { ok: true, workspace, run: nextRun, message: nextRun.error };
 }
 
 export type AgentRunCapacity = { available: boolean; active: number; limit: number };

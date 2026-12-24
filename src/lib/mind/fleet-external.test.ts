@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import type { Workspace } from "./types.ts";
-import { addCustomAgent, agentRunCapacity, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, tickFleet, type AgentRun } from "./fleet.ts";
+import { addCustomAgent, agentRunCapacity, approveRunAction, enqueueConfiguredRun, enqueueRun, FLEET_EXTERNAL_RECONCILIATION_DELAY_MS, hasUnresolvedRunOutcome, isFleetExternalReconciliationCandidate, modelCallsUsedForRun, readFleet, reconcileFleetExternalOperation, resumeRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
-import { runExternalFleetStep, type ExternalFleetOutcome } from "./fleet-external.ts";
+import { reconcileExternalFleetOperationForUser, runExternalFleetStep, type ExternalFleetOutcome } from "./fleet-external.ts";
 import { preserveServerRunAuthority } from "./store.ts";
 
 const NOW = "2026-11-25T12:00:00.000Z";
@@ -105,6 +105,38 @@ test("explicit external rejection remains a known failed operation", async () =>
   });
   assert.equal(result.run!.externalOperation!.state, "failed");
   assert.equal(hasUnresolvedRunOutcome(result.run!), false);
+});
+
+test("a settled prior model receipt does not hide reconciliation for the current Gmail operation", () => {
+  const made = addCustomAgent(emptyWorkspace(), {
+    name: "Fixture Mail and Model", tools: ["model", "gmail_send"], instructions: "Draft and send only the reviewed message.", chatProvider: "gemini",
+  }, NOW); assert.ok(made.ok);
+  const queued = enqueueConfiguredRun(made.ws, made.agent.id, "Draft a reply and send an email", {
+    gmail_send: { accountId: "owner@example.test", connectionVersion: NOW, recipients: ["recipient@example.test"], subject: "Fixture", body: "Synthetic message" },
+  }, NOW); assert.ok(queued.ok);
+  assert.deepEqual(queued.run.plan.map(step => step.tool), ["model", "gmail_send"]);
+  const priorText = "Synthetic model reply";
+  const currentStep = queued.run.plan[1]!;
+  const run: AgentRun = {
+    ...queued.run, step: 1, state: "failed",
+    stepResults: [{ id: `${queued.run.id}:${queued.run.plan[0]!.id}`, stepId: queued.run.plan[0]!.id, tool: "model", at: NOW,
+      status: "success", text: priorText, output: priorText, originalLength: priorText.length, truncated: false, sources: [],
+      receipt: { provider: "gemini", model: "fixture-model" } }],
+    modelOperation: { id: "model:previous", state: "completed", provider: "gemini", model: "fixture-model" },
+    externalOperation: { id: "external:gmail-current", stepId: currentStep.id, state: "unknown", startedAt: NOW },
+  };
+  assert.equal(isFleetExternalReconciliationCandidate(run), true);
+  const workspace = { ...queued.ws, runs: queued.ws.runs.map(item => item.id === run.id ? run : item) };
+  const reconciled = reconcileFleetExternalOperation(workspace, run.id, run.externalOperation!.id, "confirmed_not_sent", "2026-11-25T12:03:00.000Z");
+  assert.equal(reconciled.ok, true, "the owner route permits a settled model receipt from the prior step");
+  if (reconciled.ok) assert.equal(hasUnresolvedRunOutcome(reconciled.run), false);
+
+  assert.equal(isFleetExternalReconciliationCandidate({ ...run, modelOperation: { ...run.modelOperation!, state: "uncertain" } }), false);
+  assert.equal(isFleetExternalReconciliationCandidate({ ...run, step: 0, stepResults: [], externalOperation: { ...run.externalOperation!, stepId: queued.run.plan[0]!.id } }), false);
+  assert.equal(isFleetExternalReconciliationCandidate({ ...run, externalOperation: { ...run.externalOperation!, stepId: "stale-step" } }), false);
+  assert.equal(isFleetExternalReconciliationCandidate({ ...run, externalOperation: { ...run.externalOperation!, state: "reconciled_not_sent" } }), false);
+  assert.equal(isFleetExternalReconciliationCandidate({ ...run, externalOperation: { ...run.externalOperation!, id: "" } }), false);
+  assert.equal(isFleetExternalReconciliationCandidate({ ...run, externalOperation: { ...run.externalOperation!, id: "x".repeat(201) } }), false);
 });
 
 test("a local unknown adapter outcome blocks a later durable external claim through agent capacity", async () => {
@@ -457,4 +489,144 @@ test("an unsent attempt with a closed reservation requires a new run rather than
   const ws=prepared();const db=database(ws);const result=await runExternalFleetStep(db.sql,"owner-a",input(ws),{now:()=>NOW,stop:async()=>"off",execute:async()=>({ok:false,error:"Reservation closed; queue a new run.",outcome:"not_sent",retryable:false})});
   assert.equal(result.run!.state,"failed");assert.equal(result.run!.externalOperation!.state,"not_sent");
   const forged={...result.run!,state:"queued" as const};assert.equal(preserveServerRunAuthority(db.read().runs,[forged])[0]!.state,"failed");
+});
+
+test("owner reconciliation of unknown not-sent mail pauses, records evidence, then requires fresh approval", async () => {
+  const ws = preparedGmail(); const db = database(ws); const oldApproval = ws.runs[0]!.pendingApproval!.id;
+  let dispatches = 0;
+  const uncertain = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW, id: () => "external:fixture-operation", stop: async () => "off",
+    execute: async () => { dispatches++; throw Error("response lost"); },
+  });
+  assert.equal(uncertain.run!.externalOperation!.state, "unknown");
+  const resolved = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
+    runId: ws.runs[0]!.id, operationId: "external:fixture-operation", disposition: "confirmed_not_sent",
+  }, "2026-11-25T12:01:00.000Z");
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.equal(resolved.run.state, "paused");
+  assert.equal(resolved.run.externalOperation?.state, "reconciled_not_sent");
+  assert.deepEqual(resolved.run.externalOperation?.reconciliation, { disposition: "confirmed_not_sent", at: "2026-11-25T12:01:00.000Z" });
+  assert.equal(resolved.run.stopDispatchOutcome, "not_dispatched");
+  assert.equal(hasUnresolvedRunOutcome(resolved.run), false);
+  assert.equal(readFleet(db.read()).runs[0]?.externalOperation?.state, "reconciled_not_sent");
+
+  const forged = preserveServerRunAuthority(db.read().runs, [{ ...resolved.run, state: "completed", step: 1 } as AgentRun])[0]!;
+  assert.equal(forged.state, "paused"); assert.equal(forged.step, 0);
+  const resumed = resumeRun(db.read(), resolved.run.id, "2026-11-25T12:02:00.000Z");
+  resumed.runs = preserveServerRunAuthority(db.read().runs, resumed.runs);
+  const freshReview = tickFleet(resumed, { now: "2026-11-25T12:02:00.000Z", workerId: "fresh-review" });
+  assert.equal(freshReview.runs[0]!.state, "waiting_approval");
+  assert.notEqual(freshReview.runs[0]!.pendingApproval!.id, oldApproval);
+  assert.equal(dispatches, 1, "reconciliation itself never dispatches or retries");
+});
+
+test("another owner cannot reconcile an external operation saved in a different owner workspace", async () => {
+  const ws = preparedGmail(); const db = database(ws);
+  const uncertain = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW, id: () => "external:owner-bound", stop: async () => "off",
+    execute: async () => { throw Error("response lost"); },
+  });
+  assert.equal(uncertain.run!.externalOperation?.state, "unknown");
+  const denied = await reconcileExternalFleetOperationForUser(db.sql, "owner-b", {
+    runId: ws.runs[0]!.id, operationId: "external:owner-bound", disposition: "confirmed_not_sent",
+  }, "2026-11-25T12:01:00.000Z");
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.match(denied.error, /not saved for the signed-in owner/);
+  assert.equal(db.read().runs[0]!.externalOperation?.state, "unknown");
+});
+
+test("external reconciliation refuses an operation whose exact step already has a saved result", () => {
+  const ws = preparedGmail(); const run = ws.runs[0]!; const step = run.plan[0]!;
+  const result = reconcileFleetExternalOperation({ ...ws, runs: [{
+    ...run, state: "paused", pendingApproval: undefined, stepResults: [{
+      id: `${run.id}:${step.id}`, stepId: step.id, tool: step.tool, at: NOW,
+      status: "success", text: "Provider result already exists", output: "Provider result already exists",
+      originalLength: 28, truncated: false, sources: [],
+      receipt: { accountId: "owner@example.test", operationId: "gmail-operation" },
+    }], externalOperation: { id: "external:with-result", stepId: step.id, state: "unknown", startedAt: NOW },
+  }] }, run.id, "external:with-result", "confirmed_not_sent", "2026-11-25T12:01:00.000Z");
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.error, /current unrecorded plan step/);
+});
+
+test("confirmed dispatched external outcome closes without retry and cannot be reopened by snapshots", async () => {
+  const ws = prepared(); let calls = 0;
+  const uncertain = tickFleet(ws, { now: NOW, workerId: "local-adapter", model: () => { calls++; throw Error("response lost"); } });
+  const db = database(uncertain); const run = uncertain.runs[0]!;
+  assert.equal(run.externalOperation?.state, "unknown");
+  assert.equal(modelCallsUsedForRun(run), 1);
+  const resolved = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
+    runId: run.id, operationId: run.externalOperation!.id, disposition: "confirmed_dispatched_no_result",
+  }, "2026-11-25T12:01:00.000Z");
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.equal(resolved.run.state, "failed");
+  assert.equal(resolved.run.externalOperation?.state, "reconciled_dispatched");
+  assert.equal(resolved.runEvent?.runId, run.id);
+  assert.equal(resolved.runEvent?.kind, "external_operation_reconciled");
+  assert.equal(resolved.runEvent?.detail, `${run.externalOperation!.id} · confirmed_dispatched_no_result`);
+  assert.equal(resolved.runEvent?.at, resolved.run.externalOperation?.reconciliation?.at);
+  assert.equal(resolved.run.stopDispatchOutcome, undefined);
+  assert.equal(hasUnresolvedRunOutcome(resolved.run), false);
+  assert.equal(agentRunCapacity(db.read(), run.agentId, NOW).active, 0, "a closed failed run no longer occupies an active-run slot");
+
+  const forged = preserveServerRunAuthority(db.read().runs, [{ ...resolved.run, state: "queued" } as AgentRun])[0]!;
+  assert.equal(forged.state, "failed", "client snapshots cannot reopen a confirmed-dispatched operation");
+  const noRetry = tickFleet(db.read(), { now: "2026-11-25T12:02:00.000Z", workerId: "later" });
+  assert.equal(noRetry.runs[0]!.state, "failed");
+  assert.equal(calls, 1, "the only model invocation was the original fixture dispatch");
+  const idempotent = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
+    runId: run.id, operationId: run.externalOperation!.id, disposition: "confirmed_dispatched_no_result",
+  }, "2026-11-25T12:02:00.000Z");
+  assert.equal(idempotent.ok, true);
+  if (idempotent.ok) assert.deepEqual(idempotent.runEvent, resolved.runEvent, "an idempotent response returns the same persisted event");
+  assert.equal(db.read().runEvents.filter(event => event.runId === run.id && event.kind === "external_operation_reconciled").length, 1);
+  const conflict = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
+    runId: run.id, operationId: run.externalOperation!.id, disposition: "confirmed_not_sent",
+  }, "2026-11-25T12:02:00.000Z");
+  assert.equal(conflict.ok, false);
+});
+
+test("owner reconciliation preserves an already canceled run and never reopens it", async () => {
+  const ws = preparedGmail(); const db = database(ws);
+  const uncertain = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW, id: () => "external:canceled", stop: async () => "off",
+    execute: async () => { throw Error("response lost"); },
+  });
+  assert.equal(uncertain.run!.externalOperation?.state, "unknown");
+  const canceled = db.read(); canceled.runs[0] = { ...canceled.runs[0]!, state: "canceled" }; db.write(canceled);
+  const resolved = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
+    runId: ws.runs[0]!.id, operationId: "external:canceled", disposition: "confirmed_not_sent",
+  }, "2026-11-25T12:01:00.000Z");
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.equal(resolved.run.state, "canceled");
+  assert.equal(resolved.run.externalOperation?.state, "reconciled_not_sent");
+  const forged = preserveServerRunAuthority(db.read().runs, [{ ...resolved.run, state: "queued" } as AgentRun])[0]!;
+  assert.equal(forged.state, "canceled");
+});
+
+test("stale dispatching claims wait for two minutes and require exact current-step binding", () => {
+  const ws = preparedGmail(); const run = ws.runs[0]!;
+  const dispatching = { ...run, state: "running" as const, pendingApproval: undefined,
+    externalOperation: { id: "external:stale", stepId: run.plan[0]!.id, state: "dispatching" as const, startedAt: NOW } };
+  const staleWs = { ...ws, runs: [dispatching] };
+  const tooSoonAt = new Date(Date.parse(NOW) + FLEET_EXTERNAL_RECONCILIATION_DELAY_MS - 1).toISOString();
+  const tooSoon = reconcileFleetExternalOperation(staleWs, run.id, "external:stale", "confirmed_not_sent", tooSoonAt);
+  assert.equal(tooSoon.ok, false);
+  if (!tooSoon.ok) assert.match(tooSoon.error, /wait at least two minutes/i);
+  const invalidAt = reconcileFleetExternalOperation(staleWs, run.id, "external:stale", "confirmed_not_sent", "not-a-timestamp");
+  assert.equal(invalidAt.ok, false);
+  if (!invalidAt.ok) assert.match(invalidAt.error, /timestamp is invalid/);
+  const beforeClaim = reconcileFleetExternalOperation(staleWs, run.id, "external:stale", "confirmed_not_sent", "2026-11-25T11:59:59.999Z");
+  assert.equal(beforeClaim.ok, false);
+  const wrongId = reconcileFleetExternalOperation(staleWs, run.id, "external:other", "confirmed_not_sent", "2026-11-25T12:03:00.000Z");
+  assert.equal(wrongId.ok, false);
+  const wrongStep = reconcileFleetExternalOperation({ ...staleWs, runs: [{ ...dispatching, externalOperation: { ...dispatching.externalOperation!, stepId: "different-step" } }] }, run.id, "external:stale", "confirmed_not_sent", "2026-11-25T12:03:00.000Z");
+  assert.equal(wrongStep.ok, false);
+  if (!wrongStep.ok) assert.match(wrongStep.error, /does not match the current/);
+  const readyAt = new Date(Date.parse(NOW) + FLEET_EXTERNAL_RECONCILIATION_DELAY_MS).toISOString();
+  const ready = reconcileFleetExternalOperation(staleWs, run.id, "external:stale", "confirmed_not_sent", readyAt);
+  assert.equal(ready.ok, true);
 });

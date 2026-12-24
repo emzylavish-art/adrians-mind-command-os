@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   AgentDefinitionSchema,
   AgentRunEvidenceSchema,
+  ExternalOperationEvidenceSchema,
   MAX_AGENT_CONCURRENT_RUNS,
   MAX_AGENT_DELEGATED_CHILDREN,
   MAX_AGENT_MODEL_CALLS,
@@ -232,6 +233,11 @@ describe("fleet execution contracts", () => {
     assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [{ ...RESULT, id: "run-1:step-1:alias", stepId: "step-1:alias" }] }).success, false);
     assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [RESULT, RESULT] }).success, false);
     assert.equal(AgentRunEvidenceSchema.safeParse({ version: 1, runId: "run-1", stepResults: [{ ...RESULT, tool: "shell_exec" }] }).success, false);
+    const reconciledNotSent = { id: "operation-1", stepId: "step-1", state: "reconciled_not_sent", startedAt: NOW, finishedAt: NOW, reconciliation: { disposition: "confirmed_not_sent", at: NOW } };
+    assert.equal(ExternalOperationEvidenceSchema.safeParse(reconciledNotSent).success, true);
+    assert.equal(ExternalOperationEvidenceSchema.safeParse({ ...reconciledNotSent, reconciliation: { disposition: "confirmed_not_sent", at: "not-a-date" } }).success, false);
+    assert.equal(ExternalOperationEvidenceSchema.safeParse({ ...reconciledNotSent, reconciliation: { disposition: "confirmed_dispatched_no_result", at: NOW } }).success, false);
+    assert.equal(ExternalOperationEvidenceSchema.safeParse({ ...reconciledNotSent, reconciliation: undefined }).success, false);
   });
 
   it("enforces the task schema at enqueue and on persisted fleet reads", () => {
@@ -266,5 +272,23 @@ describe("fleet execution contracts", () => {
     assert.equal(loaded.runs[0]?.plan.length, 0);
     assert.equal(loaded.runs[0]?.stepResults?.length, 0, "step evidence cannot be retained without a valid plan to bind it to");
     assert.equal(loaded.runs[0]?.completion?.objective, "unverified");
+  });
+
+  it("retains only matching external reconciliation evidence and fences malformed outcomes", () => {
+    const made = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", NOW);
+    if (!made.ok) throw new Error(made.error);
+    const queued = enqueueRun(made.ws, made.agent.id, "List projects", NOW);
+    if (!queued.ok) throw new Error(queued.error);
+    const operation = { id: "operation-1", stepId: queued.run.plan[0]!.id, state: "reconciled_not_sent", startedAt: NOW, finishedAt: NOW, reconciliation: { disposition: "confirmed_not_sent", at: NOW } };
+    const loaded = readFleet({ runs: [{ ...queued.run, externalOperation: operation }] }).runs[0]!;
+    assert.equal(loaded.externalOperation?.state, "reconciled_not_sent");
+    assert.equal(hasUnresolvedRunOutcome(loaded), false);
+    const malformed = readFleet({ runs: [{ ...queued.run, externalOperation: { ...operation, reconciliation: { disposition: "confirmed_dispatched_no_result", at: NOW } } }] }).runs[0]!;
+    assert.equal(malformed.externalOperation?.state, "unknown");
+    assert.equal(hasUnresolvedRunOutcome(malformed), true);
+    const invalidTimestamp = readFleet({ runs: [{ ...queued.run, externalOperation: { ...operation, reconciliation: { disposition: "confirmed_not_sent", at: "not-a-date" } } }] }).runs[0]!;
+    assert.equal(invalidTimestamp.externalOperation?.state, "unknown");
+    assert.equal(invalidTimestamp.externalOperation?.reconciliation, undefined);
+    assert.equal(hasUnresolvedRunOutcome(invalidTimestamp), true);
   });
 });

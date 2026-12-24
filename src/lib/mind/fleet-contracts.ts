@@ -169,14 +169,26 @@ export const RunCompletionSchema = z.object({
   evidence: z.array(z.string().max(2_000)).max(20),
 }).strict();
 
+export const ExternalOperationReconciliationSchema = z.object({
+  disposition: z.enum(["confirmed_not_sent", "confirmed_dispatched_no_result"]),
+  at: TimestampSchema.refine((value) => Number.isFinite(Date.parse(value))),
+}).strict();
+
 export const ExternalOperationEvidenceSchema = z.object({
   id: z.string().max(200),
   stepId: PlanStepIdSchema,
-  state: z.enum(["dispatching", "succeeded", "failed", "unknown", "not_sent"]),
+  state: z.enum(["dispatching", "succeeded", "failed", "unknown", "not_sent", "reconciled_not_sent", "reconciled_dispatched"]),
   // Older persisted operations may lack a timestamp; preserve them conservatively.
   startedAt: z.string().max(80),
   finishedAt: z.string().max(80).optional(),
-}).strict();
+  reconciliation: ExternalOperationReconciliationSchema.optional(),
+}).strict().superRefine((operation, context) => {
+  if (operation.state === "reconciled_not_sent" && operation.reconciliation?.disposition !== "confirmed_not_sent"
+    || operation.state === "reconciled_dispatched" && operation.reconciliation?.disposition !== "confirmed_dispatched_no_result"
+    || operation.reconciliation && operation.state !== "reconciled_not_sent" && operation.state !== "reconciled_dispatched") {
+    context.addIssue({ code: "custom", path: ["reconciliation"], message: "External reconciliation evidence must match the settled operation state." });
+  }
+});
 
 /** Run evidence is versioned separately from mutable execution state. */
 export const AgentRunEvidenceSchema = z.object({

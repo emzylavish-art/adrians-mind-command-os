@@ -59,14 +59,14 @@ export function preserveServerRunAuthority(current: AgentRun[], incoming: AgentR
     const pendingApproval = run.pendingApproval && !retiredIds.has(run.pendingApproval.id) ? run.pendingApproval : undefined;
     const operation = authority.externalOperation;
     if (!operation) return { ...run, externalOperation: undefined, approvedActions: [], pendingApproval, approvalHistory: [...history.values()].slice(-40) };
-    const protectedState = operation.state === "dispatching" || operation.state === "unknown" || operation.state === "failed";
+    const protectedState = operation.state === "dispatching" || operation.state === "unknown" || operation.state === "failed" || operation.state === "reconciled_dispatched";
     const samePlan = canonical(run.plan) === canonical(authority.plan) && canonical(run.configuration) === canonical(authority.configuration) && run.goal === authority.goal;
     if (protectedState || !samePlan || run.step < authority.step) {
       return { ...authority, approvedActions: [], pendingApproval: authority.pendingApproval,
         state: run.state === "paused" || run.state === "canceled" ? run.state : authority.state,
       };
     }
-    if (operation.state === "not_sent") {
+    if (operation.state === "not_sent" || operation.state === "reconciled_not_sent") {
       // A proven pre-dispatch refusal can be reviewed again, but a browser cannot
       // turn that receipt into completed work or advance past the unsent step.
       const state = authority.state !== "canceled" && authority.state !== "failed" && run.step === authority.step && ["queued", "waiting_approval", "paused", "canceled"].includes(run.state) ? run.state : authority.state;

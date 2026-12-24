@@ -1,5 +1,5 @@
 import type { Sql } from "../db.ts";
-import { agentRunCapacity, hasUnresolvedRunOutcome, tickFleet, type AgentRun, type FleetExternalRequest } from "./fleet.ts";
+import { agentRunCapacity, hasUnresolvedRunOutcome, reconcileFleetExternalOperation, tickFleet, type AgentRun, type FleetExternalRequest, type FleetExternalResolution, type RunEvent } from "./fleet.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import type { Workspace } from "./types.ts";
 
@@ -10,6 +10,32 @@ export type ExternalFleetOutcome =
   | { ok: true; text: string; accountId: string; operationId: string }
   | { ok: false; error: string; outcome?: "not_sent" | "rejected" | "unknown"; retryable?: boolean };
 export type ExternalFleetResult = { ok: boolean; error?: string; run?: AgentRun };
+export type ExternalFleetReconciliationResult = { ok: false; error: string } | { ok: true; run: AgentRun; runEvent?: RunEvent; message: string };
+
+/** Durable owner-scoped reconciliation. It reads and updates Fleet state but has no provider dispatcher. */
+export async function reconcileExternalFleetOperationForUser(
+  sql: Sql,
+  ownerId: string,
+  input: { runId: string; operationId: string; disposition: FleetExternalResolution },
+  now = new Date().toISOString(),
+): Promise<ExternalFleetReconciliationResult> {
+  if (!sql.transaction) return { ok: false, error: "Shared reconciliation transactions are unavailable. The operation remains fenced." };
+  if (!ownerId || !input.runId || !input.operationId) return { ok: false, error: "Select the saved run and exact external operation before reconciliation." };
+  try {
+    return await updateOwnerWorkspace<ExternalFleetReconciliationResult>(sql, ownerId, current => {
+      const resolved = reconcileFleetExternalOperation(current, input.runId, input.operationId, input.disposition, now);
+      if (!resolved.ok) return { result: resolved };
+      const reconciliation = resolved.run.externalOperation?.reconciliation;
+      const runEvent = reconciliation ? resolved.workspace.runEvents.find(item => item.runId === resolved.run.id
+        && item.kind === "external_operation_reconciled"
+        && item.detail === `${input.operationId} · ${reconciliation.disposition}`
+        && item.at === reconciliation.at) : undefined;
+      return { workspace: resolved.workspace, result: { ok: true, run: resolved.run, message: resolved.message, ...(runEvent ? { runEvent } : {}) } };
+    });
+  } catch {
+    return { ok: false, error: "The saved external operation could not be reconciled. It remains fenced; no provider call was started." };
+  }
+}
 
 function unresolvedOutcome(error: string): ExternalFleetOutcome {
   return { ok: false, error, outcome: "unknown" };

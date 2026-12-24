@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
-import { claimFleetModelStep, completeFleetModelStep, reconcileFleetModelOperation, type AgentRun, type FleetModelDispatchEvidence, type FleetModelResolution, type FleetModelRequest } from "./fleet.ts";
+import { claimFleetModelStep, completeFleetModelStep, reconcileFleetModelOperation, type AgentRun, type FleetModelDispatchEvidence, type FleetModelResolution, type FleetModelRequest, type RunEvent } from "./fleet.ts";
 import { readHaltState } from "./halt.server.ts";
 import { snapshotRevision, updateOwnerWorkspace } from "./store.ts";
 import { writeUsageReceipt } from "./usage-ledger.server.ts";
@@ -169,7 +169,7 @@ export async function runFleetModelStepForUser(owner: string, input: FleetModelI
   }
 }
 
-export type FleetModelReconciliationResult = { ok: false; error: string } | { ok: true; run: AgentRun; message: string };
+export type FleetModelReconciliationResult = { ok: false; error: string } | { ok: true; run: AgentRun; runEvent?: RunEvent; message: string };
 const MODEL_USAGE_OUTCOMES = new Set(["unconfirmed", "rejected_before_dispatch", "completed"]);
 
 function parseModelDispatchEvidence(value: unknown, operationId: string): { valid: true; evidence?: FleetModelDispatchEvidence } | { valid: false } {
@@ -206,7 +206,12 @@ export async function reconcileFleetModelStep(
       }
       const resolved = reconcileFleetModelOperation(ws, input.runId, input.operationId, input.disposition, now, evidence);
       if (!resolved.ok) return { result: resolved };
-      return { workspace: resolved.workspace, result: { ok: true, run: resolved.run, message: resolved.message } };
+      const reconciliation = resolved.run.modelOperation?.reconciliation;
+      const runEvent = reconciliation ? resolved.workspace.runEvents.find(item => item.runId === resolved.run.id
+        && item.kind === "model_outcome_reconciled"
+        && item.detail === `${input.operationId} · ${reconciliation.disposition}`
+        && item.at === reconciliation.at) : undefined;
+      return { workspace: resolved.workspace, result: { ok: true, run: resolved.run, message: resolved.message, ...(runEvent ? { runEvent } : {}) } };
     });
   } catch {
     return { ok: false, error: "The saved run or provider receipt could not be reconciled. No replacement call was started." };

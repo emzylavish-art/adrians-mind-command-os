@@ -21,6 +21,11 @@ import {
   approveRunBatch,
   clearFinishedRuns,
   hasUnresolvedRunOutcome,
+  isFleetRunAttentionRequired,
+  selectFleetRunHistory,
+  mergeFleetReconciliationResult,
+  isFleetExternalReconciliationCandidate,
+  FLEET_EXTERNAL_RECONCILIATION_DELAY_MS,
   maxModelCallsForRun,
   modelCallsUsedForRun,
   revokeRunApproval,
@@ -73,6 +78,7 @@ import {
   type McpCallActionState,
 } from "@/lib/mind/mcp-call-action";
 import { CustomConnections } from "@/components/mind/custom-connections";
+import { RunReconciliationEvidence } from "@/components/mind/run-evidence";
 import {
   OpenPageActionStatusRows,
   onceRetry as onceOpenPageRetry,
@@ -184,6 +190,7 @@ export function FleetPanel({
   const [mutationState, setMutationState] = useState<FleetMutationActionState>({ status: "idle" });
   const [goal, setGoal] = useState("");
   const [runFilter, setRunFilter] = useState<"all" | "attention">("all");
+  const [runSearch, setRunSearch] = useState("");
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [agentId, setAgentId] = useState(initialAgentId);
   const [mailLabel, setMailLabel] = useState("");
@@ -440,15 +447,48 @@ export function FleetPanel({
         body: JSON.stringify({ runId, operationId, disposition, confirm: "reconcile-model-outcome" }),
         signal: AbortSignal.timeout(15_000),
       });
-      const result = await response.json() as { ok?: boolean; error?: string; message?: string; run?: unknown };
+      const result = await response.json() as { ok?: boolean; error?: string; message?: string; run?: unknown; runEvent?: unknown };
       if (generation !== connectedGeneration.current || bearer !== getBearerToken()) return;
-      const returned = result.run ? readFleet({ runs: [result.run] }).runs[0] : undefined;
-      if (result.ok && returned?.id === runId) {
-        setWs(prev => prev.runs.some(run => run.id === runId) ? { ...prev, runs: prev.runs.map(run => run.id === runId ? returned : run) } : prev);
-      }
+      const parsed = result.run ? readFleet({ runs: [result.run], runEvents: result.runEvent ? [result.runEvent] : [] }) : undefined;
+      const returned = parsed?.runs[0];
+      const runEvent = parsed?.runEvents.find(item => item.runId === runId);
+      if (result.ok && returned?.id === runId) setWs(prev => mergeFleetReconciliationResult(prev, returned, runEvent));
       setNote(result.ok ? result.message || "The model operation was reconciled; review the saved run before continuing." : result.error || "Reconciliation was not confirmed. The operation remains fenced.");
     } catch {
       if (generation === connectedGeneration.current) setNote("The reconciliation response was lost. Refresh the saved run before choosing again; this route never retries the provider call.");
+    } finally {
+      reconcileRunInFlight.current = false;
+      if (generation === connectedGeneration.current) setReconcileRunId(null);
+    }
+  }
+
+  async function reconcileExternalOperation(runId: string, operationId: string, disposition: "confirmed_not_sent" | "confirmed_dispatched_no_result") {
+    if (reconcileRunInFlight.current) return;
+    const notSent = disposition === "confirmed_not_sent";
+    const confirmation = notSent
+      ? `Only continue after checking the native activity for this exact operation ID (${operationId}) and confirming it was not received. This app will not query or call the provider. The run will stay paused; any retry requires explicit resume and fresh approval. Reconcile as NOT SENT?`
+      : `Only continue after checking native activity for this exact operation ID (${operationId}) and confirming it was dispatched but no usable result can be recovered. The run will be closed without retry; this does not clear any financial reservation. Reconcile as SENT WITHOUT A RESULT?`;
+    if (!window.confirm(confirmation)) return;
+    reconcileRunInFlight.current = true;
+    setReconcileRunId(runId);
+    const generation = connectedGeneration.current;
+    const bearer = getBearerToken();
+    try {
+      const response = await fetch("/api/mind/fleet/reconcile-external", {
+        method: "POST", credentials: "include",
+        headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+        body: JSON.stringify({ runId, operationId, disposition, confirm: "reconcile-external-outcome" }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const result = await response.json() as { ok?: boolean; error?: string; message?: string; run?: unknown; runEvent?: unknown };
+      if (generation !== connectedGeneration.current || bearer !== getBearerToken()) return;
+      const parsed = result.run ? readFleet({ runs: [result.run], runEvents: result.runEvent ? [result.runEvent] : [] }) : undefined;
+      const returned = parsed?.runs[0];
+      const runEvent = parsed?.runEvents.find(item => item.runId === runId);
+      if (result.ok && returned?.id === runId) setWs(prev => mergeFleetReconciliationResult(prev, returned, runEvent));
+      setNote(result.ok ? result.message || "The external operation was reconciled; review the saved run before continuing." : result.error || "Reconciliation was not confirmed. The operation remains fenced.");
+    } catch {
+      if (generation === connectedGeneration.current) setNote("The reconciliation response was lost. Refresh the saved run before choosing again; this route never retries a provider call.");
     } finally {
       reconcileRunInFlight.current = false;
       if (generation === connectedGeneration.current) setReconcileRunId(null);
@@ -662,10 +702,9 @@ export function FleetPanel({
   }
 
   if (mode === "runs") {
-    const needsAttention = ws.runs.filter((run) => run.state === "waiting_approval" || run.state === "waiting_external" || run.state === "failed");
-    const ordered = runFilter === "attention" ? needsAttention : ws.runs;
-    const selected = ws.runs.find((run) => run.id === focusRunId);
-    const runs = selected ? [selected, ...ordered.filter((run) => run.id !== selected.id)] : ordered;
+    const needsAttention = ws.runs.filter(isFleetRunAttentionRequired);
+    const agentNames = new Map(ws.agents.map(agent => [agent.id, agent.name]));
+    const runs = selectFleetRunHistory(ws.runs, runFilter, runSearch, focusRunId, run => agentNames.get(run.agentId) ?? "Agent", ws.runEvents);
     return (
       <section className="page-shell">
         <div className="page-hero mb-4">
@@ -722,6 +761,13 @@ export function FleetPanel({
             if (finished.length && window.confirm(`Delete ${finished.length} finished run records and their execution evidence? Download history first if you need a copy. Unresolved outcomes and evidence needed by active parents will be retained.`)) void clearSavedRunHistory(finished.map(run => run.id));
           }}>Clear finished history…</button>
         </div>
+        <label className="mt-3 grid gap-1 text-sm">Search saved runs
+          <div className="flex flex-wrap gap-2">
+            <input type="search" aria-label="Search saved runs" value={runSearch} onChange={event => setRunSearch(event.target.value)} placeholder="Task, agent, status, run ID, or operation ID" className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-surface px-3" />
+            {runSearch.trim() && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setRunSearch("")}>Clear search</button>}
+          </div>
+          <span className="text-xs text-muted">Searches the saved task, agent, run ID, status, error, operation ID, reconciliation outcome, timestamp, and recorded run events without changing the run.</span>
+        </label>
         <details className="mt-3 rounded-panel border border-line p-3">
           <summary className="min-h-11 cursor-pointer py-2 text-sm">Authorizations · {ws.runs.filter(run => run.pendingApproval?.state === "granted").length} active</summary>
           <p className="text-sm text-muted">Every authorization covers its reviewed destination once and expires after five minutes. Select pending requests below to authorize a bounded batch in one project. Connected steps still require explicit dispatch.</p>
@@ -744,9 +790,14 @@ export function FleetPanel({
               <p className="text-sm text-muted">Queue a run, then press Run worker once.</p>
             </li>
           )}
-          {runs.length === 0 && ws.runs.length > 0 && <li className="text-sm text-muted">No runs need attention.</li>}
+          {runs.length === 0 && ws.runs.length > 0 && <li className="text-sm text-muted">{runSearch.trim() ? <>No runs match <q>{runSearch.trim()}</q>. Clear the search to see other saved runs.</> : runFilter === "attention" ? "No runs need attention." : "No saved runs match the current view."}</li>}
           {(showAllRuns ? runs : runs.slice(0, 20)).map((run) => {
             const events = ws.runEvents.filter((item) => item.runId === run.id);
+            const externalOperation = run.externalOperation;
+            const externalReconciliationEligible = isFleetExternalReconciliationCandidate(run);
+            const externalClaimTime = externalOperation ? Date.parse(externalOperation.startedAt) : Number.NaN;
+            const externalClaimTooSoon = externalOperation?.state === "dispatching"
+              && (!Number.isFinite(externalClaimTime) || Date.now() < externalClaimTime + FLEET_EXTERNAL_RECONCILIATION_DELAY_MS);
             return (
             <li key={run.id} id={`run-${run.id}`} tabIndex={-1} className={`rounded-panel border bg-surface p-3 text-sm ${run.id === focusRunId ? "border-accent" : "border-line"}`}>
               <p className="break-words font-semibold">{run.goal}</p>
@@ -755,6 +806,7 @@ export function FleetPanel({
               {run.plan.length > 0 && <p className="mt-1 text-xs text-muted">Plan: {run.plan.map((step) => step.tool).join(" → ")}. Missing tools wait. They are not marked done.</p>}
               {run.result ? <p className="mt-1 whitespace-pre-wrap">{run.result}</p> : null}
               {run.error ? <p className="mt-1 text-danger">{run.error}</p> : null}
+              <RunReconciliationEvidence run={run} events={events} />
               {run.verification && <p className="mt-1 text-sm text-muted">{run.verification.state === "verified" ? "Objective verified" : run.verification.state === "not_met" ? "Objective not met" : "Objective not verified"}: {run.verification.detail}</p>}
               {!!run.stepResults?.length && <details className="mt-2">
                 <summary className="min-h-11 cursor-pointer py-2">Execution evidence · {run.stepResults.length} steps</summary>
@@ -784,6 +836,20 @@ export function FleetPanel({
               <div className="mt-2 flex flex-wrap gap-2">
                 {(run.state === "queued" || run.state === "running") ? <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => setWs((prev) => pauseRun(prev, run.id))}>Pause</button> : null}
                 {hasUnresolvedRunOutcome(run) && <p className="self-center text-sm text-muted">Review the existing operation before retrying.</p>}
+                {externalReconciliationEligible && <details className="mt-2 basis-full rounded-panel border border-danger/40 p-3">
+                  <summary className="min-h-11 cursor-pointer py-2 font-semibold">Reconcile uncertain external operation</summary>
+                  <p className="text-sm text-muted">Tool · {run.plan[run.step]?.tool ?? "unknown"} · operation · <code className="break-all">{externalOperation!.id}</code></p>
+                  <p className="mt-1 text-sm text-muted">Check this exact operation in the native provider or browser activity. This action only records your decision; this app will not query the provider. If you cannot verify the outcome, leave it fenced.</p>
+                  {externalClaimTooSoon && <p className="mt-1 text-sm text-muted">A dispatching claim is protected for two minutes. Wait, refresh, then check the native activity before reconciling.</p>}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" disabled={reconcileRunId !== null || connectedRunId === run.id || externalClaimTooSoon} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void reconcileExternalOperation(run.id, externalOperation!.id, "confirmed_not_sent")}>
+                      {reconcileRunId === run.id ? "Reconciling…" : "I verified it was not sent"}
+                    </button>
+                    <button type="button" disabled={reconcileRunId !== null || connectedRunId === run.id || externalClaimTooSoon} className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void reconcileExternalOperation(run.id, externalOperation!.id, "confirmed_dispatched_no_result")}>
+                      {reconcileRunId === run.id ? "Reconciling…" : "I verified it was sent; no result is recoverable"}
+                    </button>
+                  </div>
+                </details>}
                 {run.modelOperation && ["claimed", "uncertain"].includes(run.modelOperation.state) && <details className="mt-2 basis-full rounded-panel border border-danger/40 p-3">
                   <summary className="min-h-11 cursor-pointer py-2 font-semibold">Reconcile uncertain model operation</summary>
                   <p className="text-sm text-muted">Provider · {run.modelOperation.provider} · operation · <code className="break-all">{run.modelOperation.id}</code></p>

@@ -408,6 +408,49 @@
       ]
     },
     {
+      "file": "src/routes/api/mind/fleet/reconcile-external.ts",
+      "path": "/api/mind/fleet/reconcile-external",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Same-origin authenticated owner and per-owner rate limit; records only the exact saved external outcome and never dispatches a provider.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/fleet/reconcile-external.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "allowMindRequest",
+            "readJsonObjectBody",
+            "reconcileExternalFleetOperationForUser",
+            "no provider-call dependency"
+          ]
+        }
+      ]
+    },
+    {
+      "file": "src/routes/api/mind/fleet/reconcile-model.ts",
+      "path": "/api/mind/fleet/reconcile-model",
+      "methods": [
+        "POST"
+      ],
+      "policy": "owner_origin",
+      "notes": "Same-origin authenticated owner and per-owner rate limit; reconciles the exact saved model operation without calling the provider.",
+      "evidence": [
+        {
+          "file": "src/routes/api/mind/fleet/reconcile-model.ts",
+          "requires": [
+            "assertSameOrigin(request)",
+            "requireUserId",
+            "allowMindRequest",
+            "readJsonObjectBody",
+            "reconcileFleetModelStep"
+          ]
+        }
+      ]
+    },
+    {
       "file": "src/routes/api/mind/health.ts",
       "path": "/api/mind/health",
       "methods": [

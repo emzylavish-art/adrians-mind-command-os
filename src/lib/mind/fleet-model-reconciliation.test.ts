@@ -9,6 +9,7 @@ import {
   enqueueRun,
   hasUnresolvedRunOutcome,
   modelCallsUsedForRun,
+  readFleet,
   reconcileFleetModelOperation,
   resumeRun,
   tickFleet,
@@ -40,6 +41,44 @@ function uncertainRun(maxModelCalls = 1) {
   assert.equal(ws.runs[0]!.modelOperation?.state, "uncertain");
   return { ws, run: ws.runs[0]!, agentId: made.agent.id };
 }
+
+test("persisted model reconciliation must have a valid matching timestamp before it can settle", () => {
+  const fixture = uncertainRun();
+  const validSource = {
+    ...fixture.run,
+    modelOperation: {
+      ...fixture.run.modelOperation!, state: "reconciled_not_sent" as const,
+      reconciliation: { disposition: "confirmed_not_sent" as const, at: LATER },
+    },
+  };
+  const valid = readFleet({ runs: [validSource] }).runs[0]!;
+  assert.equal(valid.modelOperation?.state, "reconciled_not_sent");
+  assert.equal(valid.modelOperation?.reconciliation?.at, LATER);
+  assert.equal(hasUnresolvedRunOutcome(valid), false);
+
+  const invalidTime = readFleet({ runs: [{
+    ...validSource,
+    modelOperation: { ...validSource.modelOperation, reconciliation: { disposition: "confirmed_not_sent", at: "not-a-date" } },
+  }] }).runs[0]!;
+  assert.equal(invalidTime.modelOperation?.state, "uncertain");
+  assert.equal(invalidTime.modelOperation?.reconciliation, undefined);
+  assert.equal(hasUnresolvedRunOutcome(invalidTime), true);
+
+  const wrongDisposition = readFleet({ runs: [{
+    ...validSource,
+    modelOperation: { ...validSource.modelOperation, reconciliation: { disposition: "confirmed_dispatched_no_result", at: LATER } },
+  }] }).runs[0]!;
+  assert.equal(wrongDisposition.modelOperation?.state, "uncertain");
+  assert.equal(wrongDisposition.modelOperation?.reconciliation, undefined);
+  assert.equal(hasUnresolvedRunOutcome(wrongDisposition), true);
+
+  const unsettled = readFleet({ runs: [{
+    ...fixture.run,
+    modelOperation: { ...fixture.run.modelOperation!, reconciliation: { disposition: "confirmed_not_sent", at: LATER } },
+  }] }).runs[0]!;
+  assert.equal(unsettled.modelOperation?.state, "uncertain");
+  assert.equal(unsettled.modelOperation?.reconciliation, undefined);
+});
 
 function database(ws: Workspace, receipt?: unknown) {
   let snapshot = JSON.stringify(ws);
@@ -280,10 +319,18 @@ test("matching repeated owner reconciliation remains idempotent", async () => {
   };
   const first = await reconcileFleetModelStep(db.sql, "owner-a", input, LATER);
   assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.runEvent?.runId, fixture.run.id);
+  assert.equal(first.runEvent?.kind, "model_outcome_reconciled");
+  assert.equal(first.runEvent?.detail, "fleet:fixture-operation · confirmed_not_sent");
+  assert.equal(first.runEvent?.at, LATER);
   const savedAfterFirst = db.read();
   const repeated = await reconcileFleetModelStep(db.sql, "owner-a", input, "2026-12-16T12:04:00.000Z");
   assert.equal(repeated.ok, true);
-  if (repeated.ok) assert.match(repeated.message, /already reconciled/);
+  if (repeated.ok) {
+    assert.match(repeated.message, /already reconciled/);
+    assert.deepEqual(repeated.runEvent, first.runEvent, "an idempotent response returns the original persisted event");
+  }
   assert.deepEqual(db.read(), savedAfterFirst);
 });
 

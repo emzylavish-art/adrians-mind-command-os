@@ -1,5 +1,5 @@
 import { countRuns } from "../../lib/mind/core-runtime.ts";
-import type { AgentRun } from "../../lib/mind/fleet.ts";
+import type { AgentRun, RunEvent } from "../../lib/mind/fleet.ts";
 
 export function RunCountsView({ runs }: { runs: AgentRun[] }) {
   const counts = countRuns(runs);
@@ -16,4 +16,27 @@ export function RunEvidence({ run }: { run: AgentRun }) {
     <div><dt className="inline">Objective verification: </dt><dd className="inline">Unverified. A finished sequence alone does not prove the user's objective was achieved.</dd></div>
     {run.cancellation && <div><dt className="inline">Cancellation: </dt><dd className="inline">Requested {new Date(run.cancellation.requestedAt).toLocaleString()}; {run.cancellation.acknowledgedAt ? `local worker acknowledged ${new Date(run.cancellation.acknowledgedAt).toLocaleString()}` : "acknowledgment pending"}. Completed results remain in this run.</dd></div>}
   </dl>;
+}
+
+/** Show owner decisions with machine-readable and human-readable timestamps on the run card. */
+export function RunReconciliationEvidence({ run, events = [] }: { run: AgentRun; events?: RunEvent[] }) {
+  const external = run.externalOperation?.reconciliation;
+  const model = run.modelOperation?.reconciliation;
+  const currentOperationIds = new Set([run.externalOperation?.id, run.modelOperation?.id].filter((id): id is string => !!id));
+  const historical = events.flatMap(event => {
+    if (event.runId !== run.id || !Number.isFinite(Date.parse(event.at))) return [];
+    const source = event.kind === "external_operation_reconciled" ? "External"
+      : event.kind === "model_outcome_reconciled" ? "Model" : undefined;
+    if (!source) return [];
+    const disposition = ["confirmed_not_sent", "confirmed_dispatched_no_result"].find(value => event.detail.endsWith(` · ${value}`));
+    if (!disposition) return [];
+    const operationId = event.detail.slice(0, -(disposition.length + 3));
+    if (!operationId.trim() || currentOperationIds.has(operationId)) return [];
+    return [{ event, source, operationId, disposition }];
+  }).sort((left, right) => Date.parse(right.event.at) - Date.parse(left.event.at)).slice(0, 3);
+  return <>
+    {external && <p className="mt-1 text-xs text-muted">External operation <code className="break-all">{run.externalOperation!.id}</code> · owner reconciled as {external.disposition.replaceAll("_", " ")} · <time dateTime={external.at}>{new Date(external.at).toLocaleString()}</time>.</p>}
+    {model && <p className="mt-1 text-xs text-muted">Model operation <code className="break-all">{run.modelOperation!.id}</code> · owner reconciled as {model.disposition.replaceAll("_", " ")} · <time dateTime={model.at}>{new Date(model.at).toLocaleString()}</time>.</p>}
+    {historical.map(({ event, source, operationId, disposition }) => <p key={event.id} className="mt-1 text-xs text-muted">Previous {source.toLowerCase()} operation <code className="break-all">{operationId}</code> · owner reconciled as {disposition.replaceAll("_", " ")} · <time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time>.</p>)}
+  </>;
 }

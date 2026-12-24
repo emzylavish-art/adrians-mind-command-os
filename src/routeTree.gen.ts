@@ -58,6 +58,7 @@ import { Route as ApiMindDashboardHealthRouteImport } from './routes/api/mind/da
 import { Route as ApiMindDashboardStatusRouteImport } from './routes/api/mind/dashboard/status'
 import { Route as ApiMindFleetExecuteRouteImport } from './routes/api/mind/fleet/execute'
 import { Route as ApiMindFleetHistoryRouteImport } from './routes/api/mind/fleet/history'
+import { Route as ApiMindFleetReconcileExternalRouteImport } from './routes/api/mind/fleet/reconcile-external'
 import { Route as ApiMindFleetReconcileModelRouteImport } from './routes/api/mind/fleet/reconcile-model'
 import { Route as ApiMindKimiBrowserRouteImport } from './routes/api/mind/kimi/browser'
 import { Route as ApiMindKimiCancelRouteImport } from './routes/api/mind/kimi/cancel'
@@ -358,6 +359,12 @@ const ApiMindFleetHistoryRoute = ApiMindFleetHistoryRouteImport.update({
   path: '/api/mind/fleet/history',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMindFleetReconcileExternalRoute =
+  ApiMindFleetReconcileExternalRouteImport.update({
+    id: '/api/mind/fleet/reconcile-external',
+    path: '/api/mind/fleet/reconcile-external',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiMindFleetReconcileModelRoute =
   ApiMindFleetReconcileModelRouteImport.update({
     id: '/api/mind/fleet/reconcile-model',
@@ -685,6 +692,7 @@ export interface FileRoutesByFullPath {
   '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
   '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
   '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/fleet/reconcile-external': typeof ApiMindFleetReconcileExternalRoute
   '/api/mind/fleet/reconcile-model': typeof ApiMindFleetReconcileModelRoute
   '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
   '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
@@ -789,6 +797,7 @@ export interface FileRoutesByTo {
   '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
   '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
   '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/fleet/reconcile-external': typeof ApiMindFleetReconcileExternalRoute
   '/api/mind/fleet/reconcile-model': typeof ApiMindFleetReconcileModelRoute
   '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
   '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
@@ -894,6 +903,7 @@ export interface FileRoutesById {
   '/api/mind/dashboard/status': typeof ApiMindDashboardStatusRoute
   '/api/mind/fleet/execute': typeof ApiMindFleetExecuteRoute
   '/api/mind/fleet/history': typeof ApiMindFleetHistoryRoute
+  '/api/mind/fleet/reconcile-external': typeof ApiMindFleetReconcileExternalRoute
   '/api/mind/fleet/reconcile-model': typeof ApiMindFleetReconcileModelRoute
   '/api/mind/kimi/browser': typeof ApiMindKimiBrowserRoute
   '/api/mind/kimi/cancel': typeof ApiMindKimiCancelRoute
@@ -1000,6 +1010,7 @@ export interface FileRouteTypes {
     | '/api/mind/dashboard/status'
     | '/api/mind/fleet/execute'
     | '/api/mind/fleet/history'
+    | '/api/mind/fleet/reconcile-external'
     | '/api/mind/fleet/reconcile-model'
     | '/api/mind/kimi/browser'
     | '/api/mind/kimi/cancel'
@@ -1104,6 +1115,7 @@ export interface FileRouteTypes {
     | '/api/mind/dashboard/status'
     | '/api/mind/fleet/execute'
     | '/api/mind/fleet/history'
+    | '/api/mind/fleet/reconcile-external'
     | '/api/mind/fleet/reconcile-model'
     | '/api/mind/kimi/browser'
     | '/api/mind/kimi/cancel'
@@ -1208,6 +1220,7 @@ export interface FileRouteTypes {
     | '/api/mind/dashboard/status'
     | '/api/mind/fleet/execute'
     | '/api/mind/fleet/history'
+    | '/api/mind/fleet/reconcile-external'
     | '/api/mind/fleet/reconcile-model'
     | '/api/mind/kimi/browser'
     | '/api/mind/kimi/cancel'
@@ -1313,6 +1326,7 @@ export interface RootRouteChildren {
   ApiMindDashboardStatusRoute: typeof ApiMindDashboardStatusRoute
   ApiMindFleetExecuteRoute: typeof ApiMindFleetExecuteRoute
   ApiMindFleetHistoryRoute: typeof ApiMindFleetHistoryRoute
+  ApiMindFleetReconcileExternalRoute: typeof ApiMindFleetReconcileExternalRoute
   ApiMindFleetReconcileModelRoute: typeof ApiMindFleetReconcileModelRoute
   ApiMindKimiBrowserRoute: typeof ApiMindKimiBrowserRoute
   ApiMindKimiCancelRoute: typeof ApiMindKimiCancelRoute
@@ -1710,6 +1724,13 @@ declare module '@tanstack/react-router' {
       path: '/api/mind/fleet/history'
       fullPath: '/api/mind/fleet/history'
       preLoaderRoute: typeof ApiMindFleetHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mind/fleet/reconcile-external': {
+      id: '/api/mind/fleet/reconcile-external'
+      path: '/api/mind/fleet/reconcile-external'
+      fullPath: '/api/mind/fleet/reconcile-external'
+      preLoaderRoute: typeof ApiMindFleetReconcileExternalRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mind/fleet/reconcile-model': {
@@ -2147,6 +2168,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMindDashboardStatusRoute: ApiMindDashboardStatusRoute,
   ApiMindFleetExecuteRoute: ApiMindFleetExecuteRoute,
   ApiMindFleetHistoryRoute: ApiMindFleetHistoryRoute,
+  ApiMindFleetReconcileExternalRoute: ApiMindFleetReconcileExternalRoute,
   ApiMindFleetReconcileModelRoute: ApiMindFleetReconcileModelRoute,
   ApiMindKimiBrowserRoute: ApiMindKimiBrowserRoute,
   ApiMindKimiCancelRoute: ApiMindKimiCancelRoute,

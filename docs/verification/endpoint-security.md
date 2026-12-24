@@ -2,7 +2,7 @@
 
 This checked-in inventory covers every direct route handler and exported TanStack server function discovered from TypeScript AST. A new route, HTTP method, RPC export, removed guard marker or undocumented public exception fails the normal test runner. Guard-source checks establish code reachability contracts; they do not substitute for live penetration testing or prove that a browser/provider/device was exercised.
 
-89 routes · 131 HTTP method contracts · 74 RPC exports.
+91 routes · 133 HTTP method contracts · 74 RPC exports.
 
 ## Shared policies
 
@@ -49,6 +49,8 @@ This checked-in inventory covers every direct route handler and exported TanStac
 | `/api/mind/dispatch-policy` | GET, POST | owner_origin | Authenticated owner reads settings and approves changes. Browser mutations require the current origin. Financial policy actions scope the request to that owner. Sources: `src/routes/api/mind/dispatch-policy.ts` |
 | `/api/mind/fleet/execute` | POST | owner_origin | Rechecks the current account, emergency control and saved run for external steps. Sources: `src/routes/api/mind/fleet/execute.ts` |
 | `/api/mind/fleet/history` | POST | owner_origin | Clears selected terminal records from the verified owner’s workspace. Sources: `src/routes/api/mind/fleet/history.ts` |
+| `/api/mind/fleet/reconcile-external` | POST | owner_origin | Same-origin authenticated owner and per-owner rate limit; records only the exact saved external outcome and never dispatches a provider. Sources: `src/routes/api/mind/fleet/reconcile-external.ts` |
+| `/api/mind/fleet/reconcile-model` | POST | owner_origin | Same-origin authenticated owner and per-owner rate limit; reconciles the exact saved model operation without calling the provider. Sources: `src/routes/api/mind/fleet/reconcile-model.ts` |
 | `/api/mind/health` | GET | public_status | Compatibility probe redirects to the canonical sanitized dashboard health status and performs no account mutation or provider dispatch. Sources: `src/routes/api/mind/health.ts` |
 | `/api/mind/kimi/browser` | DELETE, GET, POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/lib/mind/kimi/hosted/browser-route.server.ts` |
 | `/api/mind/kimi/cancel` | POST | owner_origin | Verified session/bearer owner scopes records and dispatch; origin guard precedes browser mutation. Build and legacy Kimi aliases share the named runtime-specific handler; target selection is explicit. Sources: `src/routes/api/mind/kimi/cancel.ts` |
