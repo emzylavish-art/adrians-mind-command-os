@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
+import { addAgentFromTemplate, agentRunCapacity, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
@@ -121,6 +121,49 @@ test("an unknown stop outcome blocks durable model dispatch before provider invo
   assert.match(result.error ?? "", /unresolved/);
   assert.equal(calls, 0);
   assert.equal(f.read().runs[0]!.modelOperation, undefined);
+});
+
+test("a model adapter success without its dispatch callback is fenced as unconfirmed", async () => {
+  const f = fixture(); let calls = 0;
+  const receipts: UsageReceipt[] = [];
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off",
+    record: async (_sql, _owner, receipt) => { receipts.push(receipt); },
+    call: async () => {
+      calls++;
+      return { ok: true, text: "Unverified adapter answer", model: "fixture-model", requestId: "fixture-request", usage: { prompt_tokens: 9, completion_tokens: 2 } };
+    },
+  });
+
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.dispatched, false, "the callback was not observed; this is not proof the provider call was not sent");
+  assert.equal(calls, 1);
+  assert.equal(receipts.at(-1)?.outcome, "unconfirmed");
+  assert.equal(receipts.at(-1)?.dispatched, false);
+  assert.equal(receipts.at(-1)?.model, "fixture-model");
+  assert.equal(receipts.at(-1)?.requestId, "fixture-request");
+  assert.equal(receipts.at(-1)?.promptTokens, 9);
+  assert.equal(receipts.at(-1)?.completionTokens, 2);
+  const run = result.ws.runs[0]!;
+  assert.equal(run.step, 0);
+  assert.equal(run.result, "");
+  assert.equal(run.stepResults?.length ?? 0, 0, "unverified adapter text is not accepted as task evidence");
+  assert.equal(run.modelOperation?.state, "uncertain");
+  assert.equal(hasUnresolvedRunOutcome(run), true);
+  assert.equal(modelCallsUsedForRun(run), 1);
+  assert.deepEqual(agentRunCapacity(result.ws, run.agentId, new Date().toISOString()), { available: false, active: 1, limit: 1 });
+
+  const retried = await executeFleetModelStep(f.sql, "owner", {
+    runId: run.id, expectedRevision: snapshotRevision(f.read()), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off", record: async () => {}, call: async () => { calls++; return { ok: true, text: "Must not be retried" }; },
+  });
+  assert.equal(retried.ok, false);
+  assert.match(retried.error ?? "", /already started|unresolved/i);
+  assert.equal(calls, 1);
 });
 
 test("an initial model stop-read exception refuses before claim, usage receipt, or provider call", async () => {

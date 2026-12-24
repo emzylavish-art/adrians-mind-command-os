@@ -96,6 +96,7 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   if (!claimed.ok) return claimed;
   const request = claimed.request;
   let dispatched = false;
+  let dispatchUnknown = false;
   let answer: ModelResult = { ok: false, text: "" };
   let error = "The selected provider did not return a verified answer. No fallback was used.";
   const initial: UsageReceipt = { id: `${operationId}/agent`, operationId, stage: "agent", channel: "agent", chatId: claimed.chatId, at: now, provider: request.provider === "nemotron" ? "openrouter" : request.provider, requestedModel: request.provider === "nemotron" ? NEMOTRON_MODEL : undefined, model: "model unknown", requestId: null, promptTokens: null, completionTokens: null, outcome: "unconfirmed", dispatched: false };
@@ -127,10 +128,16 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
         tier: request.tier || undefined, operationId, freeOnly: claimed.freeOnly,
         authorizeDispatch: () => fleetClaimStillAuthorized(sql, owner, request, claimed.binding, new Date().toISOString()),
       });
+      // A successful adapter must confirm the provider boundary. Without the callback,
+      // dispatch is unknown: preserve accounting metadata but never accept its answer or retry.
+      if (answer.ok && !dispatched) {
+        dispatchUnknown = true;
+        answer = { ...answer, ok: false, text: "", error: "The model adapter returned success without confirming provider dispatch. Its outcome is unknown; reconcile the saved operation before another attempt." };
+      }
       // A transport success without usable assistant text is not a verified run result.
       // Keep the dispatch/accounting evidence, but use the same success predicate as settlement.
-      if (answer.ok && !answer.text.trim()) {
-        answer = { ...answer, ok: false, error: "The selected provider returned no usable assistant text. No fallback was used." };
+      if (answer.ok && (typeof answer.text !== "string" || !answer.text.trim())) {
+        answer = { ...answer, ok: false, text: "", error: "The selected provider returned no usable assistant text. No fallback was used." };
       }
       if (!answer.ok && answer.error) error = answer.error;
     } finally {
@@ -139,14 +146,14 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   } catch (caught) {
     error = caught instanceof Error ? caught.message : "The model outcome is unconfirmed.";
   }
-  const receipt: UsageReceipt = { ...initial, dispatched, outcome: answer.ok ? "completed" : dispatched ? "unconfirmed" : "rejected_before_dispatch", model: answer.model || "model unknown", requestId: answer.requestId || null, promptTokens: answer.usage?.prompt_tokens ?? null, completionTokens: answer.usage?.completion_tokens ?? null };
+  const receipt: UsageReceipt = { ...initial, dispatched, outcome: answer.ok ? "completed" : dispatched || dispatchUnknown ? "unconfirmed" : "rejected_before_dispatch", model: answer.model || "model unknown", requestId: answer.requestId || null, promptTokens: answer.usage?.prompt_tokens ?? null, completionTokens: answer.usage?.completion_tokens ?? null };
   // Accounting failure must not repeat inference or discard its durable run result.
   await deps.record(sql, owner, receipt).catch(() => undefined);
   // A failed final stop read is unconfirmed, not permission to continue; still settle from the provider receipt.
   let stop: "on" | "off" | "unknown" = "unknown";
   try { stop = await deps.stop(owner); } catch { /* persist the fail-closed stop and retain dispatch evidence */ }
   return updateOwnerWorkspace<Result>(sql, owner, (ws) => {
-    const next = completeFleetModelStep({ ...ws, halted: ws.halted || stop !== "off" }, request, { ...answer, provider: request.provider, error, dispatched }, new Date().toISOString());
+    const next = completeFleetModelStep({ ...ws, halted: ws.halted || stop !== "off" }, request, { ...answer, provider: request.provider, error, dispatched, dispatchUnknown }, new Date().toISOString());
     return { workspace: next, result: { ok: true, ws: next, workspace: next, revision: snapshotRevision(next), dispatched,
       message: answer.ok ? "The selected provider returned one agent answer." : dispatched ? "Provider outcome unconfirmed; the call was not repeated." : error } };
   });

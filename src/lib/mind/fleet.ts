@@ -2102,22 +2102,23 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   return { ok: true, request, ws: { ...ws, runs: ws.runs.map((item) => item.id === runId ? { ...consumed, state: "waiting_external" as const, modelOperation: { id: operationId, state: "claimed" as const, provider: request.provider, approvalId: grant.id }, updatedAt: now, error: "Model operation accepted; awaiting its verified result." } : item) } };
 }
 
-export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest, outcome: { ok: boolean; text?: string; error?: string; provider: string; model?: string; dispatched?: boolean }, now: string): Workspace {
+export function completeFleetModelStep(ws: Workspace, request: FleetModelRequest, outcome: { ok: boolean; text?: string; error?: string; provider: string; model?: string; dispatched?: boolean; dispatchUnknown?: boolean }, now: string): Workspace {
   return { ...ws, runs: ws.runs.map((run) => {
     if (run.id !== request.runId || run.modelOperation?.id !== request.operationId || run.modelOperation.state !== "claimed") return run;
+    const confirmedNotSent = outcome.dispatched === false && !outcome.ok && outcome.dispatchUnknown !== true;
     if (ws.halted || run.state === "canceled") {
-      if (outcome.ok && outcome.provider === request.provider && outcome.text?.trim()) {
+      if (outcome.ok && outcome.dispatched === true && outcome.dispatchUnknown !== true && outcome.provider === request.provider && outcome.text?.trim()) {
         const updated = recordStep(run, run.plan[run.step]!, now, outcome.text, [], false, { provider: outcome.provider, model: outcome.model, operationId: request.operationId });
         return { ...updated, state: "canceled" as const, stopDispatchOutcome: "confirmed_result" as const, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model },
           error: "Stopped. The provider had already returned this result. No further steps ran." };
       }
-      return { ...run, stopDispatchOutcome: outcome.dispatched === false ? (run.stepResults?.length ? "confirmed_result" as const : "not_dispatched" as const) : "outcome_unknown" as const, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const },
-        error: outcome.dispatched === false ? "Stopped before dispatch." : "Stopped while a provider outcome was pending; no new work started." };
+      return { ...run, stopDispatchOutcome: confirmedNotSent ? (run.stepResults?.length ? "confirmed_result" as const : "not_dispatched" as const) : "outcome_unknown" as const, modelOperation: confirmedNotSent ? undefined : { ...run.modelOperation, state: "uncertain" as const },
+        error: confirmedNotSent ? "Stopped before dispatch." : outcome.error || "Stopped while a provider outcome was pending; no new work started." };
     }
     // A receipt can arrive after an owner paused this exact run. Preserve the
     // latest pause while settling the operation, rather than queueing new work.
     const paused = run.state === "paused";
-    if (!outcome.ok || outcome.provider !== request.provider || !outcome.text?.trim()) return { ...run, modelOperation: outcome.dispatched === false ? undefined : { ...run.modelOperation, state: "uncertain" as const }, state: paused ? "paused" as const : "waiting_external" as const, updatedAt: now, error: outcome.error || "The requested provider result could not be verified. It was not retried." };
+    if (!outcome.ok || outcome.dispatched !== true || outcome.dispatchUnknown === true || outcome.provider !== request.provider || !outcome.text?.trim()) return { ...run, modelOperation: confirmedNotSent ? undefined : { ...run.modelOperation, state: "uncertain" as const }, state: paused ? "paused" as const : "waiting_external" as const, updatedAt: now, error: outcome.error || "The requested provider result could not be verified. It was not retried." };
     const updated = recordStep(run, run.plan[run.step]!, now, outcome.text, [], false, { provider: outcome.provider, model: outcome.model, operationId: request.operationId });
     return { ...updated, state: paused ? "paused" as const : "queued" as const, error: "", updatedAt: now, modelOperation: { ...run.modelOperation, state: "completed" as const, model: outcome.model } };
   }) };

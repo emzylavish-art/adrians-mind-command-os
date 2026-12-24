@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "objective": "Prevent Fleet from accepting a model success receipt when the adapter omitted its required dispatch callback.",
+  "constraints": "Continue on dashboard/evolution-5h from synchronized origin/dashboard/evolution-5h at bb39644ea5dd0702fea1bf6d6c9f7c9c26f66731. Preserve exact one-use approval, provider transport authorization, run-call accounting, persisted usage receipts, and no-replay behavior. Do not add a provider, credentials, paid infrastructure, schema migration, or provider setting. Do not merge or deploy.",
+  "sourceOfTruth": "executeFleetModelStep() in src/lib/mind/fleet-model.server.ts initializes dispatched=false and flips it only when the provider dependency invokes the supplied callback. It currently accepts a nonempty answer.ok result even if the callback never ran, records outcome=completed/dispatched=false, and completeFleetModelStep() advances the plan. Existing provider receipt regressions are in src/lib/mind/fleet-model.test.ts; provider dispatch and execution evidence contracts are documented in docs/AGENT_EXECUTION_CONTRACTS.md.",
+  "scope": "Treat an adapter's success response without the required dispatch callback as a protocol violation with unknown outcome. Do not accept its text as a plan result or advance the task. Persist an unconfirmed usage receipt and keep the model operation uncertain/capacity-occupying so the same operation cannot be replayed. Preserve provider metadata for later owner reconciliation. Normal dispatched success, empty dispatched response, and known pre-dispatch refusal retain their current behavior.",
+  "acceptanceCriteria": [
+    "A successful nonempty model response without dispatch callback is not attached as a step result and does not advance the run.",
+    "The missing-callback response is recorded as unconfirmed rather than completed/rejected-before-dispatch, and the run's model operation remains uncertain and capacity-occupying.",
+    "A subsequent claim/retry is refused; no second provider call is made for the ambiguous operation.",
+    "Provider/model/request/usage metadata from the malformed adapter response remains available in the usage receipt without storing the answer as accepted task evidence.",
+    "Existing callback-confirmed successes, dispatched-empty results, and known pre-dispatch refusals keep their existing behavior; tests invoke no live provider.",
+    "Run focused Fleet model/reconciliation tests, scoped TypeScript, targeted lint, architecture/APEX checks, staged APEX guard, and push to dashboard/evolution-5h. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "executeFleetModelStep() now treats an adapter success without the required dispatch callback as unknown: it strips the unverified answer, records an unconfirmed receipt with provider/model/request/token metadata, and settles with modelOperation uncertain so accounting, capacity and retry fences remain active. completeFleetModelStep() independently refuses successful outcomes without confirmed dispatch. Added deterministic server-path and pure settlement regressions and documented the adapter protocol.",
+    "files": [
+      "src/lib/mind/fleet-model.server.ts",
+      "src/lib/mind/fleet-model.test.ts",
+      "src/lib/mind/fleet-claim-fence.test.ts",
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/fleet.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md"
+    ]
+  },
+  "verification": [
+    "PASS — Before the fix, a deterministic fake adapter returned a nonempty success without invoking dispatch(). The baseline regression reproduced the bug: the result was marked completed with dispatched=false, its answer was attached to stepResults, the run advanced, and the operation was no longer unresolved.",
+    "PASS — The expanded Fleet model/reconciliation/external/claim-fence/dispatch/core batch passed 136/136 tests. It verifies unconfirmed receipt metadata, no accepted answer or step advance, uncertain model operation, one reserved call/capacity slot, retry refusal, normal callback-confirmed success, dispatched-empty uncertainty, and known pre-dispatch refusal/release. No live provider was called. The first expanded run exposed two stale expectations that treated callback-free empty successes as known not-sent; they were corrected to reflect that any nominal success without dispatch evidence is ambiguous, then the full batch passed.",
+    "PASS — Scoped TypeScript compiler-API check for seven Fleet roots plus imported dependencies reported no diagnostics.",
+    "PASS — Targeted ESLint for Fleet model/core/claim-fence implementation and tests passed; git diff --check passed.",
+    "PASS — npm run check:architecture reported ok=true with zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
+    "PASS — npm run build completed client and SSR/Nitro builds and copied PGlite assets (exit 0). Existing non-fatal bundler warnings include externalized Node imports, chunk sizes, PGlite eval, dynamic imports, and module directives.",
+    "PENDING — Validate the record JSON, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the final remote head. No merge or deployment."
+  ],
+  "risks": "A callback-free success cannot prove that the provider transport was authorized or whether the call occurred. Conservatively retaining an uncertain operation may require owner reconciliation even if an adapter returned a usable answer. This is intentional fail-closed behavior; no live provider is called by the regression suite.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "implementation-and-verification-passed-awaiting-staged-apex-push",
+    "lastSuccessfulAction": "The 136-test Fleet batch, seven-root scoped TypeScript, targeted lint, architecture/APEX skill checks, production build, and diff check passed. The baseline fake adapter reproduced unsafe completed/dispatched=false acceptance.",
+    "lastFailedAction": "The first expanded suite found two stale assertions expecting callback-free empty adapter successes to mean not-sent. Updated those expectations to unconfirmed; the complete expanded batch then passed 136/136. No remaining failing checks.",
+    "nextAction": "Validate the evidence JSON, stage the exact scoped files, pass npm run apex:guard, commit and push only to dashboard/evolution-5h, and fetch-verify the final head. Do not merge or deploy."
+  }
+}

@@ -557,6 +557,15 @@ describe("C5 pinned fleet contracts", () => {
     const notSent = completeFleetModelStep(claim.ws, claim.request, { ok: false, provider: "gemini", error: "Stopped before provider dispatch", dispatched: false }, NOW);
     assert.equal(notSent.runs[0].modelOperation, undefined);
     assert.equal(modelCallsUsedForRun(notSent.runs[0]!), 0, "a known pre-dispatch refusal releases the reserved slot");
+    const missingDispatch = completeFleetModelStep(claim.ws, claim.request, {
+      ok: true, provider: "gemini", model: "fixture", text: "unverified adapter answer", dispatched: false,
+    }, NOW);
+    assert.equal(missingDispatch.runs[0].result, "");
+    assert.equal(missingDispatch.runs[0].step, 0);
+    assert.equal(missingDispatch.runs[0].stepResults?.length ?? 0, 0);
+    assert.equal(missingDispatch.runs[0].modelOperation?.state, "uncertain");
+    assert.equal(modelCallsUsedForRun(missingDispatch.runs[0]!), 1, "missing dispatch evidence keeps the reserved slot fenced");
+    assert.equal(claimFleetModelStep(missingDispatch, queued.run.id, "operation-3", NOW).ok, false);
   });
 
   it("enforces a zero model-call budget during planning and before either local or durable dispatch", () => {
@@ -700,7 +709,7 @@ describe("C5 pinned fleet contracts", () => {
     if (!blocked.ok) assert.match(blocked.error, /concurrent-run limit/);
     assert.equal(claim.ws.runs.find(run => run.id === second.run.id)!.state, "queued");
 
-    const settled = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "gemini", text: "First result" }, NOW);
+    const settled = completeFleetModelStep(claim.ws, claim.request, { ok: true, provider: "gemini", text: "First result", dispatched: true }, NOW);
     const afterSlotFrees = claimFleetModelStep(settled, second.run.id, "operation-second", NOW);
     assert.equal(afterSlotFrees.ok, true);
   });

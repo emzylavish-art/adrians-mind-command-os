@@ -194,10 +194,10 @@ for (const stopFailure of ["on", "unknown", "throw"] as const) {
 for (const [label, text, dispatched] of [
   ["empty dispatched", "", true],
   ["whitespace dispatched", " \n\t ", true],
-  ["empty unsent", "", false],
-  ["whitespace unsent", "\n", false],
+  ["empty success without dispatch callback", "", false],
+  ["whitespace success without dispatch callback", "\n", false],
 ] as const) {
-  test(`fleet receipt rejects ${label} success without usable assistant text`, async () => {
+  test(`fleet receipt rejects ${label} without usable assistant text`, async () => {
     const f = fixture("nemotron");
     const receipts: UsageReceipt[] = [];
     let calls = 0;
@@ -216,7 +216,7 @@ for (const [label, text, dispatched] of [
     assert.equal(calls, 1);
     assert.equal(receipts.length, 2);
     assert.equal(receipts[0].operationId, receipts[1].operationId);
-    assert.equal(receipts[1].outcome, dispatched ? "unconfirmed" : "rejected_before_dispatch");
+    assert.equal(receipts[1].outcome, "unconfirmed", "a nominal adapter success is ambiguous without dispatch evidence or usable text");
     assert.equal(receipts[1].dispatched, dispatched);
     assert.equal(receipts[1].requestId, "fixture-request");
     assert.equal(receipts[1].model, "fixture-model");
@@ -224,6 +224,6 @@ for (const [label, text, dispatched] of [
     const run = f.read().runs[0];
     assert.equal(run.step, f.queued.run.step);
     assert.equal(run.stepResults?.length ?? 0, 0);
-    assert.equal(run.modelOperation?.state, dispatched ? "uncertain" : undefined);
+    assert.equal(run.modelOperation?.state, "uncertain");
   });
 }
