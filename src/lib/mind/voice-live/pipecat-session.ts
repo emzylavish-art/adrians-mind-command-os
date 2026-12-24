@@ -123,6 +123,8 @@ function toArrayBuffer(data: unknown): ArrayBuffer | null {
 const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 const MAX_TRY_AGAIN_RETRIES = 3;
 const TRY_AGAIN_RETRY_DELAY_MS = 60;
+const MAX_PIPECAT_SAMPLE_RATE = 384_000;
+const MAX_PENDING_BARGE_INS = 64;
 
 let pipecatSessionOccupancySeq = 0;
 
@@ -160,7 +162,14 @@ export class PipecatVoiceSession {
   constructor(handlers: PipecatSessionHandlers = {}, deps: PipecatSessionDeps = {}) {
     this.handlers = handlers;
     this.deps = deps;
-    this.currentWireSampleRate = deps.wireSampleRate ?? DEFAULT_PIPECAT_SAMPLE_RATE;
+    const rawRate = deps.wireSampleRate;
+    this.currentWireSampleRate =
+      typeof rawRate === "number" &&
+      Number.isFinite(rawRate) &&
+      rawRate > 0 &&
+      rawRate <= MAX_PIPECAT_SAMPLE_RATE
+        ? rawRate
+        : DEFAULT_PIPECAT_SAMPLE_RATE;
   }
 
   private now(): number {
@@ -633,6 +642,10 @@ export class PipecatVoiceSession {
     this.playback?.interrupt();
     this.dropAudioUntilNextTurn = true;
     this.assistantSpeakingStartedAt = null;
+    if (this.pendingBargeIns.size >= MAX_PENDING_BARGE_INS && !this.pendingBargeIns.has(bargeId)) {
+      const oldest = this.pendingBargeIns.keys().next().value;
+      if (oldest !== undefined) this.pendingBargeIns.delete(oldest);
+    }
     this.pendingBargeIns.set(bargeId, this.now());
     this.ws.send(JSON.stringify({ type: "bargein", id: bargeId }));
     this.setPhase("interrupted");
@@ -719,13 +732,16 @@ export class PipecatVoiceSession {
     const raw = event.data;
 
     if (typeof raw === "string") {
-      let parsed: PipecatServerEvent;
+      let parsed: unknown;
       try {
-        parsed = JSON.parse(raw) as PipecatServerEvent;
+        parsed = JSON.parse(raw);
       } catch {
         return;
       }
-      this.handleServerEvent(parsed);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return;
+      }
+      this.handleServerEvent(parsed as PipecatServerEvent);
       return;
     }
 
@@ -787,7 +803,10 @@ export class PipecatVoiceSession {
       }
       case "stt.partial": {
         const text = typeof ev.text === "string" ? ev.text : "";
-        const lat = typeof ev.latency_ms === "number" ? ev.latency_ms : null;
+        const lat =
+          typeof ev.latency_ms === "number" && Number.isFinite(ev.latency_ms) && ev.latency_ms >= 0
+            ? ev.latency_ms
+            : null;
         if (this.phase === "listening" || this.phase === "interrupted") {
           this.setPhase("user_speaking");
         }
@@ -796,7 +815,10 @@ export class PipecatVoiceSession {
       }
       case "stt.final": {
         const text = typeof ev.text === "string" ? ev.text : "";
-        const lat = typeof ev.latency_ms === "number" ? ev.latency_ms : null;
+        const lat =
+          typeof ev.latency_ms === "number" && Number.isFinite(ev.latency_ms) && ev.latency_ms >= 0
+            ? ev.latency_ms
+            : null;
         this.setPhase("thinking");
         this.handlers.onUserTranscript?.(text, lat);
         break;

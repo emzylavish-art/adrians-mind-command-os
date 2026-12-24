@@ -284,4 +284,20 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("rejects non-finite, non-positive, and excessive sample rates in constructor and setSampleRate", () => {
+    const badRates = [0, -16_000, Number.NaN, Number.POSITIVE_INFINITY, 1_000_000];
+    for (const rate of badRates) {
+      const mic = new LiveMicStream({}, { sampleRate: rate });
+      assert.equal(mic.targetSampleRate, 24_000);
+      mic.setSampleRate(rate);
+      assert.equal(mic.targetSampleRate, 24_000);
+    }
+    const mic = new LiveMicStream({}, { sampleRate: 16_000 });
+    assert.equal(mic.targetSampleRate, 16_000);
+    mic.setSampleRate(384_000);
+    assert.equal(mic.targetSampleRate, 384_000);
+    mic.setSampleRate(384_001);
+    assert.equal(mic.targetSampleRate, 384_000);
+  });
 });

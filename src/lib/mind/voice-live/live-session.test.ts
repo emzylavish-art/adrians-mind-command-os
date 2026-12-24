@@ -427,4 +427,58 @@ describe("LiveVoiceSession", () => {
     assert.equal(releaseLiveVoiceOccupancy("external-owner"), true);
     assert.equal(isLiveVoiceOccupied(), false);
   });
+
+  it("ignores stale socket events, non-object JSON frames, non-string transcript fields, and clears pendingAssistantText on end()", async () => {
+    setLiveVoiceOccupied(false);
+    const sockets: FakeSocket[] = [];
+    const assistantTranscripts: string[] = [];
+    const errors: string[] = [];
+
+    const session = new LiveVoiceSession(
+      {
+        onAssistantTranscript: (t) => assistantTranscripts.push(t),
+        onError: (m) => errors.push(m),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: async () => ({ ok: true }),
+        socketFactory: () => {
+          const s = new FakeSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    await session.start();
+    const firstWs = sockets[0]!;
+    // Non-object JSON and non-string fields must not crash onMessage.
+    firstWs.emitMessage(null);
+    firstWs.emitMessage([]);
+    firstWs.emitMessage({ type: "conversation.item.input_audio_transcription.completed", transcript: 12345 });
+    firstWs.emitMessage({ type: "response.output_audio_transcript.delta", delta: { bad: true } });
+    firstWs.emitMessage({ type: "response.output_audio_transcript.delta", delta: "stale-partial" });
+
+    // Ending clears pendingAssistantText so it never leaks into the next session.
+    session.end();
+    await session.start();
+    const secondWs = sockets[1]!;
+
+    // Late message and close on the stale firstWs must be ignored and must not disturb secondWs.
+    firstWs.emitMessage({ type: "error", error: { message: "stale-error" } });
+    firstWs.close();
+    assert.equal(session.isActive, true);
+    assert.deepEqual(errors, []);
+
+    secondWs.emitMessage({ type: "response.output_audio_transcript.done", transcript: "" });
+    assert.deepEqual(assistantTranscripts, []);
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
 });

@@ -2104,4 +2104,63 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     assert.equal(getLiveVoiceOccupancyOwner(), "overlay-mic");
     assert.equal(releaseLiveVoiceOccupancy("overlay-mic"), true);
   });
+
+  it("guards constructor wireSampleRate, ignores non-object JSON frames, sanitizes non-finite/negative latency_ms, and bounds pendingBargeIns", async () => {
+    const badRateSession = new PipecatVoiceSession({}, { wireSampleRate: Number.NaN });
+    assert.equal(badRateSession.wireSampleRate, 16_000);
+    const hugeRateSession = new PipecatVoiceSession({}, { wireSampleRate: 9_000_000 });
+    assert.equal(hugeRateSession.wireSampleRate, 16_000);
+
+    let wsRef: FakePipecatSocket | null = null;
+    const partials: Array<{ text: string; lat: number | null }> = [];
+    const finals: Array<{ text: string; lat: number | null }> = [];
+    const serverEvents: unknown[] = [];
+
+    const session = new PipecatVoiceSession(
+      {
+        onPartialTranscript: (text, lat) => partials.push({ text, lat }),
+        onUserTranscript: (text, lat) => finals.push({ text, lat }),
+        onServerEvent: (ev) => serverEvents.push(ev),
+      },
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: makeFakePlayback().playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.ok(wsRef);
+
+    // Valid non-object JSON payloads must be ignored cleanly without throwing or firing onServerEvent.
+    wsRef!.emitJson(null);
+    wsRef!.emitJson(42);
+    wsRef!.emitJson("hello");
+    wsRef!.emitJson([]);
+    assert.equal(serverEvents.length, 0);
+
+    // Negative or non-finite latency_ms normalizes to null.
+    wsRef!.emitJson({ type: "stt.partial", text: "hi", latency_ms: -5 });
+    wsRef!.emitJson({ type: "stt.final", text: "hello", latency_ms: -1 });
+    wsRef!.emitJson({ type: "stt.final", text: "ok", latency_ms: 42 });
+    assert.deepEqual(partials, [{ text: "hi", lat: null }]);
+    assert.deepEqual(finals, [
+      { text: "hello", lat: null },
+      { text: "ok", lat: 42 },
+    ]);
+
+    // Unacknowledged barge-ins stay bounded (<= 64).
+    for (let i = 0; i < 80; i++) {
+      session.sendBargeIn(`bi-cap-${i}`);
+    }
+    const pendingSize = (session as unknown as { pendingBargeIns: Map<string, number> }).pendingBargeIns.size;
+    assert.equal(pendingSize, 64);
+
+    session.stop();
+  });
 });

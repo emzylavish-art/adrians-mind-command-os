@@ -8054,4 +8054,38 @@ describe("VoiceTransportController hardening (cycle 508)", () => {
     assert.deepEqual(errors, ["xAI fallback mint failed"]);
     ctrl2.end();
   });
+
+  it("rejects malformed, control/BiDi, and credentialed Pipecat WebSocket URLs in storage and controller", async () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+    };
+    const badUrls = [
+      "ws://",
+      "ws://user:pass@127.0.0.1:8765",
+      "wss://token@example.com/ws",
+      "ws://127.0.0.1:8765\r\nX-Injected: 1",
+      "ws://127.0.0.1:8765/\u202e",
+      "http://127.0.0.1:8765",
+    ];
+    for (const bad of badUrls) {
+      store.set(PIPECAT_WS_URL_STORAGE_KEY, bad);
+      assert.equal(readStoredPipecatWsUrl(fakeStorage), DEFAULT_PIPECAT_WS_URL);
+      assert.equal(writeStoredPipecatWsUrl(bad, fakeStorage), DEFAULT_PIPECAT_WS_URL);
+    }
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        pipecatWsUrl: "ws://user:secret@127.0.0.1:8765",
+        mintSecret: async () => ({ secret: "s", expiresAt: Date.now() + 60_000 }),
+      },
+    );
+    assert.equal(ctrl.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
+    assert.equal(await ctrl.setPipecatWsUrl("ws://127.0.0.1:8765\n"), DEFAULT_PIPECAT_WS_URL);
+    assert.equal(await ctrl.setPipecatWsUrl("wss://voice.example.com:8443/ws"), "wss://voice.example.com:8443/ws");
+    ctrl.end();
+  });
 });

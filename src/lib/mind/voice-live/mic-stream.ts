@@ -24,14 +24,29 @@ function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
   return buffer;
 }
 
+export const MAX_MIC_SAMPLE_RATE = 384_000;
+const MAX_DOWNSAMPLE_OUTPUT_SAMPLES = 262_144;
+
+function normalizeMicSampleRate(rate: unknown, fallback = 24_000): number {
+  return typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= MAX_MIC_SAMPLE_RATE
+    ? rate
+    : fallback;
+}
+
 function downsample(input: Float32Array, fromRate: number, toRate: number): Float32Array {
   if (input.length === 0) return new Float32Array(0);
-  if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
+  if (
+    !Number.isFinite(fromRate) ||
+    fromRate <= 0 ||
+    !Number.isFinite(toRate) ||
+    toRate <= 0 ||
+    toRate > MAX_MIC_SAMPLE_RATE
+  ) {
     return input;
   }
   if (fromRate === toRate) return input;
   const ratio = fromRate / toRate;
-  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const outLen = Math.min(MAX_DOWNSAMPLE_OUTPUT_SAMPLES, Math.max(1, Math.floor(input.length / ratio)));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const idx = Math.floor(i * ratio);
@@ -75,7 +90,7 @@ export class LiveMicStream {
 
   constructor(handlers: MicStreamHandlers = {}, options: MicStreamOptions = {}) {
     this.handlers = handlers;
-    this.sampleRate = options.sampleRate ?? 24_000;
+    this.sampleRate = normalizeMicSampleRate(options.sampleRate, 24_000);
     this.getUserMediaImpl = options.getUserMediaImpl;
   }
 
@@ -97,7 +112,7 @@ export class LiveMicStream {
 
   /** Update downsampling target rate in-place without restarting getUserMedia. */
   setSampleRate(nextRate: number) {
-    if (Number.isFinite(nextRate) && nextRate > 0) {
+    if (Number.isFinite(nextRate) && nextRate > 0 && nextRate <= MAX_MIC_SAMPLE_RATE) {
       this.sampleRate = nextRate;
     }
   }

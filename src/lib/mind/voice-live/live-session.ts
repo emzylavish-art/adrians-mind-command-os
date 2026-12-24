@@ -99,6 +99,15 @@ function defaultSocketFactory(url: string, protocols: string[]): WsLike {
 }
 
 const INTERRUPTED_FLASH_MS = 350;
+const MAX_PENDING_ASSISTANT_TEXT_CHARS = 65_536;
+
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
 
 let liveSessionOccupancySeq = 0;
 
@@ -138,10 +147,7 @@ export class LiveVoiceSession {
     this.handlers = handlers;
     this.deps = deps;
     this.playback = createLivePlayback(
-      deps.speaker ??
-        new LiveSpeakerGain(
-          readStoredVolume(typeof localStorage === "undefined" ? null : localStorage),
-        ),
+      deps.speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage())),
     );
   }
 
@@ -367,6 +373,7 @@ export class LiveVoiceSession {
     } catch {
       /* ignore */
     }
+    this.pendingAssistantText = "";
     this.muted = false;
     this.error = null;
     this.level = 0;
@@ -472,8 +479,14 @@ export class LiveVoiceSession {
           const onAbort = () => reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
           ws.addEventListener("open", onOpen);
           ws.addEventListener("error", onError);
-          ws.addEventListener("message", (event) => this.onMessage(event as MessageEvent));
-          ws.addEventListener("close", () => this.onSocketClose());
+          ws.addEventListener("message", (event) => {
+            if (this.ws !== ws) return;
+            this.onMessage(event as MessageEvent);
+          });
+          ws.addEventListener("close", () => {
+            if (this.ws !== ws) return;
+            this.onSocketClose();
+          });
           if (outerSignal?.aborted || mintAbort.signal.aborted) onAbort();
           else {
             outerSignal?.addEventListener("abort", onAbort, { once: true });
@@ -647,21 +660,27 @@ export class LiveVoiceSession {
   private onMessage(event: MessageEvent) {
     const raw = typeof event.data === "string" ? event.data : null;
     if (!raw) return;
-    let msg: {
-      type?: string;
-      transcript?: string;
-      delta?: string;
-      text?: string;
-      error?: { message?: string };
-    };
+    let parsed: unknown;
     try {
-      msg = JSON.parse(raw) as typeof msg;
+      parsed = JSON.parse(raw);
     } catch {
       return;
     }
-    const type = msg.type || "";
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    const msg = parsed as {
+      type?: unknown;
+      transcript?: unknown;
+      delta?: unknown;
+      text?: unknown;
+      error?: { message?: unknown };
+    };
+    const type = typeof msg.type === "string" ? msg.type : "";
     if (type === "error") {
-      this.handlers.onError?.(msg.error?.message || "Live voice realtime error.");
+      const errMsg =
+        typeof msg.error?.message === "string" && msg.error.message.trim()
+          ? msg.error.message
+          : "Live voice realtime error.";
+      this.handlers.onError?.(errMsg);
       return;
     }
     if (type === "input_audio_buffer.speech_started") {
@@ -684,12 +703,12 @@ export class LiveVoiceSession {
       return;
     }
     if (type === "conversation.item.input_audio_transcription.completed") {
-      const text = (msg.transcript || "").trim();
+      const text = (typeof msg.transcript === "string" ? msg.transcript : "").trim();
       void this.handleUserTranscript(text);
       return;
     }
     if (type === "response.output_audio.delta" || type === "response.audio.delta") {
-      if (msg.delta) {
+      if (typeof msg.delta === "string" && msg.delta) {
         this.assistantPlaying = true;
         if (this.speakingStartedAtMs == null) this.speakingStartedAtMs = this.deps.now?.() ?? Date.now();
         this.setPhase("assistant_speaking");
@@ -702,15 +721,27 @@ export class LiveVoiceSession {
       type === "response.audio_transcript.delta" ||
       type === "response.output_text.delta"
     ) {
-      const piece = msg.delta || msg.text || "";
-      if (piece) this.pendingAssistantText += piece;
+      const piece =
+        typeof msg.delta === "string"
+          ? msg.delta
+          : typeof msg.text === "string"
+            ? msg.text
+            : "";
+      if (piece && this.pendingAssistantText.length < MAX_PENDING_ASSISTANT_TEXT_CHARS) {
+        const remaining = MAX_PENDING_ASSISTANT_TEXT_CHARS - this.pendingAssistantText.length;
+        this.pendingAssistantText += piece.length <= remaining ? piece : piece.slice(0, remaining);
+      }
       return;
     }
     if (
       type === "response.output_audio_transcript.done" ||
       type === "response.audio_transcript.done"
     ) {
-      const text = (msg.transcript || this.pendingAssistantText || "").trim();
+      const rawTranscript =
+        typeof msg.transcript === "string" && msg.transcript
+          ? msg.transcript
+          : this.pendingAssistantText;
+      const text = rawTranscript.trim();
       this.pendingAssistantText = "";
       if (text) this.handlers.onAssistantTranscript?.(text);
       return;
@@ -748,11 +779,18 @@ export class LiveVoiceSession {
     this.send({ type: "response.cancel" });
     this.setPhase("thinking");
     const conduct = this.deps.runConductor ?? runOllamaConductor;
+    const storage = getSafeLocalStorage();
+    let storedBase: string | undefined;
+    let storedModel: string | undefined;
+    try {
+      storedBase = storage?.getItem("amcos.ollama.base") || undefined;
+      storedModel = storage?.getItem("amcos.ollama.model") || undefined;
+    } catch {
+      /* ignore private/sandboxed storage errors */
+    }
     const result = await conduct(clean, {
-      baseUrl:
-        (typeof localStorage !== "undefined" && localStorage.getItem("amcos.ollama.base")) || undefined,
-      model:
-        (typeof localStorage !== "undefined" && localStorage.getItem("amcos.ollama.model")) || undefined,
+      baseUrl: storedBase,
+      model: storedModel,
     });
     if (this.intentionalClose || this.phase === "off") return;
     if (!result.ok) {

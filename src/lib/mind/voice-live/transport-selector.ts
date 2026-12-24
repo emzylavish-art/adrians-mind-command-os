@@ -90,15 +90,35 @@ export function writeStoredPipelineMode(
   return mode;
 }
 
+const CONTROL_AND_BIDI_RE =
+  /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+export function sanitizePipecatWsUrl(
+  raw: unknown,
+  fallback: string = DEFAULT_PIPECAT_WS_URL,
+): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) return fallback;
+  if (!/^wss?:\/\//i.test(trimmed)) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") return fallback;
+    if (!parsed.hostname) return fallback;
+    if (parsed.username || parsed.password) return fallback;
+    return trimmed;
+  } catch {
+    return fallback;
+  }
+}
+
 export function readStoredPipecatWsUrl(
   storage?: Pick<Storage, "getItem"> | null,
   fallback: string = DEFAULT_PIPECAT_WS_URL,
 ): string {
   try {
-    const raw = storage?.getItem(PIPECAT_WS_URL_STORAGE_KEY)?.trim();
-    if (!raw) return fallback;
-    if (!/^wss?:\/\//i.test(raw)) return fallback;
-    return raw;
+    const raw = storage?.getItem(PIPECAT_WS_URL_STORAGE_KEY);
+    return sanitizePipecatWsUrl(raw, fallback);
   } catch {
     return fallback;
   }
@@ -108,8 +128,7 @@ export function writeStoredPipecatWsUrl(
   url: string,
   storage?: Pick<Storage, "setItem"> | null,
 ): string {
-  const trimmed = url.trim();
-  const valid = /^wss?:\/\//i.test(trimmed) ? trimmed : DEFAULT_PIPECAT_WS_URL;
+  const valid = sanitizePipecatWsUrl(url, DEFAULT_PIPECAT_WS_URL);
   try {
     storage?.setItem(PIPECAT_WS_URL_STORAGE_KEY, valid);
   } catch {
@@ -364,9 +383,7 @@ export class VoiceTransportController {
     this.requestedMode = deps.pipelineMode ?? "xai_realtime";
     this.activeMode = this.requestedMode;
     this.activeTransport = transportForPipelineMode(this.requestedMode);
-    const trimmedUrl = deps.pipecatWsUrl?.trim();
-    this.currentPipecatWsUrl =
-      trimmedUrl && /^wss?:\/\//i.test(trimmedUrl) ? trimmedUrl : DEFAULT_PIPECAT_WS_URL;
+    this.currentPipecatWsUrl = sanitizePipecatWsUrl(deps.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
     const candidateRate = deps.wireSampleRate ?? deps.pipecatDeps?.wireSampleRate;
     this.currentWireSampleRate = isValidPipecatWireSampleRate(candidateRate)
       ? candidateRate
@@ -802,8 +819,7 @@ export class VoiceTransportController {
    * and reconnects immediately if a Pipecat session is currently active.
    */
   async setPipecatWsUrl(nextUrl: string): Promise<string> {
-    const trimmed = nextUrl.trim();
-    const valid = /^wss?:\/\//i.test(trimmed) ? trimmed : DEFAULT_PIPECAT_WS_URL;
+    const valid = sanitizePipecatWsUrl(nextUrl, DEFAULT_PIPECAT_WS_URL);
     if (valid === this.currentPipecatWsUrl) {
       return this.currentPipecatWsUrl;
     }
