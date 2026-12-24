@@ -183,3 +183,61 @@ def test_barge_in_probe_bounds():
     assert s["guard_correct"] is True
     b = barge_in_probe.bus_xai_realtime_timing(1)
     assert b["cancel_returned"] == 1
+
+
+def test_cycle548_port_and_huge_int_guards(monkeypatch):
+    # Invalid / zero ports in XAI_VOICE_BASE must be rejected, valid ones kept.
+    for bad in ("https://api.x.ai:0", "https://api.x.ai:bad", "https://api.x.ai:99999", "http://api.x.ai:-1"):
+        with pytest.raises(ValueError, match="port"):
+            _common.voice_base(bad)
+    assert _common.voice_base("https://api.x.ai:8443/") == "https://api.x.ai:8443"
+    assert _common.voice_base("https://api.x.ai:") == "https://api.x.ai:"
+
+    # tls_rtt_ms must not silently probe 443 for an explicit ":0" and must reject bad ports with ValueError.
+    for bad in ("https://api.x.ai:0", "https://api.x.ai:bad", "https://api.x.ai:99999"):
+        with pytest.raises(ValueError, match="port"):
+            network_latency_probe.tls_rtt_ms(bad)
+
+    # Huge ints overflow float()/math.isfinite(); they must raise ValueError, not OverflowError.
+    big = 10**400
+    with pytest.raises(ValueError):
+        _common.summarize_ms([big])
+    with pytest.raises(ValueError):
+        _common.ok("p", {"a": big})
+    with pytest.raises(ValueError):
+        _common.timed_http("GET", "https://api.x.ai", timeout=big)
+    with pytest.raises(ValueError):
+        network_latency_probe.tls_rtt_ms("https://api.x.ai", timeout=big)
+    with pytest.raises(ValueError):
+        v2v_budget_probe.verdict([big])
+    with pytest.raises(ValueError):
+        v2v_budget_probe.verdict([1], target=big)
+
+
+def test_cycle548_last_network_non_finite_does_not_crash_main(monkeypatch, tmp_path, capsys):
+    fake_probes = tmp_path / "scripts" / "voice" / "probes"
+    fake_results = tmp_path / "probe-results"
+    fake_probes.mkdir(parents=True)
+    fake_results.mkdir(parents=True)
+    monkeypatch.setattr(v2v_budget_probe, "HERE", str(fake_probes))
+    monkeypatch.delenv(_common.KEY_ENV, raising=False)
+    for content in (
+        '{"status": "OK", "timings_ms": {"tls_handshake_ms": NaN}}',
+        '{"status": "OK", "timings_ms": {"tls_handshake_ms": Infinity}}',
+        '{"status": NaN}',
+    ):
+        (fake_results / "network_latency.json").write_text(content)
+        assert v2v_budget_probe.last_network() is None
+        assert v2v_budget_probe.main() == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "SKIPPED"
+        assert payload["last_network_probe"] is None
+
+    (fake_results / "network_latency.json").write_text(
+        '{"status": "PARTIAL", "timings_ms": {"tls_handshake_ms": 28.39}, "ts_unix_ms": 5}'
+    )
+    assert v2v_budget_probe.last_network() == {
+        "status": "PARTIAL",
+        "timings_ms": {"tls_handshake_ms": 28.39},
+        "ts_unix_ms": 5,
+    }

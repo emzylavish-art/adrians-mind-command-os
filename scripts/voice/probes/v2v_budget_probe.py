@@ -10,7 +10,6 @@ exits SKIPPED for the live v2v measurement.
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
 
@@ -18,20 +17,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..", "server", "xai_realtime")))
 
-from _common import key_present, skip  # noqa: E402
+from _common import _is_finite_number, key_present, skip  # noqa: E402
 
 PROBE = "v2v_budget"
 TARGET_MS = 1000
 
 
 def verdict(samples: list[int | float], target: int | float = TARGET_MS) -> dict:
-    if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target) or target <= 0:
+    if not _is_finite_number(target) or target <= 0:
         raise ValueError(f"invalid target_ms: {target!r}")
     if not samples:
         return {"n": 0, "pass": None}
     cleaned: list[int | float] = []
     for v in samples:
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+        if not _is_finite_number(v) or v < 0:
             raise ValueError(f"invalid latency sample: {v!r}")
         cleaned.append(v)
     s = sorted(cleaned)
@@ -66,8 +65,11 @@ def last_network() -> dict | None:
             d = json.load(f)
         if not isinstance(d, dict):
             return None
-        return {"status": d.get("status"), "timings_ms": d.get("timings_ms"), "ts_unix_ms": d.get("ts_unix_ms")}
-    except (OSError, ValueError):
+        summary = {"status": d.get("status"), "timings_ms": d.get("timings_ms"), "ts_unix_ms": d.get("ts_unix_ms")}
+        # json.load accepts NaN/Infinity literals; skip() would then crash on allow_nan=False.
+        json.dumps(summary, allow_nan=False)
+        return summary
+    except (OSError, ValueError, TypeError):
         return None
 
 

@@ -3315,3 +3315,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.7 ms, `pipecat_ws`: 11.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.7 ms).
 - **Honest scope note**: Cycle 547 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18.5% < 90%; not pushed).
+
+### Cycle 548 (2026-12-24) — Harden Core Probe Port/Overflow Guards, `v2v_budget_probe.py` Saved-Result Handling, & `dry_construct_all.py` JSON Safety
+- **Fixes**:
+  1. `scripts/voice/probes/_common.py`:
+     - `voice_base()` now rejects malformed ports (`:bad`), out-of-range ports (`:99999`), and explicit port `0` in `XAI_VOICE_BASE` with `ValueError` instead of accepting them as valid base URLs.
+     - Added `_is_finite_number()`; `summarize_ms()`, `_validate_timings()` (`ok()`/`fail()`), and `timed_http()` timeout validation now raise `ValueError` instead of `OverflowError` for ints too large to convert to float (e.g. `10**400`).
+  2. `scripts/voice/probes/network_latency_probe.py`:
+     - `tls_rtt_ms()` replaced `parsed.port or 443`, which silently probed port 443 for an explicit `:0` URL (verified: `https://api.x.ai:0` connected to `('api.x.ai', 443)`), with explicit handling: `None` -> 443, `0` -> `ValueError`; malformed/out-of-range ports now raise a clear `ValueError`. Huge-int timeouts now raise `ValueError`.
+  3. `scripts/voice/probes/v2v_budget_probe.py`:
+     - `last_network()` now returns `None` when `probe-results/network_latency.json` contains `NaN`/`Infinity` literals (accepted by `json.load`), which previously made `main()` crash with `ValueError: Out of range float values are not JSON compliant` from `skip()`'s `allow_nan=False`.
+     - `verdict()` rejects huge-int samples/targets with `ValueError` instead of `OverflowError`.
+  4. `scripts/voice/dry_construct_all.py`:
+     - `run()` checks each mode entry is strict-JSON serializable; a `NaN`/`Inf` or non-serializable `stt_settings` (or other copied field) now marks that mode `ok: false` with an explanatory `error` instead of crashing the CLI's `json.dumps(..., allow_nan=False)` with a traceback.
+- **Tests**:
+  - Added 3 regression tests: `test_cycle548_port_and_huge_int_guards` and `test_cycle548_last_network_non_finite_does_not_crash_main` (`scripts/voice/probes/test_core_probes.py`), and `test_dry_construct_all_non_json_result_fails_mode` (`scripts/voice/probes/test_dry_construct_and_ws_probes.py`).
+  - Targeted 2-file suite (`test_core_probes.py test_dry_construct_and_ws_probes.py`): **18/18 passed in 0.52 s**.
+  - Full `scripts/voice/probes/test_*.py` suite: **53/53 passed in 1.32 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 394.4 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.7 ms).
+- **Honest scope note**: Cycle 548 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18.6% < 90%; not pushed).

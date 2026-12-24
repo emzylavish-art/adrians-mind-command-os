@@ -24,6 +24,12 @@ def voice_base(raw: str | None = None) -> str:
     parsed = urllib.parse.urlparse(val)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"invalid XAI_VOICE_BASE URL: {val!r}")
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(f"invalid XAI_VOICE_BASE URL port: {val!r}") from e
+    if port == 0:
+        raise ValueError(f"invalid XAI_VOICE_BASE URL port: {val!r}")
     return val.rstrip("/")
 
 
@@ -45,10 +51,20 @@ def redact_secret(text: str) -> str:
     return text
 
 
+def _is_finite_number(v: Any) -> bool:
+    """True for finite int/float (not bool); huge ints that overflow float() are not finite."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
+
+
 def _validate_timings(timings_ms: dict[str, float]) -> dict[str, float]:
     out: dict[str, float] = {}
     for k, v in timings_ms.items():
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+        if not _is_finite_number(v) or v < 0:
             raise ValueError(f"invalid timing for {k!r}: {v!r}")
         out[k] = float(v)
     return out
@@ -58,7 +74,7 @@ def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
     """Summarize finite, non-negative millisecond samples without NaN corruption."""
     vals: list[float] = []
     for s in samples:
-        if isinstance(s, bool) or not isinstance(s, (int, float)) or not math.isfinite(s) or s < 0:
+        if not _is_finite_number(s) or s < 0:
             raise ValueError(f"invalid sample value: {s!r}")
         vals.append(float(s))
     if not vals:
@@ -128,7 +144,7 @@ def timed_http(
     timeout: float = 15.0,
 ) -> tuple[int, float, str]:
     """Return (status_code, elapsed_ms, body_snippet). Never logs Authorization."""
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+    if not _is_finite_number(timeout) or timeout <= 0:
         raise ValueError(f"invalid timeout: {timeout!r}")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:

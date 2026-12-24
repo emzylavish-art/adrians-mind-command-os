@@ -157,3 +157,31 @@ def test_acoustic_bargein_probe_clip_and_param_validation(tmp_path):
         asyncio.run(mod.run_case("bad", np.zeros(160, dtype=np.float32), None, echo_delay_ms=-5.0))
     with pytest.raises(ValueError, match="echo_db"):
         asyncio.run(mod.run_case("bad", np.zeros(160, dtype=np.float32), None, echo_db=math.inf))
+
+
+def test_dry_construct_all_non_json_result_fails_mode(monkeypatch):
+    import json
+
+    dca = _load_mod("test_dca_nonjson", "scripts/voice/dry_construct_all.py")
+    results = {
+        "pipecat": {"ok": True, "mode": "pipecat", "stt_settings": {"x": math.nan}},
+        "whisper_loop": {"ok": True, "mode": "whisper_loop", "stt_settings": {"x": math.inf}},
+        "xai_realtime": {"ok": True, "mode": "xai_realtime", "stt_settings": object()},
+    }
+
+    def _fake_load(mode, _path):
+        return types.SimpleNamespace(dry_construct=lambda: dict(results[mode]))
+
+    monkeypatch.setattr(dca, "_load", _fake_load)
+    out = dca.run(["pipecat", "whisper_loop", "xai_realtime"])
+    assert out["ok"] is False
+    for m in results:
+        assert out["modes"][m]["ok"] is False
+        assert "not strict-JSON serializable" in out["modes"][m]["error"]
+        assert isinstance(out["modes"][m]["ms"], float)
+    json.dumps(out, allow_nan=False)
+
+    monkeypatch.setattr(
+        dca, "_load", lambda m, p: types.SimpleNamespace(dry_construct=lambda: {"ok": True, "mode": "pipecat"})
+    )
+    assert dca.run(["pipecat"])["ok"] is True

@@ -98,6 +98,16 @@ def run(modes: list[str]) -> dict:
                 entry["expected_mode"] = expected_mode
             if "stt_settings" in r:
                 entry["stt_settings"] = r["stt_settings"]
+            try:
+                # The CLI prints with allow_nan=False; a NaN/Inf or non-serializable field
+                # must fail this mode instead of crashing the whole gate with a traceback.
+                json.dumps(entry, allow_nan=False)
+            except (TypeError, ValueError) as e:
+                entry = {
+                    "ok": False,
+                    "error": f"dry_construct() result is not strict-JSON serializable: {type(e).__name__}: {e}",
+                    "ms": elapsed_ms,
+                }
             results[m] = entry
         except Exception as e:  # report, never hide
             results[m] = {

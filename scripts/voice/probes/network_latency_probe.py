@@ -8,7 +8,6 @@ but full authenticated path is SKIPPED without the key.
 from __future__ import annotations
 
 import json
-import math
 import os
 import socket
 import ssl
@@ -17,20 +16,28 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import auth_headers, fail, key_present, ok, timed_http, voice_base  # noqa: E402
+from _common import _is_finite_number, auth_headers, fail, key_present, ok, timed_http, voice_base  # noqa: E402
 
 
 PROBE = "network_latency"
 
 
 def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+    if not _is_finite_number(timeout) or timeout <= 0:
         raise ValueError(f"invalid timeout: {timeout!r}")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"TLS probe requires an https URL with hostname: {url!r}")
     host = parsed.hostname
-    port = parsed.port or 443
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(f"invalid TLS probe URL port: {url!r}") from e
+    if port is None:
+        port = 443  # no explicit port (or empty ":") -> default https port
+    elif port == 0:
+        # `parsed.port or 443` used to silently probe 443 for an explicit ":0".
+        raise ValueError(f"invalid TLS probe URL port 0: {url!r}")
     ctx = ssl.create_default_context()
     t0 = time.perf_counter()
     with socket.create_connection((host, port), timeout=timeout) as sock:
