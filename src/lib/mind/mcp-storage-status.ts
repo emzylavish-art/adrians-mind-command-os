@@ -1,6 +1,38 @@
 /** Safe user-initiated diagnostics for owner-scoped MCP storage.
  * This is NOT an MCP handshake or proof an external server works.
  */
+const MAX_MCP_STORAGE_STATUS_BYTES = 30_000;
+
+async function readLimitedText(response: Response): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_MCP_STORAGE_STATUS_BYTES) {
+    void response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    return new TextEncoder().encode(text).byteLength <= MAX_MCP_STORAGE_STATUS_BYTES ? text : null;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      total += value.byteLength;
+      if (total > MAX_MCP_STORAGE_STATUS_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export type McpStorageCheck = {
   state: "ready" | "error";
   code: string;
@@ -20,17 +52,17 @@ export async function checkMcpStorage(
   } catch {
     return { state: "error", code: "network_failure", detail: "The MCP storage check could not reach the server." };
   }
+  if (response.status === 401) return { state: "error", code: "sign_in_required", detail: "Sign in to check your MCP storage." };
+  if (response.status === 403) return { state: "error", code: "forbidden", detail: "Your session was not authorised to check MCP storage." };
   let data: unknown;
   try {
-    const text = await response.text();
-    if (text.length > 30_000) throw new Error("oversized");
+    const text = await readLimitedText(response);
+    if (text === null) throw new Error("oversized");
     data = JSON.parse(text);
   } catch {
     return { state: "error", code: "invalid_response", detail: "The MCP storage check returned an unreadable response." };
   }
   const body = data && typeof data === "object" ? data as Record<string, unknown> : {};
-  if (response.status === 401) return { state: "error", code: "sign_in_required", detail: "Sign in to check your MCP storage." };
-  if (response.status === 403) return { state: "error", code: "forbidden", detail: "Your session was not authorised to check MCP storage." };
   if (response.ok && body.ok === true && body.code === "ready") {
     const rows = typeof body.savedRegistryRows === "number" && Number.isFinite(body.savedRegistryRows)
       ? body.savedRegistryRows : 0;
