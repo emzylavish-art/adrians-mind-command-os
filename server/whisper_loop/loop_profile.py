@@ -17,7 +17,10 @@ PROFILES = {
 def setting(name: str, fallback: str = "") -> str:
     if name in os.environ:
         return os.environ[name]
-    prof = os.environ.get("VS_WHISPER_LOOP_PROFILE", "default")
+    raw_prof = os.environ.get("VS_WHISPER_LOOP_PROFILE")
+    prof = raw_prof.strip().lower() if isinstance(raw_prof, str) else ""
+    if not prof:
+        prof = "default"
     if prof not in PROFILES:
-        raise ValueError(f"unknown VS_WHISPER_LOOP_PROFILE {prof!r}; expected one of {sorted(PROFILES)}")
+        raise ValueError(f"unknown VS_WHISPER_LOOP_PROFILE {raw_prof!r}; expected one of {sorted(PROFILES)}")
     return PROFILES[prof].get(name, fallback)

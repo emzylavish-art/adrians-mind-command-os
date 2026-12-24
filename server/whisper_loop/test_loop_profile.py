@@ -37,3 +37,14 @@ def test_unknown_profile_rejected(monkeypatch):
     monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "turbo")
     with pytest.raises(ValueError):
         setting("VS_WHISPER_PREFIX")
+
+
+def test_profile_whitespace_case_and_empty_normalized(monkeypatch):
+    for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "   ")
+    assert setting("VS_WHISPER_PREFIX", "fallback") == "fallback"
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "")
+    assert setting("VS_WHISPER_CHUNK", "off") == "off"
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "  FAST  ")
+    assert (setting("VS_WHISPER_PREFIX"), setting("VS_WHISPER_CHUNK"), setting("VS_LLM_STRIP_END")) == ("1", "auto", "1")

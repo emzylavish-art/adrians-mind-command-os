@@ -19,33 +19,111 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from echo_guard import SR, MdfEchoGuard, NlmsEchoGuard
 
 
+def _finite_float(val, default: float, lo: float | None = None, hi: float | None = None) -> float:
+    if isinstance(val, bool) or val is None:
+        out = float(default)
+    else:
+        try:
+            out = float(val)
+        except (TypeError, ValueError):
+            out = float(default)
+    if not np.isfinite(out):
+        out = float(default)
+    if lo is not None and out < lo:
+        out = float(lo)
+    if hi is not None and out > hi:
+        out = float(hi)
+    return out
+
+
+def _opt_finite_float(val, lo: float | None = None, hi: float | None = None) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(out):
+        return None
+    if lo is not None and out < lo:
+        out = float(lo)
+    if hi is not None and out > hi:
+        out = float(hi)
+    return out
+
+
+def _finite_int(val, default: int, lo: int | None = None, hi: int | None = None) -> int:
+    if isinstance(val, bool) or val is None:
+        out = int(default)
+    else:
+        try:
+            f = float(val)
+            out = int(f) if np.isfinite(f) else int(default)
+        except (TypeError, ValueError):
+            out = int(default)
+    if lo is not None and out < lo:
+        out = int(lo)
+    if hi is not None and out > hi:
+        out = int(hi)
+    return out
+
+
+def _finite_clock(val, clock) -> float:
+    if val is not None and not isinstance(val, bool):
+        try:
+            f = float(val)
+            if np.isfinite(f):
+                return f
+        except (TypeError, ValueError):
+            pass
+    try:
+        f = float(clock())
+        if np.isfinite(f):
+            return f
+    except (TypeError, ValueError):
+        pass
+    return 0.0
+
+
 class PlaybackRef:
     def __init__(self, keep_s: float = 3.0, clock=time.perf_counter):
         self.segs: list[tuple[float, np.ndarray]] = []   # (play start time, 16 kHz float samples)
         self.play_end = 0.0
-        self.keep_s, self.clock = keep_s, clock
+        self.keep_s = _finite_float(keep_s, 3.0, lo=0.05)
+        self.clock = clock
         self.cut_active = False
 
     def write(self, pcm: bytes, sample_rate: int, now: float | None = None) -> None:
-        now = self.clock() if now is None else now
-        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
-        if sample_rate != SR and len(x):
-            x = np.interp(np.arange(0, len(x), sample_rate / SR), np.arange(len(x)), x)
+        now = _finite_clock(now, self.clock)
+        self.segs = [s for s in self.segs if s[0] + len(s[1]) / SR > now - self.keep_s]
+        if not isinstance(pcm, (bytes, bytearray, memoryview)):
+            return
+        n_bytes = len(pcm) - (len(pcm) % 2)
+        if n_bytes <= 0:
+            return
+        sr = _opt_finite_float(sample_rate)
+        if sr is None or sr <= 0.0:
+            return
+        x = np.frombuffer(pcm[:n_bytes], dtype=np.int16).astype(np.float64)
+        if sr != SR and len(x):
+            x = np.interp(np.arange(0, len(x), sr / SR), np.arange(len(x)), x)
+        if len(x) == 0:
+            return
         start = max(self.play_end, now)
         self.segs.append((start, x)); self.play_end = start + len(x) / SR
-        if len(x):
-            self.cut_active = False
+        self.cut_active = False
         self.segs = [s for s in self.segs if s[0] + len(s[1]) / SR > now - self.keep_s]
 
     def cut(self, now: float | None = None) -> None:
         """Interruption: audio not yet played never reaches the speaker."""
-        now = self.clock() if now is None else now
+        now = _finite_clock(now, self.clock)
         out = []
         for st, x in self.segs:
             if st >= now:
                 continue
             keep = int((now - st) * SR)
-            out.append((st, x[:keep]))
+            if keep > 0:
+                out.append((st, x[:keep]))
         self.segs = out; self.play_end = min(self.play_end, now)
         self.cut_active = True
 
@@ -57,10 +135,16 @@ class PlaybackRef:
 
     def read(self, t_end: float, n: int) -> np.ndarray:
         """n samples of playback ending at wall time t_end (zeros where nothing played)."""
-        y = np.zeros(n); t0 = t_end - n / SR
+        n_int = _finite_int(n, 0, lo=0)
+        if n_int <= 0:
+            return np.zeros(0, dtype=np.float64)
+        t_end_f = _opt_finite_float(t_end)
+        if t_end_f is None:
+            return np.zeros(n_int, dtype=np.float64)
+        y = np.zeros(n_int, dtype=np.float64); t0 = t_end_f - n_int / SR
         for st, x in self.segs:
             a = int(round((st - t0) * SR)); b = a + len(x)
-            lo, hi = max(a, 0), min(b, n)
+            lo, hi = max(a, 0), min(b, n_int)
             if lo < hi:
                 y[lo:hi] = x[lo - a:hi - a]
         return y
@@ -92,9 +176,9 @@ class EchoCancelIn(FrameProcessor):
                  postfilter_erl_max_scale: float = 1.5, **kwargs):
         super().__init__(**kwargs)
         self.ref = ref
-        self.backend = backend
-        self.postfilter = postfilter
-        if backend == "mdf":
+        self.backend = backend.strip().lower() if isinstance(backend, str) and backend.strip() else "nlms"
+        self.postfilter = _finite_float(postfilter, 0.0, lo=0.0)
+        if self.backend == "mdf":
             self.guard = MdfEchoGuard(taps_ms=taps_ms, mu=(1.5 if mu is None else mu),
                                       psd_beta=(0.65 if psd_beta is None else psd_beta),
                                       floor_rms=(30.0 if floor_rms is None else floor_rms),
@@ -109,7 +193,8 @@ class EchoCancelIn(FrameProcessor):
         # filter is weaker than res_k x the echo it removed, the frame is mostly the bot: scale it by
         # res_gain. Offline on the cycle-072 dump (simulated echo): single 120 ms filter + res_k 2 gave
         # 31 dB median echo reduction vs 13 dB without (cycle 074).
-        self.res_k, self.res_gain = res_k, res_gain
+        self.res_k = _opt_finite_float(res_k, lo=0.0)
+        self.res_gain = _finite_float(res_gain, 0.1, lo=0.0, hi=1.0)
         self.suppressed = 0
         # correlation gate (opt-in, res_rho): estimate the echo delay as the best-correlated lag of the
         # last hist_ms of mic against the reference (causal), then call a frame echo-dominated when it
@@ -117,19 +202,21 @@ class EchoCancelIn(FrameProcessor):
         # Offline on the cycle-072 dump (simulated echo, a pure scaled delay): rho 0.85 gated 98% of 53
         # echo-only frames and 0 of 6 user-dominated frames, 0.18 ms/frame (cycle 075). A real room
         # reverberates, which lowers correlation: needs a real-speaker check before default-on.
-        self.res_rho = res_rho
-        self.L, self.H = int(SR * maxlag_ms / 1000), int(SR * hist_ms / 1000)
+        self.res_rho = _opt_finite_float(res_rho, lo=0.0, hi=1.0)
+        _maxlag_ms = _finite_float(maxlag_ms, 200.0, lo=1.0)
+        _hist_ms = _finite_float(hist_ms, 400.0, lo=20.0)
+        self.L, self.H = max(1, int(SR * _maxlag_ms / 1000)), max(1, int(SR * _hist_ms / 1000))
         self.mic_hist = np.zeros(0)
         self.corr_gated = 0; self.last_lag = None
         # level gate (opt-in, level_k): while reference envelope is active, treat a frame as echo unless
         # its energy exceeds level_k x learned ERL x reverb-shaped energy envelope of delayed reference.
         # Direct + leaky-integrator tail tracks room decay without peak-hold overhang; ERL uses a clamped
         # sliding median so brief double-talk cannot pull the threshold up (cycle 083).
-        self.level_k = level_k
-        self.level_tau_ms = level_tau_ms
-        self.level_lag_ms = level_lag_ms
-        self.level_jitter_ms = level_jitter_ms
-        self.level_jitter_rtt_ms = level_jitter_rtt_ms
+        self.level_k = _opt_finite_float(level_k, lo=0.0)
+        self.level_tau_ms = _finite_float(level_tau_ms, 60.0, lo=1.0)
+        self.level_lag_ms = _finite_float(level_lag_ms, 60.0, lo=0.0)
+        self.level_jitter_ms = _finite_float(level_jitter_ms, 60.0, lo=0.0)
+        self.level_jitter_rtt_ms = _finite_float(level_jitter_rtt_ms, 100.0, lo=0.0)
         self._level_tail = 0.0
         self._level_env = 0.0
         self._level_gate_env = 0.0
@@ -140,21 +227,18 @@ class EchoCancelIn(FrameProcessor):
         # while the adaptive filter is unconverged (cold start or after a foreground reset), and
         # release it once the filter achieves >= level_cold_erle_db ERLE for level_cold_frames
         # consecutive active-playback frames so converged double-talk passes untouched (cycle 085).
-        self.level_cold_erle_db = level_cold_erle_db
-        self.level_cold_frames = max(1, int(level_cold_frames))
-        self.level_cold_total_db = level_cold_total_db
-        self.res_gain_erl_ref = res_gain_erl_ref
-        self.level_erl_cap = level_erl_cap
-        self.level_erl_peak_ratio = level_erl_peak_ratio
-        self.level_max_ratio = level_max_ratio
+        self.level_cold_erle_db = _opt_finite_float(level_cold_erle_db)
+        self.level_cold_frames = _finite_int(level_cold_frames, 3, lo=1)
+        self.level_cold_total_db = _opt_finite_float(level_cold_total_db)
+        self.res_gain_erl_ref = _opt_finite_float(res_gain_erl_ref, lo=1e-6)
+        self.level_erl_cap = _finite_float(level_erl_cap, 0.25, lo=1e-4)
+        self.level_erl_peak_ratio = _finite_float(level_erl_peak_ratio, 0.5, lo=1e-4)
+        self.level_max_ratio = _opt_finite_float(level_max_ratio, lo=0.0)
         self.level_soft_knee = bool(level_soft_knee)
-        self.level_soft_knee_floor = float(level_soft_knee_floor)
-        self.level_soft_knee_release = min(0.99, max(0.0, float(level_soft_knee_release)))
-        self.level_soft_knee_erl_ref = float(level_soft_knee_erl_ref) if level_soft_knee_erl_ref is not None else None
-        self.level_soft_knee_max_ratio = (
-            min(0.99, max(0.05, float(level_soft_knee_max_ratio)))
-            if level_soft_knee_max_ratio is not None else None
-        )
+        self.level_soft_knee_floor = _finite_float(level_soft_knee_floor, 2.0, lo=0.0)
+        self.level_soft_knee_release = _finite_float(level_soft_knee_release, 0.0, lo=0.0, hi=0.99)
+        self.level_soft_knee_erl_ref = _opt_finite_float(level_soft_knee_erl_ref, lo=1e-6)
+        self.level_soft_knee_max_ratio = _opt_finite_float(level_soft_knee_max_ratio, lo=0.05, hi=0.99)
         self.level_soft_frames = 0
         self.level_soft_release_frames = 0
         self.level_soft_erl_tightened = 0
@@ -167,18 +251,18 @@ class EchoCancelIn(FrameProcessor):
         self.fg_reset_dt_guard = fg_reset_dt_guard
         self.fg_reset_dt_blocked = 0
         self.copy_dt_guard = copy_dt_guard
-        self.copy_dt_k = copy_dt_k
+        self.copy_dt_k = _opt_finite_float(copy_dt_k, lo=0.0)
         self.fg_copy_dt_blocked = 0
-        self.postfilter_dt_scale = postfilter_dt_scale
+        self.postfilter_dt_scale = _opt_finite_float(postfilter_dt_scale, lo=0.0)
         self.postfilter_dt_scaled = 0
-        self.dt_bypass_ratio = dt_bypass_ratio
-        self.dt_bypass_min_erl = dt_bypass_min_erl
+        self.dt_bypass_ratio = _opt_finite_float(dt_bypass_ratio, lo=0.0, hi=1.0)
+        self.dt_bypass_min_erl = _opt_finite_float(dt_bypass_min_erl, lo=0.0)
         self.dt_bypassed = 0
         self.postfilter_erl_ref = postfilter_erl_ref
         self.postfilter_erl_max_scale = max(1.0, float(postfilter_erl_max_scale))
         self.postfilter_erl_boosted = 0
-        self._unlock_ratio = (10.0 ** (-level_cold_erle_db / 10.0)) if level_cold_erle_db is not None else None
-        self._unlock_total_ratio = (10.0 ** (-level_cold_total_db / 10.0)) if level_cold_total_db is not None else None
+        self._unlock_ratio = (10.0 ** (-self.level_cold_erle_db / 10.0)) if self.level_cold_erle_db is not None else None
+        self._unlock_total_ratio = (10.0 ** (-self.level_cold_total_db / 10.0)) if self.level_cold_total_db is not None else None
         self._aec_converged = False
         self._conv_streak = 0
         self._last_resets = 0
@@ -226,6 +310,8 @@ class EchoCancelIn(FrameProcessor):
     def _echo_dominated(self, mic: np.ndarray, t_end: float, dt_active: bool = False) -> bool:
         self._last_rho = None
         n = len(mic); L, H = self.L, self.H
+        if n <= 0 or H < n:
+            return False
         self.mic_hist = np.concatenate([self.mic_hist, mic])[-H:]
         if float(mic @ mic) <= n * 100.0 ** 2 or len(self.mic_hist) < H:
             return False
@@ -341,6 +427,8 @@ class EchoCancelIn(FrameProcessor):
 
     def _level_echo_dominated(self, mic: np.ndarray, t_end: float) -> bool:
         n = len(mic)
+        if n <= 0:
+            return False
         lag_ms = (self.last_lag * 1000.0 / SR) if self.last_lag is not None else self.level_lag_ms
         lag_s = lag_ms / 1000.0
         r_del = self.ref.read(t_end - lag_s, n)
@@ -427,10 +515,20 @@ class EchoCancelIn(FrameProcessor):
         await super().process_frame(frame, direction)
         if (isinstance(frame, InputAudioRawFrame) and direction == FrameDirection.DOWNSTREAM
                 and frame.sample_rate == SR and frame.num_channels == 1):
-            t = self.ref.clock(); mic = np.frombuffer(frame.audio, dtype=np.int16)
+            raw_audio = frame.audio
+            if not isinstance(raw_audio, (bytes, bytearray, memoryview)):
+                await self.push_frame(frame, direction)
+                return
+            n_bytes = len(raw_audio) - (len(raw_audio) % 2)
+            if n_bytes <= 0:
+                await self.push_frame(frame, direction)
+                return
+            t = _finite_clock(None, self.ref.clock)
+            mic = np.frombuffer(raw_audio[:n_bytes], dtype=np.int16)
             # align the reference to when the mic captured this audio, not when it reached us
             # (queue delay jitters; cycle 071 saw the filter churn without this)
-            t_cap = (getattr(frame, "metadata", None) or {}).get("capture_end_t")
+            raw_t_cap = (getattr(frame, "metadata", None) or {}).get("capture_end_t")
+            t_cap = _opt_finite_float(raw_t_cap)
             if t_cap is not None:
                 self.stamped += 1
             r = self.ref.read(t_cap if t_cap is not None else t, len(mic))
@@ -467,7 +565,9 @@ class EchoCancelIn(FrameProcessor):
                 e = self.guard.process(mic, r, allow_fg_reset=allow_fg_reset, postfilter_scale=pf_scale, allow_fg_copy=allow_fg_copy)
             else:
                 e = self.guard.process(mic, r)
-            self.proc_ms_max = max(self.proc_ms_max, (self.ref.clock() - t) * 1000.0)
+            dt_ms = (_finite_clock(None, self.ref.clock) - t) * 1000.0
+            if np.isfinite(dt_ms) and dt_ms > self.proc_ms_max:
+                self.proc_ms_max = dt_ms
             self.frames += 1
             if np.any(r):
                 self.max_ratio_during_playback = max(self.max_ratio_during_playback, self.guard.residual_ratio())
@@ -592,6 +692,8 @@ class EchoCancelIn(FrameProcessor):
                     # stamp the already soft-knee-attenuated residual RMS so strong barge-in
                     # onset frames right below level_k * erl * gate_env still count toward dt_fast.
                     md["vs_dt_rms"] = float(np.sqrt(float(e @ e) / max(len(e), 1)))
+            if not np.all(np.isfinite(e)):
+                e = np.nan_to_num(e, nan=0.0, posinf=32767.0, neginf=-32768.0)
             frame = InputAudioRawFrame(audio=np.clip(e, -32768, 32767).astype(np.int16).tobytes(),
                                        sample_rate=SR, num_channels=1)
             frame.metadata.update(md)

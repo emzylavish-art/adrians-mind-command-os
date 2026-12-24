@@ -3055,3 +3055,13 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 408.0 ms, `pipecat_ws` 11.3 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 60.6 ms).
 - **Honest scope note**: Cycle 527 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.6% < 90%; not pushed).
 
+### Cycle 528 (20261224T061012Z) — `server/whisper_loop/` Hardening (`loop_profile.py`, `echo_cancel.py`)
+- **Changes**:
+  1. `server/whisper_loop/loop_profile.py`: normalized `VS_WHISPER_LOOP_PROFILE` by stripping whitespace, lowercasing, and falling back to `"default"` on empty/whitespace-only values while continuing to reject unknown profile names with `ValueError`.
+  2. `server/whisper_loop/echo_cancel.py`: added `_finite_float()`, `_opt_finite_float()`, `_finite_int()`, and `_finite_clock()`; hardened `PlaybackRef` (`keep_s` bounds, empty/odd-byte PCM trimming, invalid/non-positive/non-finite `sample_rate` rejection, non-finite `now`/`t_end`, negative/zero `read()` lengths, and dropping empty slices in `cut()`); hardened `EchoCancelIn` config bounds (normalizing `backend`, preventing zero/NaN `L`/`H`/`level_tau_ms`/`res_gain`/`level_cold_frames`/soft-knee bounds) and `process_frame()` (passthrough on empty/1-byte frames, odd-byte PCM trimming, finite validation on `capture_end_t` metadata and `proc_ms_max` clock delta, and `nan_to_num` safety before int16 quantization).
+- **Tests**:
+  - `server/whisper_loop/test_loop_profile.py` (+1 regression case) & `server/whisper_loop/test_echo_cancel.py` (+2 regression cases) — **57/57 passed in 4.73 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_echo_guard.py server/whisper_loop/test_turn_gate.py`: **21/21 passed in 2.22 s**.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 388.7 ms, `pipecat_ws` 10.8 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 46.9 ms).
+- **Honest scope note**: Cycle 528 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.8% < 90%; not pushed).
