@@ -241,3 +241,52 @@ def test_cycle548_last_network_non_finite_does_not_crash_main(monkeypatch, tmp_p
         "timings_ms": {"tls_handshake_ms": 28.39},
         "ts_unix_ms": 5,
     }
+def test_cycle549_reserved_extra_keys_and_url_method_guards(capsys):
+    for bad_key in ("probe", "status", "reason", "ts_unix_ms"):
+        with pytest.raises(ValueError, match="reserved"):
+            _common.skip("p", "r", {bad_key: "override"})
+    for bad_key in ("probe", "status", "timings_ms", "ts_unix_ms"):
+        with pytest.raises(ValueError, match="reserved"):
+            _common.ok("p", {"a": 1.0}, {bad_key: "override"})
+    for bad_key in ("probe", "status", "error", "timings_ms", "ts_unix_ms"):
+        with pytest.raises(ValueError, match="reserved"):
+            _common.fail("p", "e", {"a": 1.0}, {bad_key: "override"})
+
+    with pytest.raises(ValueError, match="dict"):
+        _common.skip("p", "r", ["not", "a", "dict"])  # type: ignore[arg-type]
+
+    # voice_base rejects query strings and fragments that would mangle /v1/models
+    for bad_base in ("https://api.x.ai?foo=bar", "https://api.x.ai#frag", "https://api.x.ai/v1?x=1"):
+        with pytest.raises(ValueError, match="query or fragment"):
+            _common.voice_base(bad_base)
+
+    # timed_http rejects empty/non-string method and invalid/zero ports
+    for bad_method in ("", "   ", 123):
+        with pytest.raises(ValueError, match="method"):
+            _common.timed_http(bad_method, "https://api.x.ai/v1/models")  # type: ignore[arg-type]
+    for bad_url in ("https://api.x.ai:0/v1/models", "https://api.x.ai:bad/v1/models", "https://api.x.ai:99999/v1/models"):
+        with pytest.raises(ValueError, match="port"):
+            _common.timed_http("GET", bad_url)
+    assert capsys.readouterr().out == ""
+
+
+def test_cycle549_verdict_iterables_and_stt_tts_value_error_handling(monkeypatch, capsys):
+    # Empty generator must return n=0 instead of IndexError; non-empty generator must work.
+    assert v2v_budget_probe.verdict(x for x in []) == {"n": 0, "pass": None}
+    res = v2v_budget_probe.verdict(x for x in [300, 600, 900])
+    assert res == {"n": 3, "p50_ms": 600, "p95_ms": 900, "pass": True}
+
+    # None, strings, bytes, and non-iterables must raise ValueError instead of returning n=0 or TypeError.
+    for bad in (None, "123", b"123", 42):
+        with pytest.raises(ValueError, match="samples iterable"):
+            v2v_budget_probe.verdict(bad)  # type: ignore[arg-type]
+
+    # stt_probe and tts_probe turn ValueError from timed_http/auth_headers into clean FAIL JSON.
+    for mod in (stt_probe, tts_probe):
+        monkeypatch.setenv("XAI_VOICE_BASE", "https://api.x.ai")
+        monkeypatch.setenv(_common.KEY_ENV, "dummy-key")
+        monkeypatch.setattr(mod, "timed_http", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad port")))
+        assert mod.main() == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "FAIL"
+        assert "bad port" in payload["error"]

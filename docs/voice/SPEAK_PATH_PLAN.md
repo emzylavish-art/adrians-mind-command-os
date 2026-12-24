@@ -3335,3 +3335,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 394.4 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.7 ms).
 - **Honest scope note**: Cycle 548 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18.6% < 90%; not pushed).
+
+### Cycle 549 (2026-12-24) — Harden `_common.py` Reserved-Key/URL/Method Guards, `v2v_budget_probe.verdict()` Iterable Safety, & `stt_probe`/`tts_probe` Error Handling
+- **Fixes**:
+  1. `scripts/voice/probes/_common.py`:
+     - Added `_merge_extra()` so `skip()`, `ok()`, and `fail()` validate `extra` is a `dict` and reject any reserved payload keys (`probe`, `status`, `ts_unix_ms`, plus `reason`/`timings_ms`/`error`) with `ValueError` instead of silently overwriting core status/timing fields.
+     - Hardened `voice_base()` to reject `XAI_VOICE_BASE` URLs containing query strings or fragments (`?foo=bar`, `#frag`) with `ValueError` so callers appending `/v1/models` cannot produce mangled URLs.
+     - Hardened `timed_http()` to reject empty/non-string HTTP methods and invalid/zero URL ports (`:0`, `:bad`, `:99999`) with `ValueError` before attempting a connection.
+  2. `scripts/voice/probes/v2v_budget_probe.py`:
+     - Hardened `verdict()` to reject `None`, `str`, `bytes`, `bytearray`, and non-iterables with `ValueError`, and to consume arbitrary iterables/generators before checking emptiness (fixing an `IndexError` on empty generators).
+  3. `scripts/voice/probes/stt_probe.py` & `scripts/voice/probes/tts_probe.py`:
+     - Wrapped `timed_http(..., headers=auth_headers())` in `try ... except ValueError` so configuration/URL errors emit clean JSON `FAIL` output (exit 1) instead of an unhandled traceback.
+- **Tests**:
+  - Added 2 regression tests in `scripts/voice/probes/test_core_probes.py`: `test_cycle549_reserved_extra_keys_and_url_method_guards` and `test_cycle549_verdict_iterables_and_stt_tts_value_error_handling`.
+  - Targeted suite (`scripts/voice/probes/test_core_probes.py`): **12/12 passed in 0.34 s**.
+  - Full `scripts/voice/probes/test_*.py` suite: **55/55 passed in 1.46 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 468.2 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 53.5 ms).
+- **Honest scope note**: Cycle 549 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19% < 90%; not pushed).

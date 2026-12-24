@@ -29,7 +29,10 @@ def main() -> int:
     # Real measurement path: authenticated models list as connectivity+auth timing
     # proxy, then attempt a lightweight audio transcription endpoint if available.
     url = f"{base}/v1/models"
-    status, t_models, snippet = timed_http("GET", url, headers=auth_headers())
+    try:
+        status, t_models, snippet = timed_http("GET", url, headers=auth_headers())
+    except ValueError as e:
+        return fail(PROBE, str(e))
     timings = {"auth_models_ms": round(t_models, 2)}
 
     if status != 200:

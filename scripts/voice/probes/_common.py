@@ -30,6 +30,8 @@ def voice_base(raw: str | None = None) -> str:
         raise ValueError(f"invalid XAI_VOICE_BASE URL port: {val!r}") from e
     if port == 0:
         raise ValueError(f"invalid XAI_VOICE_BASE URL port: {val!r}")
+    if parsed.query or parsed.fragment:
+        raise ValueError(f"XAI_VOICE_BASE must not include query or fragment: {val!r}")
     return val.rstrip("/")
 
 
@@ -90,6 +92,26 @@ def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
     }
 
 
+def _merge_extra(
+    payload: dict[str, Any],
+    extra: dict[str, Any] | None,
+    reserved: frozenset[str],
+) -> None:
+    if extra is None:
+        return
+    if not isinstance(extra, dict):
+        raise ValueError(f"extra must be a dict, got {type(extra).__name__}")
+    overlap = reserved.intersection(extra.keys())
+    if overlap:
+        raise ValueError(f"extra cannot overwrite reserved keys: {sorted(overlap)}")
+    payload.update(extra)
+
+
+_SKIP_RESERVED = frozenset({"probe", "status", "reason", "ts_unix_ms"})
+_OK_RESERVED = frozenset({"probe", "status", "timings_ms", "ts_unix_ms"})
+_FAIL_RESERVED = frozenset({"probe", "status", "error", "timings_ms", "ts_unix_ms"})
+
+
 def skip(probe: str, reason: str, extra: dict[str, Any] | None = None) -> int:
     payload: dict[str, Any] = {
         "probe": probe,
@@ -97,8 +119,7 @@ def skip(probe: str, reason: str, extra: dict[str, Any] | None = None) -> int:
         "reason": redact_secret(reason),
         "ts_unix_ms": int(time.time() * 1000),
     }
-    if extra:
-        payload.update(extra)
+    _merge_extra(payload, extra, _SKIP_RESERVED)
     print(json.dumps(payload, indent=2, allow_nan=False))
     return 0
 
@@ -110,8 +131,7 @@ def ok(probe: str, timings_ms: dict[str, float], extra: dict[str, Any] | None = 
         "timings_ms": _validate_timings(timings_ms),
         "ts_unix_ms": int(time.time() * 1000),
     }
-    if extra:
-        payload.update(extra)
+    _merge_extra(payload, extra, _OK_RESERVED)
     print(json.dumps(payload, indent=2, allow_nan=False))
     return 0
 
@@ -130,8 +150,7 @@ def fail(
     }
     if timings_ms is not None:
         payload["timings_ms"] = _validate_timings(timings_ms)
-    if extra:
-        payload.update(extra)
+    _merge_extra(payload, extra, _FAIL_RESERVED)
     print(json.dumps(payload, indent=2, allow_nan=False))
     return 1
 
@@ -144,11 +163,20 @@ def timed_http(
     timeout: float = 15.0,
 ) -> tuple[int, float, str]:
     """Return (status_code, elapsed_ms, body_snippet). Never logs Authorization."""
+    if not isinstance(method, str) or not method.strip():
+        raise ValueError(f"invalid HTTP method: {method!r}")
+    method = method.strip().upper()
     if not _is_finite_number(timeout) or timeout <= 0:
         raise ValueError(f"invalid timeout: {timeout!r}")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"invalid HTTP URL: {url!r}")
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(f"invalid HTTP URL port: {url!r}") from e
+    if port == 0:
+        raise ValueError(f"invalid HTTP URL port: {url!r}")
     req = urllib.request.Request(url, data=body, method=method)
     for k, v in (headers or {}).items():
         req.add_header(k, v)

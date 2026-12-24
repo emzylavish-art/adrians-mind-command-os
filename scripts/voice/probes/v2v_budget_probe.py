@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from typing import Iterable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -23,16 +24,21 @@ PROBE = "v2v_budget"
 TARGET_MS = 1000
 
 
-def verdict(samples: list[int | float], target: int | float = TARGET_MS) -> dict:
+def verdict(samples: Iterable[int | float], target: int | float = TARGET_MS) -> dict:
     if not _is_finite_number(target) or target <= 0:
         raise ValueError(f"invalid target_ms: {target!r}")
-    if not samples:
-        return {"n": 0, "pass": None}
+    if samples is None or isinstance(samples, (str, bytes, bytearray)):
+        raise ValueError(f"invalid samples iterable: {samples!r}")
     cleaned: list[int | float] = []
-    for v in samples:
-        if not _is_finite_number(v) or v < 0:
-            raise ValueError(f"invalid latency sample: {v!r}")
-        cleaned.append(v)
+    try:
+        for v in samples:
+            if not _is_finite_number(v) or v < 0:
+                raise ValueError(f"invalid latency sample: {v!r}")
+            cleaned.append(v)
+    except TypeError as e:
+        raise ValueError(f"invalid samples iterable: {samples!r}") from e
+    if not cleaned:
+        return {"n": 0, "pass": None}
     s = sorted(cleaned)
     p50, p95 = s[len(s) // 2], s[min(len(s) - 1, int(len(s) * 0.95))]
     return {"n": len(s), "p50_ms": p50, "p95_ms": p95, "pass": p95 < target}
