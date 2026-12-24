@@ -35,7 +35,7 @@ export function createCancelBudget(now = Date.now()): CancelBudget {
 
 /** Returns whether another cancel/barge-in is allowed in the window. */
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
-  if (now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS) {
+  if (now < budget.windowStartMs || now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS) {
     budget.windowStartMs = now;
     budget.count = 0;
   }
@@ -59,7 +59,7 @@ export function shouldAcceptTranscript(
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (trimmed === dedupe.last && now - dedupe.atMs < ttlMs) return false;
+  if (trimmed === dedupe.last && now >= dedupe.atMs && now - dedupe.atMs < ttlMs) return false;
   dedupe.last = trimmed;
   dedupe.atMs = now;
   return true;
@@ -77,6 +77,7 @@ export const MAX_RECONNECT_ATTEMPTS = 3;
 
 export function nextReconnectDelayMs(attempt: number): number {
   // attempt 1 → 400, 2 → 800, 3 → 1600
-  const n = Math.max(1, Math.min(MAX_RECONNECT_ATTEMPTS, attempt));
+  const safeAttempt = Number.isFinite(attempt) ? attempt : 1;
+  const n = Math.max(1, Math.min(MAX_RECONNECT_ATTEMPTS, safeAttempt));
   return 200 * 2 ** n;
 }

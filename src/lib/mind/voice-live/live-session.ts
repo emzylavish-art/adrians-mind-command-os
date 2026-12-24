@@ -81,7 +81,7 @@ export type LiveSessionDeps = {
   runConductor?: typeof runOllamaConductor;
   now?: () => number;
   /** Injected mic preflight (tests / headless). */
-  probeMic?: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  probeMic?: (options?: { signal?: AbortSignal }) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Skip opening getUserMedia (tests driving WS only). */
   skipMic?: boolean;
 };
@@ -120,6 +120,7 @@ export class LiveVoiceSession {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private interruptTimer: ReturnType<typeof setTimeout> | null = null;
+  private errorSettleTimer: ReturnType<typeof setTimeout> | null = null;
   private mintAbort: AbortController | null = null;
   private connectAbort: AbortController | null = null;
   private assistantPlaying = false;
@@ -176,13 +177,22 @@ export class LiveVoiceSession {
     this.emit();
   }
 
+  private clearErrorSettle() {
+    if (this.errorSettleTimer) {
+      clearTimeout(this.errorSettleTimer);
+      this.errorSettleTimer = null;
+    }
+  }
+
   private fail(message: string) {
+    this.clearErrorSettle();
     this.error = message;
     this.handlers.onError?.(message);
     this.teardownMedia(false);
     this.setPhase("error");
     // Settle to off so the button can restart; keep error text visible via handlers.
-    setTimeout(() => {
+    this.errorSettleTimer = setTimeout(() => {
+      this.errorSettleTimer = null;
       if (this.phase === "error") {
         this.setPhase("off");
       }
@@ -206,6 +216,7 @@ export class LiveVoiceSession {
         this.emit();
         return;
       }
+      this.clearErrorSettle();
       this.intentionalClose = false;
       this.error = null;
       this.reconnectAttempt = 0;
@@ -215,15 +226,23 @@ export class LiveVoiceSession {
       this.connectAbort = connectAbort;
       this.setPhase("connecting");
       let probe;
+      const probeAbort = new AbortController();
+      const onConnectAbort = () => probeAbort.abort();
+      if (connectAbort.signal.aborted) {
+        probeAbort.abort();
+      } else {
+        connectAbort.signal.addEventListener("abort", onConnectAbort, { once: true });
+      }
       try {
         probe = await withTimeout(
-          (this.deps.probeMic ?? probeMicrophone)(),
+          (this.deps.probeMic ?? probeMicrophone)({ signal: probeAbort.signal }),
           MIC_PROBE_TIMEOUT_MS,
           "mic",
           "Microphone did not respond in time. Check permissions or connect a mic, then try again.",
           connectAbort.signal,
         );
       } catch (caught) {
+        probeAbort.abort();
         if (this.intentionalClose || isAbortError(caught) || connectAbort.signal.aborted) return;
         if (caught instanceof ConnectTimeoutError) {
           this.fail(caught.message);
@@ -231,6 +250,8 @@ export class LiveVoiceSession {
         }
         this.fail(formatMicCaptureError(caught) || formatVoiceClientError(caught));
         return;
+      } finally {
+        connectAbort.signal.removeEventListener("abort", onConnectAbort);
       }
       if (this.intentionalClose || connectAbort.signal.aborted) return;
       if (!probe.ok) {
@@ -326,6 +347,7 @@ export class LiveVoiceSession {
   end(notice?: string) {
     this.intentionalClose = true;
     this.generation += 1;
+    this.clearErrorSettle();
     this.clearReconnect();
     this.connectAbort?.abort();
     this.connectAbort = null;

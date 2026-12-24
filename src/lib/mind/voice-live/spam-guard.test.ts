@@ -42,4 +42,22 @@ describe("voice-live spam-guard", () => {
     assert.ok(nextReconnectDelayMs(1) < nextReconnectDelayMs(2));
     assert.ok(nextReconnectDelayMs(2) < nextReconnectDelayMs(3));
   });
+
+  it("recovers cleanly from backwards clock jumps and non-finite reconnect attempts", () => {
+    const budget = createCancelBudget(10_000);
+    for (let i = 0; i < 8; i++) assert.equal(allowCancel(budget, 10_000 + i), true);
+    assert.equal(allowCancel(budget, 10_500), false);
+    // Clock jumps backwards before windowStartMs -> resets window instead of locking budget
+    assert.equal(allowCancel(budget, 5_000), true);
+
+    const dedupe = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(dedupe, "hello", 10_000), true);
+    // Clock jumps backwards -> does not permanently suppress repeated speech
+    assert.equal(shouldAcceptTranscript(dedupe, "hello", 5_000), true);
+
+    assert.equal(nextReconnectDelayMs(Number.NaN), 400);
+    assert.equal(nextReconnectDelayMs(Number.POSITIVE_INFINITY), 400);
+    assert.equal(nextReconnectDelayMs(0), 400);
+    assert.equal(nextReconnectDelayMs(99), 1600);
+  });
 });

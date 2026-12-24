@@ -25,9 +25,15 @@ export function decideBargeInCutoff(input: {
   if (!input.assistantPlaying) {
     return { cut: false, sendCancel: false, reason: "idle" };
   }
-  const guard = input.echoGuardMs ?? BARGE_IN_ECHO_GUARD_MS;
-  const started = input.speakingStartedAtMs ?? 0;
-  if (started > 0 && input.nowMs - started < guard) {
+  const guard =
+    typeof input.echoGuardMs === "number" && Number.isFinite(input.echoGuardMs)
+      ? Math.max(0, input.echoGuardMs)
+      : BARGE_IN_ECHO_GUARD_MS;
+  const started =
+    typeof input.speakingStartedAtMs === "number" && Number.isFinite(input.speakingStartedAtMs)
+      ? input.speakingStartedAtMs
+      : 0;
+  if (started > 0 && guard > 0 && input.nowMs - started < guard) {
     return { cut: false, sendCancel: false, reason: "echo_guard" };
   }
   if (!input.cancelAllowed) {

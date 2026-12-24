@@ -346,4 +346,41 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("passes AbortSignal to probeMic and aborts it immediately when end() cancels start", async () => {
+    setLiveVoiceOccupied(false);
+    let capturedSignal: AbortSignal | undefined;
+    let resolveProbe!: (v: { ok: true }) => void;
+    const phases: string[] = [];
+
+    const session = new LiveVoiceSession(
+      { onState: (s) => phases.push(s.phase) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: (opts) => {
+          capturedSignal = opts?.signal;
+          return new Promise((resolve) => {
+            resolveProbe = resolve;
+          });
+        },
+        socketFactory: () => new FakeSocket(),
+      },
+    );
+
+    const startPromise = session.start();
+    assert.ok(capturedSignal, "expected probeMic to receive AbortSignal");
+    assert.equal(capturedSignal!.aborted, false);
+
+    session.end("Live voice start canceled.");
+    assert.equal(capturedSignal!.aborted, true);
+
+    resolveProbe({ ok: true });
+    await startPromise;
+    assert.equal(phases.at(-1), "off");
+    setLiveVoiceOccupied(false);
+  });
 });

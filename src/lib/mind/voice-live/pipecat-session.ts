@@ -124,6 +124,7 @@ export class PipecatVoiceSession {
   private ws: PipecatSocketLike | null = null;
   private mic: LiveMicStream | null = null;
   private playback: LivePlayback | null = null;
+  private ownsPlayback = false;
   private phase: LiveVoicePhase = "off";
   private muted = false;
   private level = 0;
@@ -370,9 +371,12 @@ export class PipecatVoiceSession {
       }
 
       if (this.deps.playback) {
+        this.disposeOwnedPlayback();
         this.playback = this.deps.playback;
-      } else if (typeof AudioContext !== "undefined") {
+        this.ownsPlayback = false;
+      } else if (typeof AudioContext !== "undefined" && !this.playback) {
         this.playback = createLivePlayback();
+        this.ownsPlayback = true;
       }
 
       this.setPhase(this.muted ? "muted" : "listening");
@@ -477,9 +481,32 @@ export class PipecatVoiceSession {
       abort.abort();
     }
     this.cleanupTransport();
+    this.disposeOwnedPlayback();
     this.muted = false;
     this.resetTransientState();
     this.setPhase("off");
+  }
+
+  private disposeOwnedPlayback() {
+    if (!this.ownsPlayback) return;
+    const pb = this.playback;
+    this.playback = null;
+    this.ownsPlayback = false;
+    if (!pb) return;
+    try {
+      pb.interrupt();
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (typeof pb.dispose === "function") {
+        pb.dispose();
+      } else {
+        pb.speaker.dispose();
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   setMuted(next: boolean) {
