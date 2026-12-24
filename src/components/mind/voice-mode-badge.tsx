@@ -1,5 +1,5 @@
 import type { VoiceRoutingMode } from "@/lib/mind/voice/mode";
-import { voiceModeLabel } from "@/lib/mind/voice/mode";
+import { parseVoiceMode, voiceModeLabel } from "@/lib/mind/voice/mode";
 
 /** Always-visible Direct / Orchestrator badge with toggle. Keeps existing app chrome styles. */
 export function VoiceModeBadge(props: {
@@ -11,7 +11,8 @@ export function VoiceModeBadge(props: {
   /** Distinguish duplicate mounts (header vs composer). */
   placement?: "header" | "composer";
 }) {
-  const label = voiceModeLabel(props.mode);
+  const mode = parseVoiceMode(props.mode);
+  const label = voiceModeLabel(mode);
   const placement = props.placement ?? "composer";
   return (
     <div
@@ -34,7 +35,7 @@ export function VoiceModeBadge(props: {
         aria-label={`Switch voice mode (currently ${label})`}
         data-testid={`voice-mode-toggle-${placement}`}
       >
-        Switch to {props.mode === "direct" ? "Orchestrator" : "Direct"}
+        Switch to {mode === "direct" ? "Orchestrator" : "Direct"}
       </button>
     </div>
   );

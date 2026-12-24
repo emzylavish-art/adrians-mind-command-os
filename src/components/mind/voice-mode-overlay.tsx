@@ -1,17 +1,13 @@
 import { Mic, MicOff, X } from "lucide-react";
 import { VoiceWaveform } from "@/components/mind/voice-waveform";
+import {
+  normalizeVoiceOverlayPhase,
+  sanitizeOverlayTranscript,
+  type VoiceOverlayPhase,
+} from "@/components/mind/voice-ui/surface-guards";
 import { voiceModeLabel, type VoiceRoutingMode } from "@/lib/mind/voice/mode";
 
-export type VoiceOverlayPhase =
-  | "idle"
-  | "requesting_mic"
-  | "getting_session"
-  | "connecting"
-  | "listening"
-  | "processing"
-  | "speaking"
-  | "interrupted"
-  | "error";
+export type { VoiceOverlayPhase };
 
 /**
  * Full-screen voice mode overlay. Wired to realtime capture + TTS by the parent.
@@ -32,41 +28,49 @@ export function VoiceModeOverlay(props: {
   onRetry?: () => void;
 }) {
   if (!props.open) return null;
+  const phase = normalizeVoiceOverlayPhase(props.phase);
+  const transcript = sanitizeOverlayTranscript(props.transcript);
   const status =
-    props.phase === "requesting_mic"
+    phase === "requesting_mic"
       ? "Requesting mic…"
-      : props.phase === "getting_session"
+      : phase === "getting_session"
         ? "Getting session…"
-        : props.phase === "connecting"
+        : phase === "connecting"
           ? "Connecting…"
-          : props.phase === "listening"
+          : phase === "listening"
             ? "Listening…"
-            : props.phase === "processing"
+            : phase === "processing"
               ? "Thinking…"
-              : props.phase === "speaking"
+              : phase === "speaking"
                 ? "Speaking…"
-                : props.phase === "interrupted"
+                : phase === "interrupted"
                   ? "Interrupted — listening"
-                  : props.phase === "error"
+                  : phase === "error"
                     ? "Connection failed"
                     : "Voice mode";
   const active =
-    props.phase === "listening" ||
-    props.phase === "speaking" ||
-    props.phase === "interrupted" ||
-    props.phase === "connecting";
-  const speaking = props.phase === "speaking";
+    phase === "listening" ||
+    phase === "speaking" ||
+    phase === "interrupted" ||
+    phase === "connecting";
+  const speaking = phase === "speaking";
   const connecting =
-    props.phase === "requesting_mic" || props.phase === "getting_session" || props.phase === "connecting";
+    phase === "requesting_mic" || phase === "getting_session" || phase === "connecting";
 
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-bg/90 p-4"
       data-testid="voice-overlay"
-      data-voice-phase={props.phase}
+      data-voice-phase={phase}
       role="dialog"
       aria-modal="true"
       aria-label="Voice mode"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          props.onClose();
+        }
+      }}
     >
       <div className="flex w-full max-w-lg flex-col items-center gap-4 rounded-panel border border-line bg-surface p-6 shadow-panel">
         <div className="flex w-full items-start justify-between gap-3">
@@ -96,19 +100,19 @@ export function VoiceModeOverlay(props: {
             {status} Each stage times out after 10s.
           </p>
         ) : null}
-        {props.phase === "interrupted" ? (
+        {phase === "interrupted" ? (
           <span className="rounded-full border border-line px-2 py-1 text-xs text-accent" data-testid="voice-interrupted-chip">
             Interrupted — listening
           </span>
         ) : null}
-        {props.transcript ? (
+        {transcript ? (
           <p
             className="max-h-24 w-full overflow-auto rounded-panel border border-line bg-bg px-3 py-2 text-sm"
             data-testid="voice-overlay-transcript"
           >
-            {props.transcript}
+            {transcript}
           </p>
-        ) : connecting || props.phase === "error" ? null : (
+        ) : connecting || phase === "error" ? null : (
           <p className="text-xs text-muted">Speak after the session connects. Transcripts appear here.</p>
         )}
         {props.notice ? <p className="w-full text-xs text-muted">{props.notice}</p> : null}
@@ -126,12 +130,12 @@ export function VoiceModeOverlay(props: {
             aria-pressed={props.muted}
             aria-label={props.muted ? "Unmute microphone" : "Mute microphone"}
             data-testid="voice-mute"
-            disabled={connecting || props.phase === "error" || props.phase === "idle"}
+            disabled={connecting || phase === "error" || phase === "idle"}
           >
             {props.muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
             {props.muted ? "Unmute" : "Mute"}
           </button>
-          {speaking ? (
+          {speaking && props.onInterrupt ? (
             <button
               type="button"
               className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-danger/40 px-4 text-sm text-danger"
@@ -142,7 +146,7 @@ export function VoiceModeOverlay(props: {
               Interrupt
             </button>
           ) : null}
-          {props.phase === "error" ? (
+          {phase === "error" && props.onRetry ? (
             <button
               type="button"
               className="inline-flex min-h-11 items-center gap-2 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink"

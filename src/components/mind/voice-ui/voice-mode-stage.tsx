@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { resolveVoiceLevel } from "./levels-presentational";
+import { normalizeVoiceUiState, type VoiceUiState } from "./surface-guards";
 import { VoiceWaveformVisual } from "./voice-waveform-visual";
 
-export type VoiceUiState = "idle" | "listening" | "thinking" | "speaking" | "interrupted";
+export type { VoiceUiState };
 
 /**
  * Immersive hands-free VOICE MODE surface (assistant can speak back).
@@ -22,32 +23,34 @@ export function VoiceModeStage(props: {
   className?: string;
 }) {
   if (props.open === false) return null;
-  const fallbackLevel = props.state === "idle" || props.state === "thinking" ? 0.12 : 0.55;
+  const state = normalizeVoiceUiState(props.state);
+  const fallbackLevel = state === "idle" || state === "thinking" ? 0.12 : 0.55;
   const level = resolveVoiceLevel(props.level, fallbackLevel);
-  const active = props.state === "listening" || props.state === "speaking" || props.state === "interrupted";
-  const tone = props.state === "speaking" || props.state === "interrupted" ? "speaking" : props.state === "listening" ? "listening" : "idle";
+  const active = state === "listening" || state === "speaking" || state === "interrupted";
+  const tone = state === "speaking" || state === "interrupted" ? "speaking" : state === "listening" ? "listening" : "idle";
   const status =
-    props.state === "listening"
+    state === "listening"
       ? "Listening…"
-      : props.state === "thinking"
+      : state === "thinking"
         ? "Thinking…"
-        : props.state === "speaking"
+        : state === "speaking"
           ? "Speaking…"
-          : props.state === "interrupted"
+          : state === "interrupted"
             ? "Interrupted"
             : "Voice mode";
 
   const stage = (
     <div
       className={`voice-mode-stage ${props.className ?? ""}`}
-      data-voice-state={props.state}
+      data-voice-state={state}
       data-testid="voice-mode-stage"
       role="dialog"
+      aria-modal={props.overlay ? "true" : undefined}
       aria-label="Voice mode"
       aria-live="polite"
     >
       <div className="voice-mode-stage__glow" aria-hidden="true" />
-      <div className={`voice-mode-orb voice-mode-orb--${props.state}`} aria-hidden="true">
+      <div className={`voice-mode-orb voice-mode-orb--${state}`} aria-hidden="true">
         <div className="voice-mode-orb__core" />
         <div className="voice-mode-orb__ring" />
         <div className="voice-mode-orb__ring voice-mode-orb__ring--delay" />
@@ -57,9 +60,9 @@ export function VoiceModeStage(props: {
       </div>
       <p className="voice-mode-stage__status">{status}</p>
       {props.modeLabel ? <p className="voice-mode-stage__mode">{props.modeLabel}</p> : null}
-      {props.state === "interrupted" ? <span className="voice-mode-chip" data-testid="voice-interrupted-chip">Interrupted</span> : null}
+      {state === "interrupted" ? <span className="voice-mode-chip" data-testid="voice-interrupted-chip">Interrupted</span> : null}
       <div className="voice-mode-stage__controls">
-        <button type="button" className="voice-mode-btn" onClick={props.onMute} aria-pressed={props.muted} data-testid="voice-mode-mute">
+        <button type="button" className="voice-mode-btn" onClick={props.onMute} aria-pressed={Boolean(props.muted)} data-testid="voice-mode-mute">
           {props.muted ? "Unmute" : "Mute"}
         </button>
         <button type="button" className="voice-mode-btn voice-mode-btn--end" onClick={props.onEnd} data-testid="voice-mode-end">

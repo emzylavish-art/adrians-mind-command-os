@@ -3917,3 +3917,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 394.4 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.9 ms).
 - **Honest scope note**: Cycle 579 verification ran locally on Node TypeScript unit tests, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 26.3% < 90%; not pushed).
+
+### Cycle 580 (20261224T193204Z) — Harden Voice Overlay, Picker, Mode Badge & Voice-UI Surface Guards
+- **Files changed**:
+  1. **New `src/components/mind/voice-ui/surface-guards.ts`** (re-exported via `src/components/mind/voice-ui/index.ts`): pure runtime-normalization and sanitization helpers (`normalizeVoiceOverlayPhase`, `normalizeVoiceUiState`, `normalizeLiveSpeakState`, `sanitizeOverlayTranscript`, `MAX_OVERLAY_TRANSCRIPT_CHARS = 2000`).
+  2. **`src/components/mind/voice-mode-overlay.tsx`**: normalized `phase` via `normalizeVoiceOverlayPhase`, sanitized `transcript` via `sanitizeOverlayTranscript` (stripping control/bidi-override chars), guarded Interrupt (`speaking && props.onInterrupt`) and Retry (`phase === "error" && props.onRetry`) so dead buttons never render without handlers, and added Escape key dismissal via `onKeyDown`.
+  3. **`src/components/mind/voice-picker.tsx`**: normalized both `props.value` and `event.target.value` with `resolveXaiVoiceId()` so unknown/corrupt runtime voice IDs select `eve` (`DEFAULT_XAI_VOICE`) instead of silently falling back to the first `<option>` (`ara`).
+  4. **`src/components/mind/voice-mode-badge.tsx`**: normalized `props.mode` with `parseVoiceMode()` so `Voice: Direct` never pairs with `Switch to Direct` on corrupt runtime tokens.
+  5. **`src/components/mind/voice-ui/voice-mode-stage.tsx`**: normalized `props.state` with `normalizeVoiceUiState()`, added `aria-modal={props.overlay ? "true" : undefined}`, and normalized `aria-pressed={Boolean(props.muted)}`.
+  6. **`src/components/mind/voice-ui/live-speak-control.tsx` & `src/components/mind/voice-ui/live-voice-bar.tsx`**: normalized `props.state` with `normalizeLiveSpeakState()`, reused `clampVoiceLevel()` in `LiveSpeakControl`, and propagated `disabled={props.disabled}` across mini controls, plus-menu items, and fallback ask button (closing `plusOpen` when disabled).
+- **Tests**:
+  - Added `src/components/mind/voice-ui/surface-guards.test.ts` (5 tests covering phase/state/transcript guards + wiring across all 6 surfaces).
+  - 10 touched/related unit suites (`surface-guards.test.ts`, `levels-presentational.test.ts`, `mobile-nav-clearance.test.ts`, `settings-popover.test.ts`, `frame-capture.test.ts`, `mode.test.ts`, `mode-store.test.ts`, `voices.test.ts`, `live-transcript.test.ts`, `integration-voice-banner.test.ts`): **57/57 passed in 252 ms** (0 failures, 0 skips).
+  - `npx tsc --noEmit` on touched files: **0 errors**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 528.9 ms, `pipecat_ws`: 13.5 ms, `whisper_loop`: 6.9 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 182.9 ms).
+- **Honest scope note**: Cycle 580 verification ran locally on Node TypeScript unit tests, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 26.6% < 90%; not pushed).

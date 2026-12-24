@@ -11,15 +11,10 @@
  * Purely presentational — no session logic.
  */
 
-export type LiveSpeakState =
-  | "off"
-  | "connecting"
-  | "listening"
-  | "user-speaking"
-  | "assistant-speaking"
-  | "interrupted"
-  | "muted"
-  | "error";
+import { clampVoiceLevel } from "./levels-presentational";
+import { normalizeLiveSpeakState, type LiveSpeakState } from "./surface-guards";
+
+export type { LiveSpeakState };
 
 const LABELS: Record<LiveSpeakState, string> = {
   off: "Live voice",
@@ -32,11 +27,6 @@ const LABELS: Record<LiveSpeakState, string> = {
   error: "Error",
 };
 
-function clampLevel(n: number | undefined): number {
-  if (typeof n !== "number" || !Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(1, n));
-}
-
 export function LiveSpeakControl(props: {
   state: LiveSpeakState;
   level?: number;
@@ -47,8 +37,8 @@ export function LiveSpeakControl(props: {
   className?: string;
   disabled?: boolean;
 }) {
-  const state = props.state;
-  const level = clampLevel(props.level);
+  const state = normalizeLiveSpeakState(props.state);
+  const level = clampVoiceLevel(props.level);
   const open = state !== "off";
   const statusText = props.label ?? LABELS[state] ?? LABELS.off;
   const style = { ["--live-level" as string]: String(level) };
@@ -98,6 +88,7 @@ export function LiveSpeakControl(props: {
             aria-label={state === "muted" ? "Unmute live voice" : "Mute live voice"}
             aria-pressed={state === "muted"}
             onClick={props.onMute}
+            disabled={props.disabled}
           >
             <span className="live-voice-mute__glyph" aria-hidden="true" />
           </button>
@@ -107,6 +98,7 @@ export function LiveSpeakControl(props: {
             data-testid="composer-voice-live-end"
             aria-label="End live voice"
             onClick={props.onEnd}
+            disabled={props.disabled}
           >
             <span className="live-voice-end__glyph" aria-hidden="true" />
           </button>

@@ -8,7 +8,7 @@
 
 import type { ReactNode } from "react";
 import { clampVoiceLevel } from "./levels-presentational";
-import type { LiveSpeakState } from "./live-speak-control";
+import { normalizeLiveSpeakState, type LiveSpeakState } from "./surface-guards";
 
 export type { LiveSpeakState };
 
@@ -49,11 +49,12 @@ const PLUS_ITEMS = [
 ];
 
 export function LiveVoiceBar(props: LiveVoiceBarProps) {
-  const state = props.state;
+  const state = normalizeLiveSpeakState(props.state);
   const level = clampVoiceLevel(props.level);
   const style = { ["--live-level" as string]: String(level) };
   const muted = state === "muted";
   const status = STATUS[state] ?? STATUS.off;
+  const plusOpen = Boolean(props.plusOpen && !props.disabled);
 
   return (
     <div
@@ -127,13 +128,13 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
             className="live-voice-bar__plus"
             data-testid="live-voice-bar-plus"
             aria-label="Add attachment"
-            aria-expanded={!!props.plusOpen}
+            aria-expanded={plusOpen}
             onClick={props.onPlus}
             disabled={props.disabled}
           >
             <span className="lvb-ico lvb-ico--plus" aria-hidden="true" />
           </button>
-          {props.plusOpen ? (
+          {plusOpen ? (
             <ul className="live-voice-bar__plus-menu" role="menu" aria-label="Add media">
               {PLUS_ITEMS.map((item) => (
                 <li key={item.id} role="none">
@@ -143,6 +144,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
                     className="live-voice-bar__plus-item"
                     data-testid={`live-voice-bar-attach-${item.id}`}
                     onClick={() => props.onPlusItem?.(item.id)}
+                    disabled={props.disabled}
                   >
                     <span className={`lvb-ico lvb-ico--${item.id}`} aria-hidden="true" />
                     {item.label}
@@ -160,6 +162,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
               className="live-voice-bar__ask-fake"
               onClick={props.onAskFocus}
               aria-label={props.placeholder ?? "Ask Anything"}
+              disabled={props.disabled}
             >
               {props.placeholder ?? "Ask Anything"}
             </button>

@@ -20,3 +20,11 @@ export {
   levelToBarPercents,
   resolveVoiceLevel,
 } from "./levels-presentational";
+export {
+  MAX_OVERLAY_TRANSCRIPT_CHARS,
+  normalizeLiveSpeakState,
+  normalizeVoiceOverlayPhase,
+  normalizeVoiceUiState,
+  sanitizeOverlayTranscript,
+  type VoiceOverlayPhase,
+} from "./surface-guards";
