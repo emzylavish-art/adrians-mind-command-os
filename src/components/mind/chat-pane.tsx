@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, unambiguousToolReceiptIds, useChatReplyCopy } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, unambiguousToolReceiptIds, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -448,7 +448,8 @@ export function ChatPane({
   const messageCount = expandedHistory?.chatId === chatId && expandedHistory
     ? expandedHistory.count
     : (chatId && readingPositions.get(chatId)?.count) || INITIAL_MESSAGE_WINDOW;
-  const renderedMessages = useMemo(() => messageWindow(active?.messages ?? [], messageCount, revealMessageId), [active?.messages, messageCount, revealMessageId]);
+  const { target: searchTarget, openResult: openSearchResult } = useChatSearchNavigation({ chatId, revealMessageId, messages: active?.messages ?? [], transcript, following, previousScrollTop, setDetached, setDismissedMessages, savePosition });
+  const renderedMessages = useMemo(() => messageWindow(active?.messages ?? [], messageCount, searchTarget ?? revealMessageId), [active?.messages, messageCount, searchTarget, revealMessageId]);
 
   function savePosition(top: number, count = messageCount) {
     if (chatId) readingPositions.set(chatId, { top, following: following.current, count });
@@ -605,6 +606,7 @@ export function ChatPane({
             </div>
           )}
         </details>
+        {active?.messages.length ? <ChatMessageSearch key={active.id} messages={active.messages} onOpen={openSearchResult} /> : null}
         <div
           ref={transcript}
           tabIndex={0}

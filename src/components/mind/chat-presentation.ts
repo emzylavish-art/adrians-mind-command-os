@@ -30,3 +30,5 @@ export function stamp(iso: string) {
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
+
+export { ChatMessageSearch, useChatSearchNavigation } from "./chat-message-search";
