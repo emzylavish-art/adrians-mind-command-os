@@ -36,6 +36,11 @@ import {
 import { bufferToBase64, LiveMicStream } from "./mic-stream.ts";
 import { createLivePlayback, type LivePlayback } from "./playback.ts";
 import {
+  acquireLiveVoiceOccupancy,
+  LIVE_VOICE_BUSY_MESSAGE,
+  releaseLiveVoiceOccupancy,
+} from "./occupancy.ts";
+import {
   ConnectTimeoutError,
   MIC_START_TIMEOUT_MS,
   WS_OPEN_TIMEOUT_MS,
@@ -118,7 +123,10 @@ const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 const MAX_TRY_AGAIN_RETRIES = 3;
 const TRY_AGAIN_RETRY_DELAY_MS = 60;
 
+let pipecatSessionOccupancySeq = 0;
+
 export class PipecatVoiceSession {
+  private readonly occupancyOwner = `pipecat-session:${++pipecatSessionOccupancySeq}`;
   private handlers: PipecatSessionHandlers;
   private deps: PipecatSessionDeps;
   private ws: PipecatSocketLike | null = null;
@@ -198,6 +206,11 @@ export class PipecatVoiceSession {
   private setPhase(next: LiveVoicePhase, err: string | null = null) {
     this.phase = next;
     this.error = err;
+    if (next === "off" || next === "error") {
+      releaseLiveVoiceOccupancy(this.occupancyOwner);
+    } else {
+      acquireLiveVoiceOccupancy(this.occupancyOwner);
+    }
     this.emitState();
   }
 
@@ -214,6 +227,11 @@ export class PipecatVoiceSession {
     const started = beginFlight(this.flight);
     if (!started) return false;
     const generation = started.generation;
+    if (!acquireLiveVoiceOccupancy(this.occupancyOwner)) {
+      endFlight(this.flight, started);
+      this.handlers.onNotice?.(LIVE_VOICE_BUSY_MESSAGE);
+      return false;
+    }
     this.stopped = false;
     this.error = null;
     this.resetTransientState();

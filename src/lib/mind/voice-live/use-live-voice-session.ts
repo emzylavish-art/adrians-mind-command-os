@@ -29,6 +29,14 @@ import { phaseToLabel, phaseToUiAttr, type LiveVoicePublicState } from "./types.
 import { isLiveVoiceOccupied } from "./occupancy.ts";
 import { readStoredVolume } from "./speaker-gain.ts";
 
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return getSafeLocalStorage();
+  } catch {
+    return null;
+  }
+}
+
 const OFF_STATE: LiveVoicePublicState = {
   phase: "off",
   uiAttr: "off",
@@ -58,20 +66,20 @@ export type UseLiveVoiceSessionOptions = {
 export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const initialMode: PipelineMode =
     options.pipelineMode ??
-    readStoredPipelineMode(typeof localStorage === "undefined" ? null : localStorage);
+    readStoredPipelineMode(getSafeLocalStorage());
 
   const [state, setState] = useState<LiveVoicePublicState>(OFF_STATE);
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [volume, setVolume] = useState(() =>
-    readStoredVolume(typeof localStorage === "undefined" ? null : localStorage),
+    readStoredVolume(getSafeLocalStorage()),
   );
   const [pipecatWsUrl, setPipecatWsUrlState] = useState(() =>
     options.pipecatWsUrl ??
-    readStoredPipecatWsUrl(typeof localStorage === "undefined" ? null : localStorage),
+    readStoredPipecatWsUrl(getSafeLocalStorage()),
   );
   const [wireSampleRate, setWireSampleRateState] = useState<PipecatWireSampleRate>(() =>
     options.wireSampleRate ??
-    readStoredPipecatWireSampleRate(typeof localStorage === "undefined" ? null : localStorage),
+    readStoredPipecatWireSampleRate(getSafeLocalStorage()),
   );
   const [negotiatedWireSampleRate, setNegotiatedWireSampleRate] = useState<number | null>(null);
   const [transportResolution, setTransportResolution] =
@@ -113,7 +121,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         }
       });
 
-    const storage = typeof localStorage === "undefined" ? null : localStorage;
+    const storage = getSafeLocalStorage();
     const session = new VoiceTransportController(
       {
         onState: (next) => {
@@ -204,7 +212,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       const session = ensureSession();
       const applied = session.speaker.setVolume(
         v,
-        typeof localStorage === "undefined" ? null : localStorage,
+        getSafeLocalStorage(),
       );
       setVolume(applied);
     },
@@ -246,7 +254,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           if (!mountedRef.current) return transportResolutionRef.current;
           writeStoredPipelineMode(
             mode,
-            typeof localStorage === "undefined" ? null : localStorage,
+            getSafeLocalStorage(),
           );
           return ensureSession().setPipelineMode(mode);
         },
@@ -263,7 +271,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           if (!mountedRef.current) return pipecatWsUrlRef.current;
           const saved = writeStoredPipecatWsUrl(
             url,
-            typeof localStorage === "undefined" ? null : localStorage,
+            getSafeLocalStorage(),
           );
           if (mountedRef.current) setPipecatWsUrlState(saved);
           if (sessionRef.current && mountedRef.current) {
@@ -284,7 +292,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
           if (!mountedRef.current) return wireSampleRateRef.current;
           const saved = writeStoredPipecatWireSampleRate(
             rate,
-            typeof localStorage === "undefined" ? null : localStorage,
+            getSafeLocalStorage(),
           );
           if (mountedRef.current) setWireSampleRateState(saved);
           if (sessionRef.current && mountedRef.current) {
@@ -318,8 +326,8 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === "hidden" && isLiveVoiceOccupied()) {
-        sessionRef.current?.end();
+      if (document.visibilityState === "hidden" && sessionRef.current?.isActive) {
+        sessionRef.current.end();
       }
     };
     document.addEventListener("visibilitychange", onVis);

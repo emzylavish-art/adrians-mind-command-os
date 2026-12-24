@@ -96,8 +96,16 @@ export function phaseToLabel(phase: LiveVoicePhase, muted: boolean): LiveVoiceLa
 export const LIVE_LEVEL_THROTTLE_MS = 66; // ~15 Hz
 
 export function throttleLiveLevel(prevMs: number, nowMs: number, level: number): { emit: boolean; value: number; at: number } {
-  const value = Math.round(Math.max(0, Math.min(1, level)) * 100) / 100;
-  // prevMs <= 0 means "never emitted yet" — always publish the first sample.
-  if (prevMs > 0 && nowMs - prevMs < LIVE_LEVEL_THROTTLE_MS) return { emit: false, value, at: prevMs };
+  const safeLevel = typeof level === "number" && Number.isFinite(level) ? level : 0;
+  const value = Math.round(Math.max(0, Math.min(1, safeLevel)) * 100) / 100;
+  const safePrev = typeof prevMs === "number" && Number.isFinite(prevMs) ? prevMs : 0;
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) {
+    return { emit: false, value, at: safePrev };
+  }
+  // safePrev <= 0 means "never emitted yet" — always publish the first sample.
+  // Backwards clock jumps (nowMs < safePrev) also publish and resync the cursor.
+  if (safePrev > 0 && nowMs >= safePrev && nowMs - safePrev < LIVE_LEVEL_THROTTLE_MS) {
+    return { emit: false, value, at: safePrev };
+  }
   return { emit: true, value, at: nowMs };
 }

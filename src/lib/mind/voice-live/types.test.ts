@@ -32,4 +32,23 @@ describe("voice-live state mapping", () => {
     assert.equal(c.emit, true);
     assert.equal(c.value, 0.99);
   });
+
+  it("guards throttleLiveLevel against non-finite values and backwards clock jumps", () => {
+    const nanLevel = throttleLiveLevel(0, 100, Number.NaN);
+    assert.equal(nanLevel.emit, true);
+    assert.equal(nanLevel.value, 0);
+
+    const infLevel = throttleLiveLevel(0, 100, Number.POSITIVE_INFINITY);
+    assert.equal(infLevel.emit, true);
+    assert.equal(infLevel.value, 0);
+
+    const badNow = throttleLiveLevel(100, Number.NaN, 0.5);
+    assert.equal(badNow.emit, false);
+    assert.equal(badNow.at, 100);
+
+    const backwardsClock = throttleLiveLevel(500, 100, 0.42);
+    assert.equal(backwardsClock.emit, true);
+    assert.equal(backwardsClock.value, 0.42);
+    assert.equal(backwardsClock.at, 100);
+  });
 });

@@ -26,26 +26,38 @@ export function withTimeout<T>(
       reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
       return;
     }
-    const timer = setTimeout(() => {
-      reject(new ConnectTimeoutError(phase, message));
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
     };
+    const settleResolve = (value: T) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const settleReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onAbort = () => {
+      settleReject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
+    };
+    if (ms !== Number.POSITIVE_INFINITY) {
+      const delayMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+      timer = setTimeout(() => {
+        settleReject(new ConnectTimeoutError(phase, message));
+      }, delayMs);
+    }
     signal?.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
+    promise.then(settleResolve, settleReject);
   });
 }
 

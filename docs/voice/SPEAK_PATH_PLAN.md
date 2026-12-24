@@ -2745,3 +2745,24 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `playback`, `barge-in`, and `spam-guard`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 412.4 ms, `pipecat_ws` 11.2 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.6 ms, `whisper_loop_fast` 46.5 ms).
 - **Honest scope note**: Cycle 506 unit tests run in Node with synthetic speaker/socket/probe fakes (no real hardware mic/speaker); the live loopback tests inside the 129-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 11.2% < 90%; not pushed).
+
+### Cycle 507 — `bar-state.ts`, `types.ts`, `connect-timeout.ts` & Owner-Scoped Occupancy Adoption (`live-session.ts`, `pipecat-session.ts`, `use-live-voice-session.ts`)
+- **Problem**:
+  - `bar-state.ts`: `clampLiveLevel()` checked `Number.isNaN(n)` rather than `!Number.isFinite(n)`, allowing `+Infinity` to clamp to `1` instead of `0`.
+  - `types.ts`: `throttleLiveLevel()` did not guard against non-finite `level` (`NaN`/`±Infinity`), non-finite `nowMs`/`prevMs`, or backwards system-clock jumps (`nowMs < prevMs`), which could leak `NaN` into `state.level` or permanently stall level updates.
+  - `connect-timeout.ts`: `withTimeout()` lacked a single-settlement guard and passed `Infinity` or `NaN` directly to `setTimeout`, risking Node 32-bit timeout overflow (immediate 1 ms expiry on `Infinity`) or inconsistent timer cleanup.
+  - `pipecat-session.ts` & `live-session.ts`: `PipecatVoiceSession` had no occupancy tracking at all (allowing overlay/PTT or another session to open a second mic while Pipecat was active), and `LiveVoiceSession` used global `setLiveVoiceOccupied(true/false)` rather than owner-scoped `acquireLiveVoiceOccupancy` / `releaseLiveVoiceOccupancy`, allowing a second rejected or ending instance to clobber an active owner's occupancy.
+  - `use-live-voice-session.ts`: direct `localStorage` access was unguarded against `SecurityError` in sandboxed iframes / strict privacy browsers, and the `visibilitychange` handler checked global `isLiveVoiceOccupied()` instead of `sessionRef.current?.isActive`.
+- **Changes**:
+  - `src/lib/mind/voice-live/bar-state.ts`: Tightened `clampLiveLevel()` to reject all non-finite numbers (`!Number.isFinite(n)` → `0`) and widened `barRootStyle()` to accept `number | undefined | null`.
+  - `src/lib/mind/voice-live/types.ts`: Hardened `throttleLiveLevel()` against non-finite `level`/`prevMs`/`nowMs` and backwards clock jumps (`nowMs < safePrev` resyncs and emits).
+  - `src/lib/mind/voice-live/connect-timeout.ts`: Added single-settlement + cleanup guard in `withTimeout()`, skipped `setTimeout` for `+Infinity`, and clamped non-finite/non-positive `ms` to `0`.
+  - `src/lib/mind/voice-live/live-session.ts` & `src/lib/mind/voice-live/pipecat-session.ts`: Adopted unique per-instance owner IDs with `acquireLiveVoiceOccupancy` / `releaseLiveVoiceOccupancy` across `start()` and `setPhase()`, emitting `LIVE_VOICE_BUSY_MESSAGE` when another owner holds the mic and ensuring rejected/stopped sessions never clear another owner's lock.
+  - `src/lib/mind/voice-live/use-live-voice-session.ts`: Added `getSafeLocalStorage()` wrapper and scoped `visibilitychange` teardown to `sessionRef.current?.isActive`.
+- **Tests**:
+  - `bar-state.test.ts` (+1), `types.test.ts` (+1), `connect-timeout.test.ts` (+1), `live-session.test.ts` (+1), `pipecat-session.test.ts` (+1) — 5 new deterministic unit tests.
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1` across all 16 voice-live / live-voice-bar test files: **142/142 passed across 21 suites in 65.42 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, and `composer-live-voice`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 499.9 ms, `pipecat_ws` 12.2 ms, `whisper_loop` 2.2 ms, `xai_realtime` 0.8 ms, `whisper_loop_fast` 59.5 ms).
+- **Honest scope note**: Cycle 507 unit tests run in Node with synthetic speaker/socket/probe fakes (no real hardware mic/speaker); the live loopback tests inside the 142-test sweep run real local CPU models (`--real-local --hands-free`) on `127.0.0.1` without browser `AudioContext` hardware output (live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up). Local commit only (weekly usage 11.5% < 90%; not pushed).

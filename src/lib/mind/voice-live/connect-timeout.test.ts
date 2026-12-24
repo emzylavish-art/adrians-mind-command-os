@@ -23,4 +23,31 @@ describe("connect-timeout", () => {
     const value = await withTimeout(Promise.resolve(7), 100, "ws", "ws hung");
     assert.equal(value, 7);
   });
+
+  it("handles pre-aborted signals, Infinity timeout, and non-positive/NaN timeouts cleanly", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      () => withTimeout(new Promise<void>(() => {}), 5_000, "mic", "mic hung", ac.signal),
+      (err: unknown) => isAbortError(err),
+    );
+
+    const infVal = await withTimeout(
+      new Promise<number>((r) => setTimeout(() => r(42), 15)),
+      Number.POSITIVE_INFINITY,
+      "ws",
+      "ws hung",
+    );
+    assert.equal(infVal, 42);
+
+    await assert.rejects(
+      () => withTimeout(new Promise<void>(() => {}), Number.NaN, "mint", "mint bad timeout"),
+      (err: unknown) => err instanceof ConnectTimeoutError && err.phase === "mint",
+    );
+
+    await assert.rejects(
+      () => withTimeout(Promise.reject(new Error("boom")), 5_000, "mic-start", "mic-start hung"),
+      (err: unknown) => err instanceof Error && err.message === "boom",
+    );
+  });
 });

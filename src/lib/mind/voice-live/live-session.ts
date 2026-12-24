@@ -42,9 +42,10 @@ import { decideBargeInCutoff } from "./barge-in.ts";
 import { bufferToBase64, LiveMicStream } from "./mic-stream.ts";
 import { createLivePlayback, type LivePlayback } from "./playback.ts";
 import {
-  isLiveVoiceOccupied,
+  acquireLiveVoiceOccupancy,
+  LIVE_VOICE_BUSY_MESSAGE,
   OVERLAY_MIC_BUSY_MESSAGE,
-  setLiveVoiceOccupied,
+  releaseLiveVoiceOccupancy,
 } from "./occupancy.ts";
 import { probeMicrophone } from "./mic-probe.ts";
 import {
@@ -99,7 +100,10 @@ function defaultSocketFactory(url: string, protocols: string[]): WsLike {
 
 const INTERRUPTED_FLASH_MS = 350;
 
+let liveSessionOccupancySeq = 0;
+
 export class LiveVoiceSession {
+  private readonly occupancyOwner = `live-session:${++liveSessionOccupancySeq}`;
   private handlers: LiveSessionHandlers;
   private deps: Required<
     Pick<LiveSessionDeps, "mintSecret">
@@ -170,9 +174,9 @@ export class LiveVoiceSession {
   private setPhase(phase: LiveVoicePhase) {
     this.phase = phase;
     if (phase === "off" || phase === "error") {
-      setLiveVoiceOccupied(false);
+      releaseLiveVoiceOccupancy(this.occupancyOwner);
     } else {
-      setLiveVoiceOccupied(true);
+      acquireLiveVoiceOccupancy(this.occupancyOwner);
     }
     this.emit();
   }
@@ -206,7 +210,7 @@ export class LiveVoiceSession {
       return;
     }
     try {
-      if (isLiveVoiceOccupied() && this.phase !== "off" && this.phase !== "error") {
+      if (this.phase !== "off" && this.phase !== "error") {
         this.handlers.onNotice?.("Live voice is already on.");
         return;
       }
@@ -214,6 +218,10 @@ export class LiveVoiceSession {
         this.error = OVERLAY_MIC_BUSY_MESSAGE;
         this.handlers.onError?.(OVERLAY_MIC_BUSY_MESSAGE);
         this.emit();
+        return;
+      }
+      if (!acquireLiveVoiceOccupancy(this.occupancyOwner)) {
+        this.handlers.onNotice?.(LIVE_VOICE_BUSY_MESSAGE);
         return;
       }
       this.clearErrorSettle();

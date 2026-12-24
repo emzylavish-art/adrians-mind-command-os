@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { LiveVoiceSession } from "./live-session.ts";
 import { SharedAudioOutput } from "../voice/audio-output.ts";
-import { isLiveVoiceOccupied, setLiveVoiceOccupied } from "./occupancy.ts";
+import {
+  acquireLiveVoiceOccupancy,
+  getLiveVoiceOccupancyOwner,
+  isLiveVoiceOccupied,
+  LIVE_VOICE_BUSY_MESSAGE,
+  releaseLiveVoiceOccupancy,
+  setLiveVoiceOccupied,
+} from "./occupancy.ts";
 import { REALTIME_ENDPOINT } from "../voice/realtime-session.ts";
 
 class FakeSocket {
@@ -382,5 +389,42 @@ describe("LiveVoiceSession", () => {
     await startPromise;
     assert.equal(phases.at(-1), "off");
     setLiveVoiceOccupied(false);
+  });
+
+  it("uses owner-scoped occupancy so a second session cannot clobber an active owner", async () => {
+    setLiveVoiceOccupied(false);
+    assert.equal(acquireLiveVoiceOccupancy("external-owner"), true);
+    const notices: string[] = [];
+    let minted = false;
+
+    const session = new LiveVoiceSession(
+      { onNotice: (m) => notices.push(m) },
+      {
+        mintSecret: async () => {
+          minted = true;
+          return { ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 };
+        },
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: async () => ({ ok: true }),
+        socketFactory: () => new FakeSocket(),
+      },
+    );
+
+    await session.start();
+    assert.equal(minted, false);
+    assert.ok(notices.includes(LIVE_VOICE_BUSY_MESSAGE));
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(getLiveVoiceOccupancyOwner(), "external-owner");
+
+    // Ending the rejected session must not clear the external owner's occupancy.
+    session.end();
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(getLiveVoiceOccupancyOwner(), "external-owner");
+
+    assert.equal(releaseLiveVoiceOccupancy("external-owner"), true);
+    assert.equal(isLiveVoiceOccupied(), false);
   });
 });

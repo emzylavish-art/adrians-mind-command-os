@@ -6,7 +6,7 @@ import type { LiveVoiceUiAttr } from "./types.ts";
 export type LiveVoiceBarUiState = LiveVoiceUiAttr;
 
 export function clampLiveLevel(n: number | undefined | null): number {
-  if (typeof n !== "number" || Number.isNaN(n)) return 0;
+  if (typeof n !== "number" || !Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(1, Math.round(n * 100) / 100));
 }
 
@@ -19,6 +19,6 @@ export function muteButtonAria(active: boolean, muted: boolean): {
   return { label: "Mute", pressed: false };
 }
 
-export function barRootStyle(level: number): Record<string, string> {
+export function barRootStyle(level: number | undefined | null): Record<string, string> {
   return { ["--live-level"]: String(clampLiveLevel(level)) };
 }

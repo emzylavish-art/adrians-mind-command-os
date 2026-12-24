@@ -5,6 +5,14 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import {
+  acquireLiveVoiceOccupancy,
+  getLiveVoiceOccupancyOwner,
+  isLiveVoiceOccupied,
+  LIVE_VOICE_BUSY_MESSAGE,
+  releaseLiveVoiceOccupancy,
+  setLiveVoiceOccupied,
+} from "./occupancy.ts";
+import {
   PipecatVoiceSession,
   type PipecatSocketLike,
   type PipelineMode,
@@ -1977,4 +1985,61 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
       }
     },
   );
+
+  it("tracks owner-scoped occupancy across start, busy rejection, and stop", async () => {
+    setLiveVoiceOccupied(false);
+    const notices: string[] = [];
+
+    const first = new PipecatVoiceSession(
+      {},
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: makeFakePlayback().playback,
+        socketFactory: () => {
+          const ws = new FakePipecatSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      },
+    );
+
+    const okFirst = await first.start();
+    assert.equal(okFirst, true);
+    assert.equal(isLiveVoiceOccupied(), true);
+    const firstOwner = getLiveVoiceOccupancyOwner();
+    assert.ok(firstOwner && firstOwner.startsWith("pipecat-session:"));
+
+    const second = new PipecatVoiceSession(
+      { onNotice: (m) => notices.push(m) },
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: makeFakePlayback().playback,
+        socketFactory: () => {
+          throw new Error("should not create socket while occupied");
+        },
+      },
+    );
+    const okSecond = await second.start();
+    assert.equal(okSecond, false);
+    assert.ok(notices.includes(LIVE_VOICE_BUSY_MESSAGE));
+    assert.equal(getLiveVoiceOccupancyOwner(), firstOwner);
+
+    // Stopping the rejected second session must not clear the first session's occupancy.
+    second.stop();
+    assert.equal(isLiveVoiceOccupied(), true);
+    assert.equal(getLiveVoiceOccupancyOwner(), firstOwner);
+
+    first.stop();
+    assert.equal(isLiveVoiceOccupied(), false);
+    assert.equal(getLiveVoiceOccupancyOwner(), null);
+
+    // Also respects an external owner.
+    assert.equal(acquireLiveVoiceOccupancy("overlay-mic"), true);
+    const okThird = await second.start();
+    assert.equal(okThird, false);
+    assert.equal(getLiveVoiceOccupancyOwner(), "overlay-mic");
+    assert.equal(releaseLiveVoiceOccupancy("overlay-mic"), true);
+  });
 });

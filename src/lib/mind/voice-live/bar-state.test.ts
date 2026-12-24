@@ -25,4 +25,13 @@ describe("live-voice bar state mapping", () => {
     assert.deepEqual(muteButtonAria(true, true), { label: "Unmute", pressed: true });
     assert.equal(barRootStyle(0.5)["--live-level"], "0.5");
   });
+
+  it("clamps non-finite levels (NaN, +/-Infinity, null) safely to 0", () => {
+    assert.equal(clampLiveLevel(Number.NaN), 0);
+    assert.equal(clampLiveLevel(Number.POSITIVE_INFINITY), 0);
+    assert.equal(clampLiveLevel(Number.NEGATIVE_INFINITY), 0);
+    assert.equal(clampLiveLevel(null), 0);
+    assert.equal(barRootStyle(Number.POSITIVE_INFINITY)["--live-level"], "0");
+    assert.equal(barRootStyle(undefined)["--live-level"], "0");
+  });
 });
