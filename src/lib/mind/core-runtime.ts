@@ -13,6 +13,10 @@ export type CorePassSummary = {
 export type RunCounts = { executing: number; queued: number; waitingApproval: number; waitingExternal: number; cancellationPending: number; paused: number; terminalUnresolved: number; unresolved: number };
 const PENDING_RUN_STATES = new Set<AgentRun["state"]>(["running", "queued", "waiting_approval", "waiting_external", "cancel_requested", "paused"]);
 
+function activePendingTotal(counts: RunCounts): number {
+  return counts.executing + counts.queued + counts.waitingApproval + counts.waitingExternal + counts.cancellationPending + counts.paused;
+}
+
 export function countRuns(runs: AgentRun[]): RunCounts {
   const count = (state: AgentRun["state"]) => runs.filter((run) => run.state === state).length;
   const terminalUnresolved = runs.filter(run => !PENDING_RUN_STATES.has(run.state) && hasUnresolvedRunOutcome(run)).length;
@@ -37,7 +41,7 @@ export function applyCorePass(input: {
     const schedules = stopped.schedules.map((job) => (job.enabled ? { ...job, enabled: false } : job));
     const workspace = { ...stopped, schedules };
     const counts = countRuns(workspace.runs);
-    const active = counts.unresolved;
+    const active = activePendingTotal(counts);
     return {
       workspace,
       summary: {
@@ -54,7 +58,7 @@ export function applyCorePass(input: {
   const next = tickFleet(due, { now: input.now, workerId: input.workerId, runtime: "server-local", environment: input.environment });
   const queuedNew = next.runs.filter((run) => !before.has(run.id)).length;
   const counts = countRuns(next.runs);
-  const active = counts.unresolved;
+  const active = activePendingTotal(counts);
   return {
     workspace: next,
     summary: {

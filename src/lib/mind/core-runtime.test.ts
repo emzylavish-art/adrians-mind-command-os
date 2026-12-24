@@ -48,4 +48,30 @@ describe("core runtime pass", () => {
     assert.match(result.summary.message, /No model, Paperclip agent/);
     assert.notEqual(result.workspace.runs[0]?.state, "queued");
   });
+
+  it("keeps active separate from terminal uncertainty in halted and normal summaries", () => {
+    const added = addAgentFromTemplate(emptyWorkspace(), "Personal assistant", NOW);
+    if (!added.ok) throw new Error(added.error);
+    const queued = enqueueRun(added.ws, added.agent.id, "List projects", NOW);
+    if (!queued.ok) throw new Error(queued.error);
+    const base = queued.ws.runs[0]!;
+    const waiting = { ...base, id: "waiting", state: "waiting_approval" as const };
+    const terminalUnknown = {
+      ...base,
+      id: "terminal-unknown",
+      state: "canceled" as const,
+      modelOperation: { id: "fleet:model-unknown", state: "uncertain" as const, provider: "gemini" },
+    };
+    const workspace = { ...queued.ws, runs: [waiting, terminalUnknown] };
+
+    const normal = applyCorePass({ workspace, now: NOW, workerId: "hosted-worker" });
+    assert.equal(normal.summary.active, 1);
+    assert.equal(normal.summary.counts.terminalUnresolved, 1);
+    assert.equal(normal.summary.counts.unresolved, 2);
+
+    const halted = applyCorePass({ workspace: { ...workspace, halted: true }, now: NOW, workerId: "hosted-worker" });
+    assert.equal(halted.summary.active, 0);
+    assert.equal(halted.summary.counts.terminalUnresolved, 1);
+    assert.equal(halted.summary.counts.unresolved, 1);
+  });
 });

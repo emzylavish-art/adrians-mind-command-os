@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "objective": "Preserve CorePassSummary.active as an active/pending-state count while Fleet's unresolved total also includes terminal uncertain runs.",
+  "constraints": "Continue on dashboard/evolution-5h from synchronized origin/dashboard/evolution-5h at 90dd222c00b0bd92b8989ff4e90a33b8ddf417ea. Preserve the expanded unresolved count, all individual state counters, and execution/capacity behavior. No provider dispatch, merge, or deployment.",
+  "sourceOfTruth": "src/lib/mind/core-runtime.ts countRuns() correctly adds terminalUnresolved to unresolved. However applyCorePass() still assigns CorePassSummary.active = counts.unresolved in both the halted and normal path. That means the newly expanded unresolved total leaks into the existing active field returned through core-runtime.server.ts, even though terminal uncertain records are not active/pending state buckets. Existing core pass tests are in src/lib/mind/core-runtime.test.ts.",
+  "scope": "Keep summary.active equal to the six existing open-state counters (running, queued, waiting approval, waiting external, cancellation pending, paused), excluding terminal uncertain runs. Preserve counts.unresolved including terminalUnresolved. Add fixture-only regressions for halted and non-halted passes; no provider adapter or dispatch is involved.",
+  "acceptanceCriteria": [
+    "A terminal canceled/failed run with uncertain model/external/stop outcome evidence contributes to summary.counts.terminalUnresolved and summary.counts.unresolved but not summary.active.",
+    "Ordinary active/pending runs continue to contribute to summary.active exactly as before.",
+    "Both halted and normal applyCorePass branches retain the separated active and unresolved semantics.",
+    "Regression tests use only deterministic local fixture workspaces and make no provider calls; per-state counts and capacity/execution policy remain unchanged.",
+    "Run focused core/count tests, scoped TypeScript, targeted ESLint, architecture/APEX checks, staged APEX guard, and push only to dashboard/evolution-5h. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "CorePassSummary.active is now derived explicitly from the six existing active/pending state counters via activePendingTotal(), excluding terminal uncertainty. CorePassSummary.counts.unresolved remains the expanded total including terminalUnresolved. Both halted and normal paths use the separated active semantics; no tick, dispatch, transition, per-state, or capacity policy changed.",
+    "files": [
+      "src/lib/mind/core-runtime.ts",
+      "src/lib/mind/core-runtime.test.ts"
+    ],
+    "documentationFiles": []
+  },
+  "verification": [
+    "PASS — Baseline core-pass regression failed as expected: summary.active was 2 rather than 1 for one waiting-approval run plus one terminal uncertain run, proving the expanded unresolved count leaked into active.",
+    "PASS — After implementation, focused c1/core/UI/core-pass tests passed 19/19. Normal pass reports active=1 and unresolved=2; halted pass reports active=0 and terminal uncertain/unresolved=1. Existing state counter regression remains unchanged and passes.",
+    "PASS — Scoped TypeScript compiler-API check for five count/core/UI roots plus imports reported no diagnostics; targeted ESLint and git diff --check passed.",
+    "PASS — npm run check:architecture reported ok=true with zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
+    "PENDING — Run production build, validate evidence JSON and staged diff, pass staged APEX guard, push only to dashboard/evolution-5h, and fetch-verify. No merge or deployment."
+  ],
+  "risks": "This corrects a summary-field semantic leak only. The expanded unresolved total, state buckets, runtime transitions, and safety policy must remain intact.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "implementation-and-focused-checks-passed-awaiting-build-and-staged-guard",
+    "lastSuccessfulAction": "The focused 19-test count/core/UI/core-pass batch, scoped TypeScript, targeted ESLint, architecture/APEX checks, and diff check passed. Baseline regression reproduced active=2 versus expected 1.",
+    "lastFailedAction": "The expected baseline test failed before implementation because summary.active included the terminal uncertain run; after separating the active-state sum, both halted and normal branch assertions pass.",
+    "nextAction": "Run production build, validate the evidence JSON, stage exact files, pass staged APEX guard, then commit and push only to dashboard/evolution-5h and fetch-verify. Continue the Fleet audit after that."
+  }
+}
