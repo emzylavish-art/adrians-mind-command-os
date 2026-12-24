@@ -62,34 +62,103 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    return value
+
+
+def _validate_nonneg_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    return value
+
+
+def _validate_finite(
+    name: str,
+    value: float,
+    *,
+    min_val: float | None = None,
+    strict_min: bool = False,
+    max_val: float | None = None,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    v = float(value)
+    if min_val is not None:
+        if strict_min and v <= min_val:
+            raise ValueError(f"{name} must be > {min_val}, got {value!r}")
+        if not strict_min and v < min_val:
+            raise ValueError(f"{name} must be >= {min_val}, got {value!r}")
+    if max_val is not None and v > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {value!r}")
+    return v
+
+
+def _validate_clip(name: str, clip: np.ndarray) -> np.ndarray:
+    arr = np.asarray(clip, dtype=np.float32)
+    if arr.ndim != 1 or arr.size == 0:
+        raise ValueError(f"{name} must be a non-empty 1D audio array")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} contains non-finite samples")
+    return arr
+
+
 def _load_clip_16k_f32(pcm24k_path: Path, max_secs: float = 3.2, pad_silence_s: float = 1.0) -> np.ndarray:
+    _validate_finite("max_secs", max_secs, min_val=0.0, strict_min=True)
+    _validate_finite("pad_silence_s", pad_silence_s, min_val=0.0)
     raw24 = pcm24k_path.read_bytes()
+    if len(raw24) % 2:
+        raw24 = raw24[:-1]
+    if not raw24:
+        raise ValueError(f"clip {pcm24k_path} is empty")
     raw16 = resample_pcm16_mono(raw24, 24000, 16000)
+    if len(raw16) % 2:
+        raw16 = raw16[:-1]
+    if not raw16:
+        raise ValueError(f"resampled clip {pcm24k_path} is empty")
     samples = np.frombuffer(raw16, dtype=np.int16).astype(np.float32)
     samples = samples[: int(16000 * max_secs)]
+    if samples.size == 0:
+        raise ValueError(f"clip {pcm24k_path} produced empty slice for max_secs={max_secs}")
     if pad_silence_s > 0:
         samples = np.concatenate([samples, np.zeros(int(16000 * pad_silence_s), dtype=np.float32)])
     return samples
 
 
 def _leading_silence_ms(clip: np.ndarray, sr: int, chunk_ms: int = 20) -> float:
-    chunk_samples = sr * chunk_ms // 1000
-    for off in range(0, len(clip), chunk_samples):
-        frame = clip[off : off + chunk_samples]
+    _validate_pos_int("sr", sr)
+    _validate_pos_int("chunk_ms", chunk_ms)
+    arr = np.asarray(clip, dtype=np.float32)
+    if arr.size > 0 and not np.all(np.isfinite(arr)):
+        raise ValueError("clip contains non-finite samples")
+    chunk_samples = max(1, sr * chunk_ms // 1000)
+    for off in range(0, len(arr), chunk_samples):
+        frame = arr[off : off + chunk_samples]
         if len(frame) and float(np.sqrt(np.mean(frame * frame))) >= 300.0:
             return round(off * 1000.0 / sr, 2)
     return 0.0
 
 
 def _clip_for_wire_sr(clip_16k: np.ndarray, wire_sr: int) -> np.ndarray:
+    _validate_pos_int("wire_sr", wire_sr)
+    arr = np.asarray(clip_16k, dtype=np.float32)
+    if arr.size == 0:
+        return np.zeros(0, dtype=np.float32)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("clip_16k contains non-finite samples")
     if wire_sr == 16000:
-        return clip_16k
-    raw = np.clip(np.round(clip_16k), -32768, 32767).astype(np.int16).tobytes()
+        return arr
+    raw = np.clip(np.round(arr), -32768, 32767).astype(np.int16).tobytes()
     out = resample_pcm16_mono(raw, 16000, wire_sr)
+    if len(out) % 2:
+        out = out[:-1]
     return np.frombuffer(out, dtype=np.int16).astype(np.float32)
 
 
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
+    _validate_pos_int("sr", sr)
+    _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -109,6 +178,10 @@ class StreamingEchoPath:
     """Causal sample-accurate delay + FIR (RIR) echo simulator at wire sample rate."""
 
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 77) -> None:
+        _validate_pos_int("sr", sr)
+        _validate_finite("echo_db", echo_db)
+        _validate_finite("delay_ms", delay_ms, min_val=0.0)
+        _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.sr = sr
         self.gain = float(10.0 ** (echo_db / 20.0))
         self.delay_samples = int(sr * delay_ms / 1000.0)
@@ -117,16 +190,21 @@ class StreamingEchoPath:
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
 
     def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
-        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        arr = np.asarray(speaker_chunk, dtype=np.float32)
+        if arr.size == 0:
+            return np.zeros(0, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("speaker_chunk contains non-finite samples")
+        delayed = np.empty(len(arr), dtype=np.float32)
         if self.delay_samples > 0:
-            for i, s in enumerate(speaker_chunk):
+            for i, s in enumerate(arr):
                 self._delay_buf.append(float(s))
                 delayed[i] = self._delay_buf.popleft()
         else:
-            delayed[:] = speaker_chunk
+            delayed[:] = arr
 
         if len(self.rir) == 1:
-            return delayed * (self.gain * float(self.rir[0]))
+            return (delayed * (self.gain * float(self.rir[0]))).astype(np.float32)
 
         x = np.concatenate([self._hist, delayed])
         y = np.convolve(x, self.rir, mode="valid")
@@ -144,10 +222,12 @@ class _ErleTap(FrameProcessor):
     async def process_frame(self, frame: Any, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame) and frame.audio and self._ref.clock() < self._ref.play_end:
-            arr = np.frombuffer(frame.audio, dtype=np.int16).astype(np.float64)
-            if len(arr) > 0:
-                self._bucket[self._key] += float(arr @ arr)
-                self._bucket[f"{self._key}_frames"] += 1.0
+            usable = len(frame.audio) - (len(frame.audio) % 2)
+            if usable > 0:
+                arr = np.frombuffer(frame.audio[:usable], dtype=np.int16).astype(np.float64)
+                if len(arr) > 0:
+                    self._bucket[self._key] += float(arr @ arr)
+                    self._bucket[f"{self._key}_frames"] += 1.0
         await self.push_frame(frame, direction)
 
 
@@ -197,6 +277,19 @@ async def run_stress_case(
     loss_pct: float = 0.0,
     seed: int = 474,
 ) -> dict[str, Any]:
+    _validate_pos_int("start_sr", start_sr)
+    for idx, (delay_s, target_sr) in enumerate(switch_schedule):
+        _validate_finite(f"switch_schedule[{idx}].delay_s", delay_s, min_val=0.0)
+        _validate_pos_int(f"switch_schedule[{idx}].target_sr", target_sr)
+    clip1_16k = _validate_clip("clip1_16k", clip1_16k)
+    clip2_16k = _validate_clip("clip2_16k", clip2_16k)
+    _validate_finite("bargein_after_last_switch_s", bargein_after_last_switch_s, min_val=0.0)
+    _validate_finite("echo_db", echo_db)
+    _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
+    _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
+    _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
+    _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
     port = _free_port()
     rng = random.Random(seed)
     events: list[dict[str, Any]] = []
@@ -464,13 +557,15 @@ async def run_stress_case(
             except asyncio.CancelledError:
                 pass
 
-    await asyncio.wait_for(_run_client(), timeout=28.0)
-
-    await worker.queue_frame(EndFrame())
     try:
-        await asyncio.wait_for(server_task, timeout=10.0)
-    except asyncio.TimeoutError:
-        server_task.cancel()
+        await asyncio.wait_for(_run_client(), timeout=28.0)
+    finally:
+        await worker.queue_frame(EndFrame())
+        try:
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
 
     acoustic_bargein_ms = None
     if st["acoustic_inter_t"] is not None and st["t2_speech_start_t"] is not None:
@@ -596,8 +691,9 @@ async def main() -> None:
         "cases": results,
     }
     out_path = _ROOT / "probe-results" / "pipecat_ws_mid_utterance_stress_cycle474.json"
-    out_path.write_text(json.dumps(out, indent=2) + "\n")
-    print(json.dumps(out, indent=2))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    print(json.dumps(out, indent=2, allow_nan=False))
     if not out["all_ok"]:
         sys.exit(1)
 

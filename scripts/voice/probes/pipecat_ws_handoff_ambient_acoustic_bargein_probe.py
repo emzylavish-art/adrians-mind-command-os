@@ -29,6 +29,7 @@ import asyncio
 import collections
 import heapq
 import json
+import math
 import os
 import random
 import socket
@@ -58,27 +59,89 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    return value
+
+
+def _validate_nonneg_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative int, got {value!r}")
+    return value
+
+
+def _validate_finite(
+    name: str,
+    value: float,
+    *,
+    min_val: float | None = None,
+    strict_min: bool = False,
+    max_val: float | None = None,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    v = float(value)
+    if min_val is not None:
+        if strict_min and v <= min_val:
+            raise ValueError(f"{name} must be > {min_val}, got {value!r}")
+        if not strict_min and v < min_val:
+            raise ValueError(f"{name} must be >= {min_val}, got {value!r}")
+    if max_val is not None and v > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {value!r}")
+    return v
+
+
+def _validate_clip(name: str, clip: np.ndarray) -> np.ndarray:
+    arr = np.asarray(clip, dtype=np.float32)
+    if arr.ndim != 1 or arr.size == 0:
+        raise ValueError(f"{name} must be a non-empty 1D audio array")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} contains non-finite samples")
+    return arr
+
+
 def _load_clip_f32(path: Path, wire_sr: int, max_secs: float, pad_silence_s: float = 1.0) -> np.ndarray:
+    _validate_pos_int("wire_sr", wire_sr)
+    _validate_finite("max_secs", max_secs, min_val=0.0, strict_min=True)
+    _validate_finite("pad_silence_s", pad_silence_s, min_val=0.0)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if not raw:
+        raise ValueError(f"clip {path} is empty")
     src_sr = 24000
     clipped = raw[: int(max_secs * src_sr) * 2]
+    if not clipped:
+        raise ValueError(f"clip {path} produced empty slice for max_secs={max_secs}")
     pcm = resample_pcm16_mono(clipped, src_sr, wire_sr)
+    if len(pcm) % 2:
+        pcm = pcm[:-1]
+    if not pcm:
+        raise ValueError(f"resampled clip {path} is empty")
     samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
     pad = np.zeros(int(pad_silence_s * wire_sr), dtype=np.float32)
     return np.concatenate([samples, pad])
 
 
 def _leading_silence_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int) -> float:
-    if len(clip) < chunk_samples:
+    _validate_pos_int("wire_sr", wire_sr)
+    _validate_pos_int("chunk_samples", chunk_samples)
+    arr = np.asarray(clip, dtype=np.float32)
+    if arr.size > 0 and not np.all(np.isfinite(arr)):
+        raise ValueError("clip contains non-finite samples")
+    if len(arr) < chunk_samples:
         return 0.0
-    for off in range(0, len(clip) - chunk_samples + 1, chunk_samples):
-        rms = float(np.sqrt(np.mean(clip[off : off + chunk_samples] ** 2)))
+    for off in range(0, len(arr) - chunk_samples + 1, chunk_samples):
+        rms = float(np.sqrt(np.mean(arr[off : off + chunk_samples] ** 2)))
         if rms >= 200.0:
             return round(off * 1000.0 / wire_sr, 2)
     return 0.0
 
 
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
+    _validate_pos_int("sr", sr)
+    _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -96,6 +159,10 @@ def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
 
 class StreamingEchoPath:
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 77) -> None:
+        _validate_pos_int("sr", sr)
+        _validate_finite("echo_db", echo_db)
+        _validate_finite("delay_ms", delay_ms, min_val=0.0)
+        _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.gain = float(10.0 ** (echo_db / 20.0))
         self.delay_samples = int(sr * delay_ms / 1000.0)
         self.rir = build_reverb_rir(sr, rt60_ms, seed=seed)
@@ -103,16 +170,21 @@ class StreamingEchoPath:
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
 
     def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
-        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        arr = np.asarray(speaker_chunk, dtype=np.float32)
+        if arr.size == 0:
+            return np.zeros(0, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("speaker_chunk contains non-finite samples")
+        delayed = np.empty(len(arr), dtype=np.float32)
         if self.delay_samples > 0:
-            for i, s in enumerate(speaker_chunk):
+            for i, s in enumerate(arr):
                 self._delay_buf.append(float(s))
                 delayed[i] = self._delay_buf.popleft()
         else:
-            delayed[:] = speaker_chunk
+            delayed[:] = arr
 
         if len(self.rir) == 1:
-            return delayed * (self.gain * float(self.rir[0]))
+            return (delayed * (self.gain * float(self.rir[0]))).astype(np.float32)
 
         x = np.concatenate([self._hist, delayed])
         y = np.convolve(x, self.rir, mode="valid")
@@ -134,11 +206,16 @@ class AmbientNoise:
 
     def __init__(self, sr: int, seed: int = 156, floor_rms: float = 60.0,
                  burst_period_s: float = 0.45, burst_rms_lo: float = 300.0, burst_rms_hi: float = 600.0) -> None:
+        _validate_pos_int("sr", sr)
+        _validate_finite("floor_rms", floor_rms, min_val=0.0)
+        _validate_finite("burst_period_s", burst_period_s, min_val=0.0, strict_min=True)
+        _validate_finite("burst_rms_lo", burst_rms_lo, min_val=0.0)
+        _validate_finite("burst_rms_hi", burst_rms_hi, min_val=float(burst_rms_lo))
         self.sr = sr
         self.rng = np.random.default_rng(seed)
-        self.floor_rms = floor_rms
-        self.burst_period = int(burst_period_s * sr)
-        self.lo, self.hi = burst_rms_lo, burst_rms_hi
+        self.floor_rms = float(floor_rms)
+        self.burst_period = max(1, int(burst_period_s * sr))
+        self.lo, self.hi = float(burst_rms_lo), float(burst_rms_hi)
         self.pos = 0
         self._pink_state = np.zeros(3)
         self.bursts: list[dict] = []
@@ -159,6 +236,9 @@ class AmbientNoise:
         return out
 
     def chunk(self, n: int) -> np.ndarray:
+        _validate_nonneg_int("n", n)
+        if n == 0:
+            return np.zeros(0, dtype=np.float64)
         pink = self._pink(n)
         pink *= self.floor_rms * 0.7 / (float(np.sqrt(np.mean(pink ** 2))) + 1e-9)
         white = self.rng.normal(0.0, self.floor_rms * 0.7, n)
@@ -220,6 +300,18 @@ async def run_multiturn_net_case(
 ) -> dict:
     """3-turn double acoustic barge-in flow (or echo-only Turn 1) with a simulated network profile
     that may hand off when the Turn-2 reply starts."""
+    _validate_pos_int("wire_sr", wire_sr)
+    clip1 = _validate_clip("clip1", clip1)
+    clip2 = _validate_clip("clip2", clip2)
+    clip3 = _validate_clip("clip3", clip3)
+    if start_net not in NET_PROFILES:
+        raise ValueError(f"start_net must be one of {sorted(NET_PROFILES)}, got {start_net!r}")
+    if handoff_net is not None and handoff_net not in NET_PROFILES:
+        raise ValueError(f"handoff_net must be None or one of {sorted(NET_PROFILES)}, got {handoff_net!r}")
+    _validate_finite("echo_db", echo_db)
+    _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
+    _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    _validate_finite("bargein_after_ms", bargein_after_ms, min_val=0.0)
     rng = random.Random(seed)
     port = _free_port()
     events: list[dict] = []
@@ -506,7 +598,11 @@ async def run_multiturn_net_case(
                 pass
     finally:
         await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
 
     if ec_stats is None:
         ec_stats = _ec_stats(ec_proc)
@@ -672,7 +768,8 @@ async def main() -> int:
         ),
     }
     out_path = Path(os.environ.get("VS_PROBE_OUT", str(ROOT / "probe-results" / "pipecat_ws_handoff_ambient_acoustic_bargein_cycle156.json")))
-    out_path.write_text(json.dumps(report, indent=2) + "\n")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(f"WROTE {out_path}")
     print(f"ALL_OK={all_ok} ({report['passed']}/{report['total']}) preload_ms={preload_ms}")
     for r in results:
