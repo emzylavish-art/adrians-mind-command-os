@@ -261,7 +261,7 @@ describe("notion append verification breaker", () => {
   it("post-append verification read is refused without contacting Notion while the breaker is open", async () => {
     const { CircuitRegistry } = await import("./integration-resilience.ts");
     const { memoryStore } = await import("./notion-test-fixture.ts");
-    let clock = 18_000_000;
+    const clock = 18_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 2, cooldownMs: 5_000 });
     const key = "owner:owner-a:notion";
     const { store } = memoryStore();

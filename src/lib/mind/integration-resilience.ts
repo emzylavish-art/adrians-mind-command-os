@@ -17,7 +17,7 @@ export type BackoffOptions = {
   attempt: number;
   baseMs?: number;
   maxMs?: number;
-  /** Fraction of the base delay that may be added or removed, 0..0.5. */
+  /** Fraction of the base delay that may be added or removed, clamped to 0..1/3 so attempt ranges never overlap. */
   jitterRatio?: number;
   /** Injectable RNG in [0,1); defaults to Math.random. */
   rng?: () => number;
@@ -33,13 +33,17 @@ export const DEFAULT_JITTER_RATIO = 0.2;
  * later attempt is never scheduled sooner than an earlier one even with jitter.
  */
 export function adaptiveBackoffMs(options: BackoffOptions): number {
-  const base = Math.max(1, options.baseMs ?? DEFAULT_BACKOFF_BASE_MS);
-  const max = Math.max(base, options.maxMs ?? DEFAULT_BACKOFF_MAX_MS);
-  const ratio = Math.min(0.5, Math.max(0, options.jitterRatio ?? DEFAULT_JITTER_RATIO));
+  const requestedBase = options.baseMs ?? DEFAULT_BACKOFF_BASE_MS;
+  const base = Number.isFinite(requestedBase) ? Math.max(1, requestedBase) : DEFAULT_BACKOFF_BASE_MS;
+  const requestedMax = options.maxMs ?? DEFAULT_BACKOFF_MAX_MS;
+  const max = Number.isFinite(requestedMax) ? Math.max(base, requestedMax) : Math.max(base, DEFAULT_BACKOFF_MAX_MS);
+  const requestedRatio = options.jitterRatio ?? DEFAULT_JITTER_RATIO;
+  const ratio = Number.isFinite(requestedRatio) ? Math.min(1 / 3, Math.max(0, requestedRatio)) : DEFAULT_JITTER_RATIO;
   const rng = options.rng ?? Math.random;
   const attempt = Number.isFinite(options.attempt) ? Math.max(1, Math.min(30, Math.floor(options.attempt))) : 1;
   const exponential = Math.min(max, base * 2 ** (attempt - 1));
-  const sample = Math.min(1, Math.max(0, rng()));
+  const rawSample = rng();
+  const sample = Number.isFinite(rawSample) ? Math.min(1, Math.max(0, rawSample)) : 0.5;
   // sample in [0,1) -> multiplier in [1-ratio, 1+ratio]
   const jittered = exponential * (1 - ratio + sample * ratio * 2);
   return Math.max(0, Math.min(max, Math.round(jittered)));
@@ -57,8 +61,10 @@ export function retryAfterDelayMs(
   if (typeof header !== "string") return null;
   const value = header.trim();
   if (!value) return null;
-  const now = options.now ?? Date.now();
-  const maxMs = options.maxMs ?? 24 * 60 * 60_000;
+  const requestedNow = options.now ?? Date.now();
+  const now = Number.isFinite(requestedNow) ? requestedNow : Date.now();
+  const requestedMax = options.maxMs ?? 24 * 60 * 60_000;
+  const maxMs = Number.isFinite(requestedMax) ? Math.max(0, requestedMax) : 24 * 60 * 60_000;
   let delay: number;
   if (/^\d+(?:\.\d+)?$/.test(value)) delay = Number(value) * 1000;
   else if (/[A-Za-z]/.test(value)) {

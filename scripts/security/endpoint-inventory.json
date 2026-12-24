@@ -23,14 +23,20 @@
             "guardAuthenticator(request",
             "guardAccountMail(request",
             "accountPinEnabled",
-            "parsed.body.email !== session.user.email",
-            "session.user.id !== canonical.id"
+            "parsed.body.email !== session.user.email"
           ]
         },
         {
           "file": "src/lib/auth/server.ts",
           "requires": [
             "trustedOrigins"
+          ]
+        },
+        {
+          "file": "src/lib/auth/authenticator-policy.ts",
+          "requires": [
+            "sessionUserId !== canonicalUserId",
+            "Sign out before using a recovery code to sign in."
           ]
         }
       ]

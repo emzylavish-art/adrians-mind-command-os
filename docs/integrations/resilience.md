@@ -8,7 +8,7 @@ They do not execute retries. Every external action still requires an explicit ow
 
 | Helper | Behaviour |
 |---|---|
-| `adaptiveBackoffMs({ attempt, baseMs?, maxMs?, jitterRatio?, rng? })` | Exponential delay for a 1-based attempt with bounded symmetric jitter (default ±20%). Consecutive attempt ranges do not overlap. |
+| `adaptiveBackoffMs({ attempt, baseMs?, maxMs?, jitterRatio?, rng? })` | Exponential delay for a 1-based attempt with bounded symmetric jitter (default ±20%). Requested jitter is clamped to at most one third so consecutive attempt ranges cannot overlap, even if callers request 50%; non-finite base/ratio/max values fall back to finite defaults, a negative Retry-After cap cannot create a negative delay, and a non-finite injected RNG sample deterministically uses the midpoint. |
 | `retryAfterDelayMs(header, { now?, maxMs? })` | Parses delta-seconds (including decimals) or HTTP-dates into a bounded delay; returns `null` for unusable values so callers fall back to their own backoff instead of treating garbage as "retry now". |
 | `retryDelayMs({ attempt, retryAfterHeader, ... })` | The longer of the server's Retry-After and the local backoff. |
 | `circuitDecision(snapshot, key, options)` | Admits a call when closed, blocks while open, and admits exactly one half-open trial after the cooldown elapses. |

@@ -214,7 +214,7 @@ describe("xai adapter forwards Retry-After to the breaker", () => {
 
   it("extends the open cooldown to the server Retry-After on a 429", async () => {
     const { CircuitRegistry } = await import("./integration-resilience.ts");
-    let clock = 20_000_000;
+    const clock = 20_000_000;
     const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 600_000 });
     const env = { XAI_API_KEY: FAKE_INFERENCE };
     const limited = (async () => new Response(JSON.stringify({ error: "rate limited" }), { status: 429, headers: { "retry-after": "120" } })) as typeof fetch;

@@ -30,6 +30,15 @@ export function emptyScheduleDiscovery(): ScheduleDiscoveryState {
   return { settings: { ...EMPTY_SETTINGS }, index: [], suggestions: [], summaries: [], lastIndexedAt: null, lastReviewedAt: null, modelReviewedAt: null, modelReviewedFingerprint: null, modelStatus: "idle", modelName: null, modelError: null };
 }
 
+/** Shared fail-closed expiry boundary for both worker selection and review execution. */
+export function scheduleModelReviewWindowActive(settings: Pick<ScheduleDiscoverySettings, "expiresAt">, now: string): boolean {
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return false;
+  if (settings.expiresAt === null) return true;
+  const expiresAt = Date.parse(settings.expiresAt);
+  return Number.isFinite(expiresAt) && nowMs < expiresAt;
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -84,7 +93,10 @@ export function normalizeScheduleDiscovery(value: unknown): ScheduleDiscoverySta
     excludedChatIds: strings(rawSettings.excludedChatIds, 500),
     currentChatId: typeof rawSettings.currentChatId === "string" && rawSettings.currentChatId.trim() ? rawSettings.currentChatId.slice(0, 200) : null,
     reviewIntervalMinutes: Number.isInteger(rawSettings.reviewIntervalMinutes) ? Math.max(15, Math.min(1440, Number(rawSettings.reviewIntervalMinutes))) : 60,
-    expiresAt: boundedDate(rawSettings.expiresAt),
+    // An omitted/null expiry means unbounded; a malformed explicit expiry must
+    // not silently widen an owner's review window, so normalize it as expired.
+    expiresAt: rawSettings.expiresAt === null || rawSettings.expiresAt === undefined || rawSettings.expiresAt === ""
+      ? null : boundedDate(rawSettings.expiresAt) ?? new Date(0).toISOString(),
     timeZone: validTimeZone(rawSettings.timeZone) ? rawSettings.timeZone : "UTC",
     modelAssisted: rawSettings.modelAssisted === true,
     localOnly: rawSettings.localOnly !== false,
@@ -551,6 +563,17 @@ function refreshScheduleDiscoveryInternal(
     lastReviewedAt: reviewed ? now : state.lastReviewedAt,
   };
   return JSON.stringify(next) === JSON.stringify(ws.scheduleDiscovery) ? ws : { ...ws, scheduleDiscovery: next };
+}
+
+export const SCHEDULE_MODEL_REVIEW_RENEWAL_DAYS = 7;
+
+/** Explicit owner renewal starts a bounded one-week model-review window. */
+export function renewScheduleModelReview(ws: Workspace, now: string): Workspace {
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return ws;
+  return updateScheduleDiscoverySettings(ws, {
+    expiresAt: new Date(nowMs + SCHEDULE_MODEL_REVIEW_RENEWAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+  });
 }
 
 export function updateScheduleDiscoverySettings(ws: Workspace, patch: Partial<ScheduleDiscoverySettings>): Workspace {

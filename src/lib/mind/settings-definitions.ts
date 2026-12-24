@@ -5,25 +5,32 @@ import { FAILOVER_KEY, SPEAK_RATE_KEY, THEME_KEY } from "./settings-reset.ts";
 import { TRANSCRIPTS, VOICE_PREFS } from "./voice-preferences.ts";
 import { VOICE_STAGES_KEY } from "./voice/provider-selection.ts";
 import { VOICE_SETTINGS_KEY } from "./voice/settings.ts";
+import { NOTIFICATION_PREFERENCES_KEY } from "./notifications.ts";
+import { GROK_MODEL_STORAGE_KEY, LOGIC_ROUTE_STORAGE_KEY, MODEL_TIER_STORAGE_KEY, PROVIDER_STORAGE_KEY } from "./logic-routes.ts";
+import { MODEL_CONTROLS_KEY } from "./model-tiers.ts";
 /**
  * Shared metadata for existing preference stores. This registry describes
  * ownership and persistence; it is not itself a settings store or a claim
  * that every setting in the application has been inventoried.
  */
-export type SettingOwnerScope = "account-browser" | "browser-device";
-export type SettingPersistence = "account-preferences" | "local-storage";
+export type SettingOwnerScope = "account-browser" | "browser-device" | "account-server";
+export type SettingPersistence = "account-preferences" | "local-storage" | "server-record" | "server-file";
 export type SettingSensitivity = "ordinary" | "sensitive";
+/** Existing storage availability; descriptive only and never a sync instruction. */
+export type SettingAvailability = "browser-local" | "account-server" | "host-local";
+export type SettingCategory = "appearance" | "accessibility" | "voice" | "model-routing" | "providers" | "notifications" | "browser" | "resources" | "skills" | "account-security" | "memory-context" | "schedules" | "data-retention";
 
 export type SettingDefinition = Readonly<{
   id: string;
   label: string;
-  category: "appearance" | "accessibility" | "voice";
+  category: SettingCategory;
   ownerScope: SettingOwnerScope;
   persistence: SettingPersistence;
   /** Logical key passed to the adapter; account preferences get owner-prefixed at runtime. */
   storageKey: string;
   schemaVersion: number;
-  crossDeviceSync: false;
+  /** Existing storage visibility, not a sync mechanism or instruction. */
+  availability: SettingAvailability;
   sensitivity: SettingSensitivity;
   ownerModule: string;
   runtimeContract: string;
@@ -32,11 +39,14 @@ export type SettingDefinition = Readonly<{
 }>;
 
 /**
- * First verified slice of settings metadata. `account-browser` means the key is
- * namespaced by owner in this browser, not synchronized across devices.
+ * Verified slice of settings metadata. `account-browser` means the key is
+ * namespaced by owner in this browser; `browser-local` describes that boundary.
  * `browser-device` means a raw localStorage key shared by browser profiles using
- * this origin; it is not account-isolated. Entries must not be used to migrate
- * data until an explicit ownership/precedence plan exists.
+ * this origin; it is not account-isolated. `account-server` means an existing
+ * owner-scoped server record/file; its availability on other devices is the
+ * existing API/host behavior, not a sync layer created by this registry. Each
+ * availability value describes the existing read/store boundary only. Entries must
+ * not be used to migrate data until an explicit ownership/precedence plan exists.
  */
 export const SETTINGS_DEFINITIONS = [
   {
@@ -47,7 +57,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "account-preferences",
     storageKey: INTERFACE_KEY,
     schemaVersion: 2,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/interface-preferences.ts",
     runtimeContract: "readInterface",
@@ -61,7 +71,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "account-preferences",
     storageKey: ACCESSIBILITY_KEY,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/accessibility-preferences.ts",
     runtimeContract: "readAccessibility",
@@ -76,25 +86,11 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: THEME_KEY,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/settings-reset.ts",
     runtimeContract: "command-app theme initializer",
     notes: "Raw localStorage value drives data-theme dark/light/system; it is not owner-namespaced.",
-  },
-  {
-    id: "appearance.failover",
-    label: "Application appearance failover",
-    category: "appearance",
-    ownerScope: "browser-device",
-    persistence: "local-storage",
-    storageKey: FAILOVER_KEY,
-    schemaVersion: 1,
-    crossDeviceSync: false,
-    sensitivity: "ordinary",
-    ownerModule: "src/lib/mind/settings-reset.ts",
-    runtimeContract: "resetAppearance",
-    notes: "Raw localStorage value used by the existing appearance reset contract; included to avoid implying THEME_KEY is the whole reset group.",
   },
   {
     id: "os.theme",
@@ -104,7 +100,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: "adrian:os-theme",
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/components/mind/os-shell-events.ts",
     runtimeContract: "readOsTheme",
@@ -118,7 +114,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: "adrian:os-contrast",
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/components/mind/os-shell-events.ts",
     runtimeContract: "hydrateOsAccessibility",
@@ -133,7 +129,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: "adrian:os-motion",
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/components/mind/os-shell-events.ts",
     runtimeContract: "hydrateOsAccessibility",
@@ -148,7 +144,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: MOTION_KEY,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/apple-motion.ts",
     runtimeContract: "readMotionChoice",
@@ -163,7 +159,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: SPEAK_RATE_KEY,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/settings-reset.ts",
     runtimeContract: "resetVoice / voice settings reader",
@@ -177,7 +173,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "account-preferences",
     storageKey: VOICE_PREFS,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/voice-preferences.ts",
     runtimeContract: "readVoicePreferences / command-app updateDictationPreferences",
@@ -191,7 +187,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "account-preferences",
     storageKey: TRANSCRIPTS,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "sensitive",
     ownerModule: "src/lib/mind/voice-preferences.ts",
     runtimeContract: "recordDictation / readTranscripts / DictationSettings clear action",
@@ -205,7 +201,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "account-preferences",
     storageKey: VOICE_STAGES_KEY,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/voice/provider-selection.ts",
     runtimeContract: "loadVoiceStages / VoiceProviderSettings",
@@ -220,7 +216,7 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "local-storage",
     storageKey: "amcos.voice.route.v1:{encoded-owner}",
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "ordinary",
     ownerModule: "src/lib/mind/voice/route-preferences.ts",
     runtimeContract: "readVoiceRoutePreferences / writeVoiceRoutePreferences / HandyDictation",
@@ -235,13 +231,330 @@ export const SETTINGS_DEFINITIONS = [
     persistence: "account-preferences",
     storageKey: VOICE_SETTINGS_KEY,
     schemaVersion: 1,
-    crossDeviceSync: false,
+    availability: "browser-local",
     sensitivity: "sensitive",
     ownerModule: "src/lib/mind/voice/settings.ts",
     runtimeContract: "loadVoiceSettings / saveVoiceSettings / SpeakStage",
     notes: "Owner-namespaced through account preferences. Contains an audio source and microphone device ID; the repository explicitly marks several saved fields unused until live voice support is available.",
   },
+  {
+    id: "model.provider-selection",
+    label: "Primary chat provider selection",
+    category: "model-routing",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: PROVIDER_STORAGE_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/logic-routes.ts",
+    runtimeContract: "readSelection / writeSelection / command-app chat request assembly",
+    notes: "One component of the account-browser chat route selection. Provider readiness is resolved separately; selection does not establish credentials or authorization to use a paid route.",
+  },
+  {
+    id: "model.tier-selection",
+    label: "Chat model tier selection",
+    category: "model-routing",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: MODEL_TIER_STORAGE_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/logic-routes.ts",
+    runtimeContract: "readSelection / writeSelection / model-tiers route resolution",
+    notes: "Stored separately from provider, logic route, and selected Grok model; malformed or unsupported tier values use the existing reader default.",
+  },
+  {
+    id: "model.logic-route-selection",
+    label: "Astra, Sol, or Luna route selection",
+    category: "model-routing",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: LOGIC_ROUTE_STORAGE_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/logic-routes.ts",
+    runtimeContract: "readSelection / writeSelection / readinessFromProviderStatus",
+    notes: "Separate selected route key; server readiness/status controls whether a selected route may send. Route selection never implies a live authentication.",
+  },
+  {
+    id: "model.grok-model-selection",
+    label: "Selected Grok model",
+    category: "model-routing",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: GROK_MODEL_STORAGE_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/logic-routes.ts",
+    runtimeContract: "readSelection / writeSelection / command-app requestedModel assembly",
+    notes: "Only retained by the existing selection writer for a Grok route without a separate logic route. Provider/catalog validation occurs later; this key does not contain credentials.",
+  },
+  {
+    id: "model.failover-policy",
+    label: "Model-route failover policy",
+    category: "model-routing",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: FAILOVER_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/components/mind/command-app.tsx",
+    runtimeContract: "command-app failoverPolicy / resetAppearance reset grouping",
+    notes: "This logical key is owner-namespaced through accountPreferences. settings-reset groups it with appearance reset values, but its runtime effect is model-route fallback, not appearance. No server sync is added.",
+  },
+  {
+    id: "model.response-controls",
+    label: "Answer token budget and reasoning effort",
+    category: "model-routing",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: MODEL_CONTROLS_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/model-tiers.ts",
+    runtimeContract: "loadModelControls / ModelResponseSettings / chatTurnBody",
+    notes: "Owner-browser preference for the next supported request. It is not the server spending policy, and reasoning effort is sent only for supported selected models.",
+  },
+  {
+    id: "providers.custom-connections",
+    label: "Custom provider credentials and model defaults",
+    category: "providers",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_ai_providers(user_id, id)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/ai-provider-config.server.ts",
+    runtimeContract: "listAiProviders / saveAiProvider / server provider dispatch",
+    notes: "Credentials are encrypted in the owner-scoped SQL record and redacted from public provider summaries. The server-backed account record remains authoritative; registry metadata adds no sync path.",
+  },
+  {
+    id: "providers.ai-hub-guardrails",
+    label: "AI Hub paid opt-in and fallback rules",
+    category: "providers",
+    ownerScope: "account-server",
+    persistence: "server-file",
+    storageKey: "mind-ai-hub-guardrails/{sha256(ownerId)}.json",
+    schemaVersion: 1,
+    availability: "host-local",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/ai-hub-policy.server.ts",
+    runtimeContract: "loadAiHubGuardrails / saveAiHubGuardrails / createRoadmapAiHubRouter",
+    notes: "Owner-hashed host-local file, not PostgreSQL and not the unused aiHubGuardrailsKey localStorage-shaped helper. Cross-instance durability is not established; this descriptive entry does not add server replication.",
+  },
+  {
+    id: "notifications.inbox-preferences",
+    label: "Inbox event filters and quiet hours",
+    category: "notifications",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: NOTIFICATION_PREFERENCES_KEY,
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/notifications.ts",
+    runtimeContract: "readNotificationPreferences / workspaceNotices / useWorkspaceInbox",
+    notes: "Controls the local workspace inbox and open-browser alerts, not push/email enrollment. Quiet hours use this device's current time zone; important approvals/errors remain visible.",
+  },
+  {
+    id: "notifications.background-delivery",
+    label: "Background push and account-email delivery consent",
+    category: "notifications",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_notification_target(user_id, channel, device_id, preferences)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/notification-delivery.server.ts",
+    runtimeContract: "updateNotificationDelivery / runNotificationPass / mayDisplayScheduledPush",
+    notes: "Explicit server-side channel consent and versioned preferences; push targets are per owner/device, while email is account-scoped. Browser registration/suppression markers remain device-local. No new sync or delivery guarantee is introduced.",
+  },
+  {
+    id: "browser.website-permissions",
+    label: "Personal website-opening permissions",
+    category: "browser",
+    ownerScope: "account-browser",
+    persistence: "local-storage",
+    storageKey: "amcos.browser-permissions.v1.{encoded-owner}",
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/browser-permissions.ts",
+    runtimeContract: "parseBrowserPreferences / websitePermission / authorizeBrowserAction",
+    notes: "Direct owner-keyed localStorage, not AccountPreferencesProvider. Allowing a personal-browser handoff never authorizes agent inspection, download, or submission on the site.",
+  },
+  {
+    id: "resources.resource-governor-policy",
+    label: "Provider-call, concurrency, token, and estimated-cost policy",
+    category: "resources",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_resource_policy(owner_id)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "ordinary",
+    ownerModule: "src/lib/mind/resource-governor.server.ts",
+    runtimeContract: "getResourcePolicy / saveResourcePolicy / reserveResourceOperation",
+    notes: "Server account policy gates integrated reservation paths. ResourceSettings reads the API but is not currently mounted by command-app; visible dispatch/financial policy controls are separate stores. Prices/settlements are estimates or reported usage, not verified invoices.",
+  },
+  {
+    id: "skills.visible-activation",
+    label: "Visible built-in skill enablement",
+    category: "skills",
+    ownerScope: "account-browser",
+    persistence: "account-preferences",
+    storageKey: "amcos.skills.v1",
+    schemaVersion: 1,
+    availability: "browser-local",
+    sensitivity: "ordinary",
+    ownerModule: "src/components/mind/command-app.tsx",
+    runtimeContract: "Skills view enabledSkills / collectAccountSkillApplications / skill plan selection",
+    notes: "Visible toggles use the owner-scoped account preference adapter. They are not backed by the currently unreferenced skill-preferences.ts schema-2 helper or the separate server skill-instruction preferences; tool permissions remain independent.",
+  },
+  {
+    id: "security.session-management",
+    label: "Verified sessions and session revocation",
+    category: "account-security",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "Better Auth session adapter (owner-scoped listSessions / revokeSession)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/routes/api/mind/sessions.ts",
+    runtimeContract: "GET/POST /api/mind/sessions / SessionCenter",
+    notes: "Server provider owns session rows. Adrian exposes only owner-filtered metadata and does not return tokens; revocation excludes the current session. If the provider cannot enumerate sessions, the UI reports that limitation rather than inventing a device list.",
+  },
+  {
+    id: "security.session-revocation-pin",
+    label: "PIN gate for revoking other sessions",
+    category: "account-security",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_account_pin(user_id)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/auth/account-pin.server.ts",
+    runtimeContract: "accountPinEnabled / authorizeAccountPin / saveAccountPin via /api/mind/sessions",
+    notes: "Stores a salted scrypt verifier derived with the server secret, never the entered PIN. The PIN gates revoking other sessions only; password reauthentication, management rate limits, five-failure lockout, and current-session exclusion remain separate controls.",
+  },
+  {
+    id: "security.passkeys",
+    label: "Passkey enrollment and removal",
+    category: "account-security",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "passkey(userId) via Better Auth adapter",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/components/mind/passkey-settings.tsx + src/lib/auth/passkey-policy.ts",
+    runtimeContract: "authClient.passkey.addPasskey / listUserPasskeys / deletePasskey / passkeyAccess",
+    notes: "Passkey plugin is enabled only when origin and schema gates pass. Enrollment/removal requires a fresh sign-in; the UI verifies actions against a refreshed owner list. Device-bound private key material is not a browser preference or exported by this registry.",
+  },
+  {
+    id: "security.password-authenticator",
+    label: "Password TOTP authenticator and recovery codes",
+    category: "account-security",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "user.twoFactorEnabled; twoFactor(userId) via Better Auth adapter",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/components/mind/authenticator-settings.tsx + src/lib/auth/server.ts",
+    runtimeContract: "authClient.twoFactor.enable / verifyTotp / disable",
+    notes: "Available only for password-authenticated accounts when the two-factor schema/plugin is ready. Enabling requires the current password and explicit TOTP confirmation; disabling also requires the password. Setup secret and one-time recovery codes are displayed to the owner and held in component state, not saved as settings by this UI.",
+  },
+  {
+    id: "security.email-verification-and-password-recovery",
+    label: "Account email verification and password reset delivery",
+    category: "account-security",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "user(email, emailVerified); Better Auth verification records",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/components/mind/session-center.tsx + src/lib/auth/server.ts + src/lib/auth/account-mail.server.ts",
+    runtimeContract: "SessionCenter.verifyEmail / Better Auth sendVerificationEmail and sendResetPassword callbacks",
+    notes: "Recovery email is the account's own verified login address, not an alternate contact. Verification tokens expire in 30 minutes; password-reset tokens in 15 minutes, and successful password reset revokes sessions. Email delivery depends on configured sender credentials; the UI/server acknowledgment is not proof of inbox delivery.",
+  },
+  {
+    id: "memory.account-privacy-suspension",
+    label: "Account-wide saved-context suspension",
+    category: "memory-context",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_memory_policy(user_id)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/memory/policy.server.ts",
+    runtimeContract: "MemoryPrivacyControl / readOwnerMemoryPolicy / applyOwnerMemoryPolicy / assertOwnerMemoryDispatch",
+    notes: "Revisioned owner record is read on each dispatch and fails closed when unavailable. Suspension strips saved memory, bot knowledge and project context from new sends; the final dispatch guard stops a request assembled before a concurrent suspension. Existing notes and per-chat choices remain saved.",
+  },
+  {
+    id: "schedules.discovery-settings",
+    label: "Conversation schedule-discovery scope and model settings",
+    category: "schedules",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_snapshot(user_id).payload.scheduleDiscovery; amcos.workspace.v1.u.{encoded-owner} [embedded field]",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/components/mind/schedule-discovery-panel.tsx + src/lib/mind/schedule-intelligence.ts",
+    runtimeContract: "normalizeScheduleDiscovery / updateScheduleDiscoverySettings / ScheduleDiscoveryPanel",
+    notes: "Settings and derived conversation summaries, excerpts and message IDs live inside the existing owner workspace snapshot and browser workspace copy. Scope defaults to disabled, model-assisted review defaults off, and localOnly defaults true; selecting a remote review provider is explicit. This registry creates no schedule-setting store or synchronization path.",
+  },
+  {
+    id: "data-retention.usage-receipts",
+    label: "Saved usage-receipt retention",
+    category: "data-retention",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_usage_ledger(user_id, operation_id, stage)",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/usage-ledger.server.ts",
+    runtimeContract: "UsageHistory reviewRetention / previewUsageRetention / deleteUsageBefore",
+    notes: "Receipts omit prompts, credentials, account labels and response text. There is no automatic deletion: the owner previews a UTC cutoff and confirms each bounded batch (up to 1,000 rows). This action deletes usage receipts only, not turn receipts or schedule state.",
+  },
+  {
+    id: "data-retention.workspace-deletion-markers",
+    label: "Workspace deletion markers",
+    category: "data-retention",
+    ownerScope: "account-server",
+    persistence: "server-record",
+    storageKey: "mind_snapshot(user_id).payload.deletedChatIds / deletedMemoryIds / deletedFileIds",
+    schemaVersion: 1,
+    availability: "account-server",
+    sensitivity: "sensitive",
+    ownerModule: "src/lib/mind/workspace.ts + src/lib/mind/workspace-changes.ts + src/lib/mind/data-retention.ts",
+    runtimeContract: "removeConversations / deleteMemory / deleteFile / applyWorkspaceChanges / verifyDeletionAcknowledgement",
+    notes: "Deleting an active conversation, memory or Library entry removes it from the workspace and adds an ID tombstone so stale merges cannot resurrect it. The retention center verifies only that the current managed server snapshot has the marker and lacks the record; this is not hard account deletion or proof of backup, offline-device, export, or provider erasure.",
+  },
 ] as const satisfies readonly SettingDefinition[];
+
+// This registry is a shared contract, not a mutable settings store. Freeze the
+// public definitions at runtime as well as at the TypeScript type level so a
+// consumer cannot silently rewrite metadata for later readers.
+for (const definition of SETTINGS_DEFINITIONS) {
+  if ("overlaps" in definition && definition.overlaps) Object.freeze(definition.overlaps);
+  Object.freeze(definition);
+}
+Object.freeze(SETTINGS_DEFINITIONS);
 
 const definitionsById: ReadonlyMap<string, SettingDefinition> = new Map<string, SettingDefinition>(SETTINGS_DEFINITIONS.map((definition) => [definition.id, definition]));
 
@@ -250,5 +563,6 @@ export function getSettingDefinition(id: string): SettingDefinition | undefined 
 }
 
 export function listSettingDefinitions(category?: SettingDefinition["category"]): readonly SettingDefinition[] {
-  return category ? SETTINGS_DEFINITIONS.filter((definition) => definition.category === category) : SETTINGS_DEFINITIONS;
+  if (!category) return SETTINGS_DEFINITIONS;
+  return Object.freeze(SETTINGS_DEFINITIONS.filter((definition) => definition.category === category));
 }

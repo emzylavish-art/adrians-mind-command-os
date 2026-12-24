@@ -24,10 +24,17 @@ function job(partial: Partial<ScheduleJob> & Pick<ScheduleJob, "id" | "name" | "
   };
 }
 
-function db(initial: { userId: string; ws: Workspace }[]) {
+function db(initial: { userId: string; ws: Workspace }[], memoryPolicy: "active" | "suspended" | "unavailable" = "active") {
   const snaps = new Map(initial.map((item) => [item.userId, JSON.stringify(item.ws)]));
+  let memoryPolicyReads = 0;
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const text = strings.join(" ");
+    if (text.includes("from mind_memory_policy")) {
+      memoryPolicyReads++;
+      if (memoryPolicy === "unavailable") throw new Error("fixture storage unavailable");
+      if (memoryPolicy === "suspended") return [{ suspended: true, revision: 1, updated_at: "2026-12-12T11:00:00.000Z" }];
+      return [];
+    }
     if (text.includes("select user_id")) return [...snaps.entries()].map(([user_id, payload]) => ({ user_id, payload }));
     if (text.includes("select payload")) return [{ payload: snaps.get(String(values[0])) }];
     if (text.includes("insert into mind_snapshot") && values.length > 1) snaps.set(String(values[0]), String(values[1]));
@@ -37,7 +44,24 @@ function db(initial: { userId: string; ws: Workspace }[]) {
   sql.query = async <T = Record<string, unknown>>(query: string): Promise<T[]> =>
     (query.includes("select halted from mind_control") ? [{ halted: false }] : []) as T[];
   sql.transaction = async (fn) => fn(sql);
-  return { sql, snaps };
+  return { sql, snaps, get memoryPolicyReads() { return memoryPolicyReads; } };
+}
+
+function scheduleReviewWorkspace(): Workspace {
+  const workspace = emptyWorkspace();
+  const at = "2026-12-12T12:00:00.000Z";
+  const chatId = "schedule-review-chat";
+  const messageId = "schedule-review-message";
+  workspace.chats.push({
+    id: chatId, title: "Dentist", memory: "off", temporary: false, autonomy: "ask", projectId: null,
+    messages: [{ id: messageId, role: "user", content: "Tomorrow I must call the dentist to confirm my appointment.", at }],
+    retrievalLog: [],
+  });
+  const state = emptyScheduleDiscovery();
+  state.settings = { ...state.settings, scope: "all", modelAssisted: true, localOnly: true };
+  state.index = [{ chatId, messageId, projectId: null, messageAt: at, contentHash: "a".repeat(64), indexedAt: at }];
+  workspace.scheduleDiscovery = state;
+  return workspace;
 }
 
 describe("worker pass", () => {
@@ -57,6 +81,29 @@ describe("worker pass", () => {
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:00:00.000Z"), true);
   });
 
+  it("scheduled model review fails closed on suspended or unavailable owner memory policy before HTTP dispatch", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalUrl = process.env.LOCAL_MODEL_URL;
+    const originalModel = process.env.OLLAMA_MODEL;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => { fetchCalls++; return new Response("{}", { status: 503 }); }) as typeof fetch;
+    process.env.LOCAL_MODEL_URL = "http://127.0.0.1:11434/api/generate";
+    process.env.OLLAMA_MODEL = "adrian-local-fixture";
+    try {
+      for (const policy of ["suspended", "unavailable"] as const) {
+        const store = db([{ userId: "schedule-owner", ws: scheduleReviewWorkspace() }], policy);
+        const result = await runLocalSchedulePass(store.sql, "2026-12-12T12:00:00.000Z", "review-worker", async () => "off");
+        assert.equal(result.modelReviewsAttempted, 1, "the eligible review reaches its final authorization boundary");
+        assert.equal(store.memoryPolicyReads, 1);
+        assert.equal(fetchCalls, 0, "saved conversation excerpts must not reach the provider when privacy is suspended or unreadable");
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalUrl === undefined) delete process.env.LOCAL_MODEL_URL; else process.env.LOCAL_MODEL_URL = originalUrl;
+      if (originalModel === undefined) delete process.env.OLLAMA_MODEL; else process.env.OLLAMA_MODEL = originalModel;
+    }
+  });
+
   it("stops model-assisted review when the owner-configured persistence window expires", () => {
     const state = emptyScheduleDiscovery();
     state.settings.scope = "all_non_archived";
@@ -67,6 +114,7 @@ describe("worker pass", () => {
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T09:59:59.999Z"), true);
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:00:00.000Z"), false);
     assert.equal(scheduleModelReviewDue(state, "2026-12-13T10:15:00.000Z"), false);
+    assert.equal(scheduleModelReviewDue(state, "invalid-clock"), false, "invalid worker clocks fail closed");
   });
 
   it("refuses local execution without shared transactions before reading or changing owner state", async () => {

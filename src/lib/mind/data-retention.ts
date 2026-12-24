@@ -65,9 +65,19 @@ export async function clearLocalRetention(ownerId: string, targets: LocalRetenti
 export function verifyDeletionAcknowledgement(local: Workspace, server: Workspace | null) {
   const chats = local.deletedChatIds ?? [];
   const memories = local.deletedMemoryIds ?? [];
+  const files = local.deletedFileIds ?? [];
   const serverChats = new Set(server?.deletedChatIds ?? []);
   const serverMemories = new Set(server?.deletedMemoryIds ?? []);
+  const serverFiles = new Set(server?.deletedFileIds ?? []);
   const confirmedChatIds = chats.filter((id) => serverChats.has(id) && !server?.chats.some((chat) => chat.id === id));
   const confirmedMemoryIds = memories.filter((id) => serverMemories.has(id) && !server?.memories.some((note) => note.id === id));
-  return { locallyRemoved: chats.length + memories.length, confirmedChatIds, confirmedMemoryIds, pendingChatIds: chats.filter((id) => !confirmedChatIds.includes(id)), pendingMemoryIds: memories.filter((id) => !confirmedMemoryIds.includes(id)), scope: "Current managed server snapshot only. Offline devices, exports, backups and provider retention are not verified by this check." };
+  const confirmedFileIds = files.filter((id) => serverFiles.has(id) && !server?.files.some((file) => file.id === id));
+  return {
+    locallyRemoved: chats.length + memories.length + files.length,
+    confirmedChatIds, confirmedMemoryIds, confirmedFileIds,
+    pendingChatIds: chats.filter((id) => !confirmedChatIds.includes(id)),
+    pendingMemoryIds: memories.filter((id) => !confirmedMemoryIds.includes(id)),
+    pendingFileIds: files.filter((id) => !confirmedFileIds.includes(id)),
+    scope: "Current managed server snapshot only. Offline devices, exports, backups and provider retention are not verified by this check.",
+  };
 }

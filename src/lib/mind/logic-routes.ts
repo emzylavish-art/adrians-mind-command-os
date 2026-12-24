@@ -195,7 +195,7 @@ export type StoredSelection = {
   logicRoute: LogicRouteId | null;
 };
 
-const GROK_MODEL_STORAGE_KEY = "amcos.grokModel.v1";
+export const GROK_MODEL_STORAGE_KEY = "amcos.grokModel.v1";
 
 export function readStoredProvider(raw: string | null): string {
   if (isLogicRouteId(raw)) return raw;

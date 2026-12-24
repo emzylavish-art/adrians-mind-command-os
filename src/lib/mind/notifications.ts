@@ -2,6 +2,7 @@ import type { Workspace } from "./types.ts";
 
 export type WorkspaceNotice = { id: string; title: string; detail: string; at: string; urgent: boolean; channels?: ("push" | "email")[]; view: "runs" | "scheduled" | "activity" | "research" | "chat"; target: string; messageId?: string; group?: string; occurrences?: number };
 export type NotificationPreferences = { completedRuns: boolean; activity: boolean; research?: boolean; media?: boolean; quietStart: number | null; quietEnd: number | null };
+export const NOTIFICATION_PREFERENCES_KEY = "notifications.preferences.v1";
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = { completedRuns: true, activity: true, research: true, media: true, quietStart: null, quietEnd: null };
 
 /** Stable resource/event identities deduplicate repeated polling snapshots. */
@@ -70,7 +71,7 @@ export function notificationIds(storage: Pick<Storage, "getItem">, key: string):
 
 export function readNotificationPreferences(storage: Pick<Storage, "getItem">): NotificationPreferences {
   try {
-    const value = JSON.parse(storage.getItem("notifications.preferences.v1") ?? "null");
+    const value = JSON.parse(storage.getItem(NOTIFICATION_PREFERENCES_KEY) ?? "null");
     if (!value || typeof value !== "object" || Array.isArray(value)) return DEFAULT_NOTIFICATION_PREFERENCES;
     const hour = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 24 ? n : null;
     return { completedRuns: value.completedRuns !== false, activity: value.activity !== false,

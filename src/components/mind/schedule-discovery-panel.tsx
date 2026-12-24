@@ -3,7 +3,7 @@ import type { Workspace, ScheduleDiscoveryScope } from "@/lib/mind/types";
 import { addReminderSchedule } from "@/lib/mind/fleet";
 import { conversationSharePath } from "@/lib/mind/conversation-actions";
 import {
-  normalizeScheduleDiscovery, refreshScheduleDiscovery, scheduleDateTimeInput, scheduleDateTimeToIso,
+  normalizeScheduleDiscovery, refreshScheduleDiscovery, renewScheduleModelReview, scheduleDateTimeInput, scheduleDateTimeToIso,
   setScheduleSuggestionStatus, updateScheduleDiscoverySettings,
 } from "@/lib/mind/schedule-intelligence";
 
@@ -119,7 +119,10 @@ export function ScheduleDiscoveryPanel({ ws, setWs, activeChatId, onAskAdrian }:
       </label>
       {state.settings.expiresAt ? <p role="status" className="mt-2 text-xs text-muted">
         Review window {Date.parse(state.settings.expiresAt) <= Date.now() ? "expired" : "ends"} {new Date(state.settings.expiresAt).toLocaleString()}.
-        {Date.parse(state.settings.expiresAt) <= Date.now() ? " Model-assisted reviews are stopped until renewed in Command Nexus." : ""}
+        {Date.parse(state.settings.expiresAt) <= Date.now() ? <>
+          <span> Model-assisted reviews are stopped. Existing summaries and suggestions are retained; deterministic indexing continues under the selected scope.</span>
+          {state.settings.modelAssisted && state.settings.scope !== "disabled" ? <button type="button" className="ml-2 min-h-9 rounded border border-line px-2 font-medium" onClick={() => setWs(prev => renewScheduleModelReview(prev, new Date().toISOString()))}>Renew model review for 7 days</button> : null}
+        </> : null}
       </p> : null}
       {state.settings.modelAssisted ? <>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">

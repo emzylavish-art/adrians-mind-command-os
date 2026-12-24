@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyScheduleDiscovery } from "./schedule-intelligence.ts";
-import { modelAssistScheduleDiscovery } from "./schedule-intelligence-model.server.ts";
+import { modelAssistScheduleDiscovery as runModelAssistScheduleDiscovery } from "./schedule-intelligence-model.server.ts";
 import type { Chat, Workspace } from "./types.ts";
 
 const now = "2026-12-12T12:00:00.000Z";
@@ -32,8 +32,107 @@ function modelReply(suggestions: unknown[]) {
 function routeSuccess(text: string) {
   return async () => ({ ok: true, text }) as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
 }
+function modelAssistScheduleDiscovery(
+  workspace: Parameters<typeof runModelAssistScheduleDiscovery>[0],
+  at: string,
+  env: Parameters<typeof runModelAssistScheduleDiscovery>[2],
+  dependencies: Parameters<typeof runModelAssistScheduleDiscovery>[3] = {},
+) {
+  return runModelAssistScheduleDiscovery(workspace, at, env, {
+    ...dependencies,
+    authorizeSavedContext: dependencies.authorizeSavedContext ?? (async () => ({ ok: true })),
+  });
+}
 
+test("model review execution enforces expiry even when called outside worker candidate selection", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings.expiresAt = now;
+  let routed = false;
+  const result = await modelAssistScheduleDiscovery(workspace, now, { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local" }, {
+    isLocal: () => true,
+    route: async () => {
+      routed = true;
+      return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.equal(routed, false, "expired owner window must prevent provider invocation");
+  assert.equal(result.changed, false);
+  assert.equal(result.state.modelReviewedAt, null);
+  const noExpiryWorkspace = { ...workspace, scheduleDiscovery: { ...workspace.scheduleDiscovery!, settings: { ...workspace.scheduleDiscovery!.settings, expiresAt: null } } };
+  const invalidClock = await modelAssistScheduleDiscovery(noExpiryWorkspace, "invalid-clock", {}, {
+    route: async () => { routed = true; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(invalidClock.changed, false, "invalid clock must fail closed at the execution boundary");
+  assert.equal(routed, false);
+});
 
+test("model-assisted schedule discovery fails closed without an explicit memory policy authorizer", async () => {
+  const workspace = workspaceWithMessages();
+  let routeCalls = 0;
+  const result = await runModelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    route: async () => { routeCalls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(routeCalls, 0);
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+  assert.deepEqual(result.state, workspace.scheduleDiscovery);
+});
+
+test("model-assisted schedule discovery fails closed when account memory privacy is suspended", async () => {
+  const workspace = workspaceWithMessages();
+  let routeCalls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    authorizeSavedContext: async () => ({ ok: false, error: "suspended" }),
+    route: async () => { routeCalls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(routeCalls, 0);
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+  assert.deepEqual(result.state, workspace.scheduleDiscovery);
+});
+
+test("model-assisted schedule discovery fails closed when account memory policy storage is unavailable", async () => {
+  const workspace = workspaceWithMessages();
+  let routeCalls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    authorizeSavedContext: async () => { throw new Error("private driver details"); },
+    route: async () => { routeCalls++; return { ok: true, text: modelReply([]) } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>; },
+  });
+  assert.equal(routeCalls, 0);
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+  assert.deepEqual(result.state, workspace.scheduleDiscovery);
+});
+
+test("model-assisted schedule fallback rechecks account memory privacy before every provider request", async () => {
+  const workspace = workspaceWithMessages();
+  workspace.scheduleDiscovery!.settings.fallbackModels = ["adrian-local-fallback"];
+  let policyChecks = 0;
+  let routeCalls = 0;
+  const result = await modelAssistScheduleDiscovery(workspace, now, {
+    LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate", OLLAMA_MODEL: "adrian-local",
+  }, {
+    isLocal: () => true,
+    authorizeSavedContext: async () => ++policyChecks === 1 ? { ok: true } : { ok: false, error: "suspended after first attempt" },
+    route: async () => {
+      routeCalls++;
+      return { ok: false, error: "temporary provider failure" } as Awaited<ReturnType<typeof import("./provider-call.ts").routeSelectedModel>>;
+    },
+  });
+  assert.equal(policyChecks, 2);
+  assert.equal(routeCalls, 1, "the fallback must not receive saved conversation context after suspension");
+  assert.equal(result.changed, false);
+  assert.equal(result.inputFingerprint, null);
+});
 
 test("model review uses conversation summaries to retain older cross-chat source messages", async () => {
   const workspace = workspaceWithMessages();
