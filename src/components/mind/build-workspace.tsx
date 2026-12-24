@@ -23,7 +23,7 @@ import { readSavedSpeechPace } from "@/lib/mind/voice/stage-routing";
 import type { ModelTier, ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import type { ImageAttachment } from "@/lib/mind/media";
 import { ComposerMore, MenuCluster, menuChip } from "@/components/mind/menu-material";
-import { ComposerQueue } from "@/components/mind/composer-queue";
+import { ComposerQueue, queueRemovalMatches } from "@/components/mind/composer-queue";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedMessage, type CueAttachments, type CuedFile } from "@/lib/mind/message-cue";
 import { approvedPlan, canQueuePlan, type QueuedPlanApproval } from "@/lib/mind/kimi/queued-plan";
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
@@ -1032,14 +1032,14 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     });
     return saved && accepted;
   }
-  const taskQueue = <ComposerQueue title="Work and Build queue" items={armedPlan ? queuedTaskRows.map(row => row.id === armedPlan ? { ...row, paused: false } : row) : queuedTaskRows}
+  const taskQueue = <ComposerQueue scopeToken={JSON.stringify([props.ownerId, projectId])} title="Work and Build queue" items={armedPlan ? queuedTaskRows.map(row => row.id === armedPlan ? { ...row, paused: false } : row) : queuedTaskRows}
     renderFollowUp={renderPlanApproval}
     deviceTransfer={props.ownerId && props.deviceQueueEnabled && draftHydrated ? { owner: props.ownerId, scope: { kind: "work", id: projectId }, receive: receiveDeviceTask } : undefined}
     description="Tasks wait in this project. Move one to the composer to review its branch, workspace and action before submitting."
     canQueue={Boolean(props.ownerId && draftHydrated && !props.halted && (prompt.trim() || props.composer?.staged || props.composer?.images.length))}
     canRestore={canRestoreTask && draftHydrated && Boolean(props.ownerId)}
     onQueue={queueTask}
-    onRemove={id => { revokePlanApproval(id); return setQueuedTasks(previous => dropCued(readCue(previous), id)); }}
+    onRemove={expected => { let matched = false; const saved = setQueuedTasks(previous => { const rows = readCue(previous); if (!queueRemovalMatches(expected, rows.find(row => row.id === expected.id))) return previous; matched = true; revokePlanApproval(expected.id); return dropCued(rows, expected.id); }); return matched && saved; }}
     onMove={(id, offset) => setQueuedTasks(previous => moveCued(readCue(previous), id, offset))}
     onEditStart={revokePlanApproval}
     onEdit={(id, text) => setQueuedTasks(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}

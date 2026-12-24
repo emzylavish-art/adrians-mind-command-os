@@ -32,7 +32,7 @@ test("closing a queue with a changed edit preserves it until save or cancel", ()
   const code = ts.transpileModule(`const target = ${fn.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const scenario of ["changed", "unchanged", "removed", "claimed", "none"]) {
     const edit = scenario === "none" ? null : { id: "id", text: scenario === "unchanged" ? "original" : "new", original: "original" }; let nextEdit = edit, closed = false;
-    const context = { edit, items: scenario === "removed" ? [] : [{ id: "id", text: "original", claimed: scenario === "claimed" }], setEdit: value => { nextEdit = value; }, setRestoreError: () => {}, setChangeError: () => {}, setOpen: value => { closed = !value; } };
+    const context = { removalReview: null, edit, items: scenario === "removed" ? [] : [{ id: "id", text: "original", claimed: scenario === "claimed" }], setEdit: value => { nextEdit = value; }, setRestoreError: () => {}, setChangeError: () => {}, setOpen: value => { closed = !value; } };
     new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))();
     if (["changed", "removed", "claimed"].includes(scenario)) { assert.equal(closed, false); assert.equal(nextEdit.text, "new"); assert.match(nextEdit.error, /Save or cancel/); }
     else { assert.equal(closed, true); assert.equal(nextEdit, null); }
@@ -42,10 +42,10 @@ test("closing a queue with a changed edit preserves it until save or cancel", ()
 test("another queue edit cannot replace text already being edited", () => {
   let button; function visit(node) { if (ts.isJsxElement(node) && node.children.some(child => child.getText(file).trim() === "Edit")) button = node; ts.forEachChild(node, visit); } visit(file); assert.ok(button);
   const attrs = button.openingElement.attributes.properties;
-  assert.match(attrs.find(attr => attr.name?.getText(file) === "disabled").getText(file), /Boolean\(edit\)/);
+  assert.match(attrs.find(attr => attr.name?.getText(file) === "disabled").getText(file), /Boolean\(edit \|\| removalReview\)/);
   const handler = attrs.find(attr => attr.name?.getText(file) === "onClick").initializer.expression.getText(file);
   const code = ts.transpileModule(`const target = ${handler};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  let changed = false; const context = { edit: { id: "first", text: "unsaved" }, item: { id: "second", text: "other" }, onPause: () => { changed = true; }, onEditStart: () => { changed = true; }, setEdit: () => { changed = true; } };
+  let changed = false; const context = { removalReview: null, edit: { id: "first", text: "unsaved" }, item: { id: "second", text: "other" }, onPause: () => { changed = true; }, onEditStart: () => { changed = true; }, setEdit: () => { changed = true; } };
   new Function(...Object.keys(context), `${code}; return target;`)(...Object.values(context))(); assert.equal(changed, false);
 });
 
@@ -65,7 +65,8 @@ test("unavailable or claimed queued items retain a readable unsaved edit", () =>
   assert.match(source, /Discard unsaved edit/);
 });
 
-test("claimed-item dismiss action has an accessible name matching its visible label", () => {
-  assert.match(source, /item\.claimed \? `Dismiss notice for queued message/);
-  assert.match(source, /item\.claimed \? "Dismiss notice" : "Remove"/);
+test("claimed-item review action has an accessible name matching its visible label", () => {
+  const review = readFileSync(new URL("../src/components/mind/queue-removal-review.tsx", import.meta.url), "utf8");
+  assert.match(review, /item\.claimed \? `Review dismissal of queued message/);
+  assert.match(review, /item\.claimed \? "Review dismiss" : "Review removal"/);
 });

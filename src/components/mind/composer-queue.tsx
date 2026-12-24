@@ -1,19 +1,22 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ListEnd, ListOrdered, X } from "lucide-react";
 import { CUE_LIMIT, CUE_TEXT_LIMIT, hasCueAttachments, type CuedMessage } from "@/lib/mind/message-cue";
+import { QueueRemovalReview } from "./queue-removal-review";
+export { queueRemovalMatches } from "./queue-removal-review";
 import { QueueTransferPanel } from "./queue-transfer-panel";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { ModalOverlay } from "./modal-overlay";
 import "./composer-queue.css";
 
-export function ComposerQueue({ title, items, description, canQueue, canRestore, onQueue, onRemove, onMove, onEdit, onEditStart, onRestore, onPause, deviceTransfer, renderFollowUp }: {
+export function ComposerQueue({ title, scopeToken, items, description, canQueue, canRestore, onQueue, onRemove, onMove, onEdit, onEditStart, onRestore, onPause, deviceTransfer, renderFollowUp }: {
   title: string;
+  scopeToken: string;
   items: CuedMessage[];
   description: string;
   canQueue: boolean;
   canRestore: boolean;
   onQueue?: () => void;
-  onRemove: (id: string) => boolean;
+  onRemove: (expected: CuedMessage) => boolean;
   onMove: (id: string, offset: -1 | 1) => boolean;
   onEdit: (id: string, text: string) => boolean;
   onEditStart?: (id: string) => void;
@@ -24,12 +27,16 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
 }) {
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<{ id: string; text: string; original: string; error?: string } | null>(null);
+  const [removalReview, setRemovalReview] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [changeError, setChangeError] = useState<string | null>(null);
   const titleId = useId();
+  useEffect(() => { setRemovalReview(null); setChangeError(null); }, [scopeToken]);
+  useEffect(() => { if (removalReview && !items.some(item => item.id === removalReview)) { setRemovalReview(null); setChangeError(null); } }, [items, removalReview]);
   const editedItem = edit && items.find(item => item.id === edit.id);
   const label = `${items.filter(item => !item.claimed).length} waiting${items.some(item => item.claimed) ? ", dispatch to check" : ""}`;
   function close() {
+    if (removalReview) { setChangeError(removalReview); return; }
     if (edit && edit.text !== edit.original) {
       setEdit({ ...edit, error: "Save or cancel this edit before closing the queue." });
       return;
@@ -55,6 +62,7 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
           <h2 id={titleId}>{title}</h2>
           <button type="button" className="queue-icon" aria-label="Close queue" onClick={close}><X size={18} aria-hidden="true" /></button>
         </header>
+        {removalReview && changeError === removalReview && <p role="alert">Cancel the removal review before closing the queue.</p>}
         <p className="queue-description">{description} {items.length} of {CUE_LIMIT} slots used.</p>
         {deviceTransfer && <QueueTransferPanel key={JSON.stringify([deviceTransfer.owner, deviceTransfer.scope])} binding={deviceTransfer} local={items} />}
         {edit && (!editedItem || editedItem.claimed) && <div className="queue-description" role="status">
@@ -85,12 +93,12 @@ export function ComposerQueue({ title, items, description, canQueue, canRestore,
               {changeError === item.id && <p role="alert" className="queue-description">The queue change could not be saved. The message is still in the queue; check browser storage and try again.</p>}
               <div className="queue-actions">
                 {item.claimed ? <p className="queue-description">{item.planningOperation ? "Check the planning receipt before issuing this request again." : "Check the conversation for this message before sending it again."}</p> : <>
-                  <button type="button" className="queue-action" disabled={Boolean(edit)} onClick={() => { if (edit) return; onPause?.(); onEditStart?.(item.id); setEdit({ id: item.id, text: item.text, original: item.text }); }}>Edit</button>
+                  <button type="button" className="queue-action" disabled={Boolean(edit || removalReview)} onClick={() => { if (edit || removalReview) return; onPause?.(); onEditStart?.(item.id); setEdit({ id: item.id, text: item.text, original: item.text }); }}>Edit</button>
                   <button type="button" className="queue-action" disabled={!canRestore || (!item.text.trim() && !hasCueAttachments(item.attachments))} onClick={() => { if (onRestore(item.id)) close(); else setRestoreError(item.id); }}>To draft</button>
                   <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} up`} disabled={index === 0} onClick={() => setChangeError(onMove(item.id, -1) ? null : item.id)}><ArrowUp size={16} aria-hidden="true" /></button>
                   <button type="button" className="queue-icon" aria-label={`Move queued message ${index + 1} down`} disabled={index === items.length - 1} onClick={() => setChangeError(onMove(item.id, 1) ? null : item.id)}><ArrowDown size={16} aria-hidden="true" /></button>
                 </>}
-                <button type="button" className="queue-action" aria-label={item.claimed ? `Dismiss notice for queued message ${index + 1}` : `Remove queued message ${index + 1}`} onClick={() => setChangeError(onRemove(item.id) ? null : item.id)}>{item.claimed ? "Dismiss notice" : "Remove"}</button>
+                <QueueRemovalReview key={JSON.stringify([scopeToken, item.id])} item={item} position={index + 1} onRemove={onRemove} editing={Boolean(edit) || Boolean(removalReview && removalReview !== item.id)} onReviewChange={reviewing => { setRemovalReview(reviewing ? item.id : null); setChangeError(null); }} />
               </div>
               {renderFollowUp?.(item)}
             </>}

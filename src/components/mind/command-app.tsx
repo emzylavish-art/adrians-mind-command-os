@@ -19,7 +19,7 @@ import { readInterface } from "@/lib/mind/interface-preferences";
 import { ArchiveSettings, StorageSettings, SharedChatLinks } from "./storage-settings";
 import { chord, submitOnKey, KEY_ACTIONS, type Action as ShortcutAction } from "@/lib/mind/interface-preferences";
 import type { SettingsPane } from "@/lib/mind/app-location";
-import { ChatPane, ComposerQueue, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
+import { ChatPane, ComposerQueue, queueRemovalMatches, StagedTextActions, NotionPreviewPanel } from "./chat-pane";
 import type { ChatReadingPositions } from "./chat-pane";
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ProviderPicker } from "./chat-controls";
 import { stamp, PRODUCT_LOGO, savedMcpPresentation, retryTargetMatches, chatTranscriptText, requestTranscriptDownload } from "./chat-presentation";
@@ -7909,12 +7909,12 @@ const controlsPopoverAnchor = useCallback(() => {
                       {voiceListening ? <Square className="size-4" /> : <Mic className="size-4" />}
                     </button></div>
 
-                    <ComposerQueue title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
+                    <ComposerQueue scopeToken={draftScope} title="New chat queue" items={queuedRows} deviceTransfer={draftOwner && account && !account.isDevFallback && !draftPrivate ? { owner: draftOwner, scope: { kind: "home" }, receive: receiveDeviceCue } : undefined}
                       description="Keep drafts for future conversations. Move one to the composer when you want to review and send it."
                       canQueue={Boolean(draftOwner && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
                       canRestore={!draft.length && !staged && !pendingImages.length}
                       onQueue={() => addChatQueue(false)}
-                      onRemove={id => { cueRef.current.delete(id); return setQueuedDrafts(previous => dropCued(readCue(previous), id)); }}
+                      onRemove={expected => { let matched = false; const saved = setQueuedDrafts(previous => { const rows = readCue(previous); if (!queueRemovalMatches(expected, rows.find(row => row.id === expected.id))) return previous; matched = true; cueRef.current.delete(expected.id); return dropCued(rows, expected.id); }); return matched && saved; }}
                       onMove={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
                       onEdit={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
                       onRestore={restoreChatQueue} />
@@ -8136,7 +8136,7 @@ const controlsPopoverAnchor = useCallback(() => {
               cue={queuedRows.map(row => ({ ...row, paused: ws.halted || row.paused || !cueRef.current.has(row.id) }))}
               canQueue={Boolean(!active?.archived && draftOwner && selectionLoaded && !accountPending && !ws.halted && (draft.trim() || staged || pendingImages.length))}
               onQueue={() => addChatQueue(turnChat?.chatId === active?.id && turnChat?.ownerId === draftOwner && turnInFlight.current)}
-              onDropCue={id => { cueRef.current.delete(id); return setQueuedDrafts(previous => dropCued(readCue(previous), id)); }}
+              onDropCue={expected => { let matched = false; const saved = setQueuedDrafts(previous => { const rows = readCue(previous); if (!queueRemovalMatches(expected, rows.find(row => row.id === expected.id))) return previous; matched = true; cueRef.current.delete(expected.id); return dropCued(rows, expected.id); }); return matched && saved; }}
               onMoveCue={(id, offset) => setQueuedDrafts(previous => moveCued(readCue(previous), id, offset))}
               onEditCue={(id, text) => setQueuedDrafts(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim(), paused: true } : row))}
               onHoldCue={holdChatQueue}

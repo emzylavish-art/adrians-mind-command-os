@@ -5,7 +5,7 @@ import { type ModuleSuggestion } from "@/lib/intent/module-suggestions";
 import type { QueueTransferBinding } from "@/lib/mind/queue-transfer";
 import { type CuedMessage } from "@/lib/mind/message-cue";
 import { ComposerQueue } from "./composer-queue";
-export { ComposerQueue };
+export { ComposerQueue, queueRemovalMatches } from "./composer-queue";
 import { type ConversationAction } from "@/lib/mind/conversation-actions";
 import { type DictationMachineState } from "@/lib/mind/voice/dictation-machine";
 import { type Autonomy } from "@/lib/mind/policy";
@@ -248,7 +248,7 @@ export function ChatPane({
   deviceQueue?: QueueTransferBinding;
   canQueue: boolean;
   onQueue: () => void;
-  onDropCue: (id: string) => boolean;
+  onDropCue: (expected: CuedMessage) => boolean;
   onMoveCue: (id: string, offset: -1 | 1) => boolean;
   onEditCue: (id: string, text: string) => boolean;
   onHoldCue: () => void;
@@ -999,7 +999,7 @@ export function ChatPane({
               {speaking ? "Stop" : "Read aloud"}
             </button></div>
 
-            <ComposerQueue title="Chat queue" items={cue} deviceTransfer={deviceQueue} canQueue={canQueue}
+            <ComposerQueue scopeToken={JSON.stringify([active?.id, active?.temporary])} title="Chat queue" items={cue} deviceTransfer={deviceQueue} canQueue={canQueue}
               description="Waiting messages follow a successful reply in this conversation. Held messages return to the composer for review."
               canRestore={!draft.length && pendingImages.length === 0 && !stagedName}
               onQueue={onQueue} onRemove={onDropCue} onMove={onMoveCue} onEdit={onEditCue} onPause={onHoldCue} onRestore={onRestoreCue} />
