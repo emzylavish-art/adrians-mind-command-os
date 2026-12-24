@@ -393,3 +393,60 @@ def test_cycle561_core_probe_crlf_buffer_and_error_guards(monkeypatch, capsys):
     ticks = iter([10.0, 9.0])
     monkeypatch.setattr(barge_in_probe.time, "perf_counter", lambda: next(ticks))
     assert barge_in_probe.local_cancel_loop_ms(iterations=1) == 0.0
+
+
+def test_cycle591_timed_http_closes_http_error_response(monkeypatch):
+    import io
+    import urllib.error
+
+    closed: list[str] = []
+
+    class TrackingHTTPError(urllib.error.HTTPError):
+        def __init__(self, label: str, *, read_raises: bool = False, close_raises: bool = False):
+            super().__init__(
+                url="https://api.x.ai/v1/models",
+                code=429,
+                msg="Too Many Requests",
+                hdrs=None,
+                fp=io.BytesIO(b"rate limited"),
+            )
+            self._label = label
+            self._read_raises = read_raises
+            self._close_raises = close_raises
+
+        def read(self, amt=None):
+            if self._read_raises:
+                raise OSError("broken pipe")
+            return self.fp.read(amt)
+
+        def close(self):
+            closed.append(self._label)
+            super().close()
+            if self._close_raises:
+                raise OSError("close failed")
+
+    # Normal HTTPError: body read + response closed
+    monkeypatch.setattr(
+        _common.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: (_ for _ in ()).throw(TrackingHTTPError("ok_read")),
+    )
+    code, elapsed, snippet = _common.timed_http("GET", "https://api.x.ai/v1/models")
+    assert code == 429
+    assert elapsed >= 0.0
+    assert "rate limited" in snippet
+    assert closed == ["ok_read"]
+
+    # HTTPError where read() raises and close() raises: still returns (429, ...) and attempted close
+    monkeypatch.setattr(
+        _common.urllib.request,
+        "urlopen",
+        lambda req, timeout=None: (_ for _ in ()).throw(
+            TrackingHTTPError("bad_read_and_close", read_raises=True, close_raises=True)
+        ),
+    )
+    code2, elapsed2, snippet2 = _common.timed_http("GET", "https://api.x.ai/v1/models")
+    assert code2 == 429
+    assert elapsed2 >= 0.0
+    assert "429" in snippet2
+    assert closed == ["ok_read", "bad_read_and_close"]

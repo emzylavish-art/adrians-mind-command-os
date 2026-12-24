@@ -274,3 +274,53 @@ def test_cycle567_echo_probes_overflow_memoryview_and_clock_clamp(monkeypatch):
     corr_mod.main()
     assert len(out_lines) == 3
     assert all("0.00 ms/frame" in line for line in out_lines)
+
+
+def test_cycle591_echo_probes_corrupt_pickle_and_atomic_json_write(monkeypatch, tmp_path):
+    bad_dump = tmp_path / "corrupt.pkl"
+    bad_dump.write_bytes(b"\x80\x04\x95truncated_garbage")
+
+    all_echo_mods = (
+        "echo_doubletalk_reverb_probe",
+        "echo_dump_corr_gate_sweep",
+        "echo_dump_erle_sweep",
+        "echo_fdaf_gate_probe",
+        "echo_level_gate_probe",
+        "echo_reverb_aware_gate_probe",
+    )
+    for name in all_echo_mods:
+        mod = _load(name)
+        with pytest.raises(ValueError, match="corrupt echo dump"):
+            mod._load_dump(bad_dump)
+
+    # JSON-writing echo probes must not truncate an existing file if serialization fails
+    json_echo_mods = (
+        "echo_doubletalk_reverb_probe",
+        "echo_fdaf_gate_probe",
+        "echo_level_gate_probe",
+        "echo_reverb_aware_gate_probe",
+    )
+    valid_dump = tmp_path / "valid.pkl"
+    rng = np.random.default_rng(0)
+    frames = [
+        (rng.normal(0.0, 100.0, 320), rng.normal(0.0, 100.0, 320), 0.0, 0.0)
+        for _ in range(12)
+    ]
+    with valid_dump.open("wb") as fh:
+        pickle.dump(frames, fh)
+    for name in json_echo_mods:
+        mod = _load(name)
+        out_file = tmp_path / f"{name}.json"
+        sentinel = '{"preserved": true}'
+        out_file.write_text(sentinel, encoding="utf-8")
+
+        def _boom(*args, **kwargs):
+            raise ValueError("Out of range float values are not JSON compliant")
+
+        monkeypatch.setattr(mod.json, "dumps", _boom)
+        kwargs = {"dump_path": valid_dump, "out_path": out_file}
+        if name == "echo_reverb_aware_gate_probe":
+            kwargs["train_s"] = 0.05
+        with pytest.raises(ValueError, match="not JSON compliant"):
+            mod.run_probe(**kwargs)
+        assert out_file.read_text(encoding="utf-8") == sentinel, f"{name} truncated {out_file}"

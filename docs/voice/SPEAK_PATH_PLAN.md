@@ -4120,3 +4120,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 449.0 ms, `pipecat_ws`: 12.5 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 64.2 ms).
 - **Honest scope note**: Cycle 590 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28.9% < 90%; not pushed).
+
+### Cycle 591 (20261224T221520Z) — Harden Non-WS Local Speak-Path Probes: HTTP Error Close, Whisper STT Task Teardown & Echo Probe Pickle/JSON Guards
+- **Files changed**:
+  1. **`scripts/voice/probes/_common.py`**:
+     - Close `urllib.error.HTTPError` response handles inside a guarded `finally:` block in `timed_http()` so non-2xx HTTP error responses never leak sockets/file descriptors even when `e.read()` or `e.close()` raises.
+  2. **`scripts/voice/probes/whisper_prefix_stt_probe.py`** & **`scripts/voice/probes/whisper_loop_pipeline_stt_probe.py`**:
+     - Wrap `FasterWhisperSTT` `run_test(...)` calls in `try ... finally:` to cancel and await any unfinished `asyncio.Future` jobs in `stt._jobs`, `stt._stale`, and `stt._spec[2]` before `asyncio.run(...)` closes the event loop.
+  3. **`scripts/voice/probes/echo_doubletalk_reverb_probe.py`**, **`echo_dump_corr_gate_sweep.py`**, **`echo_dump_erle_sweep.py`**, **`echo_fdaf_gate_probe.py`**, **`echo_level_gate_probe.py`**, **`echo_reverb_aware_gate_probe.py`**:
+     - Normalize corrupt/truncated pickle errors (`pickle.UnpicklingError`, `EOFError`, `AttributeError`, `ImportError`, `ValueError`, `TypeError`, `MemoryError`, `OverflowError`) in `_load_dump()` into clean `ValueError(f"corrupt echo dump {p}: ...")`.
+     - In the 4 JSON-writing echo probes (`echo_doubletalk_reverb_probe.py`, `echo_fdaf_gate_probe.py`, `echo_level_gate_probe.py`, `echo_reverb_aware_gate_probe.py`), serialize `payload = json.dumps(out, indent=1, allow_nan=False)` before opening `dest` for write so serialization failures never truncate/corrupt an existing JSON output file.
+- **Tests**:
+  - Added `test_cycle591_timed_http_closes_http_error_response` (`test_core_probes.py`), `test_cycle591_whisper_prefix_and_pipeline_probes_teardown_pending_jobs` (`test_whisper_loop_and_local_stt_probes.py`), and `test_cycle591_echo_probes_corrupt_pickle_and_atomic_json_write` (`test_echo_probes.py`).
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ -q`: **88 passed, 7 warnings in 2.59 s** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 424.8 ms, `pipecat_ws`: 13.4 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 74.1 ms).
+- **Honest scope note**: Cycle 591 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29% < 90%; not pushed).

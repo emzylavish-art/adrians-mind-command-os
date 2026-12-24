@@ -80,7 +80,26 @@ def main() -> int:
             frames = [InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1)
                       for j in range(0, len(pcm), step)] + [VADUserStoppedSpeakingFrame()]
             stt = FasterWhisperSTT()
-            asyncio.run(run_test(Pipeline([stt, StubLLM(), StubTTS()]), frames_to_send=frames))
+
+            async def _run_one():
+                try:
+                    await run_test(Pipeline([stt, StubLLM(), StubTTS()]), frames_to_send=frames)
+                finally:
+                    pending_jobs: list[asyncio.Future] = []
+                    for job in list(getattr(stt, "_jobs", ())) + list(getattr(stt, "_stale", ())):
+                        if isinstance(job, asyncio.Future):
+                            if not job.done():
+                                job.cancel()
+                            pending_jobs.append(job)
+                    spec = getattr(stt, "_spec", None)
+                    if spec and len(spec) >= 3 and isinstance(spec[2], asyncio.Future):
+                        if not spec[2].done():
+                            spec[2].cancel()
+                        pending_jobs.append(spec[2])
+                    if pending_jobs:
+                        await asyncio.gather(*pending_jobs, return_exceptions=True)
+
+            asyncio.run(_run_one())
             if i and stt.last_latency_ms is not None and isinstance(stt.last_latency_ms, (int, float)) and not isinstance(stt.last_latency_ms, bool):
                 try:
                     fx = float(stt.last_latency_ms)

@@ -384,3 +384,73 @@ def test_cycle590_whisper_async_probes_teardown_and_json_guards(monkeypatch, tmp
     with pytest.raises(RuntimeError, match="track_pause boom"):
         asyncio.run(sp_mod.main(str(clip), 16000))
     assert sorted(cancelled) == ["job", "spec", "stale"]
+
+
+def test_cycle591_whisper_prefix_and_pipeline_probes_teardown_pending_jobs(monkeypatch, tmp_path, capsys):
+    import asyncio
+    import json
+    import sys
+    import types
+
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(b"\x00\x00" * 480)  # 20 ms at 24 kHz
+
+    for mod_name, env_var in (
+        ("whisper_prefix_stt_probe", "VS_PREFIX_RUNS"),
+        ("whisper_loop_pipeline_stt_probe", "VS_WHISPER_RUNS"),
+    ):
+        mod = _load(mod_name)
+        monkeypatch.setattr(mod, "CLIP", str(clip))
+        monkeypatch.setenv(env_var, "1")
+
+        cancelled: list[str] = []
+
+        async def _never_finishes(label: str):
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.append(label)
+                raise
+
+        class FakeSTT:
+            def __init__(self, *args, **kwargs):
+                self._jobs = []
+                self._stale = []
+                self._spec = None
+                self.last_latency_ms = None
+                self.transcripts = []
+                self.prefix_commits = 0
+
+        async def _failing_run_test(pipeline, **kwargs):
+            stt_inst = pipeline._processors[0]
+            stt_inst._jobs.append(asyncio.create_task(_never_finishes("job")))
+            stt_inst._stale.append(asyncio.create_task(_never_finishes("stale")))
+            stt_inst._spec = (0, 960, asyncio.create_task(_never_finishes("spec")))
+            await asyncio.sleep(0)
+            raise RuntimeError(f"{mod_name} run_test boom")
+
+        class FakePipeline:
+            def __init__(self, processors):
+                self._processors = processors
+
+        fake_whisper_stt = types.SimpleNamespace(FasterWhisperSTT=FakeSTT, load_model=lambda: None)
+        fake_loop = types.SimpleNamespace(StubLLM=lambda: object(), StubTTS=lambda: object())
+        fake_frames = types.SimpleNamespace(
+            InputAudioRawFrame=lambda **kw: kw,
+            VADUserStoppedSpeakingFrame=lambda: "stop",
+        )
+        fake_pipeline = types.SimpleNamespace(Pipeline=FakePipeline)
+        fake_utils = types.SimpleNamespace(SleepFrame=lambda **kw: kw, run_test=_failing_run_test)
+
+        monkeypatch.setitem(sys.modules, "whisper_stt", fake_whisper_stt)
+        monkeypatch.setitem(sys.modules, "loop", fake_loop)
+        monkeypatch.setitem(sys.modules, "pipecat.frames.frames", fake_frames)
+        monkeypatch.setitem(sys.modules, "pipecat.pipeline.pipeline", fake_pipeline)
+        monkeypatch.setitem(sys.modules, "pipecat.tests.utils", fake_utils)
+
+        rc = mod.main()
+        assert rc == 1
+        out = json.loads(capsys.readouterr().out)
+        assert out["status"] == "FAIL"
+        assert "run_test boom" in out["error"]
+        assert sorted(cancelled) == ["job", "spec", "stale"], f"{mod_name} leaked tasks: {cancelled}"

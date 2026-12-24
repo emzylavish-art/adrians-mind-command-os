@@ -79,8 +79,11 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[list[tuple[np.ndarray, 
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"echo dump not found: {p}")
-    with p.open("rb") as fh:
-        raw = pickle.load(fh)
+    try:
+        with p.open("rb") as fh:
+            raw = pickle.load(fh)
+    except (pickle.UnpicklingError, EOFError, AttributeError, ImportError, ValueError, TypeError, MemoryError, OverflowError) as exc:
+        raise ValueError(f"corrupt echo dump {p}: {exc}") from exc
     if not isinstance(raw, (list, tuple)) or len(raw) == 0:
         raise ValueError("echo dump must be a non-empty sequence of (mic, ref, ...) frames")
     frames: list[tuple[np.ndarray, np.ndarray]] = []

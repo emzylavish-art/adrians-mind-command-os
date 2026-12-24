@@ -96,8 +96,23 @@ def main() -> int:
         for j in range(0, len(pcm), step):
             frames += [InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1),
                        SleepFrame(sleep=0.02)]
-        await run_test(Pipeline([stt]), frames_to_send=frames + [VADUserStoppedSpeakingFrame(), SleepFrame(sleep=1.5)],
-                       expected_down_frames=None)
+        try:
+            await run_test(Pipeline([stt]), frames_to_send=frames + [VADUserStoppedSpeakingFrame(), SleepFrame(sleep=1.5)],
+                           expected_down_frames=None)
+        finally:
+            pending_jobs: list[asyncio.Future] = []
+            for job in list(getattr(stt, "_jobs", ())) + list(getattr(stt, "_stale", ())):
+                if isinstance(job, asyncio.Future):
+                    if not job.done():
+                        job.cancel()
+                    pending_jobs.append(job)
+            spec = getattr(stt, "_spec", None)
+            if spec and len(spec) >= 3 and isinstance(spec[2], asyncio.Future):
+                if not spec[2].done():
+                    spec[2].cancel()
+                pending_jobs.append(spec[2])
+            if pending_jobs:
+                await asyncio.gather(*pending_jobs, return_exceptions=True)
         return {"stt_ms": stt.last_latency_ms, "text": (stt.transcripts or [""])[-1], "commits": stt.prefix_commits}
 
     try:

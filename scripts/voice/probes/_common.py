@@ -236,6 +236,11 @@ def timed_http(
             snippet = e.read(200).decode("utf-8", errors="replace")
         except Exception:
             snippet = str(e)
+        finally:
+            try:
+                e.close()
+            except Exception:
+                pass
         return e.code, elapsed, redact_secret(snippet)
     except Exception as e:
         elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)

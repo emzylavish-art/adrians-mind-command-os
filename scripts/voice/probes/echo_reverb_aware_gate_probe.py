@@ -81,8 +81,11 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> tuple[np.ndarray, np.ndarray]
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"echo dump not found: {p}")
-    with p.open("rb") as fh:
-        dump = pickle.load(fh)
+    try:
+        with p.open("rb") as fh:
+            dump = pickle.load(fh)
+    except (pickle.UnpicklingError, EOFError, AttributeError, ImportError, ValueError, TypeError, MemoryError, OverflowError) as exc:
+        raise ValueError(f"corrupt echo dump {p}: {exc}") from exc
     if not isinstance(dump, (list, tuple)) or len(dump) == 0:
         raise ValueError("echo dump must be a non-empty sequence of (mic, ref, ...) frames")
     mics, refs = [], []
@@ -259,10 +262,11 @@ def run_probe(
                     out["rows"].append(row)
                     print(row, flush=True)
     if out_path is not None:
+        payload = json.dumps(out, indent=1, allow_nan=False)
         dest = Path(out_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("w", encoding="utf-8") as fh:
-            json.dump(out, fh, indent=1, allow_nan=False)
+            fh.write(payload)
     return out
 
 
