@@ -3426,3 +3426,169 @@ def test_mid_utterance_wire_config_rearms_bot_speech_monitor_on_post_switch_audi
         assert ec.ref.clock() < ec.ref.play_end
 
     asyncio.run(_run())
+
+
+
+def test_serializer_rejects_bad_rates_and_sanitizes_malformed_frames():
+    import pytest
+    from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame, TranscriptionFrame
+    from ws_server import RawPcmSpeakSerializer, resample_pcm16_mono
+
+    for bad_kwargs in (
+        {"input_sample_rate": 0},
+        {"input_sample_rate": -16000},
+        {"input_sample_rate": True},
+        {"input_channels": 0},
+        {"input_channels": False},
+        {"pipeline_sample_rate": 0},
+        {"output_sample_rate": -8000},
+        {"output_sample_rate": True},
+    ):
+        with pytest.raises(ValueError):
+            RawPcmSpeakSerializer(**bad_kwargs)
+
+    # resample_pcm16_mono rejects bool/non-positive rates safely
+    assert resample_pcm16_mono(b"\x01\x00\x02\x00", True, 16000) == b"\x01\x00\x02\x00"  # type: ignore[arg-type]
+
+    ser = RawPcmSpeakSerializer(input_sample_rate=16000, pipeline_sample_rate=16000, output_sample_rate=16000)
+
+    async def _run():
+        # 1-byte truncated PCM16 returns None; odd 5-byte trims to 4 bytes
+        assert await ser.deserialize(b"\x01") is None
+        f = await ser.deserialize(b"\x01\x00\x02\x00\x03")
+        assert isinstance(f, InputAudioRawFrame) and len(f.audio) == 4
+
+        # OutputAudioRawFrame with 1 byte returns None; 5 bytes trims to 4 bytes
+        assert await ser.serialize(OutputAudioRawFrame(audio=b"\x01", sample_rate=16000, num_channels=1)) is None
+        out = await ser.serialize(OutputAudioRawFrame(audio=b"\x01\x00\x02\x00\x03", sample_rate=16000, num_channels=1))
+        assert out == b"\x01\x00\x02\x00"
+
+        # Non-string text (null/dict/int) must NOT become TranscriptionFrame("None")
+        assert await ser.deserialize(json.dumps({"type": "text", "text": None})) is None
+        assert await ser.deserialize(json.dumps({"type": "text", "text": 123})) is None
+        assert await ser.deserialize(json.dumps({"type": "text", "text": {"a": 1}})) is None
+        tf = await ser.deserialize(json.dumps({"type": "text", "text": "  hello  ", "user_id": 42, "timestamp": None}))
+        assert isinstance(tf, TranscriptionFrame) and tf.text == "hello" and tf.user_id == "ws-user"
+
+        # Barge-in IDs reject bool/dict and cap queue at 64
+        await ser.deserialize(json.dumps({"type": "bargein", "id": True}))
+        await ser.deserialize(json.dumps({"type": "bargein", "id": {"bad": 1}}))
+        assert ser._pending_bargein_ids == []
+        for i in range(80):
+            await ser.deserialize(json.dumps({"type": "bargein", "id": f"b-{i}"}))
+        assert len(ser._pending_bargein_ids) == 64
+        assert ser._pending_bargein_ids[0] == "b-16" and ser._pending_bargein_ids[-1] == "b-79"
+
+    asyncio.run(_run())
+
+
+def test_bot_speech_monitor_guards_bad_metadata_rates_and_clock():
+    from pipecat.frames.frames import OutputAudioRawFrame, TTSStoppedFrame
+    from ws_server import BotSpeechMonitor
+
+    now = [float("nan")]
+    mon = BotSpeechMonitor(clock=lambda: now[0])
+    assert mon.speaking is False
+
+    # Bad mark_interrupted inputs do not raise or corrupt _cut_below_id
+    mon.mark_interrupted(50)
+    for bad in (True, False, -1, None, "99"):
+        mon.mark_interrupted(bad)  # type: ignore[arg-type]
+    assert mon._cut_below_id == 50
+
+    # Bad vs_turn_src_id metadata does not crash _is_stale
+    f = OutputAudioRawFrame(audio=b"\x01\x00" * 160, sample_rate=-16000, num_channels=1)
+    f.num_channels = 0
+    f.id = 100
+    f.metadata["vs_turn_src_id"] = "not-an-int"
+    assert mon.on_frame(f) is True
+    assert mon.speaking is True
+
+    # Bool/non-positive on_wire_audio_out is ignored
+    mon.speaking = False
+    mon.on_wire_audio_out(True, 16000)  # type: ignore[arg-type]
+    mon.on_wire_audio_out(-100, 16000)
+    assert mon.speaking is False
+    mon.on_wire_audio_out(640, -16000)
+    assert mon.speaking is True
+    assert mon.on_frame(TTSStoppedFrame()) is True
+
+
+def test_acoustic_bargein_hardens_env_and_non_finite_dt_rms(monkeypatch):
+    import pytest
+    from pipecat.frames.frames import InputAudioRawFrame, InterruptionFrame
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.tests.utils import run_test
+    from ws_server import AcousticBargeIn, BotSpeechMonitor
+
+    monkeypatch.setenv("VS_ACOUSTIC_FAST_DT_FRAMES", "bad-int")
+    monkeypatch.setenv("VS_ACOUSTIC_FAST_DT_MIN_RMS", "nan")
+    bi = AcousticBargeIn(BotSpeechMonitor())
+    assert bi.fast_dt_frames == 0
+    assert bi.fast_dt_min_rms == 3500.0
+
+    monkeypatch.setenv("VS_ACOUSTIC_FAST_DT_FRAMES", "-3")
+    monkeypatch.setenv("VS_ACOUSTIC_FAST_DT_MIN_RMS", "-100")
+    bi2 = AcousticBargeIn(BotSpeechMonitor())
+    assert bi2.fast_dt_frames == 0
+    assert bi2.fast_dt_min_rms == 3500.0
+
+    for bad_kw in (
+        {"fast_dt_frames": True},
+        {"fast_dt_min_rms": True},
+        {"fast_dt_min_rms": float("nan")},
+        {"fast_dt_min_rms": float("inf")},
+        {"fast_dt_min_rms": 0.0},
+    ):
+        with pytest.raises(ValueError):
+            AcousticBargeIn(BotSpeechMonitor(), **bad_kw)
+
+    # Non-finite / bool / string vs_dt_rms must not crash or false-trigger barge-in
+    mon = BotSpeechMonitor()
+    mon.speaking = True
+    bi3 = AcousticBargeIn(mon, fast_dt_frames=2, fast_dt_min_rms=1000.0)
+    frames = []
+    for bad_rms in (float("inf"), float("nan"), -5000.0, True, "99999", None):
+        fr = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
+        fr.metadata["vs_dt_rms"] = bad_rms
+        frames.append(fr)
+    down, _ = asyncio.run(run_test(Pipeline([bi3]), frames_to_send=frames))
+    assert bi3.bargeins == 0
+    assert not any(isinstance(f, InterruptionFrame) for f in down)
+
+
+def test_speak_state_forwarder_bounds_pending_and_ignores_non_dict():
+    from ws_server import SpeakStateForwarder
+
+    fwd = SpeakStateForwarder()
+    fwd.record("not-a-dict")  # type: ignore[arg-type]
+    assert fwd._pending == []
+    fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+    for i in range(300):
+        fwd.record({"type": "stt.partial", "seq": i})
+    assert len(fwd._pending) == 256
+    assert fwd._pending[-1]["seq"] == 299
+    assert fwd._last_mode_event == {"type": "pipeline.mode", "mode": "pipecat"}
+
+
+def test_stub_mode_disconnect_resets_stub_llm_and_build_ws_transport_validates_port():
+    import pytest
+    from ws_server import build_ws_processors, build_ws_transport
+
+    for bad_port in (-1, 65536, True):
+        with pytest.raises(ValueError, match="port"):
+            build_ws_transport(port=bad_port)  # type: ignore[arg-type]
+
+    async def _run():
+        transport = build_ws_transport(host="127.0.0.1", port=0)
+        procs = build_ws_processors(transport=transport, mode="pipecat", use_real_local=False)
+        stub_llm = next(p for p in procs if type(p).__name__ == "StubLLM")
+        stub_tts = next(p for p in procs if type(p).__name__ == "StubTTS")
+        stub_tts.speaking = True
+        assert stub_llm.cut_below_id == 0
+        await transport._vs_disconnect_cb()
+        assert stub_llm.cut_below_id > 0
+        assert stub_tts.cut_below_id == stub_llm.cut_below_id
+        assert stub_tts.speaking is False
+
+    asyncio.run(_run())

@@ -36,6 +36,12 @@ from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 TURN_SRC_KEY = "vs_turn_src_id"
 
 
+def _valid_frame_id(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val
+    return None
+
+
 class StubTransportInput(FrameProcessor):
     """Placeholder for transport.input() until a real transport is wired."""
 
@@ -62,20 +68,24 @@ class StubLLM(FrameProcessor):
 
     def reset(self, cut_below_id: int = 0) -> None:
         """Synchronously advance turn watermark on client disconnect/reset."""
-        if cut_below_id > self.cut_below_id:
-            self.cut_below_id = cut_below_id
+        cid = _valid_frame_id(cut_below_id)
+        if cid is not None and cid > self.cut_below_id:
+            self.cut_below_id = cid
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        fid = _valid_frame_id(getattr(frame, "id", None))
         if isinstance(frame, InterruptionFrame):
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if (
             isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame))
             and direction == FrameDirection.DOWNSTREAM
         ):
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterimTranscriptionFrame):
@@ -83,11 +93,12 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)  # pass through for stt.final
-            if frame.id < self.cut_below_id:
+            if fid is not None and fid < self.cut_below_id:
                 self.dropped_turns += 1
                 return
             reply = TextFrame(text=f"[stub-llm] {frame.text}")
-            reply.metadata[TURN_SRC_KEY] = frame.id  # turn = id of the transcript it answers
+            if fid is not None:
+                reply.metadata[TURN_SRC_KEY] = fid  # turn = id of the transcript it answers
             await self.push_frame(reply, direction)
             return
         if isinstance(frame, TextFrame):
@@ -109,17 +120,20 @@ class StubTTS(FrameProcessor):
     def reset(self, cut_below_id: int = 0) -> None:
         """Synchronously clear speaking state and drop pre-disconnect turns."""
         self.speaking = False
-        if cut_below_id > self.cut_below_id:
-            self.cut_below_id = cut_below_id
+        cid = _valid_frame_id(cut_below_id)
+        if cid is not None and cid > self.cut_below_id:
+            self.cut_below_id = cid
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        fid = _valid_frame_id(getattr(frame, "id", None))
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
             # Cancel by turn, not arrival order: InterruptionFrame is a SystemFrame and can
             # overtake a queued reply. Any reply answering a transcript created before this
             # interruption (pipecat frame ids are globally increasing) is dropped.
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if (
@@ -129,13 +143,15 @@ class StubTTS(FrameProcessor):
             if self.speaking:
                 self.speaking = False
                 self.vad_dropped += 1
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(
             frame, (InterimTranscriptionFrame, TranscriptionFrame)
         ):
-            src = frame.metadata.get(TURN_SRC_KEY)
+            meta = getattr(frame, "metadata", None)
+            src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
             if src is not None and src < self.cut_below_id:
                 self.dropped_replies += 1
                 return  # stale reply from an interrupted turn
@@ -153,6 +169,8 @@ class StubTransportOutput(FrameProcessor):
 
 def build_processors(emit=None, mode: str = "pipecat") -> List[FrameProcessor]:
     """Ordered chain: transport in → STT → LLM → TTS → Speak State tap → transport out."""
+    if mode not in PIPELINE_MODES:
+        raise ValueError(f"unknown pipeline.mode {mode!r}")
     emit = emit or (lambda ev: None)
     return [
         StubTransportInput(),

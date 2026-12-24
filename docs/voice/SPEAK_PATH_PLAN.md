@@ -3089,3 +3089,14 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 376.3 ms, `pipecat_ws` 11.6 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 45.9 ms).
 - **Honest scope note**: Cycle 530 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15.2% < 90%; not pushed).
 
+
+
+### Cycle 531 (20261224T065927Z) — `server/pipecat/` Hardening (`pipeline.py`, `ws_server.py`)
+- **Changes**:
+  1. `server/pipecat/pipeline.py`: added `_valid_frame_id()` (rejecting `bool`, negative, `None`, and non-int values); hardened `StubLLM.reset()` / `StubTTS.reset()` and `process_frame()` against invalid `frame.id`, non-dict `metadata`, and `bool`/non-int `TURN_SRC_KEY`; validated `mode in PIPELINE_MODES` in `build_processors()`.
+  2. `server/pipecat/ws_server.py`: added `_is_pos_int()`, `_valid_frame_id()`, `_parse_nonneg_int_env()`, `_parse_pos_finite_float_env()`, and `_safe_clock()`; hardened `resample_pcm16_mono()` against `bool`/non-positive rates; hardened `RawPcmSpeakSerializer` (validated positive non-bool rates/channels, trimmed dangling odd PCM16 bytes and dropped empty/1-byte binary frames on deserialize & serialize, required `str` for `text`/`transcription` payloads so `text: null` never becomes `"None"`, validated scalar barge-in IDs, and bounded `_pending_bargein_ids` to 64); bounded `SpeakStateForwarder._pending` to 256 and ignored non-dict events; hardened `BotSpeechMonitor` against non-finite clock readings, invalid `mark_interrupted`/`vs_turn_src_id` metadata, `audio=None`, and negative/bool sample rates/channels; hardened `AcousticBargeIn` env parsing and `vs_dt_rms` metadata against malformed/`NaN`/`inf`/`bool` values; validated `port` in `build_ws_transport()`; wired `StubLLM` into stub-mode `_attach_disconnect_handler()` and forwarded `cut_below_id=inter.id` to `llm_ref.reset`.
+- **Tests**:
+  - `server/pipecat/test_pipecat_streaming.py` (+2 regression cases) & `server/pipecat/test_ws_server.py` (+5 regression cases) — **60/60 passed in 48.88 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 387.9 ms, `pipecat_ws`: 10 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.3 ms).
+- **Honest scope note**: Cycle 531 tests run locally on Python `server/pipecat/` unit & loopback WebSocket suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15.3% < 90%; not pushed).

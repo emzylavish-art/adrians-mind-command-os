@@ -27,6 +27,7 @@ import argparse
 import asyncio
 import datetime
 import json
+import math
 import os
 import sys
 import time
@@ -77,14 +78,63 @@ from pipeline import StubLLM, StubSTT, StubTTS  # noqa: E402
 from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 
 
+_MAX_PENDING_BARGEIN_IDS = 64
+_MAX_PENDING_SPEAK_EVENTS = 256
+
+
+def _is_pos_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
+def _valid_frame_id(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val
+    return None
+
+
+def _parse_nonneg_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        v = int(raw)
+    except ValueError:
+        return default
+    return v if v >= 0 else default
+
+
+def _parse_pos_finite_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        return default
+    return v if math.isfinite(v) and v > 0.0 else default
+
+
+def _safe_clock(clock: Callable[[], float]) -> float:
+    try:
+        val = float(clock())
+    except (TypeError, ValueError):
+        return time.monotonic()
+    return val if math.isfinite(val) else time.monotonic()
+
+
 def resample_pcm16_mono(raw: bytes, src_sr: int, dst_sr: int) -> bytes:
     """In-memory anti-aliased polyphase PCM16 mono resampler (zero disk writes).
 
     Uses libsoxr HQ one-shot polyphase resampling (~46 dB out-of-band rejection,
     0 ms stream buffering delay, ~0.036 ms per 20 ms chunk) with linear fallback.
     """
-    if not raw or src_sr == dst_sr or src_sr <= 0 or dst_sr <= 0:
-        return raw
+    if (
+        not raw
+        or not _is_pos_int(src_sr)
+        or not _is_pos_int(dst_sr)
+        or src_sr == dst_sr
+    ):
+        return bytes(raw)
     n_in = len(raw) // 2
     if n_in == 0:
         return b""
@@ -115,11 +165,20 @@ class RawPcmSpeakSerializer(FrameSerializer):
         **kwargs,
     ):
         super().__init__(**kwargs)
+        if not _is_pos_int(input_sample_rate):
+            raise ValueError(f"input_sample_rate must be a positive int, got {input_sample_rate!r}")
+        if not _is_pos_int(input_channels):
+            raise ValueError(f"input_channels must be a positive int, got {input_channels!r}")
+        resolved_pipe_sr = input_sample_rate if pipeline_sample_rate is None else pipeline_sample_rate
+        if not _is_pos_int(resolved_pipe_sr):
+            raise ValueError(f"pipeline_sample_rate must be a positive int, got {pipeline_sample_rate!r}")
+        if output_sample_rate is not None and not _is_pos_int(output_sample_rate):
+            raise ValueError(f"output_sample_rate must be a positive int or None, got {output_sample_rate!r}")
         self._default_input_sample_rate = input_sample_rate
         self._default_output_sample_rate = output_sample_rate
         self.input_sample_rate = input_sample_rate
         self.input_channels = input_channels
-        self.pipeline_sample_rate = pipeline_sample_rate or input_sample_rate
+        self.pipeline_sample_rate = resolved_pipe_sr
         self.output_sample_rate = output_sample_rate
         self._pending_bargein_ids: list[str] = []
         self.on_audio_out: Callable[[bytes, int], None] | None = None
@@ -141,15 +200,25 @@ class RawPcmSpeakSerializer(FrameSerializer):
             if not frame.audio:
                 return None
             raw = bytes(frame.audio)
-            frame_sr = frame.sample_rate or self.pipeline_sample_rate
+            ch = frame.num_channels if _is_pos_int(getattr(frame, "num_channels", None)) else 1
+            step = 2 * ch
+            usable = len(raw) - (len(raw) % step)
+            if usable <= 0:
+                return None
+            if usable != len(raw):
+                raw = raw[:usable]
+            raw_sr = getattr(frame, "sample_rate", None)
+            frame_sr = raw_sr if _is_pos_int(raw_sr) else self.pipeline_sample_rate
             wire_raw = raw
             if (
                 self.output_sample_rate
                 and frame_sr
                 and frame_sr != self.output_sample_rate
-                and frame.num_channels == 1
+                and ch == 1
             ):
                 wire_raw = resample_pcm16_mono(raw, frame_sr, self.output_sample_rate)
+                if not wire_raw:
+                    return None
             if self.on_audio_out is not None:
                 if wire_raw is not raw and self.output_sample_rate:
                     # Feed EchoCancelIn's PlaybackRef the bandlimited wire-equivalent waveform
@@ -187,11 +256,17 @@ class RawPcmSpeakSerializer(FrameSerializer):
     async def deserialize(self, data: str | bytes) -> Frame | None:
         if isinstance(data, (bytes, bytearray, memoryview)):
             raw = bytes(data)
-            if not raw:
+            step = 2 * self.input_channels
+            usable = len(raw) - (len(raw) % step)
+            if usable <= 0:
                 return None
+            if usable != len(raw):
+                raw = raw[:usable]
             out_sr = self.pipeline_sample_rate
             if self.input_sample_rate != out_sr and self.input_channels == 1:
                 raw = resample_pcm16_mono(raw, self.input_sample_rate, out_sr)
+                if not raw:
+                    return None
             return InputAudioRawFrame(
                 audio=raw,
                 sample_rate=out_sr,
@@ -207,8 +282,18 @@ class RawPcmSpeakSerializer(FrameSerializer):
             mtype = msg.get("type")
             if mtype in ("bargein", "interrupt"):
                 bid = msg.get("id")
-                if bid is not None and str(bid):
-                    self._pending_bargein_ids.append(str(bid))
+                if isinstance(bid, str):
+                    bid_s = bid.strip()
+                elif isinstance(bid, int) and not isinstance(bid, bool):
+                    bid_s = str(bid)
+                elif isinstance(bid, float) and math.isfinite(bid):
+                    bid_s = str(bid)
+                else:
+                    bid_s = ""
+                if bid_s:
+                    if len(self._pending_bargein_ids) >= _MAX_PENDING_BARGEIN_IDS:
+                        self._pending_bargein_ids.pop(0)
+                    self._pending_bargein_ids.append(bid_s)
                 return InterruptionFrame()
             if mtype == "pipeline.mode":
                 new_mode = msg.get("mode")
@@ -239,16 +324,23 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     message={"type": "wire.config", "sample_rate": sr}
                 )
             if mtype in ("text", "transcription"):
-                text = str(msg.get("text", "")).strip()
+                raw_text = msg.get("text")
+                if not isinstance(raw_text, str):
+                    return None
+                text = raw_text.strip()
                 if not text:
                     return None
-                ts = str(
-                    msg.get("timestamp")
-                    or datetime.datetime.now(datetime.timezone.utc).isoformat()
+                raw_ts = msg.get("timestamp")
+                ts = (
+                    raw_ts.strip()
+                    if isinstance(raw_ts, str) and raw_ts.strip()
+                    else datetime.datetime.now(datetime.timezone.utc).isoformat()
                 )
+                raw_uid = msg.get("user_id")
+                uid = raw_uid.strip() if isinstance(raw_uid, str) and raw_uid.strip() else "ws-user"
                 return TranscriptionFrame(
                     text=text,
-                    user_id=str(msg.get("user_id") or "ws-user"),
+                    user_id=uid,
                     timestamp=ts,
                 )
         return None
@@ -269,10 +361,14 @@ class SpeakStateForwarder(FrameProcessor):
         self._last_mode_event: dict[str, Any] | None = None
 
     def record(self, event: dict[str, Any]) -> None:
+        if not isinstance(event, dict):
+            return
         if self._emit is not None:
             self._emit(event)
         if event.get("type") == "pipeline.mode":
             self._last_mode_event = dict(event)
+        if len(self._pending) >= _MAX_PENDING_SPEAK_EVENTS:
+            self._pending.pop(0)
         self._pending.append(event)
 
     def drop_pending(self) -> None:
@@ -331,7 +427,7 @@ class BotSpeechMonitor:
 
     @property
     def speaking(self) -> bool:
-        return self._synthesizing or self._clock() < self._play_end
+        return self._synthesizing or _safe_clock(self._clock) < self._play_end
 
     @speaking.setter
     def speaking(self, value: bool) -> None:
@@ -344,20 +440,22 @@ class BotSpeechMonitor:
     def mark_interrupted(self, frame_id: int) -> None:
         self._synthesizing = False
         self._play_end = 0.0
-        if frame_id > self._cut_below_id:
-            self._cut_below_id = frame_id
+        fid = _valid_frame_id(frame_id)
+        if fid is not None and fid > self._cut_below_id:
+            self._cut_below_id = fid
 
     def _is_stale(self, frame: Frame) -> bool:
         if self._cut_below_id <= 0:
             return False
-        src_id = frame.metadata.get("vs_turn_src_id") if isinstance(getattr(frame, "metadata", None), dict) else None
-        if src_id is not None and int(src_id) < self._cut_below_id:
+        meta = getattr(frame, "metadata", None)
+        src_id = _valid_frame_id(meta.get("vs_turn_src_id")) if isinstance(meta, dict) else None
+        if src_id is not None and src_id < self._cut_below_id:
             return True
-        fid = getattr(frame, "id", None)
-        return fid is not None and int(fid) < self._cut_below_id
+        fid = _valid_frame_id(getattr(frame, "id", None))
+        return fid is not None and fid < self._cut_below_id
 
     def on_frame(self, frame: Frame) -> bool:
-        now = self._clock()
+        now = _safe_clock(self._clock)
         if isinstance(frame, InterruptionFrame):
             self.mark_interrupted(getattr(frame, "id", 0) or 0)
             return True
@@ -369,10 +467,14 @@ class BotSpeechMonitor:
             self._synthesizing = True
             self._play_end = max(self._play_end, now)
         elif isinstance(frame, (TTSAudioRawFrame, OutputAudioRawFrame)):
-            sr = getattr(frame, "sample_rate", 0) or 16000
-            ch = getattr(frame, "num_channels", 0) or 1
-            dur_s = len(frame.audio) / float(2 * sr * ch)
-            self._play_end = max(self._play_end, now) + dur_s
+            audio = getattr(frame, "audio", None)
+            if audio:
+                raw_sr = getattr(frame, "sample_rate", None)
+                raw_ch = getattr(frame, "num_channels", None)
+                sr = raw_sr if _is_pos_int(raw_sr) else 16000
+                ch = raw_ch if _is_pos_int(raw_ch) else 1
+                dur_s = len(audio) / float(2 * sr * ch)
+                self._play_end = max(self._play_end, now) + dur_s
         elif isinstance(frame, TTSStoppedFrame):
             self._synthesizing = False
         return True
@@ -384,11 +486,11 @@ class BotSpeechMonitor:
         continue streaming at the new sample rate, while keeping speaking=False when
         wire.config arrives between turns with no subsequent wire audio.
         """
-        if n_bytes <= 0:
+        if not _is_pos_int(n_bytes):
             return
-        sr = sample_rate if sample_rate > 0 else 16000
+        sr = sample_rate if _is_pos_int(sample_rate) else 16000
         dur_s = n_bytes / float(2 * sr)
-        now = self._clock()
+        now = _safe_clock(self._clock)
         self._play_end = max(self._play_end, now + dur_s + 0.05)
 
 
@@ -433,12 +535,19 @@ class AcousticBargeIn(FrameProcessor):
         self.bargeins: int = 0
         self.fast_dt_bargeins: int = 0
         if fast_dt_frames is None:
-            env_f = os.environ.get("VS_ACOUSTIC_FAST_DT_FRAMES", "").strip()
-            fast_dt_frames = int(env_f) if env_f else 0
+            fast_dt_frames = _parse_nonneg_int_env("VS_ACOUSTIC_FAST_DT_FRAMES", 0)
+        elif isinstance(fast_dt_frames, bool) or not isinstance(fast_dt_frames, int):
+            raise ValueError(f"fast_dt_frames must be an int, got {fast_dt_frames!r}")
         if fast_dt_min_rms is None:
-            env_r = os.environ.get("VS_ACOUSTIC_FAST_DT_MIN_RMS", "").strip()
-            fast_dt_min_rms = float(env_r) if env_r else 3500.0
-        self.fast_dt_frames: int = max(0, int(fast_dt_frames))
+            fast_dt_min_rms = _parse_pos_finite_float_env("VS_ACOUSTIC_FAST_DT_MIN_RMS", 3500.0)
+        elif (
+            isinstance(fast_dt_min_rms, bool)
+            or not isinstance(fast_dt_min_rms, (int, float))
+            or not math.isfinite(float(fast_dt_min_rms))
+            or float(fast_dt_min_rms) <= 0.0
+        ):
+            raise ValueError(f"fast_dt_min_rms must be a positive finite number, got {fast_dt_min_rms!r}")
+        self.fast_dt_frames: int = max(0, fast_dt_frames)
         self.fast_dt_min_rms: float = float(fast_dt_min_rms)
         self._dt_streak: int = 0
         self._dt_misses: int = 0
@@ -470,8 +579,14 @@ class AcousticBargeIn(FrameProcessor):
                 self.monitor.mark_interrupted(inter.id)
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
-                dt_rms = (getattr(frame, "metadata", None) or {}).get("vs_dt_rms")
-                if dt_rms is not None and float(dt_rms) >= self.fast_dt_min_rms:
+                meta = getattr(frame, "metadata", None)
+                raw_rms = meta.get("vs_dt_rms") if isinstance(meta, dict) else None
+                dt_rms: float | None = None
+                if isinstance(raw_rms, (int, float)) and not isinstance(raw_rms, bool):
+                    val = float(raw_rms)
+                    if math.isfinite(val) and val >= 0.0:
+                        dt_rms = val
+                if dt_rms is not None and dt_rms >= self.fast_dt_min_rms:
                     self._dt_streak += 1
                     self._dt_consec_hits += 1
                     self._dt_misses = 0
@@ -486,7 +601,7 @@ class AcousticBargeIn(FrameProcessor):
                         inter.metadata["trigger"] = "dt_fast"
                         self.monitor.mark_interrupted(inter.id)
                         await self.push_frame(inter, direction)
-                elif dt_rms is not None and float(dt_rms) >= 0.5 * self.fast_dt_min_rms:
+                elif dt_rms is not None and dt_rms >= 0.5 * self.fast_dt_min_rms:
                     # Brief inter-syllable dip during confirmed double-talk: hold streak rather than hard-resetting
                     pass
                 else:
@@ -526,6 +641,8 @@ def build_ws_transport(
     pipeline_sample_rate: int = 16000,
     add_wav_header: bool = False,
 ) -> SingleClientWebsocketServerTransport:
+    if isinstance(port, bool) or not isinstance(port, int) or not (0 <= port <= 65535):
+        raise ValueError(f"port must be an int in 0..65535, got {port!r}")
     serializer = RawPcmSpeakSerializer(
         input_sample_rate=audio_in_sample_rate,
         pipeline_sample_rate=pipeline_sample_rate,
@@ -686,9 +803,15 @@ def build_ws_processors(
             if turn_gate_ref is not None and hasattr(turn_gate_ref, "reset"):
                 turn_gate_ref.reset()
             if llm_ref is not None and hasattr(llm_ref, "reset"):
-                llm_ref.reset()
+                try:
+                    llm_ref.reset(cut_below_id=inter.id)
+                except TypeError:
+                    llm_ref.reset()
             if tts_ref is not None and hasattr(tts_ref, "reset"):
-                tts_ref.reset(cut_below_id=inter.id)
+                try:
+                    tts_ref.reset(cut_below_id=inter.id)
+                except TypeError:
+                    tts_ref.reset()
             if bridge_ref is not None and hasattr(bridge_ref, "reset"):
                 bridge_ref.reset()
             if fwd is not None:
@@ -798,15 +921,16 @@ def build_ws_processors(
             transport.output(),
         ]
 
+    stub_llm = StubLLM()
     stub_tts = StubTTS()
     bridge_proc = SpeakStateBridge(emit=bridge_emit, mode=mode)
     if isinstance(ser, RawPcmSpeakSerializer):
         ser.get_mode = lambda _b=bridge_proc: _b.mode
-    _attach_disconnect_handler(tts_ref=stub_tts, bridge_ref=bridge_proc)
+    _attach_disconnect_handler(llm_ref=stub_llm, tts_ref=stub_tts, bridge_ref=bridge_proc)
     return [
         transport.input(),
         StubSTT(),
-        StubLLM(),
+        stub_llm,
         stub_tts,
         bridge_proc,
         *([fwd] if fwd is not None else []),

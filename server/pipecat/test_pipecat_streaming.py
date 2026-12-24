@@ -135,6 +135,42 @@ def test_stub_llm_and_tts_reset_clears_state():
     assert llm.cut_below_id == 500
     assert tts.speaking is False and tts.cut_below_id == 500
 
+
+def test_stub_llm_and_tts_reset_ignores_bool_negative_and_bad_metadata():
+    import pytest
+
+    llm = StubLLM()
+    tts = StubTTS()
+    llm.reset(cut_below_id=100)
+    tts.reset(cut_below_id=100)
+    for bad in (True, False, -5, None, "999", float("nan"), float("inf")):
+        llm.reset(cut_below_id=bad)  # type: ignore[arg-type]
+        tts.reset(cut_below_id=bad)  # type: ignore[arg-type]
+    assert llm.cut_below_id == 100
+    assert tts.cut_below_id == 100
+
+    # Non-dict metadata and bool/string TURN_SRC_KEY must not crash StubTTS
+    f_bool = TextFrame(text="bool src")
+    f_bool.metadata[TURN_SRC_KEY] = True
+    f_str = TextFrame(text="str src")
+    f_str.metadata[TURN_SRC_KEY] = "not-an-int"
+    f_none = TextFrame(text="none meta")
+    f_none.metadata = None  # type: ignore[assignment]
+
+    pipe = Pipeline([tts])
+    down, _ = asyncio.run(run_test(pipe, frames_to_send=[f_bool, f_str, f_none]))
+    emitted = [f.text for f in down if type(f) is TextFrame]
+    assert emitted == ["bool src", "str src", "none meta"]
+    assert tts.dropped_replies == 0
+
+
+def test_build_processors_rejects_unknown_mode():
+    import pytest
+    from pipeline import build_processors
+
+    with pytest.raises(ValueError, match="unknown pipeline.mode"):
+        build_processors(mode="invalid_mode")
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
