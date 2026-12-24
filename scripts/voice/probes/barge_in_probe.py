@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Barge-in probe — measure cancel-to-mute latency.
 
-Without a live duplex session + mic, this cannot produce a real &lt;150ms number.
+Without a live duplex session + mic, this cannot produce a real <150ms number.
 Exits SKIPPED when XAI_VOICE_API_KEY is absent; with key, still needs a session
 fixture (honest: reports what's measurable).
 """
@@ -20,8 +20,15 @@ PROBE = "barge_in"
 TARGET_MS = 150.0
 
 
+def _require_pos_int(value: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    return value
+
+
 def local_cancel_loop_ms(iterations: int = 1000) -> float:
     """Measure pure in-process cancel flag flip cost (not end-to-end barge-in)."""
+    iterations = _require_pos_int(iterations, "iterations")
     flag = {"speaking": True}
 
     def cancel():
@@ -44,7 +51,10 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
     Checks echo-guard decisions and times in-process handling of speech_started -> response.cancel.
     SCRIPTED: not voice-to-mute latency.
     """
-    sys.path.insert(0, os.path.abspath(_ADAPTER_DIR))
+    iterations = _require_pos_int(iterations, "iterations")
+    adapter_abs = os.path.abspath(_ADAPTER_DIR)
+    if adapter_abs not in sys.path:
+        sys.path.insert(0, adapter_abs)
     from adapter import BARGE_IN_ECHO_GUARD_MS, XaiRealtimeAdapter  # noqa: E402
 
     clock = {"t": 1000.0}
@@ -73,14 +83,17 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
         "decisions": decisions,
         "guard_correct": [d["cancel"] for d in decisions] == [False, False, True, True],
         "handle_ms_p50": round(handle[len(handle) // 2], 4),
-        "handle_ms_p99": round(handle[int(len(handle) * 0.99)], 4),
+        "handle_ms_p99": round(handle[min(len(handle) - 1, int(len(handle) * 0.99))], 4),
     }
 
 
 def bus_xai_realtime_timing(iterations: int = 500) -> dict:
     """Time XaiRealtimeAdapter.on_speak_event(bargein) -> response.cancel returned
     while a reply is playing. SCRIPTED: in-process, no socket, no audio."""
-    sys.path.insert(0, os.path.abspath(_ADAPTER_DIR))
+    iterations = _require_pos_int(iterations, "iterations")
+    adapter_abs = os.path.abspath(_ADAPTER_DIR)
+    if adapter_abs not in sys.path:
+        sys.path.insert(0, adapter_abs)
     from adapter import XaiRealtimeAdapter  # noqa: E402
 
     vals, cancelled = [], 0
@@ -97,7 +110,7 @@ def bus_xai_realtime_timing(iterations: int = 500) -> dict:
         "runs": iterations,
         "cancel_returned": cancelled,
         "bus_to_cancel_ms_p50": round(vals[len(vals) // 2], 4),
-        "bus_to_cancel_ms_p99": round(vals[int(len(vals) * 0.99)], 4),
+        "bus_to_cancel_ms_p99": round(vals[min(len(vals) - 1, int(len(vals) * 0.99))], 4),
     }
 
 
@@ -114,6 +127,9 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
     IN-PROCESS: stub pipeline, no network, no audio, 0.5 ms poll granularity.
     Needs pipecat (server/pipecat/.venv); reports unavailable otherwise.
     """
+    runs = _require_pos_int(runs, "runs")
+    if mode not in _MODE_DIRS:
+        raise ValueError(f"unsupported mode: {mode!r} (expected one of {sorted(_MODE_DIRS)})")
     mode_dir, mod_name = _MODE_DIRS[mode]
     for d in ("server/speak_state", mode_dir):
         p = os.path.join(_REPO, d)
@@ -189,6 +205,7 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
     publish -> outgoing pipecat StubTTS stopped and (b) the next bargein publish ->
     incoming whisper_loop StubTTS stopped. IN-PROCESS: no network, no audio, 0.5 ms poll.
     """
+    runs = _require_pos_int(runs, "runs")
     import importlib.util
 
     for d in ("server/speak_state", "server/pipecat"):
@@ -246,8 +263,10 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
             feeder.close()
 
         def frames():
-            return [TranscriptionFrame(text="probe", user_id="probe", timestamp="2026-11-09T00:00:00Z"),
-                    SleepFrame(sleep=0.2)]
+            return [
+                TranscriptionFrame(text="probe", user_id="probe", timestamp="2026-11-09T00:00:00Z"),
+                SleepFrame(sleep=0.2),
+            ]
 
         await asyncio.gather(
             run_test(Pipeline([pc.StubLLM(), tts_pc, br_pc]), frames_to_send=frames()),
@@ -264,8 +283,12 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
         v = sorted(r[key] for r in res if key in r)
         if not v:
             return {"stopped": 0}
-        return {"stopped": len(v), "p50_ms": round(v[len(v) // 2], 3),
-                "p95_ms": round(v[min(len(v) - 1, int(len(v) * 0.95))], 3), "max_ms": round(v[-1], 3)}
+        return {
+            "stopped": len(v),
+            "p50_ms": round(v[len(v) // 2], 3),
+            "p95_ms": round(v[min(len(v) - 1, int(len(v) * 0.95))], 3),
+            "max_ms": round(v[-1], 3),
+        }
 
     return {
         "kind": "IN-PROCESS (stub pipecat + whisper_loop pipelines, router + feeder, no network, no audio, 0.5 ms poll)",

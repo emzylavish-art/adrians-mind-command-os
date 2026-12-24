@@ -3,34 +3,87 @@
 from __future__ import annotations
 
 import json
+import math
 import os
-import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Iterable
 
 
 KEY_ENV = "XAI_VOICE_API_KEY"
-# Public xAI realtime / voice endpoints used by the live app path.
-# Probes never print the key value.
-DEFAULT_VOICE_BASE = os.environ.get("XAI_VOICE_BASE", "https://api.x.ai")
+DEFAULT_VOICE_BASE_URL = "https://api.x.ai"
+
+
+def voice_base(raw: str | None = None) -> str:
+    """Return validated, trailing-slash-free voice API base URL."""
+    val = (os.environ.get("XAI_VOICE_BASE", "") if raw is None else raw).strip()
+    if not val:
+        return DEFAULT_VOICE_BASE_URL
+    parsed = urllib.parse.urlparse(val)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"invalid XAI_VOICE_BASE URL: {val!r}")
+    return val.rstrip("/")
+
+
+try:
+    DEFAULT_VOICE_BASE = voice_base()
+except ValueError:
+    DEFAULT_VOICE_BASE = DEFAULT_VOICE_BASE_URL
 
 
 def key_present() -> bool:
     return bool(os.environ.get(KEY_ENV, "").strip())
 
 
+def redact_secret(text: str) -> str:
+    """Ensure the configured API key never appears in probe output."""
+    key = os.environ.get(KEY_ENV, "").strip()
+    if key and key in text:
+        return text.replace(key, "[REDACTED]")
+    return text
+
+
+def _validate_timings(timings_ms: dict[str, float]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for k, v in timings_ms.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+            raise ValueError(f"invalid timing for {k!r}: {v!r}")
+        out[k] = float(v)
+    return out
+
+
+def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
+    """Summarize finite, non-negative millisecond samples without NaN corruption."""
+    vals: list[float] = []
+    for s in samples:
+        if isinstance(s, bool) or not isinstance(s, (int, float)) or not math.isfinite(s) or s < 0:
+            raise ValueError(f"invalid sample value: {s!r}")
+        vals.append(float(s))
+    if not vals:
+        return {"n": 0}
+    vals.sort()
+    n = len(vals)
+    return {
+        "n": n,
+        "p50_ms": round(vals[n // 2], 4),
+        "p95_ms": round(vals[min(n - 1, int(n * 0.95))], 4),
+        "p99_ms": round(vals[min(n - 1, int(n * 0.99))], 4),
+        "max_ms": round(vals[-1], 4),
+    }
+
+
 def skip(probe: str, reason: str, extra: dict[str, Any] | None = None) -> int:
     payload: dict[str, Any] = {
         "probe": probe,
         "status": "SKIPPED",
-        "reason": reason,
+        "reason": redact_secret(reason),
         "ts_unix_ms": int(time.time() * 1000),
     }
     if extra:
         payload.update(extra)
-    print(json.dumps(payload, indent=2))
+    print(json.dumps(payload, indent=2, allow_nan=False))
     return 0
 
 
@@ -38,56 +91,73 @@ def ok(probe: str, timings_ms: dict[str, float], extra: dict[str, Any] | None = 
     payload: dict[str, Any] = {
         "probe": probe,
         "status": "OK",
-        "timings_ms": timings_ms,
+        "timings_ms": _validate_timings(timings_ms),
         "ts_unix_ms": int(time.time() * 1000),
     }
     if extra:
         payload.update(extra)
-    print(json.dumps(payload, indent=2))
+    print(json.dumps(payload, indent=2, allow_nan=False))
     return 0
 
 
-def fail(probe: str, error: str, timings_ms: dict[str, float] | None = None) -> int:
+def fail(
+    probe: str,
+    error: str,
+    timings_ms: dict[str, float] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> int:
     payload: dict[str, Any] = {
         "probe": probe,
         "status": "FAIL",
-        "error": error,
+        "error": redact_secret(error),
         "ts_unix_ms": int(time.time() * 1000),
     }
-    if timings_ms:
-        payload["timings_ms"] = timings_ms
-    print(json.dumps(payload, indent=2))
+    if timings_ms is not None:
+        payload["timings_ms"] = _validate_timings(timings_ms)
+    if extra:
+        payload.update(extra)
+    print(json.dumps(payload, indent=2, allow_nan=False))
     return 1
 
 
-def timed_http(method: str, url: str, headers: dict[str, str] | None = None, body: bytes | None = None, timeout: float = 15.0) -> tuple[int, float, str]:
+def timed_http(
+    method: str,
+    url: str,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    timeout: float = 15.0,
+) -> tuple[int, float, str]:
     """Return (status_code, elapsed_ms, body_snippet). Never logs Authorization."""
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(f"invalid timeout: {timeout!r}")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"invalid HTTP URL: {url!r}")
     req = urllib.request.Request(url, data=body, method=method)
     for k, v in (headers or {}).items():
-        if k.lower() == "authorization":
-            req.add_header(k, v)
-        else:
-            req.add_header(k, v)
+        req.add_header(k, v)
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(512)
             elapsed = (time.perf_counter() - t0) * 1000.0
-            return resp.status, elapsed, raw.decode("utf-8", errors="replace")[:200]
+            return resp.status, elapsed, redact_secret(raw.decode("utf-8", errors="replace")[:200])
     except urllib.error.HTTPError as e:
         elapsed = (time.perf_counter() - t0) * 1000.0
         try:
             snippet = e.read(200).decode("utf-8", errors="replace")
         except Exception:
             snippet = str(e)
-        return e.code, elapsed, snippet
+        return e.code, elapsed, redact_secret(snippet)
     except Exception as e:
         elapsed = (time.perf_counter() - t0) * 1000.0
-        return -1, elapsed, str(e)
+        return -1, elapsed, redact_secret(str(e))
 
 
 def auth_headers() -> dict[str, str]:
-    key = os.environ[KEY_ENV].strip()
+    key = os.environ.get(KEY_ENV, "").strip()
+    if not key:
+        raise ValueError(f"{KEY_ENV} is not set")
     return {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",

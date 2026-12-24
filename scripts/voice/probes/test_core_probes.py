@@ -1,0 +1,185 @@
+"""Regression tests for core Voice Stream probe scripts."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+
+import pytest
+
+PROBES_DIR = os.path.dirname(os.path.abspath(__file__))
+if PROBES_DIR not in sys.path:
+    sys.path.insert(0, PROBES_DIR)
+
+import _common
+import barge_in_probe
+import network_latency_probe
+import stt_probe
+import tts_probe
+import v2v_budget_probe
+
+
+def test_common_voice_base_and_auth_headers(monkeypatch):
+    monkeypatch.delenv("XAI_VOICE_BASE", raising=False)
+    assert _common.voice_base() == "https://api.x.ai"
+
+    monkeypatch.setenv("XAI_VOICE_BASE", "  https://voice.example.test/  ")
+    assert _common.voice_base() == "https://voice.example.test"
+
+    monkeypatch.setenv("XAI_VOICE_BASE", "   ")
+    assert _common.voice_base() == "https://api.x.ai"
+
+    for bad in ("ftp://example.com", "not-a-url", "file:///etc/passwd", "https://"):
+        with pytest.raises(ValueError):
+            _common.voice_base(bad)
+
+    monkeypatch.delenv(_common.KEY_ENV, raising=False)
+    with pytest.raises(ValueError):
+        _common.auth_headers()
+    monkeypatch.setenv(_common.KEY_ENV, "   ")
+    with pytest.raises(ValueError):
+        _common.auth_headers()
+
+
+def test_common_timings_summarize_and_redaction(monkeypatch, capsys):
+    monkeypatch.setenv(_common.KEY_ENV, "test-secret-token-xyz")
+    assert _common.redact_secret("failed with test-secret-token-xyz here") == "failed with [REDACTED] here"
+
+    assert _common.summarize_ms([]) == {"n": 0}
+    s = _common.summarize_ms([10, 20, 30, 40, 50])
+    assert s["n"] == 5 and s["p50_ms"] == 30.0 and s["max_ms"] == 50.0
+
+    for bad in ([float("nan")], [float("inf")], [-1.0], [True]):
+        with pytest.raises(ValueError):
+            _common.summarize_ms(bad)
+
+    for bad_timing in ({"a": float("nan")}, {"a": -0.5}, {"a": True}):
+        with pytest.raises(ValueError):
+            _common.ok("p", bad_timing)
+
+    rc = _common.fail("p", "leaked test-secret-token-xyz", {"t": 1.5}, {"extra": True})
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert "test-secret-token-xyz" not in out["error"]
+    assert "[REDACTED]" in out["error"]
+    assert out["extra"] is True
+
+
+def test_common_timed_http_validation():
+    for bad_timeout in (0, -1, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            _common.timed_http("GET", "https://api.x.ai/v1/models", timeout=bad_timeout)
+    for bad_url in ("file:///etc/passwd", "ftp://api.x.ai", "no-scheme"):
+        with pytest.raises(ValueError):
+            _common.timed_http("GET", bad_url)
+
+
+@pytest.mark.parametrize("mod", [stt_probe, tts_probe])
+def test_stt_and_tts_probe_exit_codes(mod, monkeypatch, capsys):
+    monkeypatch.delenv(_common.KEY_ENV, raising=False)
+    monkeypatch.delenv("XAI_VOICE_BASE", raising=False)
+    assert mod.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "SKIPPED"
+
+    monkeypatch.setenv("XAI_VOICE_BASE", "ftp://bad.host")
+    assert mod.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+
+    monkeypatch.setenv("XAI_VOICE_BASE", "https://api.x.ai")
+    monkeypatch.setenv(_common.KEY_ENV, "dummy-key")
+    monkeypatch.setattr(mod, "timed_http", lambda *a, **k: (401, 12.3, "unauthorized"))
+    assert mod.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+
+    monkeypatch.setattr(mod, "timed_http", lambda *a, **k: (200, 15.0, "{}"))
+    assert mod.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "OK"
+
+
+def test_network_latency_probe_hardening(monkeypatch, capsys):
+    for bad_url in ("", "http://api.x.ai", "not-a-url", "https://"):
+        with pytest.raises(ValueError):
+            network_latency_probe.tls_rtt_ms(bad_url)
+    for bad_timeout in (0, -2, float("nan"), True):
+        with pytest.raises(ValueError):
+            network_latency_probe.tls_rtt_ms("https://api.x.ai", timeout=bad_timeout)
+
+    monkeypatch.delenv(_common.KEY_ENV, raising=False)
+    monkeypatch.delenv("XAI_VOICE_BASE", raising=False)
+
+    # TLS failure must FAIL (exit 1), not SKIP (exit 0)
+    monkeypatch.setattr(network_latency_probe, "tls_rtt_ms", lambda *a, **k: (_ for _ in ()).throw(OSError("unreachable")))
+    assert network_latency_probe.main() == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "FAIL"
+
+    # TLS ok without key -> PARTIAL (exit 0)
+    monkeypatch.setattr(network_latency_probe, "tls_rtt_ms", lambda *a, **k: 25.5)
+    assert network_latency_probe.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "PARTIAL"
+    assert payload["timings_ms"]["tls_handshake_ms"] == 25.5
+
+    # TLS ok with key + HTTP 500 -> FAIL (exit 1), not OK
+    monkeypatch.setenv(_common.KEY_ENV, "dummy-key")
+    monkeypatch.setattr(network_latency_probe, "timed_http", lambda *a, **k: (500, 40.0, "err"))
+    assert network_latency_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+    assert payload["http_status"] == 500
+
+    # TLS ok with key + HTTP 200 -> OK (exit 0)
+    monkeypatch.setattr(network_latency_probe, "timed_http", lambda *a, **k: (200, 30.0, "{}"))
+    assert network_latency_probe.main() == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "OK"
+
+
+def test_v2v_budget_verdict_and_last_network(monkeypatch, tmp_path):
+    assert v2v_budget_probe.verdict([]) == {"n": 0, "pass": None}
+    assert v2v_budget_probe.verdict([400, 600, 900])["pass"] is True
+    assert v2v_budget_probe.verdict([400, 600, 1000])["pass"] is False
+
+    for bad_samples in ([float("nan"), 500], [float("inf")], [-5], [True]):
+        with pytest.raises(ValueError):
+            v2v_budget_probe.verdict(bad_samples)
+    for bad_target in (0, -100, float("nan"), True):
+        with pytest.raises(ValueError):
+            v2v_budget_probe.verdict([500], target=bad_target)
+
+    # Non-dict JSON in network_latency.json returns None instead of AttributeError
+    fake_probes = tmp_path / "scripts" / "voice" / "probes"
+    fake_results = tmp_path / "probe-results"
+    fake_probes.mkdir(parents=True)
+    fake_results.mkdir(parents=True)
+    (fake_results / "network_latency.json").write_text("[1, 2, 3]")
+    monkeypatch.setattr(v2v_budget_probe, "HERE", str(fake_probes))
+    assert v2v_budget_probe.last_network() is None
+
+
+def test_barge_in_probe_bounds():
+    for bad in (0, -1, True):
+        with pytest.raises(ValueError):
+            barge_in_probe.local_cancel_loop_ms(bad)
+        with pytest.raises(ValueError):
+            barge_in_probe.scripted_adapter_timeline(bad)
+        with pytest.raises(ValueError):
+            barge_in_probe.bus_xai_realtime_timing(bad)
+        with pytest.raises(ValueError):
+            barge_in_probe.bus_feeder_pipeline_timing(runs=bad)
+        with pytest.raises(ValueError):
+            barge_in_probe.mode_switch_router_timing(runs=bad)
+
+    with pytest.raises(ValueError):
+        barge_in_probe.bus_feeder_pipeline_timing(runs=1, mode="invalid_mode")
+
+    assert math.isfinite(barge_in_probe.local_cancel_loop_ms(1))
+    s = barge_in_probe.scripted_adapter_timeline(1)
+    assert s["guard_correct"] is True
+    b = barge_in_probe.bus_xai_realtime_timing(1)
+    assert b["cancel_returned"] == 1

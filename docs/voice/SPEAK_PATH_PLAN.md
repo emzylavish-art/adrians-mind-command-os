@@ -3112,3 +3112,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 386.8 ms, `pipecat_ws`: 10 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 45.4 ms).
 - **Honest scope note**: Cycle 532 tests run locally on Python `server/speak_state/` and `server/pipecat/test_ws_server.py` unit & loopback WebSocket suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15.6% < 90%; not pushed).
+
+
+### Cycle 533 (20261224T072212Z) — `scripts/voice/probes/` Core Probe Hardening (`_common.py`, `stt_probe.py`, `tts_probe.py`, `network_latency_probe.py`, `v2v_budget_probe.py`, `barge_in_probe.py`)
+- **Changes**:
+  1. `scripts/voice/probes/_common.py`: added `voice_base()` (dynamic `XAI_VOICE_BASE` env lookup, whitespace stripping, `http`/`https` + hostname validation), `redact_secret()` (strips configured `XAI_VOICE_API_KEY` from error/body snippets), `_validate_timings()` + `allow_nan=False` in JSON output, and `summarize_ms()` (rejects `bool`/`NaN`/`Inf`/negative samples); hardened `auth_headers()` against unset/whitespace keys; validated `timeout` & URL scheme in `timed_http()` and removed duplicate header branch; added optional `extra` parameter to `fail()`.
+  2. `scripts/voice/probes/stt_probe.py` & `tts_probe.py`: switched to dynamic `voice_base()` returning honest `FAIL` (exit 1) on invalid `XAI_VOICE_BASE` and removed unused imports.
+  3. `scripts/voice/probes/network_latency_probe.py`: hardened `tls_rtt_ms()` to validate `timeout` and require explicit `https` scheme + hostname instead of silently falling back to `api.x.ai`; fixed `main()` to return `FAIL` (exit 1) instead of `SKIPPED` on TLS errors and `FAIL` (exit 1) instead of `OK` on non-200 authenticated HTTP responses.
+  4. `scripts/voice/probes/v2v_budget_probe.py`: hardened `verdict()` to reject `bool`/`NaN`/`Inf`/negative samples and invalid `target`; guarded `last_network()` against non-dict JSON files.
+  5. `scripts/voice/probes/barge_in_probe.py`: fixed docstring HTML entity (`<150ms`); validated positive non-`bool` `iterations`/`runs` and supported `mode` across all timing helpers; clamped p99 index and deduplicated `sys.path` inserts.
+- **Tests**:
+  - Added `scripts/voice/probes/test_core_probes.py` (+8 test cases across all 6 core probe modules); `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/` — **11/11 passed in 0.30 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 547.3 ms, `pipecat_ws`: 20.6 ms, `whisper_loop`: 3.7 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 172.1 ms).
+- **Honest scope note**: Cycle 533 tests run locally on Python `scripts/voice/probes/` unit tests and CLI `SKIPPED` checks without `XAI_VOICE_API_KEY`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15.8% < 90%; not pushed).
+

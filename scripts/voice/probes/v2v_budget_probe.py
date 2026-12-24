@@ -1,31 +1,40 @@
 #!/usr/bin/env python3
-"""Voice-to-voice budget probe: user stops speaking -> first reply audio, target < 1000 ms.
+"""Voice-to-voice (<1000ms) budget probe.
 
-Live: needs XAI_VOICE_API_KEY and a realtime session (not on box yet) -> SKIPPED.
-Always runs a SCRIPTED self-check that the xai_realtime adapter measures v2v correctly and
-that the budget verdict logic works. Scripted numbers are fixtures, not measurements.
-Also reports the last real network number from probe-results/network_latency.json if present.
+Cannot measure real v2v without a live xAI Realtime session + audio harness.
+Runs a scripted self-check on XaiRealtimeAdapter's v2v timer and verdict logic
+(clearly labelled SCRIPTED), surfaces the last real network TLS probe, and
+exits SKIPPED for the live v2v measurement.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..", "server", "xai_realtime")))
+
 from _common import key_present, skip  # noqa: E402
 
 PROBE = "v2v_budget"
 TARGET_MS = 1000
 
 
-def verdict(samples: list[int], target: int = TARGET_MS) -> dict:
+def verdict(samples: list[int | float], target: int | float = TARGET_MS) -> dict:
+    if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target) or target <= 0:
+        raise ValueError(f"invalid target_ms: {target!r}")
     if not samples:
         return {"n": 0, "pass": None}
-    s = sorted(samples)
+    cleaned: list[int | float] = []
+    for v in samples:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+            raise ValueError(f"invalid latency sample: {v!r}")
+        cleaned.append(v)
+    s = sorted(cleaned)
     p50, p95 = s[len(s) // 2], s[min(len(s) - 1, int(len(s) * 0.95))]
     return {"n": len(s), "p50_ms": p50, "p95_ms": p95, "pass": p95 < target}
 
@@ -55,6 +64,8 @@ def last_network() -> dict | None:
     try:
         with open(path) as f:
             d = json.load(f)
+        if not isinstance(d, dict):
+            return None
         return {"status": d.get("status"), "timings_ms": d.get("timings_ms"), "ts_unix_ms": d.get("ts_unix_ms")}
     except (OSError, ValueError):
         return None
@@ -62,8 +73,11 @@ def last_network() -> dict | None:
 
 def main() -> int:
     extra = {"target_ms": TARGET_MS, "scripted": scripted_self_check(), "last_network_probe": last_network()}
-    reason = ("XAI_VOICE_API_KEY absent on box; live v2v not measured" if not key_present()
-              else "Key present but no realtime session harness on box; live v2v not measured")
+    reason = (
+        "XAI_VOICE_API_KEY absent on box; live v2v not measured"
+        if not key_present()
+        else "Key present but no realtime session harness on box; live v2v not measured"
+    )
     return skip(PROBE, reason, extra)
 
 

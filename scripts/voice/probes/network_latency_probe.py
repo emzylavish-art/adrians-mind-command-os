@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Network / phone-width latency probe.
+"""Phone-width network latency probe.
 
-Measures TCP+TLS RTT to xAI API host (and optional phone-edge host).
-Does not require XAI_VOICE_API_KEY for the unauthenticated TLS handshake timing,
+Measures public TLS handshake RTT to the xAI API endpoint when reachable,
 but full authenticated path is SKIPPED without the key.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import socket
 import ssl
@@ -16,15 +17,19 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import DEFAULT_VOICE_BASE, auth_headers, key_present, ok, skip, timed_http  # noqa: E402
+from _common import auth_headers, fail, key_present, ok, timed_http, voice_base  # noqa: E402
 
 
 PROBE = "network_latency"
 
 
 def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(f"invalid timeout: {timeout!r}")
     parsed = urllib.parse.urlparse(url)
-    host = parsed.hostname or "api.x.ai"
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError(f"TLS probe requires an https URL with hostname: {url!r}")
+    host = parsed.hostname
     port = parsed.port or 443
     ctx = ssl.create_default_context()
     t0 = time.perf_counter()
@@ -35,14 +40,18 @@ def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
 
 
 def main() -> int:
-    base = DEFAULT_VOICE_BASE.rstrip("/")
+    try:
+        base = voice_base()
+    except ValueError as e:
+        return fail(PROBE, str(e))
+
+    extra = {"target": base, "phone": "not_wired"}
     try:
         t_tls = round(tls_rtt_ms(base), 2)
     except Exception as e:
-        return skip(PROBE, f"TLS RTT failed: {e}", {"target": base})
+        return fail(PROBE, f"TLS RTT failed: {e}", extra=extra)
 
     timings = {"tls_handshake_ms": t_tls}
-    extra = {"target": base, "phone": "not_wired"}
 
     if not key_present():
         # Honest: we measured public TLS RTT; authenticated path skipped.
@@ -54,9 +63,7 @@ def main() -> int:
             **extra,
             "ts_unix_ms": int(time.time() * 1000),
         }
-        import json
-
-        print(json.dumps(print_payload, indent=2))
+        print(json.dumps(print_payload, indent=2, allow_nan=False))
         return 0
 
     status, t_auth, snippet = timed_http("GET", f"{base}/v1/models", headers=auth_headers())
@@ -64,6 +71,7 @@ def main() -> int:
     extra["http_status"] = status
     if status != 200:
         extra["auth_snippet"] = snippet[:80]
+        return fail(PROBE, f"auth/models HTTP {status}: {snippet[:120]}", timings, extra)
     return ok(PROBE, timings, extra)
 
 
