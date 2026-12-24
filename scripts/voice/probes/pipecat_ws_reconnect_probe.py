@@ -39,6 +39,7 @@ import asyncio
 import collections
 import datetime
 import json
+import math
 import os
 import random
 import socket
@@ -73,10 +74,39 @@ def _find_processor(pipeline: Any, cls_name: str) -> Any | None:
     return None
 
 
+def _validate_pos_int(name: str, val: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    return val
+
+
+def _validate_finite(
+    name: str,
+    val: float,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    strict_min: bool = False,
+) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    fval = float(val)
+    if min_val is not None and (fval <= min_val if strict_min else fval < min_val):
+        op = ">" if strict_min else ">="
+        raise ValueError(f"{name} must be {op} {min_val}, got {val!r}")
+    if max_val is not None and fval > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {val!r}")
+    return fval
+
+
 class _StreamingEchoPath:
     """Streaming synthetic speaker-to-mic room impulse response (delay + RT60 tail)."""
 
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int) -> None:
+        sr = _validate_pos_int("sr", sr)
+        echo_db = _validate_finite("echo_db", echo_db)
+        delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
+        rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.sr = sr
         delay_samp = max(0, int(round(sr * delay_ms / 1000.0)))
         gain = 10.0 ** (echo_db / 20.0)
@@ -97,10 +127,14 @@ class _StreamingEchoPath:
         self._buf = np.zeros(len(self.h) - 1, dtype=np.float32)
 
     def process(self, spk_f32: np.ndarray) -> np.ndarray:
-        if len(spk_f32) == 0:
+        arr = np.asarray(spk_f32, dtype=np.float32)
+        if len(arr) == 0:
             return np.zeros(0, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("spk_f32 must contain only finite samples")
         if len(self.h) == 1:
-            return spk_f32 * self.h[0]
+            return (arr * self.h[0]).astype(np.float32)
+        spk_f32 = arr
         full = np.concatenate([self._buf, spk_f32])
         out = np.convolve(full, self.h, mode="valid").astype(np.float32)
         self._buf = full[-(len(self.h) - 1) :].copy()
@@ -120,9 +154,9 @@ class _PacedSender:
         mix_fn: Callable[[bytes], bytes],
     ) -> None:
         self.ws = ws
-        self.one_way_ms = one_way_ms
-        self.jitter_ms = jitter_ms
-        self.loss_pct = loss_pct
+        self.one_way_ms = _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
+        self.jitter_ms = _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
+        self.loss_pct = _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
         self.rng = rng
         self.mix_fn = mix_fn
         self.t0 = time.perf_counter()
@@ -166,6 +200,18 @@ async def _run_profile(
     rt60_ms: float,
     seed: int,
 ) -> dict[str, Any]:
+    if disconnect_phase not in ("mid_tts", "mid_pre_tts_llm"):
+        raise ValueError(f"disconnect_phase must be 'mid_tts' or 'mid_pre_tts_llm', got {disconnect_phase!r}")
+    for cname, cbytes in (("clip1_24k", clip1_24k), ("clip2_24k", clip2_24k)):
+        if not isinstance(cbytes, (bytes, bytearray)) or len(cbytes) == 0 or len(cbytes) % 2 != 0:
+            raise ValueError(f"{cname} must be non-empty even-length PCM16 bytes")
+    wire_sr = _validate_pos_int("wire_sr", wire_sr)
+    one_way_ms = _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
+    jitter_ms = _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
+    loss_pct = _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
+    echo_db = _validate_finite("echo_db", echo_db)
+    echo_delay_ms = _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
+    rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
     port = _free_port()
     events: list[dict[str, Any]] = []
 
@@ -433,11 +479,13 @@ async def _run_profile(
             await asyncio.gather(s2, return_exceptions=True)
 
     finally:
-        await runner.cancel()
         try:
+            await runner.cancel()
             await asyncio.wait_for(server_task, timeout=5.0)
         except Exception:
-            server_task.cancel()
+            if not server_task.done():
+                server_task.cancel()
+                await asyncio.gather(server_task, return_exceptions=True)
 
     reconnect_gap_ms = (
         round((c2_connected_t - c1_disconnect_t) * 1000.0, 2)
@@ -599,8 +647,8 @@ def main() -> int:
 
     out_path = ROOT / "probe-results" / "pipecat_ws_reconnect_probe.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(summary, indent=2))
+    out_path.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2, allow_nan=False))
     return 0 if summary["all_passed"] else 1
 
 

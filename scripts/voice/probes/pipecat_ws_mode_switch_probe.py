@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import json
+import math
 import os
 import random
 import socket
@@ -67,16 +68,52 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(name: str, val: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    return val
+
+
+def _validate_finite(
+    name: str,
+    val: float,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    strict_min: bool = False,
+) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    fval = float(val)
+    if min_val is not None and (fval <= min_val if strict_min else fval < min_val):
+        op = ">" if strict_min else ">="
+        raise ValueError(f"{name} must be {op} {min_val}, got {val!r}")
+    if max_val is not None and fval > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {val!r}")
+    return fval
+
+
 def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: float) -> bytes:
+    target_sr = _validate_pos_int("target_sr", target_sr)
+    start_secs = _validate_finite("start_secs", start_secs, min_val=0.0)
+    end_secs = _validate_finite("end_secs", end_secs, min_val=start_secs, strict_min=True)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
     src_sr = 24000
     b0 = int(start_secs * src_sr) * 2
     b1 = int(end_secs * src_sr) * 2
     sl = raw[b0:b1]
+    if len(sl) % 2:
+        sl = sl[:-1]
+    if not sl:
+        raise ValueError(f"PCM16 slice [{start_secs}, {end_secs}]s is empty: {path}")
     return resample_pcm16_mono(sl, src_sr, target_sr) if target_sr != src_sr else sl
 
 
 def _silence(sr: int, secs: float) -> bytes:
+    sr = _validate_pos_int("sr", sr)
+    secs = _validate_finite("secs", secs, min_val=0.0)
     return bytes(int(sr * secs) * 2)
 
 
@@ -91,6 +128,10 @@ class _StreamingEchoPath:
     """Deterministic streaming reverberant room echo simulator (delay + exponential RIR)."""
 
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 195):
+        sr = _validate_pos_int("sr", sr)
+        echo_db = _validate_finite("echo_db", echo_db)
+        delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
+        rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.sr = sr
         self.gain = 10.0 ** (echo_db / 20.0)
         self.delay_samples = max(0, int(round(sr * delay_ms / 1000.0)))
@@ -111,6 +152,12 @@ class _StreamingEchoPath:
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
 
     def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
+        arr = np.asarray(speaker_chunk, dtype=np.float32)
+        if len(arr) == 0:
+            return np.zeros(0, dtype=np.float32)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("speaker_chunk must contain only finite samples")
+        speaker_chunk = arr
         delayed = np.empty(len(speaker_chunk), dtype=np.float32)
         if self.delay_samples > 0:
             for i, s in enumerate(speaker_chunk):
@@ -143,6 +190,16 @@ async def run_mode_switch_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    if switch_trigger not in ("tts", "pre_tts_llm"):
+        raise ValueError(f"switch_trigger must be 'tts' or 'pre_tts_llm', got {switch_trigger!r}")
+    wire_sr = _validate_pos_int("wire_sr", wire_sr)
+    one_way_ms = _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
+    jitter_ms = _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
+    loss_pct = _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
+    switch_after_ms = _validate_finite("switch_after_ms", switch_after_ms, min_val=0.0)
+    echo_db = _validate_finite("echo_db", echo_db)
+    echo_delay_ms = _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
+    rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
     rng = random.Random(seed)
     t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
     t2_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40) + _silence(wire_sr, 1.0)
@@ -559,8 +616,13 @@ async def run_mode_switch_profile(
             "pass": passed,
         }
     finally:
-        await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            if not server_task.done():
+                server_task.cancel()
+                await asyncio.gather(server_task, return_exceptions=True)
 
 
 def main() -> int:
@@ -622,8 +684,9 @@ def main() -> int:
     }
 
     out_path = ROOT / "probe-results" / "pipecat_ws_mode_switch_probe.json"
-    out_path.write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    print(json.dumps(report, indent=2, allow_nan=False))
     return 0 if all_pass else 1
 
 
