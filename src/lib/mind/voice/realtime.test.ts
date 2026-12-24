@@ -3,38 +3,97 @@ import { describe, it } from "node:test";
 import { browserWsProtocols, mintRealtimeClientSecret, realtimeWsUrl, transcribeWithXai } from "./realtime.ts";
 
 describe("realtime voice helpers", () => {
-  it("refuses to mint a client secret without XAI_API_KEY", async () => {
-    const result = await mintRealtimeClientSecret({
+  it("refuses to mint a client secret without XAI_API_KEY or with whitespace-only key", async () => {
+    for (const apiKey of [undefined, "", "   "]) {
+      const result = await mintRealtimeClientSecret({
+        apiKey,
+        fetch: (async () => {
+          throw new Error("should not fetch");
+        }) as typeof fetch,
+      });
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.match(result.error, /XAI_API_KEY/);
+    }
+  });
+
+  it("returns the documented websocket url and browser subprotocol prefix and guards blank inputs", () => {
+    assert.equal(realtimeWsUrl(), "wss://api.x.ai/v1/realtime?model=grok-voice-latest");
+    assert.equal(realtimeWsUrl("   "), "wss://api.x.ai/v1/realtime?model=grok-voice-latest");
+    assert.deepEqual(browserWsProtocols("tok"), ["xai-client-secret.tok"]);
+    assert.deepEqual(browserWsProtocols("   "), []);
+    assert.deepEqual(browserWsProtocols("  tok\u202E  "), ["xai-client-secret.tok"]);
+  });
+
+  it("refuses provider STT without a key or with empty audio bytes", async () => {
+    const noKey = await transcribeWithXai({
       apiKey: undefined,
+      fetch: (async () => new Response()) as typeof fetch,
+      bytes: new ArrayBuffer(0),
+    });
+    assert.equal(noKey.ok, false);
+    if (!noKey.ok) assert.match(noKey.error, /fallback/i);
+
+    const emptyAudio = await transcribeWithXai({
+      apiKey: "test-key-not-for-production",
       fetch: (async () => {
         throw new Error("should not fetch");
       }) as typeof fetch,
+      bytes: new ArrayBuffer(0),
     });
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.match(result.error, /XAI_API_KEY/);
+    assert.equal(emptyAudio.ok, false);
+    if (!emptyAudio.ok) assert.match(emptyAudio.error, /No audio was recorded/);
   });
 
-  it("returns the documented websocket url and browser subprotocol prefix", () => {
-    assert.equal(realtimeWsUrl(), "wss://api.x.ai/v1/realtime?model=grok-voice-latest");
-    assert.deepEqual(browserWsProtocols("tok"), ["xai-client-secret.tok"]);
-  });
-
-  it("refuses provider STT without a key", async () => {
-    const result = await transcribeWithXai({ apiKey: undefined, fetch: (async () => new Response()) as typeof fetch, bytes: new ArrayBuffer(0) });
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.match(result.error, /fallback/i);
-  });
-
-  it("mints from a mocked endpoint without echoing the api key", async () => {
+  it("mints from a mocked endpoint, clamps expiresSeconds, and normalizes malformed payloads", async () => {
+    let seenSeconds: number | undefined;
     const result = await mintRealtimeClientSecret({
-      apiKey: "test-key-not-for-production",
+      apiKey: "  test-key-not-for-production  ",
+      expiresSeconds: Number.NaN,
+      timeoutMs: -5,
       fetch: (async (_url, init) => {
         const auth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
-        assert.match(auth, /^Bearer /);
-        return new Response(JSON.stringify({ value: "xai-realtime-client-secret-test", expires_at: 1 }), { status: 200 });
+        assert.equal(auth, "Bearer test-key-not-for-production");
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { expires_after?: { seconds?: number } };
+        seenSeconds = parsed.expires_after?.seconds;
+        return new Response(JSON.stringify({ value: "  xai-realtime-client-secret-test  ", expires_at: -10 }), {
+          status: 200,
+        });
       }) as typeof fetch,
     });
+    assert.equal(seenSeconds, 300);
     assert.equal(result.ok, true);
-    if (result.ok) assert.equal(result.value.startsWith("xai-realtime-client-secret"), true);
+    if (result.ok) {
+      assert.equal(result.value, "xai-realtime-client-secret-test");
+      assert.equal(result.expiresAt, 0);
+    }
+
+    for (const body of ["null", "[]", '{"value":123}', '{"value":"   "}']) {
+      const bad = await mintRealtimeClientSecret({
+        apiKey: "test-key-not-for-production",
+        fetch: (async () => new Response(body, { status: 200 })) as typeof fetch,
+      });
+      assert.equal(bad.ok, false);
+    }
+  });
+
+  it("strips control chars from provider STT text and rejects null/array/control-only payloads", async () => {
+    const okRes = await transcribeWithXai({
+      apiKey: "test-key-not-for-production",
+      bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      filename: "../evil\x00name.webm",
+      timeoutMs: Number.POSITIVE_INFINITY,
+      fetch: (async () => new Response(JSON.stringify({ text: "  hello\u202E world\x07  " }), { status: 200 })) as typeof fetch,
+    });
+    assert.equal(okRes.ok, true);
+    if (okRes.ok) assert.equal(okRes.text, "hello world");
+
+    for (const body of ["null", "[]", '{"text":"\u202E\x00   "}', '{"text":42}']) {
+      const bad = await transcribeWithXai({
+        apiKey: "test-key-not-for-production",
+        bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+        fetch: (async () => new Response(body, { status: 200 })) as typeof fetch,
+      });
+      assert.equal(bad.ok, false);
+    }
   });
 });

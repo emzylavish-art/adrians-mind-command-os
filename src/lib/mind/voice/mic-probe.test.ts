@@ -3,9 +3,10 @@ import { describe, it } from "node:test";
 import { hasAudioInputDevice, mapGetUserMediaError, probeMicrophone } from "./mic-probe.ts";
 
 describe("mic probe", () => {
-  it("reports no device when enumerateDevices has no audioinput", async () => {
-    const has = await hasAudioInputDevice(async () => [{ kind: "videoinput" } as MediaDeviceInfo]);
-    assert.equal(has, false);
+  it("reports no device when enumerateDevices has no audioinput or returns malformed values", async () => {
+    assert.equal(await hasAudioInputDevice(async () => [{ kind: "videoinput" } as MediaDeviceInfo]), false);
+    assert.equal(await hasAudioInputDevice(async () => null as unknown as MediaDeviceInfo[]), false);
+    assert.equal(await hasAudioInputDevice(async () => [null as unknown as MediaDeviceInfo]), false);
     const probe = await probeMicrophone({
       enumerateDevices: async () => [],
       getUserMedia: async () => {
@@ -19,26 +20,69 @@ describe("mic probe", () => {
     }
   });
 
-  it("maps NotAllowedError / NotFoundError / NotReadableError", () => {
+  it("maps NotAllowedError / NotFoundError / NotReadableError and plain DOMException-like objects", () => {
     const denied = mapGetUserMediaError({ name: "NotAllowedError", message: "denied" });
     assert.equal(denied.ok, false);
-    if (!denied.ok) assert.match(denied.error, /permission was denied/i);
-    const missing = mapGetUserMediaError({ name: "NotFoundError", message: "x" });
+    if (!denied.ok) {
+      assert.equal(denied.code, "denied");
+      assert.match(denied.error, /permission was denied/i);
+    }
+    const permDenied = mapGetUserMediaError({ name: "PermissionDeniedError", message: "" });
+    assert.equal(permDenied.ok, false);
+    if (!permDenied.ok) assert.equal(permDenied.code, "denied");
+
+    const missing = mapGetUserMediaError({ name: "DevicesNotFoundError", message: "" });
     assert.equal(missing.ok, false);
-    if (!missing.ok) assert.match(missing.error, /No microphone found/i);
-    const busy = mapGetUserMediaError({ name: "NotReadableError", message: "busy" });
+    if (!missing.ok) {
+      assert.equal(missing.code, "not_found");
+      assert.match(missing.error, /No microphone found/i);
+    }
+    const busy = mapGetUserMediaError({ name: "TrackStartError", message: "" });
     assert.equal(busy.ok, false);
-    if (!busy.ok) assert.match(busy.error, /busy or unreadable/i);
+    if (!busy.ok) {
+      assert.equal(busy.code, "not_readable");
+      assert.match(busy.error, /busy or unreadable/i);
+    }
+    const plain = mapGetUserMediaError({ name: "OverconstrainedError", message: "bad\x07 rate" });
+    assert.equal(plain.ok, false);
+    if (!plain.ok) {
+      assert.equal(plain.code, "other");
+      assert.equal(plain.error, "bad rate");
+    }
+    const emptyObj = mapGetUserMediaError({});
+    assert.equal(emptyObj.ok, false);
+    if (!emptyObj.ok) assert.equal(emptyObj.error, "Microphone could not be opened.");
   });
 
-  it("returns ok when a device exists and getUserMedia resolves", async () => {
+  it("returns ok when a device exists, stops all tracks even if one throws, and respects AbortSignal", async () => {
+    let stoppedSecond = false;
     const probe = await probeMicrophone({
-      enumerateDevices: async () => [{ kind: "audioinput", deviceId: "1", label: "mic", groupId: "", toJSON() { return {}; } } as MediaDeviceInfo],
+      enumerateDevices: async () => [
+        { kind: "audioinput", deviceId: "1", label: "mic", groupId: "", toJSON() { return {}; } } as MediaDeviceInfo,
+      ],
       getUserMedia: async () =>
         ({
-          getTracks: () => [{ stop() {} }],
+          getTracks: () => [
+            { stop() { throw new Error("stop failed"); } },
+            { stop() { stoppedSecond = true; } },
+          ],
         }) as unknown as MediaStream,
     });
     assert.equal(probe.ok, true);
+    assert.equal(stoppedSecond, true);
+
+    const ac = new AbortController();
+    ac.abort();
+    const aborted = await probeMicrophone({
+      signal: ac.signal,
+      enumerateDevices: async () => {
+        throw new Error("should not enumerate when aborted");
+      },
+      getUserMedia: async () => {
+        throw new Error("should not call getUserMedia when aborted");
+      },
+    });
+    assert.equal(aborted.ok, false);
+    if (!aborted.ok) assert.match(aborted.error, /cancelled/i);
   });
 });
