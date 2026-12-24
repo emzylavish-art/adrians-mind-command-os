@@ -22,8 +22,20 @@ CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
 
 
 def _parse_runs(raw: str | None, default: int = 5) -> int:
-    val = default if raw is None else int(raw)
-    if isinstance(val, bool) or val < 1:
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
+        raise ValueError(f"default runs must be a positive integer, got {default!r}")
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            raise ValueError("runs must be a positive integer, got empty string")
+    elif not isinstance(raw, int):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    val = int(raw)
+    if val < 1:
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     return val
 

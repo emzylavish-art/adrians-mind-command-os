@@ -3353,3 +3353,26 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 468.2 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 53.5 ms).
 - **Honest scope note**: Cycle 549 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19% < 90%; not pushed).
+
+### Cycle 550 (2026-12-24) — Harden Whisper-Loop & Local STT Probe Env/Runs Parsing, Zero-Latency Filtering, & Non-Finite Guards
+- **Fixes**:
+  1. `scripts/voice/probes/{local_whisper_stt_probe,whisper_loop_local_v2v_probe,whisper_loop_pipeline_stt_probe,whisper_prefix_stt_probe,whisper_window_stt_probe}.py`:
+     - Hardened `_parse_runs()` to check `isinstance(raw, bool)` and validate `default` before `int(raw)` (fixing a bypass where `raw=True` coerced via `int(True) == 1` and passed the post-cast `bool` check), and to reject floats, empty/whitespace strings, and non-positive integers with `ValueError`.
+  2. `scripts/voice/probes/whisper_loop_local_v2v_probe.py` & `scripts/voice/probes/whisper_prefix_stt_probe.py`:
+     - Hardened `_stats()` to reject `None`/`str`/`bytes`/`bytearray` with `ValueError` and exclude `bool`, non-numeric, and huge-int (`OverflowError`) values so `True`/`False` cannot pollute latency percentiles as `1.0`/`0.0`.
+  3. `scripts/voice/probes/whisper_loop_local_v2v_probe.py`:
+     - Fixed falsy `0.0` latency drops across `_stats(...)` comprehensions (`if r.get(k) is not None` instead of `if r.get(k)` for `stt_ms`, `tts_first_audio_ms`, `llm_ttft_ms`, and `llm_first_clause_ms`).
+     - Moved `VS_V2V_PACED` env reading from module import time into `main()` so runtime/test env overrides are honored.
+     - Added `_safe_round()` for `per_run` and `first_turn_after_start` payloads and finite-number validation before summing `v2v_ms`, preventing `NaN`/`Inf` crashes in `ok()`'s strict JSON serialization.
+  4. `scripts/voice/probes/local_whisper_stt_probe.py`:
+     - Added `_parse_model()` evaluated inside `main()` (replacing import-time `MODEL` snapshot) to strip whitespace and reject empty/non-string `VS_WHISPER_MODEL` values; guarded `lat` entries for finiteness and `audio_s > 0` for `rtf_p50`.
+  5. `scripts/voice/probes/whisper_loop_pipeline_stt_probe.py`:
+     - Guarded `stt.last_latency_ms` against `bool` and non-finite floats before appending to `lat`.
+- **Tests**:
+  - Added 2 regression tests in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`: `test_cycle550_parse_runs_bool_float_whitespace_and_default_guards` and `test_cycle550_stats_bool_and_iterable_guards_and_v2v_safe_round`.
+  - Targeted suite (`scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`): **7/7 passed in 0.72 s**.
+  - Full `scripts/voice/probes/test_*.py` suite: **57/57 passed in 1.31 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 439.6 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 61.2 ms).
+- **Honest scope note**: Cycle 550 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.1% < 90%; not pushed).
+

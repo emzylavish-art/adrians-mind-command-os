@@ -29,12 +29,30 @@ PROBE = "whisper_loop_local_v2v"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 for d in ("server/speak_state", "server/whisper_loop"):
     sys.path.insert(0, os.path.join(ROOT, d))
-PACED = os.environ.get("VS_V2V_PACED") == "1"  # feed input at real time (20 ms sleep per 20 ms frame)
+
+def _safe_round(val):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, float):
+        return round(val, 1) if math.isfinite(val) else None
+    return val
 
 
 def _parse_runs(raw: str | None, default: int = 5) -> int:
-    val = default if raw is None else int(raw)
-    if isinstance(val, bool) or val < 1:
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
+        raise ValueError(f"default runs must be a positive integer, got {default!r}")
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            raise ValueError("runs must be a positive integer, got empty string")
+    elif not isinstance(raw, int):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    val = int(raw)
+    if val < 1:
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     return val
 
@@ -50,7 +68,21 @@ def _load_pcm16(path: str) -> bytes:
 
 
 def _stats(v):
-    clean = sorted(float(x) for x in v if x is not None and math.isfinite(float(x)))
+    if v is None or isinstance(v, (str, bytes, bytearray)):
+        raise ValueError(f"samples must be an iterable of numbers, got {type(v).__name__}")
+    clean = []
+    for x in v:
+        if x is None or isinstance(x, bool):
+            continue
+        if not isinstance(x, (int, float)):
+            continue
+        try:
+            fx = float(x)
+        except OverflowError:
+            continue
+        if math.isfinite(fx):
+            clean.append(fx)
+    clean.sort()
     return {"n": len(clean), "p50_ms": round(clean[len(clean) // 2], 1), "max_ms": round(clean[-1], 1)} if clean else {"n": 0}
 
 
@@ -90,6 +122,7 @@ def main() -> int:
         pcm = _load_pcm16(clip_path)
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
+    paced = os.environ.get("VS_V2V_PACED") == "1"  # feed input at real time (20 ms sleep per 20 ms frame)
     step = 24000 * 2 * 20 // 1000
 
     async def one(cold=False):
@@ -101,12 +134,12 @@ def main() -> int:
         frames = []
         for j in range(0, len(pcm), step):
             frames.append(InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1))
-            if PACED:
+            if paced:
                 frames.append(SleepFrame(sleep=0.02))
 
         async def scenario():
             try:
-                for _ in range(12000 if PACED else 4000):
+                for _ in range(12000 if paced else 4000):
                     if tts.first_audio_t:
                         break
                     await asyncio.sleep(0.001)
@@ -141,8 +174,14 @@ def main() -> int:
             res["reply"] = (llm.replies or [""])[-1]
             res["reply_cut_by_bargein"] = (llm.interrupted_replies or [None])[-1]
             llm_ms = res["llm_first_clause_ms"]
-        if stt.last_latency_ms is not None and tts.first_audio_ms and llm_ms is not None:
-            res["v2v_ms"] = stt.last_latency_ms + llm_ms + tts.first_audio_ms[0]
+        if (
+            stt.last_latency_ms is not None
+            and tts.first_audio_ms
+            and tts.first_audio_ms[0] is not None
+            and llm_ms is not None
+            and all(math.isfinite(float(x)) for x in (stt.last_latency_ms, llm_ms, tts.first_audio_ms[0]))
+        ):
+            res["v2v_ms"] = float(stt.last_latency_ms) + float(llm_ms) + float(tts.first_audio_ms[0])
         res.update(mark)
         return res
 
@@ -169,9 +208,9 @@ def main() -> int:
         "llm_fallback_reason": llm_fallback,
         "components": {"stt": "FasterWhisperSTT", "llm": "LocalLLM" if real_llm else "StubLLM", "tts": "PiperTTS"},
         "llm": "qwen2.5-0.5b-instruct-q4_k_m.gguf (llama-cpp-python, 4 threads)" if real_llm else "echo StubLLM (0 ms)",
-        "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms")]),
-        "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms")]),
-        "input_paced": PACED,
+        "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in out if r.get("llm_ttft_ms") is not None]),
+        "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in out if r.get("llm_first_clause_ms") is not None]),
+        "input_paced": paced,
         "input_pcm": os.path.basename(os.environ.get("VS_PROBE_PCM") or "probe_clip_24k.pcm"),
         "loop_profile": os.environ.get("VS_WHISPER_LOOP_PROFILE", "default"),
         "resolved_settings": {k: setting(k) for k in ("VS_WHISPER_PREFIX", "VS_WHISPER_CHUNK", "VS_LLM_STRIP_END")},
@@ -183,26 +222,26 @@ def main() -> int:
             "note": "same pipeline, llama.cpp KV/prompt cache cleared before each reply (system + user prompt fully re-evaluated)",
             "runs": len(cold),
             "end_of_speech_to_first_audio_ms": _stats([r["v2v_ms"] for r in cold if "v2v_ms" in r]),
-            "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in cold if r.get("llm_ttft_ms")]),
-            "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in cold if r.get("llm_first_clause_ms")]),
+            "llm_ttft_ms": _stats([r["llm_ttft_ms"] for r in cold if r.get("llm_ttft_ms") is not None]),
+            "llm_first_clause_ms": _stats([r["llm_first_clause_ms"] for r in cold if r.get("llm_first_clause_ms") is not None]),
             "bargein_to_tts_stop_ms": _stats([r["bargein_ms"] for r in cold if "bargein_ms" in r]),
             "audio_chunks_after_bargein": [r.get("chunks_after") for r in cold],
-            "stt_ms": _stats([r["stt_ms"] for r in cold if r.get("stt_ms")]),
-            "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in cold if r.get("tts_first_audio_ms")]),
-            "per_run": [{k: (round(r[k], 1) if isinstance(r.get(k), float) else r.get(k))
+            "stt_ms": _stats([r["stt_ms"] for r in cold if r.get("stt_ms") is not None]),
+            "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in cold if r.get("tts_first_audio_ms") is not None]),
+            "per_run": [{k: _safe_round(r.get(k))
                          for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "commits")} for r in cold],
         } if cold else None,
-        "per_run": [{k: (round(r[k], 1) if isinstance(r.get(k), float) else r.get(k))
+        "per_run": [{k: _safe_round(r.get(k))
                      for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "commits")} for r in out],
         "model_load_ms": load_ms,
         "first_turn_after_start": {
             "note": "the warm-up run: first reply after models are loaded in this process, before any other turn (what a fresh session's first answer costs, excluding model load)",
-            **{k: (round(first[k], 1) if isinstance(first.get(k), float) else first.get(k))
+            **{k: _safe_round(first.get(k))
                for k in ("v2v_ms", "stt_ms", "llm_first_clause_ms", "tts_first_audio_ms", "bargein_ms", "chunks_after")},
         },
         "runs": len(out), "warmup_runs": 1,
-        "stt_ms": _stats([r["stt_ms"] for r in out if r.get("stt_ms")]),
-        "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in out if r.get("tts_first_audio_ms")]),
+        "stt_ms": _stats([r["stt_ms"] for r in out if r.get("stt_ms") is not None]),
+        "tts_first_audio_ms": _stats([r["tts_first_audio_ms"] for r in out if r.get("tts_first_audio_ms") is not None]),
         "bargein_to_tts_stop_ms": _stats([r["bargein_ms"] for r in out if "bargein_ms" in r]),
         "audio_chunks_after_bargein": [r.get("chunks_after") for r in out],
         "transcript": out[-1]["transcript"],

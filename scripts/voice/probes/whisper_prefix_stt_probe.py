@@ -25,8 +25,20 @@ CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
 
 
 def _parse_runs(raw: str | None, default: int = 5) -> int:
-    val = default if raw is None else int(raw)
-    if isinstance(val, bool) or val < 1:
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
+        raise ValueError(f"default runs must be a positive integer, got {default!r}")
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            raise ValueError("runs must be a positive integer, got empty string")
+    elif not isinstance(raw, int):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    val = int(raw)
+    if val < 1:
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     return val
 
@@ -42,7 +54,21 @@ def _load_pcm16(path: str) -> bytes:
 
 
 def _stats(v):
-    clean = sorted(float(x) for x in v if x is not None and math.isfinite(float(x)))
+    if v is None or isinstance(v, (str, bytes, bytearray)):
+        raise ValueError(f"samples must be an iterable of numbers, got {type(v).__name__}")
+    clean = []
+    for x in v:
+        if x is None or isinstance(x, bool):
+            continue
+        if not isinstance(x, (int, float)):
+            continue
+        try:
+            fx = float(x)
+        except OverflowError:
+            continue
+        if math.isfinite(fx):
+            clean.append(fx)
+    clean.sort()
     return {"n": len(clean), "p50_ms": round(clean[len(clean) // 2], 1), "max_ms": round(clean[-1], 1)} if clean else {"n": 0}
 
 

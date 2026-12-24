@@ -11,6 +11,7 @@ Env: VS_WHISPER_MODEL (default tiny.en), VS_WHISPER_RUNS (default 5).
 
 from __future__ import annotations
 
+import math
 import os
 import platform
 import sys
@@ -22,12 +23,32 @@ from _common import fail, ok, skip  # noqa: E402
 PROBE = "local_whisper_stt"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
-MODEL = os.environ.get("VS_WHISPER_MODEL", "tiny.en")
+DEFAULT_MODEL = "tiny.en"
+
+
+def _parse_model(raw: str | None, default: str = DEFAULT_MODEL) -> str:
+    if raw is None:
+        return default
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"VS_WHISPER_MODEL must be a non-empty string, got {raw!r}")
+    return raw.strip()
 
 
 def _parse_runs(raw: str | None, default: int = 5) -> int:
-    val = default if raw is None else int(raw)
-    if isinstance(val, bool) or val < 1:
+    if isinstance(default, bool) or not isinstance(default, int) or default < 1:
+        raise ValueError(f"default runs must be a positive integer, got {default!r}")
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            raise ValueError("runs must be a positive integer, got empty string")
+    elif not isinstance(raw, int):
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    val = int(raw)
+    if val < 1:
         raise ValueError(f"runs must be a positive integer, got {raw!r}")
     return val
 
@@ -60,6 +81,7 @@ def main() -> int:
         return skip(PROBE, "probe clip missing; run scripts/voice/make_probe_clip.sh")
     try:
         runs = _parse_runs(os.environ.get("VS_WHISPER_RUNS"), default=5)
+        model_name = _parse_model(os.environ.get("VS_WHISPER_MODEL"))
         audio = _load_pcm16_as_16k(CLIP, src_sr=24000)
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
@@ -67,7 +89,7 @@ def main() -> int:
     threads = min(4, os.cpu_count() or 1)
     try:
         t0 = time.perf_counter()
-        model = WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=threads,
+        model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads,
                              download_root=os.path.join(ROOT, ".models"))
         load_ms = (time.perf_counter() - t0) * 1000.0
         texts, lat = [], []
@@ -77,7 +99,7 @@ def main() -> int:
                                        condition_on_previous_text=False)
             text = " ".join(s.text.strip() for s in segs)
             ms = (time.perf_counter() - t1) * 1000.0
-            if i:
+            if i and math.isfinite(ms):
                 lat.append(ms)
                 texts.append(text)
     except Exception as e:
@@ -91,11 +113,11 @@ def main() -> int:
         "end_of_audio_to_final_ms_max": round(lat[-1], 1),
     }, {
         "kind": "MEASURED LOCAL (faster-whisper on box CPU, recorded clip, no network)",
-        "model": MODEL, "compute_type": "int8", "cpu_threads": threads,
+        "model": model_name, "compute_type": "int8", "cpu_threads": threads,
         "cpu": platform.processor() or platform.machine(),
         "runs": runs, "warmup_runs": 1,
         "audio_s": round(audio_s, 2),
-        "rtf_p50": round(lat[len(lat) // 2] / 1000.0 / audio_s, 3),
+        "rtf_p50": round(lat[len(lat) // 2] / 1000.0 / audio_s, 3) if audio_s > 0 else None,
         "transcript": texts[-1],
         "transcripts_identical": len(set(texts)) == 1,
         "note": "STT only; whole-clip batch after end of audio, not streaming partials. Box was shared with other agents (load not isolated).",

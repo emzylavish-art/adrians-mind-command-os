@@ -139,3 +139,57 @@ def test_source_guards_in_whisper_probes():
 
     v2v_src = (PROBES / "whisper_loop_local_v2v_probe.py").read_text(encoding="utf-8")
     assert "finally:\n                feeder.close()" in v2v_src
+
+
+def test_cycle550_parse_runs_bool_float_whitespace_and_default_guards():
+    for name in (
+        "local_whisper_stt_probe",
+        "whisper_loop_local_v2v_probe",
+        "whisper_loop_pipeline_stt_probe",
+        "whisper_prefix_stt_probe",
+        "whisper_window_stt_probe",
+    ):
+        mod = _load(name)
+        assert mod._parse_runs(" 4 ") == 4
+        assert mod._parse_runs(3) == 3
+        for bad in (True, False, "", "   ", 2.5, "1.5"):
+            with pytest.raises(ValueError):
+                mod._parse_runs(bad)
+        for bad_default in (True, False, 0, -1, "5"):
+            with pytest.raises(ValueError):
+                mod._parse_runs(None, default=bad_default)
+
+
+def test_cycle550_stats_bool_and_iterable_guards_and_v2v_safe_round():
+    for name in ("whisper_loop_local_v2v_probe", "whisper_prefix_stt_probe"):
+        mod = _load(name)
+        # Booleans must never be coerced into 0.0 / 1.0 latencies
+        assert mod._stats([True, False, 0.0, 20.0, 10**400, "bad"]) == {"n": 2, "p50_ms": 20.0, "max_ms": 20.0}
+        assert mod._stats([True, False]) == {"n": 0}
+        for bad in (None, "123", b"123", bytearray(b"123")):
+            with pytest.raises(ValueError):
+                mod._stats(bad)
+
+    v2v = _load("whisper_loop_local_v2v_probe")
+    assert v2v._safe_round(0.0) == 0.0
+    assert v2v._safe_round(12.34) == 12.3
+    assert v2v._safe_round(math.nan) is None
+    assert v2v._safe_round(math.inf) is None
+    assert v2v._safe_round(-math.inf) is None
+    assert v2v._safe_round(True) is True
+    assert v2v._safe_round(None) is None
+
+    v2v_src = (PROBES / "whisper_loop_local_v2v_probe.py").read_text(encoding="utf-8")
+    # Zero latencies must not be dropped by truthy filtering, and PACED must be read inside main()
+    assert 'if r.get("stt_ms") is not None' in v2v_src
+    assert 'if r.get("tts_first_audio_ms") is not None' in v2v_src
+    assert 'if r.get("llm_ttft_ms") is not None' in v2v_src
+    assert 'if r.get("llm_first_clause_ms") is not None' in v2v_src
+    assert "\nPACED = " not in v2v_src
+
+    local_stt = _load("local_whisper_stt_probe")
+    assert local_stt._parse_model(None) == "tiny.en"
+    assert local_stt._parse_model("  base.en  ") == "base.en"
+    for bad_model in ("", "   ", 123, True):
+        with pytest.raises(ValueError):
+            local_stt._parse_model(bad_model)
