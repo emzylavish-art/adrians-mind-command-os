@@ -26,7 +26,7 @@ export const VOICE_STAGE_LABEL: Record<VoiceConnectStage, string> = {
 };
 
 function labelForStage(stage: VoiceConnectStage, fallback: string): string {
-  return Object.prototype.hasOwnProperty.call(VOICE_STAGE_LABEL, stage)
+  return typeof stage === "string" && Object.prototype.hasOwnProperty.call(VOICE_STAGE_LABEL, stage)
     ? VOICE_STAGE_LABEL[stage]
     : fallback;
 }
@@ -37,7 +37,9 @@ export function createVoiceConnectState(): VoiceConnectState {
 
 export function enterStage(stage: Exclude<VoiceConnectStage, "error">): VoiceConnectState {
   const safeStage: Exclude<VoiceConnectStage, "error"> =
-    Object.prototype.hasOwnProperty.call(VOICE_STAGE_LABEL, stage) && stage !== ("error" as string)
+    typeof stage === "string" &&
+    Object.prototype.hasOwnProperty.call(VOICE_STAGE_LABEL, stage) &&
+    stage !== ("error" as string)
       ? stage
       : "idle";
   return { stage: safeStage, status: VOICE_STAGE_LABEL[safeStage], error: null };
@@ -61,15 +63,20 @@ export function stageTimeoutMessage(stage: VoiceConnectStage, timeoutMs = VOICE_
 
 export function normalizeVoiceConnectError(caught: unknown): string {
   let raw = "";
-  if (caught instanceof Error) {
-    raw = caught.message;
-  } else if (typeof caught === "string") {
-    raw = caught;
-  } else if (caught && typeof caught === "object" && "message" in caught && typeof (caught as { message: unknown }).message === "string") {
-    raw = (caught as { message: string }).message;
-  } else if (caught != null) {
-    const str = String(caught);
-    raw = str === "[object Object]" ? "" : str;
+  try {
+    if (caught instanceof Error) {
+      raw = typeof caught.message === "string" ? caught.message : "";
+    } else if (typeof caught === "string") {
+      raw = caught;
+    } else if (caught && typeof caught === "object" && "message" in caught) {
+      const msg = (caught as { message: unknown }).message;
+      if (typeof msg === "string") raw = msg;
+    } else if (caught != null) {
+      const str = String(caught);
+      raw = str === "[object Object]" ? "" : str;
+    }
+  } catch {
+    raw = "";
   }
   const message = raw.trim() || "Unknown error";
   if (message === "Unauthorized" || /unauthorized/i.test(message)) {

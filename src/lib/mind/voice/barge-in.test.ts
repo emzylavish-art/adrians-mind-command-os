@@ -118,4 +118,34 @@ describe("barge-in cutoff state machine", () => {
     const next = reduceBargeIn(idle, { type: "resume_listening" });
     assert.equal(next.phase, "idle");
   });
+  it("guards nullish actions, poisoned speakingElapsedMs, and echo-guard boundary straddling", () => {
+    const poisoned = {
+      phase: "speaking" as const,
+      status: "Speaking…",
+      hotMs: Number.NaN,
+      speakingElapsedMs: Number.NaN,
+    };
+    assert.equal(isInEchoGuard(poisoned), true);
+    assert.equal(speakingMinVisibleMet(poisoned), false);
+    assert.equal(reduceBargeIn(poisoned, null as never), poisoned);
+    assert.equal(shouldCutPlayback(null as never, poisoned), false);
+
+    // A stalled frame straddling the echo-guard boundary must only count post-guard ms toward hotMs.
+    let state = reduceBargeIn(createBargeInState(), { type: "session_speaking" });
+    state = reduceBargeIn(state, { type: "tick", dtMs: BARGE_IN_ECHO_GUARD_MS - 100 });
+    state = reduceBargeIn(state, {
+      type: "local_rms",
+      level: BARGE_IN_RMS_THRESHOLD + 0.3,
+      dtMs: 200,
+    });
+    assert.equal(state.phase, "speaking");
+    assert.equal(state.hotMs, 100);
+    const cut = reduceBargeIn(state, {
+      type: "local_rms",
+      level: BARGE_IN_RMS_THRESHOLD + 0.3,
+      dtMs: 60,
+    });
+    assert.equal(cut.phase, "interrupted");
+    assert.equal(shouldCutPlayback(state, cut), true);
+  });
 });

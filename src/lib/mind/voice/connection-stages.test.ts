@@ -33,4 +33,25 @@ describe("voice connection stages", () => {
     assert.match(stageTimeoutMessage("connecting", -500), /timed out after 10s/);
     assert.equal(enterStage("bogus" as never).stage, "idle");
   });
+  it("handles null-prototype errors, throwing getters/toString, and non-string stages safely", () => {
+    const nullProto = Object.create(null);
+    assert.equal(normalizeVoiceConnectError(nullProto), "Unknown error");
+
+    const throwingGetter = {
+      get message() {
+        throw new Error("getter boom");
+      },
+    };
+    assert.equal(normalizeVoiceConnectError(throwingGetter), "Unknown error");
+
+    const throwingToString = {
+      toString() {
+        throw new Error("toString boom");
+      },
+    };
+    assert.equal(normalizeVoiceConnectError(throwingToString), "Unknown error");
+    assert.equal(enterStage(null as never).stage, "idle");
+    assert.equal(failStage(null as never, null as never).error, "Voice mode failed: Unknown error");
+    assert.match(stageTimeoutMessage(null as never), /^Voice timed out after 10s/);
+  });
 });

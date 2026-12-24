@@ -8,32 +8,43 @@ export function createFlightGate(): FlightGate {
 
 /** Begin a single-flight operation. Returns null if already inflight. */
 export function beginFlight(gate: FlightGate): { generation: number } | null {
+  if (!gate || typeof gate !== "object") return null;
   if (gate.inflight) return null;
-  if (!Number.isFinite(gate.generation) || gate.generation < 0) gate.generation = 0;
+  if (
+    !Number.isSafeInteger(gate.generation) ||
+    gate.generation < 0 ||
+    gate.generation >= Number.MAX_SAFE_INTEGER
+  ) {
+    gate.generation = 0;
+  }
   gate.inflight = true;
   gate.generation += 1;
   return { generation: gate.generation };
 }
 
 export function endFlight(gate: FlightGate, generation: number): void {
+  if (!gate || typeof gate !== "object") return;
   if (!Number.isFinite(generation) || generation <= 0) return;
   if (gate.generation === generation) gate.inflight = false;
 }
 
 export function isCurrentFlight(gate: FlightGate, generation: number): boolean {
+  if (!gate || typeof gate !== "object") return false;
   if (!Number.isFinite(generation) || generation <= 0) return false;
   return gate.generation === generation;
 }
 
 /** Idempotent mute: only apply when value changes. */
 export function nextMuteState(current: boolean, desired: boolean): { changed: boolean; muted: boolean } {
-  if (current === desired) return { changed: false, muted: current };
-  return { changed: true, muted: desired };
+  const cur = Boolean(current);
+  const des = Boolean(desired);
+  if (cur === des) return { changed: false, muted: cur };
+  return { changed: true, muted: des };
 }
 
 /** Toggle mute idempotently from spam clicks. */
 export function toggleMute(current: boolean): boolean {
-  return !current;
+  return !Boolean(current);
 }
 
 export type CancelBudget = { windowStartMs: number; count: number };
@@ -47,6 +58,7 @@ export function createCancelBudget(now = Date.now()): CancelBudget {
 
 /** Returns whether another cancel/barge-in is allowed in the window. */
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
+  if (!budget || typeof budget !== "object") return false;
   const safeNow = Number.isFinite(now) ? now : Date.now();
   if (
     !Number.isFinite(budget.windowStartMs) ||
@@ -77,6 +89,7 @@ export function shouldAcceptTranscript(
   now = Date.now(),
   ttlMs = TRANSCRIPT_DEDUPE_TTL_MS,
 ): boolean {
+  if (!dedupe || typeof dedupe !== "object" || typeof text !== "string") return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
   const safeNow = Number.isFinite(now) ? now : Date.now();
@@ -102,6 +115,7 @@ export function createSpeakQueue(): SpeakQueue {
 }
 
 export function enqueueSpeak(queue: SpeakQueue, text: string): "start" | "replace_pending" | "ignore" {
+  if (!queue || typeof queue !== "object" || typeof text !== "string") return "ignore";
   const trimmed = text.trim();
   if (!trimmed) return "ignore";
   if (!queue.active) {
@@ -114,9 +128,11 @@ export function enqueueSpeak(queue: SpeakQueue, text: string): "start" | "replac
 }
 
 export function completeSpeak(queue: SpeakQueue): string | null {
+  if (!queue || typeof queue !== "object") return null;
   queue.active = null;
-  const next = queue.pending;
+  const rawNext = queue.pending;
   queue.pending = null;
+  const next = typeof rawNext === "string" ? rawNext.trim() : "";
   if (next) {
     queue.active = next;
     return next;
@@ -137,6 +153,7 @@ export function secretNeedsRemint(expiresAtMs: number, now = Date.now(), skewMs 
 /** Assert media tracks ended after cleanup. */
 export function allTracksEnded(stream: { getTracks(): { readyState: string }[] } | null | undefined): boolean {
   if (!stream) return true;
+  if (typeof stream.getTracks !== "function") return false;
   try {
     const tracks = stream.getTracks();
     if (!Array.isArray(tracks)) return false;

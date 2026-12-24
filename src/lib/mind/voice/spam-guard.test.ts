@@ -121,4 +121,30 @@ describe("spam-guard transcript/speak/secret", () => {
       false,
     );
   });
+  it("guards non-string payloads, nullish state objects, and MAX_SAFE_INTEGER flight generations", () => {
+    const d = createTranscriptDedupe();
+    assert.equal(shouldAcceptTranscript(d, null as never, 1000), false);
+    assert.equal(shouldAcceptTranscript(d, 123 as never, 1000), false);
+    assert.equal(shouldAcceptTranscript(null as never, "hi", 1000), false);
+
+    const q = createSpeakQueue();
+    assert.equal(enqueueSpeak(q, null as never), "ignore");
+    assert.equal(enqueueSpeak(q, undefined as never), "ignore");
+    assert.equal(enqueueSpeak(null as never, "hi"), "ignore");
+    q.pending = "   ";
+    assert.equal(completeSpeak(q), null);
+    assert.equal(completeSpeak(null as never), null);
+
+    const gate = createFlightGate();
+    gate.generation = Number.MAX_SAFE_INTEGER;
+    const f = beginFlight(gate);
+    assert.deepEqual(f, { generation: 1 });
+    assert.equal(isCurrentFlight(gate, 1), true);
+    endFlight(gate, 1);
+    assert.equal(gate.inflight, false);
+
+    assert.equal(allowCancel(null as never, 1000), false);
+    assert.deepEqual(nextMuteState(undefined as never, 0 as never), { changed: false, muted: false });
+    assert.equal(allTracksEnded({} as never), false);
+  });
 });

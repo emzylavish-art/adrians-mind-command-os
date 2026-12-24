@@ -28,8 +28,8 @@ export const BARGE_IN_ECHO_GUARD_MS = 900;
 /** Keep Speaking visible long enough for testers to hit Interrupt. */
 export const SPEAKING_MIN_VISIBLE_MS = 900;
 
-function safeDtMs(dtMs: number): number {
-  return Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 0;
+function safeNonNegMs(ms: number): number {
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
 export function createBargeInState(): BargeInState {
@@ -37,14 +37,19 @@ export function createBargeInState(): BargeInState {
 }
 
 export function isInEchoGuard(state: BargeInState): boolean {
-  return state.phase === "speaking" && state.speakingElapsedMs < BARGE_IN_ECHO_GUARD_MS;
+  if (!state || typeof state !== "object") return false;
+  return state.phase === "speaking" && safeNonNegMs(state.speakingElapsedMs) < BARGE_IN_ECHO_GUARD_MS;
 }
 
 export function speakingMinVisibleMet(state: BargeInState): boolean {
-  return state.phase === "speaking" && state.speakingElapsedMs >= SPEAKING_MIN_VISIBLE_MS;
+  if (!state || typeof state !== "object") return false;
+  return state.phase === "speaking" && safeNonNegMs(state.speakingElapsedMs) >= SPEAKING_MIN_VISIBLE_MS;
 }
 
 export function reduceBargeIn(state: BargeInState, action: BargeInAction): BargeInState {
+  if (!state || typeof state !== "object") return createBargeInState();
+  if (!action || typeof action !== "object") return state;
+
   switch (action.type) {
     case "session_listening":
       return { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
@@ -54,9 +59,11 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       return { phase: "idle", status: "Voice mode", hotMs: 0, speakingElapsedMs: 0 };
     case "tick": {
       if (state.phase !== "speaking") return state;
+      const speakingElapsedMs = safeNonNegMs(state.speakingElapsedMs) + safeNonNegMs(action.dtMs);
       return {
         ...state,
-        speakingElapsedMs: state.speakingElapsedMs + safeDtMs(action.dtMs),
+        hotMs: safeNonNegMs(state.hotMs),
+        speakingElapsedMs,
       };
     }
     case "speech_started":
@@ -73,14 +80,20 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
     case "local_rms": {
       if (state.phase !== "speaking") return { ...state, hotMs: 0 };
-      const dt = safeDtMs(action.dtMs);
-      const speakingElapsedMs = state.speakingElapsedMs + dt;
+      const prevElapsed = safeNonNegMs(state.speakingElapsedMs);
+      const dt = safeNonNegMs(action.dtMs);
+      const speakingElapsedMs = prevElapsed + dt;
       const nextBase = { ...state, speakingElapsedMs };
       if (isInEchoGuard(nextBase)) return { ...nextBase, hotMs: 0 };
       if (!Number.isFinite(action.level) || action.level < BARGE_IN_RMS_THRESHOLD) {
         return { ...nextBase, hotMs: 0 };
       }
-      const hotMs = state.hotMs + dt;
+      // Only count time spent after the echo-guard window toward the barge-in hold.
+      const postGuardDt =
+        prevElapsed < BARGE_IN_ECHO_GUARD_MS
+          ? Math.max(0, speakingElapsedMs - BARGE_IN_ECHO_GUARD_MS)
+          : dt;
+      const hotMs = safeNonNegMs(state.hotMs) + postGuardDt;
       if (hotMs >= BARGE_IN_HOLD_MS) {
         return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
       }
@@ -96,5 +109,5 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
 
 /** True when the machine just crossed into interrupted and playback must be cut. */
 export function shouldCutPlayback(prev: BargeInState, next: BargeInState): boolean {
-  return prev.phase === "speaking" && next.phase === "interrupted";
+  return prev?.phase === "speaking" && next?.phase === "interrupted";
 }
