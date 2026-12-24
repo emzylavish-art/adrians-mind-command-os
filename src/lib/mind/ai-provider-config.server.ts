@@ -1,3 +1,4 @@
+import { readCappedBody } from "./mcp/http-body.ts";
 /**
  * Server-only, durable bring-your-own-API registry for OpenAI-compatible models.
  * Credentials never go to the browser, logs, or model completion events.
@@ -335,36 +336,15 @@ export async function readBoundedProviderResponseText(response: {
   headers?: { get(name: string): string | null };
   body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
   text: () => Promise<string>;
-}, maxBytes = 8_000_000): Promise<string> {
+}, maxBytes = 8_000_000, signal?: AbortSignal): Promise<string> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 32_000_000) throw new Error("Invalid provider response byte limit");
-  const reader = response.body?.getReader();
-  const contentLength = Number(response.headers?.get("content-length") ?? 0);
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    if (reader) void reader.cancel().catch(() => undefined);
-    throw new Error("The provider response exceeded the allowed size.");
-  }
-  if (!reader) {
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error("The provider response exceeded the allowed size.");
-    return text;
-  }
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxBytes) {
-        void reader.cancel().catch(() => undefined);
-        throw new Error("The provider response exceeded the allowed size.");
-      }
-      chunks.push(decoder.decode(value, { stream: true }));
-    }
-    chunks.push(decoder.decode());
-    return chunks.join("");
-  } finally { reader.releaseLock(); }
+  const capped = await readCappedBody({
+    headers: response.headers ?? { get: () => null },
+    body: response.body,
+    text: () => response.text(),
+  }, maxBytes, { signal });
+  if (!capped.ok) throw new Error("The provider response exceeded the allowed size.");
+  return capped.text;
 }
 
 async function requestProvider(

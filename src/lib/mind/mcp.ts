@@ -157,12 +157,13 @@ function toolsFrom(result: unknown): McpTool[] {
 }
 
 async function rpc(fetchImpl: FetchLike, url: string, token: string, session: string | null, message: unknown): Promise<{ ok: true; result: unknown; session: string | null } | { ok: false; error: string; session: string | null }> {
+  const requestSignal = AbortSignal.timeout(15_000);
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     response = await fetchImpl(url, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      signal: requestSignal,
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
@@ -177,7 +178,7 @@ async function rpc(fetchImpl: FetchLike, url: string, token: string, session: st
   const nextSession = response.headers.get("mcp-session-id") || session;
   if (!response.ok) return { ok: false, error: `The MCP server returned ${response.status}. Nothing was called.`, session: nextSession };
   let capped: Awaited<ReturnType<typeof readCappedBody>>;
-  try { capped = await readCappedBody(response, 2_000_000); }
+  try { capped = await readCappedBody(response, 2_000_000, { signal: requestSignal }); }
   catch { return { ok: false, error: "The MCP server response could not be read completely.", session: nextSession }; }
   if (!capped.ok) return { ok: false, error: "The MCP server response exceeded the supported size.", session: nextSession };
   const parsed = rpcMessage(capped.text);

@@ -21,9 +21,10 @@ export async function runGithubAction(action: NonNullable<ReturnType<typeof gith
   const listing = action.kind === "repos";
   const path = listing ? "/user/repos?per_page=30&sort=pushed" : "/repos/" + action.repo + "/contents/" + action.path.split("/").map(encodeURIComponent).join("/");
   const writing = action.kind === "update";
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
   const response = await request("https://api.github.com" + path + (action.kind === "read" ? "?ref=" + encodeURIComponent(action.branch) : ""), {
     method: writing ? "PUT" : "GET", redirect: "error", cache: "no-store",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+    signal: requestSignal,
     headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "content-type": "application/json" },
     ...(writing ? { body: JSON.stringify({ message: "Update " + action.path + " from Adrian Build", branch: action.branch, sha: action.sha, content: Buffer.from(action.content).toString("base64") }) } : {}),
   });
@@ -31,7 +32,7 @@ export async function runGithubAction(action: NonNullable<ReturnType<typeof gith
     void response.body?.cancel().catch(() => undefined);
     throw new Error(response.status === 401 ? "Reconnect GitHub in Connections." : "GitHub returned HTTP " + response.status + ". Check the repository, permissions and current file revision.");
   }
-  const capped = await readCappedBody(response, MAX_GITHUB_TURN_RESPONSE_BYTES);
+  const capped = await readCappedBody(response, MAX_GITHUB_TURN_RESPONSE_BYTES, { signal: requestSignal });
   if (!capped.ok) throw new Error("GitHub returned a response that exceeded the supported size.");
   const result = JSON.parse(capped.text) as any;
   let text: string;

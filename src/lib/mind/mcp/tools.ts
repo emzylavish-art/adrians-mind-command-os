@@ -25,7 +25,7 @@ export type NotionFetch = (url: string, init?: RequestInit) => Promise<{
 const MAX_NOTION_RESPONSE_BYTES = 2_000_000;
 const MAX_PAIRED_PC_RESPONSE_BYTES = 64_000;
 
-async function readPairedPcJson(response: Awaited<ReturnType<NotionFetch>>): Promise<{ ok: true; body: unknown } | { ok: false }> {
+async function readPairedPcJson(response: Awaited<ReturnType<NotionFetch>>, signal?: AbortSignal): Promise<{ ok: true; body: unknown } | { ok: false }> {
   // Legacy injected transports used by tests expose json() without a Fetch body.
   if (response.body === undefined) {
     try { return { ok: true, body: await response.json() }; }
@@ -35,7 +35,7 @@ async function readPairedPcJson(response: Awaited<ReturnType<NotionFetch>>): Pro
     headers: response.headers ?? { get: () => null },
     body: response.body,
     text: () => response.text ? response.text() : response.json().then(value => JSON.stringify(value)),
-  }, MAX_PAIRED_PC_RESPONSE_BYTES);
+  }, MAX_PAIRED_PC_RESPONSE_BYTES, { signal });
   if (!capped.ok) return { ok: false };
   try { return { ok: true, body: JSON.parse(capped.text) as unknown }; }
   catch { return { ok: false }; }

@@ -1,3 +1,4 @@
+import * as fixtureHttpBody from "./mcp/http-body.ts";
 import * as fixtureProviderHealth from "./provider-health.ts";
 import * as fixtureProviderLifecycle from "./provider-lifecycle.ts";
 import * as fixtureAiProviderStream from "./ai-provider-stream.ts";
@@ -41,6 +42,7 @@ function registryFixture(profile: catalogue.CatalogModelProfile | undefined, res
     "./model-capabilities.ts": fixtureModelCapabilities,
     "./stream.ts": fixtureStream,
     "./provider-receipt.ts": fixtureProviderReceipt,
+    "./mcp/http-body.ts": fixtureHttpBody,
     "./agent.ts": { readAgentMessage, toProviderMessages },
 
     "node:crypto": { randomUUID: () => row.id },

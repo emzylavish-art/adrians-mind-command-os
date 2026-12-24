@@ -65,7 +65,7 @@ export async function openAiSpeech(input: {
   if (!res.ok) return { ok: false, status: res.status, retryAfterHeader: res.status === 429 ? res.headers?.get?.("retry-after") ?? null : null, error: `OpenAI speech returned ${res.status}.` };
   let bytes: Buffer | null;
   try {
-    bytes = await readCappedBytes(res, 2_000_000);
+    bytes = await readCappedBytes(res, 2_000_000, { signal: requestSignal });
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");

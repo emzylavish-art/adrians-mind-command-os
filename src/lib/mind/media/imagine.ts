@@ -59,10 +59,10 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 /** Four maximum returned data URLs plus bounded provider metadata. */
 export const MAX_IMAGINE_RESPONSE_BYTES = MAX_DATA_URL_CHARS * MAX_IMAGES_PER_TURN + 512_000;
 
-async function readImagineJson(response: Response): Promise<{ ok: true; body: unknown } | { ok: false }> {
+async function readImagineJson(response: Response, signal?: AbortSignal): Promise<{ ok: true; body: unknown } | { ok: false }> {
   // Compatibility for test transports that expose json() but no Fetch body stream.
   if (response.body === undefined) return { ok: true, body: await response.json() };
-  const capped = await readCappedBody(response, MAX_IMAGINE_RESPONSE_BYTES);
+  const capped = await readCappedBody(response, MAX_IMAGINE_RESPONSE_BYTES, { signal });
   return capped.ok ? { ok: true, body: JSON.parse(capped.text) as unknown } : { ok: false };
 }
 
@@ -267,7 +267,7 @@ export async function generateImagineImages(
   providerRequestId = response.headers.get("x-request-id");
   let body: unknown;
   try {
-    const parsed = await readImagineJson(response);
+    const parsed = await readImagineJson(response, requestSignal);
     if (!parsed.ok) {
       if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       else circuits?.success(circuitKey);
@@ -509,7 +509,7 @@ export async function editImagineImage(
   providerRequestId = response.headers.get("x-request-id");
   let responseJson: unknown;
   try {
-    const parsed = await readImagineJson(response);
+    const parsed = await readImagineJson(response, requestSignal);
     if (!parsed.ok) {
       if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       else circuits?.success(circuitKey);

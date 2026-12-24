@@ -155,7 +155,7 @@ type StorageJsonResponse = {
   text?: () => Promise<string>;
 };
 
-export async function readStorageJson<T>(prefix: string, response: StorageJsonResponse): Promise<T> {
+export async function readStorageJson<T>(prefix: string, response: StorageJsonResponse, signal?: AbortSignal): Promise<T> {
   try {
     // Compatibility for synthetic test transports; production Fetch responses expose a stream.
     if (response.body === undefined) return (await response.json()) as T;
@@ -163,7 +163,7 @@ export async function readStorageJson<T>(prefix: string, response: StorageJsonRe
       headers: response.headers ?? { get: () => null },
       body: response.body,
       text: () => response.text ? response.text() : response.json().then(value => JSON.stringify(value)),
-    }, MAX_STORAGE_JSON_BYTES);
+    }, MAX_STORAGE_JSON_BYTES, { signal });
     if (!capped.ok) throw new StorageMalformedReplyError(`${prefix} exceeded the response size limit.`);
     return JSON.parse(capped.text) as T;
   } catch (caught) {

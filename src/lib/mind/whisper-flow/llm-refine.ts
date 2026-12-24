@@ -126,7 +126,7 @@ export async function polishDictationWithXai(input: {
   try {
     if (response.body === undefined) payload = (await response.json()) as typeof payload;
     else {
-      const capped = await readCappedBody(response, MAX_REFINE_RESPONSE_BYTES);
+      const capped = await readCappedBody(response, MAX_REFINE_RESPONSE_BYTES, { signal: requestSignal });
       if (!capped.ok) {
         circuits?.success(circuitKey);
         return { ok: false, error: "Optional LLM refinement exceeded the response size limit. Local refinement was kept.", skipped: true };

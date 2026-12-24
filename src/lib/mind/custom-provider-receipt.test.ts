@@ -1,3 +1,4 @@
+import * as fixtureHttpBody from "./mcp/http-body.ts";
 import * as fixtureProviderHealth from "./provider-health.ts";
 import * as fixtureProviderLifecycle from "./provider-lifecycle.ts";
 import * as fixtureAiProviderStream from "./ai-provider-stream.ts";
@@ -32,7 +33,8 @@ function customFixture(input: { dns?: boolean; credential?: string; row?: boolea
     "./model-capabilities.ts": fixtureModelCapabilities,
 
     "node:crypto": { randomUUID }, "./ai-provider-native.ts": native, "./provider-catalog.ts": catalogue, "./integration-resilience.ts": resilience,
-    "./provider-receipt.ts": receipt, "./stream.ts": { reportedModel }, "./agent.ts": fixtureAgent,
+    "./provider-receipt.ts": receipt,
+    "./mcp/http-body.ts": fixtureHttpBody, "./stream.ts": { reportedModel }, "./agent.ts": fixtureAgent,
     "../db.ts": { getSql: async () => ({ query: async (sql: string) => sql.startsWith("select") && input.row !== false ? [record] : [] }) },
     "./connectors/crypto.ts": { connectorTokenSecretStatus: () => ({ ok: true }), decryptSecret: () => "fixture-only", encryptSecret: () => "encrypted-fixture" },
     "./mcp/http-dns-pin.ts": {

@@ -1,3 +1,4 @@
+import { readCappedBody } from "../mcp/http-body.ts";
 import { decryptSecret } from "./crypto.ts";
 import { timingSafeEqual } from "node:crypto";
 import {
@@ -57,36 +58,20 @@ export type FetchLike = (url: string, init?: RequestInit) => Promise<{
 export const MAX_OAUTH_JSON_BYTES = 128_000;
 
 /** OAuth token/revocation payloads are small; cap them before JSON parsing or token handling. */
-export async function readBoundedOAuthJson(response: Awaited<ReturnType<FetchLike>>): Promise<unknown> {
-  const reader = response.body?.getReader();
-  const length = Number(response.headers?.get("content-length") ?? 0);
-  if (Number.isFinite(length) && length > MAX_OAUTH_JSON_BYTES) {
-    if (reader) void reader.cancel().catch(() => undefined);
-    throw new Error("OAuth response exceeded the configured size limit.");
-  }
-  if (!reader) {
-    if (response.body === undefined) return response.json();
-    const text = await response.text();
-    if (Buffer.byteLength(text, "utf8") > MAX_OAUTH_JSON_BYTES) throw new Error("OAuth response exceeded the configured size limit.");
-    return JSON.parse(text) as unknown;
-  }
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MAX_OAUTH_JSON_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        throw new Error("OAuth response exceeded the configured size limit.");
-      }
-      chunks.push(decoder.decode(value, { stream: true }));
+export async function readBoundedOAuthJson(response: Awaited<ReturnType<FetchLike>>, signal?: AbortSignal): Promise<unknown> {
+  if (response.body === undefined) {
+    if (signal?.aborted) {
+      await readCappedBody({ headers: response.headers ?? { get: () => null }, body: null, text: () => Promise.resolve("") }, MAX_OAUTH_JSON_BYTES, { signal });
     }
-    chunks.push(decoder.decode());
-    return JSON.parse(chunks.join("")) as unknown;
-  } finally { reader.releaseLock(); }
+    return response.json();
+  }
+  const capped = await readCappedBody({
+    headers: response.headers ?? { get: () => null },
+    body: response.body,
+    text: () => response.text(),
+  }, MAX_OAUTH_JSON_BYTES, { signal });
+  if (!capped.ok) throw new Error("OAuth response exceeded the configured size limit.");
+  return JSON.parse(capped.text) as unknown;
 }
 
 export type TokenAuthStyle = "basic" | "body" | "basic_and_body" | "public";

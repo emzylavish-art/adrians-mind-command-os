@@ -38,6 +38,7 @@ export async function loadMcpWithHttpFallback(
     const headers: Record<string, string> = { accept: "application/json" };
     if (options.bearerToken) headers.authorization = "Bearer " + options.bearerToken;
 
+    const requestSignal = AbortSignal.timeout(12_000);
     let response: Response;
     try {
       response = await transport(path, {
@@ -45,7 +46,7 @@ export async function loadMcpWithHttpFallback(
         credentials: "same-origin",
         cache: "no-store",
         headers,
-        signal: AbortSignal.timeout(12_000),
+        signal: requestSignal,
       });
     } catch {
       // Preserve a genuine upstream transport error, rather than inventing an
@@ -61,7 +62,7 @@ export async function loadMcpWithHttpFallback(
       );
       throw statusError;
     }
-    const capped = await readCappedBody(response, 250_000);
+    const capped = await readCappedBody(response, 250_000, { signal: requestSignal });
     if (!capped.ok) throw new Error("MCP server list was too large.");
     const raw = capped.text;
     let payload: unknown;

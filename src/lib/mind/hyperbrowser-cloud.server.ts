@@ -146,16 +146,17 @@ function parseObject(value: unknown): Record<string, unknown> {
 async function defaultJsonRequest(method: string, url: URL, headers: Record<string, string>, body?: unknown): Promise<JsonReply> {
   const pinned = await resolveAndPinMcpHostname(url.hostname);
   if (!pinned.ok) throw new Error("Hyperbrowser API host could not be safely resolved.");
+  const requestSignal = AbortSignal.timeout(12_000);
   const response = await pinnedHttpFetch(url, pinned.pinnedAddress, url.hostname, {
     method,
     headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(12_000),
+    signal: requestSignal,
     streamResponse: "all",
   });
   let data: unknown = {};
   try {
-    const capped = await readCappedBody(response, MAX_JSON_BYTES);
+    const capped = await readCappedBody(response, MAX_JSON_BYTES, { signal: requestSignal });
     if (!capped.ok) throw Object.assign(new Error("Hyperbrowser response exceeded the size limit."), { answered: true });
     if (capped.text) data = JSON.parse(capped.text) as unknown;
   } catch (caught) {

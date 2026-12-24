@@ -405,7 +405,7 @@ export async function registryRpc(
     if (!response.ok) return { ok: false, state: "transport", httpStatus: response.status, rpc: null, error: `The MCP server returned ${response.status}. Nothing was called.`, session: nextSession, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null };
     let body: Awaited<ReturnType<typeof readCappedBody>>;
     try {
-      body = await Promise.race([readCappedBody(response, maxBytes), deadline]);
+      body = await Promise.race([readCappedBody(response, maxBytes, { signal: controller.signal }), deadline]);
     } catch {
       if (timedOut) return timeoutFailure();
       return { ok: false, state: "transport", httpStatus: response.status, rpc: null, error: "The MCP server response could not be read.", session: nextSession };

@@ -40,7 +40,7 @@ export function mergeVideoRecovery(local: VideoJob[], saved: VideoJob[], ownerId
 
 async function request(context: VideoClientContext, body: Record<string, unknown>): Promise<VideoJobResult> {
   const response = await (context.fetchImpl || fetch)(context.endpoint || "/api/mind/media/generate", { method: "POST", credentials: "include", signal: context.signal, headers: { "content-type": "application/json", ...(context.bearer ? { authorization: `Bearer ${context.bearer}` } : {}) }, body: JSON.stringify({ kind: "video", ...body }) });
-  const capped = await readCappedBody(response, MAX_VIDEO_RECOVERY_RESPONSE_BYTES);
+  const capped = await readCappedBody(response, MAX_VIDEO_RECOVERY_RESPONSE_BYTES, { signal: context.signal });
   if (!capped.ok) throw new Error("The saved video operation response exceeded the size limit.");
   const result = JSON.parse(capped.text) as VideoJobResult;
   if (!result.ok && !result.status) return { ...result, status: response.status || 502 };

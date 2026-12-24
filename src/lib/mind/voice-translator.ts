@@ -245,12 +245,13 @@ export async function translateWithOpus(
     return { ...base, weightsLoaded: false, text: null, note: "Nothing to translate. Nothing was sent to Google." };
   }
   try {
+    const requestSignal = AbortSignal.timeout(60_000);
     const response = await fetchImpl(OPUS_MT_URL, {
       method: "POST",
       redirect: "error",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: spoken, target }),
-      signal: AbortSignal.timeout(60_000),
+      signal: requestSignal,
     });
     let body: {
       ok?: boolean;
@@ -262,7 +263,7 @@ export async function translateWithOpus(
     };
     if (response.body === undefined) body = await response.json() as typeof body;
     else {
-      const capped = await readCappedBody(response, MAX_OPUS_TRANSLATION_RESPONSE_BYTES);
+      const capped = await readCappedBody(response, MAX_OPUS_TRANSLATION_RESPONSE_BYTES, { signal: requestSignal });
       if (!capped.ok) return { ...base, weightsLoaded: false, text: null, note: "Opus-MT returned an oversized translation. Nothing was sent to Google." };
       body = JSON.parse(capped.text) as typeof body;
     }

@@ -259,15 +259,16 @@ export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultSt
     this.#timeoutMs = timeoutMs;
   }
   async #request(operation: "read" | "write" | "remove", payload?: string): Promise<string | undefined> {
+    const requestSignal = AbortSignal.timeout(this.#timeoutMs);
     const response = await this.#fetch("/api/mind/provider-brain-vault", {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
       headers: { "content-type": "application/json", ...(this.#token ? { authorization: `Bearer ${this.#token}` } : {}) },
       body: JSON.stringify({ operation, payload, expectedOwnerId: this.#ownerId }),
-      signal: AbortSignal.timeout(this.#timeoutMs),
+      signal: requestSignal,
     });
-    const capped = await readCappedBody(response, MAX_DESKTOP_VAULT_RESPONSE_BYTES);
+    const capped = await readCappedBody(response, MAX_DESKTOP_VAULT_RESPONSE_BYTES, { signal: requestSignal });
     if (!capped.ok) throw new Error("Desktop native provider vault response exceeded the size limit.");
     const result = JSON.parse(capped.text) as { ok?: unknown; payload?: unknown; error?: unknown };
     if (!response.ok || result.ok !== true) throw new Error(typeof result.error === "string" ? result.error : "Desktop native provider vault operation failed.");

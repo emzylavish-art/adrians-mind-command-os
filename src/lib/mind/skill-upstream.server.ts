@@ -67,7 +67,7 @@ async function readJson(request: Request, path: string, signal: AbortSignal): Pr
       headers: response.headers ?? { get: () => null },
       body: response.body,
       text: () => response.text(),
-    }, MAX_RESPONSE_BYTES);
+    }, MAX_RESPONSE_BYTES, { signal });
     if (!capped.ok) throw answeredError("GitHub returned a response that exceeded the size limit.");
     raw = capped.text;
   } catch (error) {

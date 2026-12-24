@@ -38,10 +38,10 @@ function errorMessage(body: unknown, status: number, fallback: string): string {
   return publicError(raw || `Video generation failed (HTTP ${status}).`);
 }
 
-async function readVideoJson(response: Response): Promise<{ ok: true; body: unknown } | { ok: false }> {
+async function readVideoJson(response: Response, signal?: AbortSignal): Promise<{ ok: true; body: unknown } | { ok: false }> {
   // Compatibility for test transports that expose json() but no Fetch body stream.
   if (response.body === undefined) return { ok: true, body: await response.json() };
-  const capped = await readCappedBody(response, MAX_VIDEO_JSON_BYTES);
+  const capped = await readCappedBody(response, MAX_VIDEO_JSON_BYTES, { signal });
   return capped.ok ? { ok: true, body: JSON.parse(capped.text) as unknown } : { ok: false };
 }
 
@@ -109,7 +109,7 @@ export async function startOwnerVideo(
   providerRequestId = response.headers.get("x-request-id");
   let body: unknown;
   try {
-    const parsed = await readVideoJson(response);
+    const parsed = await readVideoJson(response, requestSignal);
     if (!parsed.ok) {
       if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       else circuits?.success(circuitKey);
@@ -183,7 +183,7 @@ export async function readOwnerVideo(
   }
   let body: unknown;
   try {
-    const parsed = await readVideoJson(response);
+    const parsed = await readVideoJson(response, requestSignal);
     if (!parsed.ok) {
       if (response.ok) circuits?.success(circuitKey);
       else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });

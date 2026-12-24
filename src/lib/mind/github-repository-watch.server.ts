@@ -120,7 +120,7 @@ async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike
       "user-agent": USER_AGENT,
     },
   });
-  const capped = await readCappedBody(response, MAX_RESPONSE_BYTES);
+  const capped = await readCappedBody(response, MAX_RESPONSE_BYTES, { signal });
   if (!capped.ok) throw new Error("GitHub returned a response larger than the research limit.");
   const text = capped.text;
   if (!response.ok) {

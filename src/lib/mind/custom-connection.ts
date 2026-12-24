@@ -289,7 +289,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
     if (response.status === 401 || response.status === 403) return fail("unauthorized", `The server returned ${response.status}. Nothing was accepted.`, response.status);
     if (response.status >= 300 && response.status < 400) return fail("error", "Redirects are not followed. Nothing was called.", response.status);
     if (!response.ok) return fail("error", `The server returned ${response.status}. Nothing was called.`, response.status, response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null);
-    const body = await readCappedBody(response, maxBytes);
+    const body = await readCappedBody(response, maxBytes, { signal });
     signal.throwIfAborted();
     if (!body.ok) {
       controller.abort();

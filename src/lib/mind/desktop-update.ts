@@ -140,15 +140,16 @@ export async function readCloudManifest(fetcher: typeof fetch = fetch): Promise<
 
 async function readFeed(fetcher: typeof fetch, url: string, allowPlain: boolean): Promise<unknown> {
   try {
+    const requestSignal = AbortSignal.timeout(8000);
     const response = await fetcher(url, {
       redirect: allowPlain ? "follow" : "error",
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(8000),
+      signal: requestSignal,
     });
     if (!response.ok) return null;
     const type = response.headers.get("content-type") || "";
     if (!allowPlain && !type.includes("json")) return null;
-    const capped = await readCappedBody(response, MAX_UPDATE_MANIFEST_BYTES);
+    const capped = await readCappedBody(response, MAX_UPDATE_MANIFEST_BYTES, { signal: requestSignal });
     if (!capped.ok) return null;
     const body = JSON.parse(capped.text) as unknown;
     if (!isManifest(body)) return null;

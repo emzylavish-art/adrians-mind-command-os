@@ -1,3 +1,4 @@
+import * as fixtureHttpBody from "./mcp/http-body.ts";
 import { readBearerToken } from "../auth/bearer.ts";
 import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { readJsonObjectBody } from "./request-body.ts";
@@ -64,6 +65,7 @@ function providerFixture() {
     "./provider-catalog.ts": provider_catalog,
     "./integration-resilience.ts": integration_resilience,
     "./provider-receipt.ts": provider_receipt,
+    "./mcp/http-body.ts": fixtureHttpBody,
     "./agent.ts": { readAgentMessage, toProviderMessages },
     "./stream.ts": stream,
     "./mcp/http-dns-pin.ts": {

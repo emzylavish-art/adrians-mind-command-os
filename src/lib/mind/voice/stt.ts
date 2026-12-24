@@ -50,7 +50,7 @@ export async function transcribeWavBytes(input: {
   }
   let payload: { text?: string; duration?: number };
   try {
-    const capped = await readCappedBody(response, 256_000);
+    const capped = await readCappedBody(response, 256_000, { signal: requestSignal });
     if (!capped.ok) return { ok: false, code: "provider_rejected", error: "Speech-to-text returned a response that was too large." };
     payload = JSON.parse(capped.text) as { text?: string; duration?: number };
   } catch (caught) {

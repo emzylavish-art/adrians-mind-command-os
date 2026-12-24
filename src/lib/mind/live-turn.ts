@@ -60,7 +60,7 @@ export async function prepareTurn(url: string, headers: HeadersInit, signal: Abo
   const response = await fetchImpl(url, { method: "GET", headers, signal, credentials: "same-origin", cache: "no-store" });
   if (response.status === 401) throw new Error("Sign in to the same account before sending. No model was called.");
   if (!response.ok) throw new Error("Could not prepare this send. No model was called.");
-  const capped = await readCappedBody(response, MAX_TURN_PREPARE_RESPONSE_BYTES);
+  const capped = await readCappedBody(response, MAX_TURN_PREPARE_RESPONSE_BYTES, { signal });
   if (!capped.ok) throw new Error("The send preparation response was too large. No model was called.");
   const value = JSON.parse(capped.text) as { operationId?: unknown; timeoutMs?: unknown };
   if (typeof value.operationId !== "string" || !/^\d{13}-[a-f0-9-]{36}$/i.test(value.operationId)) {
@@ -78,7 +78,7 @@ export async function checkTurnReceipt(url: string, operationId: string, headers
   const response = await fetchImpl(`${url}?operationId=${encodeURIComponent(operationId)}`, { method: "GET", headers, signal, credentials: "same-origin", cache: "no-store" });
   if (response.status === 401) throw new Error("Sign in to the original account to check this send. No message was resent.");
   if (!response.ok) throw new Error("The earlier send could not be checked. No message was resent.");
-  const capped = await readCappedBody(response, MAX_TURN_RECEIPT_RESPONSE_BYTES);
+  const capped = await readCappedBody(response, MAX_TURN_RECEIPT_RESPONSE_BYTES, { signal });
   if (!capped.ok) throw new Error("The send receipt was too large. No message was resent.");
   const result = JSON.parse(capped.text) as { state?: unknown; ownerId?: unknown; executions?: unknown };
   if (typeof result.state !== "string" || !result.state || typeof result.ownerId !== "string" || !result.ownerId) throw new Error("The send receipt was unavailable. No message was resent.");
@@ -135,7 +135,7 @@ export async function consumeMindTurn(input: {
           : "The model service could not be reached.";
     let uncertain = response.status >= 500 || response.status === 409 || response.ok;
     try {
-      const capped = await readCappedBody(response, MAX_TURN_ERROR_RESPONSE_BYTES);
+      const capped = await readCappedBody(response, MAX_TURN_ERROR_RESPONSE_BYTES, { signal: input.signal });
       if (!capped.ok) throw new Error("The error response exceeded the size limit.");
       const payload = JSON.parse(capped.text) as { error?: string; code?: unknown; duplicate?: boolean; executions?: unknown };
       code = turnErrorCode(payload.code, response.status);

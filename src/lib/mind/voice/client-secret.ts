@@ -81,7 +81,7 @@ export async function mintRealtimeClientSecret(input: {
     let raw: string;
     if (response.body === undefined) raw = JSON.stringify(await response.json());
     else {
-      const capped = await readCappedBody(response, 64_000);
+      const capped = await readCappedBody(response, 64_000, { signal: requestSignal });
       if (!capped.ok) throw new Error("Voice secret response exceeded the supported size.");
       raw = capped.text;
     }

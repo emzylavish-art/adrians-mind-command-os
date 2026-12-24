@@ -1,3 +1,4 @@
+import { readCappedBody } from "./mcp/http-body.ts";
 import { boundAbortSignal, isTimeoutAbort } from "./turn-timeouts.ts";
 import type { CircuitRegistry } from "./integration-resilience.ts";
 
@@ -116,36 +117,15 @@ export async function readBoundedSearchResponse(response: {
   headers?: { get(name: string): string | null };
   body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
   text: () => Promise<string>;
-}, maxBytes = MAX_SEARCH_RESPONSE_BYTES): Promise<string> {
+}, maxBytes = MAX_SEARCH_RESPONSE_BYTES, signal?: AbortSignal): Promise<string> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 10_000_000) throw new Error("Invalid search response byte limit");
-  const reader = response.body?.getReader();
-  const contentLength = Number(response.headers?.get("content-length") ?? 0);
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    if (reader) void reader.cancel().catch(() => undefined);
-    throw new Error("Search response exceeded the configured size limit.");
-  }
-  if (!reader) {
-    const text = await response.text();
-    if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("Search response exceeded the configured size limit.");
-    return text;
-  }
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxBytes) {
-        void reader.cancel().catch(() => undefined);
-        throw new Error("Search response exceeded the configured size limit.");
-      }
-      chunks.push(decoder.decode(value, { stream: true }));
-    }
-    chunks.push(decoder.decode());
-    return chunks.join("");
-  } finally { reader.releaseLock(); }
+  const capped = await readCappedBody({
+    headers: response.headers ?? { get: () => null },
+    body: response.body,
+    text: () => response.text(),
+  }, maxBytes, { signal });
+  if (!capped.ok) throw new Error("Search response exceeded the configured size limit.");
+  return capped.text;
 }
 export const SEARCH_TIMEOUT_REPLY = "Search timed out. No citations were created.";
 
