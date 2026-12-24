@@ -54,7 +54,7 @@ def _load_pcm16(path: str) -> bytes:
 
 
 def _stats(v):
-    if v is None or isinstance(v, (str, bytes, bytearray)):
+    if v is None or isinstance(v, (str, bytes, bytearray, memoryview)):
         raise ValueError(f"samples must be an iterable of numbers, got {type(v).__name__}")
     clean = []
     for x in v:
@@ -108,15 +108,17 @@ def main() -> int:
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     full, pre = res[False], res[True]
-    if not full or not pre or not all(r["stt_ms"] is not None and math.isfinite(float(r["stt_ms"])) for r in full + pre):
+    full_stats = _stats([r["stt_ms"] for r in full])
+    pre_stats = _stats([r["stt_ms"] for r in pre])
+    if not full or not pre or full_stats["n"] != len(full) or pre_stats["n"] != len(pre):
         return fail(PROBE, "no transcript produced in some run")
     return ok(PROBE, {
-        "full_stt_end_of_speech_ms_p50": _stats([r["stt_ms"] for r in full])["p50_ms"],
-        "prefix_stt_end_of_speech_ms_p50": _stats([r["stt_ms"] for r in pre])["p50_ms"],
+        "full_stt_end_of_speech_ms_p50": full_stats["p50_ms"],
+        "prefix_stt_end_of_speech_ms_p50": pre_stats["p50_ms"],
     }, {
         "kind": "MEASURED LOCAL (real faster-whisper tiny.en on box CPU, recorded 4.5 s clip paced at real time, no network, not a live mic)",
-        "full": _stats([r["stt_ms"] for r in full]),
-        "prefix": _stats([r["stt_ms"] for r in pre]),
+        "full": full_stats,
+        "prefix": pre_stats,
         "prefix_commits_per_run": [r["commits"] for r in pre],
         "transcript_full": full[-1]["text"],
         "transcript_prefix": pre[-1]["text"],

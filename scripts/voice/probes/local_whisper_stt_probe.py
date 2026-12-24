@@ -67,7 +67,7 @@ def _load_pcm16_as_16k(path: str, src_sr: int = 24000):
     pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
     if src_sr == 16000:
         return pcm
-    n16 = max(1, int(len(pcm) * 16000 / src_sr))
+    n16 = max(1, (len(pcm) * 16000) // src_sr)
     return np.interp(np.linspace(0, len(pcm) - 1, n16), np.arange(len(pcm)), pcm).astype(np.float32)
 
 
@@ -91,14 +91,14 @@ def main() -> int:
         t0 = time.perf_counter()
         model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads,
                              download_root=os.path.join(ROOT, ".models"))
-        load_ms = (time.perf_counter() - t0) * 1000.0
+        load_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
         texts, lat = [], []
         for i in range(runs + 1):  # first run is warm-up, not counted
             t1 = time.perf_counter()
             segs, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                        condition_on_previous_text=False)
             text = " ".join(s.text.strip() for s in segs)
-            ms = (time.perf_counter() - t1) * 1000.0
+            ms = max(0.0, (time.perf_counter() - t1) * 1000.0)
             if i and math.isfinite(ms):
                 lat.append(ms)
                 texts.append(text)

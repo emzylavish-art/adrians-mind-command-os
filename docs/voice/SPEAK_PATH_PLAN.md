@@ -3596,3 +3596,30 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 512.7 ms, `pipecat_ws`: 14.4 ms, `whisper_loop`: 2.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 70.6 ms).
 - **Honest scope note**: Cycle 562 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.4% < 90%; not pushed).
+
+### Cycle 563 (2026-12-24) — Harden Whisper-Loop & Local STT Probes Memoryview, Overflow, File & Clock-Clamp Guards
+- **Fixes**:
+  1. `scripts/voice/probes/whisper_loop_local_v2v_probe.py`:
+     - Extended `_stats()` to reject `memoryview` alongside `str`/`bytes`/`bytearray`.
+     - Clamped `bargein_ms` and `load_ms` elapsed timing deltas to `>= 0.0`.
+     - Hardened `v2v_ms` summation against `bool`/non-numeric/`OverflowError`/non-finite values, clamped `v2v_ms` to `>= 0.0`, and checked `v2v_stats["n"]` before indexing `p50_ms`/`max_ms`.
+  2. `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py`:
+     - Guarded sample-count multiplication in `_load_slice_at_sr()`, `_silence()`, and `_StreamingEchoPath.__init__()` against float overflow (`OverflowError` -> `ValueError`).
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` (via `memoryview(raw).cast("B")`).
+     - Clamped `t1_stt_to_audio_ms`, `acoustic_to_interrupted_ms`, and `t2_stt_to_audio_ms` to `>= 0.0`.
+     - Switched `main()` fixture checks from `.exists()` to `.is_file()`.
+  3. `scripts/voice/probes/local_whisper_stt_probe.py`:
+     - Replaced float division `int(len(pcm) * 16000 / src_sr)` with exact integer floor `(len(pcm) * 16000) // src_sr` in `_load_pcm16_as_16k()` to prevent `OverflowError` on huge `src_sr`.
+     - Clamped `load_ms` and per-run `ms` to `>= 0.0`.
+  4. `scripts/voice/probes/whisper_loop_pipeline_stt_probe.py`:
+     - Guarded `float(stt.last_latency_ms)` against non-numeric/`OverflowError` and clamped collected latencies to `>= 0.0`.
+  5. `scripts/voice/probes/whisper_prefix_stt_probe.py`:
+     - Extended `_stats()` to reject `memoryview` and validated `full_stats["n"]` / `pre_stats["n"]` before indexing `p50_ms`.
+  6. `scripts/voice/probes/whisper_window_stt_probe.py` & `scripts/voice/probes/whisper_spec_multipause_probe.py`:
+     - Clamped elapsed timing deltas (`ms`, `busy`, `eos_ms`) to `>= 0.0` and filtered non-finite samples.
+- **Tests**:
+  - Added `test_cycle563_whisper_loop_and_local_stt_memoryview_overflow_and_clock_clamp_guards` (`scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`).
+  - Targeted suite (`test_whisper_loop_and_local_stt_probes.py`): **10/10 passed in 0.75 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 517.1 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.5 ms).
+- **Honest scope note**: Cycle 563 tests run locally on Python unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.5% < 90%; not pushed).

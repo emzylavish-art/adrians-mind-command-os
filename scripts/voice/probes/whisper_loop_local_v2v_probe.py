@@ -68,7 +68,7 @@ def _load_pcm16(path: str) -> bytes:
 
 
 def _stats(v):
-    if v is None or isinstance(v, (str, bytes, bytearray)):
+    if v is None or isinstance(v, (str, bytes, bytearray, memoryview)):
         raise ValueError(f"samples must be an iterable of numbers, got {type(v).__name__}")
     clean = []
     for x in v:
@@ -151,7 +151,7 @@ def main() -> int:
                         feeder.publish({"type": "bargein", "source": "probe"})
                         for _ in range(4000):
                             if not tts.speaking:
-                                mark["bargein_ms"] = (time.perf_counter() - t0) * 1000.0
+                                mark["bargein_ms"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
                                 break
                             await asyncio.sleep(0.0005)
                         await asyncio.sleep(0.05)
@@ -179,9 +179,17 @@ def main() -> int:
             and tts.first_audio_ms
             and tts.first_audio_ms[0] is not None
             and llm_ms is not None
-            and all(math.isfinite(float(x)) for x in (stt.last_latency_ms, llm_ms, tts.first_audio_ms[0]))
         ):
-            res["v2v_ms"] = float(stt.last_latency_ms) + float(llm_ms) + float(tts.first_audio_ms[0])
+            parts = (stt.last_latency_ms, llm_ms, tts.first_audio_ms[0])
+            if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in parts):
+                try:
+                    fparts = tuple(float(x) for x in parts)
+                except OverflowError:
+                    fparts = ()
+                if len(fparts) == 3 and all(math.isfinite(x) for x in fparts):
+                    total_v2v = sum(fparts)
+                    if math.isfinite(total_v2v):
+                        res["v2v_ms"] = max(0.0, total_v2v)
         res.update(mark)
         return res
 
@@ -190,18 +198,19 @@ def main() -> int:
         for name, fn in (("stt", load_model), ("tts", load_voice)) + ((("llm", load_llm),) if real_llm else ()):
             t0 = time.perf_counter()
             fn()
-            load_ms[name] = round((time.perf_counter() - t0) * 1000.0, 1)
+            load_ms[name] = round(max(0.0, (time.perf_counter() - t0) * 1000.0), 1)
         allruns = [asyncio.run(one()) for _ in range(runs + 1)]
         first, out = allruns[0], allruns[1:]
         cold = [asyncio.run(one(cold=True)) for _ in range(runs)] if real_llm else []
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     v2v = [r["v2v_ms"] for r in out if "v2v_ms" in r]
-    if not v2v:
+    v2v_stats = _stats(v2v)
+    if not v2v_stats["n"]:
         return fail(PROBE, "no audio produced")
     return ok(PROBE, {
-        "end_of_speech_to_first_audio_ms_p50": _stats(v2v)["p50_ms"],
-        "end_of_speech_to_first_audio_ms_max": _stats(v2v)["max_ms"],
+        "end_of_speech_to_first_audio_ms_p50": v2v_stats["p50_ms"],
+        "end_of_speech_to_first_audio_ms_max": v2v_stats["max_ms"],
     }, {
         "kind": ("MEASURED LOCAL (real faster-whisper STT + real llama.cpp Qwen2.5-0.5B LLM + real Piper TTS on box CPU, recorded clip, no network)"
                  if real_llm else "MEASURED LOCAL (real faster-whisper STT + real Piper TTS on box CPU, stub LLM, recorded clip, no network)"),

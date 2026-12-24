@@ -81,9 +81,14 @@ def main() -> int:
                       for j in range(0, len(pcm), step)] + [VADUserStoppedSpeakingFrame()]
             stt = FasterWhisperSTT()
             asyncio.run(run_test(Pipeline([stt, StubLLM(), StubTTS()]), frames_to_send=frames))
-            if i and stt.last_latency_ms is not None and not isinstance(stt.last_latency_ms, bool) and math.isfinite(float(stt.last_latency_ms)):
-                lat.append(float(stt.last_latency_ms))
-                texts.append((stt.transcripts or [""])[-1])
+            if i and stt.last_latency_ms is not None and isinstance(stt.last_latency_ms, (int, float)) and not isinstance(stt.last_latency_ms, bool):
+                try:
+                    fx = float(stt.last_latency_ms)
+                except OverflowError:
+                    fx = math.nan
+                if math.isfinite(fx):
+                    lat.append(max(0.0, fx))
+                    texts.append((stt.transcripts or [""])[-1])
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     if not lat:

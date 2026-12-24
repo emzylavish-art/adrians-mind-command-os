@@ -96,7 +96,7 @@ async def main(path: str, rate: int) -> dict:
     def timed(a):
         t = time.perf_counter()
         r = orig(a)
-        busy.append((time.perf_counter() - t) * 1000.0)
+        busy.append(max(0.0, (time.perf_counter() - t) * 1000.0))
         return r
 
     stt._transcribe = timed
@@ -125,7 +125,7 @@ async def main(path: str, rate: int) -> dict:
         parts.append(await spec[2])
     elif tail and (not stt._jobs or stt._has_speech(tail)):
         parts.append(await asyncio.to_thread(orig, to_16k(tail, rate)))
-    eos_ms = (time.perf_counter() - te) * 1000.0
+    eos_ms = max(0.0, (time.perf_counter() - te) * 1000.0)
     if stt._stale:
         await asyncio.gather(*stt._stale, return_exceptions=True)
     text = join_parts([p for p in parts if p])

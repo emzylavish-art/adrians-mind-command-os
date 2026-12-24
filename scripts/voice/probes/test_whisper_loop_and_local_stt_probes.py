@@ -265,3 +265,51 @@ def test_cycle551_spec_multipause_cli_rate_path_and_safe_round_guards():
     sp_src = (PROBES / "whisper_spec_multipause_probe.py").read_text(encoding="utf-8")
     assert "_parse_cli_args(sys.argv[1:])" in sp_src
     assert "rem_start = (len(pcm) // f) * f" in sp_src
+
+
+def test_cycle563_whisper_loop_and_local_stt_memoryview_overflow_and_clock_clamp_guards(tmp_path: Path):
+    # _stats must reject memoryview alongside str/bytes/bytearray
+    for name in ("whisper_loop_local_v2v_probe", "whisper_prefix_stt_probe"):
+        mod = _load(name)
+        with pytest.raises(ValueError, match="iterable"):
+            mod._stats(memoryview(b"\x01\x02\x03\x04"))
+
+    # local_whisper_stt_probe._load_pcm16_as_16k must handle huge src_sr without float OverflowError
+    local_mod = _load("local_whisper_stt_probe")
+    clip = tmp_path / "tiny.pcm"
+    clip.write_bytes(b"\x00\x00\x10\x00\x20\x00\x30\x00")
+    out_audio = local_mod._load_pcm16_as_16k(str(clip), src_sr=10**400)
+    assert len(out_audio) == 1
+
+    # whisper_loop_ws_hands_free_probe overflow guards in _load_slice_at_sr, _silence, _StreamingEchoPath
+    hf_mod = _load("whisper_loop_ws_hands_free_probe")
+    with pytest.raises(ValueError, match="overflow"):
+        hf_mod._silence(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        hf_mod._load_slice_at_sr(clip, 16000, start_secs=1e305, end_secs=2e305)
+    with pytest.raises(ValueError, match="overflow"):
+        hf_mod._StreamingEchoPath(16000, echo_db=-12.0, delay_ms=1e308, rt60_ms=0.0)
+    with pytest.raises(ValueError, match="overflow"):
+        hf_mod._StreamingEchoPath(16000, echo_db=-12.0, delay_ms=0.0, rt60_ms=1e308)
+
+    # Source-level verification of memoryview frame decode, is_file(), and clock-clamp guards
+    hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
+    assert "isinstance(raw, (bytes, bytearray, memoryview))" in hf_src
+    assert "clip1.is_file()" in hf_src and "clip2.is_file()" in hf_src
+    assert "round(max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0), 2)" in hf_src
+    assert "round(max(0.0, (acoustic_ack_t - acoustic_inject_t) * 1000.0), 2)" in hf_src
+    assert "round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2)" in hf_src
+
+    v2v_src = (PROBES / "whisper_loop_local_v2v_probe.py").read_text(encoding="utf-8")
+    assert 'mark["bargein_ms"] = max(0.0, (time.perf_counter() - t0) * 1000.0)' in v2v_src
+    assert "if not v2v_stats[\"n\"]:" in v2v_src
+
+    for fname, snippet in (
+        ("local_whisper_stt_probe.py", "load_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)"),
+        ("whisper_loop_pipeline_stt_probe.py", "lat.append(max(0.0, fx))"),
+        ("whisper_prefix_stt_probe.py", 'full_stats["n"] != len(full)'),
+        ("whisper_window_stt_probe.py", "ms = max(0.0, (time.perf_counter() - t0) * 1000.0)"),
+        ("whisper_spec_multipause_probe.py", "eos_ms = max(0.0, (time.perf_counter() - te) * 1000.0)"),
+    ):
+        src = (PROBES / fname).read_text(encoding="utf-8")
+        assert snippet in src, f"missing expected guard in {fname}"

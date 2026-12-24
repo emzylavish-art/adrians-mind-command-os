@@ -8,6 +8,7 @@ Run with server/pipecat/.venv/bin/python.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -73,7 +74,9 @@ def main() -> int:
                                        condition_on_previous_text=False, chunk_length=cl)
                 text = " ".join(s.text.strip() for s in segs).strip()
                 if i:
-                    ts.append((time.perf_counter() - t0) * 1000.0)
+                    ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
+                    if math.isfinite(ms):
+                        ts.append(ms)
             if not ts:
                 return fail(PROBE, f"no measured runs completed for chunk_length={cl}")
             ts.sort()

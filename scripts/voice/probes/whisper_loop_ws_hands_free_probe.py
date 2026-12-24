@@ -100,8 +100,12 @@ def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: f
     if len(raw) % 2:
         raw = raw[:-1]
     src_sr = 24000
-    b0 = int(start_s * src_sr) * 2
-    b1 = int(end_s * src_sr) * 2
+    start_samples = start_s * src_sr
+    end_samples = end_s * src_sr
+    if not (math.isfinite(start_samples) and math.isfinite(end_samples)):
+        raise ValueError(f"slice bounds overflowed sample index: [{start_s}s..{end_s}s]")
+    b0 = int(start_samples) * 2
+    b1 = int(end_samples) * 2
     sl = raw[b0:b1]
     if len(sl) < 2:
         raise ValueError(f"empty PCM slice [{start_s}s..{end_s}s] from {path}")
@@ -111,7 +115,10 @@ def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: f
 def _silence(sr: int, secs: float) -> bytes:
     _validate_pos_int("sr", sr)
     s = _validate_finite("secs", secs, min_val=0.0)
-    return bytes(int(sr * s) * 2)
+    n_samples = sr * s
+    if not math.isfinite(n_samples):
+        raise ValueError(f"silence duration overflowed sample count: sr={sr!r}, secs={secs!r}")
+    return bytes(int(n_samples) * 2)
 
 
 def _find_processor(pipeline, cls_name: str):
@@ -137,12 +144,18 @@ class _StreamingEchoPath:
             raise ValueError(f"echo_db out of finite gain range, got {echo_db!r}") from exc
         if not math.isfinite(self.gain):
             raise ValueError(f"echo_db out of finite gain range, got {echo_db!r}")
-        self.delay_samples = max(0, int(round(sr * delay_ms / 1000.0)))
+        delay_f = sr * (delay_ms / 1000.0)
+        if not math.isfinite(delay_f):
+            raise ValueError(f"delay_ms overflowed sample count: sr={sr!r}, delay_ms={delay_ms!r}")
+        self.delay_samples = max(0, int(round(delay_f)))
         self._delay_buf: collections.deque[float] = collections.deque(
             [0.0] * self.delay_samples, maxlen=max(1, self.delay_samples)
         )
         if rt60_ms > 0.0:
-            n_rir = max(1, int(round(sr * (rt60_ms / 1000.0))))
+            rir_f = sr * (rt60_ms / 1000.0)
+            if not math.isfinite(rir_f):
+                raise ValueError(f"rt60_ms overflowed sample count: sr={sr!r}, rt60_ms={rt60_ms!r}")
+            n_rir = max(1, int(round(rir_f)))
             rng = np.random.default_rng(seed)
             t = np.arange(n_rir, dtype=np.float32) / float(sr)
             decay = np.exp(-6.907755 * t / (rt60_ms / 1000.0))
@@ -426,14 +439,19 @@ async def run_whisper_loop_hf_profile(
                                     acoustic_ack_t = now
                                 elif t2_stt_final_t is not None:
                                     post_t2_interrupted_msgs += 1
-                        elif isinstance(raw, (bytes, bytearray)):
-                            raw_even = raw[:-1] if (len(raw) % 2) else raw
+                        elif isinstance(raw, (bytes, bytearray, memoryview)):
+                            try:
+                                raw_bytes = memoryview(raw).cast("B")
+                            except (BufferError, TypeError, ValueError):
+                                continue
+                            raw_len = len(raw_bytes)
+                            raw_even = raw_bytes[:-1] if (raw_len % 2) else raw_bytes
                             pcm_f = np.frombuffer(raw_even, dtype=np.int16).astype(np.float32)
                             echo_pending.extend(pcm_f.tolist())
                             if acoustic_ack_t is None and t2_stt_final_t is None:
                                 if t1_first_audio_t is None:
                                     t1_first_audio_t = now
-                                t1_audio_bytes += len(raw)
+                                t1_audio_bytes += raw_len
                                 t1_audio_frames += 1
                                 if t1_audio_bytes >= bargein_trigger_bytes:
                                     bargein_ready.set()
@@ -443,7 +461,7 @@ async def run_whisper_loop_hf_profile(
                                 if t2_first_audio_t is None:
                                     t2_first_audio_t = now
                                 t2_last_audio_t = now
-                                t2_audio_bytes += len(raw)
+                                t2_audio_bytes += raw_len
                                 t2_audio_frames += 1
                 finally:
                     recv_done.set()
@@ -469,17 +487,17 @@ async def run_whisper_loop_hf_profile(
             emitted_modes.append(str(ev.get("mode", "")))
 
     t1_stt_to_audio_ms = (
-        round((t1_first_audio_t - t1_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0), 2)
         if (t1_stt_final_t is not None and t1_first_audio_t is not None)
         else None
     )
     acoustic_to_interrupted_ms = (
-        round((acoustic_ack_t - acoustic_inject_t) * 1000.0, 2)
+        round(max(0.0, (acoustic_ack_t - acoustic_inject_t) * 1000.0), 2)
         if (acoustic_inject_t is not None and acoustic_ack_t is not None)
         else None
     )
     t2_stt_to_audio_ms = (
-        round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2)
         if (t2_stt_final_t is not None and t2_first_audio_t is not None)
         else None
     )
@@ -568,7 +586,7 @@ async def run_whisper_loop_hf_profile(
 def main() -> int:
     clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
     clip2 = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
-    if not clip1.exists() or not clip2.exists():
+    if not clip1.is_file() or not clip2.is_file():
         print(f"Missing fixtures: {clip1} / {clip2}", file=sys.stderr)
         return 2
 
