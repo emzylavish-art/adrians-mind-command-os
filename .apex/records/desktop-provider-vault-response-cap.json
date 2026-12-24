@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Cap desktop provider-vault HTTP acknowledgment bodies before JSON parsing so a local bridge or proxy cannot cause unbounded buffering of a sensitive vault operation response.",
+  "constraints": "Keep the existing request/body deadline, owner binding, no-insecure-fallback behavior, and generic handling of malformed acknowledgments. Do not log or expose vault payloads.",
+  "sourceOfTruth": "src/lib/mind/provider-brain-native-vault.ts; src/lib/mind/provider-brain-native-vault.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Use the shared streaming capped reader with a 1 MB response ceiling for desktop provider-vault operations and test overflow cancellation.",
+  "acceptanceCriteria": [
+    "A body-backed desktop vault response is capped at 1 MB actual bytes and canceled before parsing on overflow.",
+    "Oversized acknowledgments fail closed and never result in an insecure storage fallback or a claimed confirmed write.",
+    "Focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "DesktopApiProviderVaultBridge now reads its response envelope with readCappedBody at MAX_DESKTOP_VAULT_RESPONSE_BYTES=1,000,000 and parses only after the cap succeeds. Added streamed overflow cancellation coverage.",
+    "files": [
+      "src/lib/mind/provider-brain-native-vault.ts",
+      "src/lib/mind/provider-brain-native-vault.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-brain-native-vault.test.ts -> 10 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "A response exceeding the cap is an unconfirmed bridge acknowledgment; callers receive an error, no success is fabricated, and writes are not replayed automatically."
+}

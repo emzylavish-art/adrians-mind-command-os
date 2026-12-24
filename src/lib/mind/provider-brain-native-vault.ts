@@ -1,4 +1,7 @@
 import type { ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
+import { readCappedBody } from "./mcp/http-body.ts";
+
+export const MAX_DESKTOP_VAULT_RESPONSE_BYTES = 1_000_000;
 
 export interface NativeProviderVaultBridge {
   postMessage(message: {
@@ -264,7 +267,9 @@ export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultSt
       body: JSON.stringify({ operation, payload, expectedOwnerId: this.#ownerId }),
       signal: AbortSignal.timeout(this.#timeoutMs),
     });
-    const result = await response.json() as { ok?: unknown; payload?: unknown; error?: unknown };
+    const capped = await readCappedBody(response, MAX_DESKTOP_VAULT_RESPONSE_BYTES);
+    if (!capped.ok) throw new Error("Desktop native provider vault response exceeded the size limit.");
+    const result = JSON.parse(capped.text) as { ok?: unknown; payload?: unknown; error?: unknown };
     if (!response.ok || result.ok !== true) throw new Error(typeof result.error === "string" ? result.error : "Desktop native provider vault operation failed.");
     if (operation === "read" && typeof result.payload !== "string") throw new Error("Desktop native provider vault returned no payload.");
     return typeof result.payload === "string" ? result.payload : undefined;

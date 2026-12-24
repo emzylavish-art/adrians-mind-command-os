@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WKWebViewProviderVaultBridge } from "./provider-brain-native-vault.ts";
+import { MAX_DESKTOP_VAULT_RESPONSE_BYTES, WKWebViewProviderVaultBridge } from "./provider-brain-native-vault.ts";
 
 test("native bridge round-trips provider vault data without exposing key material", async () => {
   const files = new Map<string, string>();
@@ -32,6 +32,23 @@ test("desktop API vault bridge bounds fetch and response-body wait with a deadli
     await assert.rejects(bridge.read("openai"), (error: unknown) => error instanceof Error && error.name === "TimeoutError");
     assert.ok(signal?.aborted, "the timeout must cover the request and its response body");
   } finally { clearTimeout(keepAlive); }
+});
+
+test("desktop provider vault cancels oversized streamed replies before parsing", async () => {
+  const { DesktopApiProviderVaultBridge } = await import("./provider-brain-native-vault.ts");
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_DESKTOP_VAULT_RESPONSE_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  const bridge = new DesktopApiProviderVaultBridge("owner", undefined, (async () => new Response(stream)) as typeof fetch);
+  await assert.rejects(bridge.read("openai"), /response exceeded the size limit/i);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
 });
 
 test("iOS and Android native vault bridges time out missing host acknowledgements", async () => {
