@@ -53,7 +53,7 @@ def local_cancel_loop_ms(iterations: int = 1000) -> float:
         cancel()
         if flag["speaking"] is not False:
             raise RuntimeError("cancel flag did not clear")
-    return ((time.perf_counter() - t0) / iterations) * 1000.0
+    return max(0.0, ((time.perf_counter() - t0) / iterations) * 1000.0)
 
 
 _ADAPTER_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "server", "xai_realtime")
@@ -89,7 +89,7 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
         clock["t"] = 2000.0
         t0 = time.perf_counter()
         a.on_server_message({"type": "input_audio_buffer.speech_started"})
-        handle.append((time.perf_counter() - t0) * 1000.0)
+        handle.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
     handle.sort()
     return {
         "kind": "SCRIPTED (injected clock, no audio, no network)",
@@ -116,7 +116,7 @@ def bus_xai_realtime_timing(iterations: int = 500) -> dict:
         a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA="})
         t0 = time.perf_counter()
         out = a.on_speak_event({"type": "bargein", "source": "vad"})
-        vals.append((time.perf_counter() - t0) * 1000.0)
+        vals.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
         cancelled += out == [{"type": "response.cancel"}]
     vals.sort()
     return {
@@ -183,7 +183,7 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
             feeder.publish({"type": "bargein", "source": "vad"})
             for _ in range(1000):
                 if not tts.speaking:
-                    out["ms"] = (time.perf_counter() - t0) * 1000.0
+                    out["ms"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
                     break
                 await asyncio.sleep(0.0005)
             feeder.close()
@@ -270,12 +270,12 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
                 t0 = time.perf_counter()
                 feeder.publish({"type": "pipeline.mode", "mode": "whisper_loop"})
                 if await wait(lambda: not tts_pc.speaking, 1000, 0.0005):
-                    out["switch"] = (time.perf_counter() - t0) * 1000.0
+                    out["switch"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
                 out["wl_still_speaking"] = tts_wl.speaking
                 t1 = time.perf_counter()
                 feeder.publish({"type": "bargein", "source": "vad"})
                 if await wait(lambda: not tts_wl.speaking, 1000, 0.0005):
-                    out["bargein"] = (time.perf_counter() - t1) * 1000.0
+                    out["bargein"] = max(0.0, (time.perf_counter() - t1) * 1000.0)
             feeder.close()
 
         def frames():

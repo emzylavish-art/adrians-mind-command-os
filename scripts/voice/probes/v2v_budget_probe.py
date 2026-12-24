@@ -27,7 +27,7 @@ TARGET_MS = 1000
 def verdict(samples: Iterable[int | float], target: int | float = TARGET_MS) -> dict:
     if not _is_finite_number(target) or target <= 0:
         raise ValueError(f"invalid target_ms: {target!r}")
-    if samples is None or isinstance(samples, (str, bytes, bytearray)):
+    if samples is None or isinstance(samples, (str, bytes, bytearray, memoryview)):
         raise ValueError(f"invalid samples iterable: {samples!r}")
     cleaned: list[int | float] = []
     try:

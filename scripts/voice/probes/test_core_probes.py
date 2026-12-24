@@ -341,3 +341,55 @@ def test_cycle560_common_input_and_buffer_guards(monkeypatch, capsys):
     with pytest.raises(ValueError, match="body buffer"):
         _common.timed_http("POST", "https://api.x.ai/v1/models", body=mv)  # type: ignore[arg-type]
     assert capsys.readouterr().out == ""
+
+def test_cycle561_core_probe_crlf_buffer_and_error_guards(monkeypatch, capsys):
+    # _common.voice_base rejects CR/LF injection
+    with pytest.raises(ValueError, match="XAI_VOICE_BASE"):
+        _common.voice_base("https://api.x.ai\r\nX-Inject: 1")
+
+    # _common.summarize_ms rejects bytearray and memoryview (instead of iterating byte ints)
+    for bad_buf in (bytearray(b"abc"), memoryview(b"abc")):
+        with pytest.raises(ValueError, match="samples"):
+            _common.summarize_ms(bad_buf)  # type: ignore[arg-type]
+
+    # _common.timed_http rejects CR/LF/whitespace in method and empty/CRLF headers
+    for bad_method in ("GET\r\nX-Inject: 1", "GET POST"):
+        with pytest.raises(ValueError, match="method"):
+            _common.timed_http(bad_method, "https://api.x.ai/v1/models")
+    for bad_hdrs in (
+        {"": "val"},
+        {"   ": "val"},
+        {"X-Bad\r\n": "val"},
+        {"X-Test": "ok\r\nX-Inject: 1"},
+    ):
+        with pytest.raises(ValueError, match="header"):
+            _common.timed_http("GET", "https://api.x.ai/v1/models", headers=bad_hdrs)
+
+    # network_latency_probe.tls_rtt_ms rejects non-str and CR/LF URLs
+    for bad_url in (None, 123, b"https://api.x.ai", "", "https://api.x.ai\r\n"):
+        with pytest.raises(ValueError, match="https URL"):
+            network_latency_probe.tls_rtt_ms(bad_url)  # type: ignore[arg-type]
+
+    # network_latency_probe.main turns ValueError from timed_http into clean FAIL JSON
+    monkeypatch.setenv("XAI_VOICE_BASE", "https://api.x.ai")
+    monkeypatch.setenv(_common.KEY_ENV, "dummy-secret-key")
+    monkeypatch.setattr(network_latency_probe, "tls_rtt_ms", lambda *a, **k: 12.5)
+    monkeypatch.setattr(
+        network_latency_probe,
+        "timed_http",
+        lambda *a, **k: (_ for _ in ()).throw(ValueError("bad header")),
+    )
+    assert network_latency_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+    assert "bad header" in payload["error"]
+    assert payload["timings_ms"]["tls_handshake_ms"] == 12.5
+
+    # v2v_budget_probe.verdict rejects memoryview instead of iterating byte values
+    with pytest.raises(ValueError, match="samples iterable"):
+        v2v_budget_probe.verdict(memoryview(b"abc"))  # type: ignore[arg-type]
+
+    # barge_in_probe.local_cancel_loop_ms clamps negative clock deltas to 0.0
+    ticks = iter([10.0, 9.0])
+    monkeypatch.setattr(barge_in_probe.time, "perf_counter", lambda: next(ticks))
+    assert barge_in_probe.local_cancel_loop_ms(iterations=1) == 0.0

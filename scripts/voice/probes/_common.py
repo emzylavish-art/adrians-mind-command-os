@@ -23,6 +23,8 @@ def voice_base(raw: str | None = None) -> str:
     val = (os.environ.get("XAI_VOICE_BASE", "") if raw is None else raw).strip()
     if not val:
         return DEFAULT_VOICE_BASE_URL
+    if any(c in val for c in ("\r", "\n")):
+        raise ValueError(f"invalid XAI_VOICE_BASE URL: {val!r}")
     parsed = urllib.parse.urlparse(val)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"invalid XAI_VOICE_BASE URL: {val!r}")
@@ -81,8 +83,8 @@ def _validate_timings(timings_ms: dict[str, float]) -> dict[str, float]:
 
 def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
     """Summarize finite, non-negative millisecond samples without NaN corruption."""
-    if isinstance(samples, (str, bytes)):
-        raise ValueError("samples must be an iterable of numbers, not str/bytes")
+    if isinstance(samples, (str, bytes, bytearray, memoryview)):
+        raise ValueError("samples must be an iterable of numbers, not str/bytes-like")
     try:
         it = iter(samples)
     except TypeError as e:
@@ -185,7 +187,7 @@ def timed_http(
     timeout: float = 15.0,
 ) -> tuple[int, float, str]:
     """Return (status_code, elapsed_ms, body_snippet). Never logs Authorization."""
-    if not isinstance(method, str) or not method.strip():
+    if not isinstance(method, str) or not method.strip() or any(c.isspace() for c in method.strip()):
         raise ValueError(f"invalid HTTP method: {method!r}")
     method = method.strip().upper()
     if not _is_finite_number(timeout) or timeout <= 0:
@@ -219,6 +221,8 @@ def timed_http(
     for k, v in (headers or {}).items():
         if not isinstance(k, str) or not isinstance(v, str):
             raise ValueError(f"header names and values must be str, got {k!r}: {v!r}")
+        if not k.strip() or any(c in k for c in ("\r", "\n")) or any(c in v for c in ("\r", "\n")):
+            raise ValueError(f"invalid header name or value: {k!r}")
         req.add_header(k, v)
     t0 = time.perf_counter()
     try:

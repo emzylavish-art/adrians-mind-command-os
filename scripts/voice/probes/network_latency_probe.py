@@ -16,7 +16,7 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import _is_finite_number, auth_headers, fail, key_present, ok, timed_http, voice_base  # noqa: E402
+from _common import _is_finite_number, auth_headers, fail, key_present, ok, redact_secret, timed_http, voice_base  # noqa: E402
 
 
 PROBE = "network_latency"
@@ -25,6 +25,9 @@ PROBE = "network_latency"
 def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
     if not _is_finite_number(timeout) or timeout <= 0:
         raise ValueError(f"invalid timeout: {timeout!r}")
+    if not isinstance(url, str) or not url.strip() or any(c in url for c in ("\r", "\n")):
+        raise ValueError(f"TLS probe requires an https URL string: {url!r}")
+    url = url.strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"TLS probe requires an https URL with hostname: {url!r}")
@@ -43,7 +46,7 @@ def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
     with socket.create_connection((host, port), timeout=timeout) as sock:
         with ctx.wrap_socket(sock, server_hostname=host) as ssock:
             ssock.do_handshake()
-    return (time.perf_counter() - t0) * 1000.0
+    return max(0.0, (time.perf_counter() - t0) * 1000.0)
 
 
 def main() -> int:
@@ -73,11 +76,14 @@ def main() -> int:
         print(json.dumps(print_payload, indent=2, allow_nan=False))
         return 0
 
-    status, t_auth, snippet = timed_http("GET", f"{base}/v1/models", headers=auth_headers())
+    try:
+        status, t_auth, snippet = timed_http("GET", f"{base}/v1/models", headers=auth_headers())
+    except ValueError as e:
+        return fail(PROBE, str(e), timings, extra)
     timings["auth_models_ms"] = round(t_auth, 2)
     extra["http_status"] = status
     if status != 200:
-        extra["auth_snippet"] = snippet[:80]
+        extra["auth_snippet"] = redact_secret(snippet[:80])
         return fail(PROBE, f"auth/models HTTP {status}: {snippet[:120]}", timings, extra)
     return ok(PROBE, timings, extra)
 
