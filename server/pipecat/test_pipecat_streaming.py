@@ -189,6 +189,30 @@ def test_cycle569_stub_llm_non_str_text_and_dry_construct_strict_json():
     assert replies == ["[stub-llm] ", "[stub-llm] "]
 
 
+def test_cycle581_stub_llm_textframe_watermark_and_turn_src_propagation():
+    """Cycle 581: StubLLM drops stale plain TextFrames and stamps TURN_SRC_KEY on replies."""
+    llm = StubLLM()
+    tts = StubTTS()
+    fresh_txt = TextFrame(text="hello")
+    pipe = Pipeline([llm, tts])
+    down, _ = asyncio.run(run_test(pipe, frames_to_send=[fresh_txt]))
+    replies = [f for f in down if type(f) is TextFrame]
+    assert len(replies) == 1
+    assert replies[0].text == "[stub-llm] hello"
+    assert replies[0].metadata.get(TURN_SRC_KEY) == fresh_txt.id
+
+    # Stale plain TextFrame (overtaken by InterruptionFrame) must be dropped cleanly.
+    llm2 = StubLLM()
+    tts2 = StubTTS()
+    stale_txt = TextFrame(text="stale")
+    inter = InterruptionFrame()
+    pipe2 = Pipeline([llm2, tts2])
+    down2, _ = asyncio.run(run_test(pipe2, frames_to_send=[stale_txt, inter]))
+    assert tts2.speaking is False
+    assert llm2.dropped_turns + tts2.dropped_replies == 1
+    assert not any(type(f) is TextFrame for f in down2)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

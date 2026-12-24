@@ -3933,3 +3933,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 528.9 ms, `pipecat_ws`: 13.5 ms, `whisper_loop`: 6.9 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 182.9 ms).
 - **Honest scope note**: Cycle 580 verification ran locally on Node TypeScript unit tests, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 26.6% < 90%; not pushed).
+
+### Cycle 581 (20261224T194556Z) — Harden Pipecat WS Serializer Barge-In ID Correlation, Mode Sync, Non-EC Wire Config & StubLLM Turn Watermark
+- **Files changed**:
+  1. **`server/pipecat/ws_server.py`**:
+     - `RawPcmSpeakSerializer.deserialize()` / `serialize()`: attach per-frame `bargein_id` metadata on deserialized `InterruptionFrame`s so an ID-less `{"type": "bargein"}` cannot steal a queued ID from a subsequent ID-tagged `{"type": "bargein", "id": "..."}`, while keeping the bounded `_pending_bargein_ids` queue (64) and legacy fallback for externally constructed `InterruptionFrame`s.
+     - `RawPcmSpeakSerializer.deserialize()`: clear `_pending_mode` once `get_mode()` reflects the switched mode so `forward_speak_events=False` (where `pipeline.mode` `OutputTransportMessageUrgentFrame` is never serialized) cannot leave `_pending_mode` stuck and shadow later external mode changes.
+     - `build_ws_processors()`: wire `ser.on_wire_config` in the non-EC `use_real_local=True` + `monitor is not None` branch so live `wire.config` sample-rate switches clear `BotSpeechMonitor.speaking` and reset `AcousticBargeIn` even when `EchoCancelIn` is disabled.
+  2. **`server/pipecat/pipeline.py`**:
+     - `StubLLM.process_frame()`: check `TURN_SRC_KEY` / frame-ID turn watermark on plain `TextFrame`s (dropping stale pre-interruption frames) and propagate `TURN_SRC_KEY` onto emitted `TextFrame` replies so downstream `StubTTS` drops replies overtaken by an `InterruptionFrame`.
+- **Tests**:
+  - Added `test_cycle581_bargein_id_correlation_pending_mode_sync_and_no_ec_wire_config` in `server/pipecat/test_ws_server.py` and `test_cycle581_stub_llm_textframe_watermark_and_turn_src_propagation` in `server/pipecat/test_pipecat_streaming.py`.
+  - `server/pipecat/.venv/bin/python -m pytest server/pipecat/ -q`: **66 passed in 48.46 s** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.9 ms).
+- **Honest scope note**: Cycle 581 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 26.8% < 90%; not pushed).

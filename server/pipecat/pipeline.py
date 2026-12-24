@@ -103,8 +103,19 @@ class StubLLM(FrameProcessor):
             await self.push_frame(reply, direction)
             return
         if isinstance(frame, TextFrame):
+            meta = getattr(frame, "metadata", None)
+            src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
+            if (src is not None and src < self.cut_below_id) or (
+                fid is not None and fid < self.cut_below_id
+            ):
+                self.dropped_turns += 1
+                return
             text = frame.text if isinstance(frame.text, str) else ""
-            await self.push_frame(TextFrame(text=f"[stub-llm] {text}"), direction)
+            reply = TextFrame(text=f"[stub-llm] {text}")
+            turn_src = src if src is not None else fid
+            if turn_src is not None:
+                reply.metadata[TURN_SRC_KEY] = turn_src
+            await self.push_frame(reply, direction)
             return
         await self.push_frame(frame, direction)
 

@@ -278,6 +278,14 @@ class RawPcmSpeakSerializer(FrameSerializer):
             payload: dict[str, Any] = {"type": "interrupted"}
             if src:
                 payload["source"] = str(src)
+            elif isinstance(meta, dict) and "bargein_id" in meta:
+                bid = meta.get("bargein_id")
+                if isinstance(bid, str) and bid:
+                    payload["id"] = bid
+                    try:
+                        self._pending_bargein_ids.remove(bid)
+                    except ValueError:
+                        pass
             elif self._pending_bargein_ids:
                 payload["id"] = self._pending_bargein_ids.pop(0)
             return json.dumps(payload, allow_nan=False)
@@ -337,11 +345,19 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     if len(self._pending_bargein_ids) >= _MAX_PENDING_BARGEIN_IDS:
                         self._pending_bargein_ids.pop(0)
                     self._pending_bargein_ids.append(bid_s)
-                return InterruptionFrame()
+                inter = InterruptionFrame()
+                inter.metadata["bargein_id"] = bid_s
+                return inter
             if mtype == "pipeline.mode":
                 new_mode = msg.get("mode")
                 if not isinstance(new_mode, str) or new_mode not in PIPELINE_MODES:
                     return None
+                if (
+                    self._pending_mode is not None
+                    and self.get_mode is not None
+                    and self.get_mode() == self._pending_mode
+                ):
+                    self._pending_mode = None
                 effective_mode = (
                     self._pending_mode
                     if self._pending_mode is not None
@@ -946,6 +962,13 @@ def build_ws_processors(
                 ser.on_wire_config = _on_wire_config
             elif isinstance(ser, RawPcmSpeakSerializer) and monitor is not None:
                 ser.on_audio_out = lambda raw, sr, _mon=monitor: _mon.on_wire_audio_out(len(raw), sr)
+
+                def _on_wire_config_no_ec(_sr: int, _bi=bargein_proc, _mon=monitor) -> None:
+                    _mon.speaking = False
+                    if _bi is not None and hasattr(_bi, "reset"):
+                        _bi.reset()
+
+                ser.on_wire_config = _on_wire_config_no_ec
             vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
             stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
             turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)

@@ -3816,3 +3816,75 @@ def test_cycle569_serializer_strict_json_and_monitor_play_end_overflow():
         assert math.isfinite(mon2._play_end)
 
     asyncio.run(_run())
+
+
+def test_cycle581_bargein_id_correlation_pending_mode_sync_and_no_ec_wire_config(monkeypatch):
+    """Cycle 581:
+    1. An ID-less bargein frame must not steal a queued ID from a subsequent ID-tagged bargein.
+    2. _pending_mode clears once get_mode() reflects the switched mode even if forward_speak_events=False.
+    3. build_ws_processors(use_real_local=True, hands_free=False) wires ser.on_wire_config to reset
+       BotSpeechMonitor and AcousticBargeIn even when EchoCancelIn is disabled.
+    """
+    import ws_server as ws_mod
+    from pipecat.frames.frames import InterruptionFrame
+
+    monkeypatch.delenv("VS_ECHO_GUARD", raising=False)
+    monkeypatch.setenv("VS_VAD", "silero")
+
+    async def _run():
+        ser = ws_mod.RawPcmSpeakSerializer()
+        # 1. ID-less bargein followed by ID-tagged bargein must preserve exact ID correlation.
+        f_noid = await ser.deserialize(json.dumps({"type": "bargein"}))
+        f_with_id = await ser.deserialize(json.dumps({"type": "bargein", "id": "b-42"}))
+        assert isinstance(f_noid, InterruptionFrame)
+        assert isinstance(f_with_id, InterruptionFrame)
+        w1 = await ser.serialize(f_noid)
+        w2 = await ser.serialize(f_with_id)
+        assert json.loads(w1) == {"type": "interrupted"}
+        assert json.loads(w2) == {"type": "interrupted", "id": "b-42"}
+        assert ser._pending_bargein_ids == []
+
+        # Legacy fallback still works for externally constructed InterruptionFrame without bargein_id metadata.
+        ser._pending_bargein_ids.append("legacy-1")
+        w3 = await ser.serialize(InterruptionFrame())
+        assert json.loads(w3) == {"type": "interrupted", "id": "legacy-1"}
+        assert ser._pending_bargein_ids == []
+
+        # 2. _pending_mode clears once get_mode() catches up, so subsequent external mode changes are not shadowed.
+        current_mode = ["pipecat"]
+        ser.get_mode = lambda: current_mode[0]
+        sw1 = await ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+        assert isinstance(sw1, InterruptionFrame)
+        assert ser._pending_mode == "whisper_loop"
+        # Simulate bridge switching without OutputTransportMessageFrame ever being serialized (forward_speak_events=False)
+        current_mode[0] = "whisper_loop"
+        # Duplicate request for whisper_loop clears _pending_mode and stays a no-op
+        assert await ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"})) is None
+        assert ser._pending_mode is None
+        # External change back to pipecat now lets whisper_loop switch trigger cleanly
+        current_mode[0] = "pipecat"
+        sw2 = await ser.deserialize(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+        assert isinstance(sw2, InterruptionFrame)
+
+        # 3. Non-EC use_real_local=True wires ser.on_wire_config to reset monitor + AcousticBargeIn.
+        transport = ws_mod.build_ws_transport(host="127.0.0.1", port=0)
+        procs = ws_mod.build_ws_processors(
+            transport=transport,
+            mode="pipecat",
+            use_real_local=True,
+            hands_free=False,
+            acoustic_bargein=True,
+        )
+        ec = next((p for p in procs if type(p).__name__ == "EchoCancelIn"), None)
+        bi = next((p for p in procs if type(p).__name__ == "AcousticBargeIn"), None)
+        ws_ser = transport._params.serializer
+        assert ec is None and bi is not None
+        assert isinstance(ws_ser, ws_mod.RawPcmSpeakSerializer)
+        assert ws_ser.on_wire_config is not None
+        bi.monitor.speaking = True
+        bi._dt_streak = 3
+        await ws_ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert bi.monitor.speaking is False
+        assert bi._dt_streak == 0
+
+    asyncio.run(_run())
