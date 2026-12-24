@@ -7,6 +7,7 @@ import { companionStatusLabel, parseCompanionStatus, type CompanionState } from 
 import { buildHandoffCompleted, directBuildTurnCompleted, workTaskStatus } from "@/components/mind/work-task-status";
 import { CodeIde } from "@/components/mind/code-ide";
 import { WorkChangeReview } from "./work-change-review";
+import { useWorkFilePages, WorkFilePageControls, WorkFilePageError } from "./work-file-pages";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { collectAccountSkillApplications, skillReceiptSummary } from "@/lib/mind/skill-activation";
 import { InlineImage } from "./media/inline-image";
@@ -217,6 +218,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }, [props.halted]);
   const [cwd, setCwd] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState("");
+  const filePageKey = JSON.stringify([props.ownerId ?? null, projectId, runtimeChoice, cwd.trim()]);
+  const filePageScope = useRef({ key: filePageKey });
+  if (filePageScope.current.key !== filePageKey) filePageScope.current = { key: filePageKey };
   const [branch, setBranch] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [job, setJob] = useState<BuildJob | null>(null);
@@ -250,7 +254,6 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const browserReview = useRef(false);
   const [browserBusy, setBrowserBusy] = useState(false);
   const [browserNeedsReview, setBrowserNeedsReview] = useState(false);
-  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
   const [selectedFile, setSelectedFile] = useState("");
   const [tabs, setTabs] = useState<string[]>([]);
   const [buffers, setBuffers] = useState<Record<string, EditorBuffer>>({});
@@ -261,8 +264,6 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const buffersRef = useRef(buffers);
   const [fileRequests, setFileRequests] = useState(0);
   const fileBusy = fileRequests > 0;
-  const [listingTarget, setListingTarget] = useState<FileTarget>();
-  const [matchTarget, setMatchTarget] = useState<FileTarget>();
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [terminalCommand, setTerminalCommand] = useState("");
   const [terminalOutput, setTerminalOutput] = useState("");
@@ -284,8 +285,6 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [sessions, setSessions] = useState<{ jobId: string; name: string; archived: boolean }[]>([]);
   const [providers, setProviders] = useState<{ id: string; label: string; model: string; hasKey: boolean; runtimeUse: string }[]>([]);
   const [storageError, setStorageError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchMatches, setSearchMatches] = useState<string[]>([]);
   const [transcript, setTranscript] = useState("");
   const [model, setModel] = useState("grok");
   const [apiKey, setApiKey] = useState("");
@@ -314,6 +313,11 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     () => events.map(updateText).filter(Boolean).join(""),
     [events],
   );
+  const filePages = useWorkFilePages(filePageKey, (kind, cursor, query, target) => runFileOperation(kind, undefined, undefined, { ...(target ? { workspace: target.workspace, ...(target.cwd ? { cwd: target.cwd } : {}) } : {}), ...(cursor ? { cursor } : {}), ...(query ? { query } : {}) }));
+  const workspaceFiles = filePages.listing?.rows ?? [];
+  const listingTarget = filePages.listing?.target;
+  const searchMatches = filePages.search?.rows.map(item => item.path) ?? [];
+  const matchTarget = filePages.search?.target;
   const companionStatus = companionStatusLabel(companion);
   const online = companionStatus.online;
   const active = job?.status === "queued" || job?.status === "running" || job?.status === "cancel_requested";
@@ -371,44 +375,53 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     }
   }
 
-  async function runFileOperation(operation: "list" | "read" | "write" | "search" | "rename" | "delete", path?: string, content?: string, extra?: { query?: string; to?: string; confirm?: boolean; workspace?: string; cwd?: string; expectedMissing?: boolean; expectedContent?: string }): Promise<FileResult | null> {
+  async function runFileOperation(operation: "list" | "read" | "write" | "search" | "rename" | "delete", path?: string, content?: string, extra?: { query?: string; cursor?: string; to?: string; confirm?: boolean; workspace?: string; cwd?: string; expectedMissing?: boolean; expectedContent?: string }): Promise<FileResult | null> {
+    const paging = operation === "list" || operation === "search";
+    const scope = filePageScope.current;
+    const current = () => mounted.current && (!paging || filePageScope.current === scope);
+    const report = (message: unknown) => {
+      const text = typeof message === "string" && message.trim() ? message : "File operation could not be confirmed.";
+      if (paging && current()) throw new WorkFilePageError(text);
+      if (!paging && current()) setFileNotice(text);
+    };
     setFileRequests((pending) => pending + 1);
-    setFileNotice(null);
+    if (!paging) setFileNotice(null);
     try {
-      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation, cwd: cwd.trim() || undefined, path, content, expectedOwnerId: props.ownerId, projectId, ...(runtimeChoice ? { workspace: runtimeChoice } : projectId && !cwd.trim() ? { workspace: "hosted" } : {}), ...extra }) });
+      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", ...(paging ? { signal: AbortSignal.timeout(30_000) } : {}), headers: { "content-type": "application/json" }, body: JSON.stringify({ operation, cwd: cwd.trim() || undefined, path, content, expectedOwnerId: props.ownerId, projectId, ...(runtimeChoice ? { workspace: runtimeChoice } : projectId && !cwd.trim() ? { workspace: "hosted" } : {}), ...extra }) });
       const queued = await response.json();
-      if (!mounted.current) return null;
+      if (!current()) return null;
       if (response.ok && queued.ok && !queued.jobId) {
         const workspace = response.headers.get("X-Mind-Workspace");
-        if (!workspace) { setFileNotice("The server did not identify the workspace. Reload after updating Mind OS."); return null; }
+        if (!workspace) { report("The server did not identify the workspace. Reload after updating Mind OS."); return null; }
         if (workspace === "hosted" && projectId && props.ownerId !== "dev-user" && response.headers.get("X-Mind-Project") !== projectId) {
-          setFileNotice("The server did not confirm the selected project scope. Do not retry this operation until the file location has been reviewed."); return null;
+          report("The server did not confirm the selected project scope. Do not retry this operation until the file location has been reviewed."); return null;
         }
         return { ...(queued.result || queued), workspace };
       }
-      if (!response.ok || !queued.ok || !queued.jobId) { setFileNotice(queued.error || "File operation could not be queued."); return null; }
+      if (!response.ok || !queued.ok || !queued.jobId) { report(queued.error || "File operation could not be queued."); return null; }
       for (let attempt = 0; attempt < 90; attempt += 1) {
-        const statusResponse = await fetch(`/api/mind/build/files?jobId=${encodeURIComponent(queued.jobId)}`, { credentials: "include", cache: "no-store" });
+        const statusResponse = await fetch(`/api/mind/build/files?jobId=${encodeURIComponent(queued.jobId)}`, { credentials: "include", cache: "no-store", ...(paging ? { signal: AbortSignal.timeout(30_000) } : {}) });
         const status = (await statusResponse.json()) as { ok?: boolean; job?: { status: string; output?: string; error?: string }; error?: string };
-        if (!mounted.current) return null;
-        if (!statusResponse.ok || !status.ok || !status.job) { setFileNotice(status.error || "File operation status could not be read."); return null; }
+        if (!current()) return null;
+        if (!statusResponse.ok || !status.ok || !status.job) { report(status.error || "File operation status could not be read."); return null; }
         if (["done", "error", "timeout", "cancelled"].includes(status.job.status)) {
-          if (status.job.status !== "done") { setFileNotice(status.job.error || "File operation failed."); return null; }
+          if (status.job.status !== "done") { report(status.job.error || "File operation failed."); return null; }
           try {
             const result = JSON.parse(status.job.output || "");
             if (!queued.workspace || !result || typeof result !== "object") throw new Error();
             return { ...result, workspace: queued.workspace, cwd: result.cwd || extra?.cwd || undefined };
           } catch {
-            setFileNotice("The PC completed the operation but its result is unreadable. Check the file before retrying.");
+            report("The PC completed the operation but its result is unreadable. Check the file before retrying.");
             return null;
           }
         }
         await new Promise((resolve) => window.setTimeout(resolve, 500));
       }
-      setFileNotice("File operation timed out. No completion was assumed.");
+      report("File operation timed out. No completion was assumed.");
       return null;
-    } catch {
-      setFileNotice("File operation could not reach Adrian OS.");
+    } catch (error) {
+      if (paging && current()) throw error instanceof WorkFilePageError ? error : new WorkFilePageError("File operation could not reach Adrian OS.");
+      report("File operation could not reach Adrian OS.");
       return null;
     } finally {
       setFileRequests((pending) => pending - 1);
@@ -416,12 +429,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function browseWorkspace(openEditor = true) {
-    const result = await runFileOperation("list");
-    if (!result?.files) return;
-    if (result.truncated) setFileNotice("Showing a limited file listing. Use Search for other paths.");
-    setListingTarget({ workspace: result.workspace, cwd: result.cwd });
-    setWorkspaceFiles(result.files);
-    if (openEditor) { setPanel("editor"); setBand("editor"); }
+    if (await filePages.load("list") && openEditor) { setPanel("editor"); setBand("editor"); }
   }
 
   async function closeCodingBrowser() {
@@ -1392,10 +1400,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function searchWorkspace() {
-    const result = await runFileOperation("search", undefined, undefined, { query: searchQuery });
-    setMatchTarget(result ? { workspace: result.workspace, cwd: result.cwd } : undefined);
-    setSearchMatches(result?.matches?.map((item) => item.path) || []);
-    if (result) { setPanel("editor"); setBand("editor"); }
+    if (await filePages.load("search")) { setPanel("editor"); setBand("editor"); }
   }
 
   async function restoreLatestCheckpoint() {
@@ -1698,7 +1703,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           <summary className="min-h-10 cursor-pointer text-sm font-semibold">Workspace and advanced controls</summary>
           <label className="mt-3 flex flex-col gap-1 text-sm">Execution runtime
             <select aria-label="Execution runtime" value={runtimeChoice} disabled={fileBusy || active} onChange={event => {
-              const next = event.target.value; setRuntimeChoice(next); setSelectedFile(""); setListingTarget(undefined); setWorkspaceFiles([]); setSearchMatches([]);
+              const next = event.target.value; filePageScope.current = { key: "invalidated" }; setRuntimeChoice(next); setSelectedFile("");
               setCwd(next === companion.hostedBuild?.id && projectId ? "project:" + projectId : "");
             }} className="min-h-11 rounded-panel border border-line bg-transparent px-2">
               <option value="">Current workspace / runtime default</option>
@@ -1709,10 +1714,11 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
             </select>
           </label>
           <p className="text-xs text-muted">{companion.ok === undefined ? "Checking hosted worker status…" : companion.ok !== true ? "Hosted worker status could not be confirmed." : companion.hostedBuild ? "Hosted execution uses a separate project-isolated worker. Account files and runner files are distinct." : "No dedicated hosted coding worker was reported at the last check."}</p>
-          <div className="mt-3 flex gap-2"><input value={cwd} readOnly={Boolean(runtimeChoice && runtimeChoice === companion.hostedBuild?.id)} onChange={(event) => setCwd(event.target.value)} placeholder={projectId ? "Optional approved PC path; blank opens saved project files" : "Optional local path, or leave blank for the hosted workspace"} className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Approved workspace path" /><button type="button" disabled={fileBusy} onClick={() => void browseWorkspace()} className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm disabled:opacity-50"><FolderOpen className="size-4" />{fileBusy ? "Loading…" : "Browse"}</button></div>
+          <div className="mt-3 flex gap-2"><input value={cwd} readOnly={Boolean(runtimeChoice && runtimeChoice === companion.hostedBuild?.id)} onChange={(event) => { filePageScope.current = { key: "invalidated" }; setCwd(event.target.value); }} placeholder={projectId ? "Optional approved PC path; blank opens saved project files" : "Optional local path, or leave blank for the hosted workspace"} className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Approved workspace path" /><button type="button" disabled={fileBusy} onClick={() => void browseWorkspace()} className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm disabled:opacity-50"><FolderOpen className="size-4" />{fileBusy ? "Loading…" : "Browse"}</button></div>
           <div className="mt-3 flex flex-wrap gap-2">
-          <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search approved workspace" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Workspace search" />
-          <button type="button" disabled={fileBusy || !searchQuery.trim()} onClick={() => void searchWorkspace()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Search</button>
+          <input value={filePages.query} onChange={(event) => filePages.changeQuery(event.target.value)} placeholder="Search approved workspace" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Workspace search" />
+          <button type="button" disabled={fileBusy || !filePages.query.trim()} onClick={() => void searchWorkspace()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Search</button>
+          {filePages.notice && <p role="status" className="w-full text-sm">{filePages.notice}</p>}
           <button type="button" disabled={!cwd.trim()} onClick={() => void registerProject()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Register workspace</button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -1795,6 +1801,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
             {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} needsReview={gitNeedsReview} onAcknowledge={() => { gitReviewRequired.current = false; setGitNeedsReview(false); setFileNotice("The previous Git mutation outcome is still unconfirmed. Review Git before repeating an action."); }} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
             {panel === "changes" ? <WorkChangeReview key={`${props.ownerId}:${projectId ?? "no-project"}:${job?.id ?? "no-job"}`} events={changedFiles} receipt={buildReceipt?.filesChanged ?? []} save={lastDiff} /> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
+            {panel === "editor" ? <WorkFilePageControls pages={filePages} /> : null}
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}
             {panel === "capabilities" ? <div className="space-y-2">{capabilities.map((item) => <div key={item.id} className="rounded-panel border border-line p-3 text-sm"><div className="flex items-center justify-between gap-2"><span className="font-medium">{item.label}</span><span className="text-xs text-muted">{item.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-muted">{item.evidence}</p></div>)}{!capabilities.length ? <p className="text-sm text-muted">Capability inventory has not loaded.</p> : null}<div className="rounded-panel border border-line p-3 text-xs text-muted"><p>Projects: {storageError || projects.map((project) => project.label).join(", ") || "none"}</p><p>Sessions: {storageError || sessions.map((session) => session.name).join(", ") || "none"}</p><p>Providers: {storageError || providers.map((provider) => `${provider.model}${provider.hasKey ? " (key stored)" : ""} · ${provider.runtimeUse}`).join(", ") || "none"}</p></div></div> : null}
             {panel === "capabilities" ? <KimiPhase4Panel initializeResponse={null} updates={events} /> : null}
