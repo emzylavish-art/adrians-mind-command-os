@@ -46,12 +46,18 @@ def _free_port() -> int:
 
 
 def _validate_finite(name: str, val: float, *, allow_zero: bool = True) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {val!r}")
-    if (val < 0) if allow_zero else (val <= 0):
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(fval):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    if (fval < 0) if allow_zero else (fval <= 0):
         op = ">= 0" if allow_zero else "> 0"
         raise ValueError(f"{name} must be {op}, got {val!r}")
-    return float(val)
+    return fval
 
 
 def _load_clip_16k(path: Path, max_secs: float = 3.2) -> bytes:
@@ -63,7 +69,10 @@ def _load_clip_16k(path: Path, max_secs: float = 3.2) -> bytes:
     if not raw:
         raise ValueError(f"PCM16 clip is empty: {path}")
     x24 = np.frombuffer(raw, dtype=np.int16).astype(np.float64)
-    n24 = min(len(x24), int(24000 * max_secs))
+    prod = 24000 * max_secs
+    if not math.isfinite(prod):
+        raise ValueError(f"max_secs={max_secs!r} overflows sample count")
+    n24 = min(len(x24), int(prod))
     if n24 <= 0:
         raise ValueError(f"max_secs={max_secs!r} yields zero samples for {path}")
     x24 = x24[:n24]
@@ -80,8 +89,12 @@ async def run_one_ws_trial(
     bargein_after_ms: float | None = 150.0,
     sim_one_way_ms: float = 0.0,
 ) -> dict:
-    if not isinstance(pcm16, (bytes, bytearray)) or len(pcm16) == 0 or len(pcm16) % 2 != 0:
+    if not isinstance(pcm16, (bytes, bytearray, memoryview)):
         raise ValueError("pcm16 must be non-empty even-length PCM16 bytes")
+    pcm16_bytes = memoryview(pcm16).cast("B").tobytes()
+    if len(pcm16_bytes) == 0 or len(pcm16_bytes) % 2 != 0:
+        raise ValueError("pcm16 must be non-empty even-length PCM16 bytes")
+    pcm16 = pcm16_bytes
     if bargein_after_ms is not None:
         _validate_finite("bargein_after_ms", bargein_after_ms, allow_zero=True)
     _validate_finite("sim_one_way_ms", sim_one_way_ms, allow_zero=True)
@@ -168,7 +181,8 @@ async def run_one_ws_trial(
                             break
                         continue
                     now = time.perf_counter()
-                    if isinstance(msg, bytes):
+                    if isinstance(msg, (bytes, bytearray, memoryview)):
+                        nbytes = len(memoryview(msg).cast("B"))
                         if first_audio_t is None:
                             first_audio_t = now
                             if bargein_after_ms is not None and not bargein_scheduled:
@@ -176,10 +190,10 @@ async def run_one_ws_trial(
                                 bargein_task = asyncio.create_task(_fire_bargein())
                         last_audio_t = now
                         if bargein_sent_t is None:
-                            audio_bytes_before_bargein += len(msg)
+                            audio_bytes_before_bargein += nbytes
                             audio_frames_before += 1
                         else:
-                            audio_bytes_after_bargein += len(msg)
+                            audio_bytes_after_bargein += nbytes
                             audio_frames_after += 1
                     else:
                         parsed = json.loads(msg)
@@ -207,17 +221,17 @@ async def run_one_ws_trial(
 
     stt_finals = [e.get("text", "") for e in events if e.get("type") == "stt.final"]
     stt_to_first_audio_ms = (
-        round((first_audio_t - t_stt_final[0]) * 1000.0, 1)
+        round(max(0.0, (first_audio_t - t_stt_final[0]) * 1000.0), 1)
         if first_audio_t is not None and t_stt_final
         else None
     )
     bargein_ack_ms = (
-        round((interrupted_recv_t - bargein_sent_t) * 1000.0, 2)
+        round(max(0.0, (interrupted_recv_t - bargein_sent_t) * 1000.0), 2)
         if bargein_sent_t is not None and interrupted_recv_t is not None
         else None
     )
     bargein_tail_ms = (
-        round((last_audio_t - bargein_sent_t) * 1000.0, 2)
+        round(max(0.0, (last_audio_t - bargein_sent_t) * 1000.0), 2)
         if bargein_sent_t is not None and last_audio_t is not None and last_audio_t >= bargein_sent_t
         else 0.0 if bargein_sent_t is not None else None
     )
@@ -245,8 +259,11 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_LLM", "llama")
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
 
-    preload = wl.preload_models(parallel=True, warmup=True)
     clip = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    if not clip.is_file():
+        print(f"Missing fixture: {clip}", file=sys.stderr)
+        return 2
+    preload = wl.preload_models(parallel=True, warmup=True)
     pcm16 = _load_clip_16k(clip, max_secs=3.2)
 
     async def _run_all():

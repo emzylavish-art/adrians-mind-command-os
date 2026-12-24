@@ -177,3 +177,59 @@ def test_ws_probes_source_guardrails():
         assert "await asyncio.gather(server_task, return_exceptions=True)" in src, (
             f"missing awaited server_task cancel in {rel}"
         )
+
+
+def test_cycle564_reconnect_and_mode_switch_overflow_memoryview_and_clock_guards(tmp_path):
+    rc = _load_mod("test_ws_reconnect_564", "scripts/voice/probes/pipecat_ws_reconnect_probe.py")
+    ms = _load_mod("test_ws_mode_switch_564", "scripts/voice/probes/pipecat_ws_mode_switch_probe.py")
+
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+
+    # Huge ints and echo-path overflows raise ValueError instead of OverflowError
+    with pytest.raises(ValueError, match="finite"):
+        rc._validate_finite("delay_ms", 10**400)
+    with pytest.raises(ValueError, match="overflow"):
+        rc._StreamingEchoPath(16000, 10000.0, 40.0, 400.0, seed=1)
+    with pytest.raises(ValueError, match="overflow"):
+        rc._StreamingEchoPath(16000, -12.0, 1e308, 400.0, seed=1)
+    with pytest.raises(ValueError, match="clip1_24k"):
+        asyncio.run(
+            rc._run_profile(
+                name="bad",
+                disconnect_phase="mid_tts",
+                clip1_24k=memoryview(b"abc"),  # type: ignore[arg-type]
+                clip2_24k=b"abcd",
+                wire_sr=16000,
+                one_way_ms=0.0,
+                jitter_ms=0.0,
+                loss_pct=0.0,
+                echo_db=-12.0,
+                echo_delay_ms=40.0,
+                rt60_ms=400.0,
+                seed=1,
+            )
+        )
+
+    with pytest.raises(ValueError, match="finite"):
+        ms._validate_finite("rt60_ms", 10**400)
+    with pytest.raises(ValueError, match="overflow"):
+        ms._load_slice_at_sr(clip, 16000, 0.0, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ms._silence(16000, 1e308)
+    with pytest.raises(ValueError, match="overflow"):
+        ms._StreamingEchoPath(16000, 10000.0, 40.0, 400.0, seed=1)
+    with pytest.raises(ValueError, match="overflow"):
+        ms._StreamingEchoPath(16000, -12.0, 1e308, 400.0, seed=1)
+    with pytest.raises(ValueError, match="wire_sr"):
+        asyncio.run(ms.run_mode_switch_profile("bad", clip, clip, 10, 0.0, 0.0, 0.0))
+
+    # Source guardrails for memoryview, is_file(), and clock-delta clamping
+    rc_src = (ROOT / "scripts/voice/probes/pipecat_ws_reconnect_probe.py").read_text(encoding="utf-8")
+    ms_src = (ROOT / "scripts/voice/probes/pipecat_ws_mode_switch_probe.py").read_text(encoding="utf-8")
+    assert "(bytes, bytearray, memoryview)" in rc_src
+    assert "(bytes, bytearray, memoryview)" in ms_src
+    assert "clip1.is_file()" in rc_src
+    assert "clip1.is_file()" in ms_src
+    assert "max(0.0, (c2_connected_t - c1_disconnect_t) * 1000.0)" in rc_src
+    assert "max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0)" in ms_src

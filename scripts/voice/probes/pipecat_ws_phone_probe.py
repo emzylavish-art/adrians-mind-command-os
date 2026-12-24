@@ -54,14 +54,20 @@ def _validate_pos_int(name: str, val: int) -> int:
 
 
 def _validate_finite(name: str, val: float, *, allow_zero: bool = True, max_val: float | None = None) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {val!r}")
-    if (val < 0) if allow_zero else (val <= 0):
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(fval):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    if (fval < 0) if allow_zero else (fval <= 0):
         op = ">= 0" if allow_zero else "> 0"
         raise ValueError(f"{name} must be {op}, got {val!r}")
-    if max_val is not None and val > max_val:
+    if max_val is not None and fval > max_val:
         raise ValueError(f"{name} must be <= {max_val}, got {val!r}")
-    return float(val)
+    return fval
 
 
 def _load_clip_at_sr(path: Path, target_sr: int, max_secs: float = 3.2, pad_silence_s: float = 1.0) -> bytes:
@@ -74,12 +80,21 @@ def _load_clip_at_sr(path: Path, target_sr: int, max_secs: float = 3.2, pad_sile
     if not raw:
         raise ValueError(f"PCM16 clip is empty: {path}")
     src_sr = 24000
-    max_samples_src = int(max_secs * src_sr)
+    max_samples_f = max_secs * src_sr
+    if not math.isfinite(max_samples_f):
+        raise ValueError(f"max_secs={max_secs!r} overflows sample count")
+    max_samples_src = int(max_samples_f)
     if max_samples_src <= 0:
         raise ValueError(f"max_secs={max_secs!r} yields zero samples for {path}")
+    try:
+        pad_samples_f = pad_silence_s * target_sr
+    except OverflowError as exc:
+        raise ValueError(f"pad_silence_s={pad_silence_s!r} overflows sample count") from exc
+    if not math.isfinite(pad_samples_f):
+        raise ValueError(f"pad_silence_s={pad_silence_s!r} overflows sample count")
     clipped = raw[: max_samples_src * 2]
     pcm = resample_pcm16_mono(clipped, src_sr, target_sr)
-    pad = np.zeros(int(pad_silence_s * target_sr), dtype=np.int16).tobytes()
+    pad = np.zeros(int(pad_samples_f), dtype=np.int16).tobytes()
     return pcm + pad
 
 
@@ -100,8 +115,14 @@ async def run_profile(
     if bargein_after_ms is not None:
         _validate_finite("bargein_after_ms", bargein_after_ms, allow_zero=True)
     rng = random.Random(seed)
+    try:
+        chunk_samples_f = wire_sr * 0.020
+    except OverflowError as exc:
+        raise ValueError(f"wire_sr={wire_sr!r} overflows chunk size") from exc
+    if not math.isfinite(chunk_samples_f) or int(chunk_samples_f) <= 0:
+        raise ValueError(f"wire_sr={wire_sr!r} yields invalid 20 ms chunk size")
     pcm_wire = _load_clip_at_sr(clip_path, target_sr=wire_sr, max_secs=3.2, pad_silence_s=1.0)
-    chunk_samples = int(wire_sr * 0.020)  # 20 ms chunks
+    chunk_samples = int(chunk_samples_f)  # 20 ms chunks
     chunk_bytes = chunk_samples * 2
     port = _free_port()
 
@@ -210,23 +231,24 @@ async def run_profile(
                         continue
 
                     now = time.perf_counter()
-                    if isinstance(raw, (bytes, bytearray)):
+                    if isinstance(raw, (bytes, bytearray, memoryview)):
+                        nbytes = len(memoryview(raw).cast("B"))
                         if first_audio_t is None:
                             first_audio_t = now
                             if bargein_after_ms is not None and bargein_task is None:
                                 bargein_task = asyncio.create_task(_fire_bargein())
                         last_audio_t = now
                         if bargein_sent_t is None:
-                            audio_bytes_before += len(raw)
+                            audio_bytes_before += nbytes
                             audio_frames_before += 1
                         else:
-                            audio_bytes_after += len(raw)
+                            audio_bytes_after += nbytes
                             audio_frames_after += 1
                             if local_bargein_muted:
-                                flushed_bytes_after += len(raw)
+                                flushed_bytes_after += nbytes
                                 flushed_frames_after += 1
                             else:
-                                played_bytes_after_flush += len(raw)
+                                played_bytes_after_flush += nbytes
                     elif isinstance(raw, str):
                         msg = json.loads(raw)
                         ws_json_msgs.append(msg)
@@ -258,12 +280,12 @@ async def run_profile(
     stt_final_t = stt_finals[0][0] if stt_finals else None
     transcript = stt_finals[0][1].get("text", "") if stt_finals else ""
     stt_to_first_ws_ms = (
-        round((first_audio_t - stt_final_t) * 1000.0, 2)
+        round(max(0.0, (first_audio_t - stt_final_t) * 1000.0), 2)
         if (first_audio_t is not None and stt_final_t is not None)
         else None
     )
     bargein_ack_ms = (
-        round((interrupted_recv_t - bargein_sent_t) * 1000.0, 2)
+        round(max(0.0, (interrupted_recv_t - bargein_sent_t) * 1000.0), 2)
         if (interrupted_recv_t is not None and bargein_sent_t is not None)
         else None
     )
@@ -313,8 +335,11 @@ def main() -> int:
     os.environ.setdefault("VS_WHISPER_LLM", "llama")
     os.environ.setdefault("VS_WHISPER_TTS", "piper")
 
-    preload = wl.preload_models(parallel=True, warmup=True)
     clip = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
+    if not clip.is_file():
+        print(f"Missing fixture: {clip}", file=sys.stderr)
+        return 2
+    preload = wl.preload_models(parallel=True, warmup=True)
 
     async def _run_all():
         profiles = [

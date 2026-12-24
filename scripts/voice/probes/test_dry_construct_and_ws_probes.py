@@ -194,3 +194,42 @@ def test_cycle560_dry_construct_all_rejects_str_bytes_non_iterable_and_bad_path(
             dca.run(bad)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="Path or str"):
         dca._load("pipecat", 123)  # type: ignore[arg-type]
+
+
+def test_cycle564_loopback_and_phone_probe_overflow_memoryview_and_clock_guards(tmp_path):
+    lb = _load_mod("test_ws_loopback_564", "scripts/voice/probes/pipecat_ws_loopback_probe.py")
+    ph = _load_mod("test_ws_phone_564", "scripts/voice/probes/pipecat_ws_phone_probe.py")
+
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(480, dtype=np.int16).tobytes())
+
+    # Huge ints and overflowing sample counts raise ValueError instead of OverflowError
+    with pytest.raises(ValueError, match="finite"):
+        lb._validate_finite("max_secs", 10**400)
+    with pytest.raises(ValueError, match="overflows"):
+        lb._load_clip_16k(clip, max_secs=1e308)
+
+    with pytest.raises(ValueError, match="finite"):
+        ph._validate_finite("one_way_ms", 10**400)
+    with pytest.raises(ValueError, match="overflows"):
+        ph._load_clip_at_sr(clip, 16000, max_secs=1e308)
+    with pytest.raises(ValueError, match="overflows"):
+        ph._load_clip_at_sr(clip, 16000, max_secs=0.01, pad_silence_s=1e308)
+    with pytest.raises(ValueError, match="wire_sr"):
+        asyncio.run(ph.run_profile("bad", clip, 10, 0.0, 0.0, 0.0, None))
+    with pytest.raises(ValueError, match="wire_sr"):
+        asyncio.run(ph.run_profile("bad", clip, 10**400, 0.0, 0.0, 0.0, None))
+
+    # Odd-length memoryview rejected cleanly in loopback
+    with pytest.raises(ValueError, match="pcm16"):
+        asyncio.run(lb.run_one_ws_trial(memoryview(b"abc")))  # type: ignore[arg-type]
+
+    # Source guardrails for memoryview, is_file(), and clock-delta clamping
+    lb_src = (ROOT / "scripts/voice/probes/pipecat_ws_loopback_probe.py").read_text(encoding="utf-8")
+    ph_src = (ROOT / "scripts/voice/probes/pipecat_ws_phone_probe.py").read_text(encoding="utf-8")
+    assert "(bytes, bytearray, memoryview)" in lb_src
+    assert "(bytes, bytearray, memoryview)" in ph_src
+    assert "clip.is_file()" in lb_src
+    assert "clip.is_file()" in ph_src
+    assert "max(0.0, (first_audio_t - t_stt_final[0]) * 1000.0)" in lb_src
+    assert "max(0.0, (first_audio_t - stt_final_t) * 1000.0)" in ph_src

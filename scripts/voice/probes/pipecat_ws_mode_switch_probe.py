@@ -82,9 +82,14 @@ def _validate_finite(
     max_val: float | None = None,
     strict_min: bool = False,
 ) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {val!r}")
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(fval):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
     if min_val is not None and (fval <= min_val if strict_min else fval < min_val):
         op = ">" if strict_min else ">="
         raise ValueError(f"{name} must be {op} {min_val}, got {val!r}")
@@ -101,8 +106,12 @@ def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: f
     if len(raw) % 2:
         raw = raw[:-1]
     src_sr = 24000
-    b0 = int(start_secs * src_sr) * 2
-    b1 = int(end_secs * src_sr) * 2
+    s0 = start_secs * src_sr
+    s1 = end_secs * src_sr
+    if not (math.isfinite(s0) and math.isfinite(s1)):
+        raise ValueError(f"slice [{start_secs}, {end_secs}]s overflows sample count")
+    b0 = int(s0) * 2
+    b1 = int(s1) * 2
     sl = raw[b0:b1]
     if len(sl) % 2:
         sl = sl[:-1]
@@ -114,7 +123,13 @@ def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: f
 def _silence(sr: int, secs: float) -> bytes:
     sr = _validate_pos_int("sr", sr)
     secs = _validate_finite("secs", secs, min_val=0.0)
-    return bytes(int(sr * secs) * 2)
+    try:
+        nsamp = sr * secs
+    except OverflowError as exc:
+        raise ValueError(f"sr={sr!r}, secs={secs!r} overflows silence length") from exc
+    if not math.isfinite(nsamp):
+        raise ValueError(f"sr={sr!r}, secs={secs!r} overflows silence length")
+    return bytes(int(nsamp) * 2)
 
 
 def _find_processor(pipeline, cls_name: str):
@@ -133,13 +148,20 @@ class _StreamingEchoPath:
         delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
         rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.sr = sr
-        self.gain = 10.0 ** (echo_db / 20.0)
-        self.delay_samples = max(0, int(round(sr * delay_ms / 1000.0)))
+        try:
+            self.gain = 10.0 ** (echo_db / 20.0)
+            delay_f = sr * delay_ms / 1000.0
+            rir_f = sr * (rt60_ms / 1000.0)
+        except OverflowError as exc:
+            raise ValueError("echo path parameters overflow finite bounds") from exc
+        if not (math.isfinite(self.gain) and math.isfinite(delay_f) and math.isfinite(rir_f)):
+            raise ValueError("echo path parameters overflow finite bounds")
+        self.delay_samples = max(0, int(round(delay_f)))
         self._delay_buf: collections.deque[float] = collections.deque(
             [0.0] * self.delay_samples, maxlen=max(1, self.delay_samples)
         )
         if rt60_ms > 0.0:
-            n_rir = max(1, int(round(sr * (rt60_ms / 1000.0))))
+            n_rir = max(1, int(round(rir_f)))
             rng = np.random.default_rng(seed)
             t = np.arange(n_rir, dtype=np.float32) / float(sr)
             decay = np.exp(-6.907755 * t / (rt60_ms / 1000.0))
@@ -200,13 +222,19 @@ async def run_mode_switch_profile(
     echo_db = _validate_finite("echo_db", echo_db)
     echo_delay_ms = _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
     rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    try:
+        chunk_samples_f = wire_sr * 0.020
+        switch_trigger_f = wire_sr * 2 * (switch_after_ms / 1000.0)
+    except OverflowError as exc:
+        raise ValueError("wire_sr/switch_after_ms overflows byte count") from exc
+    if not (math.isfinite(chunk_samples_f) and math.isfinite(switch_trigger_f)) or int(chunk_samples_f) <= 0:
+        raise ValueError("wire_sr/switch_after_ms yields invalid byte count")
+    chunk_samples = int(chunk_samples_f)
+    chunk_bytes = chunk_samples * 2
+    switch_trigger_bytes = int(switch_trigger_f)
     rng = random.Random(seed)
     t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
     t2_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40) + _silence(wire_sr, 1.0)
-
-    chunk_samples = int(wire_sr * 0.020)
-    chunk_bytes = chunk_samples * 2
-    switch_trigger_bytes = int(wire_sr * 2 * (switch_after_ms / 1000.0))
     port = _free_port()
 
     events: list[tuple[float, dict]] = []
@@ -416,30 +444,31 @@ async def run_mode_switch_profile(
                             break
 
                         now = time.perf_counter()
-                        if isinstance(msg, (bytes, bytearray)):
+                        if isinstance(msg, (bytes, bytearray, memoryview)):
+                            msg_b = memoryview(msg).cast("B")
                             if phase == "turn1":
                                 if t1_first_audio_t is None:
                                     t1_first_audio_t = now
-                                t1_audio_bytes += len(msg)
+                                t1_audio_bytes += len(msg_b)
                                 t1_audio_frames += 1
-                                speaker_q.extend(msg)
+                                speaker_q.extend(msg_b)
                                 if switch_trigger == "tts" and t1_audio_bytes >= switch_trigger_bytes and not switch1_ready.is_set():
                                     switch1_ready.set()
                             elif phase == "switching1":
                                 if switch1_interrupted_t is not None:
                                     post_switch1_t1_frames += 1
-                                    post_switch1_t1_bytes += len(msg)
+                                    post_switch1_t1_bytes += len(msg_b)
                                 else:
-                                    t1_audio_bytes += len(msg)
+                                    t1_audio_bytes += len(msg_b)
                                     t1_audio_frames += 1
-                                    speaker_q.extend(msg)
+                                    speaker_q.extend(msg_b)
                             elif phase == "turn2":
                                 if t2_first_audio_t is None:
                                     t2_first_audio_t = now
                                 t2_last_audio_t = now
-                                t2_audio_bytes += len(msg)
+                                t2_audio_bytes += len(msg_b)
                                 t2_audio_frames += 1
-                                speaker_q.extend(msg)
+                                speaker_q.extend(msg_b)
                         elif isinstance(msg, str):
                             ev = json.loads(msg)
                             ws_json_log.append(ev)
@@ -483,8 +512,8 @@ async def run_mode_switch_profile(
         async with websockets.connect(url, max_size=None) as ws2:
             for _ in range(5):
                 m = await asyncio.wait_for(ws2.recv(), timeout=3.0)
-                if isinstance(m, (bytes, bytearray)):
-                    reconnect_stale_audio_bytes += len(m)
+                if isinstance(m, (bytes, bytearray, memoryview)):
+                    reconnect_stale_audio_bytes += len(memoryview(m).cast("B"))
                 else:
                     reconnect_first_msg = json.loads(m)
                     break
@@ -509,27 +538,27 @@ async def run_mode_switch_profile(
         ws_modes = [str(m.get("mode", "")) for m in ws_json_log if m.get("type") == "pipeline.mode"]
 
         t1_stt_to_audio_ms = (
-            round((t1_first_audio_t - t1_stt_final_t) * 1000.0, 2)
+            round(max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0), 2)
             if (t1_stt_final_t is not None and t1_first_audio_t is not None)
             else None
         )
         t2_stt_to_audio_ms = (
-            round((t2_first_audio_t - t2_stt_final_t) * 1000.0, 2)
+            round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2)
             if (t2_stt_final_t is not None and t2_first_audio_t is not None)
             else None
         )
         sw1_inter_ms = (
-            round((switch1_interrupted_t - switch1_sent_t) * 1000.0, 2)
+            round(max(0.0, (switch1_interrupted_t - switch1_sent_t) * 1000.0), 2)
             if (switch1_sent_t is not None and switch1_interrupted_t is not None)
             else None
         )
         sw1_mode_ms = (
-            round((switch1_mode_t - switch1_sent_t) * 1000.0, 2)
+            round(max(0.0, (switch1_mode_t - switch1_sent_t) * 1000.0), 2)
             if (switch1_sent_t is not None and switch1_mode_t is not None)
             else None
         )
         sw2_mode_ms = (
-            round((switch2_mode_t - switch2_sent_t) * 1000.0, 2)
+            round(max(0.0, (switch2_mode_t - switch2_sent_t) * 1000.0), 2)
             if (switch2_sent_t is not None and switch2_mode_t is not None)
             else None
         )
@@ -632,12 +661,15 @@ def main() -> int:
     os.environ["VS_WHISPER_LLM"] = "llama"
     os.environ["VS_WHISPER_TTS"] = "piper"
 
-    t_pre0 = time.perf_counter()
-    preload = wl.preload_models(parallel=True, warmup=True)
-    preload_wall_ms = round((time.perf_counter() - t_pre0) * 1000.0, 2)
-
     clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
     clip2 = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
+    if not clip1.is_file() or not clip2.is_file():
+        print(f"Missing fixtures: {clip1} / {clip2}", file=sys.stderr)
+        return 2
+
+    t_pre0 = time.perf_counter()
+    preload = wl.preload_models(parallel=True, warmup=True)
+    preload_wall_ms = round(max(0.0, (time.perf_counter() - t_pre0) * 1000.0), 2)
 
     profiles = [
         dict(

@@ -3623,3 +3623,31 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 517.1 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.5 ms).
 - **Honest scope note**: Cycle 563 tests run locally on Python unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.5% < 90%; not pushed).
+
+### Cycle 564 (2026-12-24) — Harden Core Pipecat WS Probes Memoryview, Overflow, File & Clock-Clamp Guards
+- **Fixes**:
+  1. `scripts/voice/probes/pipecat_ws_loopback_probe.py`:
+     - Hardened `_validate_finite()` against `OverflowError` on huge `int` values (`OverflowError` -> `ValueError`).
+     - Guarded `24000 * max_secs` in `_load_clip_16k()` against float overflow.
+     - Extended `run_one_ws_trial()` (`pcm16`) and `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray` (via `memoryview(...).cast("B")`).
+     - Clamped `stt_to_first_audio_ms`, `bargein_ack_ms`, and `bargein_tail_ms` to `>= 0.0`.
+     - Added `clip.is_file()` fixture check in `main()`.
+  2. `scripts/voice/probes/pipecat_ws_phone_probe.py`:
+     - Hardened `_validate_finite()` against `OverflowError` on huge `int` values.
+     - Guarded `max_secs * src_sr`, `pad_silence_s * target_sr`, and `wire_sr * 0.020` chunk-size calculations against overflow and zero-byte chunks.
+     - Extended `_receiver()` binary frame decoding to accept `memoryview` alongside `bytes`/`bytearray`.
+     - Clamped `stt_to_first_ws_ms` and `bargein_ack_ms` to `>= 0.0` and added `clip.is_file()` check in `main()`.
+  3. `scripts/voice/probes/pipecat_ws_reconnect_probe.py`:
+     - Hardened `_validate_finite()` and `_StreamingEchoPath.__init__()` (`10.0 ** (echo_db / 20.0)`, delay/tail sample counts) against `OverflowError`/non-finite results.
+     - Extended `clip1_24k`/`clip2_24k` and both `ws1`/`ws2` binary receivers to accept `memoryview` alongside `bytes`/`bytearray`, guarding odd trailing bytes before `np.frombuffer(..., np.int16)`.
+     - Guarded `wire_sr * 0.020` chunk size against overflow/zero, clamped `reconnect_gap_ms`, `c1_stt_to_audio_ms`, and `c2_stt_to_audio_ms` to `>= 0.0`, and switched `main()` fixture checks from `.exists()` to `.is_file()`.
+  4. `scripts/voice/probes/pipecat_ws_mode_switch_probe.py`:
+     - Hardened `_validate_finite()`, `_load_slice_at_sr()`, `_silence()`, `_StreamingEchoPath.__init__()`, and fail-fast `wire_sr * 0.020` / `switch_trigger_bytes` validation against `OverflowError`/non-finite/zero results.
+     - Extended `ws1` (all phases including `turn2`) and `ws2` binary frame receivers to accept `memoryview` alongside `bytes`/`bytearray`.
+     - Clamped `t1_stt_to_audio_ms`, `t2_stt_to_audio_ms`, `sw1_inter_ms`, `sw1_mode_ms`, `sw2_mode_ms`, and `preload_wall_ms` to `>= 0.0`, and added `clip1.is_file()`/`clip2.is_file()` check in `main()`.
+- **Tests**:
+  - Added `test_cycle564_loopback_and_phone_probe_overflow_memoryview_and_clock_guards` (`scripts/voice/probes/test_dry_construct_and_ws_probes.py`) and `test_cycle564_reconnect_and_mode_switch_overflow_memoryview_and_clock_guards` (`scripts/voice/probes/test_ws_reconnect_mode_resumption_probes.py`).
+  - Targeted suites (`test_dry_construct_and_ws_probes.py` + `test_ws_reconnect_mode_resumption_probes.py`): **15/15 passed in 0.48 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 447.5 ms, `pipecat_ws`: 15.8 ms, `whisper_loop`: 2.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 82.4 ms).
+- **Honest scope note**: Cycle 564 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.8% < 90%; not pushed).

@@ -88,9 +88,14 @@ def _validate_finite(
     max_val: float | None = None,
     strict_min: bool = False,
 ) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {val!r}")
-    fval = float(val)
+    try:
+        fval = float(val)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(fval):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
     if min_val is not None and (fval <= min_val if strict_min else fval < min_val):
         op = ">" if strict_min else ">="
         raise ValueError(f"{name} must be {op} {min_val}, got {val!r}")
@@ -108,10 +113,17 @@ class _StreamingEchoPath:
         delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
         rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.sr = sr
-        delay_samp = max(0, int(round(sr * delay_ms / 1000.0)))
-        gain = 10.0 ** (echo_db / 20.0)
+        try:
+            delay_f = sr * delay_ms / 1000.0
+            gain = 10.0 ** (echo_db / 20.0)
+            tail_f = sr * min(rt60_ms, 600.0) / 1000.0
+        except OverflowError as exc:
+            raise ValueError("echo path parameters overflow finite bounds") from exc
+        if not (math.isfinite(delay_f) and math.isfinite(gain) and math.isfinite(tail_f)):
+            raise ValueError("echo path parameters overflow finite bounds")
+        delay_samp = max(0, int(round(delay_f)))
         if rt60_ms > 0.0:
-            tail_len = max(1, int(round(sr * min(rt60_ms, 600.0) / 1000.0)))
+            tail_len = max(1, int(round(tail_f)))
             rng = np.random.default_rng(seed)
             t = np.arange(tail_len, dtype=np.float32) / float(sr)
             decay = np.exp(-6.907755 * t / (rt60_ms / 1000.0)).astype(np.float32)
@@ -202,9 +214,15 @@ async def _run_profile(
 ) -> dict[str, Any]:
     if disconnect_phase not in ("mid_tts", "mid_pre_tts_llm"):
         raise ValueError(f"disconnect_phase must be 'mid_tts' or 'mid_pre_tts_llm', got {disconnect_phase!r}")
+    norm_clips: list[bytes] = []
     for cname, cbytes in (("clip1_24k", clip1_24k), ("clip2_24k", clip2_24k)):
-        if not isinstance(cbytes, (bytes, bytearray)) or len(cbytes) == 0 or len(cbytes) % 2 != 0:
+        if not isinstance(cbytes, (bytes, bytearray, memoryview)):
             raise ValueError(f"{cname} must be non-empty even-length PCM16 bytes")
+        raw_b = memoryview(cbytes).cast("B").tobytes()
+        if len(raw_b) == 0 or len(raw_b) % 2 != 0:
+            raise ValueError(f"{cname} must be non-empty even-length PCM16 bytes")
+        norm_clips.append(raw_b)
+    clip1_24k, clip2_24k = norm_clips
     wire_sr = _validate_pos_int("wire_sr", wire_sr)
     one_way_ms = _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
     jitter_ms = _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
@@ -245,9 +263,15 @@ async def _run_profile(
     await runner.add_workers(worker)
     server_task = asyncio.create_task(runner.run())
 
+    try:
+        chunk_samples_f = wire_sr * 0.020
+    except OverflowError as exc:
+        raise ValueError(f"wire_sr={wire_sr!r} overflows chunk size") from exc
+    if not math.isfinite(chunk_samples_f) or int(chunk_samples_f) <= 0:
+        raise ValueError(f"wire_sr={wire_sr!r} yields invalid 20 ms chunk size")
     clip1_wire = resample_pcm16_mono(clip1_24k, 24000, wire_sr)
     clip2_wire = resample_pcm16_mono(clip2_24k, 24000, wire_sr)
-    chunk_bytes = int(wire_sr * 0.020) * 2
+    chunk_bytes = int(chunk_samples_f) * 2
     zero_chunk = bytes(chunk_bytes)
     rng = random.Random(seed)
     ws_url = f"ws://127.0.0.1:{port}"
@@ -311,12 +335,14 @@ async def _run_profile(
                 try:
                     async for raw in ws1:
                         now = time.perf_counter()
-                        if isinstance(raw, bytes):
+                        if isinstance(raw, (bytes, bytearray, memoryview)):
+                            raw_b = memoryview(raw).cast("B")
                             if c1_first_audio_t is None:
                                 c1_first_audio_t = now
                             c1_audio_frames += 1
-                            c1_audio_bytes += len(raw)
-                            s = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                            c1_audio_bytes += len(raw_b)
+                            even = raw_b[: len(raw_b) - (len(raw_b) % 2)]
+                            s = np.frombuffer(even, dtype=np.int16).astype(np.float32)
                             c1_echo_pending.extend(s.tolist())
                             if disconnect_phase == "mid_tts" and c1_audio_frames >= 10:
                                 c1_trigger_disconnect.set()
@@ -408,19 +434,21 @@ async def _run_profile(
                                 break
                             continue
                         now = time.perf_counter()
-                        if isinstance(raw, bytes):
+                        if isinstance(raw, (bytes, bytearray, memoryview)):
+                            raw_b = memoryview(raw).cast("B")
                             if c2_first_msg_type is None:
                                 c2_first_msg_type = "binary_audio"
                             if not c2_speech_started:
                                 c2_pre_speech_leaked_audio_frames += 1
-                                c2_pre_speech_leaked_audio_bytes += len(raw)
+                                c2_pre_speech_leaked_audio_bytes += len(raw_b)
                             else:
                                 if c2_first_audio_t is None:
                                     c2_first_audio_t = now
                                 c2_last_audio_t = now
                                 c2_audio_frames += 1
-                                c2_audio_bytes += len(raw)
-                                s = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                                c2_audio_bytes += len(raw_b)
+                                even = raw_b[: len(raw_b) - (len(raw_b) % 2)]
+                                s = np.frombuffer(even, dtype=np.int16).astype(np.float32)
                                 c2_echo_pending.extend(s.tolist())
                         else:
                             msg = json.loads(raw)
@@ -488,17 +516,17 @@ async def _run_profile(
                 await asyncio.gather(server_task, return_exceptions=True)
 
     reconnect_gap_ms = (
-        round((c2_connected_t - c1_disconnect_t) * 1000.0, 2)
+        round(max(0.0, (c2_connected_t - c1_disconnect_t) * 1000.0), 2)
         if c2_connected_t is not None and c1_disconnect_t is not None
         else None
     )
     c1_stt_to_audio_ms = (
-        round((c1_first_audio_t - c1_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (c1_first_audio_t - c1_stt_final_t) * 1000.0), 2)
         if c1_first_audio_t is not None and c1_stt_final_t is not None
         else None
     )
     c2_stt_to_audio_ms = (
-        round((c2_first_audio_t - c2_stt_final_t) * 1000.0, 2)
+        round(max(0.0, (c2_first_audio_t - c2_stt_final_t) * 1000.0), 2)
         if c2_first_audio_t is not None and c2_stt_final_t is not None
         else None
     )
@@ -584,7 +612,7 @@ async def _run_profile(
 def main() -> int:
     clip1 = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
     clip2 = ROOT / "fixtures" / "audio" / "synth_pause_clip_24k.pcm"
-    if not clip1.exists() or not clip2.exists():
+    if not clip1.is_file() or not clip2.is_file():
         print(f"Missing fixtures: {clip1} / {clip2}", file=sys.stderr)
         return 2
 
