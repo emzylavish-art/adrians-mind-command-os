@@ -224,3 +224,96 @@ def test_local_llm_drops_late_transcription_whose_turn_src_predates_vad_start():
         await llm.cleanup()
 
     asyncio.run(run())
+
+
+def test_local_llm_config_validation_and_blank_env_fallback(monkeypatch):
+    """Blank VS_LLM_GGUF falls back to MODEL; invalid max_tokens/max_prompt_chars raise;
+    reset() ignores bool/NaN cut_below_id and advances on valid int."""
+    from local_llm import MODEL
+
+    monkeypatch.setenv("VS_LLM_GGUF", "   ")
+    llm = LocalLLM()
+    assert llm.model_path == MODEL
+
+    for bad in (0, -3, True):
+        with pytest.raises(ValueError):
+            LocalLLM(max_tokens=bad)
+        with pytest.raises(ValueError):
+            LocalLLM(max_prompt_chars=bad)
+
+    llm.reset(cut_below_id=True)  # type: ignore[arg-type]
+    llm.reset(cut_below_id=float("nan"))  # type: ignore[arg-type]
+    assert llm.cut_below_id == 0
+    llm.reset(cut_below_id=42)
+    assert llm.cut_below_id == 42
+
+
+def test_local_llm_skips_punctuation_only_prompt_after_strip_end(monkeypatch):
+    """With VS_LLM_STRIP_END=1, punctuation-only transcripts normalize to empty and
+    must not spawn a generation worker."""
+    from pipecat.processors.frame_processor import FrameDirection
+
+    monkeypatch.setenv("VS_LLM_STRIP_END", "1")
+
+    async def run():
+        llm = LocalLLM(max_tokens=16)
+        out = []
+
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _push
+        t = TranscriptionFrame(text="...!", user_id="u", timestamp="0")
+        await llm.process_frame(t, FrameDirection.DOWNSTREAM)
+        assert len(llm._tasks) == 0
+        replies = [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+        assert replies == []
+        await llm.cleanup()
+
+    asyncio.run(run())
+
+
+def test_local_llm_truncates_oversized_prompt_and_handles_malformed_chunks(monkeypatch):
+    """Oversized prompts are truncated to max_prompt_chars, malformed stream chunks are
+    skipped without crashing, and bool TURN_SRC_KEY falls back to frame.id."""
+    import local_llm
+    from pipecat.processors.frame_processor import FrameDirection
+
+    seen_prompts: list[str] = []
+
+    class FakeLlama:
+        def reset(self):
+            pass
+
+        def set_cache(self, _):
+            pass
+
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            seen_prompts.append(messages[-1]["content"])
+            yield {}
+            yield {"choices": []}
+            yield {"choices": [{"delta": {"content": "Short reply."}}]}
+
+    monkeypatch.setattr(local_llm, "load_llm", lambda path=None: FakeLlama())
+
+    async def run():
+        llm = LocalLLM(max_tokens=16, max_prompt_chars=40)
+        out = []
+
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _push
+        t = TranscriptionFrame(text="x" * 200, user_id="u", timestamp="0")
+        t.metadata[TURN_SRC_KEY] = True  # bool must not be treated as int turn id
+        await llm.process_frame(t, FrameDirection.DOWNSTREAM)
+        await asyncio.gather(*list(llm._tasks), return_exceptions=True)
+
+        replies = [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+        assert llm.errors == 0
+        assert len(seen_prompts) == 1 and len(seen_prompts[0]) == 40
+        assert len(replies) == 1 and replies[0].metadata.get(TURN_SRC_KEY) == t.id
+        assert llm.ttft_ms and llm.ttft_ms[0] >= 0.0
+        await llm.cleanup()
+
+    asyncio.run(run())

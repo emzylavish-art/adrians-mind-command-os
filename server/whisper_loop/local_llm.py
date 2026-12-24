@@ -11,13 +11,13 @@ ttft_ms = transcript received -> first token; first_clause_ms = transcript -> fi
 from __future__ import annotations
 
 import asyncio
+import math
 import os
-
-from loop_profile import setting
 import threading
 import time
 from pathlib import Path
 
+from loop_profile import setting
 from pipecat.frames.frames import (
     Frame,
     InterimTranscriptionFrame,
@@ -33,14 +33,24 @@ MODEL = Path(__file__).resolve().parents[2] / ".models" / "llm" / "qwen2.5-0.5b-
 TURN_SRC_KEY = "vs_turn_src_id"
 PREFIX = "[whisper-llm] "
 CLAUSE_WORDS = 6
+DEFAULT_MAX_PROMPT_CHARS = 1200
 SYSTEM = "You are a helpful voice assistant. Reply in one or two short spoken sentences."
 _CACHE: dict = {}
 _CACHE_LOCK = threading.Lock()
 _MODEL_LOCKS: dict[str, threading.Lock] = {}
 
 
-def model_available(path: Path = MODEL) -> bool:
-    return path.is_file()
+def _resolve_model_path(model_path: Path | str | None = None) -> Path:
+    if isinstance(model_path, Path):
+        return model_path
+    if isinstance(model_path, str) and model_path.strip():
+        return Path(model_path.strip())
+    env_path = (os.environ.get("VS_LLM_GGUF") or "").strip()
+    return Path(env_path) if env_path else MODEL
+
+
+def model_available(path: Path | str | None = None) -> bool:
+    return _resolve_model_path(path).is_file()
 
 
 def _lock_for(path: Path = MODEL) -> threading.Lock:
@@ -53,8 +63,9 @@ def _lock_for(path: Path = MODEL) -> threading.Lock:
         return lock
 
 
-def load_llm(path: Path = MODEL):
-    key = str(path)
+def load_llm(path: Path | str | None = None):
+    resolved = _resolve_model_path(path)
+    key = str(resolved)
     with _CACHE_LOCK:
         if key not in _CACHE:
             from llama_cpp import Llama
@@ -77,14 +88,38 @@ def _clause_done(text: str) -> bool:
     return bool(s) and (s[-1] in ".,!?;:" or len(s.split()) >= CLAUSE_WORDS)
 
 
+def _valid_cut_id(val: object) -> int | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    if not math.isfinite(val):
+        return None
+    return int(val)
+
+
 class LocalLLM(FrameProcessor):
-    def __init__(self, model_path: Path | None = None, max_tokens: int = 48, cold: bool = False, **kwargs):
+    def __init__(
+        self,
+        model_path: Path | str | None = None,
+        max_tokens: int = 48,
+        cold: bool = False,
+        max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
+        **kwargs,
+    ):
         """cold=True clears llama.cpp's KV/prompt cache before each reply (probe use: measures
         without reuse of an earlier identical prompt)."""
         super().__init__(**kwargs)
-        self.cold = cold
-        self.model_path = Path(model_path or os.environ.get("VS_LLM_GGUF", MODEL))
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
+            raise ValueError(f"max_tokens must be a positive int, got {max_tokens!r}")
+        if (
+            isinstance(max_prompt_chars, bool)
+            or not isinstance(max_prompt_chars, int)
+            or max_prompt_chars < 1
+        ):
+            raise ValueError(f"max_prompt_chars must be a positive int, got {max_prompt_chars!r}")
+        self.cold = bool(cold)
+        self.model_path = _resolve_model_path(model_path)
         self.max_tokens = max_tokens
+        self.max_prompt_chars = max_prompt_chars
         self.cut_below_id = 0
         self._gen = 0
         self.ttft_ms: list[float] = []
@@ -99,12 +134,15 @@ class LocalLLM(FrameProcessor):
         self._tasks: set[asyncio.Task] = set()
         self._stop: threading.Event | None = None
 
-    def reset(self) -> None:
+    def reset(self, cut_below_id: int = 0) -> None:
         """Immediately stop any in-flight generation on disconnect while preserving telemetry."""
         if self._stop is not None:
             self._stop.set()
             self._stop = None
         self._gen += 1
+        cid = _valid_cut_id(cut_below_id)
+        if cid is not None and cid > self.cut_below_id:
+            self.cut_below_id = cid
 
     def _reply(self, text: str, src_id: int) -> TextFrame:
         f = TextFrame(text=PREFIX + text)
@@ -115,6 +153,13 @@ class LocalLLM(FrameProcessor):
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
+
+        def _put(item) -> None:
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, item)
+            except RuntimeError:
+                # Event loop already closed during teardown; drop cleanly.
+                pass
 
         def worker():
             try:
@@ -132,13 +177,15 @@ class LocalLLM(FrameProcessor):
                     for ch in llm.create_chat_completion(messages=msgs, max_tokens=self.max_tokens, stream=True, temperature=0):
                         if stop.is_set():
                             break
-                        d = ch["choices"][0]["delta"].get("content")
+                        choices = ch.get("choices") if isinstance(ch, dict) else None
+                        delta = choices[0].get("delta") if choices and isinstance(choices[0], dict) else None
+                        d = delta.get("content") if isinstance(delta, dict) else None
                         if d:
-                            loop.call_soon_threadsafe(q.put_nowait, d)
+                            _put(d)
             except Exception:
                 self.errors += 1
             finally:
-                loop.call_soon_threadsafe(q.put_nowait, None)
+                _put(None)
 
         threading.Thread(target=worker, daemon=True).start()
         buf, full, first_tok, first_clause = "", "", True, True
@@ -153,17 +200,23 @@ class LocalLLM(FrameProcessor):
                 if tok is None:
                     break
                 if first_tok:
-                    self.ttft_ms.append((time.perf_counter() - t0) * 1000.0)
+                    self.ttft_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
                     first_tok = False
                 buf += tok
                 full += tok
                 if first_clause and _clause_done(buf):
-                    self.first_clause_ms.append((time.perf_counter() - t0) * 1000.0)
+                    self.first_clause_ms.append(max(0.0, (time.perf_counter() - t0) * 1000.0))
                     await self.push_frame(self._reply(buf.strip(), src_id), direction)
                     buf, first_clause = "", False
-            if buf.strip() and gen == self._gen:
+            if gen != self._gen:
+                stop.set()
+                self.cancelled += 1
+                self.interrupted_replies.append(full.strip())
+                return
+            if buf.strip():
                 await self.push_frame(self._reply(buf.strip(), src_id), direction)
-            self.replies.append(full.strip())
+            if gen == self._gen and full.strip():
+                self.replies.append(full.strip())
         finally:
             if self._stop is stop:
                 self._stop = None
@@ -196,17 +249,25 @@ class LocalLLM(FrameProcessor):
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
             src_id = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
-            turn_id = src_id if isinstance(src_id, int) else frame.id
+            turn_id = (
+                src_id
+                if isinstance(src_id, int) and not isinstance(src_id, bool)
+                else frame.id
+            )
             if turn_id < self.cut_below_id:
                 self.stale_transcripts_dropped += 1
                 return
-            if frame.text.strip():
+            raw_text = frame.text if isinstance(frame.text, str) else ""
+            text = normalize_end(raw_text) if setting("VS_LLM_STRIP_END") == "1" else raw_text
+            text = text.strip()
+            if text:
+                if len(text) > self.max_prompt_chars:
+                    text = text[: self.max_prompt_chars].rstrip()
                 if self._stop is not None:
                     self._stop.set()
                 self._gen += 1
                 stop = threading.Event()
                 self._stop = stop
-                text = normalize_end(frame.text) if setting("VS_LLM_STRIP_END") == "1" else frame.text
                 task = asyncio.create_task(self._generate(text, turn_id, self._gen, direction, stop))
                 self._task = task
                 self._tasks.add(task)
@@ -216,6 +277,7 @@ class LocalLLM(FrameProcessor):
 
     async def cleanup(self):
         self.reset()
+        self._task = None
         tasks = list(self._tasks)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)

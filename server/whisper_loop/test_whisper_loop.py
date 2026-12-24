@@ -50,6 +50,74 @@ def test_dry_construct_ok():
     assert result["no_disk_speak_step"] is True
 
 
+
+def test_parse_finite_float_and_make_vad_env_bounds(monkeypatch):
+    import loop as wl
+
+    assert wl._parse_finite_float("nan", 0.2, min_val=0.0, strict_min=True) == 0.2
+    assert wl._parse_finite_float("inf", 0.2, min_val=0.0, strict_min=True) == 0.2
+    assert wl._parse_finite_float("0", 0.2, min_val=0.0, strict_min=True) == 0.2
+    assert wl._parse_finite_float("-0.5", None, min_val=0.0) is None
+    assert wl._parse_finite_float("1.5", None, min_val=0.0, max_val=1.0) is None
+    assert wl._parse_finite_float("0.65", None, min_val=0.0, max_val=1.0) == 0.65
+
+    # Invalid VS_TURN_GRACE_MS must not crash build_processors
+    monkeypatch.setenv("VS_TURN_GRACE_MS", "not-a-number")
+    procs = build_processors()
+    assert len(procs) >= 5
+
+
+def test_stub_reset_and_metadata_guards():
+    import asyncio
+    from pipecat.frames.frames import TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    import loop as wl
+
+    llm = wl.StubLLM()
+    tts = wl.StubTTS()
+    llm.reset(True)  # type: ignore[arg-type]
+    llm.reset(float("nan"))  # type: ignore[arg-type]
+    tts.reset(float("inf"))  # type: ignore[arg-type]
+    assert llm.cut_below_id == 0 and tts.cut_below_id == 0
+
+    llm.reset(50)
+    tts.reset(50)
+    assert llm.cut_below_id == 50 and tts.cut_below_id == 50
+
+    async def run():
+        out = []
+        async def _push(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+        tts.push_frame = _push
+        f1 = TextFrame(text="hello")
+        f1.metadata[wl.TURN_SRC_KEY] = True
+        await tts.process_frame(f1, FrameDirection.DOWNSTREAM)
+        assert tts.dropped_replies == 0 and len(out) == 1
+
+    asyncio.run(run())
+
+
+def test_burst_play_tracker_ignores_nonfinite_and_nonpositive_inputs():
+    import loop as wl
+
+    tr = wl._BurstPlayTracker(idle_reset_s=float("nan"))
+    assert tr.idle_reset_s == 0.1
+    tr.start()
+    tr.add(1.0, 0.25)
+    tr.add(float("nan"), 0.5)
+    tr.add(1.2, float("inf"))
+    tr.add(1.2, -0.3)
+    tr.add(1.2, 0.0)
+    assert tr.burst_audio_s == 0.25
+    assert tr.play_clock == 1.25
+    assert tr.interrupt(float("nan")) == (None, None)
+    tr.start()
+    tr.add(2.0, 0.4)
+    heard, queued = tr.interrupt(2.1)
+    assert heard is not None and queued is not None
+    assert abs(heard - 0.1) < 1e-6 and abs(queued - 0.3) < 1e-6
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

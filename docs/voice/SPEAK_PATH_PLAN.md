@@ -3077,3 +3077,15 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 388.6 ms, `pipecat_ws` 10.9 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.2 ms).
 - **Honest scope note**: Cycle 529 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15% < 90%; not pushed).
 
+
+### Cycle 530 (20261224T064352Z) — `server/whisper_loop/` Hardening (`local_llm.py`, `loop.py`)
+- **Changes**:
+  1. `server/whisper_loop/local_llm.py`: added `_resolve_model_path()` (stripping blank/whitespace `VS_LLM_GGUF` back to default `MODEL`, respected by `model_available()` and `load_llm()`); validated positive non-bool integer `max_tokens` and `max_prompt_chars` (default `1200`); extended `LocalLLM.reset(cut_below_id=0)` with finite non-bool watermark validation; wrapped worker `loop.call_soon_threadsafe` in closed-loop teardown guard; guarded malformed llama.cpp stream chunks; clamped `ttft_ms` / `first_clause_ms` deltas to `>= 0.0`; avoided appending empty/cancelled replies; rejected bool `TURN_SRC_KEY`; normalized punctuation (`VS_LLM_STRIP_END=1`) *before* empty-prompt check and truncated oversized prompts to `max_prompt_chars`; cleared `_task` in `cleanup()`.
+  2. `server/whisper_loop/loop.py`: added `_parse_finite_float()` and `_valid_cut_id()`; hardened `make_vad()` env bounds (`VS_VAD_STOP_SECS > 0`, `VS_VAD_START_SECS >= 0`, `VS_VAD_CONFIDENCE` & `VS_VAD_MIN_VOLUME` in `[0, 1]`) and wrapped `SileroVADAnalyzer` construction in fallback recording; hardened `build_processors()` `VS_TURN_GRACE_MS` / `VS_TURN_REVOKE_MS` parsing; normalized blank `VS_WHISPER_MODEL` in `preload_models()`; guarded `StubLLM.reset()` / `StubTTS.reset()` and `StubTTS.process_frame()` metadata/bool turn ids; hardened `_BurstPlayTracker` against non-finite `idle_reset_s`, `now`, `dur`, `t_int`, and non-positive `dur`.
+- **Tests**:
+  - `server/whisper_loop/test_local_llm.py` (+3 regression cases), `server/whisper_loop/test_whisper_loop.py` (+3 regression cases), `test_fallback_reason.py`, `test_preload.py` — **22/22 passed in 10.19 s**.
+  - `server/whisper_loop/test_bus_bargein.py` — **1/1 passed in 0.65 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 376.3 ms, `pipecat_ws` 11.6 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.4 ms, `whisper_loop_fast` 45.9 ms).
+- **Honest scope note**: Cycle 530 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15.2% < 90%; not pushed).
+

@@ -9,6 +9,7 @@ Announces mode=whisper_loop. Dry-construct verifies wiring without API keys.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 from typing import Any, List
@@ -57,6 +58,40 @@ class StubWhisperSTT(FrameProcessor):
 # Why a requested real component fell back to its stub (role -> reason). Filled by
 # make_stt/make_tts/make_llm so a live run can't quietly drop to a stub unnoticed.
 FALLBACKS: dict[str, str] = {}
+
+
+def _parse_finite_float(
+    raw: str | None,
+    default: float | None = None,
+    *,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    strict_min: bool = False,
+) -> float | None:
+    if raw is None:
+        return default
+    s = str(raw).strip()
+    if not s:
+        return default
+    try:
+        v = float(s)
+    except ValueError:
+        return default
+    if not math.isfinite(v):
+        return default
+    if min_val is not None and (v <= min_val if strict_min else v < min_val):
+        return default
+    if max_val is not None and v > max_val:
+        return default
+    return v
+
+
+def _valid_cut_id(val: object) -> int | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    if not math.isfinite(val):
+        return None
+    return int(val)
 
 
 def _note_fallback(role: str, reason: str) -> None:
@@ -148,8 +183,9 @@ class StubLLM(FrameProcessor):
     def reset(self, cut_below_id: int = 0) -> None:
         """Synchronously clear early-start state and advance turn watermark."""
         self.early_src_id = None
-        if cut_below_id > self.cut_below_id:
-            self.cut_below_id = cut_below_id
+        cid = _valid_cut_id(cut_below_id)
+        if cid is not None and cid > self.cut_below_id:
+            self.cut_below_id = cid
 
     def _early_reply_live(self) -> bool:
         # An early reply counts only if it answered a transcript newer than the last
@@ -209,8 +245,9 @@ class StubTTS(FrameProcessor):
     def reset(self, cut_below_id: int = 0) -> None:
         """Synchronously clear speaking state and drop pre-disconnect turns."""
         self.speaking = False
-        if cut_below_id > self.cut_below_id:
-            self.cut_below_id = cut_below_id
+        cid = _valid_cut_id(cut_below_id)
+        if cid is not None and cid > self.cut_below_id:
+            self.cut_below_id = cid
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -234,8 +271,8 @@ class StubTTS(FrameProcessor):
         if isinstance(frame, TextFrame) and not isinstance(
             frame, (InterimTranscriptionFrame, TranscriptionFrame)
         ):
-            src = frame.metadata.get(TURN_SRC_KEY)
-            if src is not None and src < self.cut_below_id:
+            src = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
+            if isinstance(src, int) and not isinstance(src, bool) and src < self.cut_below_id:
                 self.dropped_replies += 1
                 return
             self.speaking = True
@@ -271,15 +308,22 @@ def make_vad() -> FrameProcessor | None:
     except Exception as e:  # noqa: BLE001
         _note_fallback("vad", f"silero unavailable: {e!r}")
         return None
-    stop = float(setting("VS_VAD_STOP_SECS", "0.2"))
-    kw = {"stop_secs": stop}
-    if setting("VS_VAD_START_SECS"):  # opt-in: speech needed before VADUserStarted (pipecat default 0.2)
-        kw["start_secs"] = float(setting("VS_VAD_START_SECS"))
-    if setting("VS_VAD_CONFIDENCE"):  # opt-in: Silero speech confidence threshold (pipecat default 0.7)
-        kw["confidence"] = float(setting("VS_VAD_CONFIDENCE"))
-    if setting("VS_VAD_MIN_VOLUME"):  # opt-in: smoothed volume floor (pipecat default 0.6; 0.4 avoids 160ms ramp lag after AEC mute)
-        kw["min_volume"] = float(setting("VS_VAD_MIN_VOLUME"))
-    return VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
+    stop = _parse_finite_float(setting("VS_VAD_STOP_SECS", "0.2"), 0.2, min_val=0.0, strict_min=True)
+    kw: dict[str, float] = {"stop_secs": stop if stop is not None else 0.2}
+    start_s = _parse_finite_float(setting("VS_VAD_START_SECS"), None, min_val=0.0)
+    if start_s is not None:  # opt-in: speech needed before VADUserStarted (pipecat default 0.2)
+        kw["start_secs"] = start_s
+    conf = _parse_finite_float(setting("VS_VAD_CONFIDENCE"), None, min_val=0.0, max_val=1.0)
+    if conf is not None:  # opt-in: Silero speech confidence threshold (pipecat default 0.7)
+        kw["confidence"] = conf
+    min_vol = _parse_finite_float(setting("VS_VAD_MIN_VOLUME"), None, min_val=0.0, max_val=1.0)
+    if min_vol is not None:  # opt-in: smoothed volume floor (pipecat default 0.6; 0.4 avoids 160ms ramp lag after AEC mute)
+        kw["min_volume"] = min_vol
+    try:
+        return VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
+    except Exception as e:  # noqa: BLE001
+        _note_fallback("vad", f"silero init failed: {e!r}")
+        return None
 
 
 def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProcessor]:
@@ -288,12 +332,12 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         raise ValueError(f"whisper_loop build_processors expects mode={MODE!r}, got {mode!r}")
     emit = emit or (lambda ev: None)
     vad = make_vad()
-    grace = setting("VS_TURN_GRACE_MS")
+    grace_ms = _parse_finite_float(setting("VS_TURN_GRACE_MS"), None, min_val=0.0)
     gate = None
-    if grace and vad is not None:  # needs real VAD start frames to know speech resumed
+    if grace_ms is not None and vad is not None:  # needs real VAD start frames to know speech resumed
         from turn_gate import TurnGate
-        gate = TurnGate(grace_ms=float(grace), mode=setting("VS_TURN_MODE", "hold"),
-                        revoke_ms=float(setting("VS_TURN_REVOKE_MS")) if setting("VS_TURN_REVOKE_MS") else None)
+        revoke_ms = _parse_finite_float(setting("VS_TURN_REVOKE_MS"), None, min_val=0.0)
+        gate = TurnGate(grace_ms=grace_ms, mode=setting("VS_TURN_MODE", "hold"), revoke_ms=revoke_ms)
     ec = None
     _eg_mode = setting("VS_ECHO_GUARD")
     if _eg_mode in ("nlms", "mdf") and vad is not None:  # opt-in echo cancel ahead of the VAD
@@ -389,7 +433,7 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
     if os.environ.get("VS_WHISPER_STT") == "faster":
         def _stt():
             from whisper_stt import load_model, warmup_model
-            model_name = os.environ.get("VS_WHISPER_MODEL", "tiny.en")
+            model_name = (os.environ.get("VS_WHISPER_MODEL") or "").strip() or "tiny.en"
             load_model(model_name)
             if warmup:
                 warmup_ms["stt"] = warmup_model(model_name)
@@ -460,7 +504,14 @@ class _BurstPlayTracker:
     """
 
     def __init__(self, idle_reset_s: float = 0.1):
-        self.idle_reset_s = idle_reset_s
+        self.idle_reset_s = (
+            float(idle_reset_s)
+            if not isinstance(idle_reset_s, bool)
+            and isinstance(idle_reset_s, (int, float))
+            and math.isfinite(idle_reset_s)
+            and idle_reset_s >= 0.0
+            else 0.1
+        )
         self.play_clock = 0.0
         self.burst_audio_s = 0.0
         self.in_burst = False
@@ -473,6 +524,15 @@ class _BurstPlayTracker:
         self.in_burst = False
 
     def add(self, now: float, dur: float) -> None:
+        if (
+            isinstance(now, bool)
+            or isinstance(dur, bool)
+            or not isinstance(now, (int, float))
+            or not isinstance(dur, (int, float))
+            or not (math.isfinite(now) and math.isfinite(dur))
+            or dur <= 0.0
+        ):
+            return
         if not self.in_burst and self.play_clock > 0.0 and now > self.play_clock + self.idle_reset_s:
             self.burst_audio_s = 0.0
         pstart = max(self.play_clock, now)
@@ -480,7 +540,12 @@ class _BurstPlayTracker:
         self.burst_audio_s += dur
 
     def interrupt(self, t_int: float) -> tuple[float | None, float | None]:
-        if self.burst_audio_s <= 0.0:
+        if (
+            isinstance(t_int, bool)
+            or not isinstance(t_int, (int, float))
+            or not math.isfinite(t_int)
+            or self.burst_audio_s <= 0.0
+        ):
             self.in_burst = False
             return None, None
         queued = max(0.0, self.play_clock - t_int)
