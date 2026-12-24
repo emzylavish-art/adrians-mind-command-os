@@ -329,7 +329,12 @@ async def run_mid_utterance_case(
                                 st["turn2_audio_frames"] += 1
                                 t2_done.set()
                         else:
-                            ev = json.loads(msg)
+                            try:
+                                ev = json.loads(msg)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(ev, dict):
+                                continue
                             et = ev.get("type")
                             if et == "wire.config":
                                 sr_ack = ev.get("sample_rate")
@@ -372,96 +377,105 @@ async def run_mid_utterance_case(
             tick = 0
             t_start = time.perf_counter()
 
-            while True:
-                target = t_start + tick * (chunk_ms / 1000.0)
-                dt = target - time.perf_counter()
-                if dt > 0:
-                    await asyncio.sleep(dt)
-                tick += 1
-
-                # Trigger mid-utterance wire.config switch while Turn-1 TTS is actively streaming
-                if (
-                    not switch_triggered
-                    and st["t1_first_audio_t"] is not None
-                    and (time.perf_counter() - st["t1_first_audio_t"]) >= switch_after_tts_s
-                ):
-                    switch_triggered = True
-                    st["wire_config_pending"] = True
-                    st["switch_sent_t"] = time.perf_counter()
-                    st["cur_sr"] = target_sr
-                    # Mirror PipecatWsSession.setWireSampleRate(): clear old playback schedule & switch mic rate
-                    st["echo_pending"].clear()
-                    st["echo_buf"] = collections.deque([0.0] * (target_sr * echo_delay_ms // 1000))
-                    await ws.send(json.dumps({"type": "wire.config", "sample_rate": target_sr}))
-
-                cur_sr = st["cur_sr"]
-                chunk_samples = cur_sr * chunk_ms // 1000
-
-                mic = np.zeros(chunk_samples, dtype=np.float32)
-                if c1_pos < len(clip1):
-                    seg = clip1[c1_pos : c1_pos + chunk_samples]
-                    mic[: len(seg)] += seg
-                    c1_pos += len(seg)
-                elif (
-                    clip2 is not None
-                    and st["switched"]
-                    and st["switch_ack_t"] is not None
-                    and st["post_switch_audio_frames"] >= 5
-                ):
-                    if not c2_active and (time.perf_counter() - st["switch_ack_t"]) >= bargein_after_switch_s:
-                        c2_active = True
-                        st["t2_speech_start_t"] = time.perf_counter()
-                        st["post_switch_erle_db"] = _erle_db(erle_bucket)
-                    if c2_active and c2_pos < len(clip2):
-                        seg = clip2[c2_pos : c2_pos + chunk_samples]
-                        mic[: len(seg)] += seg
-                        c2_pos += len(seg)
-
-                echo_buf = st["echo_buf"]
-                echo_pending = st["echo_pending"]
-                if not st["speaker_muted"]:
-                    echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                    for i in range(chunk_samples):
-                        spk = echo_pending.popleft() if echo_pending else 0.0
-                        echo_buf.append(spk)
-                        echo_chunk[i] = echo_buf.popleft() * echo_gain
-                    mic = mic + echo_chunk
-
-                pcm = np.clip(np.round(mic), -32768, 32767).astype(np.int16).tobytes()
-                await ws.send(pcm)
-
-                if clip2 is None:
-                    if (
-                        st["switched"]
-                        and st["last_t1_audio_t"] is not None
-                        and not echo_pending
-                        and (time.perf_counter() - st["last_t1_audio_t"]) >= 0.8
-                    ):
-                        st["post_switch_erle_db"] = _erle_db(erle_bucket)
-                        break
-                    if tick * chunk_ms >= 15000:
-                        break
-                else:
-                    if c2_active and c2_pos >= len(clip2):
-                        try:
-                            await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                        except asyncio.TimeoutError:
-                            pass
-                        await asyncio.sleep(0.3)
-                        break
-                    if tick * chunk_ms >= 18000:
-                        break
-
-            recv_task.cancel()
             try:
-                await recv_task
-            except asyncio.CancelledError:
-                pass
+                while True:
+                    if recv_task.done():
+                        break
+                    target = t_start + tick * (chunk_ms / 1000.0)
+                    dt = target - time.perf_counter()
+                    if dt > 0:
+                        await asyncio.sleep(dt)
+                    tick += 1
+
+                    # Trigger mid-utterance wire.config switch while Turn-1 TTS is actively streaming
+                    if (
+                        not switch_triggered
+                        and st["t1_first_audio_t"] is not None
+                        and (time.perf_counter() - st["t1_first_audio_t"]) >= switch_after_tts_s
+                    ):
+                        switch_triggered = True
+                        st["wire_config_pending"] = True
+                        st["switch_sent_t"] = time.perf_counter()
+                        st["cur_sr"] = target_sr
+                        # Mirror PipecatWsSession.setWireSampleRate(): clear old playback schedule & switch mic rate
+                        st["echo_pending"].clear()
+                        st["echo_buf"] = collections.deque([0.0] * (target_sr * echo_delay_ms // 1000))
+                        try:
+                            await ws.send(json.dumps({"type": "wire.config", "sample_rate": target_sr}))
+                        except websockets.ConnectionClosed:
+                            break
+
+                    cur_sr = st["cur_sr"]
+                    chunk_samples = cur_sr * chunk_ms // 1000
+
+                    mic = np.zeros(chunk_samples, dtype=np.float32)
+                    if c1_pos < len(clip1):
+                        seg = clip1[c1_pos : c1_pos + chunk_samples]
+                        mic[: len(seg)] += seg
+                        c1_pos += len(seg)
+                    elif (
+                        clip2 is not None
+                        and st["switched"]
+                        and st["switch_ack_t"] is not None
+                        and st["post_switch_audio_frames"] >= 5
+                    ):
+                        if not c2_active and (time.perf_counter() - st["switch_ack_t"]) >= bargein_after_switch_s:
+                            c2_active = True
+                            st["t2_speech_start_t"] = time.perf_counter()
+                            st["post_switch_erle_db"] = _erle_db(erle_bucket)
+                        if c2_active and c2_pos < len(clip2):
+                            seg = clip2[c2_pos : c2_pos + chunk_samples]
+                            mic[: len(seg)] += seg
+                            c2_pos += len(seg)
+
+                    echo_buf = st["echo_buf"]
+                    echo_pending = st["echo_pending"]
+                    if not st["speaker_muted"]:
+                        echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                        for i in range(chunk_samples):
+                            spk = echo_pending.popleft() if echo_pending else 0.0
+                            echo_buf.append(spk)
+                            echo_chunk[i] = echo_buf.popleft() * echo_gain
+                        mic = mic + echo_chunk
+
+                    pcm = np.clip(np.round(mic), -32768, 32767).astype(np.int16).tobytes()
+                    try:
+                        await ws.send(pcm)
+                    except websockets.ConnectionClosed:
+                        break
+
+                    if clip2 is None:
+                        if (
+                            st["switched"]
+                            and st["last_t1_audio_t"] is not None
+                            and not echo_pending
+                            and (time.perf_counter() - st["last_t1_audio_t"]) >= 0.8
+                        ):
+                            st["post_switch_erle_db"] = _erle_db(erle_bucket)
+                            break
+                        if tick * chunk_ms >= 15000:
+                            break
+                    else:
+                        if c2_active and c2_pos >= len(clip2):
+                            try:
+                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
+                            except asyncio.TimeoutError:
+                                pass
+                            await asyncio.sleep(0.3)
+                            break
+                        if tick * chunk_ms >= 18000:
+                            break
+                if recv_task.done() and not recv_task.cancelled() and recv_task.exception() is not None:
+                    raise recv_task.exception()
+            finally:
+                if not recv_task.done():
+                    recv_task.cancel()
+                await asyncio.gather(recv_task, return_exceptions=True)
     finally:
         try:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
+        except BaseException:
             server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 

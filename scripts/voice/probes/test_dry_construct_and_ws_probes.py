@@ -679,3 +679,195 @@ def test_cycle588_acoustic_bargein_probes_teardown_and_json_guards(monkeypatch):
     res5 = asyncio.run(ha.run_multiturn_net_case("p1", 8000, clip, clip, clip))
     assert isinstance(res5, dict)
     assert rn5.cancelled is True
+
+
+def test_cycle589_stress_wire_switch_reconnect_probes_teardown_and_json_guards(monkeypatch):
+    """Cycle 589: stress, wire-switch, and reconnect probes guard JSON, cancel sibling tasks, and tear down cleanly."""
+    import asyncio
+    import numpy as np
+    import websockets
+
+    st_mod = _load_mod("c589_stress", "scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py")
+    mw_mod = _load_mod("c589_mw", "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py")
+    hf_mod = _load_mod("c589_hf", "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py")
+    rc_mod = _load_mod("c589_rc", "scripts/voice/probes/pipecat_ws_reconnect_probe.py")
+
+    clip_f32 = np.zeros(320, dtype=np.float32)
+    clip_pcm = b"\x00\x00" * 480
+
+    class EchoCancelIn:
+        frames = 0
+        level_gated = 0
+        level_unlocked_frames = 0
+        suppressed = 0
+        _aec_converged = False
+        last_lag = None
+
+        class _Guard:
+            copies = 0
+
+        guard = _Guard()
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, name):
+            def _dec(fn):
+                if name == "on_websocket_ready":
+                    self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, fail_queue=True):
+            self.fail_queue = fail_queue
+
+        async def queue_frame(self, _frame):
+            if self.fail_queue:
+                raise RuntimeError("worker queue_frame failed")
+
+    class _FakeRunner:
+        def __init__(self, transport):
+            self._transport = transport
+            self.cancelled = False
+
+        async def add_workers(self, _worker):
+            return None
+
+        async def cancel(self):
+            raise RuntimeError("runner cancel failed")
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    class _FakePipeline:
+        def __init__(self):
+            self._processors = [EchoCancelIn()]
+            self.processors = self._processors
+
+    class _FakeWS:
+        def __init__(self, frames, *, raise_after=None, send_exc=None):
+            self._frames = list(frames)
+            self._raise_after = raise_after
+            self._send_exc = send_exc
+            self.sent = []
+            self.recv_cancelled = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            self.sent.append(payload)
+            if self._send_exc is not None:
+                await asyncio.sleep(0)
+                raise self._send_exc
+
+        async def recv(self):
+            return await self.__anext__()
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._frames:
+                return self._frames.pop(0)
+            if self._raise_after is not None:
+                exc = self._raise_after
+                self._raise_after = None
+                raise exc
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                self.recv_cancelled = True
+                raise
+            raise StopAsyncIteration
+
+    def _patch(mod, ws_factory, *, fail_queue=True):
+        tr = _FakeTransport()
+        wk = _FakeWorker(fail_queue=fail_queue)
+        rn = _FakeRunner(tr)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, _FakePipeline(), wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        if hasattr(mod, "_attach_erle_taps"):
+            monkeypatch.setattr(mod, "_attach_erle_taps", lambda _p, _e: {"in_e": 0.0, "out_e": 0.0, "in_frames": 0})
+        monkeypatch.setattr(mod.websockets, "connect", ws_factory)
+        return rn, wk
+
+    # 1) mid_utterance_stress: bad/non-dict JSON ignored, receiver ValueError propagated & server_task cancelled despite fail_queue
+    ws1 = _FakeWS(["{bad", "[1, 2]", "42", b"\x00\x01" * 160], raise_after=ValueError("stress recv boom"))
+    rn1, _ = _patch(st_mod, lambda *_a, **_kw: ws1, fail_queue=True)
+    with pytest.raises(ValueError, match="stress recv boom"):
+        asyncio.run(st_mod.run_stress_case("s1", 8000, [(0.1, 16000)], clip_f32, clip_f32))
+    assert rn1.cancelled is True
+
+    # 2) mid_utterance_wire_switch: sender error cancels recv_task & server_task, preserves sender ValueError
+    ws2 = _FakeWS(["not-json", '"str"'], send_exc=ValueError("mw send boom"))
+    rn2, _ = _patch(mw_mod, lambda *_a, **_kw: ws2, fail_queue=True)
+    with pytest.raises(ValueError, match="mw send boom"):
+        asyncio.run(mw_mod.run_mid_utterance_case("m1", 8000, 16000, clip_f32, clip_f32))
+    assert ws2.recv_cancelled is True
+    assert rn2.cancelled is True
+
+    # 3) wire_switch_hands_free: ConnectionClosed on receiver exits cleanly without hanging, bad JSON ignored
+    ws3 = _FakeWS(["{bad", "null", "true"], raise_after=websockets.exceptions.ConnectionClosed(None, None))
+    rn3, _ = _patch(hf_mod, lambda *_a, **_kw: ws3, fail_queue=True)
+    res3 = asyncio.run(hf_mod.run_case("h1", clip_f32, clip_f32, [8000]))
+    assert isinstance(res3, dict)
+    assert rn3.cancelled is True
+
+    # 4a) reconnect (_c1_recv): bad/non-dict JSON ignored, receiver ValueError propagated (no longer swallowed) & server_task cancelled
+    ws4a = _FakeWS(["{bad", "[1]"], raise_after=ValueError("rc c1 recv boom"))
+    rn4a, _ = _patch(rc_mod, lambda *_a, **_kw: ws4a)
+    with pytest.raises(ValueError, match="rc c1 recv boom"):
+        asyncio.run(
+            rc_mod._run_profile(
+                name="rc1",
+                disconnect_phase="mid_tts",
+                clip1_24k=clip_pcm,
+                clip2_24k=clip_pcm,
+                wire_sr=8000,
+                one_way_ms=0.0,
+                jitter_ms=0.0,
+                loss_pct=0.0,
+                echo_db=-12.0,
+                echo_delay_ms=40.0,
+                rt60_ms=300.0,
+                seed=1,
+            )
+        )
+    assert rn4a.cancelled is True
+
+    # 4b) reconnect (_c2_recv): bad/non-dict JSON ignored, ConnectionClosed exits cleanly, s2 & server_task cancelled
+    ws4b_list = [
+        _FakeWS(["{bad"], raise_after=websockets.exceptions.ConnectionClosed(None, None)),
+        _FakeWS(["{oops", "[2]", "123"], raise_after=websockets.exceptions.ConnectionClosed(None, None)),
+    ]
+    rn4b, _ = _patch(rc_mod, lambda *_a, **_kw: ws4b_list.pop(0))
+    res4b = asyncio.run(
+        rc_mod._run_profile(
+            name="rc2",
+            disconnect_phase="mid_tts",
+            clip1_24k=clip_pcm,
+            clip2_24k=clip_pcm,
+            wire_sr=8000,
+            one_way_ms=0.0,
+            jitter_ms=0.0,
+            loss_pct=0.0,
+            echo_db=-12.0,
+            echo_delay_ms=40.0,
+            rt60_ms=300.0,
+            seed=2,
+        )
+    )
+    assert isinstance(res4b, dict)
+    assert rn4b.cancelled is True

@@ -417,7 +417,10 @@ async def run_stress_case(
                         delay = deliver_at - time.perf_counter()
                         if delay > 0:
                             await asyncio.sleep(delay)
-                        await ws.send(payload)
+                        try:
+                            await ws.send(payload)
+                        except websockets.ConnectionClosed:
+                            return
                         st["uplink_frames_sent"] += 1
                     finally:
                         uplink_q.task_done()
@@ -454,7 +457,12 @@ async def run_stress_case(
                                 st["turn2_audio_frames"] += 1
                                 t2_done.set()
                         else:
-                            ev = json.loads(msg)
+                            try:
+                                ev = json.loads(msg)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(ev, dict):
+                                continue
                             etype = ev.get("type")
                             if etype == "wire.config":
                                 new_sr = int(ev.get("sample_rate", st["cur_sr"]))
@@ -508,102 +516,113 @@ async def run_stress_case(
             tick = 0
             max_dur_s = 22.0
 
-            while (time.perf_counter() - start_t) < max_dur_s:
-                if t2_done.is_set() and st["turn2_audio_frames"] >= 5:
-                    break
-
-                now = time.perf_counter()
-                # Check if next scheduled mid-utterance wire.config switch should fire
-                if (
-                    not st["wire_config_pending"]
-                    and st["next_switch_idx"] < len(switch_schedule)
-                    and st["t1_first_audio_t"] is not None
-                ):
-                    wait_s, target_sr = switch_schedule[st["next_switch_idx"]]
-                    ref_t = (
-                        st["t1_first_audio_t"]
-                        if st["next_switch_idx"] == 0
-                        else st["last_switch_ack_t"]
-                    )
-                    cur_seg_frames = segments[st["seg_idx"]]["frames"]
-                    if ref_t is not None and (now - ref_t) >= wait_s and cur_seg_frames >= 3:
-                        # Drain any in-flight uplink PCM frames before changing wire rate
-                        await uplink_q.join()
-                        st["wire_config_pending"] = True
-                        st["pending_switch_sent_t"] = time.perf_counter()
-                        st["next_switch_idx"] += 1
-                        switch_ack_ev.clear()
-                        await ws.send(json.dumps({"type": "wire.config", "sample_rate": target_sr}))
-                        await asyncio.wait_for(switch_ack_ev.wait(), timeout=5.0)
-                        continue
-
-                cur_sr = st["cur_sr"]
-                chunk_samples = cur_sr * chunk_ms // 1000
-                mic = np.zeros(chunk_samples, dtype=np.float32)
-
-                if c1_pos < len(clip1):
-                    seg = clip1[c1_pos : c1_pos + chunk_samples]
-                    mic[: len(seg)] += seg
-                    c1_pos += len(seg)
-                elif (
-                    st["next_switch_idx"] == len(switch_schedule)
-                    and not st["wire_config_pending"]
-                    and st["last_switch_ack_t"] is not None
-                    and segments[st["seg_idx"]]["frames"] >= 5
-                ):
-                    if not c2_active and (time.perf_counter() - st["last_switch_ack_t"]) >= bargein_after_last_switch_s:
-                        c2_active = True
-                        st["t2_speech_start_t"] = time.perf_counter()
-                        st["post_switch_erle_db"] = _erle_db(erle_bucket)
-                    if c2_active and c2_pos < len(clip2):
-                        seg = clip2[c2_pos : c2_pos + chunk_samples]
-                        mic[: len(seg)] += seg
-                        c2_pos += len(seg)
-
-                if not st["speaker_muted"]:
-                    spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                    ep = st["echo_pending"]
-                    n_avail = min(chunk_samples, len(ep))
-                    for i in range(n_avail):
-                        spk_chunk[i] = ep.popleft()
-                    echo_chunk = st["echo_path"].process(spk_chunk)
-                    mic = mic + echo_chunk
-
-                pcm = np.clip(np.round(mic), -32768, 32767).astype(np.int16).tobytes()
-
-                # Simulated 4G uplink drop + jitter (never drop during Turn-1 silence-free critical onset? No, honest uniform drop!)
-                if loss_pct > 0.0 and (rng.random() * 100.0) < loss_pct:
-                    st["uplink_frames_dropped"] += 1
-                else:
-                    if one_way_ms > 0.0 or jitter_ms > 0.0:
-                        d_ms = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
-                        st["uplink_jitter_delays_ms"].append(d_ms)
-                        deliver_at = time.perf_counter() + (d_ms / 1000.0)
-                    else:
-                        deliver_at = 0.0
-                    await uplink_q.put((deliver_at, pcm))
-
-                tick += 1
-                target_t = start_t + tick * (chunk_ms / 1000.0)
-                rem = target_t - time.perf_counter()
-                if rem > 0:
-                    await asyncio.sleep(rem)
-
-            await uplink_q.put((0.0, None))
-            await sender_task
-            recv_task.cancel()
             try:
-                await recv_task
-            except asyncio.CancelledError:
-                pass
+                while (time.perf_counter() - start_t) < max_dur_s:
+                    if recv_task.done() or sender_task.done():
+                        break
+                    if t2_done.is_set() and st["turn2_audio_frames"] >= 5:
+                        break
+
+                    now = time.perf_counter()
+                    # Check if next scheduled mid-utterance wire.config switch should fire
+                    if (
+                        not st["wire_config_pending"]
+                        and st["next_switch_idx"] < len(switch_schedule)
+                        and st["t1_first_audio_t"] is not None
+                    ):
+                        wait_s, target_sr = switch_schedule[st["next_switch_idx"]]
+                        ref_t = (
+                            st["t1_first_audio_t"]
+                            if st["next_switch_idx"] == 0
+                            else st["last_switch_ack_t"]
+                        )
+                        cur_seg_frames = segments[st["seg_idx"]]["frames"]
+                        if ref_t is not None and (now - ref_t) >= wait_s and cur_seg_frames >= 3:
+                            # Drain any in-flight uplink PCM frames before changing wire rate
+                            await uplink_q.join()
+                            st["wire_config_pending"] = True
+                            st["pending_switch_sent_t"] = time.perf_counter()
+                            st["next_switch_idx"] += 1
+                            switch_ack_ev.clear()
+                            try:
+                                await ws.send(json.dumps({"type": "wire.config", "sample_rate": target_sr}))
+                            except websockets.ConnectionClosed:
+                                break
+                            await asyncio.wait_for(switch_ack_ev.wait(), timeout=5.0)
+                            continue
+
+                    cur_sr = st["cur_sr"]
+                    chunk_samples = cur_sr * chunk_ms // 1000
+                    mic = np.zeros(chunk_samples, dtype=np.float32)
+
+                    if c1_pos < len(clip1):
+                        seg = clip1[c1_pos : c1_pos + chunk_samples]
+                        mic[: len(seg)] += seg
+                        c1_pos += len(seg)
+                    elif (
+                        st["next_switch_idx"] == len(switch_schedule)
+                        and not st["wire_config_pending"]
+                        and st["last_switch_ack_t"] is not None
+                        and segments[st["seg_idx"]]["frames"] >= 5
+                    ):
+                        if not c2_active and (time.perf_counter() - st["last_switch_ack_t"]) >= bargein_after_last_switch_s:
+                            c2_active = True
+                            st["t2_speech_start_t"] = time.perf_counter()
+                            st["post_switch_erle_db"] = _erle_db(erle_bucket)
+                        if c2_active and c2_pos < len(clip2):
+                            seg = clip2[c2_pos : c2_pos + chunk_samples]
+                            mic[: len(seg)] += seg
+                            c2_pos += len(seg)
+
+                    if not st["speaker_muted"]:
+                        spk_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                        ep = st["echo_pending"]
+                        n_avail = min(chunk_samples, len(ep))
+                        for i in range(n_avail):
+                            spk_chunk[i] = ep.popleft()
+                        echo_chunk = st["echo_path"].process(spk_chunk)
+                        mic = mic + echo_chunk
+
+                    pcm = np.clip(np.round(mic), -32768, 32767).astype(np.int16).tobytes()
+
+                    # Simulated 4G uplink drop + jitter (never drop during Turn-1 silence-free critical onset? No, honest uniform drop!)
+                    if loss_pct > 0.0 and (rng.random() * 100.0) < loss_pct:
+                        st["uplink_frames_dropped"] += 1
+                    else:
+                        if one_way_ms > 0.0 or jitter_ms > 0.0:
+                            d_ms = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                            st["uplink_jitter_delays_ms"].append(d_ms)
+                            deliver_at = time.perf_counter() + (d_ms / 1000.0)
+                        else:
+                            deliver_at = 0.0
+                        await uplink_q.put((deliver_at, pcm))
+
+                    tick += 1
+                    target_t = start_t + tick * (chunk_ms / 1000.0)
+                    rem = target_t - time.perf_counter()
+                    if rem > 0:
+                        await asyncio.sleep(rem)
+
+                if not sender_task.done():
+                    await uplink_q.put((0.0, None))
+                    await sender_task
+                elif not sender_task.cancelled() and sender_task.exception() is not None:
+                    raise sender_task.exception()
+                if recv_task.done() and not recv_task.cancelled() and recv_task.exception() is not None:
+                    raise recv_task.exception()
+            finally:
+                for t in (sender_task, recv_task):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
 
     try:
         await asyncio.wait_for(_run_client(), timeout=28.0)
     finally:
-        await worker.queue_frame(EndFrame())
         try:
+            await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
+        except BaseException:
             server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 

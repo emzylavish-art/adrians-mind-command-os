@@ -348,7 +348,12 @@ async def _run_profile(
                                 c1_trigger_disconnect.set()
                                 return
                         else:
-                            msg = json.loads(raw)
+                            try:
+                                msg = json.loads(raw)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(msg, dict):
+                                continue
                             mtype = msg.get("type")
                             if mtype == "stt.final":
                                 if c1_stt_final_t is None:
@@ -360,8 +365,10 @@ async def _run_profile(
                                     return
                             elif mtype == "tts.start":
                                 c1_tts_start_count += 1
-                except Exception:
+                except websockets.ConnectionClosed:
                     pass
+                finally:
+                    c1_trigger_disconnect.set()
 
             async def _c1_send() -> None:
                 for _ in range(8):
@@ -384,12 +391,18 @@ async def _run_profile(
 
             r1 = asyncio.create_task(_c1_recv())
             s1 = asyncio.create_task(_c1_send())
-            await asyncio.wait_for(c1_trigger_disconnect.wait(), timeout=20.0)
-            c1_disconnect_t = time.perf_counter()
-            c1_chunks_dropped = pacer1.dropped
-            s1.cancel()
-            r1.cancel()
-            await asyncio.gather(s1, r1, return_exceptions=True)
+            try:
+                await asyncio.wait_for(c1_trigger_disconnect.wait(), timeout=20.0)
+                c1_disconnect_t = time.perf_counter()
+                c1_chunks_dropped = pacer1.dropped
+                for t in (r1, s1):
+                    if t.done() and not t.cancelled() and t.exception() is not None:
+                        raise t.exception()
+            finally:
+                for t in (s1, r1):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(s1, r1, return_exceptions=True)
 
         # ---- Brief 50 ms gap, then CLIENT 2 immediately reconnects to the SAME ws_server ----
         await asyncio.sleep(0.050)
@@ -451,7 +464,12 @@ async def _run_profile(
                                 s = np.frombuffer(even, dtype=np.int16).astype(np.float32)
                                 c2_echo_pending.extend(s.tolist())
                         else:
-                            msg = json.loads(raw)
+                            try:
+                                msg = json.loads(raw)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(msg, dict):
+                                continue
                             mtype = str(msg.get("type", ""))
                             if c2_first_msg_type is None:
                                 c2_first_msg_type = mtype
@@ -501,16 +519,22 @@ async def _run_profile(
 
             r2 = asyncio.create_task(_c2_recv())
             s2 = asyncio.create_task(_c2_send())
-            await asyncio.wait_for(r2, timeout=30.0)
-            c2_chunks_dropped = pacer2.dropped
-            s2.cancel()
-            await asyncio.gather(s2, return_exceptions=True)
+            try:
+                await asyncio.wait_for(r2, timeout=30.0)
+                c2_chunks_dropped = pacer2.dropped
+                if s2.done() and not s2.cancelled() and s2.exception() is not None:
+                    raise s2.exception()
+            finally:
+                for t in (s2, r2):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(s2, r2, return_exceptions=True)
 
     finally:
         try:
             await runner.cancel()
             await asyncio.wait_for(server_task, timeout=5.0)
-        except Exception:
+        except BaseException:
             if not server_task.done():
                 server_task.cancel()
                 await asyncio.gather(server_task, return_exceptions=True)

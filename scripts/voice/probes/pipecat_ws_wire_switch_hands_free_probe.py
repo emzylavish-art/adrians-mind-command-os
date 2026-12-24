@@ -342,7 +342,12 @@ async def run_case(
                                 phase_state["turn2_audio_frames"] += 1
                                 t2_done.set()
                         else:
-                            ev = json.loads(msg)
+                            try:
+                                ev = json.loads(msg)
+                            except (json.JSONDecodeError, TypeError):
+                                continue
+                            if not isinstance(ev, dict):
+                                continue
                             et = ev.get("type")
                             if et == "wire.config":
                                 sr_ack = ev.get("sample_rate")
@@ -372,172 +377,185 @@ async def run_case(
 
             recv_task = asyncio.create_task(receiver())
 
-            for idx, sr in enumerate(phases):
-                if idx > 0:
-                    phase_state["active"] = False
-                    # Brief drain so previous turn's trailing packets settle cleanly
-                    await asyncio.sleep(0.35)
-                    sw = await _switch_wire_sr(ws, sr, wire_ack_q, ec_proc)
-                    switches.append(sw)
-
-                _init_phase(sr)
-                _reset_bucket(erle_bucket)
-                frames_before = ec_proc.frames
-                level_gated_before = ec_proc.level_gated
-                unlocked_before = ec_proc.level_unlocked_frames
-                suppressed_before = ec_proc.suppressed
-                copies_before = ec_proc.guard.copies
-
-                clip1 = _clip_for_wire_sr(clip1_16k, sr)
-                clip2 = _clip_for_wire_sr(clip2_16k, sr) if clip2_16k is not None else None
-                chunk_samples = sr * chunk_ms // 1000
-
-                c1_pos = 0
-                c2_pos = 0
-                c2_active = False
-                tick = 0
-                t_start = time.perf_counter()
-
-                while True:
-                    target = t_start + tick * (chunk_ms / 1000.0)
-                    dt = target - time.perf_counter()
-                    if dt > 0:
-                        await asyncio.sleep(dt)
-                    tick += 1
-
-                    # 1. Near-end mic signal
-                    mic = np.zeros(chunk_samples, dtype=np.float32)
-                    if c1_pos < len(clip1):
-                        seg = clip1[c1_pos : c1_pos + chunk_samples]
-                        mic[: len(seg)] += seg
-                        c1_pos += len(seg)
-                    elif clip2 is not None and phase_state["t1_first_audio_t"] is not None:
-                        if not c2_active and (time.perf_counter() - phase_state["t1_first_audio_t"]) >= bargein_after_tts_s:
-                            c2_active = True
-                            phase_state["t2_speech_start_t"] = time.perf_counter()
-                            phase_state["pre_bargein_erle_db"] = _erle_db(erle_bucket)
-                        if c2_active and c2_pos < len(clip2):
-                            seg = clip2[c2_pos : c2_pos + chunk_samples]
-                            mic[: len(seg)] += seg
-                            c2_pos += len(seg)
-
-                    # 2. Simulated linear acoustic echo at current wire sample rate
-                    echo_buf = phase_state["echo_buf"]
-                    echo_pending = phase_state["echo_pending"]
-                    if not phase_state["speaker_muted"]:
-                        echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
-                        for i in range(chunk_samples):
-                            spk = echo_pending.popleft() if echo_pending else 0.0
-                            echo_buf.append(spk)
-                            echo_chunk[i] = echo_buf.popleft() * echo_gain
-                        mic = mic + echo_chunk
-
-                    pcm = np.clip(np.round(mic), -32768, 32767).astype(np.int16).tobytes()
-                    await ws.send(pcm)
-
-                    # 3. Phase stop condition
-                    if clip2 is None:
-                        if (
-                            phase_state["t1_first_audio_t"] is not None
-                            and phase_state["last_t1_audio_t"] is not None
-                            and not echo_pending
-                            and (time.perf_counter() - phase_state["last_t1_audio_t"]) >= 0.8
-                        ):
-                            break
-                        if tick * chunk_ms >= 14000:
-                            break
-                    else:
-                        if c2_active and c2_pos >= len(clip2):
-                            try:
-                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                            except asyncio.TimeoutError:
-                                pass
-                            # Wait for Turn 2 TTS playback to finish before switching wire rate
-                            idle_deadline = time.perf_counter() + 15.0
-                            while time.perf_counter() < idle_deadline:
-                                last_t2 = phase_state["last_t2_audio_t"]
-                                if last_t2 is not None and (time.perf_counter() - last_t2) >= 0.65:
-                                    break
-                                await asyncio.sleep(0.05)
-                            break
-                        if tick * chunk_ms >= 16000:
-                            break
-
-                phase_state["active"] = False
-                leading_ms = _leading_silence_ms(clip2, sr, chunk_ms) if clip2 is not None else 0.0
-                detect_ms = (
-                    round(max(0.0, (phase_state["acoustic_inter_t"] - phase_state["t2_speech_start_t"]) * 1000.0), 2)
-                    if (phase_state["acoustic_inter_t"] is not None and phase_state["t2_speech_start_t"] is not None)
-                    else None
-                )
-                detect_from_onset_ms = round(detect_ms - leading_ms, 2) if detect_ms is not None else None
-                t2_v2v_ms = (
-                    round(max(0.0, (phase_state["turn2_first_audio_t"] - phase_state["turn2_stt_final_t"]) * 1000.0), 2)
-                    if (phase_state["turn2_first_audio_t"] is not None and phase_state["turn2_stt_final_t"] is not None)
-                    else None
-                )
-                erle_val = phase_state.get("pre_bargein_erle_db") if clip2 is not None else _erle_db(erle_bucket)
-
-                if clip2 is None:
-                    p_ok = (
-                        phase_state["turn1_audio_bytes"] > 0
-                        and phase_state["false_bargein_count"] == 0
-                        and phase_state["acoustic_inter_count"] == 0
-                        and phase_state["turn2_stt_text"] is None
-                        and (ec_proc.guard.copies - copies_before) >= 1
-                        and (erle_val is not None and erle_val >= 15.0)
-                    )
-                else:
-                    p_ok = (
-                        phase_state["turn1_audio_bytes"] > 0
-                        and phase_state["false_bargein_count"] == 0
-                        and phase_state["acoustic_inter_count"] >= 1
-                        and (detect_from_onset_ms is not None and 50.0 <= detect_from_onset_ms < 800.0)
-                        and phase_state["turn1_bleed_after_ack"] == 0
-                        and bool(phase_state["turn2_stt_text"])
-                        and "lagos" in (phase_state["turn2_stt_text"] or "").lower()
-                        and phase_state["turn2_audio_bytes"] > 0
-                        and (t2_v2v_ms is not None and 0.0 <= t2_v2v_ms < 1000.0)
-                    )
-
-                phase_results.append(
-                    {
-                        "phase_index": idx,
-                        "wire_sample_rate": sr,
-                        "ok": p_ok,
-                        "turn1_stt_text": phase_state["turn1_stt_text"],
-                        "turn1_audio_bytes": phase_state["turn1_audio_bytes"],
-                        "false_bargein_count": phase_state["false_bargein_count"],
-                        "acoustic_bargein_count": phase_state["acoustic_inter_count"],
-                        "acoustic_bargein_from_onset_ms": detect_from_onset_ms,
-                        "turn1_bleed_after_ack_bytes": phase_state["turn1_bleed_after_ack"],
-                        "turn2_stt_text": phase_state["turn2_stt_text"],
-                        "turn2_stt_final_to_first_ws_audio_ms": t2_v2v_ms,
-                        "turn2_audio_bytes": phase_state["turn2_audio_bytes"],
-                        "erle_db": erle_val,
-                        "erle_active_frames": int(erle_bucket["in_frames"]),
-                        "aec_converged": bool(ec_proc._aec_converged),
-                        "last_echo_lag_ms": None if ec_proc.last_lag is None else round(ec_proc.last_lag / 16.0, 2),
-                        "ec_delta": {
-                            "frames": ec_proc.frames - frames_before,
-                            "level_gated": ec_proc.level_gated - level_gated_before,
-                            "level_unlocked": ec_proc.level_unlocked_frames - unlocked_before,
-                            "suppressed": ec_proc.suppressed - suppressed_before,
-                            "fg_copies": ec_proc.guard.copies - copies_before,
-                        },
-                    }
-                )
-
-            recv_task.cancel()
             try:
-                await recv_task
-            except asyncio.CancelledError:
-                pass
+                for idx, sr in enumerate(phases):
+                    if recv_task.done():
+                        break
+                    if idx > 0:
+                        phase_state["active"] = False
+                        # Brief drain so previous turn's trailing packets settle cleanly
+                        await asyncio.sleep(0.35)
+                        if recv_task.done():
+                            break
+                        try:
+                            sw = await _switch_wire_sr(ws, sr, wire_ack_q, ec_proc)
+                        except websockets.ConnectionClosed:
+                            break
+                        switches.append(sw)
+
+                    _init_phase(sr)
+                    _reset_bucket(erle_bucket)
+                    frames_before = ec_proc.frames
+                    level_gated_before = ec_proc.level_gated
+                    unlocked_before = ec_proc.level_unlocked_frames
+                    suppressed_before = ec_proc.suppressed
+                    copies_before = ec_proc.guard.copies
+
+                    clip1 = _clip_for_wire_sr(clip1_16k, sr)
+                    clip2 = _clip_for_wire_sr(clip2_16k, sr) if clip2_16k is not None else None
+                    chunk_samples = sr * chunk_ms // 1000
+
+                    c1_pos = 0
+                    c2_pos = 0
+                    c2_active = False
+                    tick = 0
+                    t_start = time.perf_counter()
+
+                    while True:
+                        if recv_task.done():
+                            break
+                        target = t_start + tick * (chunk_ms / 1000.0)
+                        dt = target - time.perf_counter()
+                        if dt > 0:
+                            await asyncio.sleep(dt)
+                        tick += 1
+
+                        # 1. Near-end mic signal
+                        mic = np.zeros(chunk_samples, dtype=np.float32)
+                        if c1_pos < len(clip1):
+                            seg = clip1[c1_pos : c1_pos + chunk_samples]
+                            mic[: len(seg)] += seg
+                            c1_pos += len(seg)
+                        elif clip2 is not None and phase_state["t1_first_audio_t"] is not None:
+                            if not c2_active and (time.perf_counter() - phase_state["t1_first_audio_t"]) >= bargein_after_tts_s:
+                                c2_active = True
+                                phase_state["t2_speech_start_t"] = time.perf_counter()
+                                phase_state["pre_bargein_erle_db"] = _erle_db(erle_bucket)
+                            if c2_active and c2_pos < len(clip2):
+                                seg = clip2[c2_pos : c2_pos + chunk_samples]
+                                mic[: len(seg)] += seg
+                                c2_pos += len(seg)
+
+                        # 2. Simulated linear acoustic echo at current wire sample rate
+                        echo_buf = phase_state["echo_buf"]
+                        echo_pending = phase_state["echo_pending"]
+                        if not phase_state["speaker_muted"]:
+                            echo_chunk = np.zeros(chunk_samples, dtype=np.float32)
+                            for i in range(chunk_samples):
+                                spk = echo_pending.popleft() if echo_pending else 0.0
+                                echo_buf.append(spk)
+                                echo_chunk[i] = echo_buf.popleft() * echo_gain
+                            mic = mic + echo_chunk
+
+                        pcm = np.clip(np.round(mic), -32768, 32767).astype(np.int16).tobytes()
+                        try:
+                            await ws.send(pcm)
+                        except websockets.ConnectionClosed:
+                            break
+
+                        # 3. Phase stop condition
+                        if clip2 is None:
+                            if (
+                                phase_state["t1_first_audio_t"] is not None
+                                and phase_state["last_t1_audio_t"] is not None
+                                and not echo_pending
+                                and (time.perf_counter() - phase_state["last_t1_audio_t"]) >= 0.8
+                            ):
+                                break
+                            if tick * chunk_ms >= 14000:
+                                break
+                        else:
+                            if c2_active and c2_pos >= len(clip2):
+                                try:
+                                    await asyncio.wait_for(t2_done.wait(), timeout=12.0)
+                                except asyncio.TimeoutError:
+                                    pass
+                                # Wait for Turn 2 TTS playback to finish before switching wire rate
+                                idle_deadline = time.perf_counter() + 15.0
+                                while time.perf_counter() < idle_deadline:
+                                    last_t2 = phase_state["last_t2_audio_t"]
+                                    if last_t2 is not None and (time.perf_counter() - last_t2) >= 0.65:
+                                        break
+                                    await asyncio.sleep(0.05)
+                                break
+                            if tick * chunk_ms >= 16000:
+                                break
+
+                    phase_state["active"] = False
+                    leading_ms = _leading_silence_ms(clip2, sr, chunk_ms) if clip2 is not None else 0.0
+                    detect_ms = (
+                        round(max(0.0, (phase_state["acoustic_inter_t"] - phase_state["t2_speech_start_t"]) * 1000.0), 2)
+                        if (phase_state["acoustic_inter_t"] is not None and phase_state["t2_speech_start_t"] is not None)
+                        else None
+                    )
+                    detect_from_onset_ms = round(detect_ms - leading_ms, 2) if detect_ms is not None else None
+                    t2_v2v_ms = (
+                        round(max(0.0, (phase_state["turn2_first_audio_t"] - phase_state["turn2_stt_final_t"]) * 1000.0), 2)
+                        if (phase_state["turn2_first_audio_t"] is not None and phase_state["turn2_stt_final_t"] is not None)
+                        else None
+                    )
+                    erle_val = phase_state.get("pre_bargein_erle_db") if clip2 is not None else _erle_db(erle_bucket)
+
+                    if clip2 is None:
+                        p_ok = (
+                            phase_state["turn1_audio_bytes"] > 0
+                            and phase_state["false_bargein_count"] == 0
+                            and phase_state["acoustic_inter_count"] == 0
+                            and phase_state["turn2_stt_text"] is None
+                            and (ec_proc.guard.copies - copies_before) >= 1
+                            and (erle_val is not None and erle_val >= 15.0)
+                        )
+                    else:
+                        p_ok = (
+                            phase_state["turn1_audio_bytes"] > 0
+                            and phase_state["false_bargein_count"] == 0
+                            and phase_state["acoustic_inter_count"] >= 1
+                            and (detect_from_onset_ms is not None and 50.0 <= detect_from_onset_ms < 800.0)
+                            and phase_state["turn1_bleed_after_ack"] == 0
+                            and bool(phase_state["turn2_stt_text"])
+                            and "lagos" in (phase_state["turn2_stt_text"] or "").lower()
+                            and phase_state["turn2_audio_bytes"] > 0
+                            and (t2_v2v_ms is not None and 0.0 <= t2_v2v_ms < 1000.0)
+                        )
+
+                    phase_results.append(
+                        {
+                            "phase_index": idx,
+                            "wire_sample_rate": sr,
+                            "ok": p_ok,
+                            "turn1_stt_text": phase_state["turn1_stt_text"],
+                            "turn1_audio_bytes": phase_state["turn1_audio_bytes"],
+                            "false_bargein_count": phase_state["false_bargein_count"],
+                            "acoustic_bargein_count": phase_state["acoustic_inter_count"],
+                            "acoustic_bargein_from_onset_ms": detect_from_onset_ms,
+                            "turn1_bleed_after_ack_bytes": phase_state["turn1_bleed_after_ack"],
+                            "turn2_stt_text": phase_state["turn2_stt_text"],
+                            "turn2_stt_final_to_first_ws_audio_ms": t2_v2v_ms,
+                            "turn2_audio_bytes": phase_state["turn2_audio_bytes"],
+                            "erle_db": erle_val,
+                            "erle_active_frames": int(erle_bucket["in_frames"]),
+                            "aec_converged": bool(ec_proc._aec_converged),
+                            "last_echo_lag_ms": None if ec_proc.last_lag is None else round(ec_proc.last_lag / 16.0, 2),
+                            "ec_delta": {
+                                "frames": ec_proc.frames - frames_before,
+                                "level_gated": ec_proc.level_gated - level_gated_before,
+                                "level_unlocked": ec_proc.level_unlocked_frames - unlocked_before,
+                                "suppressed": ec_proc.suppressed - suppressed_before,
+                                "fg_copies": ec_proc.guard.copies - copies_before,
+                            },
+                        }
+                    )
+                if recv_task.done() and not recv_task.cancelled() and recv_task.exception() is not None:
+                    raise recv_task.exception()
+            finally:
+                if not recv_task.done():
+                    recv_task.cancel()
+                await asyncio.gather(recv_task, return_exceptions=True)
     finally:
         try:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
+        except BaseException:
             server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 
