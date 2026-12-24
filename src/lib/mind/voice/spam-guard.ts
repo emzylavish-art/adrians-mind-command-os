@@ -9,16 +9,19 @@ export function createFlightGate(): FlightGate {
 /** Begin a single-flight operation. Returns null if already inflight. */
 export function beginFlight(gate: FlightGate): { generation: number } | null {
   if (gate.inflight) return null;
+  if (!Number.isFinite(gate.generation) || gate.generation < 0) gate.generation = 0;
   gate.inflight = true;
   gate.generation += 1;
   return { generation: gate.generation };
 }
 
 export function endFlight(gate: FlightGate, generation: number): void {
+  if (!Number.isFinite(generation) || generation <= 0) return;
   if (gate.generation === generation) gate.inflight = false;
 }
 
 export function isCurrentFlight(gate: FlightGate, generation: number): boolean {
+  if (!Number.isFinite(generation) || generation <= 0) return false;
   return gate.generation === generation;
 }
 
@@ -38,13 +41,21 @@ export const CANCEL_BUDGET_WINDOW_MS = 3_000;
 export const CANCEL_BUDGET_MAX = 4;
 
 export function createCancelBudget(now = Date.now()): CancelBudget {
-  return { windowStartMs: now, count: 0 };
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  return { windowStartMs: safeNow, count: 0 };
 }
 
 /** Returns whether another cancel/barge-in is allowed in the window. */
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
-  if (now - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS) {
-    budget.windowStartMs = now;
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  if (
+    !Number.isFinite(budget.windowStartMs) ||
+    !Number.isFinite(budget.count) ||
+    budget.count < 0 ||
+    safeNow < budget.windowStartMs ||
+    safeNow - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS
+  ) {
+    budget.windowStartMs = safeNow;
     budget.count = 0;
   }
   if (budget.count >= CANCEL_BUDGET_MAX) return false;
@@ -68,9 +79,18 @@ export function shouldAcceptTranscript(
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (trimmed === dedupe.last && now - dedupe.atMs < ttlMs) return false;
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  const safeTtlMs = Number.isFinite(ttlMs) ? Math.max(0, ttlMs) : TRANSCRIPT_DEDUPE_TTL_MS;
+  if (
+    trimmed === dedupe.last &&
+    Number.isFinite(dedupe.atMs) &&
+    safeNow >= dedupe.atMs &&
+    safeNow - dedupe.atMs < safeTtlMs
+  ) {
+    return false;
+  }
   dedupe.last = trimmed;
-  dedupe.atMs = now;
+  dedupe.atMs = safeNow;
   return true;
 }
 
@@ -88,7 +108,7 @@ export function enqueueSpeak(queue: SpeakQueue, text: string): "start" | "replac
     queue.active = trimmed;
     return "start";
   }
-  if (trimmed === queue.active) return "ignore";
+  if (trimmed === queue.active || trimmed === queue.pending) return "ignore";
   queue.pending = trimmed;
   return "replace_pending";
 }
@@ -108,12 +128,20 @@ export function completeSpeak(queue: SpeakQueue): string | null {
 export const SECRET_EXPIRY_SKEW_MS = 15_000;
 
 export function secretNeedsRemint(expiresAtMs: number, now = Date.now(), skewMs = SECRET_EXPIRY_SKEW_MS): boolean {
-  if (!expiresAtMs || expiresAtMs <= 0) return true;
-  return now >= expiresAtMs - skewMs;
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= 0) return true;
+  if (!Number.isFinite(now)) return true;
+  const safeSkewMs = Number.isFinite(skewMs) ? Math.max(0, skewMs) : SECRET_EXPIRY_SKEW_MS;
+  return now >= expiresAtMs - safeSkewMs;
 }
 
 /** Assert media tracks ended after cleanup. */
 export function allTracksEnded(stream: { getTracks(): { readyState: string }[] } | null | undefined): boolean {
   if (!stream) return true;
-  return stream.getTracks().every((t) => t.readyState === "ended");
+  try {
+    const tracks = stream.getTracks();
+    if (!Array.isArray(tracks)) return false;
+    return tracks.every((t) => t?.readyState === "ended");
+  } catch {
+    return false;
+  }
 }

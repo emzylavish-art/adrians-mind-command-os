@@ -21,4 +21,16 @@ describe("voice connection stages", () => {
   it("maps Unauthorized to a clear sign-in / local preview message", () => {
     assert.match(normalizeVoiceConnectError(new Error("Unauthorized")), /Sign in is required/);
   });
+
+  it("normalizes blank errors, plain error objects, and invalid timeout values safely", () => {
+    assert.equal(normalizeVoiceConnectError(new Error("   ")), "Unknown error");
+    assert.equal(normalizeVoiceConnectError("  "), "Unknown error");
+    assert.equal(normalizeVoiceConnectError({}), "Unknown error");
+    assert.match(normalizeVoiceConnectError({ message: "Unauthorized" }), /Sign in is required/);
+    assert.equal(normalizeVoiceConnectError({ message: "  Socket reset  " }), "Socket reset");
+    assert.equal(failStage("connecting", "   ").error, "Connecting… failed: Unknown error");
+    assert.match(stageTimeoutMessage("connecting", Number.NaN), /timed out after 10s/);
+    assert.match(stageTimeoutMessage("connecting", -500), /timed out after 10s/);
+    assert.equal(enterStage("bogus" as never).stage, "idle");
+  });
 });

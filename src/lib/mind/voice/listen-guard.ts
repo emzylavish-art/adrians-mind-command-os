@@ -2,23 +2,30 @@
 
 export type ListenGuard = {
   begin: () => boolean;
-  end: () => void;
+  end: (expectedGeneration?: number) => void;
   get busy(): boolean;
+  get generation(): number;
 };
 
 export function createListenGuard(): ListenGuard {
   let busy = false;
+  let generation = 0;
   return {
     begin() {
       if (busy) return false;
       busy = true;
+      generation += 1;
       return true;
     },
-    end() {
+    end(expectedGeneration?: number) {
+      if (expectedGeneration !== undefined && expectedGeneration !== generation) return;
       busy = false;
     },
     get busy() {
       return busy;
+    },
+    get generation() {
+      return generation;
     },
   };
 }
@@ -35,5 +42,6 @@ export function resolveListenAction(
 ): "start" | "stop" | "ignore" {
   if (mode === "stop" || (mode === "toggle" && active)) return "stop";
   if (mode === "start" && active) return "ignore";
-  return "start";
+  if (mode === "start" || mode === "toggle") return "start";
+  return "ignore";
 }
