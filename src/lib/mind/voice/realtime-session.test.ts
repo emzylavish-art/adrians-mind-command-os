@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { RealtimeVoiceSession, REALTIME_ENDPOINT } from "./realtime-session.ts";
+import {
+  MAX_AUDIO_DELTA_BASE64_CHARS,
+  REALTIME_ENDPOINT,
+  RealtimeVoiceSession,
+} from "./realtime-session.ts";
 import { SharedAudioOutput } from "./audio-output.ts";
 
 class FakeSocket {
@@ -25,6 +29,10 @@ class FakeSocket {
   }
   emitMessage(payload: unknown) {
     const event = { data: JSON.stringify(payload) } as MessageEvent;
+    for (const listener of this.listeners.get("message") ?? []) listener(event);
+  }
+  emitRaw(data: unknown) {
+    const event = { data } as MessageEvent;
     for (const listener of this.listeners.get("message") ?? []) listener(event);
   }
 }
@@ -192,6 +200,192 @@ describe("RealtimeVoiceSession", () => {
       assert.equal(session.isCapturing, false);
     } finally {
       if (prevDesc) Object.defineProperty(globalThis, "navigator", prevDesc);
+    }
+  });
+
+  it("rejects whitespace-only/non-string secrets, trims valid secrets, and handles throwing socketFactory", async () => {
+    const statuses: string[] = [];
+    let receivedProtocol = "";
+    const session = new RealtimeVoiceSession(
+      { onStatus: (s) => statuses.push(s) },
+      new SharedAudioOutput(),
+      (_url, protocols) => {
+        receivedProtocol = protocols[0] ?? "";
+        const s = new FakeSocket();
+        queueMicrotask(() => s.openNow());
+        return s;
+      },
+    );
+    await assert.rejects(session.connect("   "), /Missing ephemeral voice secret/i);
+    await assert.rejects(session.connect(null as unknown as string), /Missing ephemeral voice secret/i);
+    await session.connect("  ephemeral-trimmed  ");
+    assert.equal(receivedProtocol, "xai-client-secret.ephemeral-trimmed");
+    session.close();
+
+    const failStatuses: string[] = [];
+    const failing = new RealtimeVoiceSession(
+      { onStatus: (s) => failStatuses.push(s) },
+      new SharedAudioOutput(),
+      () => {
+        throw new Error("socket ctor boom");
+      },
+    );
+    await assert.rejects(failing.connect("ephemeral-ok"), /socket ctor boom/);
+    assert.equal(failing.isOpen, false);
+    assert.deepEqual(failStatuses, ["connecting", "closed"]);
+  });
+
+  it("ignores malformed/non-object JSON frames, non-string payloads, and oversized audio deltas", async () => {
+    let created: FakeSocket | undefined;
+    const errors: string[] = [];
+    const partials: string[] = [];
+    const transcripts: string[] = [];
+    let playedChunks = 0;
+    const output = new SharedAudioOutput();
+    output.playPcm16Base64 = async () => {
+      playedChunks++;
+    };
+    const session = new RealtimeVoiceSession(
+      {
+        onError: (m) => errors.push(m),
+        onPartialTranscript: (t) => partials.push(t),
+        onTranscript: (t) => transcripts.push(t),
+      },
+      output,
+      () => {
+        created = new FakeSocket();
+        queueMicrotask(() => created?.openNow());
+        return created;
+      },
+    );
+    await session.connect("ephemeral-test");
+    const socket = created!;
+    // Non-string data, invalid JSON, JSON null, primitive, array
+    socket.emitRaw(null);
+    socket.emitRaw(12345);
+    socket.emitRaw("{bad json");
+    socket.emitRaw("null");
+    socket.emitRaw('"hello"');
+    socket.emitRaw("[]");
+    // Non-string type / fields
+    socket.emitMessage({ type: 42 });
+    socket.emitMessage({ type: "error", error: { message: "   " } });
+    socket.emitMessage({ type: "error", error: { message: 123 } });
+    socket.emitMessage({ type: "error", error: { message: "  rate limited  " } });
+    socket.emitMessage({ type: "conversation.item.input_audio_transcription.delta", delta: 999, transcript: {} });
+    socket.emitMessage({ type: "conversation.item.input_audio_transcription.completed", transcript: 42 });
+    socket.emitMessage({ type: "response.output_audio.delta", delta: 123 });
+    socket.emitMessage({ type: "response.output_audio.delta", delta: "   " });
+    socket.emitMessage({
+      type: "response.output_audio.delta",
+      delta: "A".repeat(MAX_AUDIO_DELTA_BASE64_CHARS + 4),
+    });
+    socket.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    // Non-string speakText should be a safe no-op
+    session.speakText(null as unknown as string);
+    session.speakText("   ");
+    assert.deepEqual(errors, ["Voice realtime error.", "Voice realtime error.", "rate limited"]);
+    assert.deepEqual(partials, []);
+    assert.deepEqual(transcripts, []);
+    assert.equal(playedChunks, 1);
+    session.close();
+  });
+
+  it("cleans up all mic tracks, AudioContext, and WebSocket even when handlers or teardown throw", async () => {
+    let created: FakeSocket | undefined;
+    let track2Stopped = false;
+    let ctxClosed = false;
+    let onaudioprocessRef: ((ev: AudioProcessingEvent) => void) | null = null;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () =>
+            ({
+              getTracks: () => [
+                { stop: () => { throw new Error("track1 boom"); } },
+                { stop: () => { track2Stopped = true; } },
+              ],
+            }) as unknown as MediaStream,
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class FakeAudioContext {
+        destination = {};
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() { throw new Error("src boom"); } };
+        }
+        createAnalyser() {
+          return { fftSize: 2048, getByteTimeDomainData() {}, disconnect() {} };
+        }
+        createScriptProcessor() {
+          const proc = {
+            connect() {},
+            disconnect() {},
+            set onaudioprocess(fn: ((ev: AudioProcessingEvent) => void) | null) {
+              onaudioprocessRef = fn;
+            },
+            get onaudioprocess() {
+              return onaudioprocessRef;
+            },
+          };
+          return proc;
+        }
+        close() {
+          ctxClosed = true;
+          return undefined;
+        }
+      },
+    });
+    try {
+      const output = new SharedAudioOutput();
+      output.interrupt = () => {
+        throw new Error("interrupt boom");
+      };
+      const session = new RealtimeVoiceSession(
+        {
+          onLevel: () => {
+            throw new Error("level handler boom");
+          },
+          onStatus: () => {
+            throw new Error("status handler boom");
+          },
+        },
+        output,
+        () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await session.startCapture();
+      assert.equal(session.isCapturing, true);
+      // Feed NaN/Infinity PCM samples through onaudioprocess without throwing
+      assert.ok(onaudioprocessRef);
+      (onaudioprocessRef as (ev: AudioProcessingEvent) => void)({
+        inputBuffer: {
+          getChannelData: () => new Float32Array([Number.NaN, Number.POSITIVE_INFINITY, -1.5, 0.5]),
+        },
+      } as unknown as AudioProcessingEvent);
+      assert.ok(created!.sent.some((line) => line.includes("input_audio_buffer.append")));
+      // Close must clean up track2, audioCtx, processor callback, and socket despite throwing handlers/track1/interrupt
+      session.close();
+      assert.equal(track2Stopped, true);
+      assert.equal(ctxClosed, true);
+      assert.equal(onaudioprocessRef, null);
+      assert.equal(created!.readyState, 3);
+      assert.equal(session.isOpen, false);
+      assert.equal(session.isCapturing, false);
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
     }
   });
 });

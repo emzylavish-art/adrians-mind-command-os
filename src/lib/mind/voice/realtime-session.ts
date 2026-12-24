@@ -5,6 +5,8 @@ import { resolveXaiVoiceId } from "./voices.ts";
 export const REALTIME_ENDPOINT = "wss://api.x.ai/v1/realtime?model=grok-voice-latest";
 export const REALTIME_MODEL = "grok-voice-latest";
 export const REALTIME_SAMPLE_RATE = 24000;
+/** ~1.5 MB PCM16 (~31 s at 24 kHz); prevents memory spikes on hostile/corrupt frames. */
+export const MAX_AUDIO_DELTA_BASE64_CHARS = 2_000_000;
 
 export type RealtimeHandlers = {
   onTranscript?: (text: string) => void;
@@ -38,12 +40,69 @@ function defaultSocketFactory(url: string, protocols: string[]): WsLike {
   return new WebSocket(url, protocols) as unknown as WsLike;
 }
 
+function safeCall(fn: (() => void) | undefined): void {
+  if (!fn) return;
+  try {
+    fn();
+  } catch {
+    /* keep session lifecycle and teardown resilient to UI callback errors */
+  }
+}
+
+function safeStopTracks(media: MediaStream | null): void {
+  if (!media) return;
+  let tracks: MediaStreamTrack[] = [];
+  try {
+    tracks = typeof media.getTracks === "function" ? media.getTracks() : [];
+  } catch {
+    return;
+  }
+  for (const track of tracks) {
+    try {
+      track?.stop?.();
+    } catch {
+      /* continue stopping remaining tracks */
+    }
+  }
+}
+
+function safeCloseAudioContext(ctx: AudioContext | null): void {
+  if (!ctx || typeof ctx.close !== "function") return;
+  try {
+    const res = ctx.close();
+    if (res && typeof (res as Promise<void>).catch === "function") {
+      void (res as Promise<void>).catch(() => undefined);
+    }
+  } catch {
+    /* ignore close races */
+  }
+}
+
+function safeDisconnect(node: { disconnect?: () => void } | null): void {
+  if (!node || typeof node.disconnect !== "function") return;
+  try {
+    node.disconnect();
+  } catch {
+    /* ignore disconnect errors */
+  }
+}
+
+function resolveAudioContextCtor(): typeof AudioContext | null {
+  const scope = (typeof window !== "undefined" ? window : globalThis) as unknown as {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+  };
+  const ctor = scope?.AudioContext || scope?.webkitAudioContext;
+  return typeof ctor === "function" ? ctor : null;
+}
+
 function floatTo16BitPCM(input: Float32Array): ArrayBuffer {
   const buffer = new ArrayBuffer(input.length * 2);
   const view = new DataView(buffer);
   for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i]!));
-    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    const raw = input[i]!;
+    const clamped = Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
+    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
   return buffer;
 }
@@ -88,10 +147,10 @@ export class RealtimeVoiceSession {
     socketFactory: RealtimeSocketFactory = defaultSocketFactory,
     options: RealtimeSessionOptions = {},
   ) {
-    this.handlers = handlers;
+    this.handlers = handlers ?? {};
     this.output = output;
     this.socketFactory = socketFactory;
-    this.voiceId = resolveXaiVoiceId(options.voice);
+    this.voiceId = resolveXaiVoiceId(options?.voice);
   }
 
   setVoice(voice: string) {
@@ -115,12 +174,13 @@ export class RealtimeVoiceSession {
   }
 
   setMuted(muted: boolean) {
-    this.muted = muted;
-    if (muted) this.handlers.onLevel?.(0);
+    this.muted = Boolean(muted);
+    if (this.muted) safeCall(() => this.handlers.onLevel?.(0));
   }
 
   async connect(ephemeralSecret: string) {
-    if (!ephemeralSecret) throw new Error("Missing ephemeral voice secret.");
+    const secret = typeof ephemeralSecret === "string" ? ephemeralSecret.trim() : "";
+    if (!secret) throw new Error("Missing ephemeral voice secret.");
     // Tear down any prior socket/handshake cleanly without triggering onUnexpectedClose.
     const prevReject = this.pendingConnectReject;
     this.pendingConnectReject = null;
@@ -138,8 +198,16 @@ export class RealtimeVoiceSession {
     prevReject?.(new Error("Voice realtime connection superseded."));
 
     this.intentionalClose = false;
-    this.handlers.onStatus?.("connecting");
-    const ws = this.socketFactory(REALTIME_ENDPOINT, [`xai-client-secret.${ephemeralSecret}`]);
+    safeCall(() => this.handlers.onStatus?.("connecting"));
+    let ws: WsLike;
+    try {
+      ws = this.socketFactory(REALTIME_ENDPOINT, [`xai-client-secret.${secret}`]);
+    } catch (err) {
+      this.ws = null;
+      this.open = false;
+      safeCall(() => this.handlers.onStatus?.("closed"));
+      throw err;
+    }
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -205,8 +273,8 @@ export class RealtimeVoiceSession {
         this.open = false;
         this.ws = null;
         this.stopCapture();
-        this.handlers.onStatus?.("closed");
-        if (unexpected) this.handlers.onUnexpectedClose?.();
+        safeCall(() => this.handlers.onStatus?.("closed"));
+        if (unexpected) safeCall(() => this.handlers.onUnexpectedClose?.());
       });
     });
     if (this.connectToken !== myToken || !this.open || this.ws !== ws) return;
@@ -222,7 +290,7 @@ export class RealtimeVoiceSession {
         },
       },
     });
-    this.handlers.onStatus?.("listening");
+    safeCall(() => this.handlers.onStatus?.("listening"));
   }
 
   private send(payload: unknown) {
@@ -235,28 +303,37 @@ export class RealtimeVoiceSession {
   }
 
   private onMessage(event: MessageEvent) {
-    const raw = typeof event.data === "string" ? event.data : null;
+    const raw = event && typeof event.data === "string" ? event.data : null;
     if (!raw) return;
-    let msg: {
-      type?: string;
-      transcript?: string;
-      delta?: string;
-      error?: { message?: string; code?: string };
-    };
+    let parsed: unknown;
     try {
-      msg = JSON.parse(raw) as typeof msg;
+      parsed = JSON.parse(raw);
     } catch {
       return;
     }
-    const type = msg.type || "";
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    const msg = parsed as {
+      type?: unknown;
+      transcript?: unknown;
+      delta?: unknown;
+      error?: unknown;
+    };
+    const type = typeof msg.type === "string" ? msg.type : "";
+    if (!type) return;
+
     if (type === "error") {
-      this.handlers.onError?.(msg.error?.message || "Voice realtime error.");
+      const errObj = msg.error && typeof msg.error === "object" ? (msg.error as { message?: unknown }) : null;
+      const errMsg =
+        errObj && typeof errObj.message === "string" && errObj.message.trim()
+          ? errObj.message.trim()
+          : "Voice realtime error.";
+      safeCall(() => this.handlers.onError?.(errMsg));
       return;
     }
     if (type === "input_audio_buffer.speech_started") {
       this.interruptPlayback();
-      this.handlers.onSpeechStarted?.();
-      this.handlers.onStatus?.("listening");
+      safeCall(() => this.handlers.onSpeechStarted?.());
+      safeCall(() => this.handlers.onStatus?.("listening"));
       return;
     }
     if (
@@ -264,42 +341,56 @@ export class RealtimeVoiceSession {
       type === "conversation.item.input_audio_transcription.partial" ||
       type === "input_audio_transcription.delta"
     ) {
-      const partial = (msg.delta || msg.transcript || "").trim();
-      if (partial) this.handlers.onPartialTranscript?.(partial);
+      const rawPartial =
+        typeof msg.delta === "string"
+          ? msg.delta
+          : typeof msg.transcript === "string"
+            ? msg.transcript
+            : "";
+      const partial = rawPartial.trim();
+      if (partial) safeCall(() => this.handlers.onPartialTranscript?.(partial));
       return;
     }
     if (type === "conversation.item.input_audio_transcription.completed") {
-      const text = (msg.transcript || "").trim();
+      const text = typeof msg.transcript === "string" ? msg.transcript.trim() : "";
       if (text) {
         this.pendingTranscript = text;
         // Final replaces any interim partial in the UI.
-        this.handlers.onPartialTranscript?.(text);
-        this.handlers.onTranscript?.(text);
-        this.handlers.onStatus?.("processing");
+        safeCall(() => this.handlers.onPartialTranscript?.(text));
+        safeCall(() => this.handlers.onTranscript?.(text));
+        safeCall(() => this.handlers.onStatus?.("processing"));
       }
       return;
     }
     if (type === "response.output_audio.delta" || type === "response.audio.delta") {
-      if (msg.delta) {
-        this.handlers.onStatus?.("speaking");
-        void this.output.playPcm16Base64(msg.delta, { sampleRate: REALTIME_SAMPLE_RATE }).catch(() => undefined);
+      const delta = typeof msg.delta === "string" ? msg.delta.trim() : "";
+      if (delta && delta.length <= MAX_AUDIO_DELTA_BASE64_CHARS) {
+        safeCall(() => this.handlers.onStatus?.("speaking"));
+        void this.output.playPcm16Base64(delta, { sampleRate: REALTIME_SAMPLE_RATE }).catch(() => undefined);
       }
       return;
     }
     if (type === "response.done") {
-      this.handlers.onStatus?.(this.capturing ? "listening" : "idle");
+      safeCall(() => this.handlers.onStatus?.(this.capturing ? "listening" : "idle"));
     }
   }
 
   /** Cut local playback and cancel in-flight model audio. */
   interruptPlayback() {
-    this.output.interrupt();
+    try {
+      this.output.interrupt();
+    } catch {
+      /* always attempt remote cancel even if local output interrupt fails */
+    }
     this.send({ type: "response.cancel" });
   }
 
   async startCapture() {
     if (!this.open) throw new Error("Voice session is not connected.");
     if (this.capturing || this.startingCapture) return;
+    if (typeof navigator === "undefined" || typeof navigator.mediaDevices?.getUserMedia !== "function") {
+      throw new Error("Microphone capture is not supported in this environment.");
+    }
     this.startingCapture = true;
     const myCaptureToken = ++this.captureToken;
     let media: MediaStream;
@@ -317,23 +408,31 @@ export class RealtimeVoiceSession {
       throw err;
     }
     if (!this.open || this.intentionalClose || this.captureToken !== myCaptureToken) {
-      media.getTracks().forEach((track) => track.stop());
+      safeStopTracks(media);
       if (this.captureToken === myCaptureToken) this.startingCapture = false;
       return;
     }
     let audioCtx: AudioContext | null = null;
+    let source: MediaStreamAudioSourceNode | null = null;
+    let analyser: AnalyserNode | null = null;
+    let processor: ScriptProcessorNode | null = null;
     try {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const Ctx = resolveAudioContextCtor();
+      if (!Ctx) throw new Error("Web Audio API is not supported in this environment.");
       audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
-      const source = audioCtx.createMediaStreamSource(media);
-      const analyser = audioCtx.createAnalyser();
+      source = audioCtx.createMediaStreamSource(media);
+      analyser = audioCtx.createAnalyser();
       analyser.fftSize = 2048;
-      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+      processor = audioCtx.createScriptProcessor(4096, 1, 1);
       processor.onaudioprocess = (ev) => {
-        if (!this.capturing || this.muted) return;
-        const input = ev.inputBuffer.getChannelData(0);
+        if (this.captureToken !== myCaptureToken || !this.capturing || this.muted) return;
+        let input: Float32Array;
+        try {
+          input = ev?.inputBuffer?.getChannelData?.(0);
+        } catch {
+          return;
+        }
+        if (!input || input.length === 0) return;
         const pcm = floatTo16BitPCM(input);
         this.send({ type: "input_audio_buffer.append", audio: bufferToBase64(pcm) });
       };
@@ -347,27 +446,43 @@ export class RealtimeVoiceSession {
       this.processor = processor;
       this.startingCapture = false;
       this.capturing = true;
-      this.handlers.onStatus?.("listening");
-      this.startLevelPump();
+      safeCall(() => this.handlers.onStatus?.("listening"));
+      this.startLevelPump(myCaptureToken);
     } catch (err) {
-      media.getTracks().forEach((track) => track.stop());
-      void audioCtx?.close().catch(() => undefined);
+      if (processor) processor.onaudioprocess = null;
+      safeDisconnect(processor);
+      safeDisconnect(analyser);
+      safeDisconnect(source);
+      safeStopTracks(media);
+      safeCloseAudioContext(audioCtx);
       if (this.captureToken === myCaptureToken) this.startingCapture = false;
       throw err;
     }
   }
 
-  private startLevelPump() {
+  private startLevelPump(myCaptureToken: number) {
     const tick = () => {
-      if (!this.capturing || !this.analyser || this.muted) {
-        this.handlers.onLevel?.(0);
-        if (this.capturing && this.analyser) this.levelRaf = requestAnimationFrame(tick);
+      if (this.captureToken !== myCaptureToken || !this.capturing || !this.analyser) {
+        safeCall(() => this.handlers.onLevel?.(0));
         return;
       }
-      const buf = new Uint8Array(this.analyser.fftSize);
-      this.analyser.getByteTimeDomainData(buf);
-      this.handlers.onLevel?.(rmsFromTimeDomain(buf));
-      this.levelRaf = requestAnimationFrame(tick);
+      if (this.muted) {
+        safeCall(() => this.handlers.onLevel?.(0));
+        this.levelRaf = requestAnimationFrame(tick);
+        return;
+      }
+      try {
+        const rawFft = this.analyser.fftSize;
+        const fftSize = Number.isFinite(rawFft) && rawFft > 0 ? Math.min(rawFft, 32768) : 2048;
+        const buf = new Uint8Array(fftSize);
+        this.analyser.getByteTimeDomainData(buf);
+        safeCall(() => this.handlers.onLevel?.(rmsFromTimeDomain(buf)));
+      } catch {
+        safeCall(() => this.handlers.onLevel?.(0));
+      }
+      if (this.captureToken === myCaptureToken && this.capturing && this.analyser) {
+        this.levelRaf = requestAnimationFrame(tick);
+      }
     };
     if (typeof requestAnimationFrame === "function") this.levelRaf = requestAnimationFrame(tick);
   }
@@ -378,27 +493,36 @@ export class RealtimeVoiceSession {
     this.capturing = false;
     if (this.levelRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.levelRaf);
     this.levelRaf = 0;
-    this.handlers.onLevel?.(0);
+    safeCall(() => this.handlers.onLevel?.(0));
     this.interruptPlayback();
-    try {
-      this.processor?.disconnect();
-      this.analyser?.disconnect();
-      this.source?.disconnect();
-    } catch {
-      /* ignore */
-    }
+    const processor = this.processor;
+    const analyser = this.analyser;
+    const source = this.source;
     this.processor = null;
     this.analyser = null;
     this.source = null;
-    this.media?.getTracks().forEach((track) => track.stop());
+    if (processor) {
+      try {
+        processor.onaudioprocess = null;
+      } catch {
+        /* ignore */
+      }
+    }
+    safeDisconnect(processor);
+    safeDisconnect(analyser);
+    safeDisconnect(source);
+    const media = this.media;
     this.media = null;
-    void this.audioCtx?.close().catch(() => undefined);
+    safeStopTracks(media);
+    const audioCtx = this.audioCtx;
     this.audioCtx = null;
-    this.handlers.onStatus?.("idle");
+    safeCloseAudioContext(audioCtx);
+    safeCall(() => this.handlers.onStatus?.("idle"));
   }
 
   /** Speak assistant text through the shared realtime → SharedAudioOutput path. */
   speakText(text: string) {
+    if (typeof text !== "string") return;
     const trimmed = text.trim();
     if (!trimmed || !this.open) return;
     this.interruptPlayback();
@@ -411,7 +535,7 @@ export class RealtimeVoiceSession {
         content: [{ type: "output_text", text: trimmed.slice(0, 500) }],
       },
     });
-    this.handlers.onStatus?.("speaking");
+    safeCall(() => this.handlers.onStatus?.("speaking"));
   }
 
   close() {
@@ -429,6 +553,6 @@ export class RealtimeVoiceSession {
       /* ignore */
     }
     rejectPending?.(new Error("Voice realtime session closed."));
-    this.handlers.onStatus?.("closed");
+    safeCall(() => this.handlers.onStatus?.("closed"));
   }
 }
