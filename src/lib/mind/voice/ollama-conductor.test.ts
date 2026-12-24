@@ -52,6 +52,34 @@ describe("ollama conductor", () => {
     }
   });
 
+  it("handles null, array, non-string content, and control-only JSON payloads without throwing", async () => {
+    for (const body of ["null", "[]", '"str"', JSON.stringify({ message: { content: 123 } }), JSON.stringify({ message: { content: "\u0000\u202e   " } })]) {
+      const result = await runOllamaConductor("say hi", {
+        fetchImpl: async () => new Response(body, { status: 200 }),
+      });
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.equal(result.unreachable, false);
+    }
+  });
+
+  it("normalizes invalid timeoutMs and blank model without crashing", async () => {
+    let sentBody = "";
+    const result = await runOllamaConductor("say hi", {
+      model: "   ",
+      timeoutMs: Number.NaN,
+      fetchImpl: async (_url, init) => {
+        sentBody = String(init?.body ?? "");
+        return new Response(JSON.stringify({ model: "   ", message: { content: "\u0007Hi!\u202e" } }), { status: 200 });
+      },
+    });
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.text, "Hi!");
+      assert.equal(result.model, "llama3.2");
+    }
+    assert.equal(JSON.parse(sentBody).model, "llama3.2");
+  });
+
   it("probe returns unreachable without crashing when Ollama is down", async () => {
     const result = await probeOllamaConductor({
       fetchImpl: async () => {
@@ -64,6 +92,20 @@ describe("ollama conductor", () => {
       assert.equal(result.error, OLLAMA_UNREACHABLE);
     }
   });
+
+  it("probe names custom base URL in unreachable error and normalizes invalid timeoutMs", async () => {
+    const result = await probeOllamaConductor({
+      baseUrl: "http://127.0.0.1:11435/",
+      timeoutMs: -5,
+      fetchImpl: async () => new Response("down", { status: 503 }),
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.unreachable, true);
+      assert.equal(result.error, ollamaUnreachableMessage("http://127.0.0.1:11435"));
+    }
+  });
+
   it("rejects a remote Ollama host with visible text (SSRF guard)", async () => {
     let called = false;
     const result = await probeOllamaConductor({
