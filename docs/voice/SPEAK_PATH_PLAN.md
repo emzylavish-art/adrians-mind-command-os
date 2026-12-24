@@ -4019,3 +4019,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 422.1 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.4 ms).
 - **Honest scope note**: Cycle 585 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.7% < 90%; not pushed).
+
+### Cycle 586 (20261224T205548Z) — Harden Core Pipecat WS Probes (Loopback, Phone & Multiturn) Task Teardown, Exception Preservation & JSON Guards
+- **Files changed**:
+  1. **`scripts/voice/probes/pipecat_ws_loopback_probe.py`**:
+     - Wrap `_sender()` in `try ... finally` so `send_done.set()` always fires, and wrap `_receiver()`'s loop in `try ... finally` so `bargein_task` is always cancelled and awaited (`asyncio.gather(..., return_exceptions=True)`) even on recv errors or cancellation.
+     - Cancel and await both `sender_task` and `recv_task` in a `finally` block around `asyncio.gather(sender_task, recv_task)` so a failure in one never leaks the other against a closed socket.
+     - Handle `websockets.exceptions.ConnectionClosed` cleanly, guard `json.loads` against `JSONDecodeError` and non-dict payloads, and add explicit `bargein_id = "bi-loopback"` correlation on `bargein` / `interrupted` messages.
+     - Harden outer `finally:` teardown to catch `BaseException` (including `CancelledError`), always cancel/await `server_task`, and never mask an active exception from the `try` block.
+  2. **`scripts/voice/probes/pipecat_ws_phone_probe.py`**:
+     - Apply the same `_sender()` `send_done.set()`, `_receiver()` `bargein_task` cancel+await, `sender_task`/`recv_task` cancel+await, `ConnectionClosed` + malformed/non-dict JSON guards, and non-masking `BaseException` `server_task` teardown.
+  3. **`scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py`**:
+     - Apply the same `_sender()` `turn2_send_done.set()`, `_receiver()` `bargein_task` cancel+await, `sender_task`/`recv_task` cancel+await, `ConnectionClosed` + malformed/non-dict JSON guards, and move `worker.queue_frame(EndFrame())` inside the `try ... except BaseException:` teardown so `server_task` is always cancelled and awaited even if queueing `EndFrame` fails.
+- **Tests**:
+  - Added regression test `test_cycle586_ws_probes_teardown_cancels_tasks_preserves_error_and_ignores_bad_json` (`scripts/voice/probes/test_dry_construct_and_ws_probes.py`).
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ -q`: **80 passed, 7 warnings in 2.25 s** (0 failures, 0 skips; upstream Pipecat `WebSocketServerProtocol` `DeprecationWarning`s).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 447.6 ms, `pipecat_ws`: 11.8 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 62.2 ms).
+- **Honest scope note**: Cycle 586 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28% < 90%; not pushed).

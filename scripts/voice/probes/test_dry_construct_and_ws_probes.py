@@ -233,3 +233,157 @@ def test_cycle564_loopback_and_phone_probe_overflow_memoryview_and_clock_guards(
     assert "clip.is_file()" in ph_src
     assert "max(0.0, (first_audio_t - t_stt_final[0]) * 1000.0)" in lb_src
     assert "max(0.0, (first_audio_t - stt_final_t) * 1000.0)" in ph_src
+
+
+def test_cycle586_ws_probes_teardown_cancels_tasks_preserves_error_and_ignores_bad_json(tmp_path, monkeypatch):
+    """Verify loopback, phone, and multiturn WS probes cancel bargein/sender/server tasks on failure,
+    preserve the original exception instead of masking it during teardown, and survive malformed/non-dict JSON."""
+    lb = _load_mod("test_ws_loopback_586", "scripts/voice/probes/pipecat_ws_loopback_probe.py")
+    ph = _load_mod("test_ws_phone_586", "scripts/voice/probes/pipecat_ws_phone_probe.py")
+    mt = _load_mod("test_ws_multiturn_586", "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py")
+
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, name):
+            def _dec(fn):
+                if name == "on_websocket_ready":
+                    self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, fail_queue=False):
+            self.fail_queue = fail_queue
+            self.queued = []
+
+        async def queue_frame(self, frame):
+            self.queued.append(frame)
+            if self.fail_queue:
+                raise RuntimeError("teardown queue boom")
+
+    class _FakeRunner:
+        def __init__(self, transport, *, hang_forever=True):
+            self._transport = transport
+            self._hang_forever = hang_forever
+            self.cancelled = False
+
+        async def add_workers(self, _w):
+            return None
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            if self._hang_forever:
+                try:
+                    await asyncio.sleep(60.0)
+                except asyncio.CancelledError:
+                    self.cancelled = True
+                    raise
+
+    class _FakeWS:
+        def __init__(self, frames, *, raise_after=None):
+            self._frames = list(frames)
+            self._raise_after = raise_after
+            self.sent = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            self.sent.append(payload)
+
+        async def recv(self):
+            if self._frames:
+                return self._frames.pop(0)
+            if self._raise_after is not None:
+                raise self._raise_after
+            await asyncio.sleep(60.0)
+
+    def _patch_mod(mod, ws_factory, *, fail_queue=False):
+        tr = _FakeTransport()
+        wk = _FakeWorker(fail_queue=fail_queue)
+        rn = _FakeRunner(tr, hang_forever=True)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, None, wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_factory())
+        return rn, wk
+
+    # 1) Loopback: recv raises ValueError after audio triggers bargein_task; teardown queue_frame also fails.
+    # Original ValueError must be preserved and server_task cancelled.
+    rn_lb, _ = _patch_mod(
+        lb,
+        lambda: _FakeWS([b"\x00\x01" * 160], raise_after=ValueError("ws recv boom")),
+        fail_queue=True,
+    )
+    with pytest.raises(ValueError, match="ws recv boom"):
+        asyncio.run(lb.run_one_ws_trial(np.zeros(640, dtype=np.int16).tobytes(), bargein_after_ms=5000.0))
+    assert rn_lb.cancelled is True
+
+    # 2) Phone probe: malformed JSON & non-dict JSON ignored, then recv raises ValueError -> preserved & cleaned up.
+    rn_ph, _ = _patch_mod(
+        ph,
+        lambda: _FakeWS(
+            ["not-json", "[1, 2, 3]", b"\x00\x01" * 160],
+            raise_after=ValueError("phone recv boom"),
+        ),
+        fail_queue=True,
+    )
+    with pytest.raises(ValueError, match="phone recv boom"):
+        asyncio.run(ph.run_profile("t1", clip, 8000, 0.0, 0.0, 0.0, 5000.0))
+    assert rn_ph.cancelled is True
+
+    # 3) Multiturn probe: malformed/non-dict JSON + recv error -> original error preserved & server_task cancelled.
+    rn_mt, _ = _patch_mod(
+        mt,
+        lambda: _FakeWS(
+            ["{bad", '"just-a-string"', b"\x00\x01" * 160],
+            raise_after=ValueError("multiturn recv boom"),
+        ),
+        fail_queue=True,
+    )
+    with pytest.raises(ValueError, match="multiturn recv boom"):
+        asyncio.run(mt.run_multiturn_profile("m1", clip, clip, 8000, 0.0, 0.0, 0.0, 5000.0, 50.0))
+    assert rn_mt.cancelled is True
+
+    # 4) Loopback normal ConnectionClosed exits cleanly with bargein_id correlation in _fire_bargein.
+    ws_ok = _FakeWS(
+        [
+            "not-json",
+            "123",
+            b"\x00\x01" * 160,
+            '{"type": "interrupted", "id": "wrong-id"}',
+            '{"type": "interrupted", "id": "bi-loopback"}',
+        ],
+        raise_after=lb.websockets.exceptions.ConnectionClosed(None, None),
+    )
+    rn_ok, _ = _patch_mod(lb, lambda: ws_ok, fail_queue=False)
+    # Runner finishes when EndFrame is queued
+    orig_add = rn_ok.add_workers
+    end_ev = asyncio.Event()
+
+    async def _queue_done(frame):
+        end_ev.set()
+
+    async def _run_wait():
+        if rn_ok._transport.cb is not None:
+            await rn_ok._transport.cb(rn_ok._transport)
+        await end_ev.wait()
+
+    rn_ok.run = _run_wait
+    # Patch worker on this call to set end_ev
+    tr2 = _FakeTransport()
+    wk2 = _FakeWorker(fail_queue=False)
+    wk2.queue_frame = _queue_done
+    rn_ok._transport = tr2
+    monkeypatch.setattr(lb, "build_ws_worker", lambda **_kw: (tr2, None, wk2))
+    res = asyncio.run(lb.run_one_ws_trial(np.zeros(320, dtype=np.int16).tobytes(), bargein_after_ms=10.0))
+    assert res["ok"] is True
+    assert res["ws_json_types"] == ["interrupted", "interrupted"]

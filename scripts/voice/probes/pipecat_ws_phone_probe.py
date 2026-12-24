@@ -172,29 +172,32 @@ async def run_profile(
     ws_json_msgs: list[dict] = []
     send_done = asyncio.Event()
 
+    active_exc = False
     try:
         await asyncio.wait_for(ready.wait(), timeout=10.0)
         async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
             async def _sender():
                 nonlocal chunks_total, chunks_dropped, bytes_sent
                 t0 = time.perf_counter()
-                for idx, off in enumerate(range(0, len(pcm_wire), chunk_bytes)):
-                    chunk = pcm_wire[off : off + chunk_bytes]
-                    chunks_total += 1
-                    target = t0 + idx * 0.020
-                    if jitter_ms > 0:
-                        target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
-                    dt = target - time.perf_counter()
-                    if dt > 0:
-                        await asyncio.sleep(dt)
-                    if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
-                        chunks_dropped += 1
-                        continue
-                    if one_way_ms > 0 and idx == 0:
-                        await asyncio.sleep(one_way_ms / 1000.0)
-                    await ws.send(chunk)
-                    bytes_sent += len(chunk)
-                send_done.set()
+                try:
+                    for idx, off in enumerate(range(0, len(pcm_wire), chunk_bytes)):
+                        chunk = pcm_wire[off : off + chunk_bytes]
+                        chunks_total += 1
+                        target = t0 + idx * 0.020
+                        if jitter_ms > 0:
+                            target += rng.uniform(-jitter_ms, jitter_ms) / 1000.0
+                        dt = target - time.perf_counter()
+                        if dt > 0:
+                            await asyncio.sleep(dt)
+                        if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
+                            chunks_dropped += 1
+                            continue
+                        if one_way_ms > 0 and idx == 0:
+                            await asyncio.sleep(one_way_ms / 1000.0)
+                        await ws.send(chunk)
+                        bytes_sent += len(chunk)
+                finally:
+                    send_done.set()
 
             async def _receiver():
                 nonlocal first_audio_t, last_audio_t, bargein_sent_t, interrupted_recv_t
@@ -218,63 +221,83 @@ async def run_profile(
                     await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
 
                 deadline = time.perf_counter() + 18.0
-                while time.perf_counter() < deadline:
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
-                    except asyncio.TimeoutError:
-                        if bargein_sent_t is not None and interrupted_recv_t is not None:
-                            if time.perf_counter() - interrupted_recv_t >= 0.4:
-                                break
-                        elif send_done.is_set() and first_audio_t is not None and last_audio_t is not None:
-                            if time.perf_counter() - last_audio_t >= 0.7:
-                                break
-                        continue
+                try:
+                    while time.perf_counter() < deadline:
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
+                        except asyncio.TimeoutError:
+                            if bargein_sent_t is not None and interrupted_recv_t is not None:
+                                if time.perf_counter() - interrupted_recv_t >= 0.4:
+                                    break
+                            elif send_done.is_set() and first_audio_t is not None and last_audio_t is not None:
+                                if time.perf_counter() - last_audio_t >= 0.7:
+                                    break
+                            continue
+                        except websockets.exceptions.ConnectionClosed:
+                            break
 
-                    now = time.perf_counter()
-                    if isinstance(raw, (bytes, bytearray, memoryview)):
-                        nbytes = len(memoryview(raw).cast("B"))
-                        if first_audio_t is None:
-                            first_audio_t = now
-                            if bargein_after_ms is not None and bargein_task is None:
-                                bargein_task = asyncio.create_task(_fire_bargein())
-                        last_audio_t = now
-                        if bargein_sent_t is None:
-                            audio_bytes_before += nbytes
-                            audio_frames_before += 1
-                        else:
-                            audio_bytes_after += nbytes
-                            audio_frames_after += 1
-                            if local_bargein_muted:
-                                flushed_bytes_after += nbytes
-                                flushed_frames_after += 1
+                        now = time.perf_counter()
+                        if isinstance(raw, (bytes, bytearray, memoryview)):
+                            nbytes = len(memoryview(raw).cast("B"))
+                            if first_audio_t is None:
+                                first_audio_t = now
+                                if bargein_after_ms is not None and bargein_task is None:
+                                    bargein_task = asyncio.create_task(_fire_bargein())
+                            last_audio_t = now
+                            if bargein_sent_t is None:
+                                audio_bytes_before += nbytes
+                                audio_frames_before += 1
                             else:
-                                played_bytes_after_flush += nbytes
-                    elif isinstance(raw, str):
-                        msg = json.loads(raw)
-                        ws_json_msgs.append(msg)
-                        if msg.get("type") == "interrupted" and interrupted_recv_t is None:
-                            if msg.get("id") in (None, bargein_id):
-                                if one_way_ms > 0:
-                                    sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
-                                    await asyncio.sleep(sim_d / 1000.0)
-                                interrupted_recv_t = time.perf_counter()
-                                local_bargein_muted = False
-                if bargein_task is not None and not bargein_task.done():
-                    bargein_task.cancel()
+                                audio_bytes_after += nbytes
+                                audio_frames_after += 1
+                                if local_bargein_muted:
+                                    flushed_bytes_after += nbytes
+                                    flushed_frames_after += 1
+                                else:
+                                    played_bytes_after_flush += nbytes
+                        elif isinstance(raw, str):
+                            try:
+                                msg = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(msg, dict):
+                                continue
+                            ws_json_msgs.append(msg)
+                            if msg.get("type") == "interrupted" and interrupted_recv_t is None:
+                                if msg.get("id") in (None, bargein_id):
+                                    if one_way_ms > 0:
+                                        sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                                        await asyncio.sleep(sim_d / 1000.0)
+                                    interrupted_recv_t = time.perf_counter()
+                                    local_bargein_muted = False
+                finally:
+                    if bargein_task is not None:
+                        if not bargein_task.done():
+                            bargein_task.cancel()
+                        await asyncio.gather(bargein_task, return_exceptions=True)
 
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                await asyncio.gather(sender_task, recv_task)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
+    except BaseException:
+        active_exc = True
+        raise
     finally:
         try:
             await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
+        except BaseException:
             if not server_task.done():
                 server_task.cancel()
-                try:
-                    await server_task
-                except BaseException:
-                    pass
-            raise
+            await asyncio.gather(server_task, return_exceptions=True)
+            if not active_exc:
+                raise
 
     stt_finals = [(t, ev) for t, ev in events if ev.get("type") == "stt.final"]
     stt_final_t = stt_finals[0][0] if stt_finals else None

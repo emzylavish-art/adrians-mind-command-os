@@ -219,12 +219,14 @@ async def run_multiturn_profile(
 
             async def _sender():
                 nonlocal t1_chunks_dropped, t2_chunks_dropped
-                t1_chunks_dropped = await _stream_pcm(pcm1, is_turn2=False)
-                # Wait until barge-in has been fired on Turn 1
-                await asyncio.wait_for(bargein_sent_ev.wait(), timeout=10.0)
-                await asyncio.sleep(turn2_delay_after_bargein_ms / 1000.0)
-                t2_chunks_dropped = await _stream_pcm(pcm2, is_turn2=True)
-                turn2_send_done.set()
+                try:
+                    t1_chunks_dropped = await _stream_pcm(pcm1, is_turn2=False)
+                    # Wait until barge-in has been fired on Turn 1
+                    await asyncio.wait_for(bargein_sent_ev.wait(), timeout=10.0)
+                    await asyncio.sleep(turn2_delay_after_bargein_ms / 1000.0)
+                    t2_chunks_dropped = await _stream_pcm(pcm2, is_turn2=True)
+                finally:
+                    turn2_send_done.set()
 
             async def _receiver():
                 nonlocal t1_first_audio_t, bargein_sent_t, interrupted_recv_t, interrupted_ack_id
@@ -248,65 +250,84 @@ async def run_multiturn_profile(
                     await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
 
                 deadline = time.perf_counter() + 28.0
-                while time.perf_counter() < deadline:
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
-                    except asyncio.TimeoutError:
-                        if turn2_send_done.is_set() and t2_first_audio_t is not None and t2_last_audio_t is not None:
-                            if time.perf_counter() - t2_last_audio_t >= 0.8:
-                                break
-                        continue
+                try:
+                    while time.perf_counter() < deadline:
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=0.35)
+                        except asyncio.TimeoutError:
+                            if turn2_send_done.is_set() and t2_first_audio_t is not None and t2_last_audio_t is not None:
+                                if time.perf_counter() - t2_last_audio_t >= 0.8:
+                                    break
+                            continue
+                        except websockets.exceptions.ConnectionClosed:
+                            break
 
-                    now = time.perf_counter()
-                    if isinstance(raw, (bytes, bytearray, memoryview)):
-                        raw = memoryview(raw).cast("B")
-                        if bargein_sent_t is None:
-                            if t1_first_audio_t is None:
-                                t1_first_audio_t = now
-                                bargein_task = asyncio.create_task(_fire_bargein())
-                            t1_bytes_before += len(raw)
-                            t1_frames_before += 1
-                        elif local_muted:
-                            # In-flight Turn-1 wire tail muted/flushed client-side before ack
-                            flushed_bytes += len(raw)
-                            flushed_frames += 1
-                        else:
-                            # Post-ack unmuted audio: if Turn 2 hasn't even hit stt.final yet,
-                            # any binary audio frame is Turn-1 bleed!
-                            stt_final_count = sum(1 for _t, ev in events if ev.get("type") == "stt.final")
-                            if not t2_stt_final_seen and stt_final_count < 2:
-                                bleed_bytes_after_ack += len(raw)
-                                bleed_frames_after_ack += 1
+                        now = time.perf_counter()
+                        if isinstance(raw, (bytes, bytearray, memoryview)):
+                            raw = memoryview(raw).cast("B")
+                            if bargein_sent_t is None:
+                                if t1_first_audio_t is None:
+                                    t1_first_audio_t = now
+                                    bargein_task = asyncio.create_task(_fire_bargein())
+                                t1_bytes_before += len(raw)
+                                t1_frames_before += 1
+                            elif local_muted:
+                                # In-flight Turn-1 wire tail muted/flushed client-side before ack
+                                flushed_bytes += len(raw)
+                                flushed_frames += 1
                             else:
-                                if t2_first_audio_t is None:
-                                    t2_first_audio_t = now
-                                t2_last_audio_t = now
-                                t2_bytes += len(raw)
-                                t2_frames += 1
-                    elif isinstance(raw, str):
-                        msg = json.loads(raw)
-                        ws_json_msgs.append((now, msg))
-                        if msg.get("type") == "stt.final" and bargein_sent_t is not None:
-                            t2_stt_final_seen = True
-                        if msg.get("type") == "interrupted" and interrupted_recv_t is None:
-                            if msg.get("id") in (None, bargein_id):
-                                if one_way_ms > 0:
-                                    sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
-                                    await asyncio.sleep(sim_d / 1000.0)
-                                interrupted_recv_t = time.perf_counter()
-                                interrupted_ack_id = msg.get("id")
-                                local_muted = False
+                                # Post-ack unmuted audio: if Turn 2 hasn't even hit stt.final yet,
+                                # any binary audio frame is Turn-1 bleed!
+                                stt_final_count = sum(1 for _t, ev in events if ev.get("type") == "stt.final")
+                                if not t2_stt_final_seen and stt_final_count < 2:
+                                    bleed_bytes_after_ack += len(raw)
+                                    bleed_frames_after_ack += 1
+                                else:
+                                    if t2_first_audio_t is None:
+                                        t2_first_audio_t = now
+                                    t2_last_audio_t = now
+                                    t2_bytes += len(raw)
+                                    t2_frames += 1
+                        elif isinstance(raw, str):
+                            try:
+                                msg = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(msg, dict):
+                                continue
+                            ws_json_msgs.append((now, msg))
+                            if msg.get("type") == "stt.final" and bargein_sent_t is not None:
+                                t2_stt_final_seen = True
+                            if msg.get("type") == "interrupted" and interrupted_recv_t is None:
+                                if msg.get("id") in (None, bargein_id):
+                                    if one_way_ms > 0:
+                                        sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                                        await asyncio.sleep(sim_d / 1000.0)
+                                    interrupted_recv_t = time.perf_counter()
+                                    interrupted_ack_id = msg.get("id")
+                                    local_muted = False
+                finally:
+                    if bargein_task is not None:
+                        if not bargein_task.done():
+                            bargein_task.cancel()
+                        await asyncio.gather(bargein_task, return_exceptions=True)
 
-                if bargein_task is not None and not bargein_task.done():
-                    bargein_task.cancel()
-
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                await asyncio.gather(sender_task, recv_task)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
     finally:
-        await worker.queue_frame(EndFrame())
         try:
+            await worker.queue_frame(EndFrame())
             await asyncio.wait_for(server_task, timeout=10.0)
-        except Exception:
-            server_task.cancel()
+        except BaseException:
+            if not server_task.done():
+                server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 
     stt_finals = [(t, ev) for t, ev in events if ev.get("type") == "stt.final"]
