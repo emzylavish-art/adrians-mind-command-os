@@ -35,11 +35,33 @@ _CACHE: dict[str, WhisperModel] = {}
 TURN_SRC_KEY = "vs_turn_src_id"
 
 
+def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
+    try:
+        x = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(x):
+        return default
+    if lo is not None and x < lo:
+        x = lo
+    if hi is not None and x > hi:
+        x = hi
+    return x
+
+
+def _pcm16_f32(pcm: bytes) -> np.ndarray:
+    if len(pcm) & 1:
+        pcm = pcm[:-1]
+    if not pcm:
+        return np.zeros(0, dtype=np.float32)
+    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+
+
 def stt_threads() -> int:
     """CPU threads for faster-whisper: VS_WHISPER_THREADS if set, else min(4, cores).
     probe-results/whisper_stt_tail_cost.json: 8 threads had a lower median than 4 on this
     8-core shared box but much worse outliers, so 4 stays the default."""
-    v = os.environ.get("VS_WHISPER_THREADS", "")
+    v = os.environ.get("VS_WHISPER_THREADS", "").strip()
     return int(v) if v.isdigit() and int(v) > 0 else min(4, os.cpu_count() or 1)
 
 
@@ -68,10 +90,16 @@ def warmup_model(name: str = "tiny.en") -> float:
 
 
 def to_16k(pcm16: bytes, rate: int) -> np.ndarray:
-    x = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
+    if not pcm16 or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+        return np.zeros(0, dtype=np.float32)
+    x = _pcm16_f32(pcm16) / 32768.0
     if rate == 16000 or len(x) == 0:
         return x
     n = int(len(x) * 16000 / rate)
+    if n <= 0:
+        return np.zeros(0, dtype=np.float32)
+    if len(x) == 1:
+        return np.full(n, x[0], dtype=np.float32)
     return np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x).astype(np.float32)
 
 
@@ -106,13 +134,13 @@ class FasterWhisperSTT(FrameProcessor):
                  temperature: float | None = None,
                  trim_lead_silence: bool | None = None, **kwargs):
         super().__init__(**kwargs)
-        self.model_name = model or os.environ.get("VS_WHISPER_MODEL", "tiny.en")
+        self.model_name = (model or os.environ.get("VS_WHISPER_MODEL", "")).strip() or "tiny.en"
         self.user_id = user_id
         # Encoder window in seconds (opt-in, VS_WHISPER_CHUNK): a number (e.g. 10), or "auto" for the
         # smallest whole-second window that fits the audio plus 1 s (5 to 30 s). Unset keeps 30 s.
-        c = setting("VS_WHISPER_CHUNK")
+        c = setting("VS_WHISPER_CHUNK").strip().lower()
         self.chunk_auto = c == "auto"
-        self.chunk_s = int(c) if c.isdigit() else None
+        self.chunk_s = int(c) if c.isdigit() and int(c) > 0 else None
         self._buf = bytearray()
         self._rate = 16000
         self.last_latency_ms: float | None = None
@@ -121,9 +149,9 @@ class FasterWhisperSTT(FrameProcessor):
         # (>= pause_ms below silence_rms), the audio up to the pause is transcribed in the
         # background while they keep talking, so at end of speech only the tail is left.
         self.prefix = prefix if prefix is not None else setting("VS_WHISPER_PREFIX") == "1"
-        self.pause_ms = pause_ms
-        self.silence_rms = silence_rms
-        self.min_prefix_voiced_ms = float(min_prefix_voiced_ms)
+        self.pause_ms = _finite_float(pause_ms, 300.0, lo=0.0)
+        self.silence_rms = _finite_float(silence_rms, 400.0, lo=0.0)
+        self.min_prefix_voiced_ms = _finite_float(min_prefix_voiced_ms, 160.0, lo=0.0)
         self._commit = 0          # byte offset already handed to a prefix job
         self._silent_ms = 0.0
         self._voiced = False      # speech seen since the last commit
@@ -150,8 +178,16 @@ class FasterWhisperSTT(FrameProcessor):
         # transcribing the audio since the last commit in the background. If no speech follows
         # before end of speech, that result is the tail (STT is a fixed ~250 ms per call, so this
         # moves it into the VAD stop wait). A later pause commit over the same range reuses it.
-        v = os.environ.get("VS_WHISPER_SPEC_MS", "")
-        self.spec_ms = float(v) if v.replace(".", "", 1).isdigit() and float(v) > 0 else None
+        v = os.environ.get("VS_WHISPER_SPEC_MS", "").strip()
+        spec_val: float | None = None
+        if v:
+            try:
+                parsed = float(v)
+                if math.isfinite(parsed) and parsed > 0:
+                    spec_val = parsed
+            except ValueError:
+                spec_val = None
+        self.spec_ms = spec_val
         self._spec: tuple[int, int, asyncio.Task] | None = None  # (start, end, job)
         self.spec_hits = 0
         self.spec_misses = 0
@@ -188,14 +224,19 @@ class FasterWhisperSTT(FrameProcessor):
     @staticmethod
     def _parse_opt_float(explicit: float | None, env_key: str) -> float | None:
         if explicit is not None:
-            return float(explicit)
+            try:
+                val = float(explicit)
+            except (TypeError, ValueError):
+                return None
+            return val if math.isfinite(val) else None
         raw = os.environ.get(env_key, "").strip()
         if not raw:
             return None
         try:
-            return float(raw)
+            val = float(raw)
         except ValueError:
             return None
+        return val if math.isfinite(val) else None
 
     def _filter_segments(self, segs) -> str:
         kept: list[str] = []
@@ -204,20 +245,23 @@ class FasterWhisperSTT(FrameProcessor):
             if not txt:
                 continue
             nsp = getattr(s, "no_speech_prob", None)
-            if self.max_no_speech_prob is not None and nsp is not None and nsp > self.max_no_speech_prob:
+            nsp_ok = isinstance(nsp, (int, float)) and math.isfinite(nsp)
+            if self.max_no_speech_prob is not None and nsp_ok and nsp > self.max_no_speech_prob:
                 self.filtered_segments += 1
                 continue
             alp = getattr(s, "avg_logprob", None)
-            if self.min_avg_logprob is not None and alp is not None and alp < self.min_avg_logprob:
+            alp_ok = isinstance(alp, (int, float)) and math.isfinite(alp)
+            if self.min_avg_logprob is not None and alp_ok and alp < self.min_avg_logprob:
                 # Joint gate: when logprob_min_no_speech is set, preserve low-no_speech_prob
                 # degraded speech (e.g. 8 kHz 3G packet-dropped turns) while still dropping
                 # silence/reverb hallucinations (nsp >= gate) or extreme gibberish (< min - 0.8).
                 gate = self.logprob_min_no_speech
-                if gate is None or nsp is None or nsp >= gate or alp < (self.min_avg_logprob - 0.8):
+                if gate is None or not nsp_ok or nsp >= gate or alp < (self.min_avg_logprob - 0.8):
                     self.filtered_segments += 1
                     continue
             cr = getattr(s, "compression_ratio", None)
-            if self.max_compression_ratio is not None and cr is not None and cr > self.max_compression_ratio:
+            cr_ok = isinstance(cr, (int, float)) and math.isfinite(cr)
+            if self.max_compression_ratio is not None and cr_ok and cr > self.max_compression_ratio:
                 self.filtered_segments += 1
                 continue
             kept.append(txt)
@@ -242,8 +286,14 @@ class FasterWhisperSTT(FrameProcessor):
         return False
 
     def _transcribe(self, audio: np.ndarray) -> str:
+        if len(audio) == 0:
+            if self.min_audio_rms is not None and 0.0 < self.min_audio_rms:
+                self.filtered_silence_calls += 1
+            return ""
+        if not np.all(np.isfinite(audio)):
+            audio = np.nan_to_num(audio, nan=0.0, posinf=1.0, neginf=-1.0)
         if self.min_audio_rms is not None:
-            rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
+            rms = float(np.sqrt(np.mean(audio ** 2)))
             if rms < self.min_audio_rms:
                 self.filtered_silence_calls += 1
                 return ""
@@ -279,7 +329,7 @@ class FasterWhisperSTT(FrameProcessor):
 
     def _lead_silence_bytes(self, pcm: bytes) -> int:
         """Bytes of leading 20 ms frames below silence_rms, keeping 100 ms before speech."""
-        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        x = _pcm16_f32(pcm)
         f = max(1, self._rate * 20 // 1000)
         i = 0
         while i + f <= len(x) and np.sqrt((x[i:i + f] ** 2).mean()) < self.silence_rms:
@@ -293,11 +343,11 @@ class FasterWhisperSTT(FrameProcessor):
         Returns pcm unchanged if no frame reaches the threshold (preserves very quiet whispers
         so min_audio_rms / hallucination guard decides without clipping).
         """
-        if not pcm:
+        if len(pcm) < 2:
             return pcm
-        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        x = _pcm16_f32(pcm)
         f = max(1, self._rate * 20 // 1000)
-        thresh = min(self.silence_rms, threshold_rms)
+        thresh = min(self.silence_rms, _finite_float(threshold_rms, 200.0, lo=0.0))
         i = 0
         found = False
         while i + f <= len(x):
@@ -307,17 +357,19 @@ class FasterWhisperSTT(FrameProcessor):
             i += f
         if not found:
             return pcm
-        preroll_frames = max(1, int(round(preroll_ms / 20.0)))
+        preroll_frames = max(1, int(round(_finite_float(preroll_ms, 500.0, lo=0.0) / 20.0)))
         cut = max(0, i - preroll_frames * f) * 2
         return pcm[cut:] if cut > 0 else pcm
 
     def _has_speech(self, pcm: bytes) -> bool:
-        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        x = _pcm16_f32(pcm)
+        if len(x) == 0:
+            return False
         f = max(1, self._rate * 20 // 1000)
         return any(np.sqrt((x[i:i + f] ** 2).mean()) >= self.silence_rms for i in range(0, len(x) - f + 1, f))
 
     def _track_pause(self, pcm: bytes) -> None:
-        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        x = _pcm16_f32(pcm)
         if len(x) == 0:
             return
         ms = len(x) * 1000.0 / self._rate
@@ -423,10 +475,14 @@ class FasterWhisperSTT(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InputAudioRawFrame):
-            self._rate = frame.sample_rate
-            self._buf.extend(frame.audio)
+            if isinstance(frame.sample_rate, (int, float)) and math.isfinite(frame.sample_rate) and frame.sample_rate > 0:
+                self._rate = int(frame.sample_rate)
+            audio_bytes = frame.audio[:-1] if (len(frame.audio) & 1) else frame.audio
+            if not audio_bytes:
+                return
+            self._buf.extend(audio_bytes)
             if self.prefix and (not self._vad_seen or self._in_speech):
-                self._track_pause(frame.audio)
+                self._track_pause(audio_bytes)
             elif self.trim_lead_silence and self._commit == 0 and not self._jobs:
                 if self._vad_seen and not self._in_speech:
                     # Between VAD turns (e.g. bot playback / ambient bursts), keep a bounded
@@ -484,8 +540,8 @@ class FasterWhisperSTT(FrameProcessor):
                 elif tail and (not jobs or self._has_speech(tail)):
                     parts.append(await asyncio.to_thread(self._transcribe, to_16k(tail, self._rate)))
                 t2 = time.perf_counter()
-                self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round((t1 - t0) * 1000.0, 1),
-                                   "tail_stt_ms": round((t2 - t1) * 1000.0, 1),
+                self.last_split = {"prefix_jobs": len(jobs), "prefix_wait_ms": round(max(0.0, (t1 - t0) * 1000.0), 1),
+                                   "tail_stt_ms": round(max(0.0, (t2 - t1) * 1000.0), 1),
                                    "tail_audio_ms": round(tail_full / (2 * self._rate) * 1000.0, 1),
                                    "tail_audio_used_ms": round(len(tail) / (2 * self._rate) * 1000.0, 1),
                                    "spec_used": used_spec}
@@ -504,6 +560,6 @@ class FasterWhisperSTT(FrameProcessor):
                     # was still running in a worker thread (tf.id itself is allocated after to_thread returns).
                     tf.metadata[TURN_SRC_KEY] = frame.id
                     await self.push_frame(tf, direction)
-                    self.last_latency_ms = (time.perf_counter() - t0) * 1000.0
+                    self.last_latency_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
                     self.transcripts.append(text)
         await self.push_frame(frame, direction)

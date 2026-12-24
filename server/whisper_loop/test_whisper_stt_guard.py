@@ -474,3 +474,95 @@ def test_faster_whisper_stt_stamps_stop_frame_id_on_transcription():
         assert tfs[0].id > stop_frame.id
 
     asyncio.run(_run())
+
+
+def test_env_and_constructor_hardening_whitespace_nan_and_zero():
+    from whisper_stt import stt_threads
+
+    with patch.dict(os.environ, {
+        "VS_WHISPER_THREADS": " 2 ",
+        "VS_WHISPER_MODEL": "   ",
+        "VS_WHISPER_CHUNK": "0",
+        "VS_WHISPER_SPEC_MS": "nan",
+        "VS_WHISPER_MIN_RMS": "inf",
+        "VS_WHISPER_MAX_NO_SPEECH": "nan",
+    }, clear=False):
+        assert stt_threads() == 2
+        stt = FasterWhisperSTT(
+            pause_ms=float("nan"),
+            silence_rms=-10.0,
+            min_prefix_voiced_ms=float("inf"),
+        )
+        assert stt.model_name == "tiny.en"
+        assert stt.chunk_auto is False
+        assert stt.chunk_s is None
+        assert stt.spec_ms is None
+        assert stt.min_audio_rms is None
+        assert stt.max_no_speech_prob is None
+        assert stt.pause_ms == 300.0
+        assert stt.silence_rms == 0.0
+        assert stt.min_prefix_voiced_ms == 160.0
+
+
+def test_to_16k_and_pcm_helpers_handle_odd_empty_and_bad_rate():
+    from whisper_stt import to_16k
+
+    assert len(to_16k(b"", 16000)) == 0
+    assert len(to_16k(b"\x01", 16000)) == 0
+    assert len(to_16k(b"\x00\x10\xff", 16000)) == 1
+    assert len(to_16k(b"\x00\x10", 0)) == 0
+    assert len(to_16k(b"\x00\x10", -8000)) == 0
+    up = to_16k(b"\x00\x10", 8000)
+    assert len(up) == 2 and np.all(np.isfinite(up))
+
+    stt = FasterWhisperSTT(min_audio_rms=0.05)
+    assert stt._lead_silence_bytes(b"\x01") == 0
+    assert stt._trim_lead_silence(b"\x01") == b"\x01"
+    assert stt._has_speech(b"\x01\x02\x03") is False
+    stt._track_pause(b"\x01")
+
+    with patch("whisper_stt.load_model", side_effect=AssertionError("should not load model on empty")):
+        assert stt._transcribe(np.zeros(0, dtype=np.float32)) == ""
+    assert stt.filtered_silence_calls == 1
+
+    # NaN-only audio becomes zeros after nan_to_num and trips min_audio_rms short-circuit
+    with patch("whisper_stt.load_model", side_effect=AssertionError("should not load model on NaN silence")):
+        assert stt._transcribe(np.array([np.nan, np.nan], dtype=np.float32)) == ""
+    assert stt.filtered_silence_calls == 2
+
+
+def test_process_frame_guards_odd_pcm_and_invalid_sample_rate():
+    import asyncio
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        stt = FasterWhisperSTT(prefix=True)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        # 1-byte chunk + invalid rate=0 is ignored cleanly without poisoning _rate
+        await stt.process_frame(InputAudioRawFrame(audio=b"\xff", sample_rate=0, num_channels=1), FrameDirection.DOWNSTREAM)
+        assert stt._rate == 16000
+        assert len(stt._buf) == 0
+
+        # Odd-byte speech chunk + negative rate trims trailing byte and keeps _rate=16000
+        speech = (np.ones(320, dtype=np.int16) * 2000).tobytes() + b"\xab"
+        await stt.process_frame(InputAudioRawFrame(audio=speech, sample_rate=-1, num_channels=1), FrameDirection.DOWNSTREAM)
+        assert stt._rate == 16000
+        assert len(stt._buf) == 640
+
+        with patch.object(stt, "_transcribe", return_value="clean speech"):
+            await stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        tfs = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tfs) == 1 and tfs[0].text == "clean speech"
+        assert stt.last_latency_ms is not None and stt.last_latency_ms >= 0.0
+
+    asyncio.run(_run())

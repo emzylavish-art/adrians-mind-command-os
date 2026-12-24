@@ -3065,3 +3065,15 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_echo_guard.py server/whisper_loop/test_turn_gate.py`: **21/21 passed in 2.22 s**.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 388.7 ms, `pipecat_ws` 10.8 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 46.9 ms).
 - **Honest scope note**: Cycle 528 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.8% < 90%; not pushed).
+
+### Cycle 529 (20261224T062516Z) — `server/whisper_loop/` Hardening (`whisper_stt.py`, `piper_tts.py`)
+- **Changes**:
+  1. `server/whisper_loop/whisper_stt.py`: added `_finite_float()` and `_pcm16_f32()` helpers; stripped `VS_WHISPER_THREADS`, normalized `VS_WHISPER_MODEL` / `VS_WHISPER_CHUNK` (rejecting zero/non-positive chunk size), hardened `pause_ms` / `silence_rms` / `min_prefix_voiced_ms` / `VS_WHISPER_SPEC_MS` / `_parse_opt_float()` against `NaN`/`inf`; guarded `to_16k()`, `_lead_silence_bytes()`, `_trim_lead_silence()`, `_has_speech()`, `_track_pause()`, and `process_frame(InputAudioRawFrame)` against empty/odd-byte PCM16 chunks and invalid/non-positive `sample_rate`; sanitized non-finite samples and empty arrays in `_transcribe()` and non-finite segment metrics in `_filter_segments()`; clamped clock deltas to `>= 0.0`.
+  2. `server/whisper_loop/piper_tts.py`: normalized whitespace-only `VS_PIPER_VOICE` fallback to default `VOICE`; validated finite `cut_below_id` in `reset()`; skipped synthesis on empty/whitespace `TextFrame` payloads; hardened `_speak()` with `try...finally` so `speaking` never stays `True` on synthesis failure, skipped invalid/non-positive `sample_rate` chunks, trimmed dangling odd PCM16 bytes, enforced even `step >= 2` for low sample rates, and clamped `first_audio_ms` clock delta to `>= 0.0`.
+- **Tests**:
+  - `server/whisper_loop/test_whisper_stt_guard.py` (+3 regression cases) & `server/whisper_loop/test_piper_tts.py` (+3 regression cases) — **24/24 passed in 7.13 s**.
+  - `server/whisper_loop/test_whisper_loop.py` & `server/whisper_loop/test_bus_bargein.py` — **4/4 passed in 0.67 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 388.6 ms, `pipecat_ws` 10.9 ms, `whisper_loop` 1.7 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 47.2 ms).
+- **Honest scope note**: Cycle 529 tests run in-process on Python `server/whisper_loop/` unit suites (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 15% < 90%; not pushed).
+

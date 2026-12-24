@@ -10,6 +10,7 @@ cancel-by-turn rule as StubTTS. first_audio_ms = reply text received -> first au
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import time
 from pathlib import Path
@@ -54,7 +55,8 @@ class PiperTTS(FrameProcessor):
         live, the output transport does the pacing."""
         super().__init__(**kwargs)
         self.pace = pace
-        self.voice_path = Path(voice_path or os.environ.get("VS_PIPER_VOICE", VOICE))
+        raw_voice = voice_path if voice_path is not None else (os.environ.get("VS_PIPER_VOICE", "").strip() or VOICE)
+        self.voice_path = Path(raw_voice)
         self.speaking = False
         self.cut_below_id = 0
         self.dropped_replies = 0
@@ -68,59 +70,72 @@ class PiperTTS(FrameProcessor):
         """Synchronously abort active synthesis and drop pre-disconnect turns."""
         self.speaking = False
         self._gen += 1
-        if cut_below_id > self.cut_below_id:
-            self.cut_below_id = cut_below_id
+        if isinstance(cut_below_id, (int, float)) and math.isfinite(cut_below_id):
+            cut = int(cut_below_id)
+            if cut > self.cut_below_id:
+                self.cut_below_id = cut
 
     async def _speak(self, text: str, gen: int, direction: FrameDirection, src_id: int | None = None):
         t0 = time.perf_counter()
-        voice = load_voice(self.voice_path)
-        loop = asyncio.get_running_loop()
-        it = iter(voice.synthesize(text))
-        first = True
-        pace_end: float | None = None
-        started = TTSStartedFrame()
-        if src_id is not None:
-            started.metadata[TURN_SRC_KEY] = src_id
-        await self.push_frame(started, direction)
-        while gen == self._gen:
-            chunk = await loop.run_in_executor(None, next, it, None)
-            if chunk is None:
-                break
-            data, rate = chunk.audio_int16_bytes, chunk.sample_rate
-            step = rate * 2 * 20 // 1000
-            for i in range(0, len(data), step):
-                if gen != self._gen:
-                    return  # barge-in: stop mid-sentence
-                sub = data[i:i + step]
-                if not sub:
-                    continue
-                now = time.perf_counter()
-                audio_frame = TTSAudioRawFrame(audio=sub, sample_rate=rate, num_channels=1)
-                if src_id is not None:
-                    audio_frame.metadata[TURN_SRC_KEY] = src_id
-                await self.push_frame(audio_frame, direction)
-                self.chunks_pushed += 1
-                if first:
-                    self.first_audio_ms.append((now - t0) * 1000.0)
-                    self.first_audio_t.append(now)
-                    first = False
-                if self.pace:
-                    dur = len(sub) / (rate * 2)
-                    # Anchor to PlaybackRef's contiguous end when on schedule; re-anchor
-                    # to now if synthesis stalled past pace_end so we never burst-dump.
-                    base = now if pace_end is None or now > pace_end else pace_end
-                    pace_end = base + dur
-                    wait = pace_end - _PACE_LEAD_S - time.perf_counter()
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                else:
-                    await asyncio.sleep(0)
-        if gen == self._gen:
-            self.speaking = False
-            stopped = TTSStoppedFrame()
+        try:
+            voice = load_voice(self.voice_path)
+            loop = asyncio.get_running_loop()
+            it = iter(voice.synthesize(text))
+            first = True
+            pace_end: float | None = None
+            started = TTSStartedFrame()
             if src_id is not None:
-                stopped.metadata[TURN_SRC_KEY] = src_id
-            await self.push_frame(stopped, direction)
+                started.metadata[TURN_SRC_KEY] = src_id
+            await self.push_frame(started, direction)
+            while gen == self._gen:
+                chunk = await loop.run_in_executor(None, next, it, None)
+                if chunk is None:
+                    break
+                data, rate = chunk.audio_int16_bytes, chunk.sample_rate
+                if not data or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+                    continue
+                rate_i = int(rate)
+                if len(data) & 1:
+                    data = data[:-1]
+                if not data:
+                    continue
+                step = max(2, (rate_i * 20 // 1000) * 2)
+                for i in range(0, len(data), step):
+                    if gen != self._gen:
+                        return  # barge-in: stop mid-sentence
+                    sub = data[i:i + step]
+                    if not sub:
+                        continue
+                    now = time.perf_counter()
+                    audio_frame = TTSAudioRawFrame(audio=sub, sample_rate=rate_i, num_channels=1)
+                    if src_id is not None:
+                        audio_frame.metadata[TURN_SRC_KEY] = src_id
+                    await self.push_frame(audio_frame, direction)
+                    self.chunks_pushed += 1
+                    if first:
+                        self.first_audio_ms.append(max(0.0, (now - t0) * 1000.0))
+                        self.first_audio_t.append(now)
+                        first = False
+                    if self.pace:
+                        dur = len(sub) / (rate_i * 2)
+                        # Anchor to PlaybackRef's contiguous end when on schedule; re-anchor
+                        # to now if synthesis stalled past pace_end so we never burst-dump.
+                        base = now if pace_end is None or now > pace_end else pace_end
+                        pace_end = base + dur
+                        wait = pace_end - _PACE_LEAD_S - time.perf_counter()
+                        if wait > 0:
+                            await asyncio.sleep(wait)
+                    else:
+                        await asyncio.sleep(0)
+            if gen == self._gen:
+                self.speaking = False
+                stopped = TTSStoppedFrame()
+                if src_id is not None:
+                    stopped.metadata[TURN_SRC_KEY] = src_id
+                await self.push_frame(stopped, direction)
+        finally:
+            if gen == self._gen:
+                self.speaking = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -145,13 +160,16 @@ class PiperTTS(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
-            src = frame.metadata.get(TURN_SRC_KEY)
+            src = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
             if src is not None and src < self.cut_below_id:
                 self.dropped_replies += 1
                 return
+            text = frame.text[len(PREFIX):] if frame.text.startswith(PREFIX) else frame.text
+            if not text.strip():
+                await self.push_frame(frame, direction)
+                return
             self.speaking = True
             self._gen += 1
-            text = frame.text[len(PREFIX):] if frame.text.startswith(PREFIX) else frame.text
             await self.push_frame(frame, direction)
             await self._speak(text, self._gen, direction, src_id=src)
             return

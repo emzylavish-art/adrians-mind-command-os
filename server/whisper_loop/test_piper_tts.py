@@ -153,3 +153,79 @@ def test_piper_drops_stale_pre_vad_reply_on_vad_user_started_speaking():
     assert all(f.metadata.get(TURN_SRC_KEY) == vad_start.id + 10 for f in started)
     assert any(f.metadata.get(TURN_SRC_KEY) == vad_start.id + 10 for f in audio)
     assert not any(f.metadata.get(TURN_SRC_KEY) == vad_start.id - 1 for f in audio)
+
+
+def test_piper_init_and_reset_hardening(monkeypatch):
+    from piper_tts import VOICE
+
+    monkeypatch.setenv("VS_PIPER_VOICE", "   ")
+    tts = PiperTTS()
+    assert tts.voice_path == VOICE
+
+    tts.reset(cut_below_id=float("nan"))  # type: ignore[arg-type]
+    assert tts.cut_below_id == 0
+    tts.reset(cut_below_id=-5)
+    assert tts.cut_below_id == 0
+    tts.reset(cut_below_id=42)
+    assert tts.cut_below_id == 42
+
+
+def test_piper_skips_empty_or_whitespace_text_without_starting_tts():
+    from pipecat.frames.frames import TTSStartedFrame, TTSStoppedFrame
+
+    tts = PiperTTS(pace=False)
+    down, _ = asyncio.run(
+        run_test(
+            Pipeline([tts]),
+            frames_to_send=[TextFrame(text=""), TextFrame(text="[whisper-llm]   ")],
+        )
+    )
+    assert tts.speaking is False
+    assert [f for f in down if isinstance(f, (TTSStartedFrame, TTSAudioRawFrame, TTSStoppedFrame))] == []
+
+
+def test_piper_speak_handles_bad_chunks_odd_pcm_and_synthesis_error():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from pipecat.frames.frames import TTSStartedFrame, TTSStoppedFrame
+
+    class _FakeVoice:
+        def synthesize(self, text: str):
+            yield SimpleNamespace(audio_int16_bytes=b"\x01\x02\x03\x04", sample_rate=0)
+            yield SimpleNamespace(audio_int16_bytes=b"\x01", sample_rate=22050)
+            yield SimpleNamespace(audio_int16_bytes=b"\x01\x02\x03\x04\xff", sample_rate=22050)
+            yield SimpleNamespace(audio_int16_bytes=b"\x05\x06\x07\x08", sample_rate=20)
+
+    async def _run_bad_chunks():
+        tts = PiperTTS(pace=False)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tts.push_frame = _capture  # type: ignore[method-assign]
+        with patch("piper_tts.load_voice", return_value=_FakeVoice()):
+            await tts.process_frame(TextFrame(text="hello"), FrameDirection.DOWNSTREAM)
+        return tts, pushed
+
+    tts, pushed = asyncio.run(_run_bad_chunks())
+    audio = [f for f in pushed if isinstance(f, TTSAudioRawFrame)]
+    assert tts.speaking is False
+    assert len(audio) >= 2
+    assert all(len(f.audio) % 2 == 0 and len(f.audio) > 0 for f in audio)
+    assert any(isinstance(f, TTSStartedFrame) for f in pushed)
+    assert any(isinstance(f, TTSStoppedFrame) for f in pushed)
+
+    async def _run_error():
+        tts_err = PiperTTS(pace=False)
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pass
+
+        tts_err.push_frame = _capture  # type: ignore[method-assign]
+        with patch("piper_tts.load_voice", side_effect=RuntimeError("synth boom")):
+            with pytest.raises(RuntimeError, match="synth boom"):
+                await tts_err.process_frame(TextFrame(text="boom"), FrameDirection.DOWNSTREAM)
+        assert tts_err.speaking is False
+
+    asyncio.run(_run_error())
