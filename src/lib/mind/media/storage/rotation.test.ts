@@ -17,7 +17,7 @@ import {
   DROPBOX_FORBIDDEN_OPS,
   ONEDRIVE_FORBIDDEN_OPS,
 } from "./providers/index.ts";
-import { readStorageJson } from "./types.ts";
+import { MAX_STORAGE_JSON_BYTES, readStorageJson } from "./types.ts";
 import type { StorageProvider, StorageService } from "./types.ts";
 import { dirname, join as pathJoin } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -818,4 +818,22 @@ test("storage JSON reader preserves body-read timeouts for outage classification
   const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
   await assert.rejects(() => readStorageJson("Drive upload", { json: async () => { throw timeout; } }), error => error === timeout);
   await assert.rejects(() => readStorageJson("Drive upload", { json: async () => { throw new TypeError("body stream broke"); } }), error => error instanceof Error && error.name === "StorageMalformedReplyError");
+});
+
+test("storage JSON responses are capped during reads and canceled before parsing", async () => {
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_STORAGE_JSON_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  await assert.rejects(
+    readStorageJson("Drive upload", new Response(stream)),
+    error => error instanceof Error && error.name === "StorageMalformedReplyError" && /size limit/i.test(error.message),
+  );
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
 });
