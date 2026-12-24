@@ -3278,3 +3278,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 402.2 ms, `pipecat_ws`: 9.7 ms, `whisper_loop`: 1.7 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.1 ms).
 - **Honest scope note**: Cycle 545 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18% < 90%; not pushed).
+
+### Cycle 546 (2026-12-24) — Harden `loop.py` & `pipeline.py` Frame-ID, Metadata, Callable, & Env-Parsing Guards
+- **Fixes**:
+  1. `server/whisper_loop/loop.py`:
+     - Guarded `_reply()`, `StubLLM.process_frame()`, and `StubTTS.process_frame()` with `_valid_cut_id(getattr(frame, "id", None))` so `None`/`bool`/non-numeric `frame.id` values cannot raise `TypeError` or corrupt `cut_below_id`.
+     - Guarded `StubTTS.process_frame()` metadata lookup with `isinstance(meta, dict)` + `_valid_cut_id()` so non-dict truthy metadata cannot raise `AttributeError`.
+     - Added eager `callable()` validation for `AudioFrameOut(on_frame=...)` and `build_processors(emit=...)`.
+     - Hardened `run_file()` numeric argument validation (`sample_rate`, `tail_s`, `vad_trail_s`, `bargein_after_s`) and replaced raw `float(setting(...))` calls for `VS_SIM_ECHO_DB`, `VS_SIM_ECHO_DELAY_MS`, `VS_SIM_ECHO_RT60_MS`, `VS_VAD_TRAIL_S`, and `VS_VAD_STOP_SECS` with `_parse_finite_float(...)`; guarded tiny `VS_SIM_ECHO_RT60_MS` (`_n >= 2` and `_tail_norm > 0`) against `IndexError`/`ZeroDivisionError`.
+  2. `server/pipecat/pipeline.py`:
+     - Guarded `build_processors()` with `isinstance(mode, str)` (so unhashable `mode` raises `ValueError` instead of `TypeError`) and eager `callable(emit)` validation.
+     - Avoided constructing `build_processors()` twice inside `dry_construct()`.
+- **Tests**:
+  - Added regression coverage in `server/whisper_loop/test_whisper_loop.py` (`test_stub_llm_tts_non_dict_metadata_invalid_frame_id_and_callable_guards`), `server/whisper_loop/test_run_file.py` (`test_run_file_rejects_invalid_numeric_args`), and `server/pipecat/test_pipecat_streaming.py` (unhashable `mode` + non-callable `emit`).
+  - Targeted 3-file suite: **25/25 passed in 2.35 s**.
+  - Full `server/` suite (`server/pipecat/ server/whisper_loop/ server/xai_realtime/ server/speak_state/ --ignore=server/pipecat/.venv`): **268/268 passed in 75.22 s** (0 failures).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 383.8 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.2 ms).
+- **Honest scope note**: Cycle 546 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18.3% < 90%; not pushed).

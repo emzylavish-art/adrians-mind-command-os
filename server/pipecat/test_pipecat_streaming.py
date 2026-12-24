@@ -170,6 +170,10 @@ def test_build_processors_rejects_unknown_mode():
 
     with pytest.raises(ValueError, match="unknown pipeline.mode"):
         build_processors(mode="invalid_mode")
+    with pytest.raises(ValueError, match="unknown pipeline.mode"):
+        build_processors(mode=["pipecat"])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="emit must be callable"):
+        build_processors(emit=123)  # type: ignore[arg-type]
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

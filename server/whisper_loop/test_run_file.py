@@ -149,3 +149,19 @@ def test_loop_cli_dry_construct_and_main(capsys):
     sub_payload = json.loads(proc.stdout)
     assert sub_payload["ok"] is True
     assert sub_payload["mode"] == "whisper_loop"
+
+
+def test_run_file_rejects_invalid_numeric_args():
+    import asyncio
+    import pytest
+
+    with pytest.raises(ValueError, match="sample_rate"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", sample_rate=True))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="sample_rate"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", sample_rate=0))
+    with pytest.raises(ValueError, match="tail_s"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", tail_s=float("nan")))
+    with pytest.raises(ValueError, match="vad_trail_s"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", vad_trail_s=-1.0))
+    with pytest.raises(ValueError, match="bargein_after_s"):
+        asyncio.run(loop.run_file("/nonexistent.pcm", bargein_after_s=float("inf")))

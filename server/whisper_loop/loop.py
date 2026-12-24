@@ -185,7 +185,9 @@ EARLY_START_WORDS = 3  # start replying on a stable-enough partial, before stt.f
 def _reply(src: Frame) -> TextFrame:
     """Reply tagged with the id of the transcript frame it answers (cancel-by-turn)."""
     reply = TextFrame(text=f"[whisper-llm] {src.text}")
-    reply.metadata[TURN_SRC_KEY] = src.id
+    src_id = _valid_cut_id(getattr(src, "id", None))
+    if src_id is not None:
+        reply.metadata[TURN_SRC_KEY] = src_id
     return reply
 
 
@@ -217,8 +219,10 @@ class StubLLM(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        fid = _valid_cut_id(getattr(frame, "id", None))
         if isinstance(frame, InterruptionFrame):
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             if self.early_src_id is not None and self.early_src_id < self.cut_below_id:
                 self.early_src_id = None
             await self.push_frame(frame, direction)
@@ -227,21 +231,24 @@ class StubLLM(FrameProcessor):
             isinstance(frame, (VADUserStartedSpeakingFrame, UserStartedSpeakingFrame))
             and direction == FrameDirection.DOWNSTREAM
         ):
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             if self.early_src_id is not None and self.early_src_id < self.cut_below_id:
                 self.early_src_id = None
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterimTranscriptionFrame):
             await self.push_frame(frame, direction)
-            if (not self._early_reply_live() and frame.id >= self.cut_below_id
+            if (not self._early_reply_live()
+                    and (fid is None or fid >= self.cut_below_id)
                     and len(frame.text.split()) >= EARLY_START_WORDS):
-                self.early_src_id = frame.id
+                if fid is not None:
+                    self.early_src_id = fid
                 await self.push_frame(_reply(frame), direction)
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
-            if frame.id < self.cut_below_id:
+            if fid is not None and fid < self.cut_below_id:
                 self.dropped_turns += 1
                 self.early_src_id = None
                 return
@@ -274,11 +281,13 @@ class StubTTS(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
+        fid = _valid_cut_id(getattr(frame, "id", None))
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
             # Cancel by turn (same rule as server/pipecat): drop replies answering a
             # transcript created before this interruption; frame ids increase globally.
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if (
@@ -288,14 +297,16 @@ class StubTTS(FrameProcessor):
             if self.speaking:
                 self.speaking = False
                 self.vad_dropped += 1
-            self.cut_below_id = max(self.cut_below_id, frame.id)
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(
             frame, (InterimTranscriptionFrame, TranscriptionFrame)
         ):
-            src = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
-            if isinstance(src, int) and not isinstance(src, bool) and src < self.cut_below_id:
+            meta = getattr(frame, "metadata", None)
+            src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
+            if src is not None and src < self.cut_below_id:
                 self.dropped_replies += 1
                 return
             self.speaking = True
@@ -308,6 +319,8 @@ class AudioFrameOut(FrameProcessor):
 
     def __init__(self, on_frame=None, **kwargs):
         super().__init__(**kwargs)
+        if on_frame is not None and not callable(on_frame):
+            raise TypeError("on_frame must be callable or None")
         self._on_frame = on_frame
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -353,6 +366,8 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
     """Ordered chain: audio in → Whisper STT → LLM → TTS → Speak State → out."""
     if mode != MODE:
         raise ValueError(f"whisper_loop build_processors expects mode={MODE!r}, got {mode!r}")
+    if emit is not None and not callable(emit):
+        raise TypeError("emit must be callable or None")
     emit = emit or (lambda ev: None)
     vad = make_vad()
     grace_ms = _parse_finite_float(setting("VS_TURN_GRACE_MS"), None, min_val=0.0)
@@ -594,6 +609,20 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     from pipecat.frames.frames import EndFrame, InputAudioRawFrame, TTSAudioRawFrame, TTSStartedFrame, TTSStoppedFrame, VADUserStoppedSpeakingFrame
     from pipecat.workers.runner import WorkerRunner
 
+    if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) or sample_rate <= 0:
+        raise ValueError(f"sample_rate must be a positive int, got {sample_rate!r}")
+    if isinstance(tail_s, bool) or not isinstance(tail_s, (int, float)) or not math.isfinite(tail_s) or tail_s < 0:
+        raise ValueError(f"tail_s must be a finite non-negative number, got {tail_s!r}")
+    if isinstance(vad_trail_s, bool) or not isinstance(vad_trail_s, (int, float)) or not math.isfinite(vad_trail_s) or vad_trail_s < 0:
+        raise ValueError(f"vad_trail_s must be a finite non-negative number, got {vad_trail_s!r}")
+    if bargein_after_s is not None and (
+        isinstance(bargein_after_s, bool)
+        or not isinstance(bargein_after_s, (int, float))
+        or not math.isfinite(bargein_after_s)
+        or bargein_after_s < 0
+    ):
+        raise ValueError(f"bargein_after_s must be None or a finite non-negative number, got {bargein_after_s!r}")
+
     preload = preload_models()
     seen: dict[str, Any] = {"first_audio_t": None, "audio_bytes": 0, "texts": []}
     burst = _BurstPlayTracker()
@@ -603,23 +632,29 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     # opt-in simulated speaker echo (VS_SIM_ECHO_DB, VS_SIM_ECHO_DELAY_MS): modeled playback is mixed
     # back into the fed mic audio at that gain and delay. SIMULATED echo, not a real room or speaker.
     sim_ref = None
-    if setting("VS_SIM_ECHO_DB"):
+    sim_db = _parse_finite_float(setting("VS_SIM_ECHO_DB"), None)
+    if sim_db is not None:
         from echo_cancel import PlaybackRef
         sim_ref = PlaybackRef()
-        sim_gain = 10 ** (float(setting("VS_SIM_ECHO_DB")) / 20.0)
-        sim_delay = float(setting("VS_SIM_ECHO_DELAY_MS", "60")) / 1000.0
+        sim_gain = 10 ** (sim_db / 20.0)
+        _delay_ms = _parse_finite_float(setting("VS_SIM_ECHO_DELAY_MS", "60"), 60.0, min_val=0.0)
+        sim_delay = (_delay_ms if _delay_ms is not None else 60.0) / 1000.0
         # optional room reverb (VS_SIM_ECHO_RT60_MS): direct path + exponentially decaying noise tail,
         # fixed seed, energy-normalised so VS_SIM_ECHO_DB stays the total echo level (cycle 077)
-        sim_rt60 = float(setting("VS_SIM_ECHO_RT60_MS", "0") or 0) / 1000.0
+        _rt60_ms = _parse_finite_float(setting("VS_SIM_ECHO_RT60_MS", "0"), 0.0, min_val=0.0)
+        sim_rt60 = (_rt60_ms if _rt60_ms is not None else 0.0) / 1000.0
         sim_ir = None
         sim_ir_fft = None
         sim_nfft = 0
-        if sim_rt60 > 0:
+        _n = int(16000 * sim_rt60)
+        if sim_rt60 > 0 and _n >= 2:
             import numpy as _np
-            _n = int(16000 * sim_rt60); _t = _np.arange(_n) / 16000.0
+            _t = _np.arange(_n) / 16000.0
             _tail = _np.random.default_rng(77).normal(0, 1, _n) * 10 ** (-3 * _t / sim_rt60)
             _tail[0] = 0.0
-            _tail *= 0.7 / _np.sqrt((_tail ** 2).sum())  # tail holds about half the energy
+            _tail_norm = float(_np.sqrt((_tail ** 2).sum()))
+            if _tail_norm > 0:
+                _tail *= 0.7 / _tail_norm  # tail holds about half the energy
             sim_ir = _tail; sim_ir[0] = 0.7
             sim_ir /= _np.sqrt((sim_ir ** 2).sum())
             sim_nfft = 1 << (320 + 2 * len(sim_ir) - 3).bit_length()
@@ -694,8 +729,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
         if sample_rate != 16000:
             x = np.interp(np.arange(0, len(x), sample_rate / 16000.0), np.arange(len(x)), x)
-        if setting("VS_VAD_TRAIL_S"):  # longer trailing mic silence, e.g. to feed a reply's echo back
-            vad_trail_s = float(setting("VS_VAD_TRAIL_S"))
+        _trail_override = _parse_finite_float(setting("VS_VAD_TRAIL_S"), None, min_val=0.0)
+        if _trail_override is not None:  # longer trailing mic silence, e.g. to feed a reply's echo back
+            vad_trail_s = _trail_override
         x = np.concatenate([x, np.zeros(int(16000 * vad_trail_s))])
         pcm, sample_rate = x.astype(np.int16).tobytes(), 16000
         step = sample_rate * 2 * 20 // 1000
@@ -801,7 +837,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "transcript": (getattr(stt, "transcripts", None) or [None])[-1],
         "transcripts": list(getattr(stt, "transcripts", None) or []),
         "vad": None if not off else {
-            "stop_secs": float(setting("VS_VAD_STOP_SECS", "0.2")),
+            "stop_secs": _parse_finite_float(setting("VS_VAD_STOP_SECS", "0.2"), 0.2, min_val=0.0, strict_min=True),
             "vad_stop_frames": seen.get("vad_stops", 0),
             "reply_audio_starts": len(seen.get("audio_starts", [])),
             "turn_grace_ms": gate.grace_ms if gate else None,
@@ -813,7 +849,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             "vad_confidence": setting("VS_VAD_CONFIDENCE") or "pipecat default",
             "gate_events": [(round((t - gate.events[0][0]) * 1000.0), e) for t, e in gate.events] if gate and gate.events else None,
             "replies_cancelled": gate.cancelled_replies if gate else None,
-            "sim_echo": None if sim_ref is None else {"db": float(setting("VS_SIM_ECHO_DB")),
+            "sim_echo": None if sim_ref is None else {"db": sim_db,
                 "delay_ms": round(sim_delay * 1000), "rt60_ms": round(sim_rt60 * 1000), "frames_with_echo": seen.get("sim_echo_frames", 0),
                 "label": "SIMULATED echo of modeled playback, not a real room"},
             "echo_guard": None if echo_proc is None else {"backend": echo_proc.backend, "mu": echo_proc.guard.mu, "psd_beta": getattr(echo_proc.guard, "psd_beta", None), "floor_rms": getattr(echo_proc.guard, "floor_rms", None), "postfilter": echo_proc.postfilter, "frames": echo_proc.frames,

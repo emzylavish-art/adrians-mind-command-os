@@ -169,8 +169,10 @@ class StubTransportOutput(FrameProcessor):
 
 def build_processors(emit=None, mode: str = "pipecat") -> List[FrameProcessor]:
     """Ordered chain: transport in → STT → LLM → TTS → Speak State tap → transport out."""
-    if mode not in PIPELINE_MODES:
+    if not isinstance(mode, str) or mode not in PIPELINE_MODES:
         raise ValueError(f"unknown pipeline.mode {mode!r}")
+    if emit is not None and not callable(emit):
+        raise TypeError("emit must be callable or None")
     emit = emit or (lambda ev: None)
     return [
         StubTransportInput(),
@@ -199,9 +201,9 @@ def build_worker(pipeline: Pipeline | None = None) -> PipelineWorker:
 
 def dry_construct() -> dict[str, Any]:
     """Import + construct check. No network, no secrets."""
-    pipeline = build_pipeline()
-    worker = build_worker(pipeline)
     processors = build_processors()
+    pipeline = Pipeline(processors)
+    worker = build_worker(pipeline)
     return {
         "ok": True,
         "pipecat_pipeline": type(pipeline).__name__,

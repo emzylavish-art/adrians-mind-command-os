@@ -118,6 +118,76 @@ def test_burst_play_tracker_ignores_nonfinite_and_nonpositive_inputs():
     assert abs(heard - 0.1) < 1e-6 and abs(queued - 0.3) < 1e-6
 
 
+def test_stub_llm_tts_non_dict_metadata_invalid_frame_id_and_callable_guards():
+    import asyncio
+    import pytest
+    from pipecat.frames.frames import (
+        InterimTranscriptionFrame,
+        InterruptionFrame,
+        TextFrame,
+        TranscriptionFrame,
+        VADUserStartedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    import loop as wl
+
+    with pytest.raises(TypeError, match="emit must be callable"):
+        wl.build_processors(emit=123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="on_frame must be callable"):
+        wl.AudioFrameOut(on_frame="not-callable")  # type: ignore[arg-type]
+
+    llm = wl.StubLLM()
+    tts = wl.StubTTS()
+    llm.reset(50)
+    tts.reset(50)
+
+    async def run():
+        llm_out = []
+        tts_out = []
+
+        async def _push_llm(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append(frame)
+
+        async def _push_tts(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append(frame)
+
+        llm.push_frame = _push_llm
+        tts.push_frame = _push_tts
+
+        # Invalid/bool/None frame.id must not crash or corrupt cut_below_id
+        bad_int = InterruptionFrame()
+        bad_int.id = None  # type: ignore[assignment]
+        await llm.process_frame(bad_int, FrameDirection.UPSTREAM)
+        await tts.process_frame(bad_int, FrameDirection.UPSTREAM)
+        assert llm.cut_below_id == 50 and tts.cut_below_id == 50
+
+        bad_vad = VADUserStartedSpeakingFrame()
+        bad_vad.id = True  # type: ignore[assignment]
+        await llm.process_frame(bad_vad, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(bad_vad, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 50 and tts.cut_below_id == 50
+
+        # Interim/Transcription with id=None must not crash and must not tag None metadata
+        itf = InterimTranscriptionFrame(text="one two three four", user_id="u", timestamp="0")
+        itf.id = None  # type: ignore[assignment]
+        await llm.process_frame(itf, FrameDirection.DOWNSTREAM)
+        tf = TranscriptionFrame(text="hello world", user_id="u", timestamp="0")
+        tf.id = None  # type: ignore[assignment]
+        await llm.process_frame(tf, FrameDirection.DOWNSTREAM)
+        replies = [f for f in llm_out if type(f) is TextFrame]
+        assert len(replies) == 2
+        assert all(wl.TURN_SRC_KEY not in r.metadata for r in replies)
+
+        # Non-dict truthy metadata on TextFrame must not raise AttributeError in StubTTS
+        f_bad_meta = TextFrame(text="still speaks")
+        f_bad_meta.metadata = ["not", "a", "dict"]  # type: ignore[assignment]
+        await tts.process_frame(f_bad_meta, FrameDirection.DOWNSTREAM)
+        assert tts.dropped_replies == 0
+        assert any(type(f) is TextFrame and f.text == "still speaks" for f in tts_out)
+
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
