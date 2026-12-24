@@ -1,6 +1,7 @@
 import { dispatchContext, reserveDispatchAttempt, settleDispatchResult, type ReserveDispatch, type SettleDispatch } from "../dispatch-attempt.ts";
 import { resolveVideoApiKey } from "./xai-key.ts";
 import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 /** Owner-scoped key helper; process fallback when no owner is supplied. */
 export const VIDEO_CIRCUIT_KEY = "media:video";
@@ -10,6 +11,7 @@ export { VIDEO_MODEL, normalizeVideoPrompt, clampVideoDuration, validateVideoSet
 export type { VideoSettings } from "./video-settings.ts";
 
 const VIDEO_START_URL = "https://api.x.ai/v1/videos/generations";
+const MAX_VIDEO_JSON_BYTES = 256_000;
 const REQUEST_ID = /^[A-Za-z0-9-]{8,80}$/;
 
 export type VideoStartResult =
@@ -34,6 +36,13 @@ function errorMessage(body: unknown, status: number, fallback: string): string {
         ? String((err as { message: string }).message)
         : fallback;
   return publicError(raw || `Video generation failed (HTTP ${status}).`);
+}
+
+async function readVideoJson(response: Response): Promise<{ ok: true; body: unknown } | { ok: false }> {
+  // Compatibility for test transports that expose json() but no Fetch body stream.
+  if (response.body === undefined) return { ok: true, body: await response.json() };
+  const capped = await readCappedBody(response, MAX_VIDEO_JSON_BYTES);
+  return capped.ok ? { ok: true, body: JSON.parse(capped.text) as unknown } : { ok: false };
 }
 
 export async function startOwnerVideo(
@@ -100,7 +109,13 @@ export async function startOwnerVideo(
   providerRequestId = response.headers.get("x-request-id");
   let body: unknown;
   try {
-    body = await response.json();
+    const parsed = await readVideoJson(response);
+    if (!parsed.ok) {
+      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+      return { ok: false, error: response.ok ? "Video generation returned a response that exceeded the size limit." : errorMessage(null, response.status, "Video generation did not start."), status: response.ok ? 502 : response.status };
+    }
+    body = parsed.body;
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
@@ -168,7 +183,14 @@ export async function readOwnerVideo(
   }
   let body: unknown;
   try {
-    body = await response.json();
+    const parsed = await readVideoJson(response);
+    if (!parsed.ok) {
+      if (response.ok) circuits?.success(circuitKey);
+      else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+      return { ok: false, error: response.ok ? "Video status response exceeded the size limit." : errorMessage(null, response.status, "Video status could not be read."), status: response.ok ? 502 : response.status };
+    }
+    body = parsed.body;
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");

@@ -10,6 +10,19 @@ import type { MonetarySettlement } from "../financial-policy.ts";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const image = "data:image/png;base64," + png;
 
+function oversizedVideoResponse(status: number, limit = 256_000) {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? limit : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  return { response: new Response(body, { status, headers: { "content-type": "application/json" } }), get reads() { return reads; }, get canceled() { return canceled; } };
+}
+
 test("the shared Imagine generation/edit adapters enforce exactly one contextual account gate", async () => {
   for (const edit of [false, true]) {
     resetImagineRateLimitForTests(); resetImagineSpendLedgerForTests();
@@ -96,6 +109,34 @@ test("video generation circuit breaker: refuses while open and closes on a healt
     });
     assert.equal(healthy.ok, true);
     assert.equal(circuits.snapshot("owner:vid-owner:media:video")?.state, "closed");
+});
+
+test("video start and status reads cap streamed JSON and keep breaker classification honest", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const circuits = new CircuitRegistry({ failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "media:video";
+
+  const startReply = oversizedVideoResponse(200);
+  const start = await startOwnerVideo({ prompt: "Fixture video" }, { apiKey: "k", circuits, fetchImpl: async () => startReply.response });
+  assert.equal(start.ok, false);
+  if (!start.ok) assert.match(start.error, /exceeded the size limit/i);
+  assert.equal(startReply.reads, 2);
+  assert.equal(startReply.canceled, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "oversize 2xx is an answered response-shape failure");
+
+  const statusReply = oversizedVideoResponse(200);
+  const status = await readOwnerVideo("req-12345678", { apiKey: "k", circuits, fetchImpl: async () => statusReply.response });
+  assert.equal(status.ok, false);
+  if (!status.ok) assert.match(status.error, /exceeded the size limit/i);
+  assert.equal(statusReply.reads, 2);
+  assert.equal(statusReply.canceled, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+
+  const outageReply = oversizedVideoResponse(503);
+  const outage = await startOwnerVideo({ prompt: "Fixture video" }, { apiKey: "k", circuits, fetchImpl: async () => outageReply.response });
+  assert.equal(outage.ok, false);
+  assert.equal(outageReply.canceled, true);
+  assert.equal(circuits.snapshot(key)?.state, "open", "oversized 5xx still counts as an outage");
 });
 
 test("a video status poll 2xx resolves a half-open video trial on pending, done, unreadable and refused answers", async () => {
