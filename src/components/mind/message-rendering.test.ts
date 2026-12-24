@@ -25,6 +25,7 @@ const hooks = registerHooks({
   },
 });
 const { MemoAnswerTabs, MemoMessageBody, useMessageMediaActions } = await import("./stable-message-body.ts");
+const { MarkdownProse } = await import("./markdown-prose.tsx");
 hooks.deregister();
 installTestDom();
 
@@ -83,5 +84,39 @@ test("AA064 actual visibility-aware workspace hook serializes only visible Data 
     assert.equal(serialized, 1, "Leaving Settings prevents new workspace serialization");
     await act(async () => root.render(createElement(Host, { workspace: second, view: "settings", pane: "data", tick: 17 })));
     assert.equal(serialized, 2);
+  } finally { await act(async () => root.unmount()); container.remove?.(); }
+});
+
+
+test("Chat prose offers destination review while internal links retain their normal target", async () => {
+  const container = document.createElement("div"); document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(createElement(MarkdownProse, { text: "[Trusted](https://actual.invalid/path?token=hidden)", reviewExternalLinks: true })));
+    const link = container.querySelector<HTMLAnchorElement>("a")!;
+    assert.equal(link.getAttribute("href"), "https://actual.invalid/path?token=hidden");
+    const modified = { type: "click", target: link, currentTarget: null, bubbles: true, cancelable: true, defaultPrevented: false, button: 0, ctrlKey: true, stopped: false, nativeEvent: null as unknown, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+    modified.nativeEvent = modified;
+    await act(async () => { link.dispatchEvent(modified as unknown as Event); });
+    assert.equal(modified.defaultPrevented, false, "Modified clicks keep browser behavior");
+    assert.doesNotMatch(container.textContent ?? "", /Review destination before opening/);
+    await act(async () => link.click());
+    assert.match(container.textContent ?? "", /Review destination before opening/);
+    assert.match(container.textContent ?? "", /actual\.invalid/);
+    assert.match(container.textContent ?? "", /query or fragment/);
+    assert.doesNotMatch(container.textContent ?? "", /token=hidden/);
+    await act(async () => root.render(createElement(MarkdownProse, { text: "[Trusted](https://changed.invalid/)", reviewExternalLinks: true })));
+    assert.doesNotMatch(container.textContent ?? "", /Review destination before opening/, "A changed address needs a fresh review");
+    await act(async () => root.render(createElement(MarkdownProse, { text: "[Work](/?section=work&run=fixture)", reviewExternalLinks: true })));
+    assert.equal(container.querySelector<HTMLAnchorElement>("a")?.getAttribute("href"), "/?section=work&run=fixture");
+    assert.doesNotMatch(container.textContent ?? "", /Review destination before opening/);
+    await act(async () => root.render(createElement(MarkdownProse, { text: "[Credential](https://user:secret@host.invalid/path)", reviewExternalLinks: true })));
+    assert.equal(container.querySelector<HTMLAnchorElement>("a")?.getAttribute("href"), null, "Credential links do not expose an active href");
+    await act(async () => container.querySelector<HTMLButtonElement>("button")!.click());
+    assert.match(container.textContent ?? "", /contains credentials/);
+    assert.doesNotMatch(container.textContent ?? "", /user:secret/);
+    await act(async () => root.render(createElement(MarkdownProse, { text: "[Trusted](https://actual.invalid/path)" })));
+    await act(async () => container.querySelector<HTMLAnchorElement>("a")!.click());
+    assert.doesNotMatch(container.textContent ?? "", /Review destination before opening/, "Shared renderer remains opt-in");
   } finally { await act(async () => root.unmount()); container.remove?.(); }
 });

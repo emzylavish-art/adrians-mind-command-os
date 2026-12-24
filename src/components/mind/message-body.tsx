@@ -21,6 +21,7 @@ const HAS_MARKDOWN_IMAGE = /!\[[^\]]*\]\([^)\s]+/;
 const StableMarkdownProse = memo(MarkdownProse);
 type MessageBodyProps = {
   text: string;
+  reviewExternalLinks?: boolean;
   images?: MsgImage[];
   onEditImagine?: (src: string) => void;
   onSaveImage?: (src: string, alt: string) => void;
@@ -30,11 +31,13 @@ type MessageBodyProps = {
 
 function TextWithImages({
   text,
+  reviewExternalLinks,
   onEditImagine,
   onSaveImage,
   onDownloadImage,
 }: {
   text: string;
+  reviewExternalLinks?: boolean;
   onEditImagine?: (src: string) => void;
   onSaveImage?: (src: string, alt: string) => void;
   onDownloadImage?: (src: string, alt: string) => void;
@@ -44,7 +47,7 @@ function TextWithImages({
   let match: RegExpExecArray | null;
   const re = new RegExp(MD_IMAGE.source, "g");
   while ((match = re.exec(text)) !== null) {
-    if (match.index > last) nodes.push(<StableMarkdownProse key={`text-${last}`} text={text.slice(last, match.index)} />);
+    if (match.index > last) nodes.push(<StableMarkdownProse key={`text-${last}`} text={text.slice(last, match.index)} reviewExternalLinks={reviewExternalLinks} />);
     const alt = match[1] || "image";
     const src = match[2]!;
     if (src.startsWith("data:image/") || /^https?:\/\//i.test(src)) {
@@ -63,12 +66,13 @@ function TextWithImages({
     }
     last = match.index + match[0].length;
   }
-  if (last < text.length) nodes.push(<StableMarkdownProse key={`text-${last}`} text={text.slice(last)} />);
+  if (last < text.length) nodes.push(<StableMarkdownProse key={`text-${last}`} text={text.slice(last)} reviewExternalLinks={reviewExternalLinks} />);
   return <div className="space-y-2">{nodes}</div>;
 }
 
 export const MessageBody = memo(function MessageBody({
   text,
+  reviewExternalLinks,
   images,
   onEditImagine,
   onSaveImage,
@@ -76,7 +80,7 @@ export const MessageBody = memo(function MessageBody({
   onFailure,
 }: MessageBodyProps) {
   const imageActions = useMemo(() => Boolean(images?.length) || HAS_MARKDOWN_IMAGE.test(text), [text, images]);
-  return <AnswerBody text={text} images={images} onEditImagine={imageActions ? onEditImagine : undefined} onSaveImage={imageActions ? onSaveImage : undefined} onDownloadImage={imageActions ? onDownloadImage : undefined} onFailure={onFailure} />;
+  return <AnswerBody text={text} reviewExternalLinks={reviewExternalLinks} images={images} onEditImagine={imageActions ? onEditImagine : undefined} onSaveImage={imageActions ? onSaveImage : undefined} onDownloadImage={imageActions ? onDownloadImage : undefined} onFailure={onFailure} />;
 });
 
 export const AnswerTabs = memo(function AnswerTabs(props: MessageBodyProps) {
@@ -90,6 +94,7 @@ export const AnswerTabs = memo(function AnswerTabs(props: MessageBodyProps) {
 
 const AnswerTabsContent = memo(function AnswerTabsContent({
   text,
+  reviewExternalLinks,
   images,
   onEditImagine,
   onSaveImage,
@@ -151,7 +156,7 @@ const AnswerTabsContent = memo(function AnswerTabsContent({
       ) : tab === "images" ? (
         pictures.length ? pictures.map((image, index) => image.dataUrl ? <InlineImage key={index} src={image.dataUrl} alt={image.name || `Image ${index + 1}`} onEditImagine={onEditImagine} onSave={onSaveImage} onDownload={onDownloadImage} /> : <p key={index} className="break-words text-sm text-muted">{image.name || `Image ${index + 1}`} is unavailable on this device.</p>) : <p className="text-sm text-muted">No images were returned with this answer.</p>
       ) : (
-        <AnswerBody text={text} images={images} onEditImagine={onEditImagine} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} onFailure={onFailure} />
+        <AnswerBody text={text} reviewExternalLinks={reviewExternalLinks} images={images} onEditImagine={onEditImagine} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} onFailure={onFailure} />
       )}
       </div>
     </div>
@@ -160,6 +165,7 @@ const AnswerTabsContent = memo(function AnswerTabsContent({
 
 const AnswerBody = memo(function AnswerBody({
   text,
+  reviewExternalLinks,
   images,
   onEditImagine,
   onSaveImage,
@@ -232,12 +238,13 @@ const AnswerBody = memo(function AnswerBody({
           <TextWithImages
             key={index}
             text={block.text}
+            reviewExternalLinks={reviewExternalLinks}
             onEditImagine={onEditImagine}
             onSaveImage={onSaveImage}
             onDownloadImage={onDownloadImage}
           />
         ) : (
-          <StableMarkdownProse key={index} text={block.text} />
+          <StableMarkdownProse key={index} text={block.text} reviewExternalLinks={reviewExternalLinks} />
         ),
       )}
     </div>

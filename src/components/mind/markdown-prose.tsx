@@ -1,9 +1,10 @@
+import { ChatProseLink } from "@/components/mind/chat-prose-link";
 import type { ReactNode } from "react";
 import type { BlockNode, InlineNode } from "@/lib/mind/markdown-safe";
 import { parseMarkdownBlocks } from "@/lib/mind/markdown-safe";
 import { isWorkRunLink } from "@/lib/mind/app-location";
 
-function renderInlines(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
+function renderInlines(nodes: InlineNode[], keyPrefix: string, reviewExternalLinks: boolean): ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (node.type) {
@@ -16,16 +17,19 @@ function renderInlines(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
           </code>
         );
       case "strong":
-        return <strong key={key}>{renderInlines(node.children, key)}</strong>;
+        return <strong key={key}>{renderInlines(node.children, key, reviewExternalLinks)}</strong>;
       case "em":
-        return <em key={key}>{renderInlines(node.children, key)}</em>;
+        return <em key={key}>{renderInlines(node.children, key, reviewExternalLinks)}</em>;
       case "link":
         if (!node.href) {
           return (
             <span key={key} className="md-link-inert" title="Blocked link scheme">
-              {renderInlines(node.children, key)}
+              {renderInlines(node.children, key, reviewExternalLinks)}
             </span>
           );
+        }
+        if (reviewExternalLinks && /^https?:\/\//i.test(node.href)) {
+          return <ChatProseLink key={`${key}:${node.href}`} href={node.href}>{renderInlines(node.children, key, reviewExternalLinks)}</ChatProseLink>;
         }
         return (
           <a
@@ -35,7 +39,7 @@ function renderInlines(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
             target={isWorkRunLink(node.href) ? undefined : "_blank"}
             rel="noopener noreferrer"
           >
-            {renderInlines(node.children, key)}
+            {renderInlines(node.children, key, reviewExternalLinks)}
           </a>
         );
       default:
@@ -44,28 +48,28 @@ function renderInlines(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
   });
 }
 
-function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
+function renderBlocks(blocks: BlockNode[], keyPrefix = "b", reviewExternalLinks = false): ReactNode[] {
   return blocks.map((block, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (block.type) {
       case "paragraph":
         return (
           <p key={key} className="md-p">
-            {renderInlines(block.children, key)}
+            {renderInlines(block.children, key, reviewExternalLinks)}
           </p>
         );
       case "heading": {
         const Tag = `h${block.level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
         return (
           <Tag key={key} className={`md-h md-h${block.level}`}>
-            {renderInlines(block.children, key)}
+            {renderInlines(block.children, key, reviewExternalLinks)}
           </Tag>
         );
       }
       case "blockquote":
         return (
           <blockquote key={key} className="md-quote">
-            {renderBlocks(block.children, key)}
+            {renderBlocks(block.children, key, reviewExternalLinks)}
           </blockquote>
         );
       case "list": {
@@ -73,7 +77,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
         return (
           <ListTag key={key} className={block.ordered ? "md-ol" : "md-ul"}>
             {block.items.map((item, j) => (
-              <li key={`${key}-i${j}`}>{renderInlines(item, `${key}-i${j}`)}</li>
+              <li key={`${key}-i${j}`}>{renderInlines(item, `${key}-i${j}`, reviewExternalLinks)}</li>
             ))}
           </ListTag>
         );
@@ -85,7 +89,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
               <thead>
                 <tr>
                   {block.headers.map((h, j) => (
-                    <th key={`${key}-h${j}`}>{renderInlines(h, `${key}-h${j}`)}</th>
+                    <th key={`${key}-h${j}`}>{renderInlines(h, `${key}-h${j}`, reviewExternalLinks)}</th>
                   ))}
                 </tr>
               </thead>
@@ -93,7 +97,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
                 {block.rows.map((row, r) => (
                   <tr key={`${key}-r${r}`}>
                     {row.map((cell, c) => (
-                      <td key={`${key}-r${r}-c${c}`}>{renderInlines(cell, `${key}-r${r}-c${c}`)}</td>
+                      <td key={`${key}-r${r}-c${c}`}>{renderInlines(cell, `${key}-r${r}-c${c}`, reviewExternalLinks)}</td>
                     ))}
                   </tr>
                 ))}
@@ -116,8 +120,8 @@ function renderBlocks(blocks: BlockNode[], keyPrefix = "b"): ReactNode[] {
 }
 
 /** Presentational safe Markdown prose — no dangerouslySetInnerHTML. */
-export function MarkdownProse({ text }: { text: string }) {
+export function MarkdownProse({ text, reviewExternalLinks = false }: { text: string; reviewExternalLinks?: boolean }) {
   const blocks = parseMarkdownBlocks(text);
   if (blocks.length === 0) return null;
-  return <div className="md-prose">{renderBlocks(blocks)}</div>;
+  return <div className="md-prose">{renderBlocks(blocks, "b", reviewExternalLinks)}</div>;
 }

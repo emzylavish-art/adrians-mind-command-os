@@ -704,7 +704,7 @@ export function ChatPane({
             return (
             <article key={msg.id} id={"message-" + msg.id} tabIndex={-1} className={`turn w-full max-w-none px-1 py-2 text-sm ${msg.role === "user" ? "turn-user" : "turn-assistant"}`}>
               <p className="mb-1 text-xs text-muted">{msg.role === "user" ? "You" : [msg.provider, msg.model].filter(Boolean).join(" · ") || "Assistant · model unreported"} · {stamp(msg.at)}</p>
-              {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void copyReply(msg.id, "partial", msg.partialReply!); }}>{copiedReply?.id === msg.id && copiedReply.kind === "partial" ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
+              {msg.partialReply ? <details className="mb-3 rounded-panel border border-line p-3" open><summary>Incomplete response · not included as a completed answer</summary><MessageBody text={msg.partialReply} reviewExternalLinks /><button type="button" className="min-h-11 px-3 text-xs" onClick={() => { void copyReply(msg.id, "partial", msg.partialReply!); }}>{copiedReply?.id === msg.id && copiedReply.kind === "partial" ? "Copied incomplete response" : "Copy incomplete response"}</button></details> : null}
               {msg.delivery && !(busy && msg.delivery === "submitted" && last?.id === msg.id) && (
                 <p className="mb-1 text-xs text-muted" role="status">
                   {msg.deliveryRoute && <span>Requested {msg.deliveryRoute.provider} · {msg.deliveryRoute.model ?? msg.deliveryRoute.tier}. </span>}
@@ -727,7 +727,7 @@ export function ChatPane({
                 </form>
               ) : (
                 <>
-                  {msg.role === "assistant" ? <AnswerTabs text={msg.content} images={msg.images} onEditImagine={(src) => onEditImagine(src)} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} /> : <MessageBody text={msg.content} images={msg.images} onEditImagine={(src) => onEditImagine(src)} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} />}
+                  {msg.role === "assistant" ? <AnswerTabs reviewExternalLinks text={msg.content} images={msg.images} onEditImagine={(src) => onEditImagine(src)} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} /> : <MessageBody text={msg.content} images={msg.images} onEditImagine={(src) => onEditImagine(src)} onSaveImage={onSaveImage} onDownloadImage={onDownloadImage} />}
                   {msg.role === "assistant" && msg.model === "local-tool" && workspaceCards?.(msg.content)}
                   {msg.videoUrl ? <video className="owner-video mt-2" src={msg.videoUrl} controls playsInline preload="metadata" /> : null}
                 </>
@@ -736,7 +736,7 @@ export function ChatPane({
                 <details className="mt-2 text-xs text-muted">
                   <summary className="w-fit cursor-pointer py-2">Response details</summary>
                   <div className="grid min-w-0 gap-2 pl-3">
-              {msg.replyVersions && msg.replyVersions.length > 1 ? <details className="mb-2 text-sm"><summary>Answer versions ({msg.replyVersions.length})</summary><label>Use version <select className="min-h-11 border border-line rounded-panel bg-surface px-2" aria-label="Answer version" value={msg.selectedReplyVersionId} disabled={busy} onChange={(event) => onReplyVersion?.(msg.id, event.target.value)}>{msg.replyVersions.map((version, index) => <option key={version.id} value={version.id}>{index + 1} · {version.provider ?? version.model ?? "Provider unreported"} · {stamp(version.at)}</option>)}</select></label><div className="mt-2 grid gap-3 md:grid-cols-2">{msg.replyVersions.map((version, index) => <details key={version.id} className="rounded-panel border border-line p-2"><summary>Compare version {index + 1}</summary><MessageBody text={version.content} /></details>)}</div></details> : null}
+              {msg.replyVersions && msg.replyVersions.length > 1 ? <details className="mb-2 text-sm"><summary>Answer versions ({msg.replyVersions.length})</summary><label>Use version <select className="min-h-11 border border-line rounded-panel bg-surface px-2" aria-label="Answer version" value={msg.selectedReplyVersionId} disabled={busy} onChange={(event) => onReplyVersion?.(msg.id, event.target.value)}>{msg.replyVersions.map((version, index) => <option key={version.id} value={version.id}>{index + 1} · {version.provider ?? version.model ?? "Provider unreported"} · {stamp(version.at)}</option>)}</select></label><div className="mt-2 grid gap-3 md:grid-cols-2">{msg.replyVersions.map((version, index) => <details key={version.id} className="rounded-panel border border-line p-2"><summary>Compare version {index + 1}</summary><MessageBody text={version.content} reviewExternalLinks /></details>)}</div></details> : null}
               {msg.contextReceipt && ("version" in msg.contextReceipt ? <ContextReceiptDetails receipt={msg.contextReceipt} /> :
                 <details><summary>Conversation context</summary><p>{msg.contextReceipt.includedMessages} of {msg.contextReceipt.availableMessages} messages included, {msg.contextReceipt.omittedMessages} omitted.</p>
                   {msg.contextReceipt.imageWarnings.map((warning, index) => <p key={index}>{warning}</p>)}</details>)}
@@ -834,7 +834,7 @@ export function ChatPane({
           {busy && liveText && (
             <article className="turn turn-assistant w-full max-w-none px-1 py-2 text-sm">
               <p className="mb-1 text-xs text-muted">{modelTier} · writing</p>
-              <div className="chat-live-answer"><MessageBody text={liveText} /></div>
+              <div className="chat-live-answer"><MessageBody text={liveText} reviewExternalLinks /></div>
             </article>
           )}
           {busy && !liveText && toolTimeline.length === 0 && (
