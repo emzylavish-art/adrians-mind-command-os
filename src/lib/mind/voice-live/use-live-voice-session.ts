@@ -31,7 +31,7 @@ import { readStoredVolume } from "./speaker-gain.ts";
 
 function getSafeLocalStorage(): Storage | null {
   try {
-    return getSafeLocalStorage();
+    return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
     return null;
   }
@@ -189,6 +189,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   const end = useCallback(() => {
     sessionRef.current?.end("Live voice ended.");
+    sessionRef.current?.speaker.setMuted(false);
     setSpeakerMuted(false);
     setNegotiatedWireSampleRate(null);
     setState((prev) => ({ ...OFF_STATE, modeBadge: prev.modeBadge, error: null }));
@@ -325,6 +326,8 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   }, [end]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    configCoordinatorRef.current = createSessionConfigCoordinator();
     const onVis = () => {
       if (document.visibilityState === "hidden" && sessionRef.current?.isActive) {
         sessionRef.current.end();

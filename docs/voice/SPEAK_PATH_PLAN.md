@@ -3853,3 +3853,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 398.3 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.5 ms).
 - **Honest scope note**: Cycle 575 verification ran locally on Node TypeScript unit tests, local `ws_server.py --real-local` loopback tests (PiperTTS + local server), and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25.4% < 90%; not pushed).
+
+### Cycle 576 — Harden Voice-Live Hook, Speaker-Gain & Connect-Timeout Guards (2026-12-24)
+- **Audit scope**: audited `src/lib/mind/voice-live/use-live-voice-session.ts`, `speaker-gain.ts`, `connect-timeout.ts`, `barge-in.ts`, `bar-state.ts`, `occupancy.ts`, `spam-guard.ts`, and `types.ts` (latter 5 verified clean).
+- **Fixes**:
+  1. `src/lib/mind/voice-live/use-live-voice-session.ts`: fixed infinite recursion in `getSafeLocalStorage()` (was calling itself until `RangeError` and always returning `null`, breaking persistence for volume, pipelineMode, pipecatWsUrl, wireSampleRate, and voiceId); fixed React 18+ StrictMode remount lifecycle by resetting `mountedRef.current = true` and recreating `configCoordinatorRef.current` in the lifecycle `useEffect`; synced `sessionRef.current?.speaker.setMuted(false)` inside `end()` so speaker GainNode mute state stays aligned with UI state.
+  2. `src/lib/mind/voice-live/speaker-gain.ts`: capped `playPcm16Base64()` sample rate at `MAX_SPEAKER_SAMPLE_RATE` (384 kHz, falling back to 24 kHz) to prevent Web Audio `NotSupportedError`; wrapped `decodeBase64()` in `try/catch` with string/length guards so malformed WS frames return cleanly instead of rejecting; coerced `setMuted()` with `Boolean(next)`.
+  3. `src/lib/mind/voice-live/connect-timeout.ts`: clamped `withTimeout()` finite timer delays to `MAX_TIMEOUT_MS` (2,147,483,647 ms) to prevent 32-bit `setTimeout` overflow to 1 ms; attached `.catch(() => undefined)` on pre-aborted `AbortSignal` early return to prevent unhandled promise rejections.
+- **Tests**:
+  - Added regression tests in `speaker-gain.test.ts` and `connect-timeout.test.ts`.
+  - 12 `src/lib/mind/voice-live/*.test.ts` unit suites: **70/70 passed in 415 ms** (0 failures, 0 skips).
+  - `pipecat-session.test.ts` (unit + live `ws_server.py --real-local` loopback): **27/27 passed in 16,028 ms** (0 failures, 0 skips).
+  - `transport-selector.test.ts` (unit + live `ws_server.py --real-local --hands-free` loopback): **46/46 passed in 51231 ms** (0 failures, 0 skips).
+  - Total `src/lib/mind/voice-live/*.test.ts` coverage: **143/143 passed** (0 failures, 0 skips).
+  - `npx tsc --noEmit` on touched files: **0 errors**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 395.1 ms, `pipecat_ws`: 17.0 ms, `whisper_loop`: 4.9 ms, `xai_realtime`: 4.0 ms, `whisper_loop_fast`: 105.8 ms).
+- **Honest scope note**: Cycle 576 verification ran locally on Node TypeScript unit tests, local `ws_server.py --real-local` loopback tests (PiperTTS + local server), `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25.7% < 90%; not pushed).

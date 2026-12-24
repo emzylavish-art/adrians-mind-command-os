@@ -50,4 +50,25 @@ describe("connect-timeout", () => {
       (err: unknown) => err instanceof Error && err.message === "boom",
     );
   });
+
+  it("clamps >32-bit timeout delays instead of overflowing to 1 ms and suppresses pre-aborted rejections", async () => {
+    // Delays > 2_147_483_647 ms would overflow setTimeout to 1 ms without clamping.
+    const val = await withTimeout(
+      new Promise<number>((r) => setTimeout(() => r(99), 20)),
+      3_000_000_000,
+      "ws",
+      "ws hung",
+    );
+    assert.equal(val, 99);
+
+    // Pre-aborted signal with a rejecting promise must not trigger unhandledRejection.
+    const ac = new AbortController();
+    ac.abort();
+    const lateReject = new Promise<void>((_, rej) => setTimeout(() => rej(new Error("late")), 5));
+    await assert.rejects(
+      () => withTimeout(lateReject, 5_000, "mint", "mint hung", ac.signal),
+      (err: unknown) => isAbortError(err),
+    );
+    await new Promise((r) => setTimeout(r, 15));
+  });
 });

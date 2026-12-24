@@ -8,6 +8,7 @@ import { sharedAudioOutput } from "../voice/audio-output.ts";
 import { REALTIME_SAMPLE_RATE } from "../voice/realtime-session.ts";
 
 export const SPEAKER_VOLUME_KEY = "amcos.voice.output.volume.v1";
+export const MAX_SPEAKER_SAMPLE_RATE = 384_000;
 
 export function readStoredVolume(storage?: Pick<Storage, "getItem"> | null): number {
   try {
@@ -30,14 +31,18 @@ export function writeStoredVolume(volume: number, storage?: Pick<Storage, "setIt
   return v;
 }
 
-function decodeBase64(b64: string): Uint8Array {
-  if (typeof atob === "function") {
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+function decodeBase64(b64: string): Uint8Array | null {
+  try {
+    if (typeof atob === "function") {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    return Uint8Array.from(Buffer.from(b64, "base64"));
+  } catch {
+    return null;
   }
-  return Uint8Array.from(Buffer.from(b64, "base64"));
 }
 
 export class LiveSpeakerGain {
@@ -82,8 +87,9 @@ export class LiveSpeakerGain {
   }
 
   setMuted(next: boolean) {
-    this.muted = next;
-    if (this.gain) this.gain.gain.value = next ? 0 : this.volume;
+    const muted = Boolean(next);
+    this.muted = muted;
+    if (this.gain) this.gain.gain.value = muted ? 0 : this.volume;
   }
 
   toggleMute() {
@@ -128,7 +134,9 @@ export class LiveSpeakerGain {
   }
 
   async playPcm16Base64(b64: string, sampleRate: number = REALTIME_SAMPLE_RATE) {
-    if (!b64) return;
+    if (typeof b64 !== "string" || !b64) return;
+    const bytes = decodeBase64(b64);
+    if (!bytes || bytes.byteLength < 2) return;
     const myGen = this.playGen;
     const { ctx, gain } = this.ensure();
     if (ctx.state === "suspended") {
@@ -137,12 +145,13 @@ export class LiveSpeakerGain {
     // Barge-in interrupt() or dispose() occurred while waiting for AudioContext.resume().
     if (this.playGen !== myGen || this.ctx !== ctx || ctx.state === "closed") return;
 
-    const bytes = decodeBase64(b64);
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 2));
     if (!samples.length) return;
     const rate =
-      Number.isFinite(sampleRate) && sampleRate >= 8_000 ? sampleRate : REALTIME_SAMPLE_RATE;
+      Number.isFinite(sampleRate) && sampleRate >= 8_000 && sampleRate <= MAX_SPEAKER_SAMPLE_RATE
+        ? sampleRate
+        : REALTIME_SAMPLE_RATE;
     const buffer = ctx.createBuffer(1, samples.length, rate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++) channel[i] = samples[i]! / 32768;

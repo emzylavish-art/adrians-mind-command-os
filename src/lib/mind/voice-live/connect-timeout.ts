@@ -4,6 +4,7 @@ export const MIC_PROBE_TIMEOUT_MS = 8_000;
 export const MINT_TIMEOUT_MS = 10_000;
 export const WS_OPEN_TIMEOUT_MS = 10_000;
 export const MIC_START_TIMEOUT_MS = 8_000;
+export const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export class ConnectTimeoutError extends Error {
   readonly phase: "mic" | "mint" | "ws" | "mic-start";
@@ -23,6 +24,7 @@ export function withTimeout<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
+      void promise.catch(() => undefined);
       reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
       return;
     }
@@ -51,7 +53,7 @@ export function withTimeout<T>(
       settleReject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
     };
     if (ms !== Number.POSITIVE_INFINITY) {
-      const delayMs = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+      const delayMs = Number.isFinite(ms) ? Math.min(MAX_TIMEOUT_MS, Math.max(0, ms)) : 0;
       timer = setTimeout(() => {
         settleReject(new ConnectTimeoutError(phase, message));
       }, delayMs);
