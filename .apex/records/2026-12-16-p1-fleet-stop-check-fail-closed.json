@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "objective": "Keep durable Fleet external dispatch fail-closed when an emergency-stop read throws, without leaking an unresolved pre-dispatch claim.",
+  "constraints": "Continue on dashboard/evolution-5h from synchronized origin/dashboard/evolution-5h at 44d638b3bd2aa6fddae19f75ab8f1beaa02fc9cd. Preserve owner-transaction claim semantics, exact approvals, stop policy, tool allowlists, external outcome fencing, and concurrency accounting. A stop check that does not confirm off must never call the adapter. Do not add providers, credentials, paid services, schema migrations, or provider settings. Do not merge or deploy.",
+  "sourceOfTruth": "src/lib/mind/fleet-external.ts runExternalFleetStep() checks the stop state before creating a durable claim and once more after claim immediately before the adapter call. The first thrown read currently escapes before a claim; the second thrown read escapes after the durable externalOperation has been marked dispatching, leaving an unresolved run although execute() was never called. Existing coverage is in src/lib/mind/fleet-external.test.ts; runtime semantics are documented in docs/AGENT_EXECUTION_CONTRACTS.md.",
+  "scope": "Catch exceptions from both emergency-stop reads. If the initial read fails, return a clear fail-closed error without creating a claim. If the final pre-dispatch read fails, treat it as a verified no-dispatch by this control flow, persist the existing canceled/known-not-sent transition, and never invoke the external adapter. Preserve current behavior for stop states on/unknown and all post-dispatch unknown-outcome handling. Add deterministic tests and document the rule.",
+  "acceptanceCriteria": [
+    "A thrown initial stop read returns a safe refusal and creates no external operation or provider dispatch.",
+    "A thrown final stop read after a durable claim prevents adapter invocation and persists a terminal canceled run with external operation state not_sent, not dispatching/unknown.",
+    "The post-claim failure releases unresolved capacity because no adapter call occurred, while preserving the exact run and one-use approval semantics already consumed by the durable claim.",
+    "Existing returned on/unknown stop states and actual post-dispatch unknown outcomes retain their current fail-closed behavior.",
+    "Regression tests use only deterministic fake SQL/dependencies and invoke no provider or external service; docs describe the thrown-stop boundary.",
+    "Run focused external Fleet tests, scoped TypeScript, targeted lint, architecture/APEX checks, staged APEX guard, and push to dashboard/evolution-5h. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "Both thrown stop reads now fail closed. An initial read exception returns without mutating the owner snapshot; a final pre-adapter read exception is treated as a known no-dispatch and settles the durable operation as canceled/not_sent, clearing the unresolved capacity claim without invoking the adapter. Returned on/unknown states and post-adapter unknown outcomes remain unchanged. Added deterministic regression coverage and documented the boundary.",
+    "files": [
+      "src/lib/mind/fleet-external.ts",
+      "src/lib/mind/fleet-external.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md"
+    ]
+  },
+  "verification": [
+    "FAIL THEN FIXED — The two added exception regressions failed on baseline code: the initial stop exception escaped runExternalFleetStep, and the final pre-dispatch stop exception escaped after the durable claim was saved. After the fix, both tests pass without calling the adapter. The first initial-state assertion compared a JSON-persisted clone against an object containing explicit undefined optionals; it was corrected to compare serialized owner snapshots, then passed.",
+    "PASS — Focused regression batch across fleet-external.test.ts, fleet-dispatch.test.ts, and fleet-claim-fence.test.ts: 57/57 tests passed, including thrown initial/final stop reads, returned on/unknown states, the final not-sent capacity-release assertion, and existing post-dispatch unknown-outcome protections.",
+    "PASS — Scoped TypeScript compiler-API check for fleet-external.ts and fleet-external.test.ts plus imported dependencies: no diagnostics.",
+    "PASS — npx eslint src/lib/mind/fleet-external.ts src/lib/mind/fleet-external.test.ts completed with exit 0.",
+    "PASS — npm run check:architecture completed with ok=true and zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
+    "PASS — npm run build completed client and SSR/Nitro bundles and copied PGlite assets; exit 0. Existing non-fatal bundler warnings (externalized Node imports, chunk sizes, PGlite eval, dynamic imports, module directives, and plugin timing) remain.",
+    "PASS — git diff --check passed and the temporary TypeScript test loader was removed.",
+    "PENDING — Pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the final remote head. No merge or deployment."
+  ],
+  "risks": "A stop read exception after claim means no adapter invocation has happened because the read precedes execute(). Converting that path to not_sent is therefore safe under this control flow. Failures of the database transaction that persists the terminal transition remain separately conservative: if the database cannot save, the durable claim may still require reconciliation. No real provider or hosted-worker behavior is asserted.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "implementation-and-verification-passed-awaiting-apex-push",
+    "lastSuccessfulAction": "The corrected stop-exception regression batch passed 57/57 across three Fleet files; scoped TypeScript, targeted ESLint, architecture, APEX skill, production build, and diff checks passed.",
+    "lastFailedAction": "The initial baseline regression correctly exposed both escaping stop-read exceptions. A subsequent snapshot assertion first failed because JSON persistence omits explicit undefined optionals; the assertion was corrected to compare serialized snapshots, and the new focused regressions then passed.",
+    "nextAction": "Stage the exact code, test, documentation, and APEX evidence files; pass npm run apex:guard; commit and push only to dashboard/evolution-5h; fetch and verify the final remote head. Do not merge or deploy."
+  }
+}

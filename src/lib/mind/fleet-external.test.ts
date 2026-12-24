@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import type { Workspace } from "./types.ts";
-import { addCustomAgent, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, tickFleet, type AgentRun } from "./fleet.ts";
+import { addCustomAgent, agentRunCapacity, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, tickFleet, type AgentRun } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { runExternalFleetStep, type ExternalFleetOutcome } from "./fleet-external.ts";
 import { preserveServerRunAuthority } from "./store.ts";
@@ -320,10 +320,68 @@ test("an unknown external outcome is retained and never replayed on another deli
   assert.equal(called, 1);
 });
 
-test("a stop raised between durable claim and dispatch prevents the external call", async () => {
+test("an initial stop-check exception refuses dispatch without creating a claim", async () => {
+  const ws = prepared(); const db = database(ws); let called = 0;
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW,
+    stop: async () => { throw new Error("Synthetic stop read failure"); },
+    execute: async () => { called++; return success; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /emergency stop|could not be verified/i);
+  assert.equal(called, 0);
+  assert.equal(JSON.stringify(db.read()), JSON.stringify(ws), "a failed initial stop check must not mutate the owner snapshot");
+});
+
+test("a final stop-check exception settles the durable claim as known not-sent", async () => {
   const ws = prepared(); const db = database(ws); let checks = 0; let called = 0;
-  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), { now: () => NOW, stop: async () => ++checks === 1 ? "off" : "on", execute: async () => { called++; return success; } });
-  assert.equal(called, 0); assert.equal(result.ok, false); assert.equal(db.read().runs[0]!.state, "canceled");
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW,
+    stop: async () => {
+      if (++checks === 1) return "off";
+      throw new Error("Synthetic stop read failure");
+    },
+    execute: async () => { called++; return success; },
+  });
+  assert.equal(checks, 2);
+  assert.equal(called, 0);
+  assert.equal(result.ok, false);
+  assert.equal(result.run?.state, "canceled");
+  assert.equal(result.run?.externalOperation?.state, "not_sent");
+  assert.equal(result.run?.stopDispatchOutcome, "not_dispatched");
+  assert.equal(result.run ? hasUnresolvedRunOutcome(result.run) : true, false);
+  assert.equal(agentRunCapacity(db.read(), ws.runs[0]!.agentId, NOW).active, 0, "the known no-dispatch outcome releases the active-run slot");
+  assert.equal(db.read().runs[0]!.externalOperation?.state, "not_sent");
+  assert.equal(db.read().runs[0]!.pendingApproval, undefined, "the one-use authorization remains consumed by the durable claim");
+});
+
+test("a non-off final stop state prevents dispatch and settles the claim as not-sent", async () => {
+  for (const finalState of ["on", "unknown"] as const) {
+    const ws = prepared(); const db = database(ws); let checks = 0; let called = 0;
+    const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+      now: () => NOW,
+      stop: async () => ++checks === 1 ? "off" : finalState,
+      execute: async () => { called++; return success; },
+    });
+    assert.equal(called, 0, finalState);
+    assert.equal(result.ok, false, finalState);
+    assert.equal(db.read().runs[0]!.state, "canceled", finalState);
+    assert.equal(db.read().runs[0]!.externalOperation?.state, "not_sent", finalState);
+    assert.equal(hasUnresolvedRunOutcome(db.read().runs[0]!), false, finalState);
+  }
+});
+
+test("an unknown initial stop read refuses without creating a durable claim", async () => {
+  const ws = prepared(); const db = database(ws); let called = 0;
+  const result = await runExternalFleetStep(db.sql, "owner-a", input(ws), {
+    now: () => NOW,
+    stop: async () => "unknown",
+    execute: async () => { called++; return success; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(called, 0);
+  assert.equal(db.read().runs[0]!.externalOperation, undefined);
+  assert.equal(JSON.stringify(db.read()), JSON.stringify(ws));
 });
 
 test("cancellation after dispatch remains canceled while preserving the confirmed external receipt", async () => {

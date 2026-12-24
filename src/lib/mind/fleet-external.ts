@@ -63,7 +63,11 @@ export async function runExternalFleetStep(
   },
 ): Promise<ExternalFleetResult> {
   if (!ownerId || !input.runId || !input.approvalId) return { ok: false, error: "Select a saved run and its exact authorization." };
-  if (await deps.stop() !== "off") return { ok: false, error: "Emergency stop is on or cannot be verified. Nothing was dispatched." };
+  try {
+    if (await deps.stop() !== "off") return { ok: false, error: "Emergency stop is on or cannot be verified. Nothing was dispatched." };
+  } catch {
+    return { ok: false, error: "Emergency stop could not be verified. Nothing was dispatched." };
+  }
   const now = deps.now ?? (() => new Date().toISOString());
   const at = now();
   type Claim = { snapshot: Workspace; original: AgentRun; operationId: string; request: ExternalFleetRequest };
@@ -99,7 +103,9 @@ export async function runExternalFleetStep(
   if (!("request" in claim)) return claim;
 
   // Recheck cancellation and stop after the claim is durable, immediately before dispatch.
-  const stopped = await deps.stop() !== "off";
+  // A read error fails closed; execute() has not run yet, so this remains a known no-dispatch.
+  let stopped = true;
+  try { stopped = await deps.stop() !== "off"; } catch { /* fail closed before adapter invocation */ }
   const ready = await updateOwnerWorkspace(sql, ownerId, current => {
     const run = current.runs.find(item => item.id === input.runId);
     const allowed = !stopped && !current.halted && run?.state === "running" && run.externalOperation?.id === claim.operationId && run.externalOperation.state === "dispatching";
