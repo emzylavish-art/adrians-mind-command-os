@@ -44,7 +44,7 @@ export function getResourceOperationEvidence(operation: ResourceUsageOperation):
 export type ResourceUsageWindow = 7 | 30 | 90 | "all";
 
 export function describeResourceUsageWindow(window: ResourceUsageWindow): string {
-  return window === "all" ? "all returned records" : `the last ${window} days`;
+  return window === "all" ? "all loaded records" : `the last ${window} days`;
 }
 
 export type ResourceOperationFilters = { provider?: string; status?: string; query?: string; evidence?: "all" | "unknown-cost" | "unknown-tokens" };

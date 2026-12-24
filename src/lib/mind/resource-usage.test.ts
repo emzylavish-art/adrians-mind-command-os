@@ -14,7 +14,7 @@ const records = [
 describe("resource usage evidence", () => {
   it("filters rolling windows inclusively and leaves the all-record view bounded by its caller", () => {
     assert.equal(describeResourceUsageWindow(30), "the last 30 days");
-    assert.equal(describeResourceUsageWindow("all"), "all returned records");
+    assert.equal(describeResourceUsageWindow("all"), "all loaded records");
     assert.deepEqual(filterResourceOperations(records, 7, now).map((row) => row.id), ["edge", "recent"]);
     assert.deepEqual(filterResourceOperations(records, 30, now).map((row) => row.id), ["edge", "recent", "old"]);
     assert.deepEqual(filterResourceOperations(records, "all", now).map((row) => row.id), records.map((row) => row.id));

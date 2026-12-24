@@ -8,6 +8,10 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
   const [policy, setPolicy] = useState<ResourcePolicy | null>(null);
   const [revision, setRevision] = useState(0);
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMoreOperations, setHasMoreOperations] = useState(false);
+  const [loadingOlderOperations, setLoadingOlderOperations] = useState(false);
+  const [ledgerNotice, setLedgerNotice] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const [prices, setPrices] = useState("{}");
@@ -63,18 +67,63 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
   const load = useCallback(async () => {
     if (!ownerKey) return;
     const generation = ++epoch.current;
+    setLoadingOlderOperations(false);
     setPending(true); setNotice("");
     try {
       const response = await fetch("/api/mind/resources", { credentials: "include", headers: headers() });
       const result = await response.json();
       if (generation !== epoch.current) return;
-      if (!response.ok || !result.ok) throw new Error(result.error || "Spending policy could not be loaded.");
+      if (!response.ok || !result.ok || !Array.isArray(result.operations) || typeof result.hasMore !== "boolean" || (result.hasMore && typeof result.nextCursor !== "string")) {
+        throw new Error(result.error || "Spending policy could not be loaded.");
+      }
       const loaded = readResourcePolicy(result.policy);
-      setPolicy(loaded); setPrices(JSON.stringify(loaded.prices, null, 2)); setRevision(result.revision); setOperations(result.operations ?? []);
+      setPolicy(loaded);
+      setPrices(JSON.stringify(loaded.prices, null, 2));
+      setRevision(result.revision);
+      setOperations(result.operations);
+      setNextCursor(typeof result.nextCursor === "string" ? result.nextCursor : null);
+      setHasMoreOperations(result.hasMore === true);
+      setLedgerNotice("");
     } catch (error) { if (generation === epoch.current) setNotice(error instanceof Error ? error.message : "Spending policy unavailable."); }
     finally { if (generation === epoch.current) setPending(false); }
   }, [headers, ownerKey]);
-  useEffect(() => { setPolicy(null); setOperations([]); setNotice(""); setPrices("{}"); if (ownerKey) void load(); return () => { epoch.current += 1; }; }, [ownerKey, load]);
+  async function loadOlderOperations() {
+    if (!ownerKey || !nextCursor || loadingOlderOperations) return;
+    const generation = epoch.current;
+    const cursor = nextCursor;
+    setLoadingOlderOperations(true);
+    setLedgerNotice("");
+    try {
+      const params = new URLSearchParams({ before: cursor });
+      const response = await fetch(`/api/mind/resources?${params}`, { credentials: "include", headers: headers() });
+      const result = await response.json();
+      if (!response.ok || !result.ok || !Array.isArray(result.operations) || typeof result.hasMore !== "boolean" || (result.hasMore && typeof result.nextCursor !== "string")) {
+        throw new Error(result.error || "Older operation records could not be loaded.");
+      }
+      if (generation !== epoch.current) return;
+      setOperations((current) => {
+        const seen = new Set(current.map((operation) => operation.operation_id));
+        return [...current, ...result.operations.filter((operation: Operation) => !seen.has(operation.operation_id))];
+      });
+      setNextCursor(typeof result.nextCursor === "string" ? result.nextCursor : null);
+      setHasMoreOperations(result.hasMore);
+    } catch (error) {
+      if (generation === epoch.current) setLedgerNotice(error instanceof Error ? error.message : "Older operation records could not be loaded.");
+    } finally {
+      if (generation === epoch.current) setLoadingOlderOperations(false);
+    }
+  }
+  useEffect(() => {
+    setPolicy(null);
+    setOperations([]);
+    setNextCursor(null);
+    setHasMoreOperations(false);
+    setLedgerNotice("");
+    setNotice("");
+    setPrices("{}");
+    if (ownerKey) void load();
+    return () => { epoch.current += 1; };
+  }, [ownerKey, load]);
   async function save() {
     if (!policy || pending || pricingError) return;
     const generation = epoch.current;
@@ -117,7 +166,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
               setProviderFilter("");
               setStatusFilter("");
             }}>
-              <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option><option value="all">All returned records</option>
+              <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option><option value="all">All loaded records</option>
             </select>
           </label>
           <label className="flex min-h-11 items-center gap-2">Rows shown
@@ -154,16 +203,16 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
           {evidenceFilter !== "all" ? <button type="button" className="min-h-11 rounded-panel bg-surface-2 px-3 text-sm" aria-label="Clear usage evidence filter" onClick={() => setEvidenceFilter("all")}>{evidenceFilter === "unknown-cost" ? "Unknown estimated cost" : "Unknown token counts"} ×</button> : null}
           {operationSearch.trim() ? <button type="button" className="min-h-11 rounded-panel bg-surface-2 px-3 text-sm" aria-label="Clear operation search" onClick={() => setOperationSearch("")}>Search: {operationSearch.trim()} ×</button> : null}
         </div> : null}
-        <p role="status" aria-live="polite" className="text-xs text-muted">Showing {Math.min(rowLimit, visibleOperations.length)} of {visibleOperations.length} matching operations for {describeResourceUsageWindow(usageWindow)} below. CSV exports all matches.</p>
-        <p className="text-xs text-muted">Summarizes {usageSummary.operationCount} matching operations from at most the 100 newest records returned by the server. Not a complete history or verified invoice. CSV costs are exact micro-USD values; import high-digit values as text in spreadsheets to preserve precision. Unknown fields are marked unknown.</p>
+        <p role="status" aria-live="polite" className="text-xs text-muted">Showing {Math.min(rowLimit, visibleOperations.length)} of {visibleOperations.length} matching loaded operations for {describeResourceUsageWindow(usageWindow)} below. CSV exports all loaded matches.</p>
+        <p className="text-xs text-muted">Summarizes {usageSummary.operationCount} matching operations across {operations.length} loaded ledger rows, fetched in pages of up to 100. {hasMoreOperations ? "Older operation pages are available below." : "No older page is currently available."} This is not a complete provider history or verified invoice. CSV costs are exact micro-USD values; import high-digit values as text in spreadsheets to preserve precision. Unknown fields are marked unknown.</p>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={!visibleOperations.length} onClick={downloadUsageCsv}>Download {visibleOperations.length} matching records as CSV</button>
+          <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={!visibleOperations.length} onClick={downloadUsageCsv}>Download {visibleOperations.length} matching loaded records as CSV</button>
         </div>
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Reported tokens</p><strong>{usageSummary.reportedTokenCount.toLocaleString()}</strong><p>{usageSummary.reportedTokenOperations} operations with complete token counts · {usageSummary.unknownTokenCount} unknown</p></article>
           <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Estimated cost</p><strong>{formatResourceUsdMicros(usageSummary.estimatedUsdMicros)}</strong><p>{usageSummary.estimatedOperationCount} priced or free operations · {usageSummary.unknownEstimateCount} unknown</p></article>
           <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Calculated cost</p><strong>{formatResourceUsdMicros(usageSummary.calculatedUsdMicros)}</strong><p>{usageSummary.calculatedOperationCount} operations with a calculated value · provider billing unverified</p></article>
-          <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Provider operations</p><strong>{usageSummary.operationCount.toLocaleString()}</strong><p>Results are account-scoped and limited to the returned ledger page.</p></article>
+          <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Provider operations</p><strong>{usageSummary.operationCount.toLocaleString()}</strong><p>{operations.length} loaded account-scoped rows; older pages can extend this view.</p></article>
         </div>
       </section>
       <details><summary className="min-h-11 content-center cursor-pointer">Recent provider operations ({visibleOperations.length} matching)</summary>
@@ -211,6 +260,12 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
           </li>;
         })}</ul> : <p className="mt-2 text-muted">No operation records match this window and the selected filters.</p>}
       </details>
+      {hasMoreOperations && nextCursor ? <div className="space-y-1">
+        <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={pending || loadingOlderOperations} onClick={() => void loadOlderOperations()}>
+          {loadingOlderOperations ? "Loading older operations…" : "Load older operations"}
+        </button>
+        {ledgerNotice ? <p role="alert" className="text-sm">{ledgerNotice}</p> : null}
+      </div> : null}
     </> : null}
   </section>;
 }
