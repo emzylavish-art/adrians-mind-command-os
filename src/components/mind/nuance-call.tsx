@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { NUANCE_PERSONAS, type NuancePersonaChoice } from "@/lib/mind/nuance-live";
+import { nuanceMicrophonePreflight } from "./nuance-microphone-preflight";
 
 import { getBearerToken } from "@/lib/auth/client";
 
@@ -64,32 +65,6 @@ function safeStatus(error: unknown, fallback: string): string {
   return fallback;
 }
 
-async function openMicrophone(): Promise<{ ok: true; deviceId: string; stop: () => void } | { ok: false; error: string }> {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    return { ok: false, error: "This browser cannot open the microphone. The call was not started." };
-  }
-  let stream: MediaStream | null = null;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    const track = stream.getAudioTracks()[0];
-    if (!track || track.readyState === "ended") {
-      stream.getTracks().forEach((item) => item.stop());
-      return { ok: false, error: "No active microphone track was available. The call was not started." };
-    }
-    const deviceId = track.getSettings().deviceId ?? "";
-    const opened = stream;
-    return {
-      ok: true,
-      deviceId,
-      stop: () => {
-        opened.getTracks().forEach((item) => item.stop());
-      },
-    };
-  } catch {
-    stream?.getTracks().forEach((item) => item.stop());
-    return { ok: false, error: "The microphone could not open. The call was not started." };
-  }
-}
 
 export function NuanceCallCard(props: { halted: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -120,6 +95,8 @@ export function NuanceCallCard(props: { halted: boolean }) {
   const [endingCall, setEndingCall] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [hasTranscript, setHasTranscript] = useState(false);
+  const [preflight, setPreflight] = useState(() => nuanceMicrophonePreflight.snapshot());
+  useEffect(() => nuanceMicrophonePreflight.subscribe(setPreflight), []);
 
   async function releaseServerCall(id: string) {
     return fetch("/api/mind/nuance/session", {
@@ -165,7 +142,7 @@ export function NuanceCallCard(props: { halted: boolean }) {
         if (!ended) setProviderReady(false);
         setStatus(!locallyDisconnected ? (ended ? "The server accepted the end request, but local disconnect could not be confirmed. Check browser controls and call status." : "Local disconnect and the provider call ending could not be confirmed. Check browser controls and call status.") : mintPending.current ? "The session request is still pending. Check call status after it finishes." : requestedSession ? "The call disconnected. Check key and call status before starting another." : "The video call ended.");
       }
-    } else if (!endingRef.current && !micShutdownUnconfirmed.current) setMic("Microphone is off.");
+    } else if (!endingRef.current && !micShutdownUnconfirmed.current) setMic(nuanceMicrophonePreflight.snapshot().opening ? "Microphone permission is still pending; check browser controls." : "Microphone is off.");
   }
 
   useEffect(() => {
@@ -261,7 +238,8 @@ export function NuanceCallCard(props: { halted: boolean }) {
   }
 
   async function start() {
-    if (props.halted || !providerReady || saving.current || live || mintOnce.current || endingRef.current) return;
+    const preflightState = nuanceMicrophonePreflight.snapshot();
+    if (props.halted || !providerReady || saving.current || live || mintOnce.current || endingRef.current || preflightState.opening || preflightState.pendingShutdown) return;
     const choice = personas.find((item) => item.id === persona);
     if (!choice?.available) {
       setStatus(choice?.reason || "That persona is not on the Nuance API. Nothing was started.");
@@ -271,8 +249,8 @@ export function NuanceCallCard(props: { halted: boolean }) {
     mintOnce.current = true;
     setOpeningMic(true);
     setStatus("Opening the microphone.");
-    const microphone = await openMicrophone();
-    if (attempt !== generation.current) { if (microphone.ok) microphone.stop(); return; }
+    const microphone = await nuanceMicrophonePreflight.open(typeof navigator === "undefined" ? undefined : navigator.mediaDevices);
+    if (attempt !== generation.current) { if (microphone.ok) nuanceMicrophonePreflight.release(); return; }
     setOpeningMic(false);
     if (!microphone.ok) {
       mintOnce.current = false;
@@ -280,8 +258,13 @@ export function NuanceCallCard(props: { halted: boolean }) {
       setStatus(microphone.error);
       return;
     }
+    if (!nuanceMicrophonePreflight.release()) {
+      mintOnce.current = false;
+      setMic("Microphone shutdown could not be confirmed. Check browser controls and retry shutdown.");
+      setStatus("The video session was not requested. Retry microphone shutdown before starting a call.");
+      return;
+    }
     setMic("Microphone permission granted. Connecting audio…");
-    microphone.stop();
     tokenIssued.current = false;
     setStatus(`Starting ${choice.name}. One session only.`);
     setLive(true);
@@ -391,8 +374,32 @@ export function NuanceCallCard(props: { halted: boolean }) {
       {!live && <p className="mt-3 rounded-panel border border-line bg-surface-2 p-3 text-sm text-muted" data-testid="nuance-video-placeholder">Video appears when the call connects.</p>}
       <video ref={videoRef} data-testid="nuance-video" hidden={!live} autoPlay playsInline style={{ width: "100%", maxHeight: "12rem", marginTop: "0.75rem", background: "#07080c", borderRadius: "0.75rem" }} />
       <audio ref={audioRef} autoPlay />
-      <p className="mt-2 text-sm" role="status" data-testid="nuance-status">{props.halted ? "Emergency stop is on. The video call stays off." : status}</p>
-      <p className="mt-1 text-sm" data-testid="nuance-mic">{mic}</p>
+      <p className="mt-2 text-sm" role="status" data-testid="nuance-status">{preflight.pendingShutdown ? "Microphone preflight shutdown is unconfirmed. Check browser controls and retry shutdown before starting a call." : props.halted ? "Emergency stop is on. The video call stays off." : status}</p>
+      <p className="mt-1 text-sm" data-testid="nuance-mic">{preflight.pendingShutdown ? "Microphone stop is unconfirmed on this device." : preflight.opening && !openingMic ? "Microphone permission is still pending. Check browser controls." : mic}</p>
+      {preflight.opening && !openingMic && <section className="mt-2 rounded-panel border border-line p-3 text-sm" aria-label="Pending microphone permission">
+        <h3 className="font-semibold">Waiting for the browser permission request</h3>
+        <p className="mt-1 text-xs text-muted">Canceling here does not dismiss the browser prompt. The video call will not start from that request.</p>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-muted">
+          <li>Find the microphone prompt in your browser and allow or deny it.</li>
+          <li>If you allow it, this page will attempt to stop the temporary preflight tracks.</li>
+          <li>Check the microphone indicator and follow any shutdown recovery instructions shown here.</li>
+        </ol>
+        <p className="mt-2 text-xs text-muted">A new video call stays unavailable until this request settles. Browser and device controls remain available if you need to revoke access.</p>
+      </section>}
+      {preflight.pendingShutdown && <section className="mt-2 rounded-panel border border-warning p-3 text-sm" aria-label="Microphone shutdown recovery">
+        <h3 className="font-semibold">Microphone shutdown needs review</h3>
+        <p className="mt-1 text-xs text-muted">{preflight.pendingStreams} preflight {preflight.pendingStreams === 1 ? "stream is" : "streams are"} retained. {preflight.pendingTracks === null ? "The track list could not be confirmed." : `${preflight.pendingTracks} track stop ${preflight.pendingTracks === 1 ? "request remains" : "requests remain"} unconfirmed.`}</p>
+        <p className="mt-1 text-xs text-muted">Check your browser and device indicators. A successful stop request does not independently prove the device is silent.</p>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-muted">
+          <li>Use your browser or device controls to revoke microphone access if needed.</li>
+          <li>Retry the retained stop requests below; tracks already stopped are not retried.</li>
+          <li>Confirm the microphone indicator is off before starting another call.</li>
+        </ol>
+        <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => {
+          const stopped = nuanceMicrophonePreflight.release();
+          setStatus(stopped ? "Microphone stop requests were accepted. Check browser indicators before starting a call." : "Microphone shutdown is still unconfirmed. Check browser controls and retry.");
+        }}>Retry microphone shutdown</button>
+      </section>}
       {hasTranscript && <label className="mt-2 block text-sm">Editable call transcript
         <textarea className="mt-1 block min-h-24 w-full rounded-panel border border-line bg-transparent p-2" data-testid="nuance-transcript" value={transcript} onChange={event => setTranscript(event.target.value)} />
       </label>}
@@ -412,14 +419,14 @@ export function NuanceCallCard(props: { halted: boolean }) {
       {emma && !emma.available ? <p className="mt-2 text-sm text-muted" data-testid="nuance-emma">{emma.reason}</p> : null}
       <div className="mt-3 flex flex-wrap gap-2">
         {openingMic ? (
-          <button type="button" className="min-h-11 rounded-panel border border-line px-4 text-sm" onClick={() => { void hangUp(); setStatus("Microphone request canceled."); }}>Cancel microphone request</button>
+          <button type="button" className="min-h-11 rounded-panel border border-line px-4 text-sm" onClick={() => { void hangUp(); setStatus("Cancellation requested. Microphone permission may still be pending in the browser."); }}>Cancel microphone request</button>
         ) : live ? (
           <>
             <button type="button" className="min-h-11 rounded-panel border border-line px-4 text-sm" data-testid="nuance-mute" disabled={changingMic} aria-pressed={muted} onClick={() => void toggleMute()}>{muted ? "Unmute microphone" : "Mute microphone"}</button>
             <button type="button" className="min-h-11 rounded-panel border border-line px-4 text-sm" data-testid="nuance-hangup" onClick={() => void hangUp()}>Hang up</button>
           </>
         ) : (
-          <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking || settlingSession || endingCall} onClick={() => void start()}>Start video call</button>
+          <button type="button" className="min-h-11 rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" data-testid="nuance-start" disabled={props.halted || !configured || !providerReady || savingKey || checking || settlingSession || endingCall || preflight.opening || preflight.pendingShutdown} onClick={() => void start()}>Start video call</button>
         )}
       </div>
       {!live && !openingMic && <button type="button" className="min-h-11 px-3 text-sm text-muted disabled:opacity-100" disabled={savingKey || checking || settlingSession || endingCall} onClick={() => void checkStatus()}>{endingCall ? "Disconnecting call…" : settlingSession ? "Waiting for session request…" : checking ? "Checking call status…" : "Check key and call status"}</button>}
