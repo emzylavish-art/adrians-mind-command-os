@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readCappedBody } from "./mcp/http-body.ts";
 import { buildEvidenceReport } from "./research-evidence.server.ts";
 import { listResearchReports, saveResearchReport } from "./research-library.server.ts";
 import type { ResearchCitation, ResearchResult, ResearchRoute, ResearchSource } from "./research.ts";
@@ -119,8 +120,9 @@ async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike
       "user-agent": USER_AGENT,
     },
   });
-  const text = await response.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES) throw new Error("GitHub returned a response larger than the research limit.");
+  const capped = await readCappedBody(response, MAX_RESPONSE_BYTES);
+  if (!capped.ok) throw new Error("GitHub returned a response larger than the research limit.");
+  const text = capped.text;
   if (!response.ok) {
     if (response.status === 403 || response.status === 429) {
       const retryAt = rateLimitReset(response, nowMs);

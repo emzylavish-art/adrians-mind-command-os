@@ -65,6 +65,30 @@ test("GitHub repository research is read-only, source-backed, and saved to the v
   assert.match(result.report?.summary ?? "", /No code was edited, merged, deployed, or executed/);
 });
 
+test("GitHub repository metadata response caps and cancels oversized streams", async () => {
+  const f = fixtures();
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 500_000 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(25_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const fetchImpl = async (url: string) => url === "https://api.github.com/repos/acme/owned-project"
+    ? new Response(stream, { status: 200 })
+    : f.fetchImpl(url);
+  const result = await inspectGithubRepository({ repository: "acme/owned-project", accountOwnerId: "mind-account-1" }, {
+    fetchImpl: fetchImpl as never, save: f.save as never, list: f.list as never,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(f.saved.length, 0);
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("invalid and non-public repository identifiers fail before any network request", async () => {
   const f = fixtures();
   const result = await inspectGithubRepository({ repository: "https://github.com/acme/owned-project", accountOwnerId: "mind-account-1" }, {
