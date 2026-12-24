@@ -28,4 +28,23 @@ describe("voice level meter math", () => {
     const live = levelToBarPercents(meterValue(true, 0.8), 5);
     assert.ok(Math.max(...live) > Math.max(...idle));
   });
+
+  it("guards null/malformed buffers, non-finite samples, and invalid bar counts", () => {
+    assert.equal(rmsFromTimeDomain(null as unknown as ArrayLike<number>), 0);
+    assert.equal(rmsFromTimeDomain({ length: Number.NaN } as unknown as ArrayLike<number>), 0);
+    assert.equal(rmsFromTimeDomain([Number.NaN, Number.POSITIVE_INFINITY, 128, 128]), 0);
+    assert.ok(Number.isFinite(rmsFromTimeDomain([Number.NaN, 255, 0, -999, 999])));
+
+    assert.equal(rmsFromFloatSamples(undefined as unknown as ArrayLike<number>), 0);
+    assert.equal(rmsFromFloatSamples({ length: -4 } as unknown as ArrayLike<number>), 0);
+    assert.equal(rmsFromFloatSamples([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]), 0);
+    assert.ok(rmsFromFloatSamples([Number.NaN, 0.8, -0.8, Number.POSITIVE_INFINITY]) > 0.5);
+
+    assert.deepEqual(levelToBarPercents(0.5, 0), []);
+    assert.deepEqual(levelToBarPercents(0.5, -3), []);
+    assert.equal(levelToBarPercents(0.5, Number.NaN).length, 5);
+    assert.equal(levelToBarPercents(0.5, Number.POSITIVE_INFINITY).length, 5);
+    assert.equal(levelToBarPercents(0.5, 999).length, 128);
+    assert.equal(levelToBarPercents(0.5, 3.9).length, 3);
+  });
 });

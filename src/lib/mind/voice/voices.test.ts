@@ -8,6 +8,7 @@ import {
   isAllowedXaiVoice,
   readStoredVoiceChoice,
   resolveXaiVoiceId,
+  voiceDisplayName,
   writeStoredVoiceChoice,
   type XaiBuiltinVoice,
 } from "./voices.ts";
@@ -59,5 +60,21 @@ describe("xAI voice picker allowlist", () => {
   it("guards invalid runtime fallback in resolveXaiVoiceId", () => {
     assert.equal(resolveXaiVoiceId("invalid", "also-invalid" as unknown as XaiBuiltinVoice), DEFAULT_XAI_VOICE);
     assert.equal(resolveXaiVoiceId("invalid", "ara"), "ara");
+  });
+
+  it("freezes allowlist and guards malformed storage and invalid voiceDisplayName inputs", () => {
+    assert.equal(Object.isFrozen(XAI_BUILTIN_VOICES), true);
+    assert.equal(readStoredVoiceChoice({} as unknown as Storage), DEFAULT_XAI_VOICE);
+    assert.equal(writeStoredVoiceChoice("ara", {} as unknown as Storage), "ara");
+    assert.equal(
+      readStoredVoiceChoice({
+        getItem: () => "CORRUPT",
+      } as unknown as Storage),
+      DEFAULT_XAI_VOICE,
+    );
+    assert.equal(voiceDisplayName("ara"), "Ara");
+    assert.equal(voiceDisplayName(null as unknown as XaiBuiltinVoice), "Eve");
+    assert.equal(voiceDisplayName("" as unknown as XaiBuiltinVoice), "Eve");
+    assert.equal(voiceDisplayName("not-a-voice" as unknown as XaiBuiltinVoice), "Eve");
   });
 });

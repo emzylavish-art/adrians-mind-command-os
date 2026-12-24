@@ -10,7 +10,7 @@ export const XAI_VOICE_DOCS_URL = "https://docs.x.ai/docs/guides/voice";
 export const DEFAULT_XAI_VOICE = "eve" as const;
 
 /** Curated built-in allowlist used by the picker and server TTS/realtime. */
-export const XAI_BUILTIN_VOICES = [
+export const XAI_BUILTIN_VOICES = Object.freeze([
   "ara",
   "eve",
   "leo",
@@ -39,7 +39,7 @@ export const XAI_BUILTIN_VOICES = [
   "ursa",
   "zagan",
   "zenith",
-] as const;
+] as const);
 
 export type XaiBuiltinVoice = (typeof XAI_BUILTIN_VOICES)[number];
 
@@ -58,7 +58,7 @@ export function resolveXaiVoiceId(raw: unknown, fallback: XaiBuiltinVoice = DEFA
 }
 
 export function readStoredVoiceChoice(storage: Pick<Storage, "getItem" | "setItem"> | null | undefined): XaiBuiltinVoice {
-  if (!storage) return DEFAULT_XAI_VOICE;
+  if (!storage || typeof storage.getItem !== "function") return DEFAULT_XAI_VOICE;
   let raw: string | null = null;
   try {
     raw = storage.getItem(VOICE_CHOICE_STORAGE_KEY);
@@ -66,7 +66,7 @@ export function readStoredVoiceChoice(storage: Pick<Storage, "getItem" | "setIte
     return DEFAULT_XAI_VOICE;
   }
   const resolved = resolveXaiVoiceId(raw);
-  if (raw != null && raw !== resolved) {
+  if (raw != null && raw !== resolved && typeof storage.setItem === "function") {
     try {
       storage.setItem(VOICE_CHOICE_STORAGE_KEY, resolved);
     } catch {
@@ -81,14 +81,17 @@ export function writeStoredVoiceChoice(
   storage: Pick<Storage, "setItem"> | null | undefined,
 ): XaiBuiltinVoice {
   const resolved = resolveXaiVoiceId(voice);
-  try {
-    storage?.setItem(VOICE_CHOICE_STORAGE_KEY, resolved);
-  } catch {
-    /* private mode */
+  if (storage && typeof storage.setItem === "function") {
+    try {
+      storage.setItem(VOICE_CHOICE_STORAGE_KEY, resolved);
+    } catch {
+      /* private mode */
+    }
   }
   return resolved;
 }
 
 export function voiceDisplayName(id: XaiBuiltinVoice): string {
-  return id.charAt(0).toUpperCase() + id.slice(1);
+  const resolved = resolveXaiVoiceId(id);
+  return resolved.charAt(0).toUpperCase() + resolved.slice(1);
 }

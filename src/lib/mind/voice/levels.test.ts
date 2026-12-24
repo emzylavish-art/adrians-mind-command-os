@@ -31,4 +31,24 @@ describe("voice levels", () => {
     // Active listening should never collapse to the idle floor for every bar.
     assert.ok(c.some((h) => h > 50));
   });
+
+  it("guards NaN/Infinity levels, malformed sample arrays, and invalid bar counts", () => {
+    assert.equal(rmsLevel(null as unknown as ArrayLike<number>), 0);
+    assert.equal(rmsLevel({ length: Number.NaN } as unknown as ArrayLike<number>), 0);
+    const sparse = new Array<number>(4);
+    sparse[1] = 0.5;
+    assert.ok(Number.isFinite(rmsLevel(sparse)) && rmsLevel(sparse) > 0);
+    assert.equal(rmsLevel([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]), 0);
+
+    const nanBars = levelToBarPercents(Number.NaN, 7);
+    assert.equal(nanBars.length, 7);
+    assert.ok(nanBars.every((h) => Number.isFinite(h) && h === 12));
+    assert.deepEqual(levelToBarPercents(Number.POSITIVE_INFINITY, 5), levelToBarPercents(0, 5));
+
+    assert.deepEqual(levelToBarPercents(0.5, 0), []);
+    assert.deepEqual(levelToBarPercents(0.5, -2), []);
+    assert.equal(levelToBarPercents(0.5, Number.NaN).length, 7);
+    assert.equal(levelToBarPercents(0.5, Number.POSITIVE_INFINITY).length, 7);
+    assert.equal(levelToBarPercents(0.5, 500).length, 128);
+  });
 });

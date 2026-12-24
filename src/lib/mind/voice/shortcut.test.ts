@@ -56,4 +56,41 @@ describe("voice toggle shortcut", () => {
     assert.match(voiceMicAriaLabel(true, "MacIntel"), /Stop voice \(⌘⇧V\)/);
     assert.equal(voiceMicShortcutHint("Mac"), "⌘⇧V");
   });
+
+  it("guards malformed events, repeat/IME, hostile targets, and non-string platform", () => {
+    assert.equal(Object.isFrozen(VOICE_TOGGLE_SHORTCUT), true);
+    assert.equal(matchesVoiceToggleShortcut(null as unknown as Parameters<typeof matchesVoiceToggleShortcut>[0]), false);
+    assert.equal(
+      matchesVoiceToggleShortcut({
+        key: undefined as unknown as string,
+        shiftKey: true,
+        ctrlKey: true,
+        metaKey: false,
+      }),
+      false,
+    );
+    assert.equal(
+      matchesVoiceToggleShortcut({ key: "v", shiftKey: true, ctrlKey: true, metaKey: false, repeat: true }),
+      false,
+    );
+    assert.equal(
+      matchesVoiceToggleShortcut({ key: "v", shiftKey: true, ctrlKey: true, metaKey: false, isComposing: true }),
+      false,
+    );
+    assert.equal(
+      isEditableKeyboardTarget({ tagName: "DIV", contentEditable: "plaintext-only" } as unknown as EventTarget),
+      true,
+    );
+    const hostileTarget = {
+      get tagName() {
+        throw new Error("boom");
+      },
+      get isContentEditable() {
+        throw new Error("boom");
+      },
+    };
+    assert.equal(isEditableKeyboardTarget(hostileTarget as unknown as EventTarget), false);
+    assert.equal(voiceMicShortcutHint(null as unknown as string), "Ctrl+Shift+V");
+    assert.equal(voiceMicShortcutHint(42 as unknown as string), "Ctrl+Shift+V");
+  });
 });
