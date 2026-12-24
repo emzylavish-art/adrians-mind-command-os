@@ -481,4 +481,56 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("handles response.cancelled without leaking pendingAssistantText and guards ws.send() throws", async () => {
+    setLiveVoiceOccupied(false);
+    const sockets: FakeSocket[] = [];
+    const assistantTranscripts: string[] = [];
+    const phases: string[] = [];
+
+    const session = new LiveVoiceSession(
+      {
+        onState: (st) => phases.push(st.phase),
+        onAssistantTranscript: (t) => assistantTranscripts.push(t),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: async () => ({ ok: true }),
+        socketFactory: () => {
+          const s = new FakeSocket();
+          sockets.push(s);
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    await session.start();
+    const ws = sockets[0]!;
+    ws.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+    ws.emitMessage({ type: "response.output_audio_transcript.delta", delta: "partial cancelled text" });
+    assert.equal(phases.at(-1), "assistant_speaking");
+
+    // response.cancelled resets playback/phase and drops cancelled partial transcript.
+    ws.emitMessage({ type: "response.cancelled" });
+    assert.equal(phases.at(-1), "listening");
+    assert.deepEqual(assistantTranscripts, []);
+
+    // Next turn must not inherit cancelled text.
+    ws.emitMessage({ type: "response.done" });
+    assert.deepEqual(assistantTranscripts, []);
+
+    // Synchronous ws.send() throw must not crash sendText / bargeIn.
+    ws.send = () => {
+      throw new Error("socket closed mid-send");
+    };
+    assert.doesNotThrow(() => session.sendText("hi"));
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
 });

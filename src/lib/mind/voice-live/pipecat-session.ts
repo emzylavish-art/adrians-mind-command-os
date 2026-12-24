@@ -352,8 +352,9 @@ export class PipecatVoiceSession {
 
       this.sendWireConfig(this.wireSampleRate);
       if (this.desiredPipelineMode !== null) {
-        this.requestedPipelineMode = this.desiredPipelineMode;
-        ws.send(JSON.stringify({ type: "pipeline.mode", mode: this.desiredPipelineMode }));
+        if (this.safeSend(JSON.stringify({ type: "pipeline.mode", mode: this.desiredPipelineMode }))) {
+          this.requestedPipelineMode = this.desiredPipelineMode;
+        }
       }
 
       if (!this.deps.skipMic) {
@@ -550,11 +551,20 @@ export class PipecatVoiceSession {
     }
   }
 
+  private safeSend(data: string | ArrayBuffer | Uint8Array): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    try {
+      this.ws.send(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Send raw mono PCM16 audio frame directly over binary WebSocket (no intermediate write). */
   sendPcm16(pcm: ArrayBuffer | Uint8Array): boolean {
-    if (this.muted || !this.ws || this.ws.readyState !== 1) return false;
-    this.ws.send(pcm);
-    return true;
+    if (this.muted) return false;
+    return this.safeSend(pcm);
   }
 
   /** Inject a text turn (ws_server.py converts to TranscriptionFrame). */
@@ -564,14 +574,11 @@ export class PipecatVoiceSession {
       !trimmed ||
       this.phase === "off" ||
       this.phase === "error" ||
-      this.phase === "connecting" ||
-      !this.ws ||
-      this.ws.readyState !== 1
+      this.phase === "connecting"
     ) {
       return false;
     }
-    this.ws.send(JSON.stringify({ type: "text", text: trimmed }));
-    return true;
+    return this.safeSend(JSON.stringify({ type: "text", text: trimmed }));
   }
 
   /** Request a runtime pipeline.mode switch on the Pipecat server. */
@@ -582,17 +589,17 @@ export class PipecatVoiceSession {
       }
       return false;
     }
+    if (!this.safeSend(JSON.stringify({ type: "pipeline.mode", mode }))) {
+      return false;
+    }
     this.desiredPipelineMode = mode;
     this.requestedPipelineMode = mode;
-    this.ws.send(JSON.stringify({ type: "pipeline.mode", mode }));
     return true;
   }
 
   /** Negotiate per-connection PCM16 wire sample rate (8000 or 16000 Hz) with ws_server.py. */
   sendWireConfig(sampleRate: number = this.wireSampleRate): boolean {
-    if (!this.ws || this.ws.readyState !== 1) return false;
-    this.ws.send(JSON.stringify({ type: "wire.config", sample_rate: sampleRate }));
-    return true;
+    return this.safeSend(JSON.stringify({ type: "wire.config", sample_rate: sampleRate }));
   }
 
   /**
@@ -614,12 +621,21 @@ export class PipecatVoiceSession {
     ) {
       return true;
     }
+    const prevRate = this.currentWireSampleRate;
+    const prevNegotiated = this.negotiatedWireSampleRate;
+    const prevPending = this.wireConfigPending;
     this.currentWireSampleRate = sampleRate;
     this.negotiatedWireSampleRate = null;
     this.wireConfigPending = true;
+    if (!this.sendWireConfig(sampleRate)) {
+      this.currentWireSampleRate = prevRate;
+      this.negotiatedWireSampleRate = prevNegotiated;
+      this.wireConfigPending = prevPending;
+      return false;
+    }
     this.mic?.setSampleRate(sampleRate);
     this.playback?.interrupt();
-    return this.sendWireConfig(sampleRate);
+    return true;
   }
 
   /**
@@ -640,14 +656,16 @@ export class PipecatVoiceSession {
     }
     const bargeId = id ?? `bi-${++this.bargeInSeq}`;
     this.playback?.interrupt();
-    this.dropAudioUntilNextTurn = true;
     this.assistantSpeakingStartedAt = null;
+    if (!this.safeSend(JSON.stringify({ type: "bargein", id: bargeId }))) {
+      return null;
+    }
+    this.dropAudioUntilNextTurn = true;
     if (this.pendingBargeIns.size >= MAX_PENDING_BARGE_INS && !this.pendingBargeIns.has(bargeId)) {
       const oldest = this.pendingBargeIns.keys().next().value;
       if (oldest !== undefined) this.pendingBargeIns.delete(oldest);
     }
     this.pendingBargeIns.set(bargeId, this.now());
-    this.ws.send(JSON.stringify({ type: "bargein", id: bargeId }));
     this.setPhase("interrupted");
     return bargeId;
   }
@@ -747,7 +765,11 @@ export class PipecatVoiceSession {
 
     let pcm = toArrayBuffer(raw);
     if (!pcm && typeof Blob !== "undefined" && raw instanceof Blob) {
-      pcm = await raw.arrayBuffer();
+      try {
+        pcm = await raw.arrayBuffer();
+      } catch {
+        return;
+      }
       if (this.stopped || this.ws !== ws) return;
     }
     if (!pcm || pcm.byteLength === 0) return;
@@ -832,6 +854,19 @@ export class PipecatVoiceSession {
         break;
       }
       case "tts.end": {
+        const endUtteranceId =
+          typeof ev.utterance_id === "string" && ev.utterance_id.length > 0
+            ? ev.utterance_id
+            : null;
+        if (
+          endUtteranceId !== null &&
+          this.activeUtteranceId !== null &&
+          endUtteranceId !== this.activeUtteranceId
+        ) {
+          // Ignore stale tts.end for a previous utterance so it cannot clobber
+          // the active utterance's echo-guard timestamp or phase.
+          break;
+        }
         this.activeUtteranceId = null;
         this.assistantSpeakingStartedAt = null;
         if (this.phase === "assistant_speaking" || this.phase === "thinking") {

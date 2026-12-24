@@ -4168,3 +4168,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.1 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 49.2 ms).
 - **Honest scope note**: Cycle 593 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29.6% < 90%; not pushed).
+
+
+### Cycle 594 (20261224T230426Z) — Harden `pipecat-session.ts` & `live-session.ts` Send/Blob/Utterance Guards & `response.cancelled` Alignment
+- **Files changed**:
+  1. **`src/lib/mind/voice-live/pipecat-session.ts`**:
+     - Added `safeSend()` wrapping `this.ws.send()` in `try/catch` and wired it across `start()`, `sendPcm16()`, `sendText()`, `setPipelineMode()`, `sendWireConfig()`, `setWireSampleRate()`, and `sendBargeIn()` so a synchronous WebSocket send failure during teardown returns `false`/`null` without throwing inside mic audio callbacks or poisoning `requestedPipelineMode`, `wireConfigPending`, `dropAudioUntilNextTurn`, or `pendingBargeIns` (while `sendBargeIn()` still cuts local playback immediately).
+     - Wrapped `await raw.arrayBuffer()` in `handleMessage()` in `try/catch` so a rejecting `Blob` frame never produces an unhandled Promise rejection.
+     - Guarded `case "tts.end"` against stale `utterance_id` values that do not match `this.activeUtteranceId`, preventing a late `tts.end` from a prior utterance from clobbering the active utterance's echo-guard timestamp or `"assistant_speaking"` phase.
+  2. **`src/lib/mind/voice-live/live-session.ts`**:
+     - Guarded `this.send()` around `this.ws.send(JSON.stringify(payload))` with `try/catch` returning `boolean`.
+     - Handled `response.cancelled` alongside `response.done` in `onMessage()` (aligning with `server/xai_realtime/adapter.py`), clearing `assistantPlaying`, `speakingStartedAtMs`, and `pendingAssistantText` (without emitting a truncated cancelled transcript) and transitioning phase back to `"listening"`/`"muted"`.
+  3. **`server/xai_realtime/adapter.py` audited (no defects found)**:
+     - Confirmed `XaiRealtimeAdapter` already handles `response.cancelled`, stale barge-in `tts_utterance_id` filtering, finite clock/number guards, and `reset()` cleanup (`server/xai_realtime/` 14/14 passed).
+- **Tests**:
+  - Added regression tests in `src/lib/mind/voice-live/pipecat-session.test.ts` and `src/lib/mind/voice-live/live-session.test.ts`.
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts`: **28/28 passed in 12.40 s** (including live `ws_server.py --real-local --hands-free` loopback).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts`: **13/13 passed in 0.32 s**.
+  - 12-file fast `src/lib/mind/voice-live/` unit suite: **73/73 passed in 0.35 s**.
+  - `server/pipecat/.venv/bin/python -m pytest server/xai_realtime/ -q`: **14/14 passed in 0.24 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 398.8 ms, `pipecat_ws`: 11.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.7 ms).
+- **Honest scope note**: Cycle 594 verification ran locally on Node `--test` suites (including live `ws_server.py --real-local` loopback), Python pytest, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29.8% < 90%; not pushed).

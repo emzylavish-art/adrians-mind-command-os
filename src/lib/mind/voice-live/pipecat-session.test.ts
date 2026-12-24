@@ -2163,4 +2163,63 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
 
     session.stop();
   });
+
+  it("guards ws.send throws without poisoning state, catches Blob.arrayBuffer() rejections, and ignores stale tts.end", async () => {
+    setLiveVoiceOccupied(false);
+    let wsRef: FakePipecatSocket | null = null;
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {},
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.ok(wsRef);
+    wsRef!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    assert.equal(session.negotiatedSampleRate, 16_000);
+
+    // Active utterance utt-2 must ignore a stale tts.end for utt-1.
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "utt-2" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    wsRef!.emitJson({ type: "tts.end", utterance_id: "utt-1" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    wsRef!.emitJson({ type: "tts.end", utterance_id: "utt-2" });
+    assert.equal(session.currentPhase, "listening");
+
+    // Rejecting Blob.arrayBuffer() must not cause an unhandled rejection.
+    const badBlob = new Blob([new Uint8Array([1, 2])]);
+    badBlob.arrayBuffer = () => Promise.reject(new Error("blob read failed"));
+    wsRef!.emitBinary(badBlob as unknown as ArrayBuffer);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(session.currentPhase, "listening");
+
+    // Synchronous ws.send() failure must return false/null and not wedge wireConfigPending or pendingBargeIns.
+    wsRef!.send = () => {
+      throw new Error("socket closed mid-send");
+    };
+    assert.equal(session.sendPcm16(new Uint8Array([0, 0])), false);
+    assert.equal(session.sendText("hello"), false);
+    assert.equal(session.setPipelineMode("whisper_loop"), false);
+    assert.equal(session.setWireSampleRate(8_000), false);
+    assert.equal(session.wireSampleRate, 16_000);
+    assert.equal(session.negotiatedSampleRate, 16_000);
+    assert.equal(session.sendBargeIn("bi-fail"), null);
+    assert.equal(pb.interrupts >= 1, true);
+    const pendingSize = (session as unknown as { pendingBargeIns: Map<string, number> }).pendingBargeIns.size;
+    assert.equal(pendingSize, 0);
+    assert.equal(session.currentPhase, "listening");
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
 });

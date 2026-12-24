@@ -421,9 +421,14 @@ export class LiveVoiceSession {
     }
   }
 
-  private send(payload: unknown) {
-    if (!this.ws || this.ws.readyState !== 1) return;
-    this.ws.send(JSON.stringify(payload));
+  private send(payload: unknown): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    try {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async connectAndCapture(generation: number, outerSignal?: AbortSignal) {
@@ -746,10 +751,12 @@ export class LiveVoiceSession {
       if (text) this.handlers.onAssistantTranscript?.(text);
       return;
     }
-    if (type === "response.done") {
+    if (type === "response.done" || type === "response.cancelled") {
       const leftover = this.pendingAssistantText.trim();
       this.pendingAssistantText = "";
-      if (leftover) this.handlers.onAssistantTranscript?.(leftover);
+      if (type === "response.done" && leftover) {
+        this.handlers.onAssistantTranscript?.(leftover);
+      }
       this.assistantPlaying = false;
       this.speakingStartedAtMs = null;
       if (this.phase !== "off" && this.phase !== "error") {
