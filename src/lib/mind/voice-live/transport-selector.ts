@@ -355,6 +355,8 @@ export type VoiceTransportDeps = {
 
 export class VoiceTransportController {
   readonly speaker: LiveSpeakerGain;
+  private readonly ownsSpeaker: boolean;
+  private disposed = false;
   private handlers: VoiceTransportHandlers;
   private deps: VoiceTransportDeps;
   private requestedMode: PipelineMode;
@@ -377,6 +379,7 @@ export class VoiceTransportController {
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
     this.handlers = handlers;
     this.deps = deps;
+    this.ownsSpeaker = !deps.speaker;
     this.speaker =
       deps.speaker ??
       new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
@@ -425,7 +428,12 @@ export class VoiceTransportController {
     this.handlers.onNegotiatedWireSampleRateChange?.(next);
   }
 
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
   get isActive(): boolean {
+    if (this.disposed) return false;
     if (this.activeTransport === "pipecat") {
       return Boolean(this.pipecatSession?.isActive);
     }
@@ -599,6 +607,7 @@ export class VoiceTransportController {
   }
 
   async start(): Promise<void> {
+    if (this.disposed) return;
     const gen = ++this.startGeneration;
     this.wantActive = true;
     this.fallbackReason = null;
@@ -682,6 +691,7 @@ export class VoiceTransportController {
   }
 
   async pressMic(): Promise<void> {
+    if (this.disposed) return;
     if (this.isActive) {
       this.toggleMute();
       return;
@@ -785,6 +795,29 @@ export class VoiceTransportController {
   }
 
   /**
+   * Permanently tear down this controller (e.g. on React unmount): ends any active
+   * transport, drops cached sessions, disposes an owned LiveSpeakerGain AudioContext
+   * (interrupting an externally-injected speaker without disposing it), and turns
+   * subsequent lifecycle/config calls into safe no-ops.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.end();
+    this.pipecatSession = null;
+    this.xaiSession = null;
+    try {
+      if (this.ownsSpeaker) {
+        this.speaker.dispose();
+      } else {
+        this.speaker.interrupt();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /**
    * Change the requested pipeline mode at runtime.
    * - Switching between "pipecat" and "whisper_loop" while active on Pipecat
    *   sends pipeline.mode in-place over the open WebSocket without dropping the call.
@@ -792,6 +825,7 @@ export class VoiceTransportController {
    *   transport cleanly and reconnects if a session was active.
    */
   async setPipelineMode(next: PipelineMode): Promise<VoiceTransportResolution> {
+    if (this.disposed) return this.resolution;
     const wasActive = this.isActive;
     const prevTransport = this.activeTransport;
     const nextTransport = transportForPipelineMode(next);
@@ -824,6 +858,7 @@ export class VoiceTransportController {
    * and reconnects immediately if a Pipecat session is currently active.
    */
   async setPipecatWsUrl(nextUrl: string): Promise<string> {
+    if (this.disposed) return this.currentPipecatWsUrl;
     const valid = sanitizePipecatWsUrl(nextUrl, DEFAULT_PIPECAT_WS_URL);
     if (valid === this.currentPipecatWsUrl) {
       return this.currentPipecatWsUrl;
@@ -852,6 +887,7 @@ export class VoiceTransportController {
    * otherwise resets any cached session and reconnects if active.
    */
   async setWireSampleRate(nextRate: number): Promise<PipecatWireSampleRate> {
+    if (this.disposed) return this.currentWireSampleRate;
     const valid: PipecatWireSampleRate = isValidPipecatWireSampleRate(nextRate)
       ? nextRate
       : DEFAULT_PIPECAT_SAMPLE_RATE;

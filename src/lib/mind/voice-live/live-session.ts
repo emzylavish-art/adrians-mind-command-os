@@ -129,6 +129,7 @@ export class LiveVoiceSession {
   private ws: WsLike | null = null;
   private mic: LiveMicStream | null = null;
   private playback: LivePlayback;
+  private readonly ownsSpeaker: boolean;
   private intentionalClose = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -146,6 +147,7 @@ export class LiveVoiceSession {
   constructor(handlers: LiveSessionHandlers = {}, deps: LiveSessionDeps) {
     this.handlers = handlers;
     this.deps = deps;
+    this.ownsSpeaker = !deps.speaker;
     this.playback = createLivePlayback(
       deps.speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage())),
     );
@@ -368,10 +370,12 @@ export class LiveVoiceSession {
     this.mintAbort?.abort();
     this.mintAbort = null;
     this.teardownMedia(true);
-    try {
-      this.playback.speaker.dispose();
-    } catch {
-      /* ignore */
+    if (this.ownsSpeaker) {
+      try {
+        this.playback.speaker.dispose();
+      } catch {
+        /* ignore */
+      }
     }
     this.pendingAssistantText = "";
     this.muted = false;

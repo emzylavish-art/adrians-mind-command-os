@@ -574,4 +574,74 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("disposes owned default speaker on end() without disposing an externally-injected speaker", async () => {
+    setLiveVoiceOccupied(false);
+
+    // Externally injected speaker: end() must interrupt it, never dispose it.
+    let externalDisposes = 0;
+    let externalInterrupts = 0;
+    const externalSpeaker = {
+      isPlaying: false,
+      isMuted: false,
+      volumeLevel: 1,
+      setMuted() {},
+      toggleMute() { return false; },
+      setVolume(v: number) { return v; },
+      async playPcm16Base64() {},
+      interrupt() { externalInterrupts += 1; },
+      dispose() { externalDisposes += 1; },
+    };
+
+    const sharedSession = new LiveVoiceSession(
+      {},
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: async () => ({ ok: true }),
+        speaker: externalSpeaker as never,
+        socketFactory: () => {
+          const s = new FakeSocket();
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    await sharedSession.start();
+    sharedSession.end();
+    assert.equal(externalDisposes, 0, "LiveVoiceSession must not dispose an externally-owned speaker");
+    assert.ok(externalInterrupts >= 1, "LiveVoiceSession.end() must still interrupt the shared speaker");
+
+    // Owned default speaker: end() must still dispose it.
+    const ownedSession = new LiveVoiceSession(
+      {},
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: async () => ({ ok: true }),
+        socketFactory: () => {
+          const s = new FakeSocket();
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+    let ownedDisposes = 0;
+    const origDispose = ownedSession.speaker.dispose.bind(ownedSession.speaker);
+    ownedSession.speaker.dispose = () => {
+      ownedDisposes += 1;
+      origDispose();
+    };
+    await ownedSession.start();
+    ownedSession.end();
+    assert.equal(ownedDisposes, 1, "LiveVoiceSession.end() must dispose its owned default speaker");
+    setLiveVoiceOccupied(false);
+  });
 });

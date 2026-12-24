@@ -4215,3 +4215,28 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 384.9 ms, `pipecat_ws`: 10.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.2 ms).
 - **Honest scope note**: Cycle 595 verification ran locally on Node `--test` suites (including live `ws_server.py --real-local --hands-free` loopback), Python pytest, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 30.4% < 90%; not pushed).
+
+### Cycle 596 (20261224T232907Z) — `VoiceTransportController.dispose()` AudioContext Lifecycle, `LiveVoiceSession` Speaker Ownership & Pre-Start Config Preservation
+- **Root causes fixed**:
+  1. `VoiceTransportController` had no `dispose()` method, so `useLiveVoiceSession` unmount cleanup only called `end()` and never closed the owned `LiveSpeakerGain` `AudioContext` on the Pipecat primary path (leaking browser `AudioContext` instances across remounts).
+  2. `LiveVoiceSession.end()` unconditionally called `this.playback.speaker.dispose()` even when given a shared externally-owned `deps.speaker` from `VoiceTransportController`, closing the shared speaker during transport switches (`xai_realtime` -> `pipecat`).
+  3. `useLiveVoiceSession.ensureSession()` re-read `optionsRef.current` / `localStorage` instead of the live config refs, which could clobber pre-start `setPipecatWsUrl()` / `setWireSampleRate()` updates when default props were passed or `localStorage` was unavailable.
+- **Files changed**:
+  1. **`src/lib/mind/voice-live/live-session.ts`**:
+     - Added `ownsSpeaker` tracking (`!deps.speaker`); `end()` now disposes `this.playback.speaker` only when owned (externally-injected shared speakers are interrupted via `teardownMedia(true)` without disposal).
+  2. **`src/lib/mind/voice-live/transport-selector.ts`**:
+     - Added `ownsSpeaker`, `isDisposed`, and `dispose()` on `VoiceTransportController`: permanently stops active transports, drops cached `pipecatSession`/`xaiSession`, disposes an owned `LiveSpeakerGain` (or interrupts an externally-injected speaker), and turns subsequent `start()`/`pressMic()`/`setPipelineMode()`/`setPipecatWsUrl()`/`setWireSampleRate()` calls into safe no-ops.
+  3. **`src/lib/mind/voice-live/use-live-voice-session.ts`**:
+     - Unmount cleanup now calls `sessionRef.current?.dispose()` instead of `end()`.
+     - Synchronously updates `pipecatWsUrlRef.current` and `wireSampleRateRef.current` inside `setPipecatWsUrl`/`setWireSampleRate` and seeds `VoiceTransportController` in `ensureSession()` from `transportResolutionRef.current.requestedMode`, `pipecatWsUrlRef.current`, and `wireSampleRateRef.current`.
+- **Tests**:
+  - Added regression tests in `src/lib/mind/voice-live/live-session.test.ts` and `src/lib/mind/voice-live/transport-selector.test.ts`.
+  - `server/pipecat/.venv/bin/python -m pytest server/pipecat/ -q`: **68/68 passed in 50.26 s** (0 failures; full Python regression sweep after Cycle 595's `_session_epoch` fix).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts`: **15/15 passed in 0.32 s**.
+  - 12-file fast `src/lib/mind/voice-live/` unit suite: **75/75 passed in 0.36 s**.
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts`: **29/29 passed in 12.73 s** (includes live `ws_server.py --real-local --hands-free` loopback).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/transport-selector.test.ts`: **48/48 passed in 49.76 s** (includes live `ws_server.py --real-local --hands-free` reconnect & phone-4G jitter suites).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live` and `live-voice-bar`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 407.2 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.8 ms).
+- **Honest scope note**: Cycle 596 verification ran locally on Node `--test` suites (including live `ws_server.py --real-local --hands-free` loopback), full Python pytest, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 30.5% < 90%; not pushed).

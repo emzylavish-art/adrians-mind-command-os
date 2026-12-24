@@ -8151,4 +8151,90 @@ describe("VoiceTransportController hardening (cycle 508)", () => {
     ctrl.end("Call ended cleanly");
     assert.deepEqual(notices, ["Call ended cleanly"]);
   });
+
+  it("dispose() stops active sessions, disposes owned speaker (never external), and turns post-dispose calls into safe no-ops", async () => {
+    let pipecatCreated = 0;
+    let pipecatStops = 0;
+    const ctrlOwned = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (h) => {
+          pipecatCreated += 1;
+          const base = makeFakePipecat(h);
+          const origStop = base.stop.bind(base);
+          base.stop = () => {
+            pipecatStops += 1;
+            origStop();
+          };
+          return base;
+        },
+      },
+    );
+
+    let ownedSpeakerDisposes = 0;
+    const origSpeakerDispose = ctrlOwned.speaker.dispose.bind(ctrlOwned.speaker);
+    ctrlOwned.speaker.dispose = () => {
+      ownedSpeakerDisposes += 1;
+      origSpeakerDispose();
+    };
+
+    await ctrlOwned.start();
+    assert.equal(ctrlOwned.isActive, true);
+    assert.equal(ctrlOwned.isDisposed, false);
+
+    ctrlOwned.dispose();
+    assert.equal(ctrlOwned.isDisposed, true);
+    assert.equal(ctrlOwned.isActive, false);
+    assert.equal(pipecatStops, 1);
+    assert.equal(ownedSpeakerDisposes, 1);
+
+    // Idempotent second dispose() must not double-dispose speaker
+    ctrlOwned.dispose();
+    assert.equal(ownedSpeakerDisposes, 1);
+
+    // Post-dispose lifecycle & config mutations must be safe no-ops and never resurrect sessions
+    await ctrlOwned.start();
+    await ctrlOwned.pressMic();
+    assert.equal(ctrlOwned.isActive, false);
+    assert.equal(pipecatCreated, 1);
+    const resAfter = await ctrlOwned.setPipelineMode("xai_realtime");
+    assert.equal(resAfter.activeMode, "pipecat");
+    const urlAfter = await ctrlOwned.setPipecatWsUrl("ws://127.0.0.1:9999");
+    assert.notEqual(urlAfter, "ws://127.0.0.1:9999");
+    const rateAfter = await ctrlOwned.setWireSampleRate(8_000);
+    assert.equal(rateAfter, 16_000);
+
+    // Externally injected speaker: dispose() must interrupt it, never dispose it
+    let extDisposes = 0;
+    let extInterrupts = 0;
+    const extSpeaker = {
+      isPlaying: false,
+      isMuted: false,
+      volumeLevel: 1,
+      setMuted() {},
+      toggleMute() { return false; },
+      setVolume(v: number) { return v; },
+      async playPcm16Base64() {},
+      interrupt() { extInterrupts += 1; },
+      dispose() { extDisposes += 1; },
+    };
+
+    const ctrlExt = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        speaker: extSpeaker as never,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (h) => makeFakePipecat(h),
+      },
+    );
+    await ctrlExt.start();
+    ctrlExt.dispose();
+    assert.equal(extDisposes, 0, "VoiceTransportController.dispose() must not dispose an externally-owned speaker");
+    assert.ok(extInterrupts >= 1, "VoiceTransportController.dispose() must interrupt an externally-owned speaker");
+  });
 });

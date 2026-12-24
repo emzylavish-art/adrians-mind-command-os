@@ -159,12 +159,9 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
         },
       },
       {
-        pipelineMode:
-          optionsRef.current.pipelineMode ?? readStoredPipelineMode(storage),
-        pipecatWsUrl:
-          optionsRef.current.pipecatWsUrl ?? readStoredPipecatWsUrl(storage),
-        wireSampleRate:
-          optionsRef.current.wireSampleRate ?? readStoredPipecatWireSampleRate(storage),
+        pipelineMode: transportResolutionRef.current.requestedMode,
+        pipecatWsUrl: pipecatWsUrlRef.current,
+        wireSampleRate: wireSampleRateRef.current,
         allowFallback: optionsRef.current.allowFallback ?? false,
         mintSecret: mint,
         isOverlayMicOpen: () => optionsRef.current.isOverlayMicOpen?.() ?? false,
@@ -274,6 +271,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
             url,
             getSafeLocalStorage(),
           );
+          pipecatWsUrlRef.current = saved;
           if (mountedRef.current) setPipecatWsUrlState(saved);
           if (sessionRef.current && mountedRef.current) {
             return sessionRef.current.setPipecatWsUrl(saved);
@@ -295,6 +293,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
             rate,
             getSafeLocalStorage(),
           );
+          wireSampleRateRef.current = saved;
           if (mountedRef.current) setWireSampleRateState(saved);
           if (sessionRef.current && mountedRef.current) {
             return sessionRef.current.setWireSampleRate(saved);
@@ -338,7 +337,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       mountedRef.current = false;
       configCoordinatorRef.current.dispose();
       document.removeEventListener("visibilitychange", onVis);
-      sessionRef.current?.end();
+      sessionRef.current?.dispose();
       sessionRef.current = null;
     };
   }, []);
