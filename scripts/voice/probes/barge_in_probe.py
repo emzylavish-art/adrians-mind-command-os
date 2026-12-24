@@ -8,6 +8,7 @@ fixture (honest: reports what's measurable).
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -26,6 +27,18 @@ def _require_pos_int(value: int, name: str) -> int:
     return value
 
 
+def _safe_round(value: object, ndigits: int = 4) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"metric must be a finite number, got {value!r}")
+    try:
+        f = float(value)
+    except (OverflowError, ValueError) as e:
+        raise ValueError(f"metric overflowed float conversion: {value!r}") from e
+    if not math.isfinite(f):
+        raise ValueError(f"metric must be finite, got {value!r}")
+    return round(f, ndigits)
+
+
 def local_cancel_loop_ms(iterations: int = 1000) -> float:
     """Measure pure in-process cancel flag flip cost (not end-to-end barge-in)."""
     iterations = _require_pos_int(iterations, "iterations")
@@ -38,7 +51,8 @@ def local_cancel_loop_ms(iterations: int = 1000) -> float:
     for _ in range(iterations):
         flag["speaking"] = True
         cancel()
-        assert flag["speaking"] is False
+        if flag["speaking"] is not False:
+            raise RuntimeError("cancel flag did not clear")
     return ((time.perf_counter() - t0) / iterations) * 1000.0
 
 
@@ -128,7 +142,7 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
     Needs pipecat (server/pipecat/.venv); reports unavailable otherwise.
     """
     runs = _require_pos_int(runs, "runs")
-    if mode not in _MODE_DIRS:
+    if not isinstance(mode, str) or mode not in _MODE_DIRS:
         raise ValueError(f"unsupported mode: {mode!r} (expected one of {sorted(_MODE_DIRS)})")
     mode_dir, mod_name = _MODE_DIRS[mode]
     for d in ("server/speak_state", mode_dir):
@@ -225,6 +239,8 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
 
         def _load(name, rel):
             spec = importlib.util.spec_from_file_location(name, os.path.join(_REPO, rel))
+            if spec is None or spec.loader is None:
+                raise ImportError(f"could not load module spec for {rel!r}")
             m = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(m)
             return m
@@ -301,7 +317,7 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
 
 
 def main() -> int:
-    local_ms = round(local_cancel_loop_ms(), 4)
+    local_ms = _safe_round(local_cancel_loop_ms(), 4)
     scripted = scripted_adapter_timeline()
     bus = bus_feeder_pipeline_timing(mode="pipecat")
     bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")

@@ -290,3 +290,14 @@ def test_cycle549_verdict_iterables_and_stt_tts_value_error_handling(monkeypatch
         payload = json.loads(capsys.readouterr().out)
         assert payload["status"] == "FAIL"
         assert "bad port" in payload["error"]
+
+
+def test_cycle552_barge_in_unhashable_mode_and_safe_round_guards():
+    for bad_mode in (["pipecat"], {"mode": "pipecat"}, None, 123, True):
+        with pytest.raises(ValueError):
+            barge_in_probe.bus_feeder_pipeline_timing(runs=1, mode=bad_mode)
+
+    for bad_metric in (True, False, float("nan"), float("inf"), float("-inf"), 10**400, "1.0"):
+        with pytest.raises(ValueError):
+            barge_in_probe._safe_round(bad_metric)
+    assert barge_in_probe._safe_round(1.23456, 3) == 1.235

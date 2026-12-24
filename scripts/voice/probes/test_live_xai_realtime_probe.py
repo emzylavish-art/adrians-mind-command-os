@@ -67,3 +67,85 @@ def test_skips_without_key(monkeypatch=None):
 def test_default_clip_is_pcm16_24k_speech_length():
     size = os.path.getsize(probe.DEFAULT_CLIP)
     assert size % 2 == 0 and 3.0 <= size / (2 * probe.RATE) <= 6.0
+
+
+def test_cycle552_live_xai_endpoint_pcm_non_dict_error_and_clock_guards(monkeypatch, tmp_path, capsys):
+    import pytest
+
+    # _resolve_endpoint defaults on unset/blank, accepts ws/wss, rejects invalid schemes/ports/types
+    monkeypatch.delenv("XAI_REALTIME_URL", raising=False)
+    assert probe._resolve_endpoint() == probe.DEFAULT_ENDPOINT
+    monkeypatch.setenv("XAI_REALTIME_URL", "   ")
+    assert probe._resolve_endpoint() == probe.DEFAULT_ENDPOINT
+    assert probe._resolve_endpoint("ws://127.0.0.1:8765/realtime") == "ws://127.0.0.1:8765/realtime"
+    for bad_url in (
+        "https://api.x.ai/v1/realtime",
+        "wss:///no-host",
+        "wss://api.x.ai:0/v1/realtime",
+        "wss://api.x.ai:bad/v1/realtime",
+        "wss://api.x.ai:99999/v1/realtime",
+        123,
+    ):
+        with pytest.raises(ValueError):
+            probe._resolve_endpoint(bad_url)
+
+    # _safe_round guards bool, non-finite, and huge-int overflow
+    assert probe._safe_round(True) is None
+    assert probe._safe_round(float("nan")) is None
+    assert probe._safe_round(float("inf")) is None
+    assert probe._safe_round(10**400) is None
+    assert probe._safe_round(12.345, 2) == 12.35
+
+    # run_session rejects invalid pcm, pace, clock, and non-finite clock outputs
+    ws = FakeWS(FakeClock())
+    for bad_pcm in (b"", b"\x00", "not-bytes", True, 123):
+        with pytest.raises(ValueError):
+            asyncio.run(probe.run_session(ws, bad_pcm, clock=FakeClock(), pace=False))
+    with pytest.raises(ValueError):
+        asyncio.run(probe.run_session(ws, b"\x00\x00", clock=FakeClock(), pace="yes"))
+    with pytest.raises(ValueError):
+        asyncio.run(probe.run_session(ws, b"\x00\x00", clock="not-callable", pace=False))
+    with pytest.raises(ValueError):
+        asyncio.run(probe.run_session(ws, b"\x00\x00", clock=lambda: float("nan"), pace=False))
+
+    # run_session survives malformed JSON, non-dict JSON, unhashable type, and string error payload
+    class QuirkyWS:
+        def __init__(self, frames):
+            self.frames = list(frames)
+            self.sent = []
+
+        async def send(self, raw):
+            self.sent.append(json.loads(raw))
+
+        async def recv(self):
+            await asyncio.sleep(0)
+            return self.frames.pop(0)
+
+    clock = FakeClock()
+    qws = QuirkyWS([
+        b"\xff\xfe",  # invalid UTF-8 bytes
+        "{bad json",    # malformed JSON
+        "[1, 2, 3]",    # valid JSON non-dict
+        json.dumps({"type": ["unhashable"]}),  # non-string type
+        json.dumps({"type": "error", "error": "rate limited"}),  # string error payload
+    ])
+    res = asyncio.run(probe.run_session(qws, b"\x00" * 960, clock=clock, pace=False))
+    assert res["ignored_frames"] == 3
+    assert res["server_types"][""] == 1
+    assert res["error"] == "rate limited"
+
+    # main() fails cleanly on invalid XAI_REALTIME_URL or odd-length PCM clip
+    monkeypatch.setenv("XAI_REALTIME_URL", "http://bad-scheme.example")
+    assert probe.main() != 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+
+    monkeypatch.delenv("XAI_REALTIME_URL", raising=False)
+    bad_clip = tmp_path / "odd.pcm"
+    bad_clip.write_bytes(b"\x00\x01\x02")
+    monkeypatch.setenv("VS_PROBE_PCM", str(bad_clip))
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "test-placeholder-not-real")
+    assert probe.main() != 0
+    payload2 = json.loads(capsys.readouterr().out)
+    assert payload2["status"] == "FAIL"
+    assert "even-length" in payload2["error"]

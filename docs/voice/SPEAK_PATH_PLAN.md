@@ -3395,3 +3395,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 437.5 ms, `pipecat_ws`: 12.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 64.7 ms).
 - **Honest scope note**: Cycle 551 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.2% < 90%; not pushed).
+
+### Cycle 552 (2026-12-24) — Harden Live xAI Realtime & Barge-In Probe Guards
+- **Fixes**:
+  1. `scripts/voice/probes/live_xai_realtime_probe.py`:
+     - Added `_resolve_endpoint()` reading `XAI_REALTIME_URL` at call time (falling back to `DEFAULT_ENDPOINT` on unset/whitespace) and validating `ws://`/`wss://` scheme, non-empty hostname, and valid non-zero port.
+     - Added `_safe_round()` and `_read_clock()` guarding against `bool`, non-finite floats, and `OverflowError` on huge integers before strict JSON serialization.
+     - Hardened `run_session()` to validate non-empty even-length PCM16 `bytes`-like input, callable `clock`, and `bool` `pace`; safely handle invalid UTF-8 bytes, malformed JSON, non-dict JSON frames, unhashable non-string `type` fields, and non-dict `error` payloads; and `await streamer` after cancellation in `finally` to avoid dangling tasks.
+     - Hardened `main()` to fail cleanly on invalid `XAI_REALTIME_URL` or empty/odd-length `VS_PROBE_PCM` clips and emit only finite timing metrics.
+  2. `scripts/voice/probes/barge_in_probe.py`:
+     - Added `_safe_round()` guarding `bool`, non-finite values, and `OverflowError` on `local_cancel_loop_ms()` serialization in `main()`.
+     - Guarded `bus_feeder_pipeline_timing()` against unhashable/non-string `mode` values (`ValueError` instead of `TypeError`).
+     - Replaced `assert` in `local_cancel_loop_ms()` with an explicit `RuntimeError` check (safe under `python -O`) and guarded `importlib.util.spec_from_file_location()` against `None` spec/loader in `mode_switch_router_timing()`.
+- **Tests**:
+  - Added `test_cycle552_live_xai_endpoint_pcm_non_dict_error_and_clock_guards` in `scripts/voice/probes/test_live_xai_realtime_probe.py` and `test_cycle552_barge_in_unhashable_mode_and_safe_round_guards` in `scripts/voice/probes/test_core_probes.py`.
+  - Targeted suites (`test_live_xai_realtime_probe.py` + `test_core_probes.py`): **17/17 passed in 0.31 s**.
+  - Full `scripts/voice/probes/test_*.py` suite: **61/61 passed in 1.20 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 416.5 ms, `pipecat_ws`: 10.4 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.0 ms).
+- **Honest scope note**: Cycle 552 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.4% < 90%; not pushed).

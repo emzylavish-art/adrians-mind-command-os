@@ -23,9 +23,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import os
 import sys
 import time
+from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(__file__))
 from _common import KEY_ENV, fail, key_present, ok, skip  # noqa: E402
@@ -34,7 +36,8 @@ _ADAPTER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 sys.path.insert(0, _ADAPTER_DIR)
 
 PROBE = "live_xai_realtime"
-ENDPOINT = os.environ.get("XAI_REALTIME_URL", "wss://api.x.ai/v1/realtime?model=grok-voice-latest")
+DEFAULT_ENDPOINT = "wss://api.x.ai/v1/realtime?model=grok-voice-latest"
+ENDPOINT = os.environ.get("XAI_REALTIME_URL", DEFAULT_ENDPOINT)
 RATE = 24000
 CHUNK_MS = 20
 TAIL_SILENCE_MS = 1200
@@ -56,14 +59,75 @@ SESSION_UPDATE = {
 }
 
 
+def _safe_round(value: object, ndigits: int = 1) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except (OverflowError, ValueError):
+        return None
+    if not math.isfinite(f):
+        return None
+    return round(f, ndigits)
+
+
+def _read_clock(clock) -> float:
+    raw = clock()
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"clock() must return a finite number, got {raw!r}")
+    try:
+        val = float(raw)
+    except (OverflowError, ValueError) as e:
+        raise ValueError(f"clock() returned non-convertible value {raw!r}") from e
+    if not math.isfinite(val):
+        raise ValueError(f"clock() must return a finite float, got {raw!r}")
+    return val
+
+
+def _resolve_endpoint(url: str | None = None) -> str:
+    raw = os.environ.get("XAI_REALTIME_URL") if url is None else url
+    if raw is None:
+        return DEFAULT_ENDPOINT
+    if not isinstance(raw, str):
+        raise ValueError(f"XAI_REALTIME_URL must be a string, got {raw!r}")
+    cleaned = raw.strip()
+    if not cleaned:
+        return DEFAULT_ENDPOINT
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+        raise ValueError(f"XAI_REALTIME_URL must be a valid ws:// or wss:// URL, got {cleaned!r}")
+    try:
+        port = parsed.port
+    except ValueError as e:
+        raise ValueError(f"XAI_REALTIME_URL has invalid port in {cleaned!r}") from e
+    if port is not None and port <= 0:
+        raise ValueError(f"XAI_REALTIME_URL port must be 1..65535, got {port!r}")
+    return cleaned
+
+
 async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True) -> dict:
     """Drive one turn plus a barge-in over an open websocket-like object
     (async send(str), async recv() -> str). Returns raw measurements."""
+    if not isinstance(pcm, (bytes, bytearray, memoryview)):
+        raise ValueError(f"pcm must be bytes-like, got {type(pcm).__name__}")
+    pcm_bytes = bytes(pcm)
+    if len(pcm_bytes) == 0 or len(pcm_bytes) % 2 != 0:
+        raise ValueError(f"pcm must be non-empty even-length PCM16 bytes, got {len(pcm_bytes)} bytes")
+    if not callable(clock):
+        raise ValueError("clock must be callable")
+    if not isinstance(pace, bool):
+        raise ValueError(f"pace must be bool, got {pace!r}")
+
+    start_t = _read_clock(clock)
+    deadline = start_t + TIMEOUT_S
+    if not math.isfinite(deadline):
+        raise ValueError("clock() + TIMEOUT_S overflowed to non-finite deadline")
+
     from adapter import XaiRealtimeAdapter
 
-    adapter = XaiRealtimeAdapter(emit=lambda e: None, clock_ms=lambda: clock() * 1000.0)
+    adapter = XaiRealtimeAdapter(emit=lambda e: None, clock_ms=lambda: _read_clock(clock) * 1000.0)
     m: dict = {"server_types": {}}
-    t = {}
+    t: dict[str, float] = {}
 
     async def send(obj):
         await ws.send(json.dumps(obj))
@@ -73,8 +137,8 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
 
     async def stream():
         silence = b"\x00" * step
-        for i in range(0, len(pcm), step):
-            await send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm[i:i + step]).decode()})
+        for i in range(0, len(pcm_bytes), step):
+            await send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm_bytes[i:i + step]).decode()})
             if pace:
                 await asyncio.sleep(CHUNK_MS / 1000)
         for _ in range(TAIL_SILENCE_MS // CHUNK_MS):
@@ -83,19 +147,38 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 await asyncio.sleep(CHUNK_MS / 1000)
 
     streamer = asyncio.create_task(stream())
-    deadline = clock() + TIMEOUT_S
     try:
-        while clock() < deadline:
+        while _read_clock(clock) < deadline:
             try:
-                raw = await asyncio.wait_for(ws.recv(), timeout=max(0.01, deadline - clock()))
+                raw = await asyncio.wait_for(ws.recv(), timeout=max(0.01, deadline - _read_clock(clock)))
             except asyncio.TimeoutError:
                 break
-            msg = json.loads(raw)
-            typ = msg.get("type", "")
-            now = clock()
+            if isinstance(raw, (bytes, bytearray)):
+                try:
+                    raw = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    m["ignored_frames"] = m.get("ignored_frames", 0) + 1
+                    continue
+            try:
+                msg = json.loads(raw)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                m["ignored_frames"] = m.get("ignored_frames", 0) + 1
+                continue
+            if not isinstance(msg, dict):
+                m["ignored_frames"] = m.get("ignored_frames", 0) + 1
+                continue
+            raw_typ = msg.get("type", "")
+            typ = raw_typ if isinstance(raw_typ, str) else ""
+            now = _read_clock(clock)
             m["server_types"][typ] = m["server_types"].get(typ, 0) + 1
             if typ == "error":
-                m["error"] = (msg.get("error") or {}).get("message", "realtime error")
+                err_obj = msg.get("error")
+                if isinstance(err_obj, dict):
+                    m["error"] = str(err_obj.get("message") or "realtime error")
+                elif isinstance(err_obj, str) and err_obj.strip():
+                    m["error"] = err_obj.strip()
+                else:
+                    m["error"] = "realtime error"
                 break
             for out in adapter.on_server_message(msg):
                 await send(out)
@@ -106,62 +189,87 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 if "cancel_sent" in t:
                     m["audio_after_cancel_deltas"] = m.get("audio_after_cancel_deltas", 0) + 1
                 elif now - t["first_audio"] >= BARGE_AFTER_AUDIO_MS / 1000:
-                    tb = clock()
+                    tb = _read_clock(clock)
                     outs = adapter.on_speak_event({"type": "bargein", "source": "probe"})
-                    m["bargein_to_cancel_sent_ms"] = round((clock() - tb) * 1000.0, 4)
+                    barge_ms = _safe_round((_read_clock(clock) - tb) * 1000.0, 4)
+                    if barge_ms is not None:
+                        m["bargein_to_cancel_sent_ms"] = barge_ms
                     for out in outs:
                         await send(out)
                     if outs:
-                        t["cancel_sent"] = clock()
+                        t["cancel_sent"] = _read_clock(clock)
             if typ in ("response.done", "response.cancelled") and "cancel_sent" in t:
-                m["cancel_to_done_ms"] = round((now - t["cancel_sent"]) * 1000.0, 1)
+                cancel_ms = _safe_round((now - t["cancel_sent"]) * 1000.0, 1)
+                if cancel_ms is not None:
+                    m["cancel_to_done_ms"] = cancel_ms
                 break
             if typ == "response.done" and "first_audio" in t and "cancel_sent" not in t:
                 m["reply_finished_before_bargein"] = True
                 break
     finally:
         streamer.cancel()
+        try:
+            await streamer
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
     if "speech_stopped" in t and "first_audio" in t:
-        m["v2v_ms"] = round((t["first_audio"] - t["speech_stopped"]) * 1000.0, 1)
-    m["adapter_v2v_ms"] = adapter.v2v_ms
+        v2v_ms = _safe_round((t["first_audio"] - t["speech_stopped"]) * 1000.0, 1)
+        if v2v_ms is not None:
+            m["v2v_ms"] = v2v_ms
+    m["adapter_v2v_ms"] = _safe_round(adapter.v2v_ms, 1)
     return m
 
 
-async def _live(pcm: bytes) -> dict:
+async def _live(pcm: bytes, endpoint: str | None = None) -> dict:
     import websockets
 
+    resolved = _resolve_endpoint(endpoint)
     headers = {"Authorization": f"Bearer {os.environ[KEY_ENV].strip()}"}
     t0 = time.perf_counter()
     try:
-        ws = await websockets.connect(ENDPOINT, additional_headers=headers, open_timeout=10)
+        ws = await websockets.connect(resolved, additional_headers=headers, open_timeout=10)
     except TypeError:  # older websockets
-        ws = await websockets.connect(ENDPOINT, extra_headers=headers, open_timeout=10)
-    connect_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        ws = await websockets.connect(resolved, extra_headers=headers, open_timeout=10)
+    connect_ms = _safe_round((time.perf_counter() - t0) * 1000.0, 1)
     try:
         m = await run_session(ws, pcm)
     finally:
         await ws.close()
-    m["connect_ms"] = connect_ms
+    if connect_ms is not None:
+        m["connect_ms"] = connect_ms
     return m
 
 
 def main() -> int:
+    try:
+        endpoint = _resolve_endpoint()
+    except ValueError as e:
+        return fail(PROBE, f"ValueError: {e}")
     clip = os.environ.get("VS_PROBE_PCM", "").strip() or DEFAULT_CLIP
     base = {"clip": os.path.relpath(clip, os.getcwd()) if os.path.isfile(clip) else None,
-            "endpoint": ENDPOINT, "targets_ms": {"v2v": 1000, "bargein_cancel_to_mute": 150}}
+            "endpoint": endpoint, "targets_ms": {"v2v": 1000, "bargein_cancel_to_mute": 150}}
     if not key_present():
         return skip(PROBE, f"{KEY_ENV} absent on box — live xai_realtime session not opened", base)
     if not clip or not os.path.isfile(clip):
         return skip(PROBE, "VS_PROBE_PCM (raw PCM16 mono 24 kHz speech clip) not provided — live session not opened", base)
     with open(clip, "rb") as f:
         pcm = f.read()
+    if len(pcm) == 0 or len(pcm) % 2 != 0:
+        return fail(PROBE, f"VS_PROBE_PCM must be non-empty even-length PCM16 bytes, got {len(pcm)} bytes")
     try:
-        m = asyncio.run(_live(pcm))
+        m = asyncio.run(_live(pcm, endpoint=endpoint))
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     if "error" in m:
         return fail(PROBE, m["error"])
-    timings = {k: m[k] for k in ("connect_ms", "v2v_ms", "bargein_to_cancel_sent_ms", "cancel_to_done_ms") if k in m}
+    timings = {}
+    for k in ("connect_ms", "v2v_ms", "bargein_to_cancel_sent_ms", "cancel_to_done_ms"):
+        if k in m:
+            val = _safe_round(m[k], 4)
+            if val is not None:
+                timings[k] = val
     return ok(PROBE, timings, {**base, "kind": "LIVE (real socket, recorded clip)", "detail": m})
 
 
