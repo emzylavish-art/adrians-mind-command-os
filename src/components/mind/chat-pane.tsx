@@ -16,7 +16,7 @@ import { type LogicRouteId, type LogicRoutePublic } from "@/lib/mind/logic-route
 import { type ImageAttachment } from "@/lib/mind/media";
 import type { GrokImagineModel } from "@/lib/mind/media/imagine-shared";
 import { type ModelTier, type ModelTierCatalogRow } from "@/lib/mind/model-tiers";
-import { agentActivityFromTimeline, connectedServicesRail, elapsedMs, formatElapsed, recentTasksFromAudit, systemStatusRail, timelineCounts, toolTimelineLogo, type ToolTimelineRow } from "@/lib/mind/tools-timeline";
+import { agentActivityFromTimeline, connectedServicesRail, recentTasksFromAudit, systemStatusRail, type ToolTimelineRow } from "@/lib/mind/tools-timeline";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ComposerBar, type ComposerModelId, DictationPill as PreviewDictationPill, LiveSpeakControl, LiveVoiceBar as PresentationalLiveVoiceBar, VoiceModeStage } from "@/components/mind/voice-ui";
 import { routeForBotChat } from "@/lib/mind/bot-model";
@@ -27,7 +27,7 @@ import { ConversationSections } from "@/components/mind/conversation-sections";
 import { MemoryChatToggle } from "@/components/mind/memory-chat-toggle";
 import { ChatMediaGallery } from "@/components/mind/media/chat-media-gallery";
 import { ChatEmptyHero } from "@/components/mind/chat-empty-hero";
-import { AnswerTabs, MessageBody, RunActivity } from "@/components/mind/message-body";
+import { AnswerTabs, MessageBody } from "@/components/mind/message-body";
 import { ContextReceiptDetails } from "@/components/mind/context-receipt";
 import { VoiceStageReceipt } from "@/components/mind/voice-stage-receipt";
 import { replyActions, replyCapabilityLines, replyHasSources, replySourceLinks } from "@/lib/mind/reply-actions";
@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, unambiguousToolReceiptIds, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -56,23 +56,6 @@ function FollowUpSuggestions({ draft, allowImage, onPick }: { draft: string; all
     {suggestions.map(({ label, value }) => <button key={value} type="button" className="suggestion-chip shrink-0 disabled:opacity-50" disabled={occupied}
       title={occupied ? "Clear your draft to use a suggestion." : undefined} onClick={() => { if (!occupied) onPick(value); }}>{label}</button>)}
     {occupied && <span className="shrink-0 self-center px-2 text-xs text-muted">Clear your draft to use a suggestion.</span>}
-  </div>;
-}
-
-function ChatToolActivity({ rows, now, onViewAudit }: { rows: ToolTimelineRow[]; now: number; onViewAudit: (auditId: string | null) => void }) {
-  const counts = timelineCounts(rows);
-  const receiptTools = unambiguousToolReceiptIds(rows);
-  const ambiguous = rows.some((row) => row.auditId && !receiptTools.has(row.toolId));
-  return <div className="w-full max-w-none rounded-panel border border-line bg-surface p-3" data-testid="executing-tools">
-    <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
-      <span className={`inline-block size-2 rounded-full ${counts.failed ? "bg-danger" : counts.running ? "bg-accent" : "bg-ok"}`} />
-      {toolActivityLabel(rows.map((row) => row.status))} ({counts.done}/{counts.total} finished)
-    </p>
-    {ambiguous && <p className="mb-2 text-xs text-muted">Receipt links for repeated tools are unavailable because individual calls cannot be distinguished.</p>}
-    <RunActivity label="Tool activity" rows={rows.map(row => ({
-      id: row.id, label: row.name, detail: row.text, state: row.status, meta: formatElapsed(elapsedMs(row, now)),
-      logo: toolTimelineLogo(row.toolId), receipt: row.auditId && receiptTools.has(row.toolId) ? () => onViewAudit(row.auditId) : undefined,
-    }))} />
   </div>;
 }
 
@@ -843,7 +826,7 @@ export function ChatPane({
             </article>
             );
           })}
-          {toolTimeline.length > 0 && <ChatToolActivity rows={toolTimeline} now={timelineNowMs} onViewAudit={onViewAudit} />}
+          {toolTimeline.length > 0 && <div data-testid="executing-tools"><ChatToolActivity key={active?.id} rows={toolTimeline} now={timelineNowMs} onViewAudit={onViewAudit} /></div>}
           {browserActivity}
           {error && <p className="rounded-panel border border-line bg-surface px-3 py-2 text-sm text-danger" role="status">{error}</p>}
           {videoStatus && <p data-testid="video-operation-status" role="status" className={`rounded-panel border border-line bg-surface px-3 py-2 text-sm ${videoStatus.failed ? "text-danger" : "text-muted"}`}>{videoStatus.text}</p>}

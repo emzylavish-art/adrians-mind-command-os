@@ -32,3 +32,5 @@ export function stamp(iso: string) {
 }
 
 export { ChatMessageSearch, useChatSearchNavigation } from "./chat-message-search";
+
+export { ChatToolActivity } from "./chat-tool-review";
