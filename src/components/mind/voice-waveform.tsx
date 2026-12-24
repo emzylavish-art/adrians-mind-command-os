@@ -8,7 +8,11 @@ export function VoiceWaveform(props: {
   className?: string;
   label?: string;
 }) {
-  const bars = levelToBarPercents(props.active ? props.level : 0, props.bars ?? 7);
+  const safeLevel =
+    typeof props.level === "number" && Number.isFinite(props.level)
+      ? Math.max(0, Math.min(1, props.level))
+      : 0;
+  const bars = levelToBarPercents(props.active ? safeLevel : 0, props.bars ?? 7);
   return (
     <span
       className={`inline-flex h-8 items-end gap-0.5 ${props.className ?? ""}`}
@@ -16,7 +20,7 @@ export function VoiceWaveform(props: {
       aria-label={props.label ?? (props.active ? "Voice level" : "Voice idle")}
       data-testid="voice-waveform"
       data-active={props.active ? "true" : "false"}
-      data-level={props.level.toFixed(3)}
+      data-level={safeLevel.toFixed(3)}
     >
       {bars.map((height, index) => (
         <span

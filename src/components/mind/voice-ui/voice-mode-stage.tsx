@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { resolveVoiceLevel } from "./levels-presentational";
 import { VoiceWaveformVisual } from "./voice-waveform-visual";
 
 export type VoiceUiState = "idle" | "listening" | "thinking" | "speaking" | "interrupted";
@@ -21,7 +22,8 @@ export function VoiceModeStage(props: {
   className?: string;
 }) {
   if (props.open === false) return null;
-  const level = props.level ?? (props.state === "idle" || props.state === "thinking" ? 0.12 : 0.55);
+  const fallbackLevel = props.state === "idle" || props.state === "thinking" ? 0.12 : 0.55;
+  const level = resolveVoiceLevel(props.level, fallbackLevel);
   const active = props.state === "listening" || props.state === "speaking" || props.state === "interrupted";
   const tone = props.state === "speaking" || props.state === "interrupted" ? "speaking" : props.state === "listening" ? "listening" : "idle";
   const status =

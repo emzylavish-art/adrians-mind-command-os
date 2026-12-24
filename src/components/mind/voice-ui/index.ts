@@ -13,4 +13,10 @@ export {
   type ComposerModelId,
   type ComposerModelOption,
 } from "./composer-voice-buttons";
-export { levelToBarPercents } from "./levels-presentational";
+export {
+  clampVoiceLevel,
+  formatDictationElapsed,
+  formatVoiceLevelAttr,
+  levelToBarPercents,
+  resolveVoiceLevel,
+} from "./levels-presentational";

@@ -7,6 +7,7 @@
  */
 
 import type { ReactNode } from "react";
+import { clampVoiceLevel } from "./levels-presentational";
 import type { LiveSpeakState } from "./live-speak-control";
 
 export type { LiveSpeakState };
@@ -21,11 +22,6 @@ const STATUS: Record<LiveSpeakState, string> = {
   muted: "Muted",
   error: "Voice error",
 };
-
-function clampLevel(n: number | undefined): number {
-  if (typeof n !== "number" || Number.isNaN(n)) return 0;
-  return Math.max(0, Math.min(1, n));
-}
 
 export type LiveVoiceBarProps = {
   state: LiveSpeakState;
@@ -54,10 +50,10 @@ const PLUS_ITEMS = [
 
 export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const state = props.state;
-  const level = clampLevel(props.level);
+  const level = clampVoiceLevel(props.level);
   const style = { ["--live-level" as string]: String(level) };
   const muted = state === "muted";
-  const status = STATUS[state];
+  const status = STATUS[state] ?? STATUS.off;
 
   return (
     <div

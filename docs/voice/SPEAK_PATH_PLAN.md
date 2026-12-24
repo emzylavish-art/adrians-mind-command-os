@@ -3884,3 +3884,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 461.5 ms, `pipecat_ws`: 10.9 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 61.1 ms).
 - **Honest scope note**: Cycle 577 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25.9% < 90%; not pushed).
+
+### Cycle 578 — Harden Voice-UI Presentational Level, Waveform & Dictation Timer Guards (2026-12-24)
+- **Audit scope**: audited `src/components/mind/voice-ui/` (`levels-presentational.ts`, `voice-waveform-visual.tsx`, `dictation-pill.tsx`, `voice-mode-stage.tsx`, `live-voice-bar.tsx`, `live-speak-control.tsx`, `index.ts`) and `src/components/mind/voice-waveform.tsx`.
+- **Fixes**:
+  1. `src/components/mind/voice-ui/levels-presentational.ts`: hardened `levelToBarPercents()` with `clampVoiceLevel()` (mapping `NaN`/`±Infinity`/non-number to `0`) and `normalizeBarCount()` (capped at `MAX_BARS = 128`, matching `src/lib/mind/voice/levels.ts` to prevent OOM/hang on huge/infinite bar counts); added `resolveVoiceLevel()`, `formatVoiceLevelAttr()`, and `formatDictationElapsed()`.
+  2. `src/components/mind/voice-ui/dictation-pill.tsx`: replaced raw `(elapsedSec ?? 0) % 60` formatting (which rendered `"1:5.7"` for fractional seconds, `"-1:-5"` for negative values, and `"NaN:NaN"` for non-finite inputs) with `formatDictationElapsed()`, and guarded `level` with `resolveVoiceLevel()`.
+  3. `src/components/mind/voice-ui/voice-waveform-visual.tsx` & `src/components/mind/voice-waveform.tsx`: clamped finite `[0, 1]` level before `.toFixed(3)` on `data-level` so non-finite or non-number runtime inputs never throw or emit `"NaN"` / `"Infinity"`.
+  4. `src/components/mind/voice-ui/live-voice-bar.tsx` & `src/components/mind/voice-ui/voice-mode-stage.tsx`: aligned level clamping on `!Number.isFinite()` via `clampVoiceLevel()` / `resolveVoiceLevel()` (fixing `Infinity` clamping to `1` in `live-voice-bar.tsx` and `NaN` pass-through in `voice-mode-stage.tsx`) and added `STATUS[state] ?? STATUS.off` fallback in `live-voice-bar.tsx`.
+  5. `src/components/mind/voice-ui/index.ts`: re-exported the new pure helpers alongside `levelToBarPercents`.
+- **Tests**:
+  - Added `src/components/mind/voice-ui/levels-presentational.test.ts` (5 tests covering clamping, fallback resolution, `data-level` formatting, bar-count parity/caps with `src/lib/mind/voice/levels.ts`, and dictation timer formatting).
+  - 5 touched/related unit suites (`levels-presentational.test.ts`, `frame-capture.test.ts`, `settings-popover.test.ts`, `level.test.ts`, `levels.test.ts`): **31/31 passed in 245 ms** (0 failures, 0 skips).
+  - 12 non-loopback `src/lib/mind/voice-live/*.test.ts` unit suites: **71/71 passed in 383 ms** (0 failures, 0 skips).
+  - `npx tsc --noEmit` on touched files: **0 errors**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 485.8 ms, `pipecat_ws`: 17.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 107.0 ms).
+- **Honest scope note**: Cycle 578 verification ran locally on Node TypeScript unit tests, `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 26.1% < 90%; not pushed).
+

@@ -1,4 +1,4 @@
-import { levelToBarPercents } from "./levels-presentational";
+import { formatVoiceLevelAttr, levelToBarPercents } from "./levels-presentational";
 
 /**
  * Visual polish layer for Voice Integration Bot's VoiceWaveform.
@@ -22,7 +22,7 @@ export function VoiceWaveformVisual(props: {
       aria-label={props.label ?? (props.active ? "Voice level" : "Voice idle")}
       data-testid="voice-waveform"
       data-active={props.active ? "true" : "false"}
-      data-level={props.level.toFixed(3)}
+      data-level={formatVoiceLevelAttr(props.level)}
       data-tone={tone}
     >
       {bars.map((height, index) => (
