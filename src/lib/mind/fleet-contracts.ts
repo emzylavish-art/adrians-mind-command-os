@@ -33,6 +33,7 @@ const ModelTierSchema = z.enum(["Auto", "Fast", "Expert", "Heavy", "Build"]);
 export const MAX_AGENT_CONCURRENT_RUNS = 4;
 export const MAX_AGENT_DELEGATED_CHILDREN = 2;
 export const MAX_AGENT_MODEL_CALLS = 8;
+export const MAX_AGENT_PLAN_STEPS = 8;
 
 /** User-authorized task input. Delegation is strictly one level deep. */
 export const AgentTaskRequestSchema = z.object({
@@ -54,7 +55,7 @@ export const AgentTaskRecordSchema = z.object({
   state: AgentRunStateSchema,
   step: z.number().int().min(0).max(20),
   maxSteps: z.number().int().min(1).max(20),
-  plan: z.array(z.object({ id: PlanStepIdSchema, tool: FleetToolSchema }).passthrough()).max(8),
+  plan: z.array(z.object({ id: PlanStepIdSchema, tool: FleetToolSchema }).passthrough()).max(MAX_AGENT_PLAN_STEPS),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
 }).passthrough().refine((task) => (task.depth === 0) === (task.parentId === null), {
@@ -102,7 +103,7 @@ export const FleetToolCallSchema = z.object({
   id: PlanStepIdSchema,
   title: z.string().max(160),
   tool: FleetToolSchema,
-  dependsOn: z.array(PlanStepIdSchema).max(8),
+  dependsOn: z.array(PlanStepIdSchema).max(MAX_AGENT_PLAN_STEPS),
   need: z.enum(["none", "search", "browser", "gmail", "model"]),
   input: StepInputSchema.optional(),
   selection: z.enum(["goal", "template"]).optional(),

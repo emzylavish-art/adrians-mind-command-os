@@ -17,6 +17,7 @@ import {
   MAX_AGENT_CONCURRENT_RUNS,
   MAX_AGENT_DELEGATED_CHILDREN,
   MAX_AGENT_MODEL_CALLS,
+  MAX_AGENT_PLAN_STEPS,
   RunApprovalSchema,
   RunCompletionSchema,
   RunVerificationSchema,
@@ -358,16 +359,14 @@ export function buildTaskPlan(goal: string, tools: FleetTool[]): PlanStep[] {
   const title = goal.trim().slice(0, 160);
   const requested = explicitGoalTools(goal);
   const selected = requested.length ? tools.filter(tool => requested.includes(tool)) : tools;
-  return selected
-    .slice(0, 8)
-    .map((tool, index) => ({
-      id: `step-${index + 1}`,
-      title,
-      tool,
-      dependsOn: index === 0 ? [] : [`step-${index}`],
-      need: needOf(tool),
-      selection: requested.length ? "goal" as const : "template" as const,
-    }));
+  return selected.map((tool, index) => ({
+    id: `step-${index + 1}`,
+    title,
+    tool,
+    dependsOn: index === 0 ? [] : [`step-${index}`],
+    need: needOf(tool),
+    selection: requested.length ? "goal" as const : "template" as const,
+  }));
 }
 
 /** Independent pieces of one goal, bounded by the agent's configured child-run fan-out. */
@@ -913,7 +912,7 @@ function snapshotDefinition(agent: AgentDefinition): RunDefinition {
 }
 
 function readPlan(value: unknown): PlanStep[] {
-  if (!Array.isArray(value) || value.length > 8) return [];
+  if (!Array.isArray(value) || value.length > MAX_AGENT_PLAN_STEPS) return [];
   const steps: PlanStep[] = [];
   const allowedKeys = new Set(["id", "title", "tool", "dependsOn", "need", "input", "selection", "inputFrom"]);
   for (const row of value) {
@@ -923,7 +922,7 @@ function readPlan(value: unknown): PlanStep[] {
     if (row.selection !== undefined && row.selection !== "goal" && row.selection !== "template") return [];
     if (row.need !== undefined && !["none", "search", "browser", "gmail", "model"].includes(String(row.need))) return [];
     const dependsOn = row.dependsOn === undefined ? [] : row.dependsOn;
-    if (!Array.isArray(dependsOn) || dependsOn.length > 8 || dependsOn.some(item => typeof item !== "string")) return [];
+    if (!Array.isArray(dependsOn) || dependsOn.length > MAX_AGENT_PLAN_STEPS || dependsOn.some(item => typeof item !== "string")) return [];
     let inputFrom: PlanStep["inputFrom"];
     if (row.inputFrom !== undefined) {
       if (!isRecord(row.inputFrom) || typeof row.inputFrom.stepId !== "string" || (row.inputFrom.field !== "output" && row.inputFrom.field !== "recordIds")) return [];
@@ -1191,6 +1190,9 @@ export function enqueueRun(ws: Workspace, agentId: string, goal: string, now?: s
   const unavailable = explicitGoalTools(text).filter(tool => !agent.tools.includes(tool));
   if (unavailable.length) return { ok: false, error: `This goal requires ${unavailable.join(", ")}. Choose a bot with the required permission. The bot has no substitute workflow for this request.` };
   const plan = buildTaskPlan(text, agent.tools);
+  if (plan.length > MAX_AGENT_PLAN_STEPS) {
+    return { ok: false, error: `This task requires ${plan.length} tool steps, but a Fleet run supports at most ${MAX_AGENT_PLAN_STEPS}. Narrow or split the task before queueing; nothing was queued.` };
+  }
   if (plan.filter((step) => step.tool === "model").length > agent.maxModelCalls) {
     return { ok: false, error: "This goal's plan exceeds the agent's saved model-call limit. Raise the reviewed limit or choose a goal that does not require model calls." };
   }
@@ -1524,7 +1526,7 @@ function recordStep(run: AgentRun, step: PlanStep, at: string, text: string, sou
 function validRunPlan(run: AgentRun, agent: AgentDefinition): boolean {
   if (run.plan.filter((step) => step.tool === "model").length > maxModelCallsForRun(run, agent.maxModelCalls)) return false;
   const seen = new Set<string>();
-  return run.plan.length > 0 && run.plan.every((step) => {
+  return run.plan.length > 0 && run.plan.length <= MAX_AGENT_PLAN_STEPS && run.plan.every((step) => {
     if (!step.id || seen.has(step.id) || !agent.tools.includes(step.tool) || (run.configuration && !run.configuration.tools.includes(step.tool)) || (run.delegationScope && !run.delegationScope.tools.includes(step.tool)) || step.dependsOn.some(id => !seen.has(id))) return false;
     seen.add(step.id);
     return true;
@@ -1580,7 +1582,7 @@ function validatedDelegatedEvidence(parent: AgentRun, children: AgentRun[]): Val
       || child.plan.filter((step) => step.tool === "model").length > maxModelCallsForRun(child)) return undefined;
 
     const expectedPlan = buildTaskPlan(goal.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
-    if (!expectedPlan.length || JSON.stringify(child.plan) !== JSON.stringify(expectedPlan)
+    if (!expectedPlan.length || expectedPlan.length > MAX_AGENT_PLAN_STEPS || JSON.stringify(child.plan) !== JSON.stringify(expectedPlan)
       || (expectedPlan.some((step) => step.tool === "model")
         && (childConfiguration.chatProvider !== configuration.chatProvider || childConfiguration.chatTier !== configuration.chatTier))
       || child.state !== "completed" || child.step !== child.plan.length || hasUnresolvedRunOutcome(child)
@@ -1733,6 +1735,7 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
             if (!specialist || specialist.archived || specialist.projectId !== agent.projectId || (agent.memory === "off" && specialist.memory === "on") || (assignment && assignment.goal !== part)) return fail("The assigned specialist or its scope changed before dispatch.");
             const allowedTools = specialist.tools.filter(tool => tool !== "delegate" && agent.tools.includes(tool) && (!assignment || assignment.allowedTools.includes(tool)));
             const plan = buildTaskPlan(part.replace(/\bdelegate\b/gi, "").trim(), allowedTools);
+            if (plan.length > MAX_AGENT_PLAN_STEPS) return fail(`This delegated task requires more than ${MAX_AGENT_PLAN_STEPS} tool steps. Narrow the assignment; no child runs were created.`);
             if (!plan.length || explicitGoalTools(part).some(tool => tool !== "delegate" && !allowedTools.includes(tool))) return fail("The specialist lacks the required capability within the parent's authorization.");
             if (plan.filter((step) => step.tool === "model").length > specialist.maxModelCalls) return fail("The specialist's saved model-call limit does not cover this delegated plan.");
             if (plan.some(step => step.tool === "model") && (specialist.chatProvider !== agent.chatProvider || specialist.chatTier !== agent.chatTier)) return fail("The specialist does not use the reviewed model route.");

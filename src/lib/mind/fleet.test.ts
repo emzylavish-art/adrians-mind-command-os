@@ -21,6 +21,7 @@ import {
   deployAgent,
   enqueueRun,
   enqueuePersistentRun,
+  FLEET_TOOLS,
   resumeRun,
   gmailConnectAttempt,
   haltFleet,
@@ -219,6 +220,37 @@ describe("local agent worker", () => {
     ws = approveRunAction(ws, ws.runs[0]!.id, ws.runs[0]!.pendingApproval!.id, LATER);
     ws = tick(ws);
     assert.match(ws.runs[0]?.error ?? "", /does not call a model/);
+  });
+
+  it("does not silently truncate goals that select more than eight tool steps", () => {
+    const goal = "List projects, list chats, search notes, research web sources, open https://example.com, read emails, send an email, draft a summary, and delegate the review.";
+    const made = addCustomAgent(emptyWorkspace(), {
+      name: "All capabilities", instructions: "Use only reviewed capabilities", tools: [...FLEET_TOOLS],
+    }, NOW);
+    assert.equal(made.ok, true);
+    if (!made.ok) return;
+    const queued = enqueueRun(made.ws, made.agent.id, goal, NOW);
+    assert.equal(queued.ok, false, "an over-limit explicit plan must not be queued partially");
+    if (!queued.ok) assert.match(queued.error, /at most 8|split/i);
+    const generic = enqueueRun(made.ws, made.agent.id, "Do the reviewed task", NOW);
+    assert.equal(generic.ok, false, "a generic plan must not silently drop an allowlisted capability either");
+    if (!generic.ok) assert.match(generic.error, /at most 8|split/i);
+
+    const plan = buildTaskPlan(goal, [...FLEET_TOOLS]);
+    assert.equal(plan.length, FLEET_TOOLS.length, "the planner must expose the full selected sequence instead of hiding the overflow");
+    assert.deepEqual(plan.map(step => step.tool), [...FLEET_TOOLS]);
+
+    const atLimitGoal = "List projects, list chats, search notes, research web sources, open https://example.com, read emails, send an email, and draft a summary.";
+    const atLimitPlan = buildTaskPlan(atLimitGoal, [...FLEET_TOOLS]);
+    assert.equal(atLimitPlan.length, 8);
+    assert.deepEqual(atLimitPlan.map(step => step.tool), FLEET_TOOLS.slice(0, 8));
+    assert.deepEqual(atLimitPlan[7]?.dependsOn, ["step-7"]);
+    const atLimitRun = enqueueRun(made.ws, made.agent.id, atLimitGoal, NOW);
+    assert.equal(atLimitRun.ok, true, "the existing eight-step boundary remains queueable");
+    if (atLimitRun.ok) assert.equal(atLimitRun.run.plan.length, 8);
+
+    assert.equal(made.ws.runs.length, 0);
+    assert.equal(made.ws.runEvents.length, 0);
   });
 
   it("builds an ordered plan and refuses a finished run going back to running", () => {

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "objective": "Prevent Fleet from silently dropping requested tool steps when a generated plan exceeds the eight-step contract ceiling.",
+  "constraints": "Work on dashboard/evolution-5h from synchronized origin HEAD 212b950ef81df1da84a3c321b3c426e7f9c57ef9. Preserve current tool allowlists, approvals, plan order/dependencies, eight-step persisted contract, concurrency/delegation limits, and no-provider behavior. Fail closed before queue/child creation; do not introduce new execution paths, schema/history migration, budget policy, services, credentials, or paid infrastructure. Do not merge or deploy.",
+  "sourceOfTruth": "Repository /home/user/adrians-mind-command-os. buildTaskPlan in src/lib/mind/fleet.ts currently selects requested/agent tools and truncates to eight with slice(0, 8); enqueueRun, delegated-child creation, and delegated evidence verification all consume that function. AgentTaskRecordSchema in src/lib/mind/fleet-contracts.ts caps persisted plans at eight. Focused planner/enqueue/delegation tests are in src/lib/mind/fleet.test.ts and related Fleet contract tests.",
+  "scope": "Make plan generation non-lossy with respect to the eight-step contract. Have the planner expose the full selected sequence, reject over-limit root enqueue and delegated-child creation before adding any run, and fail closed when an over-limit expected delegated plan is used for evidence validation. Use a shared constant for the existing eight-step contract ceiling and update the execution-contract documentation. Preserve all plans within the existing ceiling. No schema shape expansion or provider behavior change.",
+  "acceptanceCriteria": [
+    "A task whose explicitly selected tool sequence exceeds eight is not queued with a silently truncated plan; enqueue fails with a clear maximum-step explanation and no Fleet state/event mutation.",
+    "A generic plan using an agent allowlist of more than eight tools also fails closed rather than silently omitting tools.",
+    "Delegated child creation rejects an over-limit child plan before appending any children, and delegated evidence verification does not accept a truncated over-limit expected plan.",
+    "Plans with eight or fewer selected tools preserve tool order, IDs, and dependency links; persisted task plan maximum remains eight.",
+    "No provider or external tool is invoked by the new guard; allowlists, approvals, and model-call limits are unchanged.",
+    "Focused Fleet/contract tests, scoped TypeScript, targeted lint, architecture/build checks, staged APEX guard, and push to dashboard/evolution-5h pass. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "Removed planner truncation and introduced a shared eight-step contract constant. Root enqueue now rejects over-limit selected plans without mutating the workspace; delegated-child creation and expected-plan evidence validation fail closed at the same ceiling. Valid plans preserve order/dependencies. Updated contract documentation; no provider or schema-shape change.",
+    "files": [
+      "src/lib/mind/fleet-contracts.ts",
+      "src/lib/mind/fleet.ts",
+      "src/lib/mind/fleet.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md"
+    ]
+  },
+  "verification": [
+    "PASS — Verified clean synchronized branch dashboard/evolution-5h at 212b950ef81df1da84a3c321b3c426e7f9c57ef9 and identified the concrete truncation path plus all production call sites.",
+    "FAIL THEN FIXED — With a corrected goal that explicitly matches all nine Fleet tools, temporarily restoring the baseline slice reproduced the defect: the task was accepted as queued and the planner exposed only eight of nine selected tools. The first test-draft sentence omitted the second 'list' before chats; that fixture mistake was corrected before accepting this red reproduction.",
+    "PASS — The green regression verifies all nine selected tools remain visible to the planner, enqueue rejects the over-limit goal without changing run/event collections, generic all-tool plans also reject, and the exact eight-step boundary remains queueable. It passed after restoring the corrected implementation.",
+    "REVIEWED — Delegated-child creation checks the same plan limit before any child is appended, and delegated evidence validation rejects an over-limit expected plan. With the current nine-tool registry, delegate is excluded from child capabilities, so a delegated plan cannot currently exceed eight tools; this future-proof guard is reviewed rather than directly exercised by a reachable over-limit child fixture.",
+    "PASS — Focused Fleet, contract, scheduling, worker, and workspace-reconciliation batch across 19 selected files: 267/267 passed, including the new overflow regression.",
+    "PASS — Scoped TypeScript compiler-API check of six roots (fleet.ts, fleet.test.ts, fleet-contracts.ts, fleet-contracts.test.ts, fleet-model-reconciliation.test.ts, fleet-model.server.ts) plus imported dependencies: no diagnostics.",
+    "PASS — npx eslint src/lib/mind/fleet.ts src/lib/mind/fleet-contracts.ts src/lib/mind/fleet.test.ts completed with exit 0.",
+    "PASS — npm run build completed client and SSR/Nitro production bundles and copied PGlite assets; exit 0. Existing non-fatal bundler warnings include Node built-in externalization, PGlite eval, chunk size, dynamic imports and module directives.",
+    "PASS — npm run check:architecture reported ok=true with zero violations; npm run apex:skill:check verified 11 required discovery entry points.",
+    "PASS — git diff --check reported no whitespace errors; APEX record parses as valid JSON; disposable test loader was removed.",
+    "BASELINE STYLE NOTE — Prettier --check warned on all four touched files, and the exact baseline HEAD copies of all four also warn. Targeted ESLint passed; no broad reformat was applied.",
+    "PASS — npm run apex:guard passed on the staged five-file change: all three engineering files are covered by this record, six acceptance criteria and twelve verification entries were recognized.",
+    "PASS — Fresh fetch of origin/dashboard/evolution-5h confirmed its head is still 212b950ef81df1da84a3c321b3c426e7f9c57ef9, matching the local base; final staged diff was reviewed and git diff --cached --check passed.",
+    "PENDING — commit/push to dashboard/evolution-5h, then fresh-fetch and verify the resulting remote head. No merge or deployment."
+  ],
+  "risks": "Goals mapped to more than eight distinct tool steps will now be rejected for narrowing/splitting rather than queued partially. This is an intentional fail-closed behavior change; the existing persisted plan limit remains eight. No live provider, external tool, or database behavior is claimed. No merge or deployment.",
+  "missionState": {
+    "state": "IN PROGRESS",
+    "phase": "implementation-and-verification-complete-awaiting-apex-push",
+    "lastSuccessfulAction": "The corrected regression reproduced baseline queue acceptance with one of nine tools silently omitted; after the fix, the focused batch passed 267/267, six-root scoped TypeScript, targeted ESLint, production build, architecture, APEX skill, staged APEX guard, and whitespace checks passed. A fresh fetch confirms the remote branch still equals the reviewed local base at 212b950ef81df1da84a3c321b3c426e7f9c57ef9.",
+    "lastFailedAction": "The first draft of the overflow test omitted the repeated verb before 'chats' and selected only eight tools, so it did not reproduce truncation. The goal was corrected; the baseline slice then made enqueue incorrectly succeed, and the fixed implementation passes.",
+    "nextAction": "Commit and push only to dashboard/evolution-5h, then fetch and verify the resulting remote head. Do not merge or deploy."
+  }
+}
