@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -33,6 +34,10 @@ STT_PARTIAL = (
 STT_FINAL = "conversation.item.input_audio_transcription.completed"
 
 
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def decide_barge_in_cutoff(
     assistant_playing: bool,
     speaking_started_at_ms: Optional[float],
@@ -43,9 +48,11 @@ def decide_barge_in_cutoff(
     """Python port of decideBargeInCutoff (same order of checks, same reasons)."""
     if not assistant_playing:
         return {"cut": False, "send_cancel": False, "reason": "idle"}
-    started = speaking_started_at_ms or 0
-    if started > 0 and now_ms - started < echo_guard_ms:
-        return {"cut": False, "send_cancel": False, "reason": "echo_guard"}
+    guard_ms = max(0.0, float(echo_guard_ms)) if _is_finite_number(echo_guard_ms) else float(BARGE_IN_ECHO_GUARD_MS)
+    started = float(speaking_started_at_ms) if _is_finite_number(speaking_started_at_ms) else 0.0
+    if started > 0:
+        if not _is_finite_number(now_ms) or float(now_ms) - started < guard_ms:
+            return {"cut": False, "send_cancel": False, "reason": "echo_guard"}
     if not cancel_allowed:
         return {"cut": False, "send_cancel": False, "reason": "budget_exhausted"}
     return {"cut": True, "send_cancel": True, "reason": "speech_started"}
@@ -69,6 +76,15 @@ class XaiRealtimeAdapter:
         self.stale_bargeins = 0
         self.bus_cancels = 0
 
+    def _now_ms(self) -> Optional[float]:
+        now = self.clock_ms()
+        return float(now) if _is_finite_number(now) else None
+
+    def _mark_speech_end(self) -> None:
+        now = self._now_ms()
+        self.speech_end_ms = now
+        self._await_first_audio = now is not None
+
     def announce_mode(self) -> None:
         self.emit(mode_event(MODE))
         self.announced = True
@@ -90,9 +106,12 @@ class XaiRealtimeAdapter:
         self.announced = False
 
     def _stt_latency(self) -> int:
-        if self.speech_end_ms is None:
+        if not _is_finite_number(self.speech_end_ms):
             return 0
-        return max(0, int(self.clock_ms() - self.speech_end_ms))
+        now = self._now_ms()
+        if now is None:
+            return 0
+        return max(0, int(now - self.speech_end_ms))
 
     def _end_utterance(self) -> None:
         if self.utterance_id:
@@ -101,41 +120,60 @@ class XaiRealtimeAdapter:
         self.speaking_started_at_ms = None
 
     def on_server_message(self, msg: dict[str, Any], cancel_allowed: bool = True) -> list[dict[str, Any]]:
+        if not isinstance(msg, dict):
+            return []
         if not self.announced:
             self.announce_mode()
-        t = msg.get("type", "")
+        t = msg.get("type")
+        if not isinstance(t, str):
+            return []
         out: list[dict[str, Any]] = []
         if t == "input_audio_buffer.speech_started":
-            d = decide_barge_in_cutoff(self.utterance_id is not None, self.speaking_started_at_ms,
-                                       self.clock_ms(), cancel_allowed)
+            now = self._now_ms()
+            d = decide_barge_in_cutoff(
+                self.utterance_id is not None,
+                self.speaking_started_at_ms,
+                now if now is not None else float("nan"),
+                cancel_allowed,
+            )
             if d["cut"]:
                 self._end_utterance()
                 if d["send_cancel"]:
                     out.append({"type": "response.cancel"})
         elif t == "input_audio_buffer.speech_stopped":
-            self.speech_end_ms = self.clock_ms()
-            self._await_first_audio = True
+            self._mark_speech_end()
         elif t in STT_PARTIAL:
-            text = msg.get("delta") or msg.get("transcript") or ""
+            raw_delta = msg.get("delta")
+            raw_transcript = msg.get("transcript")
+            text = raw_delta if isinstance(raw_delta, str) and raw_delta else (
+                raw_transcript if isinstance(raw_transcript, str) else ""
+            )
             if text:
                 self.emit({"type": "stt.partial", "text": text, "latency_ms": self._stt_latency()})
         elif t == STT_FINAL:
-            self.emit({"type": "stt.final", "text": (msg.get("transcript") or "").strip(),
-                       "latency_ms": self._stt_latency()})
-        elif t in AUDIO_DELTA and msg.get("delta"):
-            if self.utterance_id is None:
-                self.utterance_seq += 1
-                self.utterance_id = msg.get("response_id") or f"utt-{self.utterance_seq}"
-                self.speaking_started_at_ms = self.clock_ms()
-                self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
-                if self._await_first_audio and self.speech_end_ms is not None:
-                    self.v2v_ms.append(max(0, int(self.clock_ms() - self.speech_end_ms)))
+            raw_transcript = msg.get("transcript")
+            text = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
+            self.emit({"type": "stt.final", "text": text, "latency_ms": self._stt_latency()})
+        elif t in AUDIO_DELTA:
+            delta = msg.get("delta")
+            if isinstance(delta, str) and delta.strip():
+                raw_rid = msg.get("response_id")
+                rid = raw_rid.strip() if isinstance(raw_rid, str) and raw_rid.strip() else None
+                if self.utterance_id is not None and rid is not None and rid != self.utterance_id:
+                    self._end_utterance()
+                if self.utterance_id is None:
+                    self.utterance_seq += 1
+                    self.utterance_id = rid or f"utt-{self.utterance_seq}"
+                    now = self._now_ms()
+                    self.speaking_started_at_ms = now
+                    self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
+                    if self._await_first_audio and _is_finite_number(self.speech_end_ms) and now is not None:
+                        self.v2v_ms.append(max(0, int(now - self.speech_end_ms)))
                     self._await_first_audio = False
-            self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
+                self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
         elif t == "response.done":
             self._end_utterance()
         return out
-
 
     def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
         """Speak State bus -> live session (same rules as the pipecat/whisper_loop bridge).
@@ -145,17 +183,19 @@ class XaiRealtimeAdapter:
         echo guard does not apply here. A bargein naming a tts_utterance_id other than the
         playing one is stale and ignored. vad.speech_end starts the STT/v2v clock.
         """
+        if not isinstance(event, dict):
+            return []
         t = event.get("type")
         if t == "vad.speech_end":
-            self.speech_end_ms = self.clock_ms()
-            self._await_first_audio = True
+            self._mark_speech_end()
             return []
         if t != "bargein" or self.utterance_id is None:
             return []
         target = event.get("tts_utterance_id")
-        if target is not None and target != self.utterance_id:
-            self.stale_bargeins += 1
-            return []
+        if target is not None:
+            if not isinstance(target, str) or target.strip() != self.utterance_id:
+                self.stale_bargeins += 1
+                return []
         self._end_utterance()
         self.bus_cancels += 1
         return [{"type": "response.cancel"}]

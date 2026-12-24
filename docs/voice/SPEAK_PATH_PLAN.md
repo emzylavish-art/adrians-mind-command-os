@@ -3029,3 +3029,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 404.8 ms, `pipecat_ws` 10.1 ms, `whisper_loop` 1.8 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 45.6 ms).
 - **Honest scope note**: Cycle 525 tests run in-process on Python `server/speak_state/` and `server/pipecat/` (local loopback WS + local CPU models; no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.3% < 90%; not pushed).
 
+
+### Cycle 526 (20261224T053856Z) — `server/xai_realtime/adapter.py` Hardening
+- **Changes**:
+  1. `server/xai_realtime/adapter.py`: added `_is_finite_number()` and hardened `decide_barge_in_cutoff()` against `NaN`/`inf`/`bool` clocks (failing safe to `echo_guard` when `speaking_started_at_ms > 0` and `now_ms` is non-finite), non-finite `speaking_started_at_ms`, and non-finite/negative `echo_guard_ms`.
+  2. Hardened `XaiRealtimeAdapter` clocks via `_now_ms()` / `_mark_speech_end()` so non-finite or backwards clocks never raise `ValueError`/`OverflowError` in `_stt_latency()` or `v2v_ms` and never poison `speech_end_ms`.
+  3. Guarded `on_server_message()` and `on_speak_event()` against non-dict payloads, non-string event `type`, non-string STT `delta`/`transcript`, whitespace/non-string audio `delta`, and non-string/whitespace `response_id` / `tts_utterance_id`.
+  4. Handled implicit response switching on `AUDIO_DELTA` when a new distinct `response_id` arrives without an intervening `response.done` (cleanly emitting `tts.end` for the previous utterance before starting the new one).
+- **Tests**:
+  - `server/xai_realtime/test_adapter.py` (+4 regression cases) — **11/11 passed in 0.40 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python -m pytest -q server/xai_realtime/ server/speak_state/ scripts/voice/probes/test_live_xai_realtime_probe.py`: 35 passed in 0.79s
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 460.7 ms, `pipecat_ws` 15.5 ms, `whisper_loop` 2.2 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 117.1 ms).
+- **Honest scope note**: Cycle 526 tests run in-process on Python `server/xai_realtime/`, `server/speak_state/`, and probe unit tests (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 14.5% < 90%; not pushed).

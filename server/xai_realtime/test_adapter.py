@@ -148,3 +148,107 @@ def test_reset_clears_session_state_for_reconnect():
     a.reset(emit_tts_end=True)
     assert ev == [{"type": "tts.end", "utterance_id": "resp-2"}]
     assert a.utterance_id is None
+
+def test_decide_barge_in_cutoff_hardens_non_finite_and_bool_inputs():
+    # NaN / inf / bool now_ms must fail safe to echo_guard when speaking_started_at_ms > 0
+    assert decide_barge_in_cutoff(True, 1000.0, float("nan"))["reason"] == "echo_guard"
+    assert decide_barge_in_cutoff(True, 1000.0, float("inf"))["reason"] == "echo_guard"
+    assert decide_barge_in_cutoff(True, 1000.0, True)["reason"] == "echo_guard"  # type: ignore[arg-type]
+    # Non-finite speaking_started_at_ms falls back to 0 (no permanent lock in echo_guard)
+    assert decide_barge_in_cutoff(True, float("inf"), 2000.0)["reason"] == "speech_started"
+    assert decide_barge_in_cutoff(True, float("nan"), 2000.0)["reason"] == "speech_started"
+    # Non-finite echo_guard_ms falls back to BARGE_IN_ECHO_GUARD_MS; negative clamps to 0
+    assert decide_barge_in_cutoff(True, 1000.0, 1200.0, echo_guard_ms=float("nan"))["reason"] == "echo_guard"  # type: ignore[arg-type]
+    assert decide_barge_in_cutoff(True, 1000.0, 1001.0, echo_guard_ms=-50)["reason"] == "speech_started"
+
+
+def test_malformed_server_and_speak_events_ignored_safely():
+    a, ev, c = _mk()
+    # Non-dict server messages and speak events must not crash or announce mode
+    for bad in (None, "bad", 123, ["list"]):
+        assert a.on_server_message(bad) == []  # type: ignore[arg-type]
+        assert a.on_speak_event(bad) == []  # type: ignore[arg-type]
+    assert ev == []
+    assert a.announced is False
+
+    # Dict with non-string type announces mode once, emits nothing else
+    assert a.on_server_message({"type": 999}) == []
+    assert ev == [{"type": "pipeline.mode", "mode": "xai_realtime"}]
+
+    # Non-string STT delta/transcript and whitespace/non-string audio delta are safely normalized/ignored
+    ev.clear()
+    a.on_server_message({"type": "conversation.item.input_audio_transcription.delta", "delta": 123, "transcript": "fallback"})
+    a.on_server_message({"type": "conversation.item.input_audio_transcription.delta", "delta": ["bad"], "transcript": 456})
+    a.on_server_message({"type": STT_FINAL_T, "transcript": 789})
+    assert ev == [
+        {"type": "stt.partial", "text": "fallback", "latency_ms": 0},
+        {"type": "stt.final", "text": "", "latency_ms": 0},
+    ]
+
+    ev.clear()
+    for bad_delta in ("", "   ", 123, True, ["AAA="]):
+        a.on_server_message({"type": "response.output_audio.delta", "delta": bad_delta, "response_id": "r-bad"})
+    assert ev == []
+    assert a.utterance_id is None
+
+
+def test_audio_delta_response_id_normalization_and_implicit_switch():
+    a, ev, c = _mk()
+    # Non-string / whitespace response_id falls back to utt-1
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "   "})
+    assert a.utterance_id == "utt-1"
+    a.on_server_message({"type": "response.done"})
+
+    # New distinct response_id arriving without response.done cleanly closes prior utterance
+    ev.clear()
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": " resp-A "})
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "CCC="})  # omitted response_id keeps resp-A
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "DDD=", "response_id": "resp-B"})
+    assert ev == [
+        {"type": "tts.start", "utterance_id": "resp-A"},
+        {"type": "tts.chunk_played", "utterance_id": "resp-A"},
+        {"type": "tts.chunk_played", "utterance_id": "resp-A"},
+        {"type": "tts.end", "utterance_id": "resp-A"},
+        {"type": "tts.start", "utterance_id": "resp-B"},
+        {"type": "tts.chunk_played", "utterance_id": "resp-B"},
+    ]
+    assert a.utterance_id == "resp-B"
+
+    # Non-string tts_utterance_id on bus bargein is treated as stale, trimmed string matches
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": 42}) == []
+    assert a.stale_bargeins == 1
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": " resp-B "}) == [{"type": "response.cancel"}]
+    assert a.bus_cancels == 1
+    assert a.utterance_id is None
+
+
+def test_non_finite_and_backwards_clock_values_never_crash():
+    ev: list[dict] = []
+    clock_val = [float("nan")]
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: clock_val[0])
+
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    assert a.speech_end_ms is None
+    assert a._await_first_audio is False
+
+    a.on_server_message({"type": STT_FINAL_T, "transcript": "hi"})
+    assert ev[-1] == {"type": "stt.final", "text": "hi", "latency_ms": 0}
+
+    # Valid speech_stopped followed by NaN clock at first audio: no crash, no bogus v2v
+    clock_val[0] = 5000.0
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    clock_val[0] = float("inf")
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r-inf"})
+    assert a.utterance_id == "r-inf"
+    assert a.speaking_started_at_ms is None
+    assert a.v2v_ms == []
+
+    # Backwards clock step clamps stt latency and v2v_ms to 0
+    a.reset()
+    clock_val[0] = 5000.0
+    a.on_speak_event({"type": "vad.speech_end"})
+    clock_val[0] = 4500.0
+    a.on_server_message({"type": STT_FINAL_T, "transcript": "skew"})
+    assert ev[-1] == {"type": "stt.final", "text": "skew", "latency_ms": 0}
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "r-skew"})
+    assert a.v2v_ms == [0]
