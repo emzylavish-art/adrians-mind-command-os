@@ -1,5 +1,7 @@
 /** Pure dictation UI state machine — no DOM, no MediaRecorder. */
 
+import { stripControlChars } from "./limits.ts";
+
 export type DictationPhase = "idle" | "recording" | "transcribing";
 
 export type DictationMachineState = {
@@ -89,7 +91,8 @@ export function reduceDictation(
       };
     case "stop_error": {
       if (state.phase === "idle") return state;
-      const rawMessage = typeof action.message === "string" ? action.message.trim() : "";
+      const rawMessage =
+        typeof action.message === "string" ? stripControlChars(action.message).trim() : "";
       const message = rawMessage || "Dictation failed. Nothing was inserted.";
       return {
         phase: "idle",

@@ -107,5 +107,8 @@ describe("voice-input H11", () => {
     const ok = decodeAudioBase64(withNewline);
     assert.equal(ok.ok, true);
     if (ok.ok) assert.equal(ok.bytes.length, 32);
+    // Reject non-canonical base64 padding where length % 4 !== 0
+    assert.equal(decodeAudioBase64("A".repeat(44) + "==").ok, false);
+    assert.equal(decodeAudioBase64("A".repeat(45) + "=").ok, false);
   });
 });

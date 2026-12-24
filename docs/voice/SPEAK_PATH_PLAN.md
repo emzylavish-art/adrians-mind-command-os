@@ -3807,3 +3807,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 499.2 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 1.3 ms, `whisper_loop_fast`: 136.3 ms).
 - **Honest scope note**: Cycle 572 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 24.8% < 90%; not pushed).
+
+### Cycle 573 — Harden Dictation, Hold-to-Talk, Mic-Probe & Voice-Input Guards (2026-12-24, 20261224T173752Z)
+- **Scope**: Audited TypeScript voice-capture and dictation modules under `src/lib/mind/voice/` (`dictation.ts`, `dictation-machine.ts`, `hold-to-talk.ts`, `mic-probe.ts`, `voice-input.ts`) and fixed verified cleanup, abort-leak, timer-overflow, repeat-toggle, control-char, and base64-padding bugs:
+  1. `src/lib/mind/voice/dictation.ts`: wrapped `recorder.start(250)` in `try/catch` so a throwing `start()` detaches recorder handlers and calls `cleanup()` immediately instead of leaking active `MediaStream` tracks and `AudioContext`.
+  2. `src/lib/mind/voice/dictation-machine.ts`: sanitized `stop_error` messages via `stripControlChars()` so control characters and bidi overrides from upstream STT errors never reach UI status strings.
+  3. `src/lib/mind/voice/hold-to-talk.ts`: clamped `thresholdMs` to `[0, 60_000]` ms (preventing `>= 2^31` Node `TimeoutOverflowWarning` 1 ms silent clamp); wrapped `input.isListening()` inside the `try/catch` in `scheduleCheck()` so a throwing listener check cancels pending state instead of leaving `holdStarted` wedged `true`; guarded `shouldToggleVoiceShortcut()` against `event.repeat` and `event.isComposing`.
+  4. `src/lib/mind/voice/mic-probe.ts`: raced pending `enumerateDevices()` and `getUserMedia()` against `options.signal` via `raceWithSignal()` (cleaning up the abort listener in `finally`) so cancelling a hung browser permission prompt resolves immediately, while attaching a late-resolution handler that stops tracks on any stream arriving after abort.
+  5. `src/lib/mind/voice/voice-input.ts`: tightened `decodeAudioBase64()` to reject non-canonical base64 padding where `=` is present on a string whose length is not a multiple of 4.
+- **Tests**:
+  - Added targeted regression assertions across `dictation.test.ts`, `dictation-machine.test.ts`, `hold-to-talk.test.ts`, `mic-probe.test.ts`, and `voice-input.test.ts`.
+  - Targeted 5-file sweep (`dictation`, `dictation-machine`, `hold-to-talk`, `mic-probe`, `voice-input`): **35/35 passed in 595 ms** (0 failures, 0 skips).
+  - Full `src/lib/mind/voice/*.test.ts` sweep (38 suites): **211/211 passed in 735 ms** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 415.9 ms, `pipecat_ws`: 11.2 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 60.3 ms).
+- **Honest scope note**: Cycle 573 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 25% < 90%; not pushed).

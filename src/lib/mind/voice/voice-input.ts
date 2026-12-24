@@ -133,7 +133,12 @@ export function decodeAudioBase64(audioBase64: string): VoiceInputResult<{ bytes
     return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
   }
   const compact = audioBase64.replace(/\s+/g, "");
-  if (!compact || compact.length % 4 === 1 || !STRICT_BASE64_RE.test(compact)) {
+  if (
+    !compact ||
+    compact.length % 4 === 1 ||
+    (compact.includes("=") && compact.length % 4 !== 0) ||
+    !STRICT_BASE64_RE.test(compact)
+  ) {
     return { ok: false, error: "Recorded audio could not be read." };
   }
   let bytes: Buffer;

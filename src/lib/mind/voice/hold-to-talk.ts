@@ -177,11 +177,14 @@ export function shouldToggleVoiceShortcut(
     ctrlKey: boolean;
     metaKey: boolean;
     altKey?: boolean;
+    repeat?: boolean;
+    isComposing?: boolean;
     target?: EventTarget | null;
   },
   doc?: { querySelector?: (selectors: string) => unknown } | null,
 ): boolean {
   if (!event || typeof event !== "object") return false;
+  if (event.repeat || event.isComposing) return false;
   if (!matchesVoiceToggleShortcut(event)) return false;
   if (isEditableKeyboardTarget(event.target ?? null)) return false;
   if (isVoiceModalOpen(doc)) return false;
@@ -213,7 +216,7 @@ export function createHoldToTalkController(input: {
   const now = input.now ?? (() => Date.now());
   const threshold =
     typeof input.thresholdMs === "number" && Number.isFinite(input.thresholdMs)
-      ? Math.max(0, input.thresholdMs)
+      ? Math.min(60_000, Math.max(0, input.thresholdMs))
       : HOLD_TO_TALK_TAP_THRESHOLD_MS;
   const getDocument =
     input.getDocument ??
@@ -274,13 +277,14 @@ export function createHoldToTalkController(input: {
         holdStarted = false;
         return;
       }
-      holdStarted = true;
-      if (!input.isListening()) {
-        try {
+      try {
+        holdStarted = true;
+        if (!input.isListening()) {
           input.start();
-        } catch {
-          holdStarted = false;
         }
+      } catch {
+        cancelPending();
+        holdStarted = false;
       }
     }, delayMs);
   };

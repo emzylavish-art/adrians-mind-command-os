@@ -238,5 +238,37 @@ describe("hold-to-talk Space", () => {
     ctl.onKeyUp({ key: " " } as unknown as KeyboardEvent);
     assert.equal(stopCalls, 0);
     ctl.dispose();
+
+    // shouldToggleVoiceShortcut rejects auto-repeat and IME composition
+    assert.equal(
+      shouldToggleVoiceShortcut(
+        { key: "V", shiftKey: true, ctrlKey: true, metaKey: false, repeat: true },
+        { querySelector: () => null },
+      ),
+      false,
+    );
+    assert.equal(
+      shouldToggleVoiceShortcut(
+        { key: "V", shiftKey: true, ctrlKey: true, metaKey: false, isComposing: true },
+        { querySelector: () => null },
+      ),
+      false,
+    );
+
+    // Throwing isListening() inside threshold callback must not wedge isHolding()
+    let stopCalls2 = 0;
+    const ctl2 = createHoldToTalkController({
+      start: () => {},
+      stop: () => { stopCalls2++; },
+      isListening: () => { throw new Error("state boom"); },
+      thresholdMs: 5,
+      getDocument: () => ({ querySelector: () => null }),
+    });
+    ctl2.onKeyDown({ key: " ", repeat: false, target: el({ tagName: "DIV" }) } as unknown as KeyboardEvent);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(ctl2.isHolding(), false);
+    ctl2.onKeyUp({ key: " " } as unknown as KeyboardEvent);
+    assert.equal(stopCalls2, 0);
+    ctl2.dispose();
   });
 });

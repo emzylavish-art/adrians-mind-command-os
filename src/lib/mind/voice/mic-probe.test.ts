@@ -84,5 +84,28 @@ describe("mic probe", () => {
     });
     assert.equal(aborted.ok, false);
     if (!aborted.ok) assert.match(aborted.error, /cancelled/i);
+
+    // Mid-flight abort during hanging getUserMedia resolves immediately and stops late stream
+    const acMid = new AbortController();
+    let resolveLate!: (s: MediaStream) => void;
+    let lateStopped = false;
+    const midPromise = probeMicrophone({
+      signal: acMid.signal,
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveLate = resolve;
+        }),
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    acMid.abort();
+    const midResult = await midPromise;
+    assert.equal(midResult.ok, false);
+    if (!midResult.ok) assert.match(midResult.error, /cancelled/i);
+    resolveLate({
+      getTracks: () => [{ stop() { lateStopped = true; } }],
+    } as unknown as MediaStream);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(lateStopped, true);
   });
 });

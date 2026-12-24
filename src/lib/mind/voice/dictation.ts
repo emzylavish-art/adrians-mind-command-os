@@ -230,7 +230,13 @@ export async function createDictationRecorder(options?: {
       }
       if (safeRecorderState() === "recording") return;
       chunks.length = 0;
-      recorder.start(250);
+      try {
+        recorder.start(250);
+      } catch (error) {
+        detachRecorderHandlers();
+        cleanup();
+        throw error;
+      }
     },
     stop: () => {
       if (stopPromise) return stopPromise;

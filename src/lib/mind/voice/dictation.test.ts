@@ -212,6 +212,19 @@ describe("dictation helpers", () => {
       // Subsequent stop() after synchronous onstop settles cleanly with empty blob
       const second = await rec.stop();
       assert.equal(second.blob.size, 0);
+
+      // If recorder.start() throws, stream tracks and handlers are cleaned up immediately
+      const sFail = makeFakeStream();
+      const recFail = await createDictationRecorder({ getUserMedia: async () => sFail.stream });
+      const mrFail = FakeMediaRecorder.instances.at(-1)!;
+      mrFail.start = () => {
+        throw new Error("start failed");
+      };
+      await assert.rejects(() => recFail.start(), /start failed/);
+      assert.equal(sFail.getStoppedCount(), 1);
+      assert.equal(mrFail.ondataavailable, null);
+      assert.equal(mrFail.onstop, null);
+      assert.equal(mrFail.onerror, null);
     } finally {
       (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
       (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;

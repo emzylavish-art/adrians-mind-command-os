@@ -99,6 +99,24 @@ export function mapGetUserMediaError(caught: unknown): MicPreflightResult {
   return { ok: false, code: "other", error: message || "Microphone could not be opened." };
 }
 
+const PROBE_ABORTED = Symbol("probe_aborted");
+
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | typeof PROBE_ABORTED> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve(PROBE_ABORTED);
+  let onAbort: (() => void) | null = null;
+  const abortPromise = new Promise<typeof PROBE_ABORTED>((resolve) => {
+    onAbort = () => resolve(PROBE_ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([promise, abortPromise]).finally(() => {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+      onAbort = null;
+    }
+  });
+}
+
 /**
  * Fail fast when no audioinput exists; otherwise open+close a short getUserMedia probe.
  * Avoids hanging 10s when the box has zero capture devices.
@@ -108,15 +126,16 @@ export async function probeMicrophone(options?: {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   signal?: AbortSignal;
 }): Promise<MicPreflightResult> {
-  if (options?.signal?.aborted) {
+  const signal = options?.signal;
+  if (signal?.aborted) {
     return { ok: false, code: "other", error: "Microphone check was cancelled." };
   }
   const mediaDevices = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
   if (!options?.getUserMedia && !mediaDevices?.getUserMedia) {
     return { ok: false, code: "unavailable", error: "Microphone access is not available in this browser." };
   }
-  const hasInput = await hasAudioInputDevice(options?.enumerateDevices);
-  if (options?.signal?.aborted) {
+  const hasInput = await raceWithSignal(hasAudioInputDevice(options?.enumerateDevices), signal);
+  if (hasInput === PROBE_ABORTED || signal?.aborted) {
     return { ok: false, code: "other", error: "Microphone check was cancelled." };
   }
   if (!hasInput) {
@@ -129,15 +148,24 @@ export async function probeMicrophone(options?: {
   const getUserMedia =
     options?.getUserMedia ??
     ((constraints: MediaStreamConstraints) => mediaDevices!.getUserMedia(constraints));
+  const streamPromise = Promise.resolve().then(() => getUserMedia({ audio: true, video: false }));
+  // Ensure any late-resolving stream after abort still has its tracks stopped immediately.
+  void streamPromise.then(
+    (s) => {
+      if (signal?.aborted) stopStreamTracks(s);
+    },
+    () => undefined,
+  );
   try {
-    const stream = await getUserMedia({ audio: true, video: false });
-    stopStreamTracks(stream);
-    if (options?.signal?.aborted) {
+    const stream = await raceWithSignal(streamPromise, signal);
+    if (stream === PROBE_ABORTED || signal?.aborted) {
+      if (stream !== PROBE_ABORTED) stopStreamTracks(stream);
       return { ok: false, code: "other", error: "Microphone check was cancelled." };
     }
+    stopStreamTracks(stream);
     return { ok: true };
   } catch (caught) {
-    if (options?.signal?.aborted) {
+    if (signal?.aborted) {
       return { ok: false, code: "other", error: "Microphone check was cancelled." };
     }
     return mapGetUserMediaError(caught);

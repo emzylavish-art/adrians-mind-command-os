@@ -105,5 +105,9 @@ describe("dictation state machine", () => {
     errRec = reduceDictation(errRec, { type: "stop_error", message: null as unknown as string });
     assert.equal(errRec.phase, "idle");
     assert.match(errRec.status ?? "", /Dictation failed/);
+
+    let ctlRec = reduceDictation(createDictationMachine("Base"), { type: "start" });
+    ctlRec = reduceDictation(ctlRec, { type: "stop_error", message: "bad\x07\u202E msg" });
+    assert.equal(ctlRec.status, "bad msg");
   });
 });
