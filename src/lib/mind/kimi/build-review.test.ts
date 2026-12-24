@@ -82,3 +82,9 @@ test("handoffs do not invent a completed outcome when status is unavailable", ()
   }
   assert.match(buildResultHandoff([], "output", "op-done", { completed: true }), /request completed/);
 });
+
+test("handoff only reports output completeness when supplied", () => {
+  assert.match(buildResultHandoff([], "text", "op"), /output \(completeness unconfirmed\)/);
+  assert.match(buildResultHandoff([], "text", "op", { outputComplete: true }), /output reported complete by the runtime/);
+  assert.match(buildResultHandoff([], "text", "op", { outputComplete: false }), /output is incomplete/);
+});

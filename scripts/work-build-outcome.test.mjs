@@ -29,7 +29,7 @@ test("actual Intelligence handoff preserves pending and unconfirmed Build status
   const handler = button.openingElement.attributes.properties.find(attr => attr.name?.getText(file) === "onClick")?.initializer?.expression; assert.ok(handler);
   const js = ts.transpileModule(`const target = ${handler.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const [status, expected] of [[undefined, /outcome is unconfirmed/], ["queued", /outcome is unconfirmed/], ["running", /outcome is unconfirmed/], ["cancel_requested", /outcome is unconfirmed/], ["timeout", /outcome is unconfirmed/], ["done", /request completed/], ["error", /did not complete according to the last report/]]) {
-    let saved = ""; const ctx = { props: { onResult: value => { saved = value; } }, buildReceipt: null, lastDiff: null, job: status ? { status, output: "captured" } : null, notice: "", prompt: "", buildResultHandoff, buildHandoffCompleted };
-    new Function(...Object.keys(ctx), `${js}; return target;`)(...Object.values(ctx))(); assert.match(saved, expected);
+    let saved = ""; const ctx = { props: { onResult: value => { saved = value; } }, buildReceipt: null, lastDiff: null, job: status ? { status, output: "captured" } : null, notice: "fixture notice", prompt: "fixture draft not output", buildResultHandoff, buildHandoffCompleted };
+    new Function(...Object.keys(ctx), `${js}; return target;`)(...Object.values(ctx))(); assert.match(saved, expected); assert.doesNotMatch(saved, /fixture draft not output|fixture notice/); if (!status) assert.match(saved, /No textual output was returned/);
   }
 });
