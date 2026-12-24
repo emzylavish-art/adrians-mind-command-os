@@ -83,7 +83,41 @@ _MAX_PENDING_SPEAK_EVENTS = 256
 
 
 def _is_pos_int(val: Any) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+    return isinstance(val, int) and not isinstance(val, bool) and 0 < val <= sys.maxsize
+
+
+def _to_finite_float(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    try:
+        f = float(val)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _safe_bytes(data: Any) -> bytes | None:
+    if isinstance(data, bytes):
+        return data
+    if isinstance(data, bytearray):
+        return bytes(data)
+    if isinstance(data, memoryview):
+        try:
+            return data.tobytes()
+        except ValueError:
+            return None
+    return None
+
+
+def _audio_nbytes(audio: Any) -> int:
+    if isinstance(audio, (bytes, bytearray)):
+        return len(audio)
+    if isinstance(audio, memoryview):
+        try:
+            return audio.nbytes
+        except ValueError:
+            return 0
+    return 0
 
 
 def _valid_frame_id(val: Any) -> int | None:
@@ -94,18 +128,18 @@ def _valid_frame_id(val: Any) -> int | None:
 
 def _parse_nonneg_int_env(name: str, default: int) -> int:
     raw = os.environ.get(name, "").strip()
-    if not raw:
+    if not raw or not raw.isascii():
         return default
     try:
         v = int(raw)
     except ValueError:
         return default
-    return v if v >= 0 else default
+    return v if 0 <= v <= sys.maxsize else default
 
 
 def _parse_pos_finite_float_env(name: str, default: float) -> float:
     raw = os.environ.get(name, "").strip()
-    if not raw:
+    if not raw or not raw.isascii():
         return default
     try:
         v = float(raw)
@@ -116,10 +150,11 @@ def _parse_pos_finite_float_env(name: str, default: float) -> float:
 
 def _safe_clock(clock: Callable[[], float]) -> float:
     try:
-        val = float(clock())
-    except (TypeError, ValueError):
+        raw = clock()
+    except (TypeError, ValueError, OverflowError):
         return time.monotonic()
-    return val if math.isfinite(val) else time.monotonic()
+    val = _to_finite_float(raw)
+    return val if val is not None else time.monotonic()
 
 
 def resample_pcm16_mono(raw: bytes, src_sr: int, dst_sr: int) -> bytes:
@@ -128,17 +163,19 @@ def resample_pcm16_mono(raw: bytes, src_sr: int, dst_sr: int) -> bytes:
     Uses libsoxr HQ one-shot polyphase resampling (~46 dB out-of-band rejection,
     0 ms stream buffering delay, ~0.036 ms per 20 ms chunk) with linear fallback.
     """
+    buf = _safe_bytes(raw)
+    if not buf:
+        return b""
     if (
-        not raw
-        or not _is_pos_int(src_sr)
+        not _is_pos_int(src_sr)
         or not _is_pos_int(dst_sr)
         or src_sr == dst_sr
     ):
-        return bytes(raw)
-    n_in = len(raw) // 2
+        return buf
+    n_in = len(buf) // 2
     if n_in == 0:
         return b""
-    samples_i16 = np.frombuffer(raw[: n_in * 2], dtype=np.int16)
+    samples_i16 = np.frombuffer(buf[: n_in * 2], dtype=np.int16)
     if _soxr is not None and n_in >= 4:
         out_i16 = _soxr.resample(samples_i16, src_sr, dst_sr, quality="HQ")
         return np.asarray(out_i16, dtype=np.int16).tobytes()
@@ -197,9 +234,9 @@ class RawPcmSpeakSerializer(FrameSerializer):
         if self.should_ignore_frame(frame):
             return None
         if isinstance(frame, OutputAudioRawFrame):
-            if not frame.audio:
+            raw = _safe_bytes(getattr(frame, "audio", None))
+            if not raw:
                 return None
-            raw = bytes(frame.audio)
             ch = frame.num_channels if _is_pos_int(getattr(frame, "num_channels", None)) else 1
             step = 2 * ch
             usable = len(raw) - (len(raw) % step)
@@ -234,7 +271,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
         if isinstance(frame, InterruptionFrame):
             if self.on_interruption is not None:
                 self.on_interruption()
-            src = (getattr(frame, "metadata", None) or {}).get("source")
+            meta = getattr(frame, "metadata", None)
+            src = meta.get("source") if isinstance(meta, dict) else None
             if src == "disconnect":
                 return None
             payload: dict[str, Any] = {"type": "interrupted"}
@@ -255,7 +293,9 @@ class RawPcmSpeakSerializer(FrameSerializer):
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
         if isinstance(data, (bytes, bytearray, memoryview)):
-            raw = bytes(data)
+            raw = _safe_bytes(data)
+            if not raw:
+                return None
             step = 2 * self.input_channels
             usable = len(raw) - (len(raw) % step)
             if usable <= 0:
@@ -356,6 +396,8 @@ class SpeakStateForwarder(FrameProcessor):
 
     def __init__(self, emit: Callable[[dict[str, Any]], None] | None = None, **kwargs):
         super().__init__(**kwargs)
+        if emit is not None and not callable(emit):
+            raise TypeError("emit must be callable or None")
         self._emit = emit
         self._pending: list[dict[str, Any]] = []
         self._last_mode_event: dict[str, Any] | None = None
@@ -385,7 +427,8 @@ class SpeakStateForwarder(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
-            src = (getattr(frame, "metadata", None) or {}).get("source")
+            meta = getattr(frame, "metadata", None)
+            src = meta.get("source") if isinstance(meta, dict) else None
             if src == "disconnect":
                 self._pending.clear()
                 await self.push_frame(frame, direction)
@@ -467,13 +510,13 @@ class BotSpeechMonitor:
             self._synthesizing = True
             self._play_end = max(self._play_end, now)
         elif isinstance(frame, (TTSAudioRawFrame, OutputAudioRawFrame)):
-            audio = getattr(frame, "audio", None)
-            if audio:
+            nbytes = _audio_nbytes(getattr(frame, "audio", None))
+            if nbytes > 0:
                 raw_sr = getattr(frame, "sample_rate", None)
                 raw_ch = getattr(frame, "num_channels", None)
                 sr = raw_sr if _is_pos_int(raw_sr) else 16000
                 ch = raw_ch if _is_pos_int(raw_ch) else 1
-                dur_s = len(audio) / float(2 * sr * ch)
+                dur_s = nbytes / float(2 * sr * ch)
                 self._play_end = max(self._play_end, now) + dur_s
         elif isinstance(frame, TTSStoppedFrame):
             self._synthesizing = False
@@ -540,13 +583,11 @@ class AcousticBargeIn(FrameProcessor):
             raise ValueError(f"fast_dt_frames must be an int, got {fast_dt_frames!r}")
         if fast_dt_min_rms is None:
             fast_dt_min_rms = _parse_pos_finite_float_env("VS_ACOUSTIC_FAST_DT_MIN_RMS", 3500.0)
-        elif (
-            isinstance(fast_dt_min_rms, bool)
-            or not isinstance(fast_dt_min_rms, (int, float))
-            or not math.isfinite(float(fast_dt_min_rms))
-            or float(fast_dt_min_rms) <= 0.0
-        ):
-            raise ValueError(f"fast_dt_min_rms must be a positive finite number, got {fast_dt_min_rms!r}")
+        else:
+            rms_val = _to_finite_float(fast_dt_min_rms)
+            if rms_val is None or rms_val <= 0.0:
+                raise ValueError(f"fast_dt_min_rms must be a positive finite number, got {fast_dt_min_rms!r}")
+            fast_dt_min_rms = rms_val
         self.fast_dt_frames: int = max(0, fast_dt_frames)
         self.fast_dt_min_rms: float = float(fast_dt_min_rms)
         self._dt_streak: int = 0
@@ -581,11 +622,8 @@ class AcousticBargeIn(FrameProcessor):
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
                 meta = getattr(frame, "metadata", None)
                 raw_rms = meta.get("vs_dt_rms") if isinstance(meta, dict) else None
-                dt_rms: float | None = None
-                if isinstance(raw_rms, (int, float)) and not isinstance(raw_rms, bool):
-                    val = float(raw_rms)
-                    if math.isfinite(val) and val >= 0.0:
-                        dt_rms = val
+                val = _to_finite_float(raw_rms)
+                dt_rms: float | None = val if (val is not None and val >= 0.0) else None
                 if dt_rms is not None and dt_rms >= self.fast_dt_min_rms:
                     self._dt_streak += 1
                     self._dt_consec_hits += 1
@@ -641,6 +679,8 @@ def build_ws_transport(
     pipeline_sample_rate: int = 16000,
     add_wav_header: bool = False,
 ) -> SingleClientWebsocketServerTransport:
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError(f"host must be a non-empty str, got {host!r}")
     if isinstance(port, bool) or not isinstance(port, int) or not (0 <= port <= 65535):
         raise ValueError(f"port must be an int in 0..65535, got {port!r}")
     serializer = RawPcmSpeakSerializer(
@@ -766,8 +806,10 @@ def build_ws_processors(
     factories (Silero VAD, faster-whisper, llama.cpp, Piper TTS, optional EchoCancelIn)
     bracketed by transport.input() and transport.output().
     """
-    if mode not in PIPELINE_MODES:
+    if not isinstance(mode, str) or mode not in PIPELINE_MODES:
         raise ValueError(f"unknown pipeline.mode {mode!r}")
+    if emit is not None and not callable(emit):
+        raise TypeError("emit must be callable or None")
 
     fwd = SpeakStateForwarder(emit=emit) if forward_speak_events else None
     bridge_emit = fwd.record if fwd is not None else (emit or (lambda ev: None))

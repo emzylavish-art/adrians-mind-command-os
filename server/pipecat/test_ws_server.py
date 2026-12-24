@@ -3648,3 +3648,128 @@ def test_build_ws_processors_hands_free_does_not_leak_env(monkeypatch):
     for k in HANDS_FREE_ECHO_DEFAULTS:
         if k != "VS_ECHO_LEVEL_MAX_RATIO":
             assert k not in os.environ, f"dry_construct leaked {k} into os.environ"
+
+def test_cycle559_ws_server_overflow_metadata_memoryview_and_input_guards():
+    """Cycle 559: ws_server guards huge-int overflow, bool clocks, released/0-D memoryview,
+    non-dict frame.metadata, non-ASCII env digits, and invalid host/mode/emit inputs."""
+    import json
+    import math
+    import os
+    import pytest
+    import ws_server as ws_mod
+    from pipecat.frames.frames import Frame, InputAudioRawFrame, InterruptionFrame, OutputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run() -> None:
+        # 1. _is_pos_int bounds & _safe_clock rejects bool and huge int overflow
+        assert not ws_mod._is_pos_int(10**400)
+        assert not ws_mod._is_pos_int(True)
+        assert ws_mod._to_finite_float(True) is None
+        assert ws_mod._to_finite_float(10**400) is None
+        t_bool = ws_mod._safe_clock(lambda: True)  # type: ignore[arg-type]
+        assert isinstance(t_bool, float) and math.isfinite(t_bool)
+        t_huge = ws_mod._safe_clock(lambda: 10**400)  # type: ignore[arg-type]
+        assert math.isfinite(t_huge)
+
+        # 2. Released memoryview and huge sample rates in resample_pcm16_mono
+        mv = memoryview(bytearray(b"\x01\x00\x02\x00"))
+        mv.release()
+        assert ws_mod.resample_pcm16_mono(mv, 8000, 16000) == b""  # type: ignore[arg-type]
+        pcm4 = b"\x01\x00\x02\x00"
+        assert ws_mod.resample_pcm16_mono(pcm4, 10**400, 16000) == pcm4
+        assert ws_mod.resample_pcm16_mono(pcm4, 8000, 10**400) == pcm4
+
+        # 3. RawPcmSpeakSerializer: released memoryview audio/data & non-dict InterruptionFrame.metadata
+        ser = ws_mod.RawPcmSpeakSerializer(input_sample_rate=16000, output_sample_rate=16000)
+        assert await ser.deserialize(mv) is None  # type: ignore[arg-type]
+        out_frame = OutputAudioRawFrame(audio=b"\x00\x00", sample_rate=16000, num_channels=1)
+        out_frame.audio = mv  # type: ignore[assignment]
+        assert await ser.serialize(out_frame) is None
+        inter = InterruptionFrame()
+        inter.metadata = ["not-a-dict"]  # type: ignore[assignment]
+        serialized_inter = await ser.serialize(inter)
+        assert serialized_inter is not None
+        assert json.loads(serialized_inter) == {"type": "interrupted"}
+
+        # 4. SpeakStateForwarder: non-callable emit & non-dict InterruptionFrame.metadata
+        with pytest.raises(TypeError, match="callable"):
+            ws_mod.SpeakStateForwarder(emit=123)  # type: ignore[arg-type]
+        fwd = ws_mod.SpeakStateForwarder()
+        pushed: list[Frame] = []
+
+        async def _cap_push(f, d=FrameDirection.DOWNSTREAM):
+            pushed.append(f)
+
+        fwd.push_frame = _cap_push  # type: ignore[method-assign]
+        await fwd.process_frame(inter, FrameDirection.DOWNSTREAM)
+        assert any(isinstance(f, InterruptionFrame) for f in pushed)
+
+        # 5. BotSpeechMonitor: released & 0-D memoryview, huge sample_rate/num_channels/n_bytes
+        mon = ws_mod.BotSpeechMonitor(clock=lambda: 100.0)
+        mv0 = memoryview(b"\x01\x02").cast("H", shape=())
+        f_mv = OutputAudioRawFrame(audio=b"\x00\x00", sample_rate=16000, num_channels=1)
+        f_mv.audio = mv  # type: ignore[assignment]
+        assert mon.on_frame(f_mv) is True
+        assert not mon.speaking
+        f_mv0 = OutputAudioRawFrame(audio=b"\x00\x00", sample_rate=16000, num_channels=1)
+        f_mv0.audio = mv0  # type: ignore[assignment]
+        assert mon.on_frame(f_mv0) is True
+        assert mon.speaking  # 0-D memoryview has nbytes == 2
+        mon.speaking = False
+        f_huge_sr = OutputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
+        f_huge_sr.sample_rate = 10**400
+        f_huge_sr.num_channels = 10**400
+        assert mon.on_frame(f_huge_sr) is True
+        assert mon.speaking  # fell back to 16000 Hz / 1 ch instead of OverflowError
+        mon.speaking = False
+        mon.on_wire_audio_out(10**400, 16000)
+        assert not mon.speaking
+        mon.on_wire_audio_out(320, 10**400)
+        assert mon.speaking
+
+        # 6. AcousticBargeIn: huge-int fast_dt_min_rms raises ValueError; huge vs_dt_rms ignored
+        with pytest.raises(ValueError, match="fast_dt_min_rms"):
+            ws_mod.AcousticBargeIn(mon, fast_dt_frames=2, fast_dt_min_rms=10**400)
+        bi = ws_mod.AcousticBargeIn(mon, fast_dt_frames=2, fast_dt_min_rms=1000.0)
+        bi_pushed: list[Frame] = []
+
+        async def _bi_push(f, d=FrameDirection.DOWNSTREAM):
+            bi_pushed.append(f)
+
+        bi.push_frame = _bi_push  # type: ignore[method-assign]
+        mon.speaking = True
+        in_f = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
+        in_f.metadata["vs_dt_rms"] = 10**400
+        await bi.process_frame(in_f, FrameDirection.DOWNSTREAM)
+        assert bi.fast_dt_bargeins == 0
+        assert len(bi_pushed) == 1
+
+        # 7. Non-ASCII digits in env parsers & build_ws_transport / build_ws_processors validation
+        old_frames = os.environ.get("VS_ACOUSTIC_FAST_DT_FRAMES")
+        old_rms = os.environ.get("VS_ACOUSTIC_FAST_DT_MIN_RMS")
+        try:
+            os.environ["VS_ACOUSTIC_FAST_DT_FRAMES"] = "\u0664"
+            os.environ["VS_ACOUSTIC_FAST_DT_MIN_RMS"] = "\u0665\u0660\u0660"
+            assert ws_mod._parse_nonneg_int_env("VS_ACOUSTIC_FAST_DT_FRAMES", 7) == 7
+            assert ws_mod._parse_pos_finite_float_env("VS_ACOUSTIC_FAST_DT_MIN_RMS", 3500.0) == 3500.0
+        finally:
+            if old_frames is None:
+                os.environ.pop("VS_ACOUSTIC_FAST_DT_FRAMES", None)
+            else:
+                os.environ["VS_ACOUSTIC_FAST_DT_FRAMES"] = old_frames
+            if old_rms is None:
+                os.environ.pop("VS_ACOUSTIC_FAST_DT_MIN_RMS", None)
+            else:
+                os.environ["VS_ACOUSTIC_FAST_DT_MIN_RMS"] = old_rms
+
+        with pytest.raises(ValueError, match="host"):
+            ws_mod.build_ws_transport(host="   ", port=0)
+        with pytest.raises(ValueError, match="host"):
+            ws_mod.build_ws_transport(host=None, port=0)  # type: ignore[arg-type]
+        t_ok = ws_mod.build_ws_transport(host="127.0.0.1", port=0)
+        with pytest.raises(ValueError, match="pipeline.mode"):
+            ws_mod.build_ws_processors(transport=t_ok, mode=["pipecat"])  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="callable"):
+            ws_mod.build_ws_processors(transport=t_ok, emit="not-callable")  # type: ignore[arg-type]
+
+    asyncio.run(_run())

@@ -3527,3 +3527,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 465.4 ms, `pipecat_ws`: 12.0 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 65.3 ms).
 - **Honest scope note**: Cycle 558 tests run locally on Python `server/speak_state/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.6% < 90%; not pushed).
 
+### Cycle 559 (2026-12-24) — Harden Pipecat WebSocket Server Overflow, Metadata, Memoryview & Input Guards
+- **Fixes**:
+  1. `server/pipecat/ws_server.py`:
+     - Bounded `_is_pos_int()` to `0 < val <= sys.maxsize` and added `_to_finite_float()` (rejecting `bool`, catching `OverflowError` on huge arbitrary-precision `int`, and requiring `math.isfinite()`), wiring it into `_safe_clock()`, `AcousticBargeIn.__init__()` (`fast_dt_min_rms`), and `AcousticBargeIn.process_frame()` (`vs_dt_rms`).
+     - Added `_safe_bytes()` and `_audio_nbytes()` to guard `resample_pcm16_mono()`, `RawPcmSpeakSerializer.serialize()`, `RawPcmSpeakSerializer.deserialize()`, and `BotSpeechMonitor.on_frame()` against released or 0-D `memoryview` buffers without raising `ValueError` / `TypeError`.
+     - Guarded `InterruptionFrame.metadata` reads in `RawPcmSpeakSerializer.serialize()` and `SpeakStateForwarder.process_frame()` with `isinstance(meta, dict)` so non-dict truthy metadata cannot raise `AttributeError`.
+     - Hardened `_parse_nonneg_int_env()` and `_parse_pos_finite_float_env()` to reject non-ASCII Unicode digits (`isascii()`) and oversized ints (`<= sys.maxsize`).
+     - Added input validation for non-empty `str` `host` in `build_ws_transport()`, `isinstance(mode, str)` and callable `emit` in `build_ws_processors()`, and callable `emit` in `SpeakStateForwarder.__init__()`.
+  2. `server/pipecat/pipeline.py`: audited all 245 lines; `_valid_frame_id()`, `StubLLM`, `StubTTS`, and `build_processors()` already guard `bool`, non-dict metadata, `mode`, and `emit`.
+- **Tests**:
+  - Added `test_cycle559_ws_server_overflow_metadata_memoryview_and_input_guards` (`server/pipecat/test_ws_server.py`).
+  - Full `server/pipecat/` suite: **62/62 passed in 48.62 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 432.1 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.2 ms).
+- **Honest scope note**: Cycle 559 tests run locally on Python `server/pipecat/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.7% < 90%; not pushed).
