@@ -450,3 +450,39 @@ def test_cycle591_timed_http_closes_http_error_response(monkeypatch):
     assert elapsed2 >= 0.0
     assert "429" in snippet2
     assert closed == ["ok_read", "bad_read_and_close"]
+def test_cycle592_barge_in_probe_closes_feeder_and_cancels_tasks_on_failure(monkeypatch):
+    import pipecat.tests.utils as pc_utils
+    from bus_feeder import SpeakStateBusFeeder
+
+    # Happy path still measures bus->TTS stop and mode-switch router cleanly
+    res_pc = barge_in_probe.bus_feeder_pipeline_timing(runs=1, mode="pipecat")
+    assert res_pc["runs"] == 1
+    assert res_pc["stopped"] == 1
+    res_rt = barge_in_probe.mode_switch_router_timing(runs=1)
+    assert res_rt["runs"] == 1
+    assert res_rt["switch_to_outgoing_tts_stop"]["stopped"] == 1
+    assert res_rt["bargein_to_incoming_tts_stop"]["stopped"] == 1
+
+    # Failure in run_test must close feeder and cancel sibling tasks without hanging
+    closed_count = 0
+    orig_close = SpeakStateBusFeeder.close
+
+    def tracked_close(self):
+        nonlocal closed_count
+        closed_count += 1
+        return orig_close(self)
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("injected pipeline crash")
+
+    monkeypatch.setattr(SpeakStateBusFeeder, "close", tracked_close)
+    monkeypatch.setattr(pc_utils, "run_test", boom)
+
+    with pytest.raises(RuntimeError, match="injected pipeline crash"):
+        barge_in_probe.bus_feeder_pipeline_timing(runs=1, mode="pipecat")
+    assert closed_count >= 1
+
+    before = closed_count
+    with pytest.raises(RuntimeError, match="injected pipeline crash"):
+        barge_in_probe.mode_switch_router_timing(runs=1)
+    assert closed_count > before

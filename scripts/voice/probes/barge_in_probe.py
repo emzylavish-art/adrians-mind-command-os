@@ -172,31 +172,41 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
         out: dict = {}
 
         async def scenario():
-            for _ in range(500):
-                if tts.speaking:
-                    break
-                await asyncio.sleep(0.001)
-            if not tts.speaking:
-                feeder.close()
-                return
-            t0 = time.perf_counter()
-            feeder.publish({"type": "bargein", "source": "vad"})
-            for _ in range(1000):
+            try:
+                for _ in range(500):
+                    if tts.speaking:
+                        break
+                    await asyncio.sleep(0.001)
                 if not tts.speaking:
-                    out["ms"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
-                    break
-                await asyncio.sleep(0.0005)
-            feeder.close()
+                    return
+                t0 = time.perf_counter()
+                feeder.publish({"type": "bargein", "source": "vad"})
+                for _ in range(1000):
+                    if not tts.speaking:
+                        out["ms"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
+                        break
+                    await asyncio.sleep(0.0005)
+            finally:
+                feeder.close()
 
         frames = [
             TranscriptionFrame(text="probe", user_id="probe", timestamp="2026-11-09T00:00:00Z"),
             SleepFrame(sleep=0.15),
         ]
-        await asyncio.gather(
-            run_test(Pipeline([StubLLM(), tts, bridge]), frames_to_send=frames),
-            feeder.run(),
-            scenario(),
-        )
+        tasks = [
+            asyncio.create_task(run_test(Pipeline([StubLLM(), tts, bridge]), frames_to_send=frames)),
+            asyncio.create_task(feeder.run()),
+            asyncio.create_task(scenario()),
+        ]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            feeder.close()
+            pending = [t for t in tasks if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         return out.get("ms")
 
     vals = [asyncio.run(one()) for _ in range(runs)]
@@ -266,17 +276,19 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
         out: dict = {}
 
         async def scenario():
-            if await wait(lambda: tts_pc.speaking and tts_wl.speaking, 500, 0.001):
-                t0 = time.perf_counter()
-                feeder.publish({"type": "pipeline.mode", "mode": "whisper_loop"})
-                if await wait(lambda: not tts_pc.speaking, 1000, 0.0005):
-                    out["switch"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
-                out["wl_still_speaking"] = tts_wl.speaking
-                t1 = time.perf_counter()
-                feeder.publish({"type": "bargein", "source": "vad"})
-                if await wait(lambda: not tts_wl.speaking, 1000, 0.0005):
-                    out["bargein"] = max(0.0, (time.perf_counter() - t1) * 1000.0)
-            feeder.close()
+            try:
+                if await wait(lambda: tts_pc.speaking and tts_wl.speaking, 500, 0.001):
+                    t0 = time.perf_counter()
+                    feeder.publish({"type": "pipeline.mode", "mode": "whisper_loop"})
+                    if await wait(lambda: not tts_pc.speaking, 1000, 0.0005):
+                        out["switch"] = max(0.0, (time.perf_counter() - t0) * 1000.0)
+                    out["wl_still_speaking"] = tts_wl.speaking
+                    t1 = time.perf_counter()
+                    feeder.publish({"type": "bargein", "source": "vad"})
+                    if await wait(lambda: not tts_wl.speaking, 1000, 0.0005):
+                        out["bargein"] = max(0.0, (time.perf_counter() - t1) * 1000.0)
+            finally:
+                feeder.close()
 
         def frames():
             return [
@@ -284,12 +296,21 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
                 SleepFrame(sleep=0.2),
             ]
 
-        await asyncio.gather(
-            run_test(Pipeline([pc.StubLLM(), tts_pc, br_pc]), frames_to_send=frames()),
-            run_test(Pipeline([wl.StubLLM(), tts_wl, br_wl]), frames_to_send=frames()),
-            feeder.run(),
-            scenario(),
-        )
+        tasks = [
+            asyncio.create_task(run_test(Pipeline([pc.StubLLM(), tts_pc, br_pc]), frames_to_send=frames())),
+            asyncio.create_task(run_test(Pipeline([wl.StubLLM(), tts_wl, br_wl]), frames_to_send=frames())),
+            asyncio.create_task(feeder.run()),
+            asyncio.create_task(scenario()),
+        ]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            feeder.close()
+            pending = [t for t in tasks if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         out["routed"] = dict(router.routed)
         return out
 

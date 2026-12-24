@@ -4136,3 +4136,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 424.8 ms, `pipecat_ws`: 13.4 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 74.1 ms).
 - **Honest scope note**: Cycle 591 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29% < 90%; not pushed).
+
+### Cycle 592 (20261224T223251Z) — Harden `barge_in_probe.py` Async Task & Bus-Feeder Teardown + Standalone Probe Audit
+- **Files changed**:
+  1. **`scripts/voice/probes/barge_in_probe.py`**:
+     - Wrapped `scenario()` bodies in `try ... finally: feeder.close()` inside both `bus_feeder_pipeline_timing()` and `mode_switch_router_timing()` so an exception or cancellation never leaves `feeder.run()` blocked on `queue.get()`.
+     - Replaced bare `asyncio.gather(...)` with tracked `asyncio.create_task(...)` tasks and a `finally:` teardown block that closes `feeder`, cancels any unfinished sibling tasks, and awaits them with `return_exceptions=True`, preventing hangs and leaked tasks when `run_test()` or any sibling raises.
+  2. **Standalone local probes audited (no defects found)**:
+     - Verified `vad_echo_guard_probe.py`, `vad_false_start_probe.py`, `silero_vad_stop_probe.py`, `llm_punctuation_probe.py` (confirmed `load_llm()` returns a module-cached singleton so it must not be closed), `local_whisper_stt_probe.py`, `whisper_window_stt_probe.py`, and `make_gap_fixtures.py` for strict-JSON (`allow_nan=False`), handle cleanup, and error handling.
+- **Tests**:
+  - Added `test_cycle592_barge_in_probe_closes_feeder_and_cancels_tasks_on_failure` (`scripts/voice/probes/test_core_probes.py`) verifying both the happy path and clean feeder-close + sibling-task cancellation when `run_test()` raises.
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ -q`: **89 passed, 7 warnings in 3.03 s** (0 failures, 0 skips).
+  - Full pre-change baseline sweep `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ server/ -q`: **393 passed in 79.09 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 393.6 ms, `pipecat_ws`: 12.0 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.0 ms).
+- **Honest scope note**: Cycle 592 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 29.4% < 90%; not pushed).
