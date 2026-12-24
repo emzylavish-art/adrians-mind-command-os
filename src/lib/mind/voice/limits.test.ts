@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  clampOllamaTranscript,
   clampSpeakText,
+  MAX_OLLAMA_TRANSCRIPT_CHARS,
   MAX_SPEAK_CHARS,
   MAX_VOICE_TRANSCRIPT_CHARS,
   sanitizeVoiceTranscript,
@@ -25,5 +27,28 @@ describe("voice limits", () => {
     assert.equal(stripControlChars("a\u0000b"), "ab");
     assert.equal(clampSpeakText("  hi  "), "hi");
     assert.equal(clampSpeakText("x".repeat(MAX_SPEAK_CHARS + 50)).length, MAX_SPEAK_CHARS);
+  });
+
+  it("strips C1 and BiDi controls and rejects control-only transcripts", () => {
+    assert.equal(stripControlChars("hi\u0085\u202E\u2066there"), "hithere");
+    assert.equal(sanitizeVoiceTranscript("\u0085\u202E\u2069").ok, false);
+  });
+
+  it("handles non-string inputs safely in stripControlChars and clampers", () => {
+    assert.equal(stripControlChars(null as unknown as string), "");
+    assert.equal(clampSpeakText(undefined as unknown as string), "");
+    assert.equal(clampOllamaTranscript(123 as unknown as string), "");
+  });
+
+  it("avoids splitting UTF-16 surrogate pairs at clamp boundaries", () => {
+    const speakInput = "a".repeat(MAX_SPEAK_CHARS - 1) + "😀tail";
+    const speakOut = clampSpeakText(speakInput);
+    assert.equal(speakOut.length, MAX_SPEAK_CHARS - 1);
+    assert.equal(speakOut.charCodeAt(speakOut.length - 1), "a".charCodeAt(0));
+
+    const ollamaInput = "b".repeat(MAX_OLLAMA_TRANSCRIPT_CHARS - 1) + "😀tail";
+    const ollamaOut = clampOllamaTranscript(ollamaInput);
+    assert.equal(ollamaOut.length, MAX_OLLAMA_TRANSCRIPT_CHARS - 1);
+    assert.equal(ollamaOut.charCodeAt(ollamaOut.length - 1), "b".charCodeAt(0));
   });
 });

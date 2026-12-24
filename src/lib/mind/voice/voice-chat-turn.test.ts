@@ -27,4 +27,47 @@ describe("voice chat turn", () => {
     assert.equal(pcm16MonoDurationMs(38400, 24000), 800);
     assert.equal(pcm16MonoDurationMs(0, 24000), 0);
   });
+
+  it("rejects nullish, non-string, and control-only turn inputs", () => {
+    assert.equal(buildVoiceChatTurn(null as unknown as { userText: string; assistantText: string }), null);
+    assert.equal(
+      buildVoiceChatTurn({
+        userText: 123 as unknown as string,
+        assistantText: "hi",
+      }),
+      null,
+    );
+    assert.equal(
+      buildVoiceChatTurn({
+        userText: "\u0000\u202E\u0085",
+        assistantText: "hello",
+      }),
+      null,
+    );
+  });
+
+  it("strips C0/C1/BiDi controls and normalizes blank model/nowIso", () => {
+    let n = 0;
+    const turn = buildVoiceChatTurn({
+      userText: "hi\u202E there\u0007",
+      assistantText: "\u0000ok\u009F",
+      model: "   ",
+      nowIso: "  ",
+      idFactory: () => `t-${++n}`,
+    });
+    assert.ok(turn);
+    assert.equal(turn!.user.content, "hi there");
+    assert.equal(turn!.assistant.content, "ok");
+    assert.equal(turn!.assistant.model, "voice-direct");
+    assert.ok(turn!.user.at.length > 0);
+  });
+
+  it("returns 0 for non-finite or negative PCM16 duration inputs", () => {
+    assert.equal(pcm16MonoDurationMs(Number.NaN, 24000), 0);
+    assert.equal(pcm16MonoDurationMs(Number.POSITIVE_INFINITY, 24000), 0);
+    assert.equal(pcm16MonoDurationMs(38400, Number.NaN), 0);
+    assert.equal(pcm16MonoDurationMs(38400, Number.POSITIVE_INFINITY), 0);
+    assert.equal(pcm16MonoDurationMs(-100, 24000), 0);
+    assert.equal(pcm16MonoDurationMs(38400, -1), 0);
+  });
 });

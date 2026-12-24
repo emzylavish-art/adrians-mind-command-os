@@ -2873,3 +2873,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 468.3 ms, `pipecat_ws` 12.3 ms, `whisper_loop` 2.4 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 89.6 ms).
 - **Honest scope note**: Cycle 513 unit tests run in Node on pure TypeScript voice control/transcript modules (no real browser hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 12.7% < 90%; not pushed).
+
+### Cycle 514 — `voice-chat-turn.ts`, `voice-input.ts` & `limits.ts` Hardening (2026-12-24)
+- **Changes**:
+  - `src/lib/mind/voice/voice-chat-turn.ts`: Guarded `buildVoiceChatTurn()` against nullish/non-string runtime inputs, stripped C0/DEL/C1/BiDi controls, and normalized blank `model`/`nowIso` fallbacks; hardened `pcm16MonoDurationMs()` against `NaN`/`Infinity` with `Number.isFinite`.
+  - `src/lib/mind/voice/voice-input.ts`: Guarded `audioMimeBase()` against non-string input; hardened `sanitizeAudioFilename()` to collapse consecutive dots and preserve extensions within `MAX_FILENAME_CHARS`; hardened `validateSpeakTextInput()` to strip controls, preserve text after leading spaces, and avoid UTF-16 surrogate-pair splits; rejected array payloads in `validateTranscribeAudioInput()`; enforced length cap, non-string guard, and strict base64 charset validation in `decodeAudioBase64()`.
+  - `src/lib/mind/voice/limits.ts`: Guarded `stripControlChars()` against non-string inputs and extended stripping to C1 + BiDi controls; prevented UTF-16 surrogate-pair splits and trailing whitespace in `clampSpeakText()` and `clampOllamaTranscript()`.
+- **Tests**:
+  - `voice-chat-turn.test.ts` (+3), `voice-input.test.ts` (+1 new + 3 expanded cases), `limits.test.ts` (+3) — 7 new test cases (40/40 passed across 6 suites).
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice/voice-chat-turn.test.ts src/lib/mind/voice/voice-input.test.ts src/lib/mind/voice/limits.test.ts src/lib/mind/voice/attack-pass.test.ts src/lib/mind/voice/stt.test.ts src/lib/mind/voice/ollama-conductor.test.ts`: **40/40 passed across 6 suites in 0.77 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 457.0 ms, `pipecat_ws` 10.8 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 72.9 ms).
+- **Honest scope note**: Cycle 514 unit tests run in Node on pure TypeScript voice validation/turn/limit modules (no real browser hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 12.7% < 90%; not pushed).

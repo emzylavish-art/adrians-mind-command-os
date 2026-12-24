@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   MAX_AUDIO_BASE64_CHARS,
   SPEAK_TEXT_HARD_MAX,
+  SPEAK_TEXT_SEND_MAX,
   decodeAudioBase64,
   sanitizeAudioFilename,
   validateSpeakTextInput,
@@ -28,10 +29,26 @@ describe("voice-input H11", () => {
     if (ok.ok) assert.equal(ok.text, "hello world");
   });
 
+  it("speakText strips controls, handles leading spaces, and preserves surrogate pairs", () => {
+    assert.equal(validateSpeakTextInput("\u0000\u202E\u0085").ok, false);
+    const leadingSpaces = validateSpeakTextInput(" ".repeat(SPEAK_TEXT_SEND_MAX + 20) + "hello");
+    assert.equal(leadingSpaces.ok, true);
+    if (leadingSpaces.ok) assert.equal(leadingSpaces.text, "hello");
+
+    const withEmoji = "a".repeat(SPEAK_TEXT_SEND_MAX - 1) + "😀tail";
+    const clamped = validateSpeakTextInput(withEmoji);
+    assert.equal(clamped.ok, true);
+    if (clamped.ok) {
+      assert.equal(clamped.text.length, SPEAK_TEXT_SEND_MAX - 1);
+      assert.equal(clamped.text.charCodeAt(clamped.text.length - 1), "a".charCodeAt(0));
+    }
+  });
+
   it("transcribe rejects non-string audioBase64 before decode", () => {
     const r = validateTranscribeAudioInput({ audioBase64: 12345 });
     assert.equal(r.ok, false);
     if (!r.ok) assert.match(r.error, /not a string/i);
+    assert.equal(validateTranscribeAudioInput([]).ok, false);
   });
 
   it("transcribe rejects oversized base64 BEFORE decode", () => {
@@ -66,14 +83,29 @@ describe("voice-input H11", () => {
     }
   });
 
-  it("sanitizeAudioFilename strips paths and caps length", () => {
+  it("sanitizeAudioFilename strips paths, collapses double dots, and preserves extension within cap", () => {
     const name = sanitizeAudioFilename("a/b/c/" + "z".repeat(120) + ".wav", "audio/wav");
     assert.ok(name.length <= 64);
     assert.equal(name.includes("/"), false);
+    assert.match(name, /\.wav$/);
+
+    const dots = sanitizeAudioFilename("foo..bar...baz.ogg", "audio/ogg");
+    assert.equal(dots.includes(".."), false);
+    assert.match(dots, /\.ogg$/);
+
+    const sym = sanitizeAudioFilename("!!!", "audio/mpeg");
+    assert.equal(sym, "dictation.mp3");
   });
 
-  it("decodeAudioBase64 rejects empty/tiny payloads honestly", () => {
+  it("decodeAudioBase64 rejects empty/tiny, non-string, and malformed base64 payloads honestly", () => {
     const r = decodeAudioBase64(Buffer.from("hi").toString("base64"));
     assert.equal(r.ok, false);
+    assert.equal(decodeAudioBase64(null as unknown as string).ok, false);
+    assert.equal(decodeAudioBase64("!!!not-valid-base64-at-all!!!".repeat(4)).ok, false);
+    const valid = Buffer.from("0123456789abcdef0123456789abcdef").toString("base64");
+    const withNewline = valid.slice(0, 16) + "\n" + valid.slice(16);
+    const ok = decodeAudioBase64(withNewline);
+    assert.equal(ok.ok, true);
+    if (ok.ok) assert.equal(ok.bytes.length, 32);
   });
 });

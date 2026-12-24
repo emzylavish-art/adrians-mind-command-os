@@ -7,6 +7,9 @@ export const SPEAK_TEXT_HARD_MAX = 8_000; // reject before trim
 export const SPEAK_TEXT_SEND_MAX = 500;
 export const MAX_FILENAME_CHARS = 64;
 
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
 /** Base types only; parameters (e.g. codecs=) are stripped before matching. */
 export const ALLOWED_AUDIO_MIME_BASES = [
   "audio/webm",
@@ -25,7 +28,16 @@ export type VoiceInputOk<T> = { ok: true } & T;
 export type VoiceInputErr = { ok: false; error: string };
 export type VoiceInputResult<T> = VoiceInputOk<T> | VoiceInputErr;
 
+function sliceWithoutSplitSurrogate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
 export function audioMimeBase(mime: string): string {
+  if (typeof mime !== "string") return "";
   return mime.trim().toLowerCase().split(";", 1)[0]!.trim();
 }
 
@@ -48,10 +60,19 @@ export function sanitizeAudioFilename(filename: unknown, mimeFallback: string): 
   const fallback = `dictation.${extFromMime}`;
   if (typeof filename !== "string" || !filename.trim()) return fallback;
   const base = filename.replace(/\\/g, "/").split("/").pop() || fallback;
-  const cleaned = base.replace(/[^\w.\-]+/g, "_").replace(/^\.+/, "").slice(0, MAX_FILENAME_CHARS);
+  const cleaned = base
+    .replace(/[^\w.\-]+/g, "_")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[._]+/, "")
+    .replace(/\.+$/, "");
   if (!cleaned || cleaned === "." || cleaned === "..") return fallback;
-  if (!/\.\w{1,8}$/.test(cleaned)) return `${cleaned}.${extFromMime}`.slice(0, MAX_FILENAME_CHARS);
-  return cleaned;
+  const extMatch = cleaned.match(/(\.[A-Za-z0-9]{1,8})$/);
+  const ext = extMatch ? extMatch[1]! : `.${extFromMime}`;
+  const stemRaw = extMatch ? cleaned.slice(0, -ext.length) : cleaned;
+  const maxStem = Math.max(1, MAX_FILENAME_CHARS - ext.length);
+  const stem = stemRaw.slice(0, maxStem).replace(/\.+$/, "");
+  if (!stem) return fallback;
+  return `${stem}${ext}`;
 }
 
 export function validateSpeakTextInput(text: unknown): VoiceInputResult<{ text: string }> {
@@ -61,9 +82,10 @@ export function validateSpeakTextInput(text: unknown): VoiceInputResult<{ text: 
   if (text.length > SPEAK_TEXT_HARD_MAX) {
     return { ok: false, error: "Text is too long to read aloud. Nothing was played." };
   }
-  const trimmed = text.slice(0, SPEAK_TEXT_SEND_MAX).trim();
-  if (!trimmed) return { ok: false, error: "Nothing to read." };
-  return { ok: true, text: trimmed };
+  const cleaned = text.replace(CONTROL_CHARS_RE, "").trim();
+  const clamped = sliceWithoutSplitSurrogate(cleaned, SPEAK_TEXT_SEND_MAX).trim();
+  if (!clamped) return { ok: false, error: "Nothing to read." };
+  return { ok: true, text: clamped };
 }
 
 export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
@@ -71,7 +93,7 @@ export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
   mime: string;
   filename: string;
 }> {
-  if (input === null || typeof input !== "object") {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
   }
   const data = input as { audioBase64?: unknown; mime?: unknown; filename?: unknown };
@@ -104,13 +126,22 @@ export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
 }
 
 export function decodeAudioBase64(audioBase64: string): VoiceInputResult<{ bytes: Buffer }> {
+  if (typeof audioBase64 !== "string") {
+    return { ok: false, error: "Recorded audio was not a string. Nothing was transcribed." };
+  }
+  if (audioBase64.length > MAX_AUDIO_BASE64_CHARS) {
+    return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
+  }
+  const compact = audioBase64.replace(/\s+/g, "");
+  if (!compact || compact.length % 4 === 1 || !STRICT_BASE64_RE.test(compact)) {
+    return { ok: false, error: "Recorded audio could not be read." };
+  }
   let bytes: Buffer;
   try {
-    bytes = Buffer.from(audioBase64, "base64");
+    bytes = Buffer.from(compact, "base64");
   } catch {
     return { ok: false, error: "Recorded audio could not be read." };
   }
-  // Buffer.from does not throw on bad base64; empty/odd garbage still yields bytes.
   if (bytes.length < MIN_AUDIO_DECODED_BYTES || bytes.length > MAX_AUDIO_DECODED_BYTES) {
     return { ok: false, error: "Recorded audio was empty or too large. Nothing was transcribed." };
   }
