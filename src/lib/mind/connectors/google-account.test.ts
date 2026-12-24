@@ -54,6 +54,25 @@ describe("google userinfo circuit breaker", () => {
   });
 });
 
+describe("google userinfo response bounds", () => {
+  it("cancels an oversized userinfo body and returns no identity", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 64_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(8_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const fetch = (async () => new Response(stream, { status: 200 })) as unknown as typeof globalThis.fetch;
+    assert.equal(await googleAccountIdentity("synthetic-token", fetch), null);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+});
+
 describe("google userinfo timeout trial settlement", () => {
   it("records a body TimeoutError during a half-open trial even before the local deadline signal fires", async () => {
     let clock = 14_000_000;

@@ -1,7 +1,40 @@
 import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
 /** Verified Google userinfo; no token or unverified JWT claims leave this module. */
 export type GoogleIdentity = { email: string | null; subject: string | null };
-type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown>; headers?: { get(name: string): string | null } }>;
+type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown>; text?: () => Promise<string>; body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null; headers?: { get(name: string): string | null } }>;
+const MAX_GOOGLE_USERINFO_BYTES = 64_000;
+
+async function readGoogleUserinfo(response: Awaited<ReturnType<FetchLike>>): Promise<unknown> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_GOOGLE_USERINFO_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Google userinfo response exceeded the size limit.");
+  }
+  if (!reader) {
+    if (!response.text || response.body === undefined) return response.json();
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_GOOGLE_USERINFO_BYTES) throw new Error("Google userinfo response exceeded the size limit.");
+    return JSON.parse(text) as unknown;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_GOOGLE_USERINFO_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Google userinfo response exceeded the size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
 
 export function emailFromGoogleUserinfo(json: unknown): string | null {
   if (!json || typeof json !== "object") return null;
@@ -58,7 +91,7 @@ export async function googleAccountIdentity(accessToken: string, fetchImpl: Fetc
       }
       let payload: unknown = null;
       try {
-        payload = await response.json();
+        payload = await readGoogleUserinfo(response);
       } catch (caught) {
         // Keep an explicit body TimeoutError distinct from ordinary malformed
         // 2xx JSON; some transports surface the reader timeout before the local
