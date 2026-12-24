@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { exportResourceOperationsCsv, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, summarizeResourceOperations } from "./resource-usage.ts";
+import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, getResourceUsageFacets, summarizeResourceOperations } from "./resource-usage.ts";
 
 const now = Date.parse("2026-12-15T00:00:00.000Z");
 const records = [
@@ -13,6 +13,8 @@ const records = [
 
 describe("resource usage evidence", () => {
   it("filters rolling windows inclusively and leaves the all-record view bounded by its caller", () => {
+    assert.equal(describeResourceUsageWindow(30), "the last 30 days");
+    assert.equal(describeResourceUsageWindow("all"), "all returned records");
     assert.deepEqual(filterResourceOperations(records, 7, now).map((row) => row.id), ["edge", "recent"]);
     assert.deepEqual(filterResourceOperations(records, 30, now).map((row) => row.id), ["edge", "recent", "old"]);
     assert.deepEqual(filterResourceOperations(records, "all", now).map((row) => row.id), records.map((row) => row.id));
@@ -47,6 +49,33 @@ describe("resource usage evidence", () => {
     assert.equal(malformed.calculatedOperationCount, 0);
     assert.equal(malformed.unknownTokenCount, 1);
     assert.equal(malformed.reportedTokenCount, 0n);
+  });
+
+  it("combines exact provider/status facets with a case-insensitive provider, model, and id search", () => {
+    const rows = [
+      { operation_id: "op-01", provider: "OpenAI", model: "GPT-4.1", status: "completed" },
+      { operation_id: "op-02", provider: "OpenAI", model: "gpt-4o-mini", status: "failed" },
+      { operation_id: "op-03", provider: "Anthropic", model: "Claude", status: "completed" },
+      { operation_id: "op-04", provider: "", model: "unlabeled", status: "" },
+    ];
+    assert.deepEqual(getResourceUsageFacets(rows), {
+      providers: [{ value: "Anthropic", count: 1 }, { value: "OpenAI", count: 2 }],
+      statuses: [{ value: "completed", count: 2 }, { value: "failed", count: 1 }],
+    });
+    assert.deepEqual(filterResourceOperationDetails(rows, { provider: "OpenAI", status: "failed", query: "MINI" }).map((row) => row.operation_id), ["op-02"]);
+    assert.deepEqual(filterResourceOperationDetails(rows, { query: "OP-03" }).map((row) => row.operation_id), ["op-03"]);
+    assert.deepEqual(filterResourceOperationDetails(rows, { provider: "OpenAI", query: "no-match" }), []);
+    assert.equal(filterResourceOperationDetails(rows, { query: "   " }).length, rows.length);
+    assert.deepEqual(filterResourceOperationDetails([
+      { operation_id: "known", estimated_usd_micros: "0", usage: { prompt_tokens: 0, completion_tokens: 0 } },
+      { operation_id: "unknown-cost", estimated_usd_micros: null, usage: { prompt_tokens: 1, completion_tokens: 2 } },
+      { operation_id: "unknown-tokens", estimated_usd_micros: 0, usage: { prompt_tokens: -1, completion_tokens: 2 } },
+    ], { evidence: "unknown-cost" }).map((row) => row.operation_id), ["unknown-cost"]);
+    assert.deepEqual(filterResourceOperationDetails([
+      { operation_id: "known", estimated_usd_micros: "0", usage: { prompt_tokens: 0, completion_tokens: 0 } },
+      { operation_id: "unknown-cost", estimated_usd_micros: null, usage: { prompt_tokens: 1, completion_tokens: 2 } },
+      { operation_id: "unknown-tokens", estimated_usd_micros: 0, usage: { prompt_tokens: -1, completion_tokens: 2 } },
+    ], { evidence: "unknown-tokens" }).map((row) => row.operation_id), ["unknown-tokens"]);
   });
 
   it("sums PostgreSQL BIGINT evidence exactly beyond Number.MAX_SAFE_INTEGER", () => {

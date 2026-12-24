@@ -3,16 +3,18 @@
   "objective": "Give signed-in owners a reliable Resource Policy workspace for limits, bounded usage summaries, window filtering, and safe export of provider-operation evidence.",
   "constraints": "Keep usage owner-scoped and honest about the 100-newest-record server limit; never convert unknown evidence to zero or imply provider estimates are invoices. Preserve exact PostgreSQL BIGINT decimal values without unsafe JavaScript number conversion. Keep navigation and unrelated workspace changes intact.",
   "sourceOfTruth": "The Resource Policy API and server ledger define returned operation evidence; the Settings pane and resource-usage helper format only those rows. The schema and existing Settings routing/tests are the source of truth for policy validation and navigation behavior.",
-  "scope": "Resource Policy Settings navigation, account-scoped limits and recent operation evidence, 7/30/90-day and all-returned filtering, exact token/cost summaries, and spreadsheet-safe CSV export of the selected window.",
+  "scope": "Resource Policy Settings navigation, account-scoped limits and recent operation evidence, 7/30/90-day and all-returned filtering, provider/status/search facets, exact token/cost summaries, and spreadsheet-safe CSV export of the selected filtered view.",
   "acceptanceCriteria": [
     "An authenticated owner can reach the Resource Policy pane from Settings and signed-out users cannot edit account limits or see another owner's evidence.",
     "Owners can filter the latest 100 returned operations by supported time window and see totals that distinguish known zero from missing, malformed, negative, or out-of-range values.",
     "PostgreSQL BIGINT decimal strings and aggregate sums remain exact above Number.MAX_SAFE_INTEGER, while unsafe JavaScript numbers remain unknown.",
     "The CSV export contains only the selected window rows, preserves exact decimal strings in its file content, marks unknown fields, escapes CSV cells, and neutralizes formula-leading provider text.",
+    "Provider, operation-status, evidence-quality, and case-insensitive provider/model/operation-ID filters work together, update the visible list, summary, and CSV, and offer individual and clear-all actions.",
+    "Owners can choose to render 12, 50, or 100 matching rows while the CSV continues to include every matching row from the bounded server result.",
     "The interface clearly states the server-returned ledger limit, unverified billing status, and spreadsheet text-import caution for high-digit values."
   ],
   "implementation": {
-    "summary": "Added an owner-scoped Resource Policy Settings pane with direct-link navigation, policy editing, rolling usage-window filters, unknown-aware summaries, exact BIGINT arithmetic and formatting, and spreadsheet-safe CSV export of the selected returned rows.",
+    "summary": "Added an owner-scoped Resource Policy Settings pane with direct-link navigation, policy editing, rolling usage-window filters, provider/status/evidence facets, case-insensitive search, adjustable visible row counts, unknown-aware exact BIGINT summaries, and spreadsheet-safe CSV export of every selected returned row.",
     "files": [
       "src/components/mind/command-app.tsx",
       "src/components/mind/resource-settings.test.ts",
@@ -24,8 +26,8 @@
     ]
   },
   "verification": [
-    "Focused Resource Policy, navigation, resource API/governor, and Settings registry suite passed: 36 tests.",
-    "Full npm test suite passed: 4,676 passed, 0 failed, 6 skipped.",
+    "Focused Resource Policy, navigation, resource API/governor, and Settings registry suite passed: 37 tests.",
+    "Full npm test suite passed: 4,677 passed, 0 failed, 6 skipped.",
     "npm run typecheck passed.",
     "Targeted ESLint and git diff --check passed.",
     "npm run build passed with existing bundler and dependency warnings."

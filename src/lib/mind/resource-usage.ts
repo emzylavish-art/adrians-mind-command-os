@@ -11,6 +11,13 @@ export type ResourceUsageOperation = {
 };
 
 export type ResourceUsageWindow = 7 | 30 | 90 | "all";
+
+export function describeResourceUsageWindow(window: ResourceUsageWindow): string {
+  return window === "all" ? "all returned records" : `the last ${window} days`;
+}
+
+export type ResourceOperationFilters = { provider?: string; status?: string; query?: string; evidence?: "all" | "unknown-cost" | "unknown-tokens" };
+export type ResourceUsageFacets = { providers: Array<{ value: string; count: number }>; statuses: Array<{ value: string; count: number }> };
 export type ResourceUsageSummary = {
   operationCount: number;
   estimatedOperationCount: number;
@@ -72,6 +79,44 @@ export function filterResourceOperations<T extends ResourceUsageOperation>(
 }
 
 /** Summarizes returned ledger evidence only; null/malformed numbers remain unknown, never zero. */
+export function filterResourceOperationDetails<T extends ResourceUsageOperation>(
+  operations: readonly T[],
+  filters: ResourceOperationFilters,
+): T[] {
+  const provider = filters.provider?.trim() ?? "";
+  const status = filters.status?.trim() ?? "";
+  const query = filters.query?.trim().toLowerCase() ?? "";
+  return operations.filter((operation) => {
+    if (provider && operation.provider !== provider) return false;
+    if (status && operation.status !== status) return false;
+    if (filters.evidence === "unknown-cost" && knownNonNegativeInteger(operation.estimated_usd_micros) !== null) return false;
+    if (filters.evidence === "unknown-tokens") {
+      const usage = readUsage(operation.usage);
+      if (knownNonNegativeInteger(usage?.prompt_tokens) !== null && knownNonNegativeInteger(usage?.completion_tokens) !== null) return false;
+    }
+    if (!query) return true;
+    const searchable = [operation.provider, operation.model, operation.operation_id]
+      .filter((value): value is string => typeof value === "string")
+      .join(" ")
+      .toLowerCase();
+    return searchable.includes(query);
+  });
+}
+
+export function getResourceUsageFacets(operations: readonly ResourceUsageOperation[]): ResourceUsageFacets {
+  const countValues = (key: "provider" | "status") => {
+    const counts = new Map<string, number>();
+    for (const operation of operations) {
+      const value = operation[key];
+      if (typeof value !== "string" || !value.trim()) continue;
+      counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    return [...counts].sort(([left], [right]) => left.localeCompare(right))
+      .map(([value, count]) => ({ value, count }));
+  };
+  return { providers: countValues("provider"), statuses: countValues("status") };
+}
+
 export function summarizeResourceOperations(operations: readonly ResourceUsageOperation[]): ResourceUsageSummary {
   const summary: ResourceUsageSummary = {
     operationCount: operations.length,

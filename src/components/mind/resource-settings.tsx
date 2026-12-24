@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, type ResourcePolicy } from "@/lib/mind/resource-policy";
-import { exportResourceOperationsCsv, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
+import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, getResourceUsageFacets, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
 
 type Operation = { operation_id: string; provider: string; model: string; status: string; estimated_usd_micros: number | string | null; calculated_usd_micros: number | string | null; pricing_revision: string | null; created_at?: unknown; usage?: unknown };
 /** Owner key remounts the form and invalidates responses from an earlier account. */
@@ -12,6 +12,8 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
   const [pending, setPending] = useState(false);
   const [prices, setPrices] = useState("{}");
   const [usageWindow, setUsageWindow] = useState<ResourceUsageWindow>(30);
+  const [evidenceFilter, setEvidenceFilter] = useState<"all" | "unknown-cost" | "unknown-tokens">("all");
+  const [rowLimit, setRowLimit] = useState<12 | 50 | 100>(12);
   const epoch = useRef(0);
   const headers = useCallback(() => ({ "content-type": "application/json", ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) }), [accessToken]);
   const pricingError = useMemo(() => {
@@ -22,7 +24,18 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
       return error instanceof Error ? error.message : "Enter a valid versioned pricing table.";
     }
   }, [prices]);
-  const visibleOperations = useMemo(() => filterResourceOperations(operations, usageWindow), [operations, usageWindow]);
+  const [providerFilter, setProviderFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [operationSearch, setOperationSearch] = useState("");
+  const windowOperations = useMemo(() => filterResourceOperations(operations, usageWindow), [operations, usageWindow]);
+  const operationFacets = useMemo(() => getResourceUsageFacets(windowOperations), [windowOperations]);
+  const visibleOperations = useMemo(() => filterResourceOperationDetails(windowOperations, {
+    provider: providerFilter,
+    status: statusFilter,
+    query: operationSearch,
+    evidence: evidenceFilter,
+  }), [windowOperations, providerFilter, statusFilter, operationSearch, evidenceFilter]);
+  const hasOperationFilters = Boolean(providerFilter || statusFilter || operationSearch.trim() || evidenceFilter !== "all");
   const usageSummary = useMemo(() => summarizeResourceOperations(visibleOperations), [visibleOperations]);
   const downloadUsageCsv = useCallback(() => {
     if (!visibleOperations.length) return;
@@ -87,11 +100,50 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 id="resource-usage-summary-title" className="font-semibold">Recent usage evidence</h4>
           <label className="flex min-h-11 items-center gap-2">Window
-            <select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={usageWindow} onChange={(event) => setUsageWindow(event.target.value === "all" ? "all" : Number(event.target.value) as 7 | 30 | 90)}>
+            <select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={usageWindow} onChange={(event) => {
+              const nextWindow: ResourceUsageWindow = event.target.value === "all" ? "all" : Number(event.target.value) as 7 | 30 | 90;
+              setUsageWindow(nextWindow);
+              setProviderFilter("");
+              setStatusFilter("");
+            }}>
               <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option><option value="all">All returned records</option>
             </select>
           </label>
+          <label className="flex min-h-11 items-center gap-2">Rows shown
+            <select className="min-h-11 rounded-panel border border-line bg-bg px-3" value={rowLimit} onChange={(event) => setRowLimit(Number(event.target.value) as 12 | 50 | 100)}>
+              <option value={12}>12</option><option value={50}>50</option><option value={100}>100</option>
+            </select>
+          </label>
         </div>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+          <label className="grid gap-1 text-sm">Provider
+            <select className="min-h-11 min-w-0 rounded-panel border border-line bg-bg px-3" value={providerFilter} onChange={(event) => setProviderFilter(event.target.value)}>
+              <option value="">All providers</option>{operationFacets.providers.map((facet) => <option key={facet.value} value={facet.value}>{facet.value} ({facet.count})</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">Operation status
+            <select className="min-h-11 min-w-0 rounded-panel border border-line bg-bg px-3" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="">All statuses</option>{operationFacets.statuses.map((facet) => <option key={facet.value} value={facet.value}>{facet.value} ({facet.count})</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">Usage evidence
+            <select className="min-h-11 min-w-0 rounded-panel border border-line bg-bg px-3" value={evidenceFilter} onChange={(event) => setEvidenceFilter(event.target.value as "all" | "unknown-cost" | "unknown-tokens")}>
+              <option value="all">All evidence</option><option value="unknown-cost">Unknown estimated cost</option><option value="unknown-tokens">Unknown token counts</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">Search provider, model, or operation ID
+            <input type="search" className="min-h-11 min-w-0 rounded-panel border border-line bg-bg px-3" value={operationSearch} maxLength={120} onChange={(event) => setOperationSearch(event.target.value)} placeholder="Type to narrow matching records" />
+          </label>
+          <button type="button" className="min-h-11 self-end rounded-panel border border-line px-3" disabled={!hasOperationFilters} onClick={() => { setProviderFilter(""); setStatusFilter(""); setOperationSearch(""); setEvidenceFilter("all"); }}>Clear filters</button>
+        </div>
+        {hasOperationFilters ? <div className="flex flex-wrap items-center gap-2" aria-label="Active operation filters">
+          <span className="text-xs text-muted">Active filters</span>
+          {providerFilter ? <button type="button" className="min-h-11 rounded-panel bg-surface-2 px-3 text-sm" aria-label={`Clear provider filter ${providerFilter}`} onClick={() => setProviderFilter("")}>Provider: {providerFilter} ×</button> : null}
+          {statusFilter ? <button type="button" className="min-h-11 rounded-panel bg-surface-2 px-3 text-sm" aria-label={`Clear status filter ${statusFilter}`} onClick={() => setStatusFilter("")}>Status: {statusFilter} ×</button> : null}
+          {evidenceFilter !== "all" ? <button type="button" className="min-h-11 rounded-panel bg-surface-2 px-3 text-sm" aria-label="Clear usage evidence filter" onClick={() => setEvidenceFilter("all")}>{evidenceFilter === "unknown-cost" ? "Unknown estimated cost" : "Unknown token counts"} ×</button> : null}
+          {operationSearch.trim() ? <button type="button" className="min-h-11 rounded-panel bg-surface-2 px-3 text-sm" aria-label="Clear operation search" onClick={() => setOperationSearch("")}>Search: {operationSearch.trim()} ×</button> : null}
+        </div> : null}
+        <p role="status" aria-live="polite" className="text-xs text-muted">Showing {Math.min(rowLimit, visibleOperations.length)} of {visibleOperations.length} matching operations for {describeResourceUsageWindow(usageWindow)} below. CSV exports all matches.</p>
         <p className="text-xs text-muted">Summarizes {usageSummary.operationCount} matching operations from at most the 100 newest records returned by the server. Not a complete history or verified invoice. CSV costs are exact micro-USD values; import high-digit values as text in spreadsheets to preserve precision. Unknown fields are marked unknown.</p>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="min-h-11 rounded-panel border border-line px-3" disabled={!visibleOperations.length} onClick={downloadUsageCsv}>Download {visibleOperations.length} matching records as CSV</button>
@@ -103,12 +155,12 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
           <article className="rounded-panel bg-surface-2 p-3"><p className="text-muted">Provider operations</p><strong>{usageSummary.operationCount.toLocaleString()}</strong><p>Results are account-scoped and limited to the returned ledger page.</p></article>
         </div>
       </section>
-      <details><summary className="min-h-11 content-center cursor-pointer">Recent provider operations ({visibleOperations.length} in this window)</summary>
-        {visibleOperations.length ? <ul className="mt-2 space-y-2 text-sm">{visibleOperations.slice(0, 12).map((operation) => <li key={operation.operation_id} className="rounded-panel border border-line p-2"><strong>{operation.provider}</strong> · {operation.model} · {operation.status}
+      <details><summary className="min-h-11 content-center cursor-pointer">Recent provider operations ({visibleOperations.length} matching)</summary>
+        {visibleOperations.length ? <ul className="mt-2 space-y-2 text-sm">{visibleOperations.slice(0, rowLimit).map((operation) => <li key={operation.operation_id} className="rounded-panel border border-line p-2"><strong>{operation.provider}</strong> · {operation.model} · {operation.status}
           <p>Estimate: {formatResourceCost(operation.estimated_usd_micros) ?? "unknown"} · Calculated: {formatResourceCost(operation.calculated_usd_micros) ?? "unknown"} · billing unverified</p>
           {typeof operation.created_at === "string" && Number.isFinite(Date.parse(operation.created_at)) ? <time dateTime={operation.created_at}>{new Date(operation.created_at).toLocaleString()}</time> : <span>Timestamp unavailable</span>}
           {operation.pricing_revision ? <p>Price revision: {operation.pricing_revision}</p> : null}
-        </li>)}</ul> : <p className="mt-2 text-muted">No operation records fall within this window.</p>}
+        </li>)}</ul> : <p className="mt-2 text-muted">No operation records match this window and the selected filters.</p>}
       </details>
     </> : null}
   </section>;
