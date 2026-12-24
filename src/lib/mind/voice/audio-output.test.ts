@@ -255,4 +255,79 @@ describe("SharedAudioOutput", () => {
       g.Blob = prevBlob;
     }
   });
+
+  it("stop() keeps isPlaying true while htmlAudio is active and mpeg finish defers onEnded while PCM plays", async () => {
+    let endedCalls = 0;
+    let activeAudio: { onended: (() => void) | null } | null = null;
+    let activeSource: { onended: (() => void) | null } | null = null;
+    const AudioStub = class {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() { activeAudio = this; }
+      play() { return Promise.resolve(); }
+      pause() {}
+      removeAttribute() {}
+      load() {}
+    };
+    const FakeCtx = class {
+      state = "running";
+      destination = {};
+      createBuffer(_ch: number, len: number) { return { getChannelData: () => new Float32Array(len) }; }
+      createBufferSource() {
+        const node = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          start() {},
+          stop() {},
+        };
+        activeSource = node;
+        return node;
+      }
+    };
+    const g = globalThis as unknown as {
+      Audio?: typeof Audio;
+      URL?: typeof URL;
+      Blob?: typeof Blob;
+      AudioContext?: unknown;
+    };
+    const prevAudio = g.Audio;
+    const prevURL = g.URL;
+    const prevBlob = g.Blob;
+    const prevCtx = g.AudioContext;
+    g.Audio = AudioStub as unknown as typeof Audio;
+    g.URL = {
+      createObjectURL: () => "blob:coexist",
+      revokeObjectURL: () => undefined,
+    } as unknown as typeof URL;
+    g.Blob = class { constructor(_parts?: unknown[], _opts?: unknown) {} } as unknown as typeof Blob;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      out.setEndedListener(() => { endedCalls++; });
+      const mpegPending = out.playMpegBase64(Buffer.from("ID3").toString("base64"));
+      await Promise.resolve();
+      // stop() only stops PCM sources; htmlAudio is still playing so isPlaying remains true.
+      out.stop();
+      assert.equal(out.isPlaying, true);
+
+      // Start a PCM buffer alongside htmlAudio; when htmlAudio ends, PCM is still playing so onEnded must wait.
+      const pcmPending = out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      await Promise.resolve();
+      (activeAudio as unknown as { onended?: () => void })?.onended?.();
+      await mpegPending;
+      assert.equal(out.isPlaying, true);
+      assert.equal(endedCalls, 0);
+
+      (activeSource as unknown as { onended?: () => void })?.onended?.();
+      await pcmPending;
+      assert.equal(out.isPlaying, false);
+      assert.equal(endedCalls, 1);
+    } finally {
+      g.Audio = prevAudio;
+      g.URL = prevURL;
+      g.Blob = prevBlob;
+      g.AudioContext = prevCtx;
+    }
+  });
 });

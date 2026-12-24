@@ -388,4 +388,86 @@ describe("RealtimeVoiceSession", () => {
       else delete (globalThis as Record<string, unknown>).AudioContext;
     }
   });
+
+  it("does not schedule a zombie RAF when muted onLevel stops capture and skips audio delta if onStatus closes session", async () => {
+    let rafQueue: Array<() => void> = [];
+    let rafCalls = 0;
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevRaf = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+    const prevCancelRaf = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class {
+        destination = {};
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+        createAnalyser() { return { fftSize: 2048, getByteTimeDomainData() {}, disconnect() {} }; }
+        createScriptProcessor() { return { onaudioprocess: null, connect() {}, disconnect() {} }; }
+        close() { return Promise.resolve(); }
+      },
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      value: (cb: () => void) => { rafCalls++; rafQueue.push(cb); return rafCalls; },
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      configurable: true,
+      value: () => {},
+    });
+    try {
+      let created: FakeSocket | null = null;
+      let playCalls = 0;
+      const output = {
+        interrupt() {},
+        playPcm16Base64: async () => { playCalls++; },
+      } as unknown as SharedAudioOutput;
+      let stopOnNextZero = false;
+      const session = new RealtimeVoiceSession(
+        {
+          onLevel(level) {
+            if (stopOnNextZero && level === 0) {
+              stopOnNextZero = false;
+              session.stopCapture();
+            }
+          },
+          onStatus(status) {
+            if (status === "speaking") session.close();
+          },
+        },
+        output,
+        () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await session.startCapture();
+      session.setMuted(true);
+      const countBeforeTick = rafCalls;
+      stopOnNextZero = true;
+      const tick = rafQueue.shift()!;
+      tick();
+      assert.equal(session.isCapturing, false);
+      assert.equal(rafCalls, countBeforeTick); // no zombie RAF scheduled after stopCapture()
+
+      // Audio delta whose onStatus("speaking") closes the session must not start playback.
+      created!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+      assert.equal(session.isOpen, false);
+      assert.equal(playCalls, 0);
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (prevRaf) Object.defineProperty(globalThis, "requestAnimationFrame", prevRaf);
+      else delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+      if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
+      else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    }
+  });
 });

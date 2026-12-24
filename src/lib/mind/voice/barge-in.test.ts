@@ -148,4 +148,21 @@ describe("barge-in cutoff state machine", () => {
     assert.equal(cut.phase, "interrupted");
     assert.equal(shouldCutPlayback(state, cut), true);
   });
+
+  it("saturates extreme elapsed/dt additions instead of overflowing to Infinity and re-entering echo guard", () => {
+    let state = reduceBargeIn(createBargeInState(), { type: "session_speaking" });
+    state = reduceBargeIn(state, { type: "tick", dtMs: Number.MAX_VALUE });
+    state = reduceBargeIn(state, { type: "tick", dtMs: Number.MAX_VALUE });
+    assert.equal(Number.isFinite(state.speakingElapsedMs), true);
+    assert.equal(isInEchoGuard(state), false);
+    assert.equal(speakingMinVisibleMet(state), true);
+
+    const cut = reduceBargeIn(state, {
+      type: "local_rms",
+      level: BARGE_IN_RMS_THRESHOLD + 0.2,
+      dtMs: Number.MAX_VALUE,
+    });
+    assert.equal(cut.phase, "interrupted");
+    assert.equal(shouldCutPlayback(state, cut), true);
+  });
 });

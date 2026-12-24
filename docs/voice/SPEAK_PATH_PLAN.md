@@ -3780,3 +3780,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 392.2 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 1.0 ms, `whisper_loop_fast`: 50.2 ms).
 - **Honest scope note**: Cycle 570 verification ran locally on Node TypeScript unit + local `ws_server.py` loopback tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 24.3% < 90%; not pushed).
+
+### Cycle 571 — Harden SharedAudioOutput, RealtimeVoiceSession & Voice Barge-In State Guards (2026-12-24, 20261224T171757Z)
+- **Scope**: Audited TypeScript speak-path modules under `src/lib/mind/voice/` (`audio-output.ts`, `realtime-session.ts`, `barge-in.ts`, `speak-control.ts`) and fixed verified playback-state, RAF lifecycle, session-close audio delta, and float-overflow echo-guard bugs:
+  1. `src/lib/mind/voice/audio-output.ts`: fixed `stop()` to set `this.playing = Boolean(this.htmlAudio)` instead of unconditionally `false` so stopping buffered PCM playback never falsely clears `isPlaying` while HTML audio remains active; deferred `safeNotifyEnded()` in `playMpegBase64()` until both `this.sources.length === 0` and `!this.htmlAudio` (matching `playPcm16()`).
+  2. `src/lib/mind/voice/realtime-session.ts`: guarded `requestAnimationFrame(tick)` in the muted branch of `startLevelPump()` with `this.captureToken === myCaptureToken && this.capturing && this.analyser` so an `onLevel(0)` callback that stops capture never schedules a zombie RAF loop; added `if (!this.open) return;` after `onStatus("speaking")` on incoming audio deltas and after `interruptPlayback()` in `speakText()` so a session closed during callback handling never starts playback or sends a stale item.
+  3. `src/lib/mind/voice/barge-in.ts`: added saturating `safeAddMs()` (clamped to `Number.MAX_SAFE_INTEGER`) for `speakingElapsedMs` and `hotMs` in `tick` and `local_rms` so extreme elapsed/dt additions cannot overflow to `Infinity` and wrap back to `0` inside `isInEchoGuard()`; sanitized `speakingElapsedMs` on non-speaking `local_rms` transitions.
+- **Tests**:
+  - Added 3 targeted regression tests across `src/lib/mind/voice/audio-output.test.ts`, `src/lib/mind/voice/barge-in.test.ts`, and `src/lib/mind/voice/realtime-session.test.ts`.
+  - Targeted 6-file sweep (`audio-output`, `barge-in`, `speak-control`, `realtime-session`, `spam-guard`, `listen-guard`): **50/50 passed in 639 ms** (0 failures, 0 skips).
+  - Full `src/lib/mind/voice/*.test.ts` sweep (38 suites): **208/208 passed in 741 ms** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 575.1 ms, `pipecat_ws`: 14.9 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 182.5 ms).
+- **Honest scope note**: Cycle 571 verification ran locally on Node TypeScript unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 24.6% < 90%; not pushed).

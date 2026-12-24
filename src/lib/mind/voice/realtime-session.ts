@@ -366,6 +366,7 @@ export class RealtimeVoiceSession {
       const delta = typeof msg.delta === "string" ? msg.delta.trim() : "";
       if (delta && delta.length <= MAX_AUDIO_DELTA_BASE64_CHARS) {
         safeCall(() => this.handlers.onStatus?.("speaking"));
+        if (!this.open) return;
         void this.output.playPcm16Base64(delta, { sampleRate: REALTIME_SAMPLE_RATE }).catch(() => undefined);
       }
       return;
@@ -468,7 +469,9 @@ export class RealtimeVoiceSession {
       }
       if (this.muted) {
         safeCall(() => this.handlers.onLevel?.(0));
-        this.levelRaf = requestAnimationFrame(tick);
+        if (this.captureToken === myCaptureToken && this.capturing && this.analyser) {
+          this.levelRaf = requestAnimationFrame(tick);
+        }
         return;
       }
       try {
@@ -526,6 +529,7 @@ export class RealtimeVoiceSession {
     const trimmed = text.trim();
     if (!trimmed || !this.open) return;
     this.interruptPlayback();
+    if (!this.open) return;
     this.send({
       type: "conversation.item.create",
       item: {

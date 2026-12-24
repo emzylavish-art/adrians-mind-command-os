@@ -32,6 +32,11 @@ function safeNonNegMs(ms: number): number {
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
+function safeAddMs(a: number, b: number): number {
+  const sum = safeNonNegMs(a) + safeNonNegMs(b);
+  return Number.isFinite(sum) ? sum : Number.MAX_SAFE_INTEGER;
+}
+
 export function createBargeInState(): BargeInState {
   return { phase: "idle", status: "Voice mode", hotMs: 0, speakingElapsedMs: 0 };
 }
@@ -59,7 +64,7 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       return { phase: "idle", status: "Voice mode", hotMs: 0, speakingElapsedMs: 0 };
     case "tick": {
       if (state.phase !== "speaking") return state;
-      const speakingElapsedMs = safeNonNegMs(state.speakingElapsedMs) + safeNonNegMs(action.dtMs);
+      const speakingElapsedMs = safeAddMs(state.speakingElapsedMs, action.dtMs);
       return {
         ...state,
         hotMs: safeNonNegMs(state.hotMs),
@@ -79,10 +84,12 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       if (state.phase !== "speaking" && state.phase !== "interrupted") return state;
       return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
     case "local_rms": {
-      if (state.phase !== "speaking") return { ...state, hotMs: 0 };
+      if (state.phase !== "speaking") {
+        return { ...state, hotMs: 0, speakingElapsedMs: safeNonNegMs(state.speakingElapsedMs) };
+      }
       const prevElapsed = safeNonNegMs(state.speakingElapsedMs);
       const dt = safeNonNegMs(action.dtMs);
-      const speakingElapsedMs = prevElapsed + dt;
+      const speakingElapsedMs = safeAddMs(prevElapsed, dt);
       const nextBase = { ...state, speakingElapsedMs };
       if (isInEchoGuard(nextBase)) return { ...nextBase, hotMs: 0 };
       if (!Number.isFinite(action.level) || action.level < BARGE_IN_RMS_THRESHOLD) {
@@ -93,7 +100,7 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
         prevElapsed < BARGE_IN_ECHO_GUARD_MS
           ? Math.max(0, speakingElapsedMs - BARGE_IN_ECHO_GUARD_MS)
           : dt;
-      const hotMs = safeNonNegMs(state.hotMs) + postGuardDt;
+      const hotMs = safeAddMs(state.hotMs, postGuardDt);
       if (hotMs >= BARGE_IN_HOLD_MS) {
         return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
       }

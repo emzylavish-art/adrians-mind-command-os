@@ -75,7 +75,7 @@ export class SharedAudioOutput {
   stop() {
     this.generation++;
     this.stopped = true;
-    this.playing = false;
+    this.playing = Boolean(this.htmlAudio);
     const activeSources = [...this.sources];
     this.sources = [];
     const finishers = [...this.sourceFinishers.values()];
@@ -184,7 +184,8 @@ export class SharedAudioOutput {
         audio.onerror = null;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         if (this.htmlFinish === finish) this.htmlFinish = null;
-        if (this.sources.length === 0 && !this.htmlAudio) {
+        const allIdle = this.sources.length === 0 && !this.htmlAudio;
+        if (allIdle) {
           this.playing = false;
         }
         try {
@@ -192,7 +193,7 @@ export class SharedAudioOutput {
         } catch {
           /* ignore */
         }
-        if (notifyEnded) this.safeNotifyEnded();
+        if (notifyEnded && allIdle) this.safeNotifyEnded();
         resolve();
       };
       this.htmlFinish = finish;
