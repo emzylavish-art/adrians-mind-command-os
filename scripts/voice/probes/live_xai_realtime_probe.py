@@ -131,30 +131,57 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
     m: dict = {"server_types": {}}
     t: dict[str, float] = {}
 
-    async def send(obj):
-        await ws.send(json.dumps(obj))
+    def _is_ws_closed(exc: BaseException) -> bool:
+        try:
+            import websockets
+            if isinstance(exc, websockets.exceptions.ConnectionClosed):
+                return True
+        except Exception:
+            pass
+        return type(exc).__name__.startswith("ConnectionClosed")
 
-    await send(SESSION_UPDATE)
+    async def send(obj) -> bool:
+        try:
+            await ws.send(json.dumps(obj))
+            return True
+        except Exception as exc:
+            if _is_ws_closed(exc):
+                return False
+            raise
+
+    if not await send(SESSION_UPDATE):
+        m["closed_early"] = True
+        m["adapter_v2v_ms"] = _safe_round(adapter.v2v_ms, 1)
+        return m
     step = int(RATE * 2 * CHUNK_MS / 1000)
 
     async def stream():
         silence = b"\x00" * step
         for i in range(0, len(pcm_bytes), step):
-            await send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm_bytes[i:i + step]).decode()})
+            if not await send({"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm_bytes[i:i + step]).decode()}):
+                return
             if pace:
                 await asyncio.sleep(CHUNK_MS / 1000)
         for _ in range(TAIL_SILENCE_MS // CHUNK_MS):
-            await send({"type": "input_audio_buffer.append", "audio": base64.b64encode(silence).decode()})
+            if not await send({"type": "input_audio_buffer.append", "audio": base64.b64encode(silence).decode()}):
+                return
             if pace:
                 await asyncio.sleep(CHUNK_MS / 1000)
 
     streamer = asyncio.create_task(stream())
     try:
         while _read_clock(clock) < deadline:
+            if streamer.done() and not streamer.cancelled() and streamer.exception() is not None:
+                raise streamer.exception()
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=max(0.01, deadline - _read_clock(clock)))
             except asyncio.TimeoutError:
                 break
+            except Exception as exc:
+                if _is_ws_closed(exc):
+                    m["closed_early"] = True
+                    break
+                raise
             if isinstance(raw, (bytes, bytearray, memoryview)):
                 try:
                     raw = bytes(raw).decode("utf-8")
@@ -209,13 +236,20 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 m["reply_finished_before_bargein"] = True
                 break
     finally:
-        streamer.cancel()
+        streamer_err: BaseException | None = None
+        if streamer.done() and not streamer.cancelled():
+            streamer_err = streamer.exception()
+        if not streamer.done():
+            streamer.cancel()
         try:
             await streamer
         except asyncio.CancelledError:
             pass
-        except Exception:
-            pass
+        except Exception as exc:
+            if streamer_err is None:
+                streamer_err = exc
+        if streamer_err is not None and sys.exc_info()[0] is None:
+            raise streamer_err
     if "speech_stopped" in t and "first_audio" in t:
         v2v_ms = _safe_round(max(0.0, (t["first_audio"] - t["speech_stopped"]) * 1000.0), 1)
         if v2v_ms is not None:
@@ -238,7 +272,10 @@ async def _live(pcm: bytes, endpoint: str | None = None) -> dict:
     try:
         m = await run_session(ws, pcm)
     finally:
-        await ws.close()
+        try:
+            await ws.close()
+        except Exception:
+            pass
     if connect_ms is not None:
         m["connect_ms"] = connect_ms
     return m

@@ -160,11 +160,30 @@ def main() -> int:
                 feeder.close()
 
         stop = VADUserStoppedSpeakingFrame()
-        await asyncio.gather(
-            run_test(Pipeline([stt, llm, tts, bridge]), frames_to_send=frames + [stop, SleepFrame(sleep=4.0)]),
-            feeder.run(),
-            scenario(),
+        pipeline_task = asyncio.create_task(
+            run_test(Pipeline([stt, llm, tts, bridge]), frames_to_send=frames + [stop, SleepFrame(sleep=4.0)])
         )
+        feeder_task = asyncio.create_task(feeder.run())
+        scenario_task = asyncio.create_task(scenario())
+        tasks = (pipeline_task, feeder_task, scenario_task)
+        try:
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            for task in done:
+                if not task.cancelled() and task.exception() is not None:
+                    feeder.close()
+                    for p in pending:
+                        p.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    raise task.exception()
+            if pending:
+                await asyncio.gather(*pending)
+        finally:
+            feeder.close()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         res = {"commits": stt.prefix_commits, "stt_ms": stt.last_latency_ms, "transcript": (stt.transcripts or [""])[-1],
                "tts_first_audio_ms": (tts.first_audio_ms or [None])[0]}
         llm_ms = 0.0

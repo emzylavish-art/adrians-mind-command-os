@@ -105,29 +105,41 @@ async def main(path: str, rate: int) -> dict:
         stt._retire = lambda job: job.add_done_callback(lambda t: t.cancelled() or t.exception())
     f = rate * 20 // 1000 * 2
     t0 = time.perf_counter()
-    for i in range(0, len(pcm) - f + 1, f):
-        before = stt._spec
-        stt._buf.extend(pcm[i:i + f])
-        stt._track_pause(pcm[i:i + f])
-        if stt._spec is not None and stt._spec is not before:
-            launches.append(round(i / (2 * rate) * 1000.0))
-        await asyncio.sleep(max(0.0, t0 + (i + f) / (2 * rate) - time.perf_counter()))
-    rem_start = (len(pcm) // f) * f
-    if rem_start < len(pcm):
-        stt._buf.extend(pcm[rem_start:])
-    # End of speech (as the VAD stop path does): prefix jobs + spec-or-tail, timed from here.
-    te = time.perf_counter()
-    tail = bytes(stt._buf[stt._commit:])
-    spec = stt._spec if (stt._spec and stt._spec[0] == stt._commit
-                         and not stt._has_speech(bytes(stt._buf[stt._spec[1]:]))) else None
-    parts = list(await asyncio.gather(*stt._jobs)) if stt._jobs else []
-    if spec:
-        parts.append(await spec[2])
-    elif tail and (not stt._jobs or stt._has_speech(tail)):
-        parts.append(await asyncio.to_thread(orig, to_16k(tail, rate)))
-    eos_ms = max(0.0, (time.perf_counter() - te) * 1000.0)
-    if stt._stale:
-        await asyncio.gather(*stt._stale, return_exceptions=True)
+    try:
+        for i in range(0, len(pcm) - f + 1, f):
+            before = stt._spec
+            stt._buf.extend(pcm[i:i + f])
+            stt._track_pause(pcm[i:i + f])
+            if stt._spec is not None and stt._spec is not before:
+                launches.append(round(i / (2 * rate) * 1000.0))
+            await asyncio.sleep(max(0.0, t0 + (i + f) / (2 * rate) - time.perf_counter()))
+        rem_start = (len(pcm) // f) * f
+        if rem_start < len(pcm):
+            stt._buf.extend(pcm[rem_start:])
+        # End of speech (as the VAD stop path does): prefix jobs + spec-or-tail, timed from here.
+        te = time.perf_counter()
+        tail = bytes(stt._buf[stt._commit:])
+        spec = stt._spec if (stt._spec and stt._spec[0] == stt._commit
+                             and not stt._has_speech(bytes(stt._buf[stt._spec[1]:]))) else None
+        parts = list(await asyncio.gather(*stt._jobs)) if stt._jobs else []
+        if spec:
+            parts.append(await spec[2])
+        elif tail and (not stt._jobs or stt._has_speech(tail)):
+            parts.append(await asyncio.to_thread(orig, to_16k(tail, rate)))
+        eos_ms = max(0.0, (time.perf_counter() - te) * 1000.0)
+    finally:
+        pending_jobs: list[asyncio.Future] = []
+        for job in list(stt._jobs) + list(stt._stale):
+            if isinstance(job, asyncio.Future):
+                if not job.done():
+                    job.cancel()
+                pending_jobs.append(job)
+        if stt._spec and len(stt._spec) >= 3 and isinstance(stt._spec[2], asyncio.Future):
+            if not stt._spec[2].done():
+                stt._spec[2].cancel()
+            pending_jobs.append(stt._spec[2])
+        if pending_jobs:
+            await asyncio.gather(*pending_jobs, return_exceptions=True)
     text = join_parts([p for p in parts if p])
     return {
         "label": "MEASURED LOCAL (recorded clip, real-time paced 20 ms frames, real faster-whisper "

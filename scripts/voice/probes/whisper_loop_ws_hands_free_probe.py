@@ -332,6 +332,8 @@ async def run_whisper_loop_hf_profile(
 
                 async def _send_chunk(raw_chunk: bytes) -> bool:
                     nonlocal idx, chunks_dropped
+                    if recv_done.is_set():
+                        return False
                     target = t0 + idx * 0.020
                     idx += 1
                     if jitter_ms > 0:
@@ -361,24 +363,23 @@ async def run_whisper_loop_hf_profile(
                             return False
                     return True
 
-                # Phase 1: Turn 1 speech
-                if not await _stream_pcm(t1_pcm):
-                    stream_done.set()
-                    return
-
-                # Wait for Turn-1 TTS audio >= bargein_trigger_bytes
-                wait_deadline = time.perf_counter() + 10.0
-                while not bargein_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait_deadline:
-                    if not await _send_chunk(zero_chunk):
-                        stream_done.set()
+                try:
+                    # Phase 1: Turn 1 speech
+                    if not await _stream_pcm(t1_pcm):
                         return
 
-                # Phase 2: Hands-free acoustic barge-in (Turn 2 speech during Turn-1 TTS; NO explicit JSON bargein)
-                acoustic_inject_t = time.perf_counter()
-                if not await _stream_pcm(t2_pcm):
+                    # Wait for Turn-1 TTS audio >= bargein_trigger_bytes
+                    wait_deadline = time.perf_counter() + 10.0
+                    while not bargein_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait_deadline:
+                        if not await _send_chunk(zero_chunk):
+                            return
+
+                    # Phase 2: Hands-free acoustic barge-in (Turn 2 speech during Turn-1 TTS; NO explicit JSON bargein)
+                    acoustic_inject_t = time.perf_counter()
+                    if not await _stream_pcm(t2_pcm):
+                        return
+                finally:
                     stream_done.set()
-                    return
-                stream_done.set()
 
                 # Phase 3: Keep streaming echo-coupled mic until Turn-2 TTS completes
                 while not recv_done.is_set():
@@ -411,7 +412,7 @@ async def run_whisper_loop_hf_profile(
                         if isinstance(raw, str):
                             try:
                                 msg = json.loads(raw)
-                            except Exception:
+                            except (json.JSONDecodeError, TypeError):
                                 continue
                             if not isinstance(msg, dict):
                                 continue
@@ -466,15 +467,34 @@ async def run_whisper_loop_hf_profile(
                 finally:
                     recv_done.set()
 
-            await asyncio.gather(_sender(), _receiver())
+            sender_task = asyncio.create_task(_sender())
+            recv_task = asyncio.create_task(_receiver())
+            try:
+                done, pending = await asyncio.wait(
+                    {sender_task, recv_task}, return_when=asyncio.FIRST_EXCEPTION
+                )
+                for task in done:
+                    if not task.cancelled() and task.exception() is not None:
+                        for p in pending:
+                            p.cancel()
+                        if pending:
+                            await asyncio.gather(*pending, return_exceptions=True)
+                        raise task.exception()
+                if pending:
+                    await asyncio.gather(*pending)
+            finally:
+                for task in (sender_task, recv_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(sender_task, recv_task, return_exceptions=True)
     finally:
         try:
             await worker.queue_frame(EndFrame())
-        except Exception:
+        except BaseException:
             pass
         try:
             await asyncio.wait_for(server_task, timeout=5.0)
-        except Exception:
+        except BaseException:
             server_task.cancel()
             await asyncio.gather(server_task, return_exceptions=True)
 

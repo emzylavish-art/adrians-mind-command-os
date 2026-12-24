@@ -4100,3 +4100,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 390.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.0 ms).
 - **Honest scope note**: Cycle 589 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28.6% < 90%; not pushed).
+
+### Cycle 590 (20261224T220020Z) — Harden Whisper-Loop Async/WS & Live xAI Realtime Probes Teardown, Send/Close Guards & JSON Validation
+- **Files changed**:
+  1. **`scripts/voice/probes/whisper_loop_ws_hands_free_probe.py`**:
+     - Guard `_send_chunk()` with early `if recv_done.is_set(): return False` and wrap `_sender()` Phase 1/2 body in `try ... finally: stream_done.set()`.
+     - Narrow `json.loads(raw)` exception handler in `_receiver()` from `except Exception:` to `except (json.JSONDecodeError, TypeError):`.
+     - Replace bare `await asyncio.gather(_sender(), _receiver())` with explicit `sender_task` / `recv_task` (`FIRST_EXCEPTION` wait + `try ... finally` cancellation/await and error propagation), and switch outer `worker.queue_frame(EndFrame())` / `server_task` teardown to `except BaseException:`.
+  2. **`scripts/voice/probes/live_xai_realtime_probe.py`**:
+     - Guard `send()` and `ws.recv()` against `ConnectionClosed` (`closed_early=True` on clean peer disconnect) without masking unexpected non-close exceptions.
+     - Propagate unexpected `streamer` task exceptions in `run_session()` instead of silently swallowing them in `finally:`, and guard `await ws.close()` in `_live()` so close errors never mask `run_session()` failures.
+  3. **`scripts/voice/probes/whisper_loop_local_v2v_probe.py`**:
+     - Replace bare `await asyncio.gather(run_test(...), feeder.run(), scenario())` with explicit `pipeline_task` / `feeder_task` / `scenario_task` (`FIRST_EXCEPTION` wait + `try ... finally` calling `feeder.close()` and cancelling/awaiting all unfinished tasks).
+  4. **`scripts/voice/probes/whisper_spec_multipause_probe.py`**:
+     - Wrap frame feeding and end-of-speech job awaits in `try ... finally:` to cancel and await any unfinished tasks in `stt._jobs`, `stt._spec[2]`, and `stt._stale` on failure or cancellation.
+- **Tests**:
+  - Added `test_cycle590_live_xai_connection_closed_streamer_error_and_close_guard` in `scripts/voice/probes/test_live_xai_realtime_probe.py` and `test_cycle590_whisper_async_probes_teardown_and_json_guards` in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`.
+  - `server/pipecat/.venv/bin/python -m pytest scripts/voice/probes/ -q`: **85 passed, 7 warnings in 2.50 s** (0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 449.0 ms, `pipecat_ws`: 12.5 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 64.2 ms).
+- **Honest scope note**: Cycle 590 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 28.9% < 90%; not pushed).

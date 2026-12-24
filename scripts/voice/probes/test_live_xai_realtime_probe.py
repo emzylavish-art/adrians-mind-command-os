@@ -259,3 +259,69 @@ def test_cycle562_live_xai_crlf_auth_memoryview_clock_clamp_and_io_guards(monkey
     payload = json.loads(out)
     assert payload["status"] == "FAIL"
     assert "OSError" in payload["error"]
+
+def test_cycle590_live_xai_connection_closed_streamer_error_and_close_guard(monkeypatch):
+    """Cycle 590: ConnectionClosed returns closed_early cleanly, unexpected streamer errors
+    propagate instead of being swallowed, and _live close() errors do not mask run_session errors."""
+    import pytest
+    class ConnectionClosedError(Exception):
+        pass
+
+    # 1. Early ConnectionClosed on initial SESSION_UPDATE send
+    class ClosedOnFirstSendWS:
+        async def send(self, _data):
+            raise ConnectionClosedError("closed immediately")
+        async def recv(self):
+            raise AssertionError("recv should not be called after initial send closed")
+
+    m1 = asyncio.run(probe.run_session(ClosedOnFirstSendWS(), b"\x00\x00" * 480, pace=False))
+    assert m1.get("closed_early") is True
+
+    # 2. ConnectionClosed during recv exits cleanly with closed_early=True
+    class ClosedOnRecvWS:
+        async def send(self, _data):
+            return None
+        async def recv(self):
+            raise ConnectionClosedError("peer closed")
+
+    m2 = asyncio.run(probe.run_session(ClosedOnRecvWS(), b"\x00\x00" * 480, pace=False))
+    assert m2.get("closed_early") is True
+
+    # 3. Unexpected non-ConnectionClosed exception in streamer propagates
+    class FailingStreamerWS:
+        def __init__(self):
+            self.sends = 0
+        async def send(self, _data):
+            self.sends += 1
+            if self.sends >= 2:
+                raise RuntimeError("streamer send boom")
+        async def recv(self):
+            await asyncio.sleep(0.05)
+            return json.dumps({"type": "response.done"})
+
+    with pytest.raises(RuntimeError, match="streamer send boom"):
+        asyncio.run(probe.run_session(FailingStreamerWS(), b"\x00\x00" * 480, pace=False))
+
+    # 4. _live() close() failure does not mask run_session() failure
+    class FakeWS:
+        closed = False
+        async def close(self):
+            self.closed = True
+            raise RuntimeError("close boom")
+
+    fake_ws = FakeWS()
+
+    async def fake_connect(*_args, **_kwargs):
+        return fake_ws
+
+    async def fake_run_session(_ws, _pcm):
+        raise ValueError("session boom")
+
+    import types
+    fake_websockets = types.SimpleNamespace(connect=fake_connect)
+    monkeypatch.setitem(sys.modules, "websockets", fake_websockets)
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "sk-valid-test-key")
+    monkeypatch.setattr(probe, "run_session", fake_run_session)
+    with pytest.raises(ValueError, match="session boom"):
+        asyncio.run(probe._live(b"\x00\x00" * 480, endpoint="wss://api.x.ai/v1/realtime"))
+    assert fake_ws.closed is True

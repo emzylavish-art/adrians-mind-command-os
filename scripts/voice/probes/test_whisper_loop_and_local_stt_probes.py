@@ -313,3 +313,74 @@ def test_cycle563_whisper_loop_and_local_stt_memoryview_overflow_and_clock_clamp
     ):
         src = (PROBES / fname).read_text(encoding="utf-8")
         assert snippet in src, f"missing expected guard in {fname}"
+
+def test_cycle590_whisper_async_probes_teardown_and_json_guards(monkeypatch, tmp_path: Path):
+    """Cycle 590: whisper_loop_ws_hands_free_probe, whisper_loop_local_v2v_probe, and
+    whisper_spec_multipause_probe harden sibling-task teardown, error propagation & JSON guards."""
+    hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
+    assert "except (json.JSONDecodeError, TypeError):" in hf_src
+    assert "sender_task = asyncio.create_task(_sender())" in hf_src
+    assert "recv_task = asyncio.create_task(_receiver())" in hf_src
+    assert "return_when=asyncio.FIRST_EXCEPTION" in hf_src
+    assert "if recv_done.is_set():" in hf_src
+    assert "except BaseException:" in hf_src
+
+    v2v_src = (PROBES / "whisper_loop_local_v2v_probe.py").read_text(encoding="utf-8")
+    assert "pipeline_task = asyncio.create_task(" in v2v_src
+    assert "feeder_task = asyncio.create_task(feeder.run())" in v2v_src
+    assert "scenario_task = asyncio.create_task(scenario())" in v2v_src
+    assert "return_when=asyncio.FIRST_EXCEPTION" in v2v_src
+    assert "feeder.close()" in v2v_src
+
+    # Behavioral check: whisper_spec_multipause_probe cancels pending _jobs/_spec/_stale on failure
+    sp_mod = _load("whisper_spec_multipause_probe")
+    clip = tmp_path / "tiny_16k.pcm"
+    # 60ms of silence at 16kHz PCM16 (960 samples = 1920 bytes)
+    clip.write_bytes(b"\x00\x00" * 960)
+    cancelled: list[str] = []
+
+    async def _never_finishes(label: str):
+        try:
+            await asyncio.sleep(30.0)
+        except asyncio.CancelledError:
+            cancelled.append(label)
+            raise
+
+    class FakeSTT:
+        model_name = "tiny.en"
+        spec_ms = 200
+        pause_ms = 300
+        spec_misses = 0
+        spec_skipped = 0
+        spec_promoted = 0
+        prefix_commits = 0
+
+        def __init__(self, prefix=True):
+            self._rate = 16000
+            self._buf = bytearray()
+            self._commit = 0
+            self._jobs = []
+            self._stale = []
+            self._spec = None
+            self._calls = 0
+
+        def _transcribe(self, _audio):
+            return ""
+
+        def _has_speech(self, _raw):
+            return False
+
+        def _track_pause(self, _chunk):
+            self._calls += 1
+            if self._calls == 1:
+                self._jobs.append(asyncio.create_task(_never_finishes("job")))
+                self._stale.append(asyncio.create_task(_never_finishes("stale")))
+                self._spec = (0, 640, asyncio.create_task(_never_finishes("spec")))
+            elif self._calls == 2:
+                raise RuntimeError("track_pause boom")
+
+    monkeypatch.setattr(sp_mod, "FasterWhisperSTT", FakeSTT)
+    monkeypatch.setattr(sp_mod, "load_model", lambda _name: None)
+    with pytest.raises(RuntimeError, match="track_pause boom"):
+        asyncio.run(sp_mod.main(str(clip), 16000))
+    assert sorted(cancelled) == ["job", "spec", "stale"]
