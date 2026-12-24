@@ -36,6 +36,8 @@ TURN_SRC_KEY = "vs_turn_src_id"
 
 
 def _finite_float(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
+    if isinstance(val, bool):
+        return default
     try:
         x = float(val)  # type: ignore[arg-type]
     except (TypeError, ValueError):
@@ -148,7 +150,7 @@ class FasterWhisperSTT(FrameProcessor):
         # Prefix commit (opt-in, VS_WHISPER_PREFIX=1): when the caller pauses mid-utterance
         # (>= pause_ms below silence_rms), the audio up to the pause is transcribed in the
         # background while they keep talking, so at end of speech only the tail is left.
-        self.prefix = prefix if prefix is not None else setting("VS_WHISPER_PREFIX") == "1"
+        self.prefix = bool(prefix) if prefix is not None else setting("VS_WHISPER_PREFIX").strip() == "1"
         self.pause_ms = _finite_float(pause_ms, 300.0, lo=0.0)
         self.silence_rms = _finite_float(silence_rms, 400.0, lo=0.0)
         self.min_prefix_voiced_ms = _finite_float(min_prefix_voiced_ms, 160.0, lo=0.0)
@@ -164,13 +166,13 @@ class FasterWhisperSTT(FrameProcessor):
         self.prefix_commits = 0
         # Opt-in (VS_WHISPER_TRIM_TAIL=1): drop leading silence from the tail left at end of
         # speech before transcribing it (the pause that triggered the commit carries over).
-        self.trim_tail = os.environ.get("VS_WHISPER_TRIM_TAIL") == "1"
+        self.trim_tail = os.environ.get("VS_WHISPER_TRIM_TAIL", "").strip() == "1"
         # Opt-in (VS_WHISPER_TRIM_LEAD=1): trim leading gated-echo/idle silence from single-segment
         # turns (keeping 500 ms pre-roll) and compact >10 s idle silence so multi-turn hands-free
         # sessions do not feed seconds of zeros into Whisper.
         self.trim_lead_silence = (
             bool(trim_lead_silence) if trim_lead_silence is not None
-            else os.environ.get("VS_WHISPER_TRIM_LEAD") == "1"
+            else os.environ.get("VS_WHISPER_TRIM_LEAD", "").strip() == "1"
         )
         self.lead_trimmed_ms: float = 0.0
         self.last_split: dict | None = None  # end-of-speech STT breakdown, ms
@@ -193,7 +195,7 @@ class FasterWhisperSTT(FrameProcessor):
         self.spec_misses = 0
         self.spec_skipped = 0
         self.spec_promoted = 0
-        self.spec_promote = os.environ.get("VS_WHISPER_SPEC_PROMOTE") == "1"  # opt-in     # launches held back because a stale spec job was still running
+        self.spec_promote = os.environ.get("VS_WHISPER_SPEC_PROMOTE", "").strip() == "1"  # opt-in
         self._skip_noted = False
         self._stale: list[asyncio.Task] = []  # stale spec jobs whose thread may still be busy
         # Hallucination guard (opt-in via env vars or constructor args): drop Whisper segments
@@ -224,6 +226,8 @@ class FasterWhisperSTT(FrameProcessor):
     @staticmethod
     def _parse_opt_float(explicit: float | None, env_key: str) -> float | None:
         if explicit is not None:
+            if isinstance(explicit, bool):
+                return None
             try:
                 val = float(explicit)
             except (TypeError, ValueError):
@@ -475,7 +479,12 @@ class FasterWhisperSTT(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InputAudioRawFrame):
-            if isinstance(frame.sample_rate, (int, float)) and math.isfinite(frame.sample_rate) and frame.sample_rate > 0:
+            if (
+                not isinstance(frame.sample_rate, bool)
+                and isinstance(frame.sample_rate, (int, float))
+                and math.isfinite(frame.sample_rate)
+                and int(frame.sample_rate) > 0
+            ):
                 self._rate = int(frame.sample_rate)
             audio_bytes = frame.audio[:-1] if (len(frame.audio) & 1) else frame.audio
             if not audio_bytes:

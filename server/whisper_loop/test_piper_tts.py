@@ -229,3 +229,55 @@ def test_piper_speak_handles_bad_chunks_odd_pcm_and_synthesis_error():
         assert tts_err.speaking is False
 
     asyncio.run(_run_error())
+
+
+def test_piper_bool_and_fractional_rate_and_malformed_metadata_guards(monkeypatch):
+    import piper_tts
+
+    monkeypatch.delenv("VS_PIPER_VOICE", raising=False)
+    # Blank/whitespace voice_path falls back to default VOICE
+    tts_blank = PiperTTS(voice_path="   ")
+    assert tts_blank.voice_path == piper_tts.VOICE
+
+    # reset() must ignore bool cut_below_id (isinstance(True, int) is True in Python)
+    tts_blank.reset(cut_below_id=True)
+    assert tts_blank.cut_below_id == 0
+
+    # _speak() must skip bool rate and fractional 0 < rate < 1 (which would int() to 0 and ZeroDivisionError)
+    class _Chunk:
+        def __init__(self, data, rate):
+            self.audio_int16_bytes = data
+            self.sample_rate = rate
+
+    class _FakeVoice:
+        def synthesize(self, text):
+            yield _Chunk(b"\x01\x02\x03\x04", True)
+            yield _Chunk(b"\x01\x02\x03\x04", 0.5)
+            yield _Chunk(b"\x01\x02\x03\x04", 16000)
+
+    monkeypatch.setattr(piper_tts, "load_voice", lambda _p: _FakeVoice())
+
+    async def _run():
+        tts = PiperTTS(pace=True)
+        out = []
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+        tts.push_frame = _capture
+        tts.reset(cut_below_id=10)
+
+        # Malformed non-int TURN_SRC_KEY metadata must not raise TypeError on < comparison
+        f_bad_meta = TextFrame(text="hello")
+        f_bad_meta.metadata[piper_tts.TURN_SRC_KEY] = "not-an-int"
+        await tts.process_frame(f_bad_meta, FrameDirection.DOWNSTREAM)
+        audio_frames = [f for f in out if isinstance(f, TTSAudioRawFrame)]
+        assert len(audio_frames) == 1
+        assert audio_frames[0].sample_rate == 16000
+
+        # Non-string frame.text must not raise AttributeError
+        out.clear()
+        f_none = TextFrame(text="x")
+        f_none.text = None  # type: ignore[assignment]
+        await tts.process_frame(f_none, FrameDirection.DOWNSTREAM)
+        assert not any(isinstance(f, TTSAudioRawFrame) for f in out)
+
+    asyncio.run(_run())

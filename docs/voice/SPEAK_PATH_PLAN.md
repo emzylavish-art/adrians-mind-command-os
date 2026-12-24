@@ -3250,3 +3250,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 374.1 ms, `pipecat_ws`: 9.5 ms, `whisper_loop`: 1.7 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 45.8 ms).
 - **Honest scope note**: Cycle 543 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.6% < 90%; not pushed).
+
+
+### Cycle 544 (20261224T101645Z) — Harden `piper_tts.py`, `whisper_stt.py`, and `local_llm.py` Bool/Fractional-Rate/Env Guards
+- **Changes**:
+  1. `server/whisper_loop/piper_tts.py`: added `_resolve_voice_path()` so blank/whitespace `voice_path` strings fall back to `VS_PIPER_VOICE` / `VOICE` (and `voice_available()` / `load_voice()` accept `Path | str | None`); rejected `bool` in `reset(cut_below_id=...)`; rejected `bool` and fractional `0 < rate < 1` in `_speak()` (preventing `rate_i == 0` and `ZeroDivisionError` in paced mode); validated `TURN_SRC_KEY` metadata as non-bool `int` before `<` comparison and guarded non-string `frame.text` in `process_frame()`.
+  2. `server/whisper_loop/whisper_stt.py`: rejected `bool` in `_finite_float()` and `_parse_opt_float()`; rejected `bool` and fractional `0 < sample_rate < 1` in `process_frame()` so `self._rate` cannot become `0` (preventing `ZeroDivisionError` in lead-silence trimming) or `1` from `True`; normalized whitespace with `.strip()` on `VS_WHISPER_PREFIX`, `VS_WHISPER_TRIM_TAIL`, `VS_WHISPER_TRIM_LEAD`, and `VS_WHISPER_SPEC_PROMOTE`.
+  3. `server/whisper_loop/local_llm.py`: normalized whitespace with `.strip()` on `VS_LLM_STRIP_END`.
+- **Tests**:
+  - Added 3 regression tests: `test_piper_bool_and_fractional_rate_and_malformed_metadata_guards` (`server/whisper_loop/test_piper_tts.py`), `test_bool_and_fractional_sample_rate_and_whitespace_env_flags` (`server/whisper_loop/test_whisper_stt_guard.py`), and `test_local_llm_strip_end_whitespace_padded_env` (`server/whisper_loop/test_local_llm.py`).
+  - `server/whisper_loop/` suite: **165/165 passed in 25.41 s**.
+  - Full `server/` suite (`server/pipecat/ server/whisper_loop/ server/xai_realtime/ server/speak_state/ --ignore=server/pipecat/.venv`): **262/262 passed in 73.36 s** (0 failures).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 412.0 ms, `pipecat_ws`: 9.8 ms, `whisper_loop`: 1.7 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 45.4 ms).
+- **Honest scope note**: Cycle 544 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.8% < 90%; not pushed).

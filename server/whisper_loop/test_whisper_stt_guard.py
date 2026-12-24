@@ -566,3 +566,44 @@ def test_process_frame_guards_odd_pcm_and_invalid_sample_rate():
         assert stt.last_latency_ms is not None and stt.last_latency_ms >= 0.0
 
     asyncio.run(_run())
+
+
+def test_bool_and_fractional_sample_rate_and_whitespace_env_flags(monkeypatch):
+    import asyncio
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    monkeypatch.setenv("VS_WHISPER_PREFIX", " 1 ")
+    monkeypatch.setenv("VS_WHISPER_TRIM_TAIL", " 1 ")
+    monkeypatch.setenv("VS_WHISPER_TRIM_LEAD", " 1 ")
+    monkeypatch.setenv("VS_WHISPER_SPEC_PROMOTE", " 1 ")
+
+    stt = FasterWhisperSTT(
+        pause_ms=True,  # type: ignore[arg-type]
+        silence_rms=False,  # type: ignore[arg-type]
+        min_prefix_voiced_ms=True,  # type: ignore[arg-type]
+        max_no_speech_prob=True,  # type: ignore[arg-type]
+        temperature=False,  # type: ignore[arg-type]
+    )
+    assert stt.prefix is True
+    assert stt.trim_tail is True
+    assert stt.trim_lead_silence is True
+    assert stt.spec_promote is True
+    assert stt.pause_ms == 300.0
+    assert stt.silence_rms == 400.0
+    assert stt.min_prefix_voiced_ms == 160.0
+    assert stt.max_no_speech_prob is None
+    assert stt.temperature is None
+
+    async def _run():
+        # bool and fractional 0 < rate < 1 must NOT overwrite _rate (would set 1 or 0 -> ZeroDivisionError)
+        f_bool = InputAudioRawFrame(audio=b"\x00\x00" * 16, sample_rate=16000, num_channels=1)
+        f_bool.sample_rate = True  # type: ignore[assignment]
+        await stt.process_frame(f_bool, FrameDirection.DOWNSTREAM)
+        assert stt._rate == 16000
+
+        f_frac = InputAudioRawFrame(audio=b"\x00\x00" * 16, sample_rate=16000, num_channels=1)
+        f_frac.sample_rate = 0.5  # type: ignore[assignment]
+        await stt.process_frame(f_frac, FrameDirection.DOWNSTREAM)
+        assert stt._rate == 16000
+
+    asyncio.run(_run())

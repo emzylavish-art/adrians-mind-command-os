@@ -258,7 +258,7 @@ class LocalLLM(FrameProcessor):
                 self.stale_transcripts_dropped += 1
                 return
             raw_text = frame.text if isinstance(frame.text, str) else ""
-            text = normalize_end(raw_text) if setting("VS_LLM_STRIP_END") == "1" else raw_text
+            text = normalize_end(raw_text) if setting("VS_LLM_STRIP_END").strip() == "1" else raw_text
             text = text.strip()
             if text:
                 if len(text) > self.max_prompt_chars:

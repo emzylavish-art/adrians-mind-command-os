@@ -39,24 +39,34 @@ PREFIX = "[whisper-llm] "
 _PACE_LEAD_S = 0.004
 
 
-def voice_available(path: Path = VOICE) -> bool:
-    return path.is_file()
+def _resolve_voice_path(voice_path: Path | str | None = None) -> Path:
+    if isinstance(voice_path, Path):
+        return voice_path
+    if isinstance(voice_path, str) and voice_path.strip():
+        return Path(voice_path.strip())
+    env_voice = (os.environ.get("VS_PIPER_VOICE") or "").strip()
+    return Path(env_voice) if env_voice else VOICE
 
 
-def load_voice(path: Path = VOICE) -> PiperVoice:
-    if str(path) not in _CACHE:
-        _CACHE[str(path)] = PiperVoice.load(str(path))
-    return _CACHE[str(path)]
+def voice_available(path: Path | str | None = None) -> bool:
+    return _resolve_voice_path(path).is_file()
+
+
+def load_voice(path: Path | str | None = None) -> PiperVoice:
+    resolved = _resolve_voice_path(path)
+    key = str(resolved)
+    if key not in _CACHE:
+        _CACHE[key] = PiperVoice.load(key)
+    return _CACHE[key]
 
 
 class PiperTTS(FrameProcessor):
-    def __init__(self, voice_path: Path | None = None, pace: bool = False, **kwargs):
+    def __init__(self, voice_path: Path | str | None = None, pace: bool = False, **kwargs):
         """pace=True schedules chunks at 1.0x real time (playback-rate sink stand-in, used by probes);
         live, the output transport does the pacing."""
         super().__init__(**kwargs)
-        self.pace = pace
-        raw_voice = voice_path if voice_path is not None else (os.environ.get("VS_PIPER_VOICE", "").strip() or VOICE)
-        self.voice_path = Path(raw_voice)
+        self.pace = bool(pace)
+        self.voice_path = _resolve_voice_path(voice_path)
         self.speaking = False
         self.cut_below_id = 0
         self.dropped_replies = 0
@@ -70,7 +80,7 @@ class PiperTTS(FrameProcessor):
         """Synchronously abort active synthesis and drop pre-disconnect turns."""
         self.speaking = False
         self._gen += 1
-        if isinstance(cut_below_id, (int, float)) and math.isfinite(cut_below_id):
+        if not isinstance(cut_below_id, bool) and isinstance(cut_below_id, (int, float)) and math.isfinite(cut_below_id):
             cut = int(cut_below_id)
             if cut > self.cut_below_id:
                 self.cut_below_id = cut
@@ -92,9 +102,16 @@ class PiperTTS(FrameProcessor):
                 if chunk is None:
                     break
                 data, rate = chunk.audio_int16_bytes, chunk.sample_rate
-                if not data or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+                if (
+                    not data
+                    or isinstance(rate, bool)
+                    or not isinstance(rate, (int, float))
+                    or not math.isfinite(rate)
+                ):
                     continue
                 rate_i = int(rate)
+                if rate_i <= 0:
+                    continue
                 if len(data) & 1:
                     data = data[:-1]
                 if not data:
@@ -160,11 +177,13 @@ class PiperTTS(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, TextFrame) and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame)):
-            src = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
+            raw_src = (getattr(frame, "metadata", None) or {}).get(TURN_SRC_KEY)
+            src = raw_src if isinstance(raw_src, int) and not isinstance(raw_src, bool) else None
             if src is not None and src < self.cut_below_id:
                 self.dropped_replies += 1
                 return
-            text = frame.text[len(PREFIX):] if frame.text.startswith(PREFIX) else frame.text
+            raw_text = frame.text if isinstance(frame.text, str) else ""
+            text = raw_text[len(PREFIX):] if raw_text.startswith(PREFIX) else raw_text
             if not text.strip():
                 await self.push_frame(frame, direction)
                 return

@@ -317,3 +317,34 @@ def test_local_llm_truncates_oversized_prompt_and_handles_malformed_chunks(monke
         await llm.cleanup()
 
     asyncio.run(run())
+
+
+def test_local_llm_strip_end_whitespace_padded_env(monkeypatch):
+    import local_llm
+    from pipecat.processors.frame_processor import FrameDirection
+
+    monkeypatch.setenv("VS_LLM_STRIP_END", " 1 ")
+    seen = []
+
+    class _FakeLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            seen.append(messages[-1]["content"])
+            yield {"choices": [{"delta": {"content": "ok."}}]}
+
+    monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _FakeLLM())
+
+    async def _run():
+        llm = LocalLLM()
+        out = []
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+        llm.push_frame = _capture
+        await llm.process_frame(
+            TranscriptionFrame(text="hello there.", user_id="u", timestamp="0"),
+            FrameDirection.DOWNSTREAM,
+        )
+        if llm._task is not None:
+            await llm._task
+        assert seen == ["hello there"]
+
+    asyncio.run(_run())
