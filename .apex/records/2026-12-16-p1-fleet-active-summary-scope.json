@@ -24,14 +24,14 @@
     "PASS — After implementation, focused c1/core/UI/core-pass tests passed 19/19. Normal pass reports active=1 and unresolved=2; halted pass reports active=0 and terminal uncertain/unresolved=1. Existing state counter regression remains unchanged and passes.",
     "PASS — Scoped TypeScript compiler-API check for five count/core/UI roots plus imports reported no diagnostics; targeted ESLint and git diff --check passed.",
     "PASS — npm run check:architecture reported ok=true with zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
-    "PENDING — Run production build, validate evidence JSON and staged diff, pass staged APEX guard, push only to dashboard/evolution-5h, and fetch-verify. No merge or deployment."
+    "PASS — npm run build completed client and SSR/Nitro builds and copied PGlite assets (exit 0); existing non-fatal bundler warnings remain. The staged APEX guard covered exactly two Fleet engineering files with this record. Commit 15336d784ae3f47105e7f39844168e397aaecd64 was pushed only to origin/dashboard/evolution-5h; a fresh fetch verified matching local/remote heads and a clean working tree. No merge or deployment."
   ],
   "risks": "This corrects a summary-field semantic leak only. The expanded unresolved total, state buckets, runtime transitions, and safety policy must remain intact.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "implementation-and-focused-checks-passed-awaiting-build-and-staged-guard",
-    "lastSuccessfulAction": "The focused 19-test count/core/UI/core-pass batch, scoped TypeScript, targeted ESLint, architecture/APEX checks, and diff check passed. Baseline regression reproduced active=2 versus expected 1.",
-    "lastFailedAction": "The expected baseline test failed before implementation because summary.active included the terminal uncertain run; after separating the active-state sum, both halted and normal branch assertions pass.",
-    "nextAction": "Run production build, validate the evidence JSON, stage exact files, pass staged APEX guard, then commit and push only to dashboard/evolution-5h and fetch-verify. Continue the Fleet audit after that."
+    "state": "COMPLETE",
+    "phase": "active-summary-scope-fix-pushed-and-remote-verified",
+    "lastSuccessfulAction": "Commit 15336d784ae3f47105e7f39844168e397aaecd64 was pushed only to origin/dashboard/evolution-5h. A fresh fetch confirmed local and remote heads match and the working tree is clean; the staged APEX guard passed before the implementation commit.",
+    "lastFailedAction": "The baseline regression correctly failed before implementation (active=2, expected 1). The record validated as JSON and all tests, checks and build passed after the fix; no failures remain.",
+    "nextAction": "Continue the Fleet audit on dashboard/evolution-5h; do not merge or deploy."
   }
 }
