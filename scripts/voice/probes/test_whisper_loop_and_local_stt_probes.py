@@ -193,3 +193,75 @@ def test_cycle550_stats_bool_and_iterable_guards_and_v2v_safe_round():
     for bad_model in ("", "   ", 123, True):
         with pytest.raises(ValueError):
             local_stt._parse_model(bad_model)
+
+
+def test_cycle551_ws_hands_free_overflow_wire_sr_seed_echo_and_json_guards(tmp_path: Path):
+    mod = _load("whisper_loop_ws_hands_free_probe")
+    odd = tmp_path / "odd.pcm"
+    odd.write_bytes(b"\x00\x01" * 4800)
+
+    # _validate_finite must convert huge int OverflowError into ValueError
+    with pytest.raises(ValueError, match="finite"):
+        mod._validate_finite("x", 10**400)
+
+    # _validate_seed rejects bool, negative, and non-int
+    assert mod._validate_seed(0) == 0
+    for bad_seed in (True, False, -1, 1.5, "194"):
+        with pytest.raises(ValueError, match="seed"):
+            mod._validate_seed(bad_seed)
+
+    # _StreamingEchoPath rejects extreme echo_db overflow, bad seed, 2-D or bool chunks
+    with pytest.raises(ValueError, match="echo_db"):
+        mod._StreamingEchoPath(16000, 10000.0, 40.0, 400.0)
+    with pytest.raises(ValueError, match="seed"):
+        mod._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=True)
+
+    ep = mod._StreamingEchoPath(16000, -12.0, 0.0, 0.0)
+    out = ep.process(np.array([1.0, -1.0], dtype=np.float32))
+    assert out.dtype == np.float32 and out.shape == (2,)
+    with pytest.raises(ValueError, match="1-D"):
+        ep.process(np.zeros((2, 2), dtype=np.float32))
+    with pytest.raises(ValueError, match="bool"):
+        ep.process(np.array([True, False]))
+
+    # run_whisper_loop_hf_profile rejects empty name, wire_sr < 50 (0-byte 20ms frame), bad seed
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(mod.run_whisper_loop_hf_profile("   ", odd, odd, 16000, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="wire_sr"):
+        asyncio.run(mod.run_whisper_loop_hf_profile("p", odd, odd, 40, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="seed"):
+        asyncio.run(mod.run_whisper_loop_hf_profile("p", odd, odd, 16000, 0.0, 0.0, 0.0, seed=True))
+
+    # _receiver must ignore non-dict JSON frames instead of crashing on msg.get(...)
+    hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
+    assert "if not isinstance(msg, dict):" in hf_src
+
+
+def test_cycle551_spec_multipause_cli_rate_path_and_safe_round_guards():
+    mod = _load("whisper_spec_multipause_probe")
+
+    assert mod._parse_rate(None) == 24000
+    assert mod._parse_rate(" 16000 ") == 16000
+    assert mod._parse_rate(8000) == 8000
+    for bad_rate in (True, False, "", "   ", 16000.5, "16000.5", "49", 0, -16000, "abc"):
+        with pytest.raises(ValueError, match="rate"):
+            mod._parse_rate(bad_rate)
+
+    assert mod._parse_cli_args([]) == ("fixtures/audio/probe_clip_24k.pcm", 24000)
+    assert mod._parse_cli_args(["  clip.pcm ", "16000"]) == ("clip.pcm", 16000)
+    for bad_argv in ([""], ["   "], ["clip.pcm", "0"], ["a.pcm", "16000", "extra"]):
+        with pytest.raises(ValueError):
+            mod._parse_cli_args(bad_argv)
+
+    for bad_path in ("", "   ", 123, None):
+        with pytest.raises(ValueError, match="path"):
+            mod._load_pcm16(bad_path)
+
+    assert mod._safe_round(0.0) == 0.0
+    assert mod._safe_round(12.34, 1) == 12.3
+    for bad_num in (True, False, math.nan, math.inf, -math.inf, 10**400, "1.0", None):
+        assert mod._safe_round(bad_num) is None
+
+    sp_src = (PROBES / "whisper_spec_multipause_probe.py").read_text(encoding="utf-8")
+    assert "_parse_cli_args(sys.argv[1:])" in sp_src
+    assert "rem_start = (len(pcm) // f) * f" in sp_src

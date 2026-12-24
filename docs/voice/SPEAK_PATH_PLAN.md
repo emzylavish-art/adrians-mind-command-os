@@ -3376,3 +3376,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 439.6 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 61.2 ms).
 - **Honest scope note**: Cycle 550 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.1% < 90%; not pushed).
 
+### Cycle 551 (2026-12-24) — Harden Whisper-Loop WS Hands-Free & Spec-Multipause Probe Guards
+- **Fixes**:
+  1. `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py`:
+     - Hardened `_validate_finite()` to catch `OverflowError` on huge integers (e.g. `10**400`) and raise `ValueError`.
+     - Added `_validate_seed()` rejecting `bool`, non-`int`, and negative seeds; applied in `_StreamingEchoPath.__init__()` and `run_whisper_loop_hf_profile()`.
+     - Guarded `_StreamingEchoPath.__init__()` against `OverflowError` / non-finite `self.gain` on extreme `echo_db` values, and hardened `_StreamingEchoPath.process()` to reject non-1D and `bool` chunks while guaranteeing `float32` output.
+     - Validated `name` (non-empty `str`) and `wire_sr >= 50` in `run_whisper_loop_hf_profile()` so 20 ms framing (`int(wire_sr * 0.020)`) can never produce a 0-byte chunk size after server startup.
+     - Guarded `_receiver()` against valid non-dict JSON WebSocket frames (`if not isinstance(msg, dict): continue`) so `msg.get(...)` cannot raise `AttributeError`.
+  2. `scripts/voice/probes/whisper_spec_multipause_probe.py`:
+     - Added `_parse_rate()` and `_parse_cli_args()` rejecting `bool`, floats, empty/whitespace strings, `< 50` Hz rates, and extra positional arguments with `ValueError`, and wired `__main__` to use `_parse_cli_args(sys.argv[1:])`.
+     - Hardened `_load_pcm16()` to validate path type and non-empty stripped path string before `os.path.isfile()`.
+     - Added `_safe_round()` for `end_of_speech_stt_ms` and `stt_call_ms` for strict `allow_nan=False` JSON safety, read `PROBE_NO_GATE` once per `main()` call, and preserved trailing sub-20 ms PCM bytes (`rem_start = (len(pcm) // f) * f`) instead of silently dropping them.
+- **Tests**:
+  - Added 2 regression tests in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`: `test_cycle551_ws_hands_free_overflow_wire_sr_seed_echo_and_json_guards` and `test_cycle551_spec_multipause_cli_rate_path_and_safe_round_guards`.
+  - Targeted suite (`scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`): **9/9 passed in 0.52 s**.
+  - Full `scripts/voice/probes/test_*.py` suite: **59/59 passed in 1.20 s** (0 failures, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 437.5 ms, `pipecat_ws`: 12.7 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 64.7 ms).
+- **Honest scope note**: Cycle 551 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 19.2% < 90%; not pushed).

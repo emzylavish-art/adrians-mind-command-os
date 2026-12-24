@@ -68,10 +68,21 @@ def _validate_pos_int(name: str, value: int) -> int:
     return value
 
 
+def _validate_seed(seed: int) -> int:
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
+    return seed
+
+
 def _validate_finite(name: str, value: float, *, min_val: float | None = None, max_val: float | None = None) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be finite, got {value!r}")
-    f = float(value)
+    try:
+        f = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite, got {value!r}") from exc
+    if not math.isfinite(f):
+        raise ValueError(f"{name} must be finite, got {value!r}")
     if min_val is not None and f < min_val:
         raise ValueError(f"{name} must be >= {min_val}, got {value!r}")
     if max_val is not None and f > max_val:
@@ -118,8 +129,14 @@ class _StreamingEchoPath:
         _validate_finite("echo_db", echo_db)
         _validate_finite("delay_ms", delay_ms, min_val=0.0)
         _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+        _validate_seed(seed)
         self.sr = sr
-        self.gain = 10.0 ** (echo_db / 20.0)
+        try:
+            self.gain = 10.0 ** (float(echo_db) / 20.0)
+        except OverflowError as exc:
+            raise ValueError(f"echo_db out of finite gain range, got {echo_db!r}") from exc
+        if not math.isfinite(self.gain):
+            raise ValueError(f"echo_db out of finite gain range, got {echo_db!r}")
         self.delay_samples = max(0, int(round(sr * delay_ms / 1000.0)))
         self._delay_buf: collections.deque[float] = collections.deque(
             [0.0] * self.delay_samples, maxlen=max(1, self.delay_samples)
@@ -138,20 +155,29 @@ class _StreamingEchoPath:
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
 
     def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
-        if len(speaker_chunk) == 0:
+        arr = np.asarray(speaker_chunk)
+        if arr.ndim != 1:
+            raise ValueError(f"speaker_chunk must be 1-D, got {arr.ndim}-D")
+        if arr.dtype == np.bool_:
+            raise ValueError("speaker_chunk must be numeric, not bool")
+        if len(arr) == 0:
             return np.zeros(0, dtype=np.float32)
-        if not np.all(np.isfinite(speaker_chunk)):
+        try:
+            arr_f = arr.astype(np.float32, copy=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("speaker_chunk must be numeric") from exc
+        if not np.all(np.isfinite(arr_f)):
             raise ValueError("speaker_chunk must contain only finite samples")
-        delayed = np.empty(len(speaker_chunk), dtype=np.float32)
+        delayed = np.empty(len(arr_f), dtype=np.float32)
         if self.delay_samples > 0:
-            for i, s in enumerate(speaker_chunk):
+            for i, s in enumerate(arr_f):
                 self._delay_buf.append(float(s))
                 delayed[i] = self._delay_buf.popleft()
         else:
-            delayed[:] = speaker_chunk
+            delayed[:] = arr_f
 
         if len(self.rir) == 1:
-            return delayed * (self.gain * float(self.rir[0]))
+            return (delayed * (self.gain * float(self.rir[0]))).astype(np.float32)
 
         x = np.concatenate([self._hist, delayed])
         y = np.convolve(x, self.rir, mode="valid")
@@ -173,11 +199,16 @@ async def run_whisper_loop_hf_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
     _validate_pos_int("wire_sr", wire_sr)
+    if wire_sr < 50:
+        raise ValueError(f"wire_sr must be >= 50 Hz for 20 ms framing, got {wire_sr!r}")
     _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
     _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
     _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
     _validate_finite("bargein_after_ms", bargein_after_ms, min_val=0.0)
+    _validate_seed(seed)
     _validate_finite("echo_db", echo_db)
     _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
     _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
@@ -368,6 +399,8 @@ async def run_whisper_loop_hf_profile(
                             try:
                                 msg = json.loads(raw)
                             except Exception:
+                                continue
+                            if not isinstance(msg, dict):
                                 continue
                             ws_json_msgs.append((now, msg))
                             if first_ws_json is None:

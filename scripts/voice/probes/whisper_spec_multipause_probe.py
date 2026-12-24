@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import sys
 import time
@@ -21,15 +22,65 @@ def _validate_rate(rate: int) -> int:
     return rate
 
 
-def _load_pcm16(path: str) -> bytes:
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"PCM clip not found: {path}")
-    with open(path, "rb") as f:
+def _parse_rate(raw: object, default: int = 24000) -> int:
+    _validate_rate(default)
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"rate must be an integer >= 50 Hz, got {raw!r}")
+    if isinstance(raw, int):
+        return _validate_rate(raw)
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            raise ValueError(f"rate must be an integer >= 50 Hz, got {raw!r}")
+        try:
+            n = int(s)
+        except ValueError as exc:
+            raise ValueError(f"rate must be an integer >= 50 Hz, got {raw!r}") from exc
+        return _validate_rate(n)
+    raise ValueError(f"rate must be an integer >= 50 Hz, got {raw!r}")
+
+
+def _parse_cli_args(argv: list[str]) -> tuple[str, int]:
+    if len(argv) > 2:
+        raise ValueError(f"expected at most 2 arguments ([clip.pcm] [rate]), got {len(argv)}")
+    clip_path = "fixtures/audio/probe_clip_24k.pcm"
+    if len(argv) >= 1:
+        raw_path = argv[0]
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError(f"clip path must be a non-empty string, got {raw_path!r}")
+        clip_path = raw_path.strip()
+    clip_rate = _parse_rate(argv[1]) if len(argv) >= 2 else 24000
+    return clip_path, clip_rate
+
+
+def _safe_round(val: object, ndigits: int = 1) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    try:
+        f = float(val)
+    except OverflowError:
+        return None
+    if not math.isfinite(f):
+        return None
+    return round(f, ndigits)
+
+
+def _load_pcm16(path: str | os.PathLike[str]) -> bytes:
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"PCM clip path must be a path string, got {path!r}")
+    p = os.fspath(path)
+    if not isinstance(p, str) or not p.strip():
+        raise ValueError(f"PCM clip path must be non-empty, got {path!r}")
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"PCM clip not found: {p}")
+    with open(p, "rb") as f:
         raw = f.read()
     if len(raw) % 2:
         raw = raw[:-1]
     if len(raw) < 2:
-        raise ValueError(f"PCM clip is empty: {path}")
+        raise ValueError(f"PCM clip is empty: {p}")
     return raw
 
 
@@ -49,7 +100,8 @@ async def main(path: str, rate: int) -> dict:
         return r
 
     stt._transcribe = timed
-    if os.environ.get("PROBE_NO_GATE") == "1":  # baseline: old behaviour, stale jobs untracked
+    no_gate = (os.environ.get("PROBE_NO_GATE") or "").strip() == "1"
+    if no_gate:  # baseline: old behaviour, stale jobs untracked
         stt._retire = lambda job: job.add_done_callback(lambda t: t.cancelled() or t.exception())
     f = rate * 20 // 1000 * 2
     t0 = time.perf_counter()
@@ -60,6 +112,9 @@ async def main(path: str, rate: int) -> dict:
         if stt._spec is not None and stt._spec is not before:
             launches.append(round(i / (2 * rate) * 1000.0))
         await asyncio.sleep(max(0.0, t0 + (i + f) / (2 * rate) - time.perf_counter()))
+    rem_start = (len(pcm) // f) * f
+    if rem_start < len(pcm):
+        stt._buf.extend(pcm[rem_start:])
     # End of speech (as the VAD stop path does): prefix jobs + spec-or-tail, timed from here.
     te = time.perf_counter()
     tail = bytes(stt._buf[stt._commit:])
@@ -77,7 +132,7 @@ async def main(path: str, rate: int) -> dict:
     return {
         "label": "MEASURED LOCAL (recorded clip, real-time paced 20 ms frames, real faster-whisper "
                  + stt.model_name + ", shared box)",
-        "gate": os.environ.get("PROBE_NO_GATE") != "1",
+        "gate": not no_gate,
         "spec_ms": stt.spec_ms,
         "pause_ms": stt.pause_ms,
         "clip_ms": round(len(pcm) / (2 * rate) * 1000.0),
@@ -86,15 +141,13 @@ async def main(path: str, rate: int) -> dict:
         "spec_misses": stt.spec_misses,
         "spec_skipped_gated": stt.spec_skipped,
         "spec_promoted": stt.spec_promoted,
-        "end_of_speech_stt_ms": round(eos_ms, 1),
+        "end_of_speech_stt_ms": _safe_round(eos_ms, 1),
         "text": text,
         "prefix_commits": stt.prefix_commits,
-        "stt_call_ms": [round(b, 1) for b in busy],
+        "stt_call_ms": [r for r in (_safe_round(b, 1) for b in busy) if r is not None],
     }
 
 
 if __name__ == "__main__":
-    a = sys.argv[1:]
-    clip_path = a[0] if a else "fixtures/audio/probe_clip_24k.pcm"
-    clip_rate = int(a[1]) if len(a) > 1 else 24000
+    clip_path, clip_rate = _parse_cli_args(sys.argv[1:])
     print(json.dumps(asyncio.run(main(clip_path, clip_rate)), indent=1, allow_nan=False))
