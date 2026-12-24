@@ -3165,7 +3165,7 @@ const controlsPopoverAnchor = useCallback(() => {
           detail: result.error,
           confirm: "Append",
           run: () => {
-            void askNotion(chat, text, true, target.id, workspaceId, result.operationId);
+            if (turnOwner.current !== draftOwner) return; if (epoch !== notionEpoch.current) { setNotice("This Notion approval is no longer current. Nothing was sent by this approval; review the existing operation before preparing another."); return; } void askNotion(chat, text, true, target.id, workspaceId, result.operationId);
           },
         });
         return;
