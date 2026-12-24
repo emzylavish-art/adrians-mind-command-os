@@ -32,14 +32,14 @@
     "PASS — Targeted ESLint for Fleet model/core/claim-fence implementation and tests passed; git diff --check passed.",
     "PASS — npm run check:architecture reported ok=true with zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
     "PASS — npm run build completed client and SSR/Nitro builds and copied PGlite assets (exit 0). Existing non-fatal bundler warnings include externalized Node imports, chunk sizes, PGlite eval, dynamic imports, and module directives.",
-    "PENDING — Validate the record JSON, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the final remote head. No merge or deployment."
+    "PASS — The staged APEX guard covered exactly five Fleet engineering files with this record, recognizing six acceptance criteria and seven verification entries. Implementation commit bf90cf33f5c437892311140a79e5d739d0ac47de was pushed only to origin/dashboard/evolution-5h; a fresh fetch verified matching local/remote heads and a clean working tree. No merge or deployment."
   ],
   "risks": "A callback-free success cannot prove that the provider transport was authorized or whether the call occurred. Conservatively retaining an uncertain operation may require owner reconciliation even if an adapter returned a usable answer. This is intentional fail-closed behavior; no live provider is called by the regression suite.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "implementation-and-verification-passed-awaiting-staged-apex-push",
-    "lastSuccessfulAction": "The 136-test Fleet batch, seven-root scoped TypeScript, targeted lint, architecture/APEX skill checks, production build, and diff check passed. The baseline fake adapter reproduced unsafe completed/dispatched=false acceptance.",
+    "state": "COMPLETE",
+    "phase": "dispatch-callback-protocol-fix-pushed-and-remote-verified",
+    "lastSuccessfulAction": "Implementation commit bf90cf33f5c437892311140a79e5d739d0ac47de was pushed to origin/dashboard/evolution-5h. A fresh fetch confirmed local and remote heads match exactly and the working tree is clean; staged APEX guard passed before the implementation commit.",
     "lastFailedAction": "The first expanded suite found two stale assertions expecting callback-free empty adapter successes to mean not-sent. Updated those expectations to unconfirmed; the complete expanded batch then passed 136/136. No remaining failing checks.",
-    "nextAction": "Validate the evidence JSON, stage the exact scoped files, pass npm run apex:guard, commit and push only to dashboard/evolution-5h, and fetch-verify the final head. Do not merge or deploy."
+    "nextAction": "This adapter dispatch-callback scope is complete. Continue Fleet audit as a separate evidence-backed scope; do not merge or deploy."
   }
 }
