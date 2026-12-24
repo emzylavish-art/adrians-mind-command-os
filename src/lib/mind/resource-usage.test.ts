@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations } from "./resource-usage.ts";
+import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, summarizeResourcePolicyDailyUsage, getResourceUsageFacets, summarizeResourceOperations } from "./resource-usage.ts";
 
 const now = Date.parse("2026-12-15T00:00:00.000Z");
 const records = [
@@ -125,6 +125,73 @@ describe("resource usage evidence", () => {
       inputTokens: null,
       outputTokens: null,
     });
+  });
+
+  it("shows exact UTC-day usage, remaining limits, unlimited caps, and unknown malformed counters", () => {
+    const meters = summarizeResourcePolicyDailyUsage({
+      day: "2026-12-15",
+      calls: 7,
+      tokens: "9007199254740993",
+      reservedUsdMicros: "12500000",
+      calculatedUsdMicros: "3500000",
+      active: 2,
+    }, {
+      maxCallsPerDay: 10,
+      maxTokensPerDay: 1_000_000_000,
+      maxDailyUsdMicros: 50_000_000,
+      maxConcurrent: 4,
+    });
+    assert.equal(meters.day, "2026-12-15");
+    assert.equal(meters.calls.used, 7n);
+    assert.equal(meters.calls.remaining, 3n);
+    assert.equal(meters.calls.percent, 70);
+    assert.equal(meters.tokens.used, 9_007_199_254_740_993n);
+    assert.equal(meters.tokens.remaining, 0n);
+    assert.equal(meters.dailyCost.used, 16_000_000n);
+    assert.equal(meters.dailyCost.remaining, 34_000_000n);
+    assert.equal(meters.committedCostMicros, 16_000_000n);
+    assert.equal(meters.activeConcurrency.used, 2n);
+    assert.equal(meters.activeConcurrency.percent, 50);
+
+    const unknown = summarizeResourcePolicyDailyUsage({
+      day: "not-a-day",
+      calls: Number.MAX_SAFE_INTEGER + 1,
+      tokens: "broken",
+      reservedUsdMicros: -1,
+      calculatedUsdMicros: "0",
+      active: "bad",
+    }, {
+      maxCallsPerDay: undefined,
+      maxTokensPerDay: null,
+      maxDailyUsdMicros: undefined,
+      maxConcurrent: 4,
+    });
+    assert.equal(unknown.day, null);
+    assert.equal(unknown.calls.used, null);
+    assert.equal(unknown.calls.limitUnknown, true);
+    assert.equal(unknown.tokens.used, null);
+    assert.equal(unknown.tokens.unlimited, true);
+    assert.equal(unknown.committedCostMicros, null);
+    assert.equal(unknown.dailyCost.used, null);
+    assert.equal(unknown.dailyCost.limitUnknown, true);
+    assert.equal(unknown.activeConcurrency.used, null);
+
+    const overflowingCost = summarizeResourcePolicyDailyUsage({
+      reservedUsdMicros: "9223372036854775807",
+      calculatedUsdMicros: "1",
+    }, {
+      maxCallsPerDay: 10, maxTokensPerDay: null, maxDailyUsdMicros: null, maxConcurrent: 4,
+    });
+    assert.equal(overflowingCost.committedCostMicros, null);
+    assert.equal(overflowingCost.dailyCost.used, null);
+
+    const zeros = summarizeResourcePolicyDailyUsage({ calls: 0, tokens: "0", reservedUsdMicros: "0", calculatedUsdMicros: "0", active: 0 }, {
+      maxCallsPerDay: 10, maxTokensPerDay: null, maxDailyUsdMicros: null, maxConcurrent: 4,
+    });
+    assert.equal(zeros.calls.used, 0n);
+    assert.equal(zeros.tokens.used, 0n);
+    assert.equal(zeros.dailyCost.used, 0n);
+    assert.equal(zeros.activeConcurrency.used, 0n);
   });
 
   it("sums PostgreSQL BIGINT evidence exactly beyond Number.MAX_SAFE_INTEGER", () => {

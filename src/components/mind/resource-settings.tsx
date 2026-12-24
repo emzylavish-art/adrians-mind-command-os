@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, type ResourcePolicy } from "@/lib/mind/resource-policy";
+import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, type ResourcePolicy, type ResourcePolicyDailyUsage } from "@/lib/mind/resource-policy";
+import { ResourcePolicyDailyUsage as ResourcePolicyDailyUsagePanel } from "./resource-policy-daily-usage";
 import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
 
 type Operation = { operation_id: string; task_id?: string | null; request_id?: string | null; provider: string; model: string; status: string; estimated_usd_micros: number | string | null; reserved_usd_micros?: number | string | null; calculated_usd_micros: number | string | null; pricing_revision: string | null; created_at?: unknown; usage?: unknown };
+function isDailyUsage(value: unknown): value is ResourcePolicyDailyUsage {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value)
+    && typeof (value as Record<string, unknown>).day === "string");
+}
 /** Owner key remounts the form and invalidates responses from an earlier account. */
 export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string | null; accessToken?: string | null }) {
   const [policy, setPolicy] = useState<ResourcePolicy | null>(null);
+  const [dailyUsage, setDailyUsage] = useState<ResourcePolicyDailyUsage | null>(null);
   const [revision, setRevision] = useState(0);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -73,7 +79,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
       const response = await fetch("/api/mind/resources", { credentials: "include", headers: headers() });
       const result = await response.json();
       if (generation !== epoch.current) return;
-      if (!response.ok || !result.ok || !Array.isArray(result.operations) || typeof result.hasMore !== "boolean" || (result.hasMore && typeof result.nextCursor !== "string")) {
+      if (!response.ok || !result.ok || !Array.isArray(result.operations) || typeof result.hasMore !== "boolean" || (result.hasMore && typeof result.nextCursor !== "string") || !isDailyUsage(result.usage)) {
         throw new Error(result.error || "Spending policy could not be loaded.");
       }
       const loaded = readResourcePolicy(result.policy);
@@ -81,6 +87,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
       setPrices(JSON.stringify(loaded.prices, null, 2));
       setRevision(result.revision);
       setOperations(result.operations);
+      setDailyUsage(result.usage);
       setNextCursor(typeof result.nextCursor === "string" ? result.nextCursor : null);
       setHasMoreOperations(result.hasMore === true);
       setLedgerNotice("");
@@ -97,7 +104,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
       const params = new URLSearchParams({ before: cursor });
       const response = await fetch(`/api/mind/resources?${params}`, { credentials: "include", headers: headers() });
       const result = await response.json();
-      if (!response.ok || !result.ok || !Array.isArray(result.operations) || typeof result.hasMore !== "boolean" || (result.hasMore && typeof result.nextCursor !== "string")) {
+      if (!response.ok || !result.ok || !Array.isArray(result.operations) || typeof result.hasMore !== "boolean" || (result.hasMore && typeof result.nextCursor !== "string") || !isDailyUsage(result.usage)) {
         throw new Error(result.error || "Older operation records could not be loaded.");
       }
       if (generation !== epoch.current) return;
@@ -105,6 +112,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
         const seen = new Set(current.map((operation) => operation.operation_id));
         return [...current, ...result.operations.filter((operation: Operation) => !seen.has(operation.operation_id))];
       });
+      setDailyUsage(result.usage);
       setNextCursor(typeof result.nextCursor === "string" ? result.nextCursor : null);
       setHasMoreOperations(result.hasMore);
     } catch (error) {
@@ -115,6 +123,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
   }
   useEffect(() => {
     setPolicy(null);
+    setDailyUsage(null);
     setOperations([]);
     setNextCursor(null);
     setHasMoreOperations(false);
@@ -155,6 +164,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
       <div className="flex gap-3"><button type="submit" className="min-h-11 rounded-panel bg-accent px-4 text-accent-ink" disabled={pending || Boolean(pricingError)}>{pending ? "Saving…" : "Save resource policy"}</button><button type="button" className="min-h-11" disabled={pending} onClick={() => void load()}>Reload saved policy</button></div>
     </form>}
     {notice ? <p role="status" className="text-sm">{notice}</p> : null}
+    {ownerKey && policy && dailyUsage ? <ResourcePolicyDailyUsagePanel policy={policy} usage={dailyUsage} /> : null}
     {ownerKey && policy ? <>
       <section className="space-y-3 rounded-panel border border-line p-3" aria-labelledby="resource-usage-summary-title">
         <div className="flex flex-wrap items-center justify-between gap-2">

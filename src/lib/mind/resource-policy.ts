@@ -1,5 +1,13 @@
 /** Financial limits use integer USD millionths. Unknown cost is never zero. */
 export type ResourcePrice = { revision: string; inputUsdMicrosPerMillion: number; outputUsdMicrosPerMillion: number };
+export type ResourcePolicyDailyUsage = {
+  day: string;
+  calls: unknown;
+  tokens: unknown;
+  reservedUsdMicros: unknown;
+  calculatedUsdMicros: unknown;
+  active: unknown;
+};
 export type ResourcePolicy = {
   freeOnly: boolean;
   maxCallsPerDay: number;

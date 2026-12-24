@@ -21,7 +21,9 @@ runInNewContext(output, {
     ? { DEFAULT_RESOURCE_POLICY, readResourcePolicy }
     : name === "@/lib/mind/resource-usage"
       ? { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations }
-      : require(name),
+      : name === "./resource-policy-daily-usage"
+        ? { ResourcePolicyDailyUsage: () => null }
+        : require(name),
 });
 const ResourceSettings = moduleExports.ResourceSettings as (props: { ownerKey: string | null; accessToken?: string | null }) => ReturnType<typeof createElement>;
 

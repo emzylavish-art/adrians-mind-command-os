@@ -41,6 +41,60 @@ export function getResourceOperationEvidence(operation: ResourceUsageOperation):
   };
 }
 
+export type ResourceUsageMeter = {
+  used: bigint | null;
+  limit: bigint | null;
+  remaining: bigint | null;
+  percent: number | null;
+  unlimited: boolean;
+  limitUnknown: boolean;
+};
+export type ResourcePolicyUsageMeters = {
+  day: string | null;
+  calls: ResourceUsageMeter;
+  tokens: ResourceUsageMeter;
+  committedCostMicros: bigint | null;
+  reservedCostMicros: bigint | null;
+  calculatedCostMicros: bigint | null;
+  dailyCost: ResourceUsageMeter;
+  activeConcurrency: ResourceUsageMeter;
+};
+
+function usageMeter(value: unknown, maximum: unknown): ResourceUsageMeter {
+  const used = knownNonNegativeInteger(value);
+  const unlimited = maximum === null;
+  const limit = unlimited ? null : knownNonNegativeInteger(maximum);
+  const limitUnknown = !unlimited && limit === null;
+  const remaining = used !== null && limit !== null ? (limit > used ? limit - used : 0n) : null;
+  const percent = used === null || limit === null ? null
+    : limit === 0n ? (used === 0n ? 0 : 100)
+      : Number(used >= limit ? 100n : used * 100n / limit);
+  return { used, limit, remaining, percent, unlimited, limitUnknown };
+}
+
+/** Combines server day counters without turning malformed or unsafe values into zero. */
+export function summarizeResourcePolicyDailyUsage(
+  usage: { day?: unknown; calls?: unknown; tokens?: unknown; reservedUsdMicros?: unknown; calculatedUsdMicros?: unknown; active?: unknown },
+  policy: { maxCallsPerDay: unknown; maxTokensPerDay: unknown; maxDailyUsdMicros: unknown; maxConcurrent: unknown },
+): ResourcePolicyUsageMeters {
+  const reservedCostMicros = knownNonNegativeInteger(usage.reservedUsdMicros);
+  const calculatedCostMicros = knownNonNegativeInteger(usage.calculatedUsdMicros);
+  const committedCostMicros = reservedCostMicros !== null && calculatedCostMicros !== null
+    && reservedCostMicros + calculatedCostMicros <= POSTGRES_BIGINT_MAX
+    ? reservedCostMicros + calculatedCostMicros
+    : null;
+  return {
+    day: typeof usage.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(usage.day) ? usage.day : null,
+    calls: usageMeter(usage.calls, policy.maxCallsPerDay),
+    tokens: usageMeter(usage.tokens, policy.maxTokensPerDay),
+    committedCostMicros,
+    reservedCostMicros,
+    calculatedCostMicros,
+    dailyCost: usageMeter(committedCostMicros, policy.maxDailyUsdMicros),
+    activeConcurrency: usageMeter(usage.active, policy.maxConcurrent),
+  };
+}
+
 export type ResourceUsageWindow = 7 | 30 | 90 | "all";
 
 export function describeResourceUsageWindow(window: ResourceUsageWindow): string {

@@ -25,6 +25,7 @@ function makeHandler(overrides: Record<string, unknown> = {}) {
     readBearerToken, sessionErrorStatus, decideFetchSite, assertSameOrigin, readJsonObjectBody, withFailureEnvelope,
     requireUserId: async () => "owner-1",
     getResourcePolicy: async () => ({ policy: {}, revision: 1 }),
+    getResourcePolicyDailyUsage: async () => ({ day: "2026-12-15", calls: 0, tokens: "0", reservedUsdMicros: "0", calculatedUsdMicros: "0", active: 0 }),
     resourceLedgerPage: async () => ({ operations: [], nextCursor: null, hasMore: false }),
     saveResourcePolicy: async () => 2,
     ...overrides,
@@ -65,12 +66,14 @@ test("handleResourcePolicy returns 401 when unauthenticated, 405 on POST, and 40
 
   const r200 = await handler(new Request("https://app.example/api/mind/resource", { method: "GET" }));
   assert.equal(r200.status, 200);
-  const body = await r200.json() as { ok: boolean; monetaryEvidence: string; operations: unknown[]; hasMore: boolean; nextCursor: string | null };
+  const body = await r200.json() as { ok: boolean; monetaryEvidence: string; operations: unknown[]; hasMore: boolean; nextCursor: string | null; usage: { day: string; calls: number } };
   assert.equal(body.ok, true);
   assert.match(body.monetaryEvidence, /not a verified billing statement/i);
   assert.deepEqual(body.operations, []);
   assert.equal(body.hasMore, false);
   assert.equal(body.nextCursor, null);
+  assert.equal(body.usage.day, "2026-12-15");
+  assert.equal(body.usage.calls, 0);
 });
 
 test("handleResourcePolicy passes the opaque ledger cursor and returns the next-page state", async () => {

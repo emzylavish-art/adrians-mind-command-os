@@ -3,7 +3,7 @@ import { sessionErrorStatus } from "../auth/session-resolution.ts";
 import { requireUserId } from "../auth/verify.server.ts";
 import { decideFetchSite } from "./request-guard.ts";
 import { assertSameOrigin } from "./connectors/oauth-csrf.ts";
-import { getResourcePolicy, resourceLedgerPage, saveResourcePolicy } from "./resource-governor.server.ts";
+import { getResourcePolicy, getResourcePolicyDailyUsage, resourceLedgerPage, saveResourcePolicy } from "./resource-governor.server.ts";
 import { readJsonObjectBody } from "./request-body.ts";
 import { withFailureEnvelope } from "./failure-envelope.ts";
 
@@ -21,7 +21,7 @@ export async function handleResourcePolicy(request: Request): Promise<Response> 
     if (request.method === "GET") {
       const before = new URL(request.url).searchParams.get("before") ?? undefined;
       const ledger = await resourceLedgerPage(owner, before);
-      return respond({ ok: true, ...await getResourcePolicy(owner), ...ledger, monetaryEvidence: "Provider token accounting and versioned estimates; not a verified billing statement." });
+      return respond({ ok: true, ...await getResourcePolicy(owner), ...ledger, usage: await getResourcePolicyDailyUsage(owner), monetaryEvidence: "Provider token accounting and versioned estimates; not a verified billing statement." });
     }
     if (request.method !== "PUT") return respond({ ok: false, error: "Method not allowed." }, 405);
     const origin = assertSameOrigin(request);

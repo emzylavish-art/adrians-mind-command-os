@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
-import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, resourceEstimate, resourcePlanAllowed, isAutomaticallyFreeModelRoute, type ResourcePolicy, type ResourcePrice } from "./resource-policy.ts";
+import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, resourceEstimate, resourcePlanAllowed, isAutomaticallyFreeModelRoute, type ResourcePolicy, type ResourcePolicyDailyUsage, type ResourcePrice } from "./resource-policy.ts";
 
 export type ResourceReservation = { operationId: string; taskId: string; owner: string; day: string; estimate: number | null; price?: ResourcePrice; inputTokens: number; outputTokens: number };
 async function database(): Promise<Sql> { return (await import("../db.ts")).getSql(); }
@@ -8,6 +8,28 @@ export async function getResourcePolicy(owner: string, db?: Sql): Promise<{ poli
   const sql = db ?? await database();
   const [row] = await sql<{ policy: unknown; revision: number }>`select policy, revision from mind_resource_policy where owner_id = ${owner}`;
   return row ? { policy: readResourcePolicy(row.policy), revision: row.revision } : { policy: { ...DEFAULT_RESOURCE_POLICY, prices: {} }, revision: 0 };
+}
+
+/** Reads the exact UTC-day counters used by Resource Policy enforcement. */
+export async function getResourcePolicyDailyUsage(owner: string, db?: Sql, now = new Date()): Promise<ResourcePolicyDailyUsage> {
+  const sql = db ?? await database();
+  const day = now.toISOString().slice(0, 10);
+  const [usage] = await sql.query<{ calls: unknown; tokens: unknown; reserved_usd_micros: unknown; calculated_usd_micros: unknown }>(
+    "select calls,tokens,reserved_usd_micros,calculated_usd_micros from mind_resource_day where owner_id=$1 and day=$2",
+    [owner, day],
+  );
+  const [running] = await sql.query<{ active: unknown }>(
+    "select count(*)::integer as active from mind_resource_operation where owner_id=$1 and status='reserved' and created_at>$2::timestamptz-interval '10 minutes'",
+    [owner, now.toISOString()],
+  );
+  return {
+    day,
+    calls: usage ? usage.calls : 0,
+    tokens: usage ? usage.tokens : "0",
+    reservedUsdMicros: usage ? usage.reserved_usd_micros : "0",
+    calculatedUsdMicros: usage ? usage.calculated_usd_micros : "0",
+    active: running ? running.active : null,
+  };
 }
 export async function saveResourcePolicy(owner: string, value: unknown, expectedRevision: number, db?: Sql): Promise<number> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("Invalid policy revision.");

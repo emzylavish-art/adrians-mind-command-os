@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "objective": "Show signed-in owners today's Resource Policy usage and exact remaining headroom against their saved daily and concurrency limits.",
+  "constraints": "Use the exact owner-scoped UTC-day counters used by enforcement and the same active-reservation lease window. Preserve BIGINT precision; malformed, negative, unsafe, missing, or out-of-range values must stay Unknown rather than becoming zero. Distinguish Unlimited from Unknown limits and avoid implying usage is a verified invoice.",
+  "sourceOfTruth": "src/lib/mind/resource-governor.server.ts enforcement counters and reservation lease query; src/lib/mind/resource-policy.ts policy schema; authenticated GET in src/lib/mind/resource-http.server.ts; Resource Policy Settings and resource-usage exact integer helpers.",
+  "scope": "Add an authenticated daily-usage response, safe exact usage/remaining summaries, a Settings panel for calls, tokens, committed cost, and active concurrency, and owner-isolation, UTC-day, malformed-value, and API coverage.",
+  "acceptanceCriteria": [
+    "A signed-in owner sees today's UTC calls, tokens, committed cost (reserved plus calculated), and active concurrency against the saved policy limits, with exact remaining amounts.",
+    "Unlimited and Unknown usage/limit states are explicit, and malformed or unsafe values never render as zero or produce misleading progress percentages.",
+    "The daily counter query is owner-scoped, uses the enforcement UTC day, and counts active reservations using the enforcement ten-minute lease window.",
+    "Tests prove UTC day selection and owner isolation, and cover safe integer handling, exact remaining values, committed cost, and invalid counter states."
+  ],
+  "implementation": {
+    "summary": "Added the owner-scoped daily usage query and authenticated API data, exact unknown-aware usage meters, a Resource Policy Settings headroom panel, and targeted API, server-query, and helper tests.",
+    "files": [
+    "src/components/mind/resource-policy-daily-usage.test.ts",
+    "src/components/mind/resource-policy-daily-usage.tsx",
+    "src/components/mind/resource-settings.test.ts",
+      "src/components/mind/resource-settings.tsx",
+      "src/lib/mind/resource-governor.server.ts",
+      "src/lib/mind/resource-http.server.test.ts",
+      "src/lib/mind/resource-http.server.ts",
+      "src/lib/mind/resource-policy.ts",
+      "src/lib/mind/resource-usage.test.ts",
+      "src/lib/mind/resource-usage.ts",
+      "src/lib/mind/resource-policy-daily-usage.server.test.ts"
+    ]
+  },
+  "verification": [
+    "Focused daily panel, owner/UTC server query, API, and usage-helper tests passed: 13 tests, 0 failures.",
+    "Full npm test suite passed: 4,685 passed, 0 failed, 6 skipped.",
+    "npm run typecheck passed.",
+    "Targeted ESLint passed for all changed application and test files.",
+    "APEX staged gate passed for 11 engineering files; git diff --check passed.",
+    "npm run build passed with existing externalization, large-chunk, direct-eval, dynamic-import, and module-directive warnings."
+  ],
+  "risks": "Counters reflect persisted Resource Policy data and token receipts; the combined committed cost includes reservations and calculated estimates and is not a verified provider billing statement."
+}
