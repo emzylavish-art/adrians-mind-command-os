@@ -151,7 +151,7 @@ import { VoiceLevelMeter } from "@/components/mind/voice-level-meter";
 import { LiveVoiceBar } from "@/components/mind/live-voice-bar";
 const VoiceCloningStudioPage = lazy(() => import("@/components/mind/voice-cloning-studio/voice-cloning-studio").then((module) => ({ default: module.VoiceCloningStudioPage })));
 import { VoiceModeOverlay, type VoiceOverlayPhase } from "@/components/mind/voice-mode-overlay";
-import { SpeakStage } from "@/components/mind/speak-stage";
+import { SpeakStage, TaskCaptureNotice } from "@/components/mind/speak-stage";
 import { HUMAN_CODE_NOTE, HumanCodePanel, isIntelligenceThread } from "@/components/mind/human-code-panel";
 import { SpeakPanel } from "@/components/mind/surfaces/speak-panel";
 import { SharedFleet } from "@/components/mind/shared-fleet";
@@ -342,7 +342,7 @@ import {
   type HonestFailureKind,
 } from "@/lib/mind/failure-states";
 import { eveAccessNotes } from "@/lib/mind/eve-access";
-import { createTaskRecorder, recordingEndsWithDocument, releaseTaskCapture } from "@/lib/mind/task-recording";
+import { createTaskRecorder, recordingEndsWithDocument, releaseTaskCapture, taskCaptureRecovery } from "@/lib/mind/task-recording";
 import { spokenPcCommand } from "@/lib/mind/computer-control";
 import {
   commandSendPlan,
@@ -1243,9 +1243,7 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   useEffect(() => {
     const end = (event: Event) => {
       if (!recordingEndsWithDocument(event)) return;
-      taskStream.current?.getTracks().forEach((track) => track.stop());
-      taskStream.current = null;
-      void taskRecorder.current.stop();
+      taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current);
       setTaskRecording(false);
       setTaskSeconds(0);
     };
@@ -1258,18 +1256,18 @@ function CommandSession({ account, accountPending }: { account: ReturnType<typeo
   }, []);
   function keepTaskRecording(stream: MediaStream) {
     interruptSpeakPlayback();
+    try { taskRecorder.current.start(stream); } catch (error) { releaseTaskCapture(stream, taskRecorder.current); throw error; }
     taskStream.current = stream;
-    taskRecorder.current.start(stream);
     setTaskRecording(true);
     setTaskSeconds(0);
   }
   async function stopTaskRecording() {
-    const blob = await taskRecorder.current.stop();
-    taskStream.current?.getTracks().forEach((track) => track.stop());
+    const stopped = taskCaptureRecovery.release(taskStream.current, taskRecorder.current);
     taskStream.current = null;
     setTaskRecording(false);
     setTaskSeconds(0);
-    setNotice(blob ? "Recording stopped in this tab. It cannot continue after the browser is closed." : "Recording was already stopped.");
+    const result = await stopped;
+    setNotice(result.ok ? "Recording stop requests were accepted. Check microphone indicators; physical silence is not confirmed." : "Recording shutdown could not be confirmed. Check microphone indicators and retry shutdown.");
   }
   const [controlsOpen, setControlsOpen] = chromeMenus.bind("controls");
   const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
@@ -5100,7 +5098,8 @@ const controlsPopoverAnchor = useCallback(() => {
   }
   async function pressEmergencyStop() {
     let voiceStopFailed = false;
-    try { voiceStopFailed = stopVoiceSession() === false; } catch { voiceStopFailed = true; }
+    if (taskCaptureRecovery.blocked()) { taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current); setTaskRecording(false); setTaskSeconds(0); voiceStopFailed = true; }
+    try { if (stopVoiceSession() === false) voiceStopFailed = true; } catch { voiceStopFailed = true; }
     try { if (!cancelBrowserDictation(false)) voiceStopFailed = true; } catch { voiceStopFailed = true; } try { if (!stopServerDictation()) voiceStopFailed = true; } catch { voiceStopFailed = true; }
     const voiceWarning = voiceStopFailed ? " Voice shutdown could not be confirmed; check the microphone and audio." : "";
     clearedStop.current = false;
@@ -5571,7 +5570,7 @@ const controlsPopoverAnchor = useCallback(() => {
   }
 
   async function speak(text: string, messageId = "", voiceId = voiceChoiceRef.current, replay?: SpeakRetryParams, liveAnswer = false, browserReadAloud = false) {
-    if ((dictationRecRef.current && userStoppedDictationRef.current) || sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) return { ok: false as const, error: "Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice." };
+    if (taskCaptureRecovery.blocked() || (dictationRecRef.current && userStoppedDictationRef.current) || sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) return { ok: false as const, error: "Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice." };
     const captureBusy = () => {
       const session = voiceSession.current;
       const heldMic = session?.isCapturing && !session.isMuted && loadVoiceSettings(preferenceStorage).activation === "push_to_talk";
@@ -5858,6 +5857,7 @@ const controlsPopoverAnchor = useCallback(() => {
 
   function stopPageCapture(): boolean {
     let failed = sessionCallbacksRef.current.pageStopFailed;
+    if (taskCaptureRecovery.blocked()) { taskStream.current = releaseTaskCapture(taskStream.current, taskRecorder.current); setTaskRecording(false); setTaskSeconds(0); failed = true; }
     try { if (!stopVoiceSession()) failed = true; } catch { failed = true; }
     try { if (!cancelBrowserDictation(false)) failed = true; } catch { failed = true; }
     try { if (!stopServerDictation()) failed = true; } catch { failed = true; }
@@ -6021,6 +6021,7 @@ const controlsPopoverAnchor = useCallback(() => {
   }
 
   function voiceCanStart() {
+    if (taskCaptureRecovery.blocked()) { setNotice("Microphone capture or shutdown is pending. Check the microphone before starting voice."); return false; }
     if (sessionCallbacksRef.current.serverCapture.pending || serverDictationRef.current) { setNotice("Dictation capture is active or shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
     if (dictationRecRef.current && userStoppedDictationRef.current) { setNotice("Browser dictation shutdown is unconfirmed. Check the microphone before starting voice."); return false; }
     if (wsRef.current.halted) { setError("Emergency stop is on. Voice was not started."); return false; }
@@ -9865,6 +9866,7 @@ const controlsPopoverAnchor = useCallback(() => {
         onInterrupt={interruptVoiceOverlay}
         onRetry={overlayError && !speakCanRetry(presentVoiceCopy(overlayError)) ? undefined : () => void retryVoiceOverlay()}
       />
+      {!speakStageOpen && <TaskCaptureNotice />}
       <SpeakStage
         open={speakStageOpen}
         minimized={speakMinimized}

@@ -111,6 +111,7 @@ test("C5 actual emergency-stop handler retries activation without releasing loca
     const turnOwner = { current: "owner-A" }; const stopSyncFlight = { current: null }; const clearedStop = { current: false };
     const turnAbort = { current: null }, agentAbort = { current: null };
     const readExecutionControl = async () => ({ state: "on", revision: "fixture" });
+    const taskCaptureRecovery = { blocked: () => false };
     const stopVoiceSession = () => {}; const pushAudit = (ws) => ws; const haltFleet = (ws) => ws;
     const state = { sync: null, notice: "", error: null }; let stopConfirmed = false;
     const setWs = (fn) => { wsRef.current = fn(wsRef.current); }; const setError = (value) => { state.error = value; };
@@ -146,6 +147,7 @@ test("C5 a new emergency stop survives an older pending release and reasserts th
     const turnOwner = { current: "owner-A" }; const stopSyncFlight = { current: null }; const clearedStop = { current: false };
     const turnAbort = { current: null }, agentAbort = { current: null };
     const readExecutionControl = async () => ({ state: "on", revision: "fixture" });
+    const taskCaptureRecovery = { blocked: () => false };
     const stopVoiceSession = () => {}; const pushAudit = (ws) => ws; const haltFleet = (ws) => ws;
     const state = { sync: null, notice: "", error: null, published: [] }; let stopConfirmed = false;
     const setWs = (fn) => { wsRef.current = fn(wsRef.current); state.published.push(wsRef.current.halted); };

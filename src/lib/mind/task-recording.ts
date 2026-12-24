@@ -1,3 +1,6 @@
+import { taskCaptureRecovery } from "./task-capture-recovery.ts";
+export { taskCaptureRecovery } from "./task-capture-recovery.ts";
+
 export type TaskRecorder = {
   start: (stream: MediaStream) => void;
   active: () => boolean;
@@ -11,10 +14,7 @@ export function recordingEndsWithDocument(event: { type: string; persisted?: boo
 
 /** Stop tracks and the recorder without inventing a user-facing notice. */
 export function releaseTaskCapture(stream: MediaStream | null, recorder: { stop: () => Promise<unknown> }): null {
-  stream?.getTracks().forEach((track) => {
-    try { track.stop(); } catch { /* already stopped */ }
-  });
-  void recorder.stop().catch(() => undefined);
+  void taskCaptureRecovery.release(stream, recorder);
   return null;
 }
 

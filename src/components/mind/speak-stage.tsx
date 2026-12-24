@@ -3,6 +3,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { loadVoiceSettings, saveVoiceSettings } from "@/lib/mind/voice/settings";
 import { SpeakFloat } from "./speak-float";
 import { SpeakTranscript } from "./speak-transcript";
+import { TaskCaptureNotice } from "./task-capture-notice";
+export { TaskCaptureNotice };
+import { taskCaptureRecovery } from "@/lib/mind/task-recording";
 import { speakCaptureRecovery } from "./speak-capture-recovery";
 import { createPortal } from "react-dom";
 import { ArrowUp, AudioLines, Camera, Mic, MicOff, MonitorUp, PhoneOff, Plus, Settings, Volume2, VolumeX, X } from "lucide-react";
@@ -166,6 +169,8 @@ export function SpeakStage(props: {
   keepRef.current = props.onKeepRecording;
   const [source, setSource] = useState<"none" | "camera" | "screen">("none");
   const [captureState, setCaptureState] = useState(() => speakCaptureRecovery.snapshot());
+  const [taskCaptureState, setTaskCaptureState] = useState(() => taskCaptureRecovery.snapshot());
+  useEffect(() => taskCaptureRecovery.subscribe(setTaskCaptureState), []);
   useEffect(() => speakCaptureRecovery.subscribe(setCaptureState), []);
   const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -200,6 +205,7 @@ export function SpeakStage(props: {
     if (reason === "owner" || speechCutReason.current !== "owner") speechCutReason.current = reason;
     callGeneration.current++;
     mediaGeneration.current++;
+    taskCaptureRecovery.cancelPending();
     let cleanupFailed = false;
     let audioFailed = false;
     const stops: Array<{ audio: boolean; run: () => boolean | void }> = [
@@ -344,6 +350,7 @@ export function SpeakStage(props: {
     return () => {
       callGeneration.current++;
       mediaGeneration.current++;
+      taskCaptureRecovery.cancelPending();
       let cleanupFailed = false;
       try { stopVideo(); } catch { cleanupFailed = true; }
       setSettingsOpen(false);
@@ -454,17 +461,19 @@ export function SpeakStage(props: {
     if (props.canStartCapture && !props.canStartCapture()) { setNotice("Microphone shutdown is unconfirmed. Check the device before recording."); return; }
     const generation = mediaGeneration.current;
     setRecordingPending(true);
+    let handedOff = false;
     try {
       if (!stopSelectedForTransition()) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!openRef.current || generation !== mediaGeneration.current) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      keepRef.current?.(stream);
+      const opened = await taskCaptureRecovery.open(() => navigator.mediaDevices.getUserMedia({ audio: true }));
+      if (!opened.ok) { if (openRef.current) setNotice(opened.error); return; }
+      if (!openRef.current || generation !== mediaGeneration.current) { void taskCaptureRecovery.release(); return; }
+      if (!keepRef.current) { void taskCaptureRecovery.release(); setNotice("Recording is unavailable. Check microphone shutdown before trying again."); return; }
+      keepRef.current(opened.stream);
+      handedOff = true;
       props.onClose();
     } catch {
-      if (openRef.current) setNotice("The microphone could not be opened for recording.");
+      if (!handedOff) void taskCaptureRecovery.release();
+      if (openRef.current) setNotice(handedOff ? "Recording started, but Speak could not close. Check the microphone indicator." : "Recording could not start. Check microphone shutdown before trying again.");
     } finally {
       if (openRef.current) setRecordingPending(false);
     }
@@ -688,6 +697,7 @@ export function SpeakStage(props: {
           {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { if (speechCutRef.current) return; setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
         </div>}
         {!settingsOpen && recordedAudioRecovery()}
+        {!settingsOpen && <TaskCaptureNotice />}
         {(captureState.opening || captureState.shutdownUnconfirmed) && <section className="mx-auto mt-3 w-full max-w-3xl rounded-panel border border-warning p-3 text-left text-sm" aria-label="Camera and screen capture recovery">
           <h3 className="font-semibold">{captureState.shutdownUnconfirmed ? "Capture shutdown needs review" : "Waiting for browser permission"}</h3>
           {captureState.opening && <p className="mt-1 text-xs text-muted">The browser permission prompt may still be open. Canceling here does not dismiss it; a late stream will be stopped when it arrives.</p>}
@@ -742,6 +752,7 @@ export function SpeakStage(props: {
             <h2>Voice settings</h2>
           </header>
           {recordedAudioRecovery()}
+          <TaskCaptureNotice />
           {notice && <p className="sticky top-0 z-10 rounded-panel bg-surface p-2 text-sm" role="status" data-testid="speak-settings-notice">{notice}</p>}
           <button type="button" className="speak-sheet__voice" onClick={() => chooseVoice(VOICES[(VOICES.findIndex((item) => item.id === voice) + 1) % VOICES.length].id)}>
             <span>xAI voice</span>
@@ -762,7 +773,7 @@ export function SpeakStage(props: {
           <div className="speak-sheet__rates" role="group" aria-label="Speaking pace">
             {RATES.map((item) => <button key={item.id} type="button" aria-pressed={rate === item.id} onClick={() => chooseRate(item.id)}>{item.label}</button>)}
           </div>
-          {props.onKeepRecording && <button type="button" disabled={!props.signedIn || props.halted || tabReview || connecting || props.live || props.recording || recordingPending} onClick={() => void startRecording()}>Record this tab separately</button>}
+          {props.onKeepRecording && <button type="button" disabled={!props.signedIn || props.halted || tabReview || connecting || props.live || props.recording || recordingPending || taskCaptureState.opening || taskCaptureState.active || taskCaptureState.pendingStreams > 0 || taskCaptureState.recorderPending || taskCaptureState.recorderUnconfirmed} onClick={() => void startRecording()}>Record this tab separately</button>}
           {!props.signedIn ? <button type="button" onClick={props.onSignIn}>Sign in to start the live call</button> : null}
         </section>
       ) : null}

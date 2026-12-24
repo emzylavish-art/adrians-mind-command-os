@@ -25,7 +25,7 @@ function find(source, predicate) {
   return match;
 }
 function bind(node, source, context) {
-  context = { isMessageSpeechStopUnconfirmed: () => false, cancelBrowserSpeech: synthesis => { try { synthesis?.cancel(); return true; } catch { return false; } }, audioStopPending: false, setAudioStopPending: () => {}, ...context };
+  context = { taskCaptureRecovery: { blocked: () => false, cancelPending: () => {} }, isMessageSpeechStopUnconfirmed: () => false, cancelBrowserSpeech: synthesis => { try { synthesis?.cancel(); return true; } catch { return false; } }, audioStopPending: false, setAudioStopPending: () => {}, ...context };
   const code = ts.transpileModule(`const selectedCallback = ${node.getText(source)};`, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   return new Function(...Object.keys(context), `${code}\nreturn selectedCallback;`)(...Object.values(context));
 }
