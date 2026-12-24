@@ -695,3 +695,21 @@ def test_cycle556_whisper_stt_overflow_np_bool_rate_bounds_unicode_and_memoryvie
         assert len(stt._buf) == before + len(arr.tobytes())
 
     asyncio.run(_run())
+
+def test_cycle568_whisper_stt_released_memoryview_and_warmup_clock_clamp(monkeypatch):
+    import time
+    import whisper_stt
+
+    rel_mv = memoryview(bytearray(b"\x01\x02\x03\x04"))
+    rel_mv.release()
+    assert whisper_stt._pcm16_bytes(rel_mv) == b""
+
+    class _DummyModel:
+        def transcribe(self, *args, **kwargs):
+            return ([], None)
+
+    ticks = iter([100.0, 99.5])
+    monkeypatch.setattr(whisper_stt, "load_model", lambda name="tiny.en": _DummyModel())
+    monkeypatch.setattr(time, "perf_counter", lambda: next(ticks))
+    assert whisper_stt.warmup_model("tiny.en") == 0.0
+

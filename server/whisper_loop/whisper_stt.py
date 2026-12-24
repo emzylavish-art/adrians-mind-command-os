@@ -92,7 +92,10 @@ def _pcm16_bytes(pcm: object) -> bytes:
         try:
             raw = pcm.cast("B").tobytes()
         except (TypeError, ValueError):
-            raw = pcm.tobytes()
+            try:
+                raw = pcm.tobytes()
+            except (TypeError, ValueError):
+                return b""
     else:
         return b""
     return raw[:-1] if (len(raw) & 1) else raw
@@ -138,7 +141,7 @@ def warmup_model(name: str = "tiny.en") -> float:
             condition_on_previous_text=False,
         )[0]
     )
-    return round((time.perf_counter() - t0) * 1000.0, 1)
+    return round(max(0.0, time.perf_counter() - t0) * 1000.0, 1)
 
 
 def to_16k(pcm16: bytes, rate: int) -> np.ndarray:

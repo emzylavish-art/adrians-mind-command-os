@@ -91,8 +91,11 @@ def _finite_clock(val, clock) -> float:
 def _pcm16_bytes(raw: object) -> memoryview | None:
     if not isinstance(raw, (bytes, bytearray, memoryview)):
         return None
-    raw_mv = memoryview(raw)
-    mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
+    try:
+        raw_mv = memoryview(raw)
+        mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
+    except (TypeError, ValueError):
+        return None
     n_bytes = len(mv) - (len(mv) % 2)
     if n_bytes <= 0:
         return None

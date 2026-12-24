@@ -350,3 +350,11 @@ def test_cycle556_piper_tts_overflow_rate_bounds_memoryview_and_non_dict_meta(mo
         assert tts.cut_below_id == huge
 
     asyncio.run(_run())
+
+def test_cycle568_piper_tts_released_memoryview_returns_empty():
+    import piper_tts
+
+    rel_mv = memoryview(bytearray(b"\x01\x02\x03\x04"))
+    rel_mv.release()
+    assert piper_tts._pcm16_bytes(rel_mv) == b""
+

@@ -53,3 +53,23 @@ def test_preload_warmup_calls_stt_warmup(monkeypatch):
     assert out_yes["warmup"] is True
     assert out_yes["warmup_ms"] == {"stt": 12.3}
     assert calls["warmup"] == ["tiny.en"]
+
+def test_cycle568_preload_models_clamps_negative_clock_delta(monkeypatch):
+    import time
+    import loop
+    import whisper_stt
+
+    loop.FALLBACKS.clear()
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.delenv("VS_WHISPER_TTS", raising=False)
+    monkeypatch.delenv("VS_WHISPER_LLM", raising=False)
+    monkeypatch.setattr(whisper_stt, "load_model", lambda name="tiny.en": None)
+
+    # Outer t0=100.0, inner t0=50.0, inner t1=49.0, outer t1=99.0
+    ticks = iter([100.0, 50.0, 49.0, 99.0])
+    monkeypatch.setattr(time, "perf_counter", lambda: next(ticks))
+
+    out = loop.preload_models(parallel=False, warmup=False)
+    assert out["load_ms"]["stt"] == 0.0
+    assert out["wall_ms"] == 0.0
+

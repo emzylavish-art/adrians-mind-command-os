@@ -310,3 +310,17 @@ def test_cycle555_echo_guard_bool_overflow_bounds_and_postfilter_guards():
     with np.errstate(over="ignore", invalid="ignore"):
         out = mdf_pf.process(huge, huge, postfilter_scale=1.0)
     assert len(out) == len(huge) and np.all(np.isfinite(out))
+
+def test_cycle568_echo_guard_memoryview_sanitize_and_released_playback():
+    from echo_guard import _sanitize_1d
+    raw_mv = memoryview(b"\x01\x02\x03\x04")
+    assert len(_sanitize_1d(raw_mv, np.float32)) == 0
+
+    g = EchoGuard(ref_ms=100, max_lag_ms=20)
+    assert g.residual_ratio(raw_mv) == 0.0
+
+    rel_mv = memoryview(bytearray(b"\x01\x02\x03\x04"))
+    rel_mv.release()
+    g.push_playback(rel_mv)
+    assert float(np.max(np.abs(g.ref))) == 0.0
+

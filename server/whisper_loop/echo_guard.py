@@ -32,7 +32,7 @@ def _finite_float(val: object, default: float, lo: float | None = None, hi: floa
 
 
 def _sanitize_1d(arr: object, dtype: np.dtype | type) -> np.ndarray:
-    if arr is None or isinstance(arr, (bool, np.bool_, str, bytes, bytearray)):
+    if arr is None or isinstance(arr, (bool, np.bool_, str, bytes, bytearray, memoryview)):
         return np.zeros(0, dtype=dtype)
     try:
         raw = np.asarray(arr)
@@ -77,8 +77,11 @@ class EchoGuard:
 
     def push_playback(self, pcm: bytes | bytearray | memoryview | np.ndarray) -> None:
         if isinstance(pcm, (bytes, bytearray, memoryview)):
-            raw_mv = memoryview(pcm)
-            mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
+            try:
+                raw_mv = memoryview(pcm)
+                mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
+            except (TypeError, ValueError):
+                return
             even_len = len(mv) - (len(mv) % 2)
             if even_len == 0:
                 return

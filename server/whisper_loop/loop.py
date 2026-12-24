@@ -513,7 +513,7 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
         t0 = time.perf_counter()
         try:
             fn()
-            return name, round((time.perf_counter() - t0) * 1000.0, 1), None
+            return name, round(max(0.0, time.perf_counter() - t0) * 1000.0, 1), None
         except Exception as exc:
             return name, None, f"{type(exc).__name__}: {exc}"
 
@@ -536,7 +536,7 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
             _note_fallback(name, f"preload failed: {err}")
         else:
             out["load_ms"][name] = ms
-    out["wall_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
+    out["wall_ms"] = round(max(0.0, time.perf_counter() - t0) * 1000.0, 1)
     return out
 
 
@@ -694,7 +694,15 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                 first_audio_ev.set()
             if seen.get("bargein_t") is not None:
                 seen["frames_after_bargein"] = seen.get("frames_after_bargein", 0) + 1
-            audio_bytes = memoryview(frame.audio).nbytes if isinstance(frame.audio, (bytes, bytearray, memoryview)) else 0
+            if isinstance(frame.audio, (bytes, bytearray)):
+                audio_bytes = len(frame.audio)
+            elif isinstance(frame.audio, memoryview):
+                try:
+                    audio_bytes = frame.audio.nbytes
+                except ValueError:
+                    audio_bytes = 0
+            else:
+                audio_bytes = 0
             seen["audio_bytes"] += audio_bytes
             sr = getattr(frame, "sample_rate", None)
             ch = getattr(frame, "num_channels", None)
@@ -721,7 +729,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             seen["vad_stops"] = seen.get("vad_stops", 0) + 1
             seen["last_vad_stop_t"] = time.perf_counter()
             if seen.get("last_loud_t") is not None:
-                seen["last_speech_to_vad_stop_ms"] = round((time.perf_counter() - seen["last_loud_t"]) * 1000.0, 1)
+                seen["last_speech_to_vad_stop_ms"] = round(max(0.0, time.perf_counter() - seen["last_loud_t"]) * 1000.0, 1)
 
     processors = build_processors(on_out=on_out)
     off = 1 if any(type(p).__name__ == "VADProcessor" for p in processors) else 0
@@ -824,7 +832,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         feeder.publish({"type": "bargein", "source": "run_file"})
         for _ in range(4000):
             if not getattr(tts, "speaking", False):
-                seen["bargein_to_tts_stop_ms"] = round((time.perf_counter() - seen["bargein_t"]) * 1000.0, 1)
+                seen["bargein_to_tts_stop_ms"] = round(max(0.0, time.perf_counter() - seen["bargein_t"]) * 1000.0, 1)
                 break
             await asyncio.sleep(0.0005)
         feeder.close()
@@ -854,7 +862,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
                             "reply_audio_starts": [round((t - t0) * 1000.0, 1) for t in seen.get("audio_starts", [])]},
         "audio_out_ms": round(seen.get("audio_s", 0.0) * 1000.0, 1),
         "audio_out_bytes": seen["audio_bytes"],
-        "run_wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "run_wall_ms": round(max(0.0, time.perf_counter() - t0) * 1000.0, 1),
         "no_disk_speak_step": True,
         "stt_split": getattr(stt, "last_split", None),
         "transcript": (getattr(stt, "transcripts", None) or [None])[-1],

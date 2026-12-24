@@ -71,7 +71,10 @@ def _pcm16_bytes(data: object) -> bytes:
         try:
             raw = data.cast("B").tobytes()
         except (TypeError, ValueError):
-            raw = data.tobytes()
+            try:
+                raw = data.tobytes()
+            except (TypeError, ValueError):
+                return b""
     else:
         return b""
     return raw[:-1] if (len(raw) & 1) else raw

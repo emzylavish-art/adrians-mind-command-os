@@ -2260,3 +2260,13 @@ def test_cycle555_echo_cancel_overflow_memoryview_metadata_and_tap_guards():
     tap = playback_tap(ref, inner="not-callable")
     tap(TTSAudioRawFrame(audio=bytes(320 * 2), sample_rate=SR, num_channels=1))
     tap(InterruptionFrame())
+
+def test_cycle568_released_memoryview_returns_none_in_pcm16_bytes():
+    from echo_cancel import _pcm16_bytes
+    mv = memoryview(bytearray(b"\x01\x02\x03\x04"))
+    mv.release()
+    assert _pcm16_bytes(mv) is None
+    ref = PlaybackRef(clock=lambda: 0.0)
+    ref.write(mv, 16000)
+    assert ref.segs == []
+
