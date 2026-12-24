@@ -8,7 +8,7 @@ export function interruptMessageSpeak(input: {
   sharedAudio: SharedAudioOutput;
   abortSpeak?: AbortController | null;
   speechSynthesis?: { cancel: () => void } | null;
-}): void {
+}): boolean {
   try {
     input.abortSpeak?.abort();
   } catch {
@@ -19,8 +19,10 @@ export function interruptMessageSpeak(input: {
   } catch {
     /* ignore */
   }
-  input.sharedAudio.interrupt();
-  speakTurn.interrupt();
+  let stopped = false;
+  try { stopped = input.sharedAudio.interrupt(); }
+  finally { speakTurn.interrupt(); }
+  return stopped;
 }
 
 export function shouldIgnoreSpeakResult(generation: number, activeGeneration: number, aborted: boolean): boolean {

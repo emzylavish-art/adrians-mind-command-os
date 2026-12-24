@@ -1901,7 +1901,7 @@ const controlsPopoverAnchor = useCallback(() => {
   function interruptSpeakPlayback() {
     browserPlaybackAbort.current?.abort();
     browserPlaybackAbort.current = null;
-    interruptMessageSpeak({
+    const stopped = interruptMessageSpeak({
       sharedAudio: sharedAudioOutput,
       abortSpeak: speakAbortRef.current,
       speechSynthesis: typeof window !== "undefined" ? window.speechSynthesis : null,
@@ -1909,7 +1909,7 @@ const controlsPopoverAnchor = useCallback(() => {
     speakAbortRef.current = null;
     setSpeakingMessageId(null);
     setSpeaking(false);
-    setAvatarPresence("interrupted");
+    setAvatarPresence("interrupted"); if (!stopped) setNotice("Recorded audio shutdown could not be confirmed. Check your device audio before continuing."); return stopped;
   }
 
   useEffect(() => {
@@ -5850,7 +5850,7 @@ ${message.content}`;
     speakQueueRef.current.active = null;
     speakQueueRef.current.pending = null;
     let failed = false, sessionClosed = true;
-    try { interruptSpeakPlayback(); } catch { failed = true; }
+    try { if (interruptSpeakPlayback() === false) failed = true; } catch { failed = true; }
     try { listenMintAbortRef.current?.abort(); listenMintAbortRef.current = null; } catch { failed = true; }
     try { voiceSession.current?.close(); voiceSession.current = null; } catch { failed = true; sessionClosed = false; }
     if (sessionClosed) { voiceMutedRef.current = false; setVoiceListening(false); setVoiceMuted(false); setVoiceLevel(0); setVoiceLiveTranscript(""); }
@@ -9915,7 +9915,7 @@ ${message.content}`;
         onCleanupFailure={() => setNotice("Speak closed, but media shutdown could not be confirmed. Check the camera, microphone and audio.")}
         onOutputSettings={(muted, volume) => {
           voiceOutput.current = { muted, volume };
-          if (muted || volume === 0) { browserPlaybackAbort.current?.abort(); sharedAudioOutput.stopHtmlAudio(); }
+          if (muted || volume === 0) { browserPlaybackAbort.current?.abort(); return sharedAudioOutput.stopHtmlAudio(); } return true;
         }}
         onLive={() => {
           setSpeakCall((current) => ({ ...current, error: "" }));

@@ -166,7 +166,7 @@ test("AA003: actual SpeakStage ask callback ignores delayed close/reopen results
   const state = { reply: "", notice: "", asking: false, line: "" };
   const context = {
     props: { signedIn: true, halted: false, onAsk: () => (++requested === 1 ? old.promise : current.promise) },
-    speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 },
+    speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 }, sharedAudioOutput: { recordedAudioShutdownUnconfirmed: false },
     line: "first question", asking: false, callGeneration: { current: 0 }, openRef: { current: true },
     setAsking: (value) => { state.asking = value; }, setShowTranscript: () => {},
     setReply: (value) => { state.reply = value; }, setNotice: (value) => { state.notice = value; }, setLine: (value) => { state.line = value; },
@@ -263,7 +263,7 @@ test("Speak retires a submitted prompt when its answer is saved and preserves ne
     let commit;
     const ask = callback(stageSource, "ask", {
       props: { signedIn: true, onAsk: (_text, playback) => { commit = playback.showAnswer; return result.promise; } }, line: draft, asking: false,
-      speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 },
+      speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 }, sharedAudioOutput: { recordedAudioShutdownUnconfirmed: false },
       callGeneration: { current: 0 }, openRef: { current: true },
       setAsking: () => {}, setShowTranscript: () => {}, setNotice: () => {},
       setReply: (text) => { answer = text; }, setLine: (update) => { draft = update(draft); },
@@ -296,7 +296,7 @@ test("turn controls allow recording and stopping while the speaker is muted", ()
   const disabled = control.openingElement.attributes.properties.find((prop) => prop.name?.getText(stageSource) === "disabled");
   for (const selectedBusy of [true, false]) {
     assert.equal(bind(disabled.initializer.expression, stageSource, {
-      props: { selectedBusy }, connecting: false, recordingPending: false, asking: false, speakerMuted: true, tabReview: false,
+      props: { selectedBusy }, connecting: false, recordingPending: false, asking: false, speakerMuted: true, tabReview: false, audioStopPending: false,
     }), false);
   }
 });
@@ -349,7 +349,7 @@ test("SpeakStage only reports playback when confirmed and keeps unanswered draft
     const result = scenario === "played" ? { reply: "answer", speech: "played" } : scenario === "muted" ? { reply: "answer", speech: "muted" } : scenario === "reply-only" ? { reply: "answer" } : scenario === "empty" ? {} : null;
     const context = {
       props: { signedIn: true, halted: false, onAsk: async () => { if (scenario === "throws") throw Error("offline"); return result; } },
-      speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 },
+      speakerMutedRef: { current: false }, speechCutRef: { current: false }, outputGeneration: { current: 0 }, sharedAudioOutput: { recordedAudioShutdownUnconfirmed: false },
       line: "question", asking: false, callGeneration: { current: 0 }, openRef: { current: true },
       setAsking: value => { state.asking = value; }, setShowTranscript: () => {}, setReply: value => { state.reply = value; },
       setNotice: value => { state.notice = value; }, setLine: value => { state.line = typeof value === "function" ? value(state.line) : value; },
@@ -776,4 +776,26 @@ test("failed recorder setup retains an acquired stream if cleanup remains unconf
   context.stopServerDictation = callback(commandSource, "stopServerDictation", context);
   await callback(commandSource, "startServerDictation", context)();
   assert.equal(ref.current, cleanupRecorder); assert.deepEqual(calls, ["cancel", "track", "stop_error"]); assert.equal(capture.pending, false); assert.equal(capture.interrupted, true); assert.match(notices.at(-1), /shutdown is unconfirmed/);
+});
+
+test("Speak exposes failed recorded-audio shutdown and an explicit retry", () => {
+  let pending = false, review = false, attempts = 0; const notices = [];
+  const output = { recordedAudioShutdownUnconfirmed: true, interrupt: () => false, stopHtmlAudio: () => ++attempts > 1 };
+  const context = { speechCutRef: { current: false }, speechCutReason: { current: null }, tabReviewRef: { current: false }, setTabReview: value => { review = value; }, setAudioStopPending: value => { pending = value; }, haltedRef: { current: false }, callGeneration: { current: 0 }, mediaGeneration: { current: 0 }, stopVideo: () => {}, sharedAudioOutput: output, props: { onEmergencyStop: () => {} }, window: { speechSynthesis: { cancel() {} } }, setReply: () => {}, setConnecting: () => {}, setAsking: () => {}, setNotice: value => notices.push(value) };
+  callback(stageSource, "cutSpeech", context)("owner");
+  assert.equal(pending, true); assert.equal(review, true);
+  const retry = callback(stageSource, "retryRecordedAudioStop", context);
+  retry(); assert.equal(pending, true); assert.match(notices.at(-1), /still unconfirmed/);
+  retry(); assert.equal(pending, false); assert.match(notices.at(-1), /does not prove physical silence/);
+  assert.match(stageSource.text, /aria-label="Recorded audio recovery"/);
+  assert.match(stageSource.text, /Retry audio shutdown/);
+});
+
+test("Speak does not start another voice mode after a failed recorded-audio stop", () => {
+  let pending = false, notice = "";
+  const state = { props: { onStopSelected: () => false }, sharedAudioOutput: { recordedAudioShutdownUnconfirmed: true }, setAudioStopPending: value => { pending = value; }, setNotice: value => { notice = value; } };
+  assert.equal(callback(stageSource, "stopSelectedForTransition", state)(), false);
+  assert.equal(pending, true); assert.match(notice, /retry shutdown first/);
+  state.props.onStopSelected = () => true; state.sharedAudioOutput.recordedAudioShutdownUnconfirmed = false;
+  assert.equal(callback(stageSource, "stopSelectedForTransition", state)(), true);
 });

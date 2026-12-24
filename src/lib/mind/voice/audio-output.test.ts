@@ -469,3 +469,36 @@ describe("overlapping live and recorded audio state", () => {
     finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
   });
 });
+
+describe("recorded audio cleanup recovery", () => {
+  for (const failedStep of ["pause", "remove", "load"] as const) {
+    it(`retains the player and settles as unconfirmed when ${failedStep} throws`, async () => {
+      let failing = true, created = 0, revoked = 0;
+      const calls: string[] = [];
+      const audio = { onended: null, onerror: null, ontimeupdate: null, volume: 1, play: () => new Promise<void>(() => {}),
+        pause() { calls.push("pause"); if (failing && failedStep === "pause") throw Error("pause"); },
+        removeAttribute() { calls.push("remove"); if (failing && failedStep === "remove") throw Error("remove"); },
+        load() { calls.push("load"); if (failing && failedStep === "load") throw Error("load"); } };
+      const oldAudio = globalThis.Audio, oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL;
+      globalThis.Audio = function () { created++; return audio; } as unknown as typeof Audio;
+      URL.createObjectURL = () => "blob:retained"; URL.revokeObjectURL = () => { revoked++; };
+      try {
+        const out = new SharedAudioOutput();
+        const pending = out.playMpegBase64("SUQz");
+        const rejected = assert.rejects(pending, /shutdown could not be confirmed/);
+        assert.equal(out.interrupt(), false);
+        await rejected;
+        assert.deepEqual(calls, ["pause", "remove", "load"]);
+        assert.equal(out.recordedAudioShutdownUnconfirmed, true);
+        assert.equal(out.isPlaying, true); assert.equal(audio.volume, 0); assert.equal(revoked, 0);
+        out.setOutputVolume(1); assert.equal(audio.volume, 0);
+        await assert.rejects(out.playMpegBase64("SUQz"), /Previous audio shutdown could not be confirmed/);
+        assert.equal(created, 1);
+        failing = false;
+        assert.equal(out.stopHtmlAudio(), true);
+        assert.equal(out.recordedAudioShutdownUnconfirmed, false);
+        assert.equal(out.isPlaying, false); assert.equal(revoked, 1);
+      } finally { globalThis.Audio = oldAudio; URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke; }
+    });
+  }
+});

@@ -26,6 +26,9 @@ export class SharedAudioOutput {
   private onEnded: (() => void) | null = null;
   private htmlAudio: HTMLAudioElement | null = null;
   private htmlFinish: (() => void) | null = null;
+  private htmlStopFailed: (() => void) | null = null;
+  private htmlUrl: string | null = null;
+  private htmlShutdownUnconfirmed = false;
   private clockListeners = new Set<(clock: { playing: boolean; current: number; duration: number }) => void>();
 
   onClock(listener: (clock: { playing: boolean; current: number; duration: number }) => void): () => void {
@@ -47,6 +50,10 @@ export class SharedAudioOutput {
 
   get isPlaying() {
     return this.sources.length > 0 || this.htmlAudio !== null;
+  }
+
+  get recordedAudioShutdownUnconfirmed() {
+    return this.htmlShutdownUnconfirmed;
   }
 
   setEndedListener(listener: (() => void) | null) {
@@ -88,7 +95,8 @@ export class SharedAudioOutput {
 
   setOutputVolume(level: number) {
     if (!Number.isFinite(level)) return;
-    this.outputVolume = Math.max(0, Math.min(1, level));
+    // Do not restore audible output while a detached player still needs cleanup.
+    this.outputVolume = this.htmlShutdownUnconfirmed ? 0 : Math.max(0, Math.min(1, level));
     if (this.outputGain) this.outputGain.gain.value = this.outputVolume;
     if (this.htmlAudio) this.htmlAudio.volume = this.outputVolume;
   }
@@ -194,7 +202,7 @@ export class SharedAudioOutput {
     // Detached Audio elements are not found by document.querySelectorAll. Settle the
     // previous playback before replacing its references, so it cannot keep playing
     // or leave its awaiting caller pending indefinitely.
-    this.stopHtmlAudio();
+    if (!this.stopHtmlAudio()) throw new Error("Previous audio shutdown could not be confirmed. Check your device and retry stopping it before playing another reply.");
     this.stopped = false;
     if (typeof document !== "undefined") {
       document.querySelectorAll("audio").forEach((element) => {
@@ -221,6 +229,7 @@ export class SharedAudioOutput {
     }
     audio.volume = options?.volume != null && Number.isFinite(options.volume) ? Math.min(this.outputVolume, Math.max(0, options.volume)) : this.outputVolume;
     this.htmlAudio = audio;
+    this.htmlUrl = url;
     this.emitClock();
     return await new Promise<"ended" | "interrupted">((resolve, reject) => {
       let settled = false;
@@ -229,6 +238,8 @@ export class SharedAudioOutput {
         settled = true;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
+        this.htmlStopFailed = null;
+        if (this.htmlUrl === url) this.htmlUrl = null;
         URL.revokeObjectURL(url);
         if (outcome === "ended" && !this.isPlaying) this.onEnded?.();
         this.emitClock();
@@ -239,11 +250,20 @@ export class SharedAudioOutput {
         settled = true;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
+        this.htmlStopFailed = null;
+        if (this.htmlUrl === url) this.htmlUrl = null;
         URL.revokeObjectURL(url);
         this.emitClock();
         reject(err);
       };
       this.htmlFinish = () => finish("interrupted");
+      this.htmlStopFailed = () => {
+        if (settled) return;
+        settled = true;
+        this.htmlFinish = null;
+        this.htmlStopFailed = null;
+        reject(new Error("Recorded audio shutdown could not be confirmed. Check your device audio and retry stopping it."));
+      };
       if (this.stopped) {
         finish("interrupted");
         return;
@@ -262,31 +282,47 @@ export class SharedAudioOutput {
     });
   }
 
-  stopHtmlAudio() {
+  /** Request every cleanup step; retain the detached player if any step fails. */
+  stopHtmlAudio(): boolean {
     const audio = this.htmlAudio;
+    if (!audio) return true;
     const finish = this.htmlFinish;
-    if (audio) {
-      try {
-        audio.onended = null;
-        audio.onerror = null;
-        audio.pause();
-        audio.removeAttribute("src");
-        audio.load();
-      } catch {
-        /* ignore */
-      }
-      this.htmlAudio = null;
+    let failed = false;
+    const attempt = (action: () => void) => {
+      try { action(); } catch { failed = true; }
+    };
+    attempt(() => { audio.onended = null; });
+    attempt(() => { audio.onerror = null; });
+    attempt(() => { audio.ontimeupdate = null; });
+    attempt(() => audio.pause());
+    attempt(() => audio.removeAttribute("src"));
+    attempt(() => audio.load());
+    if (failed) {
+      this.htmlShutdownUnconfirmed = true;
+      this.outputVolume = 0;
+      try { if (this.outputGain) this.outputGain.gain.value = 0; } catch { /* Silence cannot be confirmed. */ }
+      try { audio.volume = 0; } catch { /* Silence cannot be confirmed. */ }
+      this.htmlStopFailed?.();
+      this.emitClock();
+      return false;
     }
-    // Always resolve a pending playMpeg await so Speaking can clear.
-    finish?.();
-    this.htmlFinish = null;
+    this.htmlShutdownUnconfirmed = false;
+    if (finish) finish();
+    else {
+      this.htmlAudio = null;
+      if (this.htmlUrl) URL.revokeObjectURL(this.htmlUrl);
+      this.htmlUrl = null;
+      this.emitClock();
+    }
+    return true;
   }
 
   /** Hard cut used for barge-in / mic stop / Speak cancel. */
-  interrupt() {
+  interrupt(): boolean {
     this.stop();
-    this.stopHtmlAudio();
+    const stopped = this.stopHtmlAudio();
     this.emitClock();
+    return stopped;
   }
 }
 

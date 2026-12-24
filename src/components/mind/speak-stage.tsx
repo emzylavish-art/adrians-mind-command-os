@@ -122,10 +122,10 @@ export function SpeakStage(props: {
   onSelectModel?: (id: string) => void;
   selectedInputProvider?: string;
   selectedOutputProvider?: string;
-  onStopSelected?: () => void;
+  onStopSelected?: () => boolean | void;
   onStopCapture?: () => boolean;
   onCleanupFailure?: () => void;
-  onOutputSettings?: (muted: boolean, volume: number) => void;
+  onOutputSettings?: (muted: boolean, volume: number) => boolean | void;
   onVoice: (voice: XaiBuiltinVoice) => void;
   playbackPaused?: boolean;
   micMuted: boolean;
@@ -184,6 +184,7 @@ export function SpeakStage(props: {
   const speechCutReason = useRef<"owner" | "tab" | null>(null);
   const tabReviewRef = useRef(false);
   const [tabReview, setTabReview] = useState(false);
+  const [audioStopPending, setAudioStopPending] = useState(() => sharedAudioOutput.recordedAudioShutdownUnconfirmed);
   const haltedRef = useRef(Boolean(props.halted));
   haltedRef.current = Boolean(props.halted);
   const previousHalted = useRef(Boolean(props.halted));
@@ -195,8 +196,9 @@ export function SpeakStage(props: {
     callGeneration.current++;
     mediaGeneration.current++;
     let cleanupFailed = false;
-    for (const stop of [stopVideo, () => sharedAudioOutput.interrupt(), () => props.onStopSelected?.(), () => window.speechSynthesis?.cancel()]) {
-      try { stop(); } catch { cleanupFailed = true; }
+    const stops: Array<() => boolean | void> = [stopVideo, () => sharedAudioOutput.interrupt(), () => props.onStopSelected?.(), () => window.speechSynthesis?.cancel()];
+    for (const stop of stops) {
+      try { if (stop() === false) cleanupFailed = true; } catch { cleanupFailed = true; }
     }
     if (reason === "tab") {
       try { if (props.onStopCapture ? !props.onStopCapture() : props.live || connecting) cleanupFailed = true; } catch { cleanupFailed = true; }
@@ -208,6 +210,7 @@ export function SpeakStage(props: {
       if (!props.onEmergencyStop) stopRequestFailed = true;
       else try { props.onEmergencyStop(); } catch { stopRequestFailed = true; }
     }
+    if (sharedAudioOutput.recordedAudioShutdownUnconfirmed) setAudioStopPending(true);
     if (cleanupFailed || stopRequestFailed) { tabReviewRef.current = true; setTabReview(true); }
     if (stopRequestFailed && !haltedRef.current) speechCutReason.current = "tab";
     setNotice(reason === "tab"
@@ -260,6 +263,7 @@ export function SpeakStage(props: {
 
   useEffect(() => {
     if (!props.open) return;
+    setAudioStopPending(sharedAudioOutput.recordedAudioShutdownUnconfirmed);
     setVoice(readStoredVoiceChoice(preferenceStorage));
     const saved = preferenceStorage.getItem("adrian-speak-rate");
     if (saved === "slow" || saved === "natural" || saved === "brisk") setRate(saved);
@@ -273,7 +277,11 @@ export function SpeakStage(props: {
 
   useEffect(() => {
     if (!props.open) return;
-    props.onOutputSettings?.(speakerMuted, volume / 100);
+    const stopped = props.onOutputSettings?.(speakerMuted, volume / 100);
+    if (stopped === false) {
+      setAudioStopPending(true);
+      setNotice("Recorded audio shutdown could not be confirmed. Check your device audio before continuing.");
+    }
     sharedAudioOutput.setOutputVolume(speakerMuted ? 0 : volume / 100);
     sharedAudioOutput.setPcmRate(rate === "slow" ? 0.85 : rate === "brisk" ? 1.15 : 1);
   }, [props.open, speakerMuted, volume, rate]);
@@ -334,7 +342,7 @@ export function SpeakStage(props: {
       setSpeakerMuted(false);
       speakerMutedRef.current = false;
       outputGeneration.current++;
-      try { props.onStopSelected?.(); } catch { cleanupFailed = true; }
+      try { if (props.onStopSelected?.() === false) cleanupFailed = true; } catch { cleanupFailed = true; }
       if (cleanupFailed) props.onCleanupFailure?.();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
@@ -393,6 +401,15 @@ export function SpeakStage(props: {
     }
   }
 
+  function stopSelectedForTransition(): boolean {
+    try {
+      if (props.onStopSelected?.() !== false && !sharedAudioOutput.recordedAudioShutdownUnconfirmed) return true;
+    } catch { /* Report the uncertain stop below. */ }
+    setAudioStopPending(true);
+    setNotice("Recorded audio shutdown could not be confirmed. Check your device audio and retry shutdown first.");
+    return false;
+  }
+
   async function startLive() {
     if (props.freeOnly) { setNotice("Free-only mode keeps xAI realtime voice off."); return; }
     if (!props.signedIn) { props.onSignIn(); return; }
@@ -401,7 +418,7 @@ export function SpeakStage(props: {
     setNotice(null);
     setConnecting(true);
     try {
-      props.onStopSelected?.();
+      if (!stopSelectedForTransition()) return;
       await sharedAudioOutput.preparePlayback();
       if (generation === callGeneration.current && openRef.current && !speechCutRef.current) await props.onLive();
     } catch {
@@ -417,7 +434,7 @@ export function SpeakStage(props: {
     const generation = mediaGeneration.current;
     setRecordingPending(true);
     try {
-      props.onStopSelected?.();
+      if (!stopSelectedForTransition()) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!openRef.current || generation !== mediaGeneration.current) {
         stream.getTracks().forEach((track) => track.stop());
@@ -466,12 +483,31 @@ export function SpeakStage(props: {
 
   function chooseVolume(next: number) {
     const level = Math.min(100, Math.max(0, next));
-    if (speechCutRef.current && level > volume) { setNotice("Media shutdown is unconfirmed. Check your devices before raising volume."); return; }
+    if ((speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed) && level > volume) { setNotice("Media shutdown is unconfirmed. Check your devices before raising volume."); return; }
     setVolume(level);
     sharedAudioOutput.setOutputVolume(speakerMutedRef.current ? 0 : level / 100);
-    props.onOutputSettings?.(speakerMutedRef.current, level / 100);
+    const stopped = props.onOutputSettings?.(speakerMutedRef.current, level / 100);
+    if (stopped === false) { setAudioStopPending(true); setNotice("Recorded audio shutdown could not be confirmed. Check your device audio before continuing."); return; }
     try { preferenceStorage.setItem("adrian-speak-volume", String(level)); } catch { /* private mode */ }
     setNotice(level === 0 ? "Speaker volume is set to zero. Live audio may continue silently and resume if volume is raised." : speakerMutedRef.current ? `Speaker volume is set to ${level}; output remains muted.` : `Speaker volume is ${level}.`);
+  }
+
+  function retryRecordedAudioStop() {
+    if (!sharedAudioOutput.stopHtmlAudio()) {
+      setAudioStopPending(true);
+      setNotice("Recorded audio shutdown is still unconfirmed. Check your device audio and retry.");
+      return;
+    }
+    setAudioStopPending(false);
+    setNotice("Audio cleanup was requested again. Check your device; this does not prove physical silence.");
+  }
+
+  function recordedAudioRecovery() {
+    if (!audioStopPending) return null;
+    return <section className="rounded-panel border border-warning p-3 text-sm" aria-label="Recorded audio recovery">
+      <p>Recorded audio shutdown is unconfirmed. Check your device audio before continuing.</p>
+      <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={retryRecordedAudioStop}>Retry audio shutdown</button>
+    </section>;
   }
 
   function chooseActivation(next: ActivationId) {
@@ -489,12 +525,13 @@ export function SpeakStage(props: {
 
   function toggleSpeaker() {
     const next = !speakerMuted;
-    if (!next && speechCutRef.current) { setNotice("Media shutdown is unconfirmed. Check your devices before unmuting."); return; }
+    if (!next && (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed)) { setNotice("Media shutdown is unconfirmed. Check your devices before unmuting."); return; }
     speakerMutedRef.current = next;
     if (next) outputGeneration.current++;
     setSpeakerMuted(next);
     sharedAudioOutput.setOutputVolume(next ? 0 : volume / 100);
-    props.onOutputSettings?.(next, volume / 100);
+    const stopped = props.onOutputSettings?.(next, volume / 100);
+    if (stopped === false) { setAudioStopPending(true); setNotice("Recorded audio shutdown could not be confirmed. Check your device audio before continuing."); return; }
     if (next && !props.onOutputSettings) props.onStopSelected?.();
     if (next) {
       try { window.speechSynthesis?.cancel(); }
@@ -506,7 +543,7 @@ export function SpeakStage(props: {
   async function ask() {
     const submitted = line;
     const text = submitted.trim() || (props.attachments?.length ? "Describe the attached image." : "");
-    if (!text || !props.onAsk || asking || props.selectedBusy || props.halted || speechCutRef.current) return;
+    if (!text || !props.onAsk || asking || props.selectedBusy || props.halted || speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed) return;
     if (!props.signedIn) { props.onSignIn(); return; }
     const generation = callGeneration.current, output = outputGeneration.current;
     const isCurrent = () => openRef.current && generation === callGeneration.current && !speechCutRef.current;
@@ -607,7 +644,7 @@ export function SpeakStage(props: {
             </div>
           </section>
         ) : null}
-        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) props.onStopSelected?.(); else if (speechCutRef.current) return; else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
+        {!props.live && props.onSelectedSpeak && <button type="button" className="speak-call__place" disabled={!props.selectedBusy && (props.freeOnly || props.halted || tabReview || audioStopPending || connecting || recordingPending || props.recording || asking)} onClick={() => { if (props.selectedBusy) stopSelectedForTransition(); else if (speechCutRef.current || sharedAudioOutput.recordedAudioShutdownUnconfirmed) return; else if (!props.signedIn) props.onSignIn(); else { setReply(""); setShowTranscript(true); void props.onSelectedSpeak?.(); } }}>{props.selectedBusy ? "Stop selected voice turn" : "Speak with chat model"}</button>}
         <label className="mx-auto mt-3 flex max-w-md flex-wrap items-center justify-center gap-2 text-sm">Read-aloud speed
           <select aria-label="Read-aloud speed" className="min-h-11 rounded-panel border border-line bg-bg px-2 text-fg" value={readAloudRate} onChange={(event) => {
             const next = event.target.value;
@@ -617,13 +654,14 @@ export function SpeakStage(props: {
           <span className="text-xs text-muted">Until Speak closes. Recorded replies only; browser speech changes on the next reply and may limit speed. Live calls are unchanged.</span>
         </label>
         {!props.live && props.selectedRoute && <p className="speak-call__transcript">{props.selectedRoute}. One recorded turn uses these selected stages. Playback and transcription are reported separately.</p>}
-        {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
+        {!props.live && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || audioStopPending || props.selectedBusy || connecting || recordingPending || props.recording || asking} onClick={() => void startLive()}>{!props.signedIn ? "Sign in for xAI realtime" : connecting ? "Connecting to xAI…" : "Start xAI realtime"}</button>}
         {props.answerReceipt && <p className="speak-call__transcript">Answer from {props.answerReceipt}</p>}
         {props.callError && <p className="speak-call__transcript" role="alert">{props.callError}</p>}
         {props.recovery && <div className="speak-call__transcript" data-testid="speak-stage-recovery">
           {notice !== props.recovery.message && <p role="status">{props.recovery.message}</p>}
           {props.recovery.retry && <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" disabled={props.halted || tabReview || props.selectedBusy || asking || (props.recovery.needsSpeaker && (speakerMuted || volume === 0))} onClick={() => { if (speechCutRef.current) return; setNotice(null); props.recovery?.retry?.(); }}>{props.recovery.retryLabel}</button>}
         </div>}
+        {!settingsOpen && recordedAudioRecovery()}
         {notice && !settingsOpen && <p className="speak-call__transcript" data-testid="speak-speech-cut" role="status">{notice}</p>}
         {tabReview && !props.halted && speechCutReason.current === "tab" && <button type="button" className="min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => {
           if (haltedRef.current || speechCutReason.current !== "tab") return;
@@ -647,7 +685,7 @@ export function SpeakStage(props: {
       <form className="speak-call__bar" onSubmit={(event) => { event.preventDefault(); void ask(); }}>
         <button type="button" aria-label="Add a file" onClick={() => fileRef.current?.click()}><Plus /></button>
         <input aria-label="Ask Anything" placeholder="Ask Anything" value={line} onChange={(event) => setLine(event.target.value)} />
-        {(line.trim() || attachedNames.length > 0) && <button type="submit" aria-label="Send to Adrian" disabled={asking || props.selectedBusy || props.halted || tabReview}><ArrowUp /></button>}
+        {(line.trim() || attachedNames.length > 0) && <button type="submit" aria-label="Send to Adrian" disabled={asking || props.selectedBusy || props.halted || tabReview || audioStopPending}><ArrowUp /></button>}
         <button type="button" className="speak-call__end" aria-label="End call" onClick={endCall}><PhoneOff /></button>
       </form>
       {attachedNames.length > 0 ? (
@@ -667,6 +705,7 @@ export function SpeakStage(props: {
             <button ref={closeSettingsButton} type="button" aria-label="Close voice settings" onClick={closeSettings}><X /></button>
             <h2>Voice settings</h2>
           </header>
+          {recordedAudioRecovery()}
           {notice && <p className="sticky top-0 z-10 rounded-panel bg-surface p-2 text-sm" role="status" data-testid="speak-settings-notice">{notice}</p>}
           <button type="button" className="speak-sheet__voice" onClick={() => chooseVoice(VOICES[(VOICES.findIndex((item) => item.id === voice) + 1) % VOICES.length].id)}>
             <span>xAI voice</span>
