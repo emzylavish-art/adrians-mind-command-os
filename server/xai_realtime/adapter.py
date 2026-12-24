@@ -34,8 +34,18 @@ STT_PARTIAL = (
 STT_FINAL = "conversation.item.input_audio_transcription.completed"
 
 
+def _to_finite_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return _to_finite_float(value) is not None
 
 
 def decide_barge_in_cutoff(
@@ -48,10 +58,13 @@ def decide_barge_in_cutoff(
     """Python port of decideBargeInCutoff (same order of checks, same reasons)."""
     if not assistant_playing:
         return {"cut": False, "send_cancel": False, "reason": "idle"}
-    guard_ms = max(0.0, float(echo_guard_ms)) if _is_finite_number(echo_guard_ms) else float(BARGE_IN_ECHO_GUARD_MS)
-    started = float(speaking_started_at_ms) if _is_finite_number(speaking_started_at_ms) else 0.0
+    raw_guard = _to_finite_float(echo_guard_ms)
+    guard_ms = max(0.0, raw_guard) if raw_guard is not None else float(BARGE_IN_ECHO_GUARD_MS)
+    raw_started = _to_finite_float(speaking_started_at_ms)
+    started = raw_started if raw_started is not None else 0.0
     if started > 0:
-        if not _is_finite_number(now_ms) or float(now_ms) - started < guard_ms:
+        now_f = _to_finite_float(now_ms)
+        if now_f is None or now_f - started < guard_ms:
             return {"cut": False, "send_cancel": False, "reason": "echo_guard"}
     if not cancel_allowed:
         return {"cut": False, "send_cancel": False, "reason": "budget_exhausted"}
@@ -85,7 +98,7 @@ class XaiRealtimeAdapter:
             now = self.clock_ms()
         except Exception:
             return None
-        return float(now) if _is_finite_number(now) else None
+        return _to_finite_float(now)
 
     def _mark_speech_end(self) -> None:
         now = self._now_ms()
@@ -113,12 +126,13 @@ class XaiRealtimeAdapter:
         self.announced = False
 
     def _stt_latency(self) -> int:
-        if not _is_finite_number(self.speech_end_ms):
+        start = _to_finite_float(self.speech_end_ms)
+        if start is None:
             return 0
         now = self._now_ms()
         if now is None:
             return 0
-        delta = now - self.speech_end_ms
+        delta = now - start
         if not math.isfinite(delta) or delta <= 0.0:
             return 0
         return int(delta)
@@ -177,8 +191,9 @@ class XaiRealtimeAdapter:
                     now = self._now_ms()
                     self.speaking_started_at_ms = now
                     self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
-                    if self._await_first_audio and _is_finite_number(self.speech_end_ms) and now is not None:
-                        delta = now - self.speech_end_ms
+                    start = _to_finite_float(self.speech_end_ms)
+                    if self._await_first_audio and start is not None and now is not None:
+                        delta = now - start
                         if math.isfinite(delta):
                             self.v2v_ms.append(max(0, int(delta)))
                     self._await_first_audio = False
@@ -235,6 +250,6 @@ if __name__ == "__main__":
     ap.add_argument("--dry-construct", action="store_true")
     if ap.parse_args().dry_construct:
         r = dry_construct()
-        print(json.dumps(r, indent=2))
+        print(json.dumps(r, indent=2, allow_nan=False))
         sys.exit(0 if r["ok"] else 1)
     ap.print_help()

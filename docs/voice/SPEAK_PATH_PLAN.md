@@ -3542,3 +3542,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 432.1 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.2 ms).
 - **Honest scope note**: Cycle 559 tests run locally on Python `server/pipecat/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.7% < 90%; not pushed).
+
+### Cycle 560 (2026-12-24) — Harden xAI Realtime Adapter, Dry-Construct Gate & Probe Common Helpers
+- **Fixes**:
+  1. `server/xai_realtime/adapter.py`:
+     - Added `_to_finite_float()` (rejecting `bool`, catching `OverflowError` on arbitrary-precision huge `int` such as `10**400`, and requiring `math.isfinite()`), backed `_is_finite_number()` by it, and wired it into `decide_barge_in_cutoff()`, `XaiRealtimeAdapter._now_ms()`, `_stt_latency()`, and `on_server_message()` v2v delta calculation.
+     - Enforced `allow_nan=False` in `__main__` JSON output.
+  2. `scripts/voice/dry_construct_all.py`:
+     - Hardened `_normalize_modes()` to reject `str`/`bytes` and non-iterables with `ValueError` instead of iterating characters or raising `TypeError`.
+     - Validated `path` type (`Path | str`) in `_load()` and clamped `elapsed_ms` to `>= 0.0`.
+  3. `scripts/voice/probes/_common.py`:
+     - Validated non-`str` `raw` in `voice_base()`, non-`str` inputs in `redact_secret()`, non-`dict` / empty-key `timings_ms` in `_validate_timings()`, `str`/`bytes`/non-iterable `samples` in `summarize_ms()`, and non-empty `str` `probe` names in `skip()`, `ok()`, and `fail()`.
+     - Hardened `timed_http()` to reject non-`str`/CRLF `url`, non-`dict` or non-`str` `headers`, non-bytes-like or released `memoryview` `body`, and clamped elapsed timing to `>= 0.0`.
+- **Tests**:
+  - Added `test_cycle560_adapter_huge_int_overflow_guards` (`server/xai_realtime/test_adapter.py`), `test_cycle560_dry_construct_all_rejects_str_bytes_non_iterable_and_bad_path` (`scripts/voice/probes/test_dry_construct_and_ws_probes.py`), and `test_cycle560_common_input_and_buffer_guards` (`scripts/voice/probes/test_core_probes.py`).
+  - Targeted suites (`test_adapter.py` + `test_core_probes.py` + `test_dry_construct_and_ws_probes.py`): **36/36 passed in 0.49 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 450.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.0 ms).
+- **Honest scope note**: Cycle 560 tests run locally on Python unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 21.1% < 90%; not pushed).
+

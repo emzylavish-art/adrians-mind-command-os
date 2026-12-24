@@ -18,6 +18,8 @@ DEFAULT_VOICE_BASE_URL = "https://api.x.ai"
 
 def voice_base(raw: str | None = None) -> str:
     """Return validated, trailing-slash-free voice API base URL."""
+    if raw is not None and not isinstance(raw, str):
+        raise ValueError(f"invalid XAI_VOICE_BASE URL: {raw!r}")
     val = (os.environ.get("XAI_VOICE_BASE", "") if raw is None else raw).strip()
     if not val:
         return DEFAULT_VOICE_BASE_URL
@@ -45,12 +47,13 @@ def key_present() -> bool:
     return bool(os.environ.get(KEY_ENV, "").strip())
 
 
-def redact_secret(text: str) -> str:
+def redact_secret(text: Any) -> str:
     """Ensure the configured API key never appears in probe output."""
+    s = text if isinstance(text, str) else str(text)
     key = os.environ.get(KEY_ENV, "").strip()
-    if key and key in text:
-        return text.replace(key, "[REDACTED]")
-    return text
+    if key and key in s:
+        return s.replace(key, "[REDACTED]")
+    return s
 
 
 def _is_finite_number(v: Any) -> bool:
@@ -64,8 +67,12 @@ def _is_finite_number(v: Any) -> bool:
 
 
 def _validate_timings(timings_ms: dict[str, float]) -> dict[str, float]:
+    if not isinstance(timings_ms, dict):
+        raise ValueError(f"timings_ms must be a dict, got {type(timings_ms).__name__}")
     out: dict[str, float] = {}
     for k, v in timings_ms.items():
+        if not isinstance(k, str) or not k.strip():
+            raise ValueError(f"invalid timing key: {k!r}")
         if not _is_finite_number(v) or v < 0:
             raise ValueError(f"invalid timing for {k!r}: {v!r}")
         out[k] = float(v)
@@ -74,8 +81,14 @@ def _validate_timings(timings_ms: dict[str, float]) -> dict[str, float]:
 
 def summarize_ms(samples: Iterable[float]) -> dict[str, Any]:
     """Summarize finite, non-negative millisecond samples without NaN corruption."""
+    if isinstance(samples, (str, bytes)):
+        raise ValueError("samples must be an iterable of numbers, not str/bytes")
+    try:
+        it = iter(samples)
+    except TypeError as e:
+        raise ValueError(f"samples must be iterable, got {type(samples).__name__}") from e
     vals: list[float] = []
-    for s in samples:
+    for s in it:
         if not _is_finite_number(s) or s < 0:
             raise ValueError(f"invalid sample value: {s!r}")
         vals.append(float(s))
@@ -112,7 +125,14 @@ _OK_RESERVED = frozenset({"probe", "status", "timings_ms", "ts_unix_ms"})
 _FAIL_RESERVED = frozenset({"probe", "status", "error", "timings_ms", "ts_unix_ms"})
 
 
+def _validate_probe_name(probe: str) -> str:
+    if not isinstance(probe, str) or not probe.strip():
+        raise ValueError(f"probe must be a non-empty str, got {probe!r}")
+    return probe
+
+
 def skip(probe: str, reason: str, extra: dict[str, Any] | None = None) -> int:
+    probe = _validate_probe_name(probe)
     payload: dict[str, Any] = {
         "probe": probe,
         "status": "SKIPPED",
@@ -125,6 +145,7 @@ def skip(probe: str, reason: str, extra: dict[str, Any] | None = None) -> int:
 
 
 def ok(probe: str, timings_ms: dict[str, float], extra: dict[str, Any] | None = None) -> int:
+    probe = _validate_probe_name(probe)
     payload: dict[str, Any] = {
         "probe": probe,
         "status": "OK",
@@ -142,6 +163,7 @@ def fail(
     timings_ms: dict[str, float] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> int:
+    probe = _validate_probe_name(probe)
     payload: dict[str, Any] = {
         "probe": probe,
         "status": "FAIL",
@@ -168,6 +190,9 @@ def timed_http(
     method = method.strip().upper()
     if not _is_finite_number(timeout) or timeout <= 0:
         raise ValueError(f"invalid timeout: {timeout!r}")
+    if not isinstance(url, str) or not url.strip() or any(c in url for c in ("\r", "\n")):
+        raise ValueError(f"invalid HTTP URL: {url!r}")
+    url = url.strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"invalid HTTP URL: {url!r}")
@@ -177,24 +202,39 @@ def timed_http(
         raise ValueError(f"invalid HTTP URL port: {url!r}") from e
     if port == 0:
         raise ValueError(f"invalid HTTP URL port: {url!r}")
-    req = urllib.request.Request(url, data=body, method=method)
+    if headers is not None and not isinstance(headers, dict):
+        raise ValueError(f"headers must be a dict, got {type(headers).__name__}")
+    req_body: bytes | None = None
+    if body is not None:
+        if isinstance(body, (bytes, bytearray)):
+            req_body = bytes(body)
+        elif isinstance(body, memoryview):
+            try:
+                req_body = body.tobytes()
+            except ValueError as e:
+                raise ValueError(f"invalid request body buffer: {e}") from e
+        else:
+            raise ValueError(f"body must be bytes-like or None, got {type(body).__name__}")
+    req = urllib.request.Request(url, data=req_body, method=method)
     for k, v in (headers or {}).items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise ValueError(f"header names and values must be str, got {k!r}: {v!r}")
         req.add_header(k, v)
     t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
             raw = resp.read(512)
-            elapsed = (time.perf_counter() - t0) * 1000.0
+            elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
             return resp.status, elapsed, redact_secret(raw.decode("utf-8", errors="replace")[:200])
     except urllib.error.HTTPError as e:
-        elapsed = (time.perf_counter() - t0) * 1000.0
+        elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
         try:
             snippet = e.read(200).decode("utf-8", errors="replace")
         except Exception:
             snippet = str(e)
         return e.code, elapsed, redact_secret(snippet)
     except Exception as e:
-        elapsed = (time.perf_counter() - t0) * 1000.0
+        elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
         return -1, elapsed, redact_secret(str(e))
 
 

@@ -301,3 +301,43 @@ def test_cycle552_barge_in_unhashable_mode_and_safe_round_guards():
         with pytest.raises(ValueError):
             barge_in_probe._safe_round(bad_metric)
     assert barge_in_probe._safe_round(1.23456, 3) == 1.235
+
+
+def test_cycle560_common_input_and_buffer_guards(monkeypatch, capsys):
+    for bad_raw in (123, True, ["https://api.x.ai"]):
+        with pytest.raises(ValueError, match="XAI_VOICE_BASE"):
+            _common.voice_base(bad_raw)  # type: ignore[arg-type]
+
+    monkeypatch.setenv(_common.KEY_ENV, "secret-token-xyz")
+    assert _common.redact_secret(RuntimeError("leaked secret-token-xyz")) == "leaked [REDACTED]"
+
+    for bad_timings in ("bad", None, [1.0], {"": 1.0}, {123: 1.0}):
+        with pytest.raises(ValueError):
+            _common._validate_timings(bad_timings)  # type: ignore[arg-type]
+
+    for bad_samples in ("123", b"123", None, 42):
+        with pytest.raises(ValueError, match="samples"):
+            _common.summarize_ms(bad_samples)  # type: ignore[arg-type]
+
+    for bad_probe in ("", "   ", None, 123):
+        with pytest.raises(ValueError, match="probe"):
+            _common.skip(bad_probe, "reason")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="probe"):
+            _common.ok(bad_probe, {})  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="probe"):
+            _common.fail(bad_probe, "err")  # type: ignore[arg-type]
+
+    for bad_url in (None, 123, "https://api.x.ai\r\nX-Inject: 1"):
+        with pytest.raises(ValueError, match="HTTP URL"):
+            _common.timed_http("GET", bad_url)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="headers"):
+        _common.timed_http("GET", "https://api.x.ai/v1/models", headers="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="header names"):
+        _common.timed_http("GET", "https://api.x.ai/v1/models", headers={"X-Num": 1})  # type: ignore[dict-item]
+    with pytest.raises(ValueError, match="body"):
+        _common.timed_http("POST", "https://api.x.ai/v1/models", body="not-bytes")  # type: ignore[arg-type]
+    mv = memoryview(bytearray(b"abc"))
+    mv.release()
+    with pytest.raises(ValueError, match="body buffer"):
+        _common.timed_http("POST", "https://api.x.ai/v1/models", body=mv)  # type: ignore[arg-type]
+    assert capsys.readouterr().out == ""

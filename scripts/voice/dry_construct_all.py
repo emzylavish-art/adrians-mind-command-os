@@ -33,7 +33,11 @@ ENV = {"whisper_loop_fast": {"VS_WHISPER_STT": "faster", "VS_WHISPER_LOOP_PROFIL
 EXPECT_MODE = {"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"}
 
 
-def _load(mode: str, path: Path):
+def _load(mode: str, path: Path | str):
+    if isinstance(path, str):
+        path = Path(path)
+    elif not isinstance(path, Path):
+        raise ValueError(f"mode {mode!r} path must be a Path or str, got {type(path).__name__}")
     if not path.is_file():
         raise FileNotFoundError(f"mode {mode!r} module not found: {path}")
     for p in (str(path.parent), str(SERVER / "speak_state")):
@@ -48,11 +52,17 @@ def _load(mode: str, path: Path):
 
 
 def _normalize_modes(modes: list[str]) -> list[str]:
-    if not modes:
+    if isinstance(modes, (str, bytes)):
+        raise ValueError("modes must be a non-empty sequence of mode names, not str/bytes")
+    try:
+        items = list(modes)
+    except TypeError as e:
+        raise ValueError(f"modes must be a non-empty iterable, got {type(modes).__name__}") from e
+    if not items:
         raise ValueError("modes must be non-empty")
     deduped: list[str] = []
     seen: set[str] = set()
-    for m in modes:
+    for m in items:
         if not isinstance(m, str) or m not in MODES:
             raise ValueError(f"unknown mode: {m!r}")
         if m not in seen:
@@ -71,7 +81,7 @@ def run(modes: list[str]) -> dict:
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 r = _load(m, MODES[m]).dry_construct()
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            elapsed_ms = max(0.0, round((time.perf_counter() - t0) * 1000, 1))
             if not isinstance(r, dict):
                 results[m] = {
                     "ok": False,
@@ -113,7 +123,7 @@ def run(modes: list[str]) -> dict:
             results[m] = {
                 "ok": False,
                 "error": f"{type(e).__name__}: {e}",
-                "ms": round((time.perf_counter() - t0) * 1000, 1),
+                "ms": max(0.0, round((time.perf_counter() - t0) * 1000, 1)),
             }
         finally:
             for k, v in saved.items():

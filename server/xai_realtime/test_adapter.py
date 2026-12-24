@@ -285,3 +285,35 @@ def test_adapter_validates_callbacks_handles_raising_clock_and_overflow_delta():
     assert ev2[-1] == {"type": "stt.final", "text": "huge", "latency_ms": 0}
     a_ovf.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r-ovf"})
     assert a_ovf.v2v_ms == []
+
+
+def test_cycle560_adapter_huge_int_overflow_guards():
+    from adapter import _is_finite_number, _to_finite_float
+
+    huge = 10**400
+    assert _to_finite_float(huge) is None
+    assert _is_finite_number(huge) is False
+    assert _is_finite_number(True) is False
+    assert _is_finite_number(False) is False
+
+    # Huge arbitrary-precision ints must not raise OverflowError in decide_barge_in_cutoff
+    d_guard = decide_barge_in_cutoff(True, 1000.0, 1500.0, True, echo_guard_ms=huge)  # type: ignore[arg-type]
+    assert d_guard == {"cut": True, "send_cancel": True, "reason": "speech_started"}
+    d_started = decide_barge_in_cutoff(True, huge, 1500.0, True)  # type: ignore[arg-type]
+    assert d_started == {"cut": True, "send_cancel": True, "reason": "speech_started"}
+    d_now = decide_barge_in_cutoff(True, 1000.0, huge, True)  # type: ignore[arg-type]
+    assert d_now == {"cut": False, "send_cancel": False, "reason": "echo_guard"}
+
+    # Clock returning 10**400 and mutated huge speech_end_ms must not raise OverflowError
+    ev: list[dict] = []
+    tick: list[object] = [huge]
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: tick[0])  # type: ignore[arg-type]
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    assert a.speech_end_ms is None
+    a.speech_end_ms = huge  # type: ignore[assignment]
+    a._await_first_audio = True
+    tick[0] = 2000.0
+    a.on_server_message({"type": STT_FINAL_T, "transcript": "overflow-safe"})
+    assert ev[-1] == {"type": "stt.final", "text": "overflow-safe", "latency_ms": 0}
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r-huge"})
+    assert a.v2v_ms == []

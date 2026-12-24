@@ -185,3 +185,12 @@ def test_dry_construct_all_non_json_result_fails_mode(monkeypatch):
         dca, "_load", lambda m, p: types.SimpleNamespace(dry_construct=lambda: {"ok": True, "mode": "pipecat"})
     )
     assert dca.run(["pipecat"])["ok"] is True
+
+
+def test_cycle560_dry_construct_all_rejects_str_bytes_non_iterable_and_bad_path():
+    dca = _load_mod("test_dca_cycle560", "scripts/voice/dry_construct_all.py")
+    for bad in ("pipecat", b"pipecat", None, 123, True):
+        with pytest.raises(ValueError, match="modes must be"):
+            dca.run(bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Path or str"):
+        dca._load("pipecat", 123)  # type: ignore[arg-type]
