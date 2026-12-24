@@ -64,6 +64,10 @@ class XaiRealtimeAdapter:
 
     def __init__(self, emit: Callable[[dict[str, Any]], None],
                  clock_ms: Callable[[], float] = lambda: time.monotonic() * 1000):
+        if not callable(emit):
+            raise ValueError("emit must be callable")
+        if not callable(clock_ms):
+            raise ValueError("clock_ms must be callable")
         self.emit = emit
         self.clock_ms = clock_ms
         self.utterance_seq = 0
@@ -77,7 +81,10 @@ class XaiRealtimeAdapter:
         self.bus_cancels = 0
 
     def _now_ms(self) -> Optional[float]:
-        now = self.clock_ms()
+        try:
+            now = self.clock_ms()
+        except Exception:
+            return None
         return float(now) if _is_finite_number(now) else None
 
     def _mark_speech_end(self) -> None:
@@ -111,7 +118,10 @@ class XaiRealtimeAdapter:
         now = self._now_ms()
         if now is None:
             return 0
-        return max(0, int(now - self.speech_end_ms))
+        delta = now - self.speech_end_ms
+        if not math.isfinite(delta) or delta <= 0.0:
+            return 0
+        return int(delta)
 
     def _end_utterance(self) -> None:
         if self.utterance_id:
@@ -168,7 +178,9 @@ class XaiRealtimeAdapter:
                     self.speaking_started_at_ms = now
                     self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
                     if self._await_first_audio and _is_finite_number(self.speech_end_ms) and now is not None:
-                        self.v2v_ms.append(max(0, int(now - self.speech_end_ms)))
+                        delta = now - self.speech_end_ms
+                        if math.isfinite(delta):
+                            self.v2v_ms.append(max(0, int(delta)))
                     self._await_first_audio = False
                 self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
         elif t == "response.done":

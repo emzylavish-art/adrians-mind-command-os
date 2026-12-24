@@ -272,6 +272,21 @@ def test_empty_audio_frame_and_raising_clock_and_callable_validation():
             pass
 
 
+def test_bargein_trims_utterance_id_and_rejects_non_string():
+    st = BridgeState()
+    assert st.frame_to_inbound(TTSStartedFrame(context_id="utt-trim")) == {
+        "type": "tts.start",
+        "utterance_id": "utt-trim",
+    }
+    assert st.on_speak_event({"type": "bargein", "tts_utterance_id": 99}) is None
+    assert st.stale_bargeins == 1
+    assert st.utterance_id == "utt-trim"
+
+    fr = st.on_speak_event({"type": "bargein", "tts_utterance_id": "  utt-trim  "})
+    assert isinstance(fr, InterruptionFrame)
+    assert st.utterance_id is None
+
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

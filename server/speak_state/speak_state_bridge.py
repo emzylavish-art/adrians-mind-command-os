@@ -134,7 +134,7 @@ class BridgeState:
             return None
         if t == "bargein":
             target = event.get("tts_utterance_id")
-            if target is not None and target != self.utterance_id:
+            if target is not None and (not isinstance(target, str) or target.strip() != self.utterance_id):
                 # Stale barge-in for an utterance that already ended or was replaced:
                 # ignore it so it cannot cut a newer reply.
                 self.stale_bargeins += 1

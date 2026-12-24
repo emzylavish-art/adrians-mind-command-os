@@ -63,7 +63,8 @@ class EchoGuard:
 
     def push_playback(self, pcm: bytes | bytearray | memoryview | np.ndarray) -> None:
         if isinstance(pcm, (bytes, bytearray, memoryview)):
-            mv = memoryview(pcm)
+            raw_mv = memoryview(pcm)
+            mv = raw_mv.cast("B") if raw_mv.c_contiguous else memoryview(raw_mv.tobytes())
             even_len = len(mv) - (len(mv) % 2)
             if even_len == 0:
                 return
@@ -160,13 +161,21 @@ class NlmsEchoGuard:
             ei = mic[i] - w @ buf; eb[i] = ei
             e[i] = mic[i] - wf @ buf if dual else ei
             if self.adapt:
-                w += (mu * ei / (buf @ buf + self.delta)) * buf
+                denom = float(buf @ buf) + self.delta
+                if math.isfinite(ei) and math.isfinite(denom) and denom > 0.0:
+                    step = mu * ei / denom
+                    if math.isfinite(step):
+                        upd = w + step * buf
+                        if np.all(np.isfinite(upd)):
+                            w[:] = upd
         k = min(n, self.win)
         self.mic_hist = np.concatenate([self.mic_hist, mic[-k:]])[-self.win:]
         self.res_hist = np.concatenate([self.res_hist, e[-k:]])[-self.win:]
         self.bg_hist = np.concatenate([self.bg_hist, eb[-k:]])[-self.win:]
         if dual:
             em, ebg, efg = (float(h @ h) for h in (self.mic_hist, self.bg_hist, self.res_hist))
+            if not (math.isfinite(em) and math.isfinite(ebg) and math.isfinite(efg)):
+                return e
             better = ebg < self.copy_ratio * efg  # background clearly beats the output filter
             if self.copy_erle is not None:
                 better = better or (ebg < efg and ebg < self.copy_erle * em)
@@ -284,17 +293,24 @@ class MdfEchoGuard:
             Y_fg = Y_bg
             ef = eb
 
-        if self.adapt and float(x @ x) >= self.ref_floor_e:
+        ref_block_e = float(x @ x)
+        if self.adapt and math.isfinite(ref_block_e) and ref_block_e >= self.ref_floor_e:
             S_xx = np.sum(self.X_hist.real ** 2 + self.X_hist.imag ** 2, axis=0)
-            self.psd = self.psd_beta * self.psd + (1.0 - self.psd_beta) * S_xx
-            E = np.fft.rfft(np.concatenate([np.zeros(B), eb]), n=N)
-            denom = np.maximum(self.psd, S_xx) + self.delta
-            # Shadow filter always adapts at full speed; foreground dual-filter guard protects
-            # output during double-talk and restores shadow from foreground on divergence.
-            step = (self.mu * E) / denom
-            dW = step[None, :] * np.conj(self.X_hist)
-            dw_t = np.fft.irfft(dW, n=N, axis=1)[:, :B]
-            self.W += np.fft.rfft(dw_t, n=N, axis=1)
+            if np.all(np.isfinite(S_xx)):
+                new_psd = self.psd_beta * self.psd + (1.0 - self.psd_beta) * S_xx
+                E = np.fft.rfft(np.concatenate([np.zeros(B), eb]), n=N)
+                denom = np.maximum(new_psd, S_xx) + self.delta
+                if np.all(np.isfinite(denom)) and np.all(np.isfinite(E)):
+                    self.psd = new_psd
+                    # Shadow filter always adapts at full speed; foreground dual-filter guard protects
+                    # output during double-talk and restores shadow from foreground on divergence.
+                    step = (self.mu * E) / denom
+                    dW = step[None, :] * np.conj(self.X_hist)
+                    if np.all(np.isfinite(dW)):
+                        dw_t = np.fft.irfft(dW, n=N, axis=1)[:, :B]
+                        upd = self.W + np.fft.rfft(dw_t, n=N, axis=1)
+                        if np.all(np.isfinite(upd)):
+                            self.W = upd
 
         out = ef
         if self.postfilter > 0.0:
@@ -355,6 +371,9 @@ class MdfEchoGuard:
         self.bg_hist = np.concatenate([self.bg_hist, eb[-k:]])[-self.win:]
         if self.dual:
             em, ebg, efg = (float(h @ h) for h in (self.mic_hist, self.bg_hist, self.res_hist))
+            ref_e = float(ref @ ref)
+            if not (math.isfinite(em) and math.isfinite(ebg) and math.isfinite(efg)):
+                return out
             floor_e = self.win * (50.0 ** 2)
             better = ebg < self.copy_ratio * efg
             if self.copy_erle is not None:
@@ -367,7 +386,7 @@ class MdfEchoGuard:
                 self.W[:] = self.Wf
                 self.bg_hist[:] = self.res_hist
                 self._fg_reset_streak = 0
-            elif (allow_fg_reset and em > floor_e and float(ref @ ref) >= self.ref_floor_e
+            elif (allow_fg_reset and em > floor_e and math.isfinite(ref_e) and ref_e >= self.ref_floor_e
                   and efg > self.fg_reset_ratio * em):
                 self._fg_reset_streak += 1
                 if self._fg_reset_streak >= self.fg_reset_frames:

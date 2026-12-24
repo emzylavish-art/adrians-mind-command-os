@@ -204,3 +204,32 @@ def test_turn_gate_sanitizes_config_and_ignores_blank_finals(monkeypatch):
         assert g2.cancelled_replies == 0
 
     asyncio.run(run())
+
+
+def test_turn_gate_handles_non_dict_interruption_metadata(monkeypatch):
+    from pipecat.frames.frames import InterruptionFrame
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=50, mode="hold")
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g.push_frame = push
+        await g.process_frame(_tf("keep me"), D)
+        assert g._held == ["keep me"]
+
+        bad = InterruptionFrame()
+        bad.metadata = "not-a-dict"  # type: ignore[assignment]
+        await g.process_frame(bad, D)
+        assert g._held == ["keep me"]
+        assert any(isinstance(f, InterruptionFrame) for f in out)
+
+        disc = InterruptionFrame()
+        disc.metadata = {"source": "disconnect"}
+        await g.process_frame(disc, D)
+        assert g._held == []
+
+    asyncio.run(run())

@@ -252,3 +252,36 @@ def test_non_finite_and_backwards_clock_values_never_crash():
     assert ev[-1] == {"type": "stt.final", "text": "skew", "latency_ms": 0}
     a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "r-skew"})
     assert a.v2v_ms == [0]
+
+
+def test_adapter_validates_callbacks_handles_raising_clock_and_overflow_delta():
+    for fn in (
+        lambda: XaiRealtimeAdapter(emit=None),  # type: ignore[arg-type]
+        lambda: XaiRealtimeAdapter(emit=lambda e: None, clock_ms="nope"),  # type: ignore[arg-type]
+    ):
+        try:
+            fn()
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+
+    def broken_clock():
+        raise RuntimeError("clock exploded")
+
+    ev: list[dict] = []
+    a_bad = XaiRealtimeAdapter(emit=ev.append, clock_ms=broken_clock)
+    a_bad.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    assert a_bad.speech_end_ms is None
+    a_bad.on_server_message({"type": STT_FINAL_T, "transcript": "ok"})
+    assert ev[-1] == {"type": "stt.final", "text": "ok", "latency_ms": 0}
+
+    # Overflowing delta (1e308 - (-1e308) == inf) must not raise OverflowError
+    ev2: list[dict] = []
+    tick = [-1e308]
+    a_ovf = XaiRealtimeAdapter(emit=ev2.append, clock_ms=lambda: tick[0])
+    a_ovf.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    tick[0] = 1e308
+    a_ovf.on_server_message({"type": STT_FINAL_T, "transcript": "huge"})
+    assert ev2[-1] == {"type": "stt.final", "text": "huge", "latency_ms": 0}
+    a_ovf.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "r-ovf"})
+    assert a_ovf.v2v_ms == []

@@ -247,3 +247,28 @@ def test_nlms_and_mdf_handle_nan_empty_and_mismatched_lengths():
     out_m = mdf.process(mic_block, short_ref, postfilter_scale=float("nan"))
     assert len(out_m) == mdf.B and np.all(np.isfinite(out_m))
     assert 0.0 <= mdf.residual_ratio() <= 1.0
+
+
+def test_echo_guard_typed_memoryview_and_overflow_inputs_stay_finite():
+    import array
+    from echo_guard import EchoGuard, MdfEchoGuard, NlmsEchoGuard
+
+    g = EchoGuard(ref_ms=100, max_lag_ms=20)
+    pcm_arr = array.array("h", [1000, -1000, 2000, -2000, 3000])
+    g.push_playback(memoryview(pcm_arr))
+    assert np.allclose(g.ref[-5:], np.array([1000, -1000, 2000, -2000, 3000], dtype=np.float32))
+
+    # Huge finite float64 values whose dot products overflow to inf must never poison weights with NaN
+    huge = np.full(320, 1e200, dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        nlms = NlmsEchoGuard(taps_ms=20, window_ms=20, dual=True)
+        out_n = nlms.process(huge, huge)
+        assert len(out_n) == len(huge)
+        assert np.all(np.isfinite(nlms.w)) and np.all(np.isfinite(nlms.wf))
+        assert 0.0 <= nlms.residual_ratio() <= 1.0
+
+        mdf = MdfEchoGuard(taps_ms=40, block_ms=20.0, window_ms=20, dual=True)
+        out_m = mdf.process(huge, huge)
+        assert len(out_m) == len(huge)
+        assert np.all(np.isfinite(mdf.W)) and np.all(np.isfinite(mdf.Wf))
+        assert 0.0 <= mdf.residual_ratio() <= 1.0

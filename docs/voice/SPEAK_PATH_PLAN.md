@@ -3264,3 +3264,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 412.0 ms, `pipecat_ws`: 9.8 ms, `whisper_loop`: 1.7 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 45.4 ms).
 - **Honest scope note**: Cycle 544 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.8% < 90%; not pushed).
+
+### Cycle 545 (20261224T102948Z) — Harden `turn_gate.py`, `echo_guard.py`, `speak_state_bridge.py`, and `xai_realtime/adapter.py` Metadata/Overflow/Clock Guards
+- **Changes**:
+  1. `server/whisper_loop/turn_gate.py`: validated `InterruptionFrame.metadata` with `isinstance(..., dict)` before `.get("source")` so non-dict truthy metadata cannot raise `AttributeError`.
+  2. `server/whisper_loop/echo_guard.py`: cast `memoryview` inputs to byte views in `EchoGuard.push_playback()` (handling typed/non-byte buffers like `array('h')` safely); guarded `NlmsEchoGuard.process()`, `MdfEchoGuard._process_block()`, and `MdfEchoGuard.process()` against float64 dot-product/energy overflow to `inf`/`nan` so huge finite inputs cannot poison adaptive filter weights (`w`, `W`) or dual-filter copy/reset decisions.
+  3. `server/speak_state/speak_state_bridge.py`: aligned `BridgeState.on_speak_event()` barge-in `tts_utterance_id` matching with `XaiRealtimeAdapter` (reject non-string targets as stale and trim string targets with `.strip()`).
+  4. `server/xai_realtime/adapter.py`: added eager `callable(emit)` / `callable(clock_ms)` validation in `XaiRealtimeAdapter.__init__`, caught clock exceptions in `_now_ms()`, and guarded `math.isfinite(delta)` before `int(now - self.speech_end_ms)` in `_stt_latency()` and `v2v_ms` recording to prevent `OverflowError`.
+- **Tests**:
+  - Added 4 regression tests: `test_turn_gate_handles_non_dict_interruption_metadata` (`server/whisper_loop/test_turn_gate.py`), `test_echo_guard_typed_memoryview_and_overflow_inputs_stay_finite` (`server/whisper_loop/test_echo_guard.py`), `test_bargein_trims_utterance_id_and_rejects_non_string` (`server/speak_state/test_speak_state_bridge.py`), and `test_adapter_validates_callbacks_handles_raising_clock_and_overflow_delta` (`server/xai_realtime/test_adapter.py`).
+  - Targeted 4-file suite: **46/46 passed in 2.68 s**.
+  - Full `server/` suite (`server/pipecat/ server/whisper_loop/ server/xai_realtime/ server/speak_state/ --ignore=server/pipecat/.venv`): **266/266 passed in 75.19 s** (0 failures).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 402.2 ms, `pipecat_ws`: 9.7 ms, `whisper_loop`: 1.7 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.1 ms).
+- **Honest scope note**: Cycle 545 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 18% < 90%; not pushed).

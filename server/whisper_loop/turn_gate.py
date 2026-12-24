@@ -87,7 +87,8 @@ class TurnGate(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
-            if (getattr(frame, "metadata", None) or {}).get("source") == "disconnect":
+            meta = getattr(frame, "metadata", None)
+            if isinstance(meta, dict) and meta.get("source") == "disconnect":
                 self.reset()
             await self.push_frame(frame, direction)
             return
