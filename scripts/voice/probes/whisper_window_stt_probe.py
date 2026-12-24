@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""faster-whisper tiny.en per-call cost vs encoder window (chunk_length), no key, no network.
+"""Benchmark faster-whisper chunk_length values on a recorded clip (no key, no network).
 
-Transcribes fixtures/audio/probe_clip_24k.pcm (4.5 s, resampled to 16 kHz in memory) with
-the same settings as FasterWhisperSTT (int8, CPU, beam 1, no VAD) at chunk_length 30 (default
-Whisper window), 10, 6 and 5 s. Model preloaded, 1 warm-up per setting, VS_WINDOW_RUNS runs
-each. Reports wall time per call and the transcript so quality loss is visible.
+Compares chunk_length=30 (default, full 30 s Whisper window), 10, 6 and 5 s.
+Model preloaded, 1 warm-up per setting, VS_WINDOW_RUNS runs each.
+Reports wall time per call and the transcript so quality loss is visible.
 Run with server/pipecat/.venv/bin/python.
 """
 from __future__ import annotations
@@ -19,7 +18,24 @@ from _common import fail, ok, skip  # noqa: E402
 PROBE = "whisper_window_stt"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "server/whisper_loop"))
-RUNS = int(os.environ.get("VS_WINDOW_RUNS", "5"))
+CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
+
+
+def _parse_runs(raw: str | None, default: int = 5) -> int:
+    val = default if raw is None else int(raw)
+    if isinstance(val, bool) or val < 1:
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    return val
+
+
+def _load_pcm16(path: str) -> bytes:
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if len(raw) < 2:
+        raise ValueError(f"PCM clip is empty: {path}")
+    return raw
 
 
 def main() -> int:
@@ -27,19 +43,27 @@ def main() -> int:
         from whisper_stt import load_model, to_16k
     except Exception as e:
         return skip(PROBE, f"faster-whisper not importable ({e!r})")
-    audio = to_16k(open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read(), 24000)
+    if not os.path.isfile(CLIP):
+        return skip(PROBE, "probe clip missing; run scripts/voice/make_probe_clip.sh")
+    try:
+        runs = _parse_runs(os.environ.get("VS_WINDOW_RUNS"), default=5)
+        audio = to_16k(_load_pcm16(CLIP), 24000)
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
     out = {}
     try:
         m = load_model()
         for cl in (30, 10, 6, 5):
             ts, text = [], ""
-            for i in range(RUNS + 1):
+            for i in range(runs + 1):
                 t0 = time.perf_counter()
                 segs, _ = m.transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                        condition_on_previous_text=False, chunk_length=cl)
                 text = " ".join(s.text.strip() for s in segs).strip()
                 if i:
                     ts.append((time.perf_counter() - t0) * 1000.0)
+            if not ts:
+                return fail(PROBE, f"no measured runs completed for chunk_length={cl}")
             ts.sort()
             out[f"chunk_{cl}s"] = {"n": len(ts), "p50_ms": round(ts[len(ts) // 2], 1),
                                    "max_ms": round(ts[-1], 1), "transcript": text}

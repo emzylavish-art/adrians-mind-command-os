@@ -3184,3 +3184,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 406.4 ms, `pipecat_ws`: 13.9 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 75.5 ms).
 - **Honest scope note**: Cycle 538 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 16.7% < 90%; not pushed).
+
+
+### Cycle 539 (20261224T085700Z) — Whisper-Loop & Local STT Probes Hardening
+- **Changes**:
+  1. `scripts/voice/probes/local_whisper_stt_probe.py`: added `_parse_runs()` (rejects non-integer/<=0 `VS_WHISPER_RUNS`) and `_load_pcm16_as_16k()` (closes file handle, trims trailing odd byte, rejects empty PCM and invalid `src_sr`, prevents zero-length `audio_s` division-by-zero); added empty `lat` guard.
+  2. `scripts/voice/probes/whisper_loop_local_v2v_probe.py`: added `_parse_runs()` and `_load_pcm16()` with missing-clip `skip()` check and odd-byte/empty-clip guards; filtered non-finite values in `_stats()`; wrapped `scenario()` in `try...finally: feeder.close()` so `feeder.run()` never hangs on error/cancellation.
+  3. `scripts/voice/probes/whisper_loop_pipeline_stt_probe.py`: added `_parse_runs()` and `_load_pcm16()` with missing-clip `skip()` check and odd-byte/empty-clip guards; guarded `stt.transcripts` indexing when empty.
+  4. `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py`: added `_validate_pos_int()` and `_validate_finite()` across `_load_slice_at_sr()`, `_silence()`, `_StreamingEchoPath`, and `run_whisper_loop_hf_profile()`; trimmed trailing odd bytes in clip loader and WS binary receiver; fixed `_StreamingEchoPath.process()` empty-array convolution bug and added finite-sample guard; hardened `finally:` teardown to await cancelled `server_task` via `asyncio.gather(..., return_exceptions=True)`; enabled `allow_nan=False` in JSON output.
+  5. `scripts/voice/probes/whisper_prefix_stt_probe.py`: added `_parse_runs()` and `_load_pcm16()` with missing-clip `skip()` check and odd-byte/empty-clip guards; filtered non-finite values in `_stats()` and checked `is not None and math.isfinite(...)` on `stt_ms`.
+  6. `scripts/voice/probes/whisper_spec_multipause_probe.py`: added `_validate_rate()` (`>= 50 Hz`) and `_load_pcm16()` (missing-file, odd-byte, empty-clip guards); awaited `stt._stale` with `return_exceptions=True`; enabled `allow_nan=False` in JSON output.
+  7. `scripts/voice/probes/whisper_window_stt_probe.py`: added `_parse_runs()` and `_load_pcm16()` with missing-clip `skip()` check and odd-byte/empty-clip guards; added empty `ts` guard per `chunk_length`.
+- **Tests**:
+  - Added `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py` (+5 regression test functions covering all 7 probes); `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/` — **40/40 passed in 0.56 s**.
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 437.2 ms, `pipecat_ws`: 14.9 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 83.6 ms).
+- **Honest scope note**: Cycle 539 tests run locally on Python `scripts/voice/probes/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 16.9% < 90%; not pushed).

@@ -17,6 +17,7 @@ Models preloaded, 1 warm-up run. Run with server/pipecat/.venv/bin/python.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import sys
 import time
@@ -28,13 +29,29 @@ PROBE = "whisper_loop_local_v2v"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 for d in ("server/speak_state", "server/whisper_loop"):
     sys.path.insert(0, os.path.join(ROOT, d))
-RUNS = int(os.environ.get("VS_V2V_RUNS", "5"))
 PACED = os.environ.get("VS_V2V_PACED") == "1"  # feed input at real time (20 ms sleep per 20 ms frame)
 
 
+def _parse_runs(raw: str | None, default: int = 5) -> int:
+    val = default if raw is None else int(raw)
+    if isinstance(val, bool) or val < 1:
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    return val
+
+
+def _load_pcm16(path: str) -> bytes:
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if len(raw) < 2:
+        raise ValueError(f"PCM clip is empty: {path}")
+    return raw
+
+
 def _stats(v):
-    v = sorted(v)
-    return {"n": len(v), "p50_ms": round(v[len(v) // 2], 1), "max_ms": round(v[-1], 1)} if v else {"n": 0}
+    clean = sorted(float(x) for x in v if x is not None and math.isfinite(float(x)))
+    return {"n": len(clean), "p50_ms": round(clean[len(clean) // 2], 1), "max_ms": round(clean[-1], 1)} if clean else {"n": 0}
 
 
 def main() -> int:
@@ -65,7 +82,14 @@ def main() -> int:
         return skip(PROBE, f"pipecat, faster-whisper or piper-tts not importable ({e!r})")
     if not voice_available():
         return skip(PROBE, "Piper voice .models/piper/en_US-lessac-low.onnx missing")
-    pcm = open(os.environ.get("VS_PROBE_PCM") or os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
+    clip_path = os.environ.get("VS_PROBE_PCM") or os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
+    if not os.path.isfile(clip_path):
+        return skip(PROBE, f"probe clip missing: {clip_path}")
+    try:
+        runs = _parse_runs(os.environ.get("VS_V2V_RUNS"), default=5)
+        pcm = _load_pcm16(clip_path)
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
     step = 24000 * 2 * 20 // 1000
 
     async def one(cold=False):
@@ -81,24 +105,26 @@ def main() -> int:
                 frames.append(SleepFrame(sleep=0.02))
 
         async def scenario():
-            for _ in range(12000 if PACED else 4000):
+            try:
+                for _ in range(12000 if PACED else 4000):
+                    if tts.first_audio_t:
+                        break
+                    await asyncio.sleep(0.001)
                 if tts.first_audio_t:
-                    break
-                await asyncio.sleep(0.001)
-            if tts.first_audio_t:
-                await asyncio.sleep(0.15)  # let it speak a little
-                if tts.speaking:
-                    before = tts.chunks_pushed
-                    t0 = time.perf_counter()
-                    feeder.publish({"type": "bargein", "source": "probe"})
-                    for _ in range(4000):
-                        if not tts.speaking:
-                            mark["bargein_ms"] = (time.perf_counter() - t0) * 1000.0
-                            break
-                        await asyncio.sleep(0.0005)
-                    await asyncio.sleep(0.05)
-                    mark["chunks_after"] = tts.chunks_pushed - before
-            feeder.close()
+                    await asyncio.sleep(0.15)  # let it speak a little
+                    if tts.speaking:
+                        before = tts.chunks_pushed
+                        t0 = time.perf_counter()
+                        feeder.publish({"type": "bargein", "source": "probe"})
+                        for _ in range(4000):
+                            if not tts.speaking:
+                                mark["bargein_ms"] = (time.perf_counter() - t0) * 1000.0
+                                break
+                            await asyncio.sleep(0.0005)
+                        await asyncio.sleep(0.05)
+                        mark["chunks_after"] = tts.chunks_pushed - before
+            finally:
+                feeder.close()
 
         stop = VADUserStoppedSpeakingFrame()
         await asyncio.gather(
@@ -126,9 +152,9 @@ def main() -> int:
             t0 = time.perf_counter()
             fn()
             load_ms[name] = round((time.perf_counter() - t0) * 1000.0, 1)
-        allruns = [asyncio.run(one()) for _ in range(RUNS + 1)]
+        allruns = [asyncio.run(one()) for _ in range(runs + 1)]
         first, out = allruns[0], allruns[1:]
-        cold = [asyncio.run(one(cold=True)) for _ in range(RUNS)] if real_llm else []
+        cold = [asyncio.run(one(cold=True)) for _ in range(runs)] if real_llm else []
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     v2v = [r["v2v_ms"] for r in out if "v2v_ms" in r]

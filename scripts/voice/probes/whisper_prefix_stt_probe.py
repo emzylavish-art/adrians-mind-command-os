@@ -11,6 +11,7 @@ Run with server/pipecat/.venv/bin/python.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 
@@ -20,12 +21,29 @@ from _common import fail, ok, skip  # noqa: E402
 PROBE = "whisper_prefix_stt"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "server/whisper_loop"))
-RUNS = int(os.environ.get("VS_PREFIX_RUNS", "5"))
+CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
+
+
+def _parse_runs(raw: str | None, default: int = 5) -> int:
+    val = default if raw is None else int(raw)
+    if isinstance(val, bool) or val < 1:
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    return val
+
+
+def _load_pcm16(path: str) -> bytes:
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if len(raw) < 2:
+        raise ValueError(f"PCM clip is empty: {path}")
+    return raw
 
 
 def _stats(v):
-    v = sorted(v)
-    return {"n": len(v), "p50_ms": round(v[len(v) // 2], 1), "max_ms": round(v[-1], 1)} if v else {"n": 0}
+    clean = sorted(float(x) for x in v if x is not None and math.isfinite(float(x)))
+    return {"n": len(clean), "p50_ms": round(clean[len(clean) // 2], 1), "max_ms": round(clean[-1], 1)} if clean else {"n": 0}
 
 
 def main() -> int:
@@ -37,7 +55,13 @@ def main() -> int:
         from whisper_stt import FasterWhisperSTT, load_model
     except Exception as e:
         return skip(PROBE, f"pipecat or faster-whisper not importable ({e!r})")
-    pcm = open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
+    if not os.path.isfile(CLIP):
+        return skip(PROBE, "probe clip missing; run scripts/voice/make_probe_clip.sh")
+    try:
+        runs = _parse_runs(os.environ.get("VS_PREFIX_RUNS"), default=5)
+        pcm = _load_pcm16(CLIP)
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
     step = 24000 * 2 * 20 // 1000
 
     async def one(prefix):
@@ -54,11 +78,11 @@ def main() -> int:
         load_model()
         res = {}
         for mode in (False, True):
-            res[mode] = [asyncio.run(one(mode)) for _ in range(RUNS + 1)][1:]
+            res[mode] = [asyncio.run(one(mode)) for _ in range(runs + 1)][1:]
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     full, pre = res[False], res[True]
-    if not all(r["stt_ms"] for r in full + pre):
+    if not full or not pre or not all(r["stt_ms"] is not None and math.isfinite(float(r["stt_ms"])) for r in full + pre):
         return fail(PROBE, "no transcript produced in some run")
     return ok(PROBE, {
         "full_stt_end_of_speech_ms_p50": _stats([r["stt_ms"] for r in full])["p50_ms"],

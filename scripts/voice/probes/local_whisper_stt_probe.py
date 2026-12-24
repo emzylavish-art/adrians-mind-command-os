@@ -23,22 +23,47 @@ PROBE = "local_whisper_stt"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
 MODEL = os.environ.get("VS_WHISPER_MODEL", "tiny.en")
-RUNS = int(os.environ.get("VS_WHISPER_RUNS", "5"))
+
+
+def _parse_runs(raw: str | None, default: int = 5) -> int:
+    val = default if raw is None else int(raw)
+    if isinstance(val, bool) or val < 1:
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    return val
+
+
+def _load_pcm16_as_16k(path: str, src_sr: int = 24000):
+    import numpy as np
+
+    if isinstance(src_sr, bool) or not isinstance(src_sr, int) or src_sr <= 0:
+        raise ValueError(f"src_sr must be a positive int, got {src_sr!r}")
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if len(raw) < 2:
+        raise ValueError(f"PCM clip is empty: {path}")
+    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if src_sr == 16000:
+        return pcm
+    n16 = max(1, int(len(pcm) * 16000 / src_sr))
+    return np.interp(np.linspace(0, len(pcm) - 1, n16), np.arange(len(pcm)), pcm).astype(np.float32)
 
 
 def main() -> int:
     try:
-        import numpy as np
+        import numpy as np  # noqa: F401
         from faster_whisper import WhisperModel
     except Exception as e:
         return skip(PROBE, f"faster-whisper not importable ({e!r}); use .venv-stt")
     if not os.path.isfile(CLIP):
         return skip(PROBE, "probe clip missing; run scripts/voice/make_probe_clip.sh")
-    pcm = np.frombuffer(open(CLIP, "rb").read(), dtype=np.int16).astype(np.float32) / 32768.0
-    # 24 kHz -> 16 kHz (Whisper input rate), linear interpolation; no disk write.
-    n16 = int(len(pcm) * 16000 / 24000)
-    audio = np.interp(np.linspace(0, len(pcm) - 1, n16), np.arange(len(pcm)), pcm).astype(np.float32)
-    audio_s = len(audio) / 16000
+    try:
+        runs = _parse_runs(os.environ.get("VS_WHISPER_RUNS"), default=5)
+        audio = _load_pcm16_as_16k(CLIP, src_sr=24000)
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
+    audio_s = len(audio) / 16000.0
     threads = min(4, os.cpu_count() or 1)
     try:
         t0 = time.perf_counter()
@@ -46,7 +71,7 @@ def main() -> int:
                              download_root=os.path.join(ROOT, ".models"))
         load_ms = (time.perf_counter() - t0) * 1000.0
         texts, lat = [], []
-        for i in range(RUNS + 1):  # first run is warm-up, not counted
+        for i in range(runs + 1):  # first run is warm-up, not counted
             t1 = time.perf_counter()
             segs, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=False,
                                        condition_on_previous_text=False)
@@ -57,6 +82,8 @@ def main() -> int:
                 texts.append(text)
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
+    if not lat:
+        return fail(PROBE, "no measured runs completed")
     lat.sort()
     return ok(PROBE, {
         "model_load_ms": round(load_ms, 1),
@@ -66,7 +93,7 @@ def main() -> int:
         "kind": "MEASURED LOCAL (faster-whisper on box CPU, recorded clip, no network)",
         "model": MODEL, "compute_type": "int8", "cpu_threads": threads,
         "cpu": platform.processor() or platform.machine(),
-        "runs": RUNS, "warmup_runs": 1,
+        "runs": runs, "warmup_runs": 1,
         "audio_s": round(audio_s, 2),
         "rtf_p50": round(lat[len(lat) // 2] / 1000.0 / audio_s, 3),
         "transcript": texts[-1],

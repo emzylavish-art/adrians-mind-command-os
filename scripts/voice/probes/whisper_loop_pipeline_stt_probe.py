@@ -22,7 +22,24 @@ PROBE = "whisper_loop_pipeline_stt"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 for d in ("server/speak_state", "server/whisper_loop"):
     sys.path.insert(0, os.path.join(ROOT, d))
-RUNS = int(os.environ.get("VS_WHISPER_RUNS", "5"))
+CLIP = os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm")
+
+
+def _parse_runs(raw: str | None, default: int = 5) -> int:
+    val = default if raw is None else int(raw)
+    if isinstance(val, bool) or val < 1:
+        raise ValueError(f"runs must be a positive integer, got {raw!r}")
+    return val
+
+
+def _load_pcm16(path: str) -> bytes:
+    with open(path, "rb") as f:
+        raw = f.read()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if len(raw) < 2:
+        raise ValueError(f"PCM clip is empty: {path}")
+    return raw
 
 
 def main() -> int:
@@ -35,19 +52,25 @@ def main() -> int:
         from whisper_stt import FasterWhisperSTT, load_model
     except Exception as e:
         return skip(PROBE, f"pipecat or faster-whisper not importable ({e!r})")
-    pcm = open(os.path.join(ROOT, "fixtures", "audio", "probe_clip_24k.pcm"), "rb").read()
+    if not os.path.isfile(CLIP):
+        return skip(PROBE, "probe clip missing; run scripts/voice/make_probe_clip.sh")
+    try:
+        runs = _parse_runs(os.environ.get("VS_WHISPER_RUNS"), default=5)
+        pcm = _load_pcm16(CLIP)
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
     step = 24000 * 2 * 20 // 1000
     try:
         load_model()
         lat, texts = [], []
-        for i in range(RUNS + 1):
+        for i in range(runs + 1):
             frames = [InputAudioRawFrame(audio=pcm[j:j + step], sample_rate=24000, num_channels=1)
                       for j in range(0, len(pcm), step)] + [VADUserStoppedSpeakingFrame()]
             stt = FasterWhisperSTT()
             asyncio.run(run_test(Pipeline([stt, StubLLM(), StubTTS()]), frames_to_send=frames))
             if i and stt.last_latency_ms is not None:
                 lat.append(stt.last_latency_ms)
-                texts.append(stt.transcripts[-1])
+                texts.append((stt.transcripts or [""])[-1])
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
     if not lat:

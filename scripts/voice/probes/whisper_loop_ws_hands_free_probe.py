@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import json
+import math
 import os
 import random
 import socket
@@ -61,17 +62,45 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive int, got {value!r}")
+    return value
+
+
+def _validate_finite(name: str, value: float, *, min_val: float | None = None, max_val: float | None = None) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    f = float(value)
+    if min_val is not None and f < min_val:
+        raise ValueError(f"{name} must be >= {min_val}, got {value!r}")
+    if max_val is not None and f > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {value!r}")
+    return f
+
+
 def _load_slice_at_sr(path: Path, target_sr: int, start_secs: float, end_secs: float) -> bytes:
+    _validate_pos_int("target_sr", target_sr)
+    start_s = _validate_finite("start_secs", start_secs, min_val=0.0)
+    end_s = _validate_finite("end_secs", end_secs, min_val=0.0)
+    if end_s <= start_s:
+        raise ValueError(f"end_secs ({end_s}) must be > start_secs ({start_s})")
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
     src_sr = 24000
-    b0 = int(start_secs * src_sr) * 2
-    b1 = int(end_secs * src_sr) * 2
+    b0 = int(start_s * src_sr) * 2
+    b1 = int(end_s * src_sr) * 2
     sl = raw[b0:b1]
+    if len(sl) < 2:
+        raise ValueError(f"empty PCM slice [{start_s}s..{end_s}s] from {path}")
     return resample_pcm16_mono(sl, src_sr, target_sr) if target_sr != src_sr else sl
 
 
 def _silence(sr: int, secs: float) -> bytes:
-    return bytes(int(sr * secs) * 2)
+    _validate_pos_int("sr", sr)
+    s = _validate_finite("secs", secs, min_val=0.0)
+    return bytes(int(sr * s) * 2)
 
 
 def _find_processor(pipeline, cls_name: str):
@@ -85,6 +114,10 @@ class _StreamingEchoPath:
     """Deterministic streaming reverberant room echo simulator (delay + exponential RIR)."""
 
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 194):
+        _validate_pos_int("sr", sr)
+        _validate_finite("echo_db", echo_db)
+        _validate_finite("delay_ms", delay_ms, min_val=0.0)
+        _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
         self.sr = sr
         self.gain = 10.0 ** (echo_db / 20.0)
         self.delay_samples = max(0, int(round(sr * delay_ms / 1000.0)))
@@ -105,6 +138,10 @@ class _StreamingEchoPath:
         self._hist = np.zeros(max(0, len(self.rir) - 1), dtype=np.float32)
 
     def process(self, speaker_chunk: np.ndarray) -> np.ndarray:
+        if len(speaker_chunk) == 0:
+            return np.zeros(0, dtype=np.float32)
+        if not np.all(np.isfinite(speaker_chunk)):
+            raise ValueError("speaker_chunk must contain only finite samples")
         delayed = np.empty(len(speaker_chunk), dtype=np.float32)
         if self.delay_samples > 0:
             for i, s in enumerate(speaker_chunk):
@@ -136,6 +173,14 @@ async def run_whisper_loop_hf_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    _validate_pos_int("wire_sr", wire_sr)
+    _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
+    _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
+    _validate_finite("loss_pct", loss_pct, min_val=0.0, max_val=100.0)
+    _validate_finite("bargein_after_ms", bargein_after_ms, min_val=0.0)
+    _validate_finite("echo_db", echo_db)
+    _validate_finite("echo_delay_ms", echo_delay_ms, min_val=0.0)
+    _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
     rng = random.Random(seed)
     t1_pcm = _load_slice_at_sr(clip1_path, wire_sr, start_secs=0.0, end_secs=2.15) + _silence(wire_sr, 1.0)
     t2_pcm = _load_slice_at_sr(clip2_path, wire_sr, start_secs=0.32, end_secs=2.40) + _silence(wire_sr, 1.0)
@@ -349,7 +394,8 @@ async def run_whisper_loop_hf_profile(
                                 elif t2_stt_final_t is not None:
                                     post_t2_interrupted_msgs += 1
                         elif isinstance(raw, (bytes, bytearray)):
-                            pcm_f = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                            raw_even = raw[:-1] if (len(raw) % 2) else raw
+                            pcm_f = np.frombuffer(raw_even, dtype=np.int16).astype(np.float32)
                             echo_pending.extend(pcm_f.tolist())
                             if acoustic_ack_t is None and t2_stt_final_t is None:
                                 if t1_first_audio_t is None:
@@ -379,10 +425,7 @@ async def run_whisper_loop_hf_profile(
             await asyncio.wait_for(server_task, timeout=5.0)
         except Exception:
             server_task.cancel()
-            try:
-                await server_task
-            except BaseException:
-                pass
+            await asyncio.gather(server_task, return_exceptions=True)
 
     event_types: dict[str, int] = {}
     emitted_modes: list[str] = []
@@ -551,8 +594,8 @@ def main() -> int:
     }
     out_path = ROOT / "probe-results" / "whisper_loop_ws_hands_free_probe.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(out, indent=2) + "\n")
-    print(json.dumps(out, indent=2))
+    out_path.write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    print(json.dumps(out, indent=2, allow_nan=False))
     return 0 if all_passed else 1
 
 
