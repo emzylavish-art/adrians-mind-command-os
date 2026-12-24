@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import json
+import math
 import os
 import socket
 import sys
@@ -62,10 +63,28 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_finite(name: str, val: float, *, allow_zero: bool = True, allow_negative: bool = False) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    if not allow_negative and ((val < 0) if allow_zero else (val <= 0)):
+        op = ">= 0" if allow_zero else "> 0"
+        raise ValueError(f"{name} must be {op}, got {val!r}")
+    return float(val)
+
+
 def _load_clip_16k_f32(path: Path, max_secs: float, pad_silence_s: float = 1.0) -> np.ndarray:
+    _validate_finite("max_secs", max_secs, allow_zero=False)
+    _validate_finite("pad_silence_s", pad_silence_s, allow_zero=True)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if not raw:
+        raise ValueError(f"PCM16 clip is empty: {path}")
     src_sr = 24000
-    clipped = raw[: int(max_secs * src_sr) * 2]
+    max_samples = int(max_secs * src_sr)
+    if max_samples <= 0:
+        raise ValueError(f"max_secs={max_secs!r} yields zero samples for {path}")
+    clipped = raw[: max_samples * 2]
     pcm = resample_pcm16_mono(clipped, src_sr, 16000)
     samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
     pad = np.zeros(int(pad_silence_s * 16000), dtype=np.float32)
@@ -80,6 +99,13 @@ async def run_case(
     echo_delay_ms: float = 40.0,
     bargein_after_ms: float = 400.0,
 ) -> dict:
+    if len(clip1) == 0 or not np.all(np.isfinite(clip1)):
+        raise ValueError("clip1 must be a non-empty finite numpy array")
+    if clip2 is not None and (len(clip2) == 0 or not np.all(np.isfinite(clip2))):
+        raise ValueError("clip2 must be a non-empty finite numpy array when provided")
+    _validate_finite("echo_db", echo_db, allow_negative=True)
+    _validate_finite("echo_delay_ms", echo_delay_ms, allow_zero=True)
+    _validate_finite("bargein_after_ms", bargein_after_ms, allow_zero=True)
     port = _free_port()
     events: list[dict] = []
     sr = 16000
@@ -263,8 +289,17 @@ async def run_case(
             except asyncio.CancelledError:
                 pass
     finally:
-        await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            if not server_task.done():
+                server_task.cancel()
+                try:
+                    await server_task
+                except BaseException:
+                    pass
+            raise
 
     leading_silence_ms = 0.0
     if clip2 is not None and len(clip2) > 0:
@@ -363,8 +398,10 @@ async def main() -> None:
         "cases": [c1, c2],
     }
     out_path = ROOT / "probe-results/pipecat_ws_acoustic_bargein_cycle145.json"
-    out_path.write_text(json.dumps(result, indent=2) + "\n")
-    print(json.dumps(result, indent=2))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rendered = json.dumps(result, indent=2, allow_nan=False)
+    out_path.write_text(rendered + "\n")
+    print(rendered)
     if not result["ok"]:
         sys.exit(1)
 

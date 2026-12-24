@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import socket
 import sys
@@ -44,11 +45,27 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_finite(name: str, val: float, *, allow_zero: bool = True) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    if (val < 0) if allow_zero else (val <= 0):
+        op = ">= 0" if allow_zero else "> 0"
+        raise ValueError(f"{name} must be {op}, got {val!r}")
+    return float(val)
+
+
 def _load_clip_16k(path: Path, max_secs: float = 3.2) -> bytes:
     """Load 24 kHz PCM16 clip, resample to 16 kHz PCM16, trim to first utterance + trailing silence."""
+    _validate_finite("max_secs", max_secs, allow_zero=False)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if not raw:
+        raise ValueError(f"PCM16 clip is empty: {path}")
     x24 = np.frombuffer(raw, dtype=np.int16).astype(np.float64)
     n24 = min(len(x24), int(24000 * max_secs))
+    if n24 <= 0:
+        raise ValueError(f"max_secs={max_secs!r} yields zero samples for {path}")
     x24 = x24[:n24]
     idx = np.arange(0, len(x24), 24000.0 / 16000.0)
     x16 = np.interp(idx, np.arange(len(x24)), x24)
@@ -63,6 +80,11 @@ async def run_one_ws_trial(
     bargein_after_ms: float | None = 150.0,
     sim_one_way_ms: float = 0.0,
 ) -> dict:
+    if not isinstance(pcm16, (bytes, bytearray)) or len(pcm16) == 0 or len(pcm16) % 2 != 0:
+        raise ValueError("pcm16 must be non-empty even-length PCM16 bytes")
+    if bargein_after_ms is not None:
+        _validate_finite("bargein_after_ms", bargein_after_ms, allow_zero=True)
+    _validate_finite("sim_one_way_ms", sim_one_way_ms, allow_zero=True)
     port = _free_port()
     events: list[dict] = []
     t_vad_stop: list[float] = []
@@ -171,8 +193,17 @@ async def run_one_ws_trial(
             recv_task = asyncio.create_task(_receiver())
             await asyncio.gather(sender_task, recv_task)
     finally:
-        await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            if not server_task.done():
+                server_task.cancel()
+                try:
+                    await server_task
+                except BaseException:
+                    pass
+            raise
 
     stt_finals = [e.get("text", "") for e in events if e.get("type") == "stt.final"]
     stt_to_first_audio_ms = (
@@ -236,8 +267,9 @@ def main() -> int:
     }
     out_path = ROOT / "probe-results" / "pipecat_ws_loopback_cycle141.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2) + "\n")
-    print(json.dumps(payload, indent=2))
+    rendered = json.dumps(payload, indent=2, allow_nan=False)
+    out_path.write_text(rendered + "\n")
+    print(rendered)
     return 0 if all(v["ok"] for v in trials.values()) else 1
 
 

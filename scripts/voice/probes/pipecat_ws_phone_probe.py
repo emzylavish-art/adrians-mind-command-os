@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import random
 import socket
@@ -46,10 +47,36 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _validate_pos_int(name: str, val: int) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        raise ValueError(f"{name} must be a positive int, got {val!r}")
+    return val
+
+
+def _validate_finite(name: str, val: float, *, allow_zero: bool = True, max_val: float | None = None) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    if (val < 0) if allow_zero else (val <= 0):
+        op = ">= 0" if allow_zero else "> 0"
+        raise ValueError(f"{name} must be {op}, got {val!r}")
+    if max_val is not None and val > max_val:
+        raise ValueError(f"{name} must be <= {max_val}, got {val!r}")
+    return float(val)
+
+
 def _load_clip_at_sr(path: Path, target_sr: int, max_secs: float = 3.2, pad_silence_s: float = 1.0) -> bytes:
+    _validate_pos_int("target_sr", target_sr)
+    _validate_finite("max_secs", max_secs, allow_zero=False)
+    _validate_finite("pad_silence_s", pad_silence_s, allow_zero=True)
     raw = path.read_bytes()
+    if len(raw) % 2:
+        raw = raw[:-1]
+    if not raw:
+        raise ValueError(f"PCM16 clip is empty: {path}")
     src_sr = 24000
     max_samples_src = int(max_secs * src_sr)
+    if max_samples_src <= 0:
+        raise ValueError(f"max_secs={max_secs!r} yields zero samples for {path}")
     clipped = raw[: max_samples_src * 2]
     pcm = resample_pcm16_mono(clipped, src_sr, target_sr)
     pad = np.zeros(int(pad_silence_s * target_sr), dtype=np.int16).tobytes()
@@ -66,6 +93,12 @@ async def run_profile(
     bargein_after_ms: float | None,
     seed: int = 142,
 ) -> dict:
+    _validate_pos_int("wire_sr", wire_sr)
+    _validate_finite("one_way_ms", one_way_ms, allow_zero=True)
+    _validate_finite("jitter_ms", jitter_ms, allow_zero=True)
+    _validate_finite("loss_pct", loss_pct, allow_zero=True, max_val=100.0)
+    if bargein_after_ms is not None:
+        _validate_finite("bargein_after_ms", bargein_after_ms, allow_zero=True)
     rng = random.Random(seed)
     pcm_wire = _load_clip_at_sr(clip_path, target_sr=wire_sr, max_secs=3.2, pad_silence_s=1.0)
     chunk_samples = int(wire_sr * 0.020)  # 20 ms chunks
@@ -209,8 +242,17 @@ async def run_profile(
 
             await asyncio.gather(_sender(), _receiver())
     finally:
-        await worker.queue_frame(EndFrame())
-        await asyncio.wait_for(server_task, timeout=10.0)
+        try:
+            await worker.queue_frame(EndFrame())
+            await asyncio.wait_for(server_task, timeout=10.0)
+        except Exception:
+            if not server_task.done():
+                server_task.cancel()
+                try:
+                    await server_task
+                except BaseException:
+                    pass
+            raise
 
     stt_finals = [(t, ev) for t, ev in events if ev.get("type") == "stt.final"]
     stt_final_t = stt_finals[0][0] if stt_finals else None
@@ -307,8 +349,9 @@ def main() -> int:
     }
     out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle143.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2) + "\n")
-    print(json.dumps(payload, indent=2))
+    rendered = json.dumps(payload, indent=2, allow_nan=False)
+    out_path.write_text(rendered + "\n")
+    print(rendered)
     return 0 if all(v["ok"] for v in results.values()) else 1
 
 

@@ -34,42 +34,84 @@ EXPECT_MODE = {"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"}
 
 
 def _load(mode: str, path: Path):
+    if not path.is_file():
+        raise FileNotFoundError(f"mode {mode!r} module not found: {path}")
     for p in (str(path.parent), str(SERVER / "speak_state")):
         if p not in sys.path:
             sys.path.insert(0, p)
     spec = importlib.util.spec_from_file_location(f"vs_{mode}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"could not create module spec for mode {mode!r}: {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-def run(modes: list[str]) -> dict:
-    results = {}
+def _normalize_modes(modes: list[str]) -> list[str]:
+    if not modes:
+        raise ValueError("modes must be non-empty")
+    deduped: list[str] = []
+    seen: set[str] = set()
     for m in modes:
+        if not isinstance(m, str) or m not in MODES:
+            raise ValueError(f"unknown mode: {m!r}")
+        if m not in seen:
+            seen.add(m)
+            deduped.append(m)
+    return deduped
+
+
+def run(modes: list[str]) -> dict:
+    requested = _normalize_modes(modes)
+    results = {}
+    for m in requested:
         t0 = time.perf_counter()
         saved = {k: os.environ.get(k) for k in ENV.get(m, {})}
         os.environ.update(ENV.get(m, {}))
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 r = _load(m, MODES[m]).dry_construct()
-            ok = bool(r.get("ok"))
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if not isinstance(r, dict):
+                results[m] = {
+                    "ok": False,
+                    "error": f"dry_construct() returned {type(r).__name__}, expected dict",
+                    "ms": elapsed_ms,
+                }
+                continue
+            expected_mode = EXPECT_MODE.get(m, m)
+            actual_mode = r.get("mode")
+            ok = r.get("ok") is True and actual_mode == expected_mode
             if m == "whisper_loop_fast":
-                st = r.get("stt_settings") or {}
-                ok = ok and "FasterWhisperSTT" in r.get("processor_types", []) and st.get("prefix") is True \
+                proc_types = r.get("processor_types")
+                st = r.get("stt_settings")
+                ok = (
+                    ok
+                    and isinstance(proc_types, (list, tuple))
+                    and "FasterWhisperSTT" in proc_types
+                    and isinstance(st, dict)
+                    and st.get("prefix") is True
                     and st.get("chunk_auto") is True
-            results[m] = {"ok": ok, "mode": r.get("mode"), "ms": round((time.perf_counter() - t0) * 1000, 1)}
+                )
+            entry = {"ok": ok, "mode": actual_mode, "ms": elapsed_ms}
+            if actual_mode != expected_mode:
+                entry["expected_mode"] = expected_mode
             if "stt_settings" in r:
-                results[m]["stt_settings"] = r["stt_settings"]
+                entry["stt_settings"] = r["stt_settings"]
+            results[m] = entry
         except Exception as e:  # report, never hide
-            results[m] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            results[m] = {
+                "ok": False,
+                "error": f"{type(e).__name__}: {e}",
+                "ms": round((time.perf_counter() - t0) * 1000, 1),
+            }
         finally:
             for k, v in saved.items():
                 if v is None:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
-    return {"ok": all(v["ok"] and v.get("mode") == EXPECT_MODE.get(k, k) for k, v in results.items()),
-            "modes": results}
+    return {"ok": bool(results) and all(v["ok"] is True for v in results.values()), "modes": results}
 
 
 if __name__ == "__main__":
@@ -77,5 +119,5 @@ if __name__ == "__main__":
     ap.add_argument("--mode", choices=sorted(MODES), action="append")
     a = ap.parse_args()
     out = run(a.mode or list(MODES))
-    print(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2, allow_nan=False))
     sys.exit(0 if out["ok"] else 1)
