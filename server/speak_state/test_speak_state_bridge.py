@@ -287,6 +287,36 @@ def test_bargein_trims_utterance_id_and_rejects_non_string():
     assert st.utterance_id is None
 
 
+
+def test_cycle558_bridge_huge_int_clock_and_memoryview_guards():
+    # Huge int clock or speech_end_t must not raise OverflowError
+    st_huge = BridgeState(clock=lambda: 10**400)
+    st_huge.mark_speech_end()
+    assert st_huge.speech_end_t is None
+    st_huge.speech_end_t = 10**400  # type: ignore[assignment]
+    ev = st_huge.frame_to_inbound(TranscriptionFrame(text="hi", user_id="u", timestamp=""))
+    assert ev == {"type": "stt.final", "text": "hi", "latency_ms": 0}
+
+    # Released and 0-D memoryview audio buffers must be handled safely without ValueError/TypeError
+    st = BridgeState()
+    st.frame_to_inbound(TTSStartedFrame(context_id="utt-mv"))
+
+    released = memoryview(bytearray(b"\x01\x02"))
+    released.release()
+    f_rel = TTSAudioRawFrame(audio=b"\x01\x02", sample_rate=16000, num_channels=1)
+    f_rel.audio = released  # type: ignore[assignment]
+    assert st.frame_to_inbound(f_rel) is None
+
+    zero_d = memoryview(b"\x01").cast("B", shape=())
+    f_0d = TTSAudioRawFrame(audio=b"\x01", sample_rate=16000, num_channels=1)
+    f_0d.audio = zero_d  # type: ignore[assignment]
+    assert st.frame_to_inbound(f_0d) == {"type": "tts.chunk_played", "utterance_id": "utt-mv"}
+
+    empty_mv = memoryview(b"")
+    f_empty = TTSAudioRawFrame(audio=b"\x01", sample_rate=16000, num_channels=1)
+    f_empty.audio = empty_mv  # type: ignore[assignment]
+    assert st.frame_to_inbound(f_empty) is None
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

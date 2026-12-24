@@ -94,7 +94,7 @@ class SpeakModeRouter:
             msgs: Any = ()
         elif isinstance(out, dict):
             msgs = (out,)
-        elif isinstance(out, (str, bytes, bytearray)):
+        elif isinstance(out, (str, bytes, bytearray, memoryview)):
             raise ValueError(
                 f"on_speak_event for mode {mode!r} must return an iterable of messages, got {type(out).__name__}"
             )

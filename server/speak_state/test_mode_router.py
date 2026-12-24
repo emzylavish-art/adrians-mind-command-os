@@ -303,3 +303,28 @@ def test_invalid_target_does_not_increment_routed_and_on_speak_event_guards():
                 pass
 
     asyncio.run(go())
+
+
+def test_cycle558_router_rejects_memoryview_return():
+    class BadMemoryviewAdapter:
+        def on_speak_event(self, ev):
+            return memoryview(b"abc")
+
+    class ReleasedMemoryviewAdapter:
+        def on_speak_event(self, ev):
+            mv = memoryview(bytearray(b"abc"))
+            mv.release()
+            return mv
+
+    async def go():
+        for adapter in (BadMemoryviewAdapter(), ReleasedMemoryviewAdapter()):
+            sent = []
+            r = SpeakModeRouter({"xai_realtime": adapter}, "xai_realtime", send=sent.append)
+            try:
+                await r.handle({"type": "bargein"})
+                raise AssertionError("expected ValueError for memoryview return")
+            except ValueError:
+                pass
+            assert sent == []
+
+    asyncio.run(go())

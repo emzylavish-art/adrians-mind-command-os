@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import sys
 import time
 from typing import Any, Callable, Optional
 
@@ -19,12 +20,22 @@ STOP = {"type": "__stop__"}
 DEFAULT_MAX_LATENCY_SAMPLES = 4096
 
 
+def _to_finite_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return _to_finite_float(value) is not None
 
 
 def _is_pos_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= sys.maxsize
 
 
 def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
@@ -32,7 +43,7 @@ def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
         now = clock()
     except Exception:
         return None
-    return float(now) if _is_finite_number(now) else None
+    return _to_finite_float(now)
 
 
 class SpeakStateBusFeeder:
@@ -152,8 +163,8 @@ class SpeakStateBusFeeder:
             if bool(await res) if inspect.isawaitable(res) else bool(res):
                 self.interrupts += 1
             self.handled += 1
-            t_enq = ev.get("t_enq")
-            if _is_finite_number(t_enq):
+            t_enq = _to_finite_float(ev.get("t_enq"))
+            if t_enq is not None:
                 now = _safe_clock(self.clock)
                 if now is not None:
                     latency_ms = (now - t_enq) * 1000.0

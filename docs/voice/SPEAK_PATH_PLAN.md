@@ -3509,3 +3509,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 387.5 ms, `pipecat_ws`: 16.4 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 1.1 ms, `whisper_loop_fast`: 74.8 ms).
 - **Honest scope note**: Cycle 557 tests run locally on Python `server/whisper_loop/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.4% < 90%; not pushed).
+
+### Cycle 558 (2026-12-24) — Harden Speak State Bridge, Bus Feeder & Mode Router Guards
+- **Fixes**:
+  1. `server/speak_state/speak_state_bridge.py`:
+     - Added `_to_finite_float()` (rejecting `bool`, catching `OverflowError` on huge arbitrary-precision `int`, and requiring `math.isfinite()`) and wired it into `_is_finite_number()`, `_safe_clock()`, and `BridgeState._stt_latency_ms()` so huge-int clock or `speech_end_t` values cannot crash STT latency calculation.
+     - Hardened `BridgeState.frame_to_inbound()` `TTSAudioRawFrame` audio-buffer checks to inspect `memoryview.nbytes` inside a `try ... except ValueError` guard so released or 0-D `memoryview` buffers never raise `ValueError` / `TypeError`.
+  2. `server/speak_state/bus_feeder.py`:
+     - Added `_to_finite_float()` and wired it into `_is_finite_number()`, `_safe_clock()`, and `SpeakStateBusFeeder.run()` `t_enq` latency math so huge-int timestamps (`10**400`) from external bus producers or custom clocks cannot crash the feeder consumer loop with `OverflowError`.
+     - Bounded `_is_pos_int()` to `0 < value <= sys.maxsize` so oversized `max_latency_samples` values are rejected eagerly instead of raising `OverflowError` during slice trimming.
+  3. `server/speak_state/mode_router.py`:
+     - Added `memoryview` to the rejected non-message-iterable scalar/bytes types in `SpeakModeRouter._deliver()` so an adapter returning a raw or released `memoryview` raises `ValueError` instead of iterating over byte integers and forwarding them to `send()`.
+- **Tests**:
+  - Added `test_cycle558_bridge_huge_int_clock_and_memoryview_guards` (`server/speak_state/test_speak_state_bridge.py`), `test_cycle558_feeder_huge_int_overflow_guards` (`server/speak_state/test_bus_feeder.py`), and `test_cycle558_router_rejects_memoryview_return` (`server/speak_state/test_mode_router.py`).
+  - Targeted suite (`server/speak_state/`): **31/31 passed in 0.88 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 465.4 ms, `pipecat_ws`: 12.0 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 65.3 ms).
+- **Honest scope note**: Cycle 558 tests run locally on Python `server/speak_state/` unit tests and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 20.6% < 90%; not pushed).
+

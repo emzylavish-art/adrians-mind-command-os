@@ -38,8 +38,18 @@ INBOUND_TYPES = (
 )
 
 
+def _to_finite_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        f = float(value)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _is_finite_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return _to_finite_float(value) is not None
 
 
 def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
@@ -47,7 +57,7 @@ def _safe_clock(clock: Callable[[], float]) -> Optional[float]:
         now = clock()
     except Exception:
         return None
-    return float(now) if _is_finite_number(now) else None
+    return _to_finite_float(now)
 
 
 def _frame_metadata(frame: Frame) -> dict[str, Any]:
@@ -82,12 +92,13 @@ class BridgeState:
         self.speech_end_t = None
 
     def _stt_latency_ms(self) -> int:
-        if not _is_finite_number(self.speech_end_t):
+        speech_end_t = _to_finite_float(self.speech_end_t)
+        if speech_end_t is None:
             return 0
         now = _safe_clock(self.clock)
         if now is None:
             return 0
-        delta_ms = (now - self.speech_end_t) * 1000.0
+        delta_ms = (now - speech_end_t) * 1000.0
         if not math.isfinite(delta_ms) or delta_ms <= 0.0:
             return 0
         return int(delta_ms)
@@ -109,7 +120,13 @@ class BridgeState:
             return {"type": "tts.start", "utterance_id": self.utterance_id}
         if isinstance(frame, TTSAudioRawFrame) and self.utterance_id:
             audio = getattr(frame, "audio", None)
-            if not isinstance(audio, (bytes, bytearray, memoryview)) or len(audio) == 0:
+            if isinstance(audio, memoryview):
+                try:
+                    if audio.nbytes == 0:
+                        return None
+                except ValueError:
+                    return None
+            elif not isinstance(audio, (bytes, bytearray)) or len(audio) == 0:
                 return None
             return {"type": "tts.chunk_played", "utterance_id": self.utterance_id}
         if isinstance(frame, TTSStoppedFrame) and self.utterance_id:

@@ -264,3 +264,33 @@ def test_feeder_sync_bridge_invalid_until_and_simultaneous_stop_preserves_event(
             assert len(sb2.events) == 1 and sb2.events[0]["source"] == "simultaneous"
 
     asyncio.run(main())
+
+
+def test_cycle558_feeder_huge_int_overflow_guards():
+    class SyncBridge:
+        def __init__(self):
+            self.events = []
+
+        def handle_speak_event(self, ev):
+            self.events.append(ev)
+            return False
+
+    # max_latency_samples > sys.maxsize must be rejected eagerly
+    try:
+        SpeakStateBusFeeder(SyncBridge(), max_latency_samples=10**400)
+        raise AssertionError("expected ValueError for huge max_latency_samples")
+    except ValueError:
+        pass
+
+    async def main():
+        # Huge int t_enq or clock must not crash the consumer loop with OverflowError
+        sb = SyncBridge()
+        feeder = SpeakStateBusFeeder(sb, clock=lambda: 10**400)
+        assert feeder.publish({"type": "vad.speech_end", "t_enq": 10**400}) is True
+        assert feeder.publish({"type": "vad.speech_start"}) is True
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert feeder.handled == 2
+        assert feeder.latencies_ms == []
+
+    asyncio.run(main())
