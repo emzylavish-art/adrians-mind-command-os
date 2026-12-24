@@ -27,14 +27,14 @@
     "PASS — Scoped TypeScript compiler-API check for four count/core/UI roots plus imports reported no diagnostics; targeted ESLint and git diff --check passed.",
     "PASS — npm run check:architecture reported ok=true and zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
     "PASS — npm run build completed client and SSR/Nitro builds and copied PGlite assets (exit 0). Existing non-fatal bundler warnings include externalized Node imports, chunk sizes, PGlite eval, dynamic imports, and module directives.",
-    "PENDING — Validate this evidence record and staged diff, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the remote head. No merge or deployment."
+    "PASS — The staged APEX guard covered exactly four Fleet engineering files with this record, recognizing five acceptance criteria and six verification entries. Commit 54c75379620b6fc6a1ef07532ced7cf7a9912a18 was pushed only to origin/dashboard/evolution-5h; a fresh fetch verified matching local/remote heads and a clean working tree. No merge or deployment."
   ],
   "risks": "This only improves attribution in counts. Execution policy and the previously corrected unresolved total remain unchanged. No live providers are called.",
   "missionState": {
-    "state": "IN_PROGRESS",
-    "phase": "implementation-and-verification-passed-awaiting-staged-apex-push",
-    "lastSuccessfulAction": "The focused 18-test count/core/UI batch, scoped TypeScript, targeted ESLint, architecture/APEX checks, build, and diff check all passed. Baseline assertions reproduced the missing terminal category.",
-    "lastFailedAction": "The new count/UI assertions intentionally failed before implementation because terminalUnresolved and its markup were absent. Both passed after the disjoint bucket and view were added; no remaining failures.",
-    "nextAction": "Validate the evidence JSON, stage exact files, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, fetch-verify, then continue the Fleet audit without waiting for another prompt."
+    "state": "COMPLETE",
+    "phase": "terminal-uncertain-category-pushed-and-remote-verified",
+    "lastSuccessfulAction": "Commit 54c75379620b6fc6a1ef07532ced7cf7a9912a18 was pushed only to origin/dashboard/evolution-5h. A fresh fetch confirmed local and remote heads match and the working tree is clean; the staged APEX guard passed before the implementation commit.",
+    "lastFailedAction": "The expected baseline red assertions showed the terminal bucket and markup were absent; they passed after implementation. The APEX record initially had a missing comma and was corrected before validation and staging. No tests, build, lint, or guard failures remain.",
+    "nextAction": "Continue the Fleet audit on dashboard/evolution-5h; do not merge or deploy."
   }
 }
