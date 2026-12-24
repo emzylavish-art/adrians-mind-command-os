@@ -3592,3 +3592,59 @@ def test_stub_mode_disconnect_resets_stub_llm_and_build_ws_transport_validates_p
         assert stub_tts.speaking is False
 
     asyncio.run(_run())
+
+
+def test_build_ws_processors_hands_free_does_not_leak_env(monkeypatch):
+    """hands_free=True must apply HANDS_FREE_ECHO_DEFAULTS only during construction and restore os.environ."""
+    import os
+    from ws_server import (
+        HANDS_FREE_ECHO_DEFAULTS,
+        build_ws_processors,
+        build_ws_transport,
+        dry_construct,
+    )
+
+    for k in HANDS_FREE_ECHO_DEFAULTS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("VS_VAD", "silero")
+    monkeypatch.setenv("VS_WHISPER_STT", "stub")
+    monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+    monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+    monkeypatch.setenv("VS_ECHO_LEVEL_MAX_RATIO", "0.65")
+
+    t1 = build_ws_transport(host="127.0.0.1", port=0)
+    procs_hf = build_ws_processors(
+        transport=t1, mode="pipecat", use_real_local=True, hands_free=True
+    )
+    ec = next((p for p in procs_hf if type(p).__name__ == "EchoCancelIn"), None)
+    bi = next((p for p in procs_hf if type(p).__name__ == "AcousticBargeIn"), None)
+    assert ec is not None
+    assert bi is not None
+    assert bi.fast_dt_frames == 4
+    assert bi.fast_dt_min_rms == 3500.0
+    assert ec.level_max_ratio == 0.65
+
+    # Caller override preserved; none of the unset defaults leaked into os.environ
+    assert os.environ.get("VS_ECHO_LEVEL_MAX_RATIO") == "0.65"
+    for k in HANDS_FREE_ECHO_DEFAULTS:
+        if k != "VS_ECHO_LEVEL_MAX_RATIO":
+            assert k not in os.environ, f"hands_free leaked {k} into os.environ"
+
+    # Subsequent non-hands-free build in the same process must not inherit EchoCancelIn
+    t2 = build_ws_transport(host="127.0.0.1", port=0)
+    procs_plain = build_ws_processors(
+        transport=t2, mode="pipecat", use_real_local=True, hands_free=False
+    )
+    assert not any(type(p).__name__ == "EchoCancelIn" for p in procs_plain)
+
+    # dry_construct with hands_free=True also leaves os.environ clean and reports processors accurately
+    dc = dry_construct(mode="pipecat", use_real_local=True, hands_free=True)
+    assert dc["ok"] is True
+    assert dc["hands_free"] is True
+    assert "EchoCancelIn" in dc["processor_types"]
+    assert dc["processor_types"][0] == "SingleClientWebsocketServerInputTransport"
+    assert dc["processor_types"][-1] == "SingleClientWebsocketServerOutputTransport"
+    assert dc["processor_count"] == len(dc["processor_types"])
+    for k in HANDS_FREE_ECHO_DEFAULTS:
+        if k != "VS_ECHO_LEVEL_MAX_RATIO":
+            assert k not in os.environ, f"dry_construct leaked {k} into os.environ"

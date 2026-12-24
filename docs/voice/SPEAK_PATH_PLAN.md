@@ -3228,3 +3228,13 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 520.4 ms, `pipecat_ws`: 14.5 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 50.4 ms).
 - **Honest scope note**: Cycle 541 tests run locally on Python `scripts/voice/probes/` unit tests (synthetic/silent PCM clips and mocked LLM response validation) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.3% < 90%; not pushed).
 
+## Cycle 542 — Full `server/` Audit: Fix `hands_free` `os.environ` Leak & Double Construction in `ws_server.py`
+- **Changes**:
+  1. `server/pipecat/ws_server.py` (`build_ws_processors`): scoped `apply_hands_free_echo_defaults()` inside a `try ... finally` block when `use_real_local=True` and `hands_free=True`, popping every newly inserted `HANDS_FREE_ECHO_DEFAULTS` key from `os.environ` once processor construction finishes (or raises) while preserving caller-provided overrides. Previously, building a hands-free pipeline permanently mutated global `os.environ` (`VS_ECHO_GUARD=mdf`, `VS_VAD_STOP_SECS=0.3`, etc.), causing subsequent non-hands-free pipelines in the same process to inherit `EchoCancelIn` and breaking 3 tests in `server/whisper_loop/test_vad.py` during full-suite runs.
+  2. `server/pipecat/ws_server.py` (`dry_construct`): eliminated the redundant second `build_ws_processors()` call by inspecting `pipeline._processors` (filtering `PipelineSource`/`PipelineSink`), halving dry-construct graph construction work.
+- **Tests**:
+  - Added `test_build_ws_processors_hands_free_does_not_leak_env` in `server/pipecat/test_ws_server.py`.
+  - Full `server/` suite (`server/pipecat/.venv/bin/python -m pytest -q server/pipecat/ server/whisper_loop/ server/xai_realtime/ server/speak_state/ --ignore=server/pipecat/.venv`): **256/256 passed in 73.01 s** (up from 252 passed / 3 failed before the fix).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 385.6 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 46.2 ms).
+- **Honest scope note**: Cycle 542 tests run locally on Python `server/` suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 17.4% < 90%; not pushed).

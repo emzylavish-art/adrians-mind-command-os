@@ -830,90 +830,93 @@ def build_ws_processors(
                     await cb()
 
     if use_real_local:
-        if hands_free:
-            apply_hands_free_echo_defaults()
-        if str(_WHISPER_LOOP_DIR) not in sys.path:
-            sys.path.insert(0, str(_WHISPER_LOOP_DIR))
-        import loop as wl  # noqa: E402
+        applied_hands_free = apply_hands_free_echo_defaults() if hands_free else {}
+        try:
+            if str(_WHISPER_LOOP_DIR) not in sys.path:
+                sys.path.insert(0, str(_WHISPER_LOOP_DIR))
+            import loop as wl  # noqa: E402
 
-        wl_procs = wl.build_processors(emit=lambda _ev: None, mode="whisper_loop")
-        # Drop placeholder AudioFrameIn (index 0) and swap whisper_loop's SpeakStateBridge
-        # for one announcing our requested pipeline.mode (e.g. "pipecat"), while keeping
-        # AudioFrameOut (if EchoCancelIn attached a playback_tap) before transport.output().
-        middle = [
-            SpeakStateBridge(emit=bridge_emit, mode=mode)
-            if type(p).__name__ == "SpeakStateBridge"
-            else p
-            for p in wl_procs[1:]
-        ]
-        ec_proc = next((p for p in middle if type(p).__name__ == "EchoCancelIn"), None)
-        monitor: BotSpeechMonitor | None = None
-        bargein_proc: AcousticBargeIn | None = None
-        if acoustic_bargein:
-            vad_idx = next(
-                (i for i, p in enumerate(middle) if type(p).__name__ == "VADProcessor"),
-                None,
-            )
-            if vad_idx is not None:
-                monitor = BotSpeechMonitor()
-                bargein_proc = AcousticBargeIn(monitor)
-                middle.insert(vad_idx + 1, bargein_proc)
-                bridge_idx = next(
-                    (i for i, p in enumerate(middle) if isinstance(p, SpeakStateBridge)),
-                    len(middle) - 1,
+            wl_procs = wl.build_processors(emit=lambda _ev: None, mode="whisper_loop")
+            # Drop placeholder AudioFrameIn (index 0) and swap whisper_loop's SpeakStateBridge
+            # for one announcing our requested pipeline.mode (e.g. "pipecat"), while keeping
+            # AudioFrameOut (if EchoCancelIn attached a playback_tap) before transport.output().
+            middle = [
+                SpeakStateBridge(emit=bridge_emit, mode=mode)
+                if type(p).__name__ == "SpeakStateBridge"
+                else p
+                for p in wl_procs[1:]
+            ]
+            ec_proc = next((p for p in middle if type(p).__name__ == "EchoCancelIn"), None)
+            monitor: BotSpeechMonitor | None = None
+            bargein_proc: AcousticBargeIn | None = None
+            if acoustic_bargein:
+                vad_idx = next(
+                    (i for i, p in enumerate(middle) if type(p).__name__ == "VADProcessor"),
+                    None,
                 )
-                # Place BotSpeechTap BEFORE SpeakStateBridge so stale TTS frames predating
-                # a barge-in or client disconnect are dropped before SpeakStateBridge can
-                # emit phantom tts.start/tts.chunk_played events or re-arm utterance_id.
-                middle.insert(bridge_idx, BotSpeechTap(monitor))
-        if isinstance(ser, RawPcmSpeakSerializer) and ec_proc is not None:
-            # Feed EchoCancelIn's PlaybackRef at the exact wire-paced transmission clock
-            # of SingleClientWebsocketServerOutputTransport (avoids upstream queue lead).
-            for p in middle:
-                if type(p).__name__ == "AudioFrameOut":
-                    p._on_frame = lambda f, _ref=ec_proc.ref: (
-                        _ref.cut() if isinstance(f, InterruptionFrame) else None
+                if vad_idx is not None:
+                    monitor = BotSpeechMonitor()
+                    bargein_proc = AcousticBargeIn(monitor)
+                    middle.insert(vad_idx + 1, bargein_proc)
+                    bridge_idx = next(
+                        (i for i, p in enumerate(middle) if isinstance(p, SpeakStateBridge)),
+                        len(middle) - 1,
                     )
-            def _on_audio_out(raw: bytes, sr: int, _ref=ec_proc.ref, _mon=monitor) -> None:
-                _ref.write(raw, sr)
-                if _mon is not None:
-                    _mon.on_wire_audio_out(len(raw), sr)
+                    # Place BotSpeechTap BEFORE SpeakStateBridge so stale TTS frames predating
+                    # a barge-in or client disconnect are dropped before SpeakStateBridge can
+                    # emit phantom tts.start/tts.chunk_played events or re-arm utterance_id.
+                    middle.insert(bridge_idx, BotSpeechTap(monitor))
+            if isinstance(ser, RawPcmSpeakSerializer) and ec_proc is not None:
+                # Feed EchoCancelIn's PlaybackRef at the exact wire-paced transmission clock
+                # of SingleClientWebsocketServerOutputTransport (avoids upstream queue lead).
+                for p in middle:
+                    if type(p).__name__ == "AudioFrameOut":
+                        p._on_frame = lambda f, _ref=ec_proc.ref: (
+                            _ref.cut() if isinstance(f, InterruptionFrame) else None
+                        )
+                def _on_audio_out(raw: bytes, sr: int, _ref=ec_proc.ref, _mon=monitor) -> None:
+                    _ref.write(raw, sr)
+                    if _mon is not None:
+                        _mon.on_wire_audio_out(len(raw), sr)
 
-            ser.on_audio_out = _on_audio_out
-            ser.on_interruption = ec_proc.ref.cut
+                ser.on_audio_out = _on_audio_out
+                ser.on_interruption = ec_proc.ref.cut
 
-            def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc, _mon=monitor) -> None:
-                if hasattr(_ec, "reset"):
-                    _ec.reset(clear_ref=True)
-                else:
-                    _ec.ref.cut()
-                if _mon is not None:
-                    _mon.speaking = False
-                if _bi is not None and hasattr(_bi, "reset"):
-                    _bi.reset()
+                def _on_wire_config(_sr: int, _ec=ec_proc, _bi=bargein_proc, _mon=monitor) -> None:
+                    if hasattr(_ec, "reset"):
+                        _ec.reset(clear_ref=True)
+                    else:
+                        _ec.ref.cut()
+                    if _mon is not None:
+                        _mon.speaking = False
+                    if _bi is not None and hasattr(_bi, "reset"):
+                        _bi.reset()
 
-            ser.on_wire_config = _on_wire_config
-        elif isinstance(ser, RawPcmSpeakSerializer) and monitor is not None:
-            ser.on_audio_out = lambda raw, sr, _mon=monitor: _mon.on_wire_audio_out(len(raw), sr)
-        vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
-        stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
-        turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)
-        llm_proc = next((p for p in middle if type(p).__name__ == "LocalLLM"), None)
-        tts_proc = next((p for p in middle if type(p).__name__ in ("PiperTTS", "StubTTS")), None)
-        bridge_proc = next((p for p in middle if isinstance(p, SpeakStateBridge)), None)
-        if isinstance(ser, RawPcmSpeakSerializer) and bridge_proc is not None:
-            ser.get_mode = lambda _b=bridge_proc: _b.mode
-        _attach_disconnect_handler(
-            monitor_ref=monitor,
-            bargein_ref=bargein_proc,
-            ec_ref=ec_proc,
-            vad_ref=vad_proc,
-            stt_ref=stt_proc,
-            turn_gate_ref=turn_gate_proc,
-            llm_ref=llm_proc,
-            tts_ref=tts_proc,
-            bridge_ref=bridge_proc,
-        )
+                ser.on_wire_config = _on_wire_config
+            elif isinstance(ser, RawPcmSpeakSerializer) and monitor is not None:
+                ser.on_audio_out = lambda raw, sr, _mon=monitor: _mon.on_wire_audio_out(len(raw), sr)
+            vad_proc = next((p for p in middle if type(p).__name__ == "VADProcessor"), None)
+            stt_proc = next((p for p in middle if type(p).__name__ == "FasterWhisperSTT"), None)
+            turn_gate_proc = next((p for p in middle if type(p).__name__ == "TurnGate"), None)
+            llm_proc = next((p for p in middle if type(p).__name__ == "LocalLLM"), None)
+            tts_proc = next((p for p in middle if type(p).__name__ in ("PiperTTS", "StubTTS")), None)
+            bridge_proc = next((p for p in middle if isinstance(p, SpeakStateBridge)), None)
+            if isinstance(ser, RawPcmSpeakSerializer) and bridge_proc is not None:
+                ser.get_mode = lambda _b=bridge_proc: _b.mode
+            _attach_disconnect_handler(
+                monitor_ref=monitor,
+                bargein_ref=bargein_proc,
+                ec_ref=ec_proc,
+                vad_ref=vad_proc,
+                stt_ref=stt_proc,
+                turn_gate_ref=turn_gate_proc,
+                llm_ref=llm_proc,
+                tts_ref=tts_proc,
+                bridge_ref=bridge_proc,
+            )
+        finally:
+            for _k in applied_hands_free:
+                os.environ.pop(_k, None)
         return [
             transport.input(),
             *middle,
@@ -995,12 +998,11 @@ def dry_construct(
         use_real_local=use_real_local,
         hands_free=hands_free,
     )
-    procs = build_ws_processors(
-        transport=transport,
-        mode=mode,
-        use_real_local=use_real_local,
-        hands_free=hands_free,
-    )
+    procs = [
+        p
+        for p in getattr(pipeline, "_processors", [])
+        if type(p).__name__ not in ("PipelineSource", "PipelineSink")
+    ]
     return {
         "ok": True,
         "mode": mode,
