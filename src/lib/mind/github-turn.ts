@@ -1,3 +1,7 @@
+import { readCappedBody } from "./mcp/http-body.ts";
+
+const MAX_GITHUB_TURN_RESPONSE_BYTES = 64_000;
+
 /** Parse only the user's current message. Repository contents never trigger another operation. */
 export function githubAction(text: string) {
   const query = text.trim();
@@ -23,8 +27,13 @@ export async function runGithubAction(action: NonNullable<ReturnType<typeof gith
     headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "content-type": "application/json" },
     ...(writing ? { body: JSON.stringify({ message: "Update " + action.path + " from Adrian Build", branch: action.branch, sha: action.sha, content: Buffer.from(action.content).toString("base64") }) } : {}),
   });
-  if (!response.ok) throw new Error(response.status === 401 ? "Reconnect GitHub in Connections." : "GitHub returned HTTP " + response.status + ". Check the repository, permissions and current file revision.");
-  const result = await response.json();
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error(response.status === 401 ? "Reconnect GitHub in Connections." : "GitHub returned HTTP " + response.status + ". Check the repository, permissions and current file revision.");
+  }
+  const capped = await readCappedBody(response, MAX_GITHUB_TURN_RESPONSE_BYTES);
+  if (!capped.ok) throw new Error("GitHub returned a response that exceeded the supported size.");
+  const result = JSON.parse(capped.text) as any;
   let text: string;
   if (listing && Array.isArray(result)) {
     text = "GitHub returned " + result.length + " accessible repositories on this page.\n" + result.map(row => row.full_name).join("\n");
