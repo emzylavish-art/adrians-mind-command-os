@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import test from "node:test";
 import ts from "typescript";
 import { DEFAULT_RESOURCE_POLICY, readResourcePolicy } from "../../lib/mind/resource-policy.ts";
-import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, getResourceUsageFacets, summarizeResourceOperations } from "../../lib/mind/resource-usage.ts";
+import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations } from "../../lib/mind/resource-usage.ts";
 
 const require = createRequire(import.meta.url);
 const source = readFileSync(new URL("./resource-settings.tsx", import.meta.url), "utf8");
@@ -20,7 +20,7 @@ runInNewContext(output, {
   require: (name: string) => name === "@/lib/mind/resource-policy"
     ? { DEFAULT_RESOURCE_POLICY, readResourcePolicy }
     : name === "@/lib/mind/resource-usage"
-      ? { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, getResourceUsageFacets, summarizeResourceOperations }
+      ? { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations }
       : require(name),
 });
 const ResourceSettings = moduleExports.ResourceSettings as (props: { ownerKey: string | null; accessToken?: string | null }) => ReturnType<typeof createElement>;

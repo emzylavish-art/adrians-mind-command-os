@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, type ResourcePolicy } from "@/lib/mind/resource-policy";
-import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, getResourceUsageFacets, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
+import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations, type ResourceUsageWindow } from "@/lib/mind/resource-usage";
 
-type Operation = { operation_id: string; provider: string; model: string; status: string; estimated_usd_micros: number | string | null; calculated_usd_micros: number | string | null; pricing_revision: string | null; created_at?: unknown; usage?: unknown };
+type Operation = { operation_id: string; task_id?: string | null; request_id?: string | null; provider: string; model: string; status: string; estimated_usd_micros: number | string | null; reserved_usd_micros?: number | string | null; calculated_usd_micros: number | string | null; pricing_revision: string | null; created_at?: unknown; usage?: unknown };
 /** Owner key remounts the form and invalidates responses from an earlier account. */
 export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string | null; accessToken?: string | null }) {
   const [policy, setPolicy] = useState<ResourcePolicy | null>(null);
@@ -27,6 +27,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
   const [providerFilter, setProviderFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [operationSearch, setOperationSearch] = useState("");
+  const [evidenceCopyStatus, setEvidenceCopyStatus] = useState("");
   const windowOperations = useMemo(() => filterResourceOperations(operations, usageWindow), [operations, usageWindow]);
   const operationFacets = useMemo(() => getResourceUsageFacets(windowOperations), [windowOperations]);
   const visibleOperations = useMemo(() => filterResourceOperationDetails(windowOperations, {
@@ -49,6 +50,16 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }, [visibleOperations]);
+  async function copyEvidenceIdentifier(value: string | null, label: string) {
+    if (!value) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+      await navigator.clipboard.writeText(value);
+      setEvidenceCopyStatus(`${label} copied.`);
+    } catch {
+      setEvidenceCopyStatus(`Copy unavailable. Select and copy the ${label.toLowerCase()} shown above.`);
+    }
+  }
   const load = useCallback(async () => {
     if (!ownerKey) return;
     const generation = ++epoch.current;
@@ -131,7 +142,7 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
               <option value="all">All evidence</option><option value="unknown-cost">Unknown estimated cost</option><option value="unknown-tokens">Unknown token counts</option>
             </select>
           </label>
-          <label className="grid gap-1 text-sm">Search provider, model, or operation ID
+          <label className="grid gap-1 text-sm">Search provider, model, or operation, task, or request ID
             <input type="search" className="min-h-11 min-w-0 rounded-panel border border-line bg-bg px-3" value={operationSearch} maxLength={120} onChange={(event) => setOperationSearch(event.target.value)} placeholder="Type to narrow matching records" />
           </label>
           <button type="button" className="min-h-11 self-end rounded-panel border border-line px-3" disabled={!hasOperationFilters} onClick={() => { setProviderFilter(""); setStatusFilter(""); setOperationSearch(""); setEvidenceFilter("all"); }}>Clear filters</button>
@@ -156,11 +167,49 @@ export function ResourceSettings({ ownerKey, accessToken }: { ownerKey: string |
         </div>
       </section>
       <details><summary className="min-h-11 content-center cursor-pointer">Recent provider operations ({visibleOperations.length} matching)</summary>
-        {visibleOperations.length ? <ul className="mt-2 space-y-2 text-sm">{visibleOperations.slice(0, rowLimit).map((operation) => <li key={operation.operation_id} className="rounded-panel border border-line p-2"><strong>{operation.provider}</strong> · {operation.model} · {operation.status}
-          <p>Estimate: {formatResourceCost(operation.estimated_usd_micros) ?? "unknown"} · Calculated: {formatResourceCost(operation.calculated_usd_micros) ?? "unknown"} · billing unverified</p>
-          {typeof operation.created_at === "string" && Number.isFinite(Date.parse(operation.created_at)) ? <time dateTime={operation.created_at}>{new Date(operation.created_at).toLocaleString()}</time> : <span>Timestamp unavailable</span>}
-          {operation.pricing_revision ? <p>Price revision: {operation.pricing_revision}</p> : null}
-        </li>)}</ul> : <p className="mt-2 text-muted">No operation records match this window and the selected filters.</p>}
+        {visibleOperations.length ? <ul className="mt-2 space-y-2 text-sm">{visibleOperations.slice(0, rowLimit).map((operation) => {
+          const evidence = getResourceOperationEvidence(operation);
+          const recorded = (value: string | null) => value ?? "Unknown";
+          return <li key={operation.operation_id} className="rounded-panel border border-line p-3">
+            <strong>{operation.provider}</strong> · {operation.model} · {operation.status}
+            <p>Estimate: {formatResourceCost(operation.estimated_usd_micros) ?? "unknown"} · Calculated: {formatResourceCost(operation.calculated_usd_micros) ?? "unknown"} · billing unverified</p>
+            {typeof operation.created_at === "string" && Number.isFinite(Date.parse(operation.created_at)) ? <time dateTime={operation.created_at}>{new Date(operation.created_at).toLocaleString()}</time> : <span>Timestamp unavailable</span>}
+            {operation.pricing_revision ? <p>Price revision: {operation.pricing_revision}</p> : null}
+            <details className="mt-2 rounded-panel bg-surface-2 p-2">
+              <summary className="min-h-11 content-center cursor-pointer font-medium">Inspect operation evidence</summary>
+              <dl className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted">Operation ID</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    <code className="break-all font-mono">{recorded(evidence.operationId)}</code>
+                    {evidence.operationId && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => void copyEvidenceIdentifier(evidence.operationId, "Operation ID")}>Copy ID</button>}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Task ID</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    <code className="break-all font-mono">{recorded(evidence.taskId)}</code>
+                    {evidence.taskId && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => void copyEvidenceIdentifier(evidence.taskId, "Task ID")}>Copy ID</button>}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Provider request ID</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    <code className="break-all font-mono">{recorded(evidence.requestId)}</code>
+                    {evidence.requestId && <button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => void copyEvidenceIdentifier(evidence.requestId, "Provider request ID")}>Copy ID</button>}
+                  </dd>
+                </div>
+                <div><dt className="text-muted">Reserved amount</dt><dd>{evidence.reservedUsdMicros === null ? "Unknown" : formatResourceCost(evidence.reservedUsdMicros) ?? "Unknown"}</dd></div>
+                <div><dt className="text-muted">Estimated amount</dt><dd>{evidence.estimatedUsdMicros === null ? "Unknown" : formatResourceCost(evidence.estimatedUsdMicros) ?? "Unknown"}</dd></div>
+                <div><dt className="text-muted">Calculated amount</dt><dd>{evidence.calculatedUsdMicros === null ? "Unknown" : formatResourceCost(evidence.calculatedUsdMicros) ?? "Unknown"}</dd></div>
+                <div><dt className="text-muted">Input tokens reported</dt><dd className="break-all font-mono">{recorded(formatResourceTokenCount(evidence.inputTokens))}</dd></div>
+                <div><dt className="text-muted">Output tokens reported</dt><dd className="break-all font-mono">{recorded(formatResourceTokenCount(evidence.outputTokens))}</dd></div>
+              </dl>
+              <p className="mt-2 text-xs text-muted">These are recorded operation receipts and estimates, not provider invoice confirmation.</p>
+              {evidenceCopyStatus ? <p role="status" aria-live="polite" className="mt-2 text-xs">{evidenceCopyStatus}</p> : null}
+            </details>
+          </li>;
+        })}</ul> : <p className="mt-2 text-muted">No operation records match this window and the selected filters.</p>}
       </details>
     </> : null}
   </section>;

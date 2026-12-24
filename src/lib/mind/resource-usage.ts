@@ -1,7 +1,10 @@
 export type ResourceUsageOperation = {
   operation_id?: unknown;
+  task_id?: unknown;
+  request_id?: unknown;
   created_at?: unknown;
   estimated_usd_micros?: unknown;
+  reserved_usd_micros?: unknown;
   calculated_usd_micros?: unknown;
   pricing_revision?: unknown;
   usage?: unknown;
@@ -9,6 +12,34 @@ export type ResourceUsageOperation = {
   model?: unknown;
   status?: unknown;
 };
+
+export type ResourceOperationEvidence = {
+  operationId: string | null;
+  taskId: string | null;
+  requestId: string | null;
+  estimatedUsdMicros: string | null;
+  reservedUsdMicros: string | null;
+  calculatedUsdMicros: string | null;
+  inputTokens: string | null;
+  outputTokens: string | null;
+};
+
+/** Read auditable operation fields while retaining exact integers and unknown values. */
+export function getResourceOperationEvidence(operation: ResourceUsageOperation): ResourceOperationEvidence {
+  const usage = readUsage(operation.usage);
+  const id = (value: unknown) => typeof value === "string" && value.trim() ? value : null;
+  const integer = (value: unknown) => knownNonNegativeInteger(value)?.toString() ?? null;
+  return {
+    operationId: id(operation.operation_id),
+    taskId: id(operation.task_id),
+    requestId: id(operation.request_id),
+    estimatedUsdMicros: integer(operation.estimated_usd_micros),
+    reservedUsdMicros: integer(operation.reserved_usd_micros),
+    calculatedUsdMicros: integer(operation.calculated_usd_micros),
+    inputTokens: integer(usage?.prompt_tokens),
+    outputTokens: integer(usage?.completion_tokens),
+  };
+}
 
 export type ResourceUsageWindow = 7 | 30 | 90 | "all";
 
@@ -64,6 +95,16 @@ export function formatResourceCost(value: unknown): string | null {
   return micros === null ? null : formatResourceUsdMicros(micros);
 }
 
+/** Adds readable grouping to an already-validated exact token count. */
+export function formatResourceTokenCount(value: string | null): string | null {
+  if (value === null) return null;
+  try {
+    return BigInt(value).toLocaleString();
+  } catch {
+    return null;
+  }
+}
+
 export function filterResourceOperations<T extends ResourceUsageOperation>(
   operations: readonly T[],
   window: ResourceUsageWindow,
@@ -95,7 +136,7 @@ export function filterResourceOperationDetails<T extends ResourceUsageOperation>
       if (knownNonNegativeInteger(usage?.prompt_tokens) !== null && knownNonNegativeInteger(usage?.completion_tokens) !== null) return false;
     }
     if (!query) return true;
-    const searchable = [operation.provider, operation.model, operation.operation_id]
+    const searchable = [operation.provider, operation.model, operation.operation_id, operation.task_id, operation.request_id]
       .filter((value): value is string => typeof value === "string")
       .join(" ")
       .toLowerCase();
@@ -172,11 +213,14 @@ function csvCell(value: unknown): string {
 export function exportResourceOperationsCsv(operations: readonly ResourceUsageOperation[]): string {
   const columns = [
     "operation_id",
+    "task_id",
+    "request_id",
     "created_at",
     "provider",
     "model",
     "status",
     "estimated_usd_micros",
+    "reserved_usd_micros",
     "calculated_usd_micros",
     "pricing_revision",
     "prompt_tokens",
@@ -186,11 +230,14 @@ export function exportResourceOperationsCsv(operations: readonly ResourceUsageOp
     const usage = readUsage(operation.usage);
     const values = [
       operation.operation_id,
+      operation.task_id,
+      operation.request_id,
       operation.created_at,
       operation.provider,
       operation.model,
       operation.status,
       knownNonNegativeInteger(operation.estimated_usd_micros)?.toString(),
+      knownNonNegativeInteger(operation.reserved_usd_micros)?.toString(),
       knownNonNegativeInteger(operation.calculated_usd_micros)?.toString(),
       operation.pricing_revision,
       knownNonNegativeInteger(usage?.prompt_tokens)?.toString(),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceUsdMicros, getResourceUsageFacets, summarizeResourceOperations } from "./resource-usage.ts";
+import { describeResourceUsageWindow, exportResourceOperationsCsv, filterResourceOperationDetails, filterResourceOperations, formatResourceCost, formatResourceTokenCount, formatResourceUsdMicros, getResourceOperationEvidence, getResourceUsageFacets, summarizeResourceOperations } from "./resource-usage.ts";
 
 const now = Date.parse("2026-12-15T00:00:00.000Z");
 const records = [
@@ -67,6 +67,14 @@ describe("resource usage evidence", () => {
     assert.deepEqual(filterResourceOperationDetails(rows, { provider: "OpenAI", query: "no-match" }), []);
     assert.equal(filterResourceOperationDetails(rows, { query: "   " }).length, rows.length);
     assert.deepEqual(filterResourceOperationDetails([
+      { operation_id: "op-visible", task_id: "task-visible", request_id: "request-visible" },
+      { operation_id: "other", task_id: "other-task", request_id: "other-request" },
+    ], { query: "REQUEST-VISIBLE" }).map((row) => row.operation_id), ["op-visible"]);
+    assert.deepEqual(filterResourceOperationDetails([
+      { operation_id: "op-visible", task_id: "task-visible", request_id: "request-visible" },
+      { operation_id: "other", task_id: "other-task", request_id: "other-request" },
+    ], { query: "TASK-VISIBLE" }).map((row) => row.operation_id), ["op-visible"]);
+    assert.deepEqual(filterResourceOperationDetails([
       { operation_id: "known", estimated_usd_micros: "0", usage: { prompt_tokens: 0, completion_tokens: 0 } },
       { operation_id: "unknown-cost", estimated_usd_micros: null, usage: { prompt_tokens: 1, completion_tokens: 2 } },
       { operation_id: "unknown-tokens", estimated_usd_micros: 0, usage: { prompt_tokens: -1, completion_tokens: 2 } },
@@ -78,6 +86,47 @@ describe("resource usage evidence", () => {
     ], { evidence: "unknown-tokens" }).map((row) => row.operation_id), ["unknown-tokens"]);
   });
 
+  it("presents exact operation identifiers, reservation values, and known-versus-unknown receipts", () => {
+    const exact = getResourceOperationEvidence({
+      operation_id: "op-1",
+      task_id: "task-1",
+      request_id: "provider-1",
+      estimated_usd_micros: "9007199254740993",
+      reserved_usd_micros: "12",
+      calculated_usd_micros: "0",
+      usage: { prompt_tokens: "9007199254740995", completion_tokens: 0 },
+    });
+    assert.deepEqual(exact, {
+      operationId: "op-1",
+      taskId: "task-1",
+      requestId: "provider-1",
+      estimatedUsdMicros: "9007199254740993",
+      reservedUsdMicros: "12",
+      calculatedUsdMicros: "0",
+      inputTokens: "9007199254740995",
+      outputTokens: "0",
+    });
+    const unknown = getResourceOperationEvidence({
+      operation_id: " ",
+      task_id: null,
+      request_id: 42,
+      estimated_usd_micros: -1,
+      reserved_usd_micros: "not-an-integer",
+      calculated_usd_micros: Number.MAX_SAFE_INTEGER + 1,
+      usage: { prompt_tokens: -3, completion_tokens: "9223372036854775808" },
+    });
+    assert.deepEqual(unknown, {
+      operationId: null,
+      taskId: null,
+      requestId: null,
+      estimatedUsdMicros: null,
+      reservedUsdMicros: null,
+      calculatedUsdMicros: null,
+      inputTokens: null,
+      outputTokens: null,
+    });
+  });
+
   it("sums PostgreSQL BIGINT evidence exactly beyond Number.MAX_SAFE_INTEGER", () => {
     const summary = summarizeResourceOperations([
       { estimated_usd_micros: "9007199254740993", calculated_usd_micros: "9223372036854775807", usage: { prompt_tokens: "9007199254740993", completion_tokens: "7" } },
@@ -87,6 +136,9 @@ describe("resource usage evidence", () => {
     assert.equal(summary.calculatedUsdMicros, 9_223_372_036_854_775_808n);
     assert.equal(summary.reportedTokenCount, 9_007_199_254_741_005n);
     assert.equal(formatResourceCost("9007199254740993"), "$9,007,199,254.740993");
+    assert.equal(formatResourceTokenCount("9007199254740993"), "9,007,199,254,740,993");
+    assert.equal(formatResourceTokenCount("0"), "0");
+    assert.equal(formatResourceTokenCount(null), null);
     assert.equal(formatResourceCost("9223372036854775808"), null);
     assert.equal(formatResourceUsdMicros(9_223_372_036_854_775_807n).endsWith(".775807"), true);
   });
@@ -95,19 +147,23 @@ describe("resource usage evidence", () => {
     const csv = exportResourceOperationsCsv([
       {
         operation_id: "op-1",
+        task_id: "task-1",
+        request_id: "provider-request-1",
         created_at: "2026-12-14T12:00:00.000Z",
         provider: '=HYPERLINK("https://example.invalid")',
         model: "quoted, model",
         status: "completed",
         estimated_usd_micros: "9007199254740993",
+        reserved_usd_micros: "9007199254740994",
         calculated_usd_micros: null,
         pricing_revision: "rev-1",
         usage: { prompt_tokens: "9007199254740993", completion_tokens: 4 },
       },
     ]);
-    assert.match(csv, /^"operation_id","created_at","provider","model","status"/);
+    assert.match(csv, /^"operation_id","task_id","request_id","created_at","provider","model","status"/);
+    assert.match(csv, /"op-1","task-1","provider-request-1","2026-12-14T12:00:00\.000Z"/);
     assert.match(csv, /"'=HYPERLINK\(""https:\/\/example\.invalid""\)"/);
-    assert.match(csv, /"quoted, model","completed","9007199254740993","unknown","rev-1","9007199254740993","4"/);
+    assert.match(csv, /"quoted, model","completed","9007199254740993","9007199254740994","unknown","rev-1","9007199254740993","4"/);
     assert.ok(csv.endsWith("\r\n"));
   });
 });
