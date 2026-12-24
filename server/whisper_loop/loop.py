@@ -21,6 +21,7 @@ for _d in (_SPEAK_STATE_DIR, Path(__file__).resolve().parent):  # bridge + loop_
         sys.path.insert(0, str(_d))
 
 from pipecat.frames.frames import (  # noqa: E402
+    CancelFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -241,6 +242,10 @@ class StubLLM(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         fid = _valid_cut_id(getattr(frame, "id", None))
+        if isinstance(frame, CancelFrame):
+            self.reset(fid or 0)
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             if fid is not None and fid > self.cut_below_id:
                 self.cut_below_id = fid
@@ -305,6 +310,10 @@ class StubTTS(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         fid = _valid_cut_id(getattr(frame, "id", None))
+        if isinstance(frame, CancelFrame):
+            self.reset(fid or 0)
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
             # Cancel by turn (same rule as server/pipecat): drop replies answering a
@@ -379,7 +388,9 @@ def make_vad() -> FrameProcessor | None:
     if min_vol is not None:  # opt-in: smoothed volume floor (pipecat default 0.6; 0.4 avoids 160ms ramp lag after AEC mute)
         kw["min_volume"] = min_vol
     try:
-        return VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
+        proc = VADProcessor(vad_analyzer=SileroVADAnalyzer(params=VADParams(**kw)))
+        FALLBACKS.pop("vad", None)
+        return proc
     except Exception as e:  # noqa: BLE001
         _note_fallback("vad", f"silero init failed: {e!r}")
         return None
@@ -535,6 +546,7 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
             out["errors"][name] = err
             _note_fallback(name, f"preload failed: {err}")
         else:
+            FALLBACKS.pop(name, None)
             out["load_ms"][name] = ms
     out["wall_ms"] = round(max(0.0, time.perf_counter() - t0) * 1000.0, 1)
     return out
@@ -678,9 +690,13 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         if sim_ref is not None and sim_own:
             if isinstance(frame, TTSAudioRawFrame):
                 sim_ref.write(frame.audio, frame.sample_rate)
+            elif isinstance(frame, CancelFrame):
+                sim_ref.reset()
             elif isinstance(frame, InterruptionFrame):
                 sim_ref.cut()
-        if isinstance(frame, TTSStartedFrame):
+        if isinstance(frame, CancelFrame):
+            burst.stop()
+        elif isinstance(frame, TTSStartedFrame):
             burst.start()
         elif isinstance(frame, TTSStoppedFrame):
             burst.stop()
@@ -758,7 +774,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     if off:  # real VAD: feed 16 kHz (Silero), add trailing silence, no injected stop
         import numpy as np
         x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-        if sample_rate != 16000:
+        if sample_rate != 16000 and len(x) > 0:
             x = np.interp(np.arange(0, len(x), sample_rate / 16000.0), np.arange(len(x)), x)
         _trail_override = _parse_finite_float(setting("VS_VAD_TRAIL_S"), None, min_val=0.0, max_val=600.0)
         if _trail_override is not None:  # longer trailing mic silence, e.g. to feed a reply's echo back
@@ -771,71 +787,90 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         import numpy as np
         t_feed0 = time.perf_counter()
         late = []
-        for n, j in enumerate(range(0, len(pcm), step)):
-            chunk = pcm[j:j + step]
-            user_chunk = chunk  # clean user audio: end-of-speech must not be moved by simulated echo (cycle 076)
-            # capture clock: a real mic is sample-locked and delivers each 20 ms frame at the end of its
-            # capture window (due = t_feed0 + (n + 1) * 0.02), never 20 ms early. Waiting until due before
-            # stamping/reading sim_ref keeps capture_end_t <= now so EchoCancelIn never reads future zeros
-            # from PlaybackRef during paced TTS (barge-in).
-            if paced:  # absolute schedule: a busy loop must not stretch the input (a mic would not)
-                due = t_feed0 + (n + 1) * 0.02
-                rem = due - time.perf_counter()
-                late.append(max(0.0, -rem))
-                if rem > 0:
-                    await asyncio.sleep(rem)
-                t_cap = due
-            else:
-                t_cap = time.perf_counter()
-            if sim_ref is not None and sample_rate == 16000:
-                c0 = np.frombuffer(chunk, dtype=np.int16).astype(np.float64)
-                if sim_ir is None:
-                    ech = sim_ref.read(t_cap - sim_delay, len(c0)) * sim_gain
+        end_queued = False
+        try:
+            for n, j in enumerate(range(0, len(pcm), step)):
+                chunk = pcm[j:j + step]
+                user_chunk = chunk  # clean user audio: end-of-speech must not be moved by simulated echo (cycle 076)
+                # capture clock: a real mic is sample-locked and delivers each 20 ms frame at the end of its
+                # capture window (due = t_feed0 + (n + 1) * 0.02), never 20 ms early. Waiting until due before
+                # stamping/reading sim_ref keeps capture_end_t <= now so EchoCancelIn never reads future zeros
+                # from PlaybackRef during paced TTS (barge-in).
+                if paced:  # absolute schedule: a busy loop must not stretch the input (a mic would not)
+                    due = t_feed0 + (n + 1) * 0.02
+                    rem = due - time.perf_counter()
+                    late.append(max(0.0, -rem))
+                    if rem > 0:
+                        await asyncio.sleep(rem)
+                    t_cap = due
                 else:
-                    _h = sim_ref.read(t_cap - sim_delay, len(c0) + len(sim_ir) - 1)
-                    ech = _convolve_valid_fft(_h, sim_ir, sim_ir_fft, sim_nfft) * sim_gain
-                if np.any(ech):
-                    seen["sim_echo_frames"] = seen.get("sim_echo_frames", 0) + 1
-                chunk = np.clip(c0 + ech, -32768, 32767).astype(np.int16).tobytes()
-            inf = InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1)
-            inf.metadata["capture_end_t"] = t_cap  # like a transport's capture stamp
-            await worker.queue_frame(inf)
-            c = np.frombuffer(user_chunk, dtype=np.int16).astype(np.float32)
-            if len(c) and np.sqrt((c ** 2).mean()) >= 400:
-                seen["last_loud_t"] = time.perf_counter()
-        seen["feed_max_late_ms"] = round(max(late) * 1000.0, 1) if late else 0.0
-        if off:
-            seen["stop_t"] = seen.get("last_loud_t") or time.perf_counter()
-        else:
-            seen["stop_t"] = time.perf_counter()
-            await worker.queue_frame(VADUserStoppedSpeakingFrame())
-        await asyncio.sleep(tail_s)
-        seen["fed_done"] = True
-        fed_done_ev.set()
-        await worker.queue_frame(EndFrame())
+                    t_cap = time.perf_counter()
+                if sim_ref is not None and sample_rate == 16000:
+                    c0 = np.frombuffer(chunk, dtype=np.int16).astype(np.float64)
+                    if sim_ir is None:
+                        ech = sim_ref.read(t_cap - sim_delay, len(c0)) * sim_gain
+                    else:
+                        _h = sim_ref.read(t_cap - sim_delay, len(c0) + len(sim_ir) - 1)
+                        ech = _convolve_valid_fft(_h, sim_ir, sim_ir_fft, sim_nfft) * sim_gain
+                    if np.any(ech):
+                        seen["sim_echo_frames"] = seen.get("sim_echo_frames", 0) + 1
+                    chunk = np.clip(c0 + ech, -32768, 32767).astype(np.int16).tobytes()
+                inf = InputAudioRawFrame(audio=chunk, sample_rate=sample_rate, num_channels=1)
+                inf.metadata["capture_end_t"] = t_cap  # like a transport's capture stamp
+                await worker.queue_frame(inf)
+                c = np.frombuffer(user_chunk, dtype=np.int16).astype(np.float32)
+                if len(c) and np.sqrt((c ** 2).mean()) >= 400:
+                    seen["last_loud_t"] = time.perf_counter()
+            seen["feed_max_late_ms"] = round(max(late) * 1000.0, 1) if late else 0.0
+            if off:
+                seen["stop_t"] = seen.get("last_loud_t") or time.perf_counter()
+            else:
+                seen["stop_t"] = time.perf_counter()
+                await worker.queue_frame(VADUserStoppedSpeakingFrame())
+            await asyncio.sleep(tail_s)
+            await worker.queue_frame(EndFrame())
+            end_queued = True
+        finally:
+            seen["fed_done"] = True
+            fed_done_ev.set()
+            if not end_queued:
+                try:
+                    await worker.queue_frame(CancelFrame())
+                except Exception:
+                    pass
 
     async def barge():
-        if bargein_after_s is None:
+        try:
+            if bargein_after_s is None:
+                return
+            waits = [asyncio.ensure_future(first_audio_ev.wait()), asyncio.ensure_future(fed_done_ev.wait())]
+            try:
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for w in waits:
+                    if not w.done():
+                        w.cancel()
+                await asyncio.gather(*waits, return_exceptions=True)
+            if seen["first_audio_t"] is None or fed_done_ev.is_set():
+                return
+            if bargein_after_s > 0:
+                try:
+                    await asyncio.wait_for(fed_done_ev.wait(), timeout=bargein_after_s)
+                    return  # feed ended before bargein_after_s elapsed
+                except asyncio.TimeoutError:
+                    pass
+            seen["speaking_at_bargein"] = bool(getattr(tts, "speaking", False))
+            seen["bargein_t"] = time.perf_counter()
+            seen["frames_after_bargein"] = 0
+            feeder.publish({"type": "bargein", "source": "run_file"})
+            for _ in range(4000):
+                if not getattr(tts, "speaking", False) or fed_done_ev.is_set():
+                    if not getattr(tts, "speaking", False):
+                        seen["bargein_to_tts_stop_ms"] = round(max(0.0, time.perf_counter() - seen["bargein_t"]) * 1000.0, 1)
+                    break
+                await asyncio.sleep(0.0005)
+        finally:
             feeder.close()
-            return
-        waits = [asyncio.ensure_future(first_audio_ev.wait()), asyncio.ensure_future(fed_done_ev.wait())]
-        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-        for w in waits:
-            w.cancel()
-        if seen["first_audio_t"] is None:
-            feeder.close()
-            return
-        await asyncio.sleep(bargein_after_s)
-        seen["speaking_at_bargein"] = bool(getattr(tts, "speaking", False))
-        seen["bargein_t"] = time.perf_counter()
-        seen["frames_after_bargein"] = 0
-        feeder.publish({"type": "bargein", "source": "run_file"})
-        for _ in range(4000):
-            if not getattr(tts, "speaking", False):
-                seen["bargein_to_tts_stop_ms"] = round(max(0.0, time.perf_counter() - seen["bargein_t"]) * 1000.0, 1)
-                break
-            await asyncio.sleep(0.0005)
-        feeder.close()
 
     t0 = time.perf_counter()
     await runner.add_workers(worker)

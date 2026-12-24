@@ -238,6 +238,70 @@ def test_cycle557_loop_overflow_unicode_and_non_str_text_guards():
     asyncio.run(run())
 
 
+def test_cycle585_stub_cancel_cleanup_and_fallbacks_clear(monkeypatch):
+    import asyncio
+    from pipecat.frames.frames import CancelFrame, InterimTranscriptionFrame, TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    import loop as wl
+
+    llm = wl.StubLLM()
+    tts = wl.StubTTS()
+
+    async def run():
+        llm_out = []
+        tts_out = []
+
+        async def _push_llm(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append(frame)
+
+        async def _push_tts(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append(frame)
+
+        llm.push_frame = _push_llm
+        tts.push_frame = _push_tts
+
+        itf = InterimTranscriptionFrame(text="one two three", user_id="u", timestamp="0")
+        itf.id = 10
+        await llm.process_frame(itf, FrameDirection.DOWNSTREAM)
+        assert llm.early_src_id == 10
+
+        cf = CancelFrame()
+        cf.id = 20
+        await llm.process_frame(cf, FrameDirection.DOWNSTREAM)
+        assert llm.early_src_id is None
+        assert llm.cut_below_id == 20
+        assert any(isinstance(f, CancelFrame) for f in llm_out)
+
+        t = TextFrame(text="hi")
+        await tts.process_frame(t, FrameDirection.DOWNSTREAM)
+        assert tts.speaking is True
+        await tts.process_frame(cf, FrameDirection.DOWNSTREAM)
+        assert tts.speaking is False
+        assert tts.cut_below_id == 20
+        assert any(isinstance(f, CancelFrame) for f in tts_out)
+
+        # reset() clears state and advances watermark monotonically
+        llm.early_src_id = 30
+        tts.speaking = True
+        llm.reset(25)
+        tts.reset(25)
+        assert llm.early_src_id is None and llm.cut_below_id == 25
+        assert tts.speaking is False and tts.cut_below_id == 25
+
+    asyncio.run(run())
+
+    # preload_models clears stale FALLBACKS entry on success
+    wl.FALLBACKS["stt"] = "stale preload error"
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    monkeypatch.delenv("VS_WHISPER_TTS", raising=False)
+    monkeypatch.delenv("VS_WHISPER_LLM", raising=False)
+    import whisper_stt
+    monkeypatch.setattr(whisper_stt, "load_model", lambda *a, **k: object())
+    res = wl.preload_models(parallel=False, warmup=False)
+    assert res["errors"] == {}
+    assert "stt" not in wl.FALLBACKS
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

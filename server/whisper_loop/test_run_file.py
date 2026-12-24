@@ -193,3 +193,22 @@ def test_cycle557_run_file_overflow_rate_bounds_and_odd_pcm(monkeypatch, tmp_pat
     pcm.write_bytes(b"\x00\x00" * (24000 // 10) + b"\x00")
     out = asyncio.run(asyncio.wait_for(loop.run_file(str(pcm), paced=False, tail_s=0.1), timeout=20))
     assert out["mode"] == "whisper_loop"
+
+
+def test_cycle585_run_file_empty_pcm_with_vad_and_early_barge_exit(monkeypatch, tmp_path):
+    import pytest
+
+    for k in ("VS_WHISPER_STT", "VS_WHISPER_TTS", "VS_WHISPER_LLM", "VS_ECHO_GUARD"):
+        monkeypatch.delenv(k, raising=False)
+
+    # Empty 0-byte PCM with VS_VAD=silero at 24 kHz must not crash np.interp
+    pytest.importorskip("pipecat.audio.vad.silero")
+    monkeypatch.setenv("VS_VAD", "silero")
+    empty_pcm = tmp_path / "empty.pcm"
+    empty_pcm.write_bytes(b"")
+    out = asyncio.run(asyncio.wait_for(
+        loop.run_file(str(empty_pcm), sample_rate=24000, paced=False, tail_s=0.05, vad_trail_s=0.1, bargein_after_s=5.0),
+        timeout=20,
+    ))
+    assert out["mode"] == "whisper_loop"
+    assert out["run_wall_ms"] < 4000.0  # barge() exited early instead of sleeping 5.0s

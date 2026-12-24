@@ -4004,3 +4004,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 391.6 ms, `pipecat_ws`: 15.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.8 ms).
 - **Honest scope note**: Cycle 584 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.5% < 90%; not pushed).
+
+### Cycle 585 (20261224T204106Z) — Harden whisper_loop/loop.py CancelFrame Reset, FALLBACKS Cleanup, Empty-PCM VAD Resample & run_file Teardown
+- **Files changed**:
+  1. **`server/whisper_loop/loop.py`**:
+     - Handle `CancelFrame` in `StubLLM.process_frame()` and `StubTTS.process_frame()` (reset state and advance turn watermark before forwarding, without clobbering post-`EndFrame` inspection).
+     - Clear stale `FALLBACKS` entries on success in `make_vad()` (`FALLBACKS.pop("vad", None)`) and `preload_models()` (`FALLBACKS.pop(name, None)`), matching `make_stt`, `make_tts`, and `make_llm`.
+     - Guard `np.interp` in `run_file()`'s real-VAD resampling path with `len(x) > 0` so 0-byte PCM files do not raise `ValueError: array of sample points is empty`.
+     - Reset `sim_ref` and stop `burst` on `CancelFrame` in `run_file()`'s `on_out()` callback.
+     - Harden `run_file()`'s `feed()` and `barge()` task lifecycle: `try ... finally` guarantees `fed_done_ev.set()`, `CancelFrame()` fallback if `feed()` aborts before `EndFrame()`, guaranteed `feeder.close()`, clean awaiting of cancelled wait futures, and early exit from the `bargein_after_s` sleep if `fed_done_ev` fires first.
+- **Tests**:
+  - Added regression tests `test_cycle585_stub_cancel_cleanup_and_fallbacks_clear` (`server/whisper_loop/test_whisper_loop.py`) and `test_cycle585_run_file_empty_pcm_with_vad_and_early_barge_exit` (`server/whisper_loop/test_run_file.py`).
+  - `server/pipecat/.venv/bin/python -m pytest server/whisper_loop/ -q`: **191 passed, 5 warnings in 27.03 s** (0 failures, 0 skips; upstream Pipecat 1.15.0 `FrameProcessor.__process_frame_task_handler` teardown `RuntimeWarning`s).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 422.1 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.4 ms).
+- **Honest scope note**: Cycle 585 verification ran locally on Python pytest suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 27.7% < 90%; not pushed).
