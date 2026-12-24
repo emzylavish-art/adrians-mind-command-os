@@ -2822,3 +2822,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 525.6 ms, `pipecat_ws` 16.2 ms, `whisper_loop` 2.4 ms, `xai_realtime` 1.1 ms, `whisper_loop_fast` 112.5 ms).
 - **Honest scope note**: Cycle 510 unit tests run in Node with synthetic WebSocket/AudioContext/Audio/MediaStream fakes (no real browser hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 12.2% < 90%; not pushed).
+
+### Cycle 511 — `dictation.ts`, `dictation-machine.ts` & `barge-in.ts` Hardening (Recorder Cleanup/Stop Races, Non-Finite Level/Delta Guards & Idle Resume Protection)
+- **Problem**:
+  - `src/lib/mind/voice/dictation.ts`: `createDictationRecorder()` leaked live `MediaStream` tracks if fallback `new MediaRecorder(stream)` threw or if `stop()` was called while `recorder.state === "inactive"`; leaked a partially created `AudioContext` and risked unhandled rejection on `audioCtx.resume()` if `createMediaStreamSource`/`createAnalyser` threw; overwrote `stopResolve` on concurrent `stop()` calls and left `stop()` promises permanently unsettled if `cancel()` or `recorder.onerror` fired before `onstop`; `preferredDictationMime()` did not guard missing or throwing `MediaRecorder.isTypeSupported`.
+  - `src/lib/mind/voice/dictation-machine.ts`: `level` action did `Math.max(state.peakLevel, action.level)`, allowing `NaN` or `Infinity` to permanently poison `peakLevel` (breaking `DICTATION_SILENCE_PEAK` detection); `stop_error` allowed blank/whitespace status strings.
+  - `src/lib/mind/voice/barge-in.ts`: `tick` and `local_rms` passed raw `dtMs` to `Math.max(0, dtMs)` (where `Math.max(0, NaN)` is `NaN`), poisoning `speakingElapsedMs`/`hotMs`; `local_rms` treated `NaN`/`Infinity` levels as above threshold (`NaN < 0.12 === false`), risking false TTS barge-in; `resume_listening` blindly transitioned an already-closed `idle` state back into `listening`.
+- **Changes**:
+  - `src/lib/mind/voice/dictation.ts`: Added safe `MediaRecorder.isTypeSupported` check; stopped mic tracks on `MediaRecorder` constructor failure; closed partial `AudioContext` and caught `resume()` rejections; added idempotent `cleanup()`, single-flight `stopPromise`, `onerror` rejection, `cancel()` settlement of pending `stop()`, post-cleanup `start()` guard, and finite `getLevel()` clamping.
+  - `src/lib/mind/voice/dictation-machine.ts`: Ignored non-finite `level` values and clamped finite levels to `[0, 1]`; normalized blank `stop_error` messages to a non-empty fallback.
+  - `src/lib/mind/voice/barge-in.ts`: Added `safeDtMs()` finite positive delta guard, rejected non-finite `local_rms` levels (resetting `hotMs`), and prevented `resume_listening` from resurrecting `idle` sessions.
+- **Tests**:
+  - `dictation.test.ts` (+4), `dictation-machine.test.ts` (+2), `barge-in.test.ts` (+2) — 8 new deterministic unit tests.
+- **Verification**:
+  - `node --test --experimental-strip-types --test-concurrency=1 src/lib/mind/voice/dictation.test.ts src/lib/mind/voice/dictation-machine.test.ts src/lib/mind/voice/barge-in.test.ts src/lib/mind/voice/attack-pass.test.ts`: **35/35 passed across 4 suites in 0.52 s** (0 failures).
+  - `npx tsc --noEmit`: **0 errors** in `voice-live`, `live-voice-bar`, `composer-live-voice`, `voice-ui`, and `mind/voice/`.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat` 411.4 ms, `pipecat_ws` 10.6 ms, `whisper_loop` 1.9 ms, `xai_realtime` 0.3 ms, `whisper_loop_fast` 60.0 ms).
+- **Honest scope note**: Cycle 511 unit tests run in Node with synthetic MediaRecorder/AudioContext/MediaStream fakes (no real browser hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 12.4% < 90%; not pushed).

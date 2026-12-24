@@ -9,10 +9,19 @@ export type DictationRecorder = {
 };
 
 export function preferredDictationMime(): string {
-  if (typeof MediaRecorder === "undefined") return "audio/webm";
-  if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) return "audio/webm;codecs=opus";
-  if (MediaRecorder.isTypeSupported("audio/webm")) return "audio/webm";
-  if (MediaRecorder.isTypeSupported("audio/mp4")) return "audio/mp4";
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return "audio/webm";
+  }
+  const safeSupported = (mime: string): boolean => {
+    try {
+      return MediaRecorder.isTypeSupported(mime);
+    } catch {
+      return false;
+    }
+  };
+  if (safeSupported("audio/webm;codecs=opus")) return "audio/webm;codecs=opus";
+  if (safeSupported("audio/webm")) return "audio/webm";
+  if (safeSupported("audio/mp4")) return "audio/mp4";
   return "audio/webm";
 }
 
@@ -54,13 +63,32 @@ export async function createDictationRecorder(options?: {
     });
 
   const stream = await getUserMedia({ audio: true, video: false });
+  const stopTracks = () => {
+    try {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
   const mimeType = options?.mimeType || preferredDictationMime();
   const chunks: BlobPart[] = [];
   let recorder: MediaRecorder;
   try {
     recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   } catch {
-    recorder = new MediaRecorder(stream);
+    try {
+      recorder = new MediaRecorder(stream);
+    } catch (error) {
+      stopTracks();
+      throw error;
+    }
   }
 
   let audioCtx: AudioContext | null = null;
@@ -68,69 +96,152 @@ export async function createDictationRecorder(options?: {
   let source: MediaStreamAudioSourceNode | null = null;
   const data = new Uint8Array(256);
 
+  const closeAudioGraph = () => {
+    try {
+      source?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    const ctx = audioCtx;
+    audioCtx = null;
+    analyser = null;
+    source = null;
+    if (ctx) {
+      try {
+        void Promise.resolve(ctx.close()).catch(() => undefined);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
   try {
     audioCtx = new AudioContext();
-    void audioCtx.resume();
+    void Promise.resolve(audioCtx.resume()).catch(() => undefined);
     source = audioCtx.createMediaStreamSource(stream);
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
   } catch {
-    // Level meter is optional; recording still works.
+    // Level meter is optional; clean up any partial AudioContext and continue recording.
+    closeAudioGraph();
   }
 
-  recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) chunks.push(event.data);
+  let cleanedUp = false;
+  let cancelled = false;
+  let stopResolve: ((value: { blob: Blob; mime: string }) => void) | null = null;
+  let stopReject: ((reason?: unknown) => void) | null = null;
+  let stopPromise: Promise<{ blob: Blob; mime: string }> | null = null;
+
+  const resolveMime = () => recorder.mimeType || mimeType || "audio/webm";
+
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    stopTracks();
+    closeAudioGraph();
   };
 
-  let stopResolve: ((value: { blob: Blob; mime: string }) => void) | null = null;
-  recorder.onstop = () => {
-    const mime = recorder.mimeType || mimeType || "audio/webm";
-    const blob = new Blob(chunks, { type: mime });
-    stopResolve?.({ blob, mime });
+  const clearStopWaiter = () => {
     stopResolve = null;
+    stopReject = null;
+    stopPromise = null;
+  };
+
+  recorder.ondataavailable = (event) => {
+    if (cancelled) return;
+    if (event.data && event.data.size > 0) chunks.push(event.data);
+  };
+
+  recorder.onstop = () => {
+    const mime = resolveMime();
+    const resolve = stopResolve;
+    clearStopWaiter();
+    const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
+    chunks.length = 0;
+    cleanup();
+    resolve?.({ blob, mime });
+  };
+
+  recorder.onerror = (event) => {
+    const reject = stopReject;
+    clearStopWaiter();
+    chunks.length = 0;
+    cleanup();
+    if (reject) {
+      const err =
+        (event as { error?: unknown } | null)?.error instanceof Error
+          ? (event as { error: Error }).error
+          : new Error("Dictation recording failed.");
+      reject(err);
+    }
   };
 
   return {
     stream,
     start: async () => {
+      if (cancelled || cleanedUp) {
+        throw new Error("Dictation recorder has been stopped or cancelled.");
+      }
+      if (recorder.state === "recording") return;
       chunks.length = 0;
       recorder.start(250);
     },
-    stop: () =>
-      new Promise((resolve, reject) => {
-        if (recorder.state === "inactive") {
-          resolve({ blob: new Blob([], { type: mimeType }), mime: mimeType });
-          return;
-        }
+    stop: () => {
+      if (stopPromise) return stopPromise;
+      if (recorder.state === "inactive") {
+        const mime = resolveMime();
+        const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
+        chunks.length = 0;
+        cleanup();
+        return Promise.resolve({ blob, mime });
+      }
+      stopPromise = new Promise((resolve, reject) => {
         stopResolve = resolve;
+        stopReject = reject;
         try {
           recorder.stop();
         } catch (error) {
+          clearStopWaiter();
+          cleanup();
           reject(error);
+          return;
         }
-        for (const track of stream.getTracks()) track.stop();
-        void audioCtx?.close();
-      }),
+        cleanup();
+      });
+      return stopPromise;
+    },
     cancel: () => {
+      cancelled = true;
+      chunks.length = 0;
+      const resolve = stopResolve;
+      clearStopWaiter();
+      if (resolve) {
+        const mime = resolveMime();
+        resolve({ blob: new Blob([], { type: mime }), mime });
+      }
       try {
         if (recorder.state !== "inactive") recorder.stop();
       } catch {
         /* ignore */
       }
-      for (const track of stream.getTracks()) track.stop();
-      void audioCtx?.close();
-      chunks.length = 0;
+      cleanup();
     },
     getLevel: () => {
-      if (!analyser) return 0;
-      analyser.getByteTimeDomainData(data);
+      if (!analyser || cleanedUp) return 0;
+      try {
+        analyser.getByteTimeDomainData(data);
+      } catch {
+        return 0;
+      }
       let sum = 0;
       for (let i = 0; i < data.length; i++) {
         const v = (data[i]! - 128) / 128;
         sum += v * v;
       }
-      return Math.min(1, Math.sqrt(sum / data.length) * 4);
+      const level = Math.sqrt(sum / data.length) * 4;
+      if (!Number.isFinite(level) || level <= 0) return 0;
+      return Math.min(1, level);
     },
   };
 }

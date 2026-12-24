@@ -91,4 +91,31 @@ describe("barge-in cutoff state machine", () => {
   it("uses hold constant", () => {
     assert.ok(BARGE_IN_HOLD_MS >= 100);
   });
+
+  it("ignores non-finite dtMs and non-finite RMS levels without poisoning timers or falsely cutting", () => {
+    let state = reduceBargeIn(createBargeInState(), { type: "session_speaking" });
+    state = reduceBargeIn(state, { type: "tick", dtMs: Number.NaN });
+    state = reduceBargeIn(state, { type: "tick", dtMs: Number.POSITIVE_INFINITY });
+    assert.equal(state.speakingElapsedMs, 0);
+    assert.equal(isInEchoGuard(state), true);
+
+    state = reduceBargeIn(state, { type: "tick", dtMs: BARGE_IN_ECHO_GUARD_MS });
+    state = reduceBargeIn(state, { type: "local_rms", level: Number.NaN, dtMs: BARGE_IN_HOLD_MS + 50 });
+    assert.equal(state.phase, "speaking");
+    assert.equal(state.hotMs, 0);
+
+    state = reduceBargeIn(state, { type: "local_rms", level: Number.POSITIVE_INFINITY, dtMs: BARGE_IN_HOLD_MS + 50 });
+    assert.equal(state.phase, "speaking");
+    assert.equal(state.hotMs, 0);
+
+    state = reduceBargeIn(state, { type: "local_rms", level: 0.5, dtMs: Number.NaN });
+    assert.equal(state.phase, "speaking");
+    assert.equal(state.hotMs, 0);
+  });
+
+  it("does not resurrect an idle session on delayed resume_listening", () => {
+    const idle = createBargeInState();
+    const next = reduceBargeIn(idle, { type: "resume_listening" });
+    assert.equal(next.phase, "idle");
+  });
 });

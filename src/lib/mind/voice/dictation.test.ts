@@ -1,6 +1,57 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appendDictationText } from "./dictation.ts";
+import {
+  appendDictationText,
+  createDictationRecorder,
+  preferredDictationMime,
+} from "./dictation.ts";
+
+function makeFakeStream() {
+  let stoppedCount = 0;
+  const track = {
+    stop() {
+      stoppedCount += 1;
+    },
+  };
+  const stream = {
+    getTracks: () => [track],
+  } as unknown as MediaStream;
+  return { stream, getStoppedCount: () => stoppedCount };
+}
+
+class FakeMediaRecorder {
+  static isTypeSupported = (_mime: string) => true;
+  static throwOnConstruct = false;
+  static instances: FakeMediaRecorder[] = [];
+
+  state: "inactive" | "recording" | "paused" = "inactive";
+  mimeType: string;
+  ondataavailable: ((event: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  onerror: ((event: { error?: Error }) => void) | null = null;
+  autoFireStop = true;
+  stopCalls = 0;
+
+  constructor(_stream: MediaStream, options?: { mimeType?: string }) {
+    if (FakeMediaRecorder.throwOnConstruct) {
+      throw new Error("MediaRecorder unsupported");
+    }
+    this.mimeType = options?.mimeType || "audio/webm";
+    FakeMediaRecorder.instances.push(this);
+  }
+
+  start(_timeslice?: number) {
+    this.state = "recording";
+  }
+
+  stop() {
+    this.stopCalls += 1;
+    this.state = "inactive";
+    if (this.autoFireStop) {
+      this.onstop?.();
+    }
+  }
+}
 
 describe("dictation helpers", () => {
   it("appends transcript into the composer without wiping existing draft", () => {
@@ -8,5 +59,114 @@ describe("dictation helpers", () => {
     assert.equal(appendDictationText("Hi", "there"), "Hi there");
     assert.equal(appendDictationText("Hi ", "there"), "Hi there");
     assert.equal(appendDictationText("  ", "x"), "x");
+  });
+
+  it("stops mic tracks if MediaRecorder construction fails", async () => {
+    const prevMR = globalThis.MediaRecorder;
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnConstruct = true;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    try {
+      const { stream, getStoppedCount } = makeFakeStream();
+      await assert.rejects(
+        () => createDictationRecorder({ getUserMedia: async () => stream }),
+        /MediaRecorder unsupported/,
+      );
+      assert.equal(getStoppedCount(), 1);
+    } finally {
+      FakeMediaRecorder.throwOnConstruct = false;
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+    }
+  });
+
+  it("cleans up partial AudioContext if analyser setup throws", async () => {
+    const prevMR = globalThis.MediaRecorder;
+    const prevAC = globalThis.AudioContext;
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnConstruct = false;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+
+    let closeCalls = 0;
+    class BrokenAudioContext {
+      resume() {
+        return Promise.reject(new Error("autoplay blocked"));
+      }
+      createMediaStreamSource() {
+        throw new Error("source failed");
+      }
+      close() {
+        closeCalls += 1;
+        return Promise.resolve();
+      }
+    }
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = BrokenAudioContext;
+
+    try {
+      const { stream, getStoppedCount } = makeFakeStream();
+      const rec = await createDictationRecorder({ getUserMedia: async () => stream });
+      assert.equal(closeCalls, 1);
+      assert.equal(rec.getLevel(), 0);
+      await rec.stop();
+      assert.equal(getStoppedCount(), 1);
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
+
+  it("deduplicates concurrent stop() calls and settles pending stop() on cancel() or onerror", async () => {
+    const prevMR = globalThis.MediaRecorder;
+    const prevAC = globalThis.AudioContext;
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnConstruct = false;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
+
+    try {
+      // Concurrent stop() shares one promise and settles on cancel()
+      const s1 = makeFakeStream();
+      const rec1 = await createDictationRecorder({ getUserMedia: async () => s1.stream });
+      const mr1 = FakeMediaRecorder.instances.at(-1)!;
+      mr1.autoFireStop = false;
+      await rec1.start();
+      mr1.ondataavailable?.({ data: new Blob(["abc"], { type: "audio/webm" }) });
+      const p1 = rec1.stop();
+      const p2 = rec1.stop();
+      assert.equal(p1, p2);
+      assert.equal(mr1.stopCalls, 1);
+      rec1.cancel();
+      const cancelledRes = await p1;
+      assert.equal(cancelledRes.blob.size, 0);
+      assert.equal(s1.getStoppedCount(), 1);
+      await assert.rejects(() => rec1.start(), /stopped or cancelled/);
+
+      // Pending stop() rejects cleanly if recorder emits onerror instead of onstop
+      const s2 = makeFakeStream();
+      const rec2 = await createDictationRecorder({ getUserMedia: async () => s2.stream });
+      const mr2 = FakeMediaRecorder.instances.at(-1)!;
+      mr2.autoFireStop = false;
+      await rec2.start();
+      const stopErrPromise = rec2.stop();
+      mr2.onerror?.({ error: new Error("encoder crashed") });
+      await assert.rejects(() => stopErrPromise, /encoder crashed/);
+      assert.equal(s2.getStoppedCount(), 1);
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
+
+  it("preferredDictationMime falls back safely when MediaRecorder.isTypeSupported throws", () => {
+    const prevMR = globalThis.MediaRecorder;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = {
+      isTypeSupported() {
+        throw new Error("boom");
+      },
+    };
+    try {
+      assert.equal(preferredDictationMime(), "audio/webm");
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+    }
   });
 });

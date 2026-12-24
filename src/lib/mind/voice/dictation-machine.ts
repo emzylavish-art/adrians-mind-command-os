@@ -42,9 +42,12 @@ export function reduceDictation(
       if (state.phase === "idle") return reduceDictation(state, { type: "start" });
       if (state.phase === "recording") return reduceDictation(state, { type: "stop_begin" });
       return state;
-    case "level":
+    case "level": {
       if (state.phase !== "recording") return state;
-      return { ...state, peakLevel: Math.max(state.peakLevel, action.level) };
+      if (!Number.isFinite(action.level)) return state;
+      const clamped = Math.max(0, Math.min(1, action.level));
+      return { ...state, peakLevel: Math.max(state.peakLevel, clamped) };
+    }
     case "stop_begin":
       if (state.phase !== "recording") return state;
       return { ...state, phase: "transcribing", status: "Transcribing dictation…" };
@@ -74,13 +77,15 @@ export function reduceDictation(
         status: "No speech detected. Nothing was inserted.",
         peakLevel: 0,
       };
-    case "stop_error":
+    case "stop_error": {
+      const message = action.message.trim() || "Dictation failed. Nothing was inserted.";
       return {
         phase: "idle",
         draft: state.draft,
-        status: action.message,
+        status: message,
         peakLevel: 0,
       };
+    }
     case "cancel":
       if (state.phase === "idle") return state;
       return {

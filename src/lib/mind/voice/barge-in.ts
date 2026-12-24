@@ -28,6 +28,10 @@ export const BARGE_IN_ECHO_GUARD_MS = 900;
 /** Keep Speaking visible long enough for testers to hit Interrupt. */
 export const SPEAKING_MIN_VISIBLE_MS = 900;
 
+function safeDtMs(dtMs: number): number {
+  return Number.isFinite(dtMs) && dtMs > 0 ? dtMs : 0;
+}
+
 export function createBargeInState(): BargeInState {
   return { phase: "idle", status: "Voice mode", hotMs: 0, speakingElapsedMs: 0 };
 }
@@ -52,7 +56,7 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       if (state.phase !== "speaking") return state;
       return {
         ...state,
-        speakingElapsedMs: state.speakingElapsedMs + Math.max(0, action.dtMs),
+        speakingElapsedMs: state.speakingElapsedMs + safeDtMs(action.dtMs),
       };
     }
     case "speech_started":
@@ -69,17 +73,21 @@ export function reduceBargeIn(state: BargeInState, action: BargeInAction): Barge
       return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
     case "local_rms": {
       if (state.phase !== "speaking") return { ...state, hotMs: 0 };
-      const speakingElapsedMs = state.speakingElapsedMs + Math.max(0, action.dtMs);
+      const dt = safeDtMs(action.dtMs);
+      const speakingElapsedMs = state.speakingElapsedMs + dt;
       const nextBase = { ...state, speakingElapsedMs };
       if (isInEchoGuard(nextBase)) return { ...nextBase, hotMs: 0 };
-      if (action.level < BARGE_IN_RMS_THRESHOLD) return { ...nextBase, hotMs: 0 };
-      const hotMs = state.hotMs + Math.max(0, action.dtMs);
+      if (!Number.isFinite(action.level) || action.level < BARGE_IN_RMS_THRESHOLD) {
+        return { ...nextBase, hotMs: 0 };
+      }
+      const hotMs = state.hotMs + dt;
       if (hotMs >= BARGE_IN_HOLD_MS) {
         return { phase: "interrupted", status: "Interrupted — listening", hotMs: 0, speakingElapsedMs: 0 };
       }
       return { ...nextBase, hotMs };
     }
     case "resume_listening":
+      if (state.phase === "idle") return state;
       return { phase: "listening", status: "Listening…", hotMs: 0, speakingElapsedMs: 0 };
     default:
       return state;

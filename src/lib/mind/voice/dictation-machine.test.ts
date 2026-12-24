@@ -59,4 +59,23 @@ describe("dictation state machine", () => {
     state = reduceDictation(state, { type: "stop_empty" });
     assert.match(state.status ?? "", /No speech detected/);
   });
+
+  it("ignores non-finite level values and clamps peakLevel to [0, 1]", () => {
+    let state = reduceDictation(createDictationMachine(""), { type: "start" });
+    state = reduceDictation(state, { type: "level", level: 0.25 });
+    state = reduceDictation(state, { type: "level", level: Number.NaN });
+    state = reduceDictation(state, { type: "level", level: Number.POSITIVE_INFINITY });
+    state = reduceDictation(state, { type: "level", level: -5 });
+    assert.equal(state.peakLevel, 0.25);
+    state = reduceDictation(state, { type: "level", level: 2.5 });
+    assert.equal(state.peakLevel, 1);
+  });
+
+  it("falls back to non-empty status on blank stop_error message", () => {
+    let state = reduceDictation(createDictationMachine("draft"), { type: "start" });
+    state = reduceDictation(state, { type: "stop_error", message: "   " });
+    assert.equal(state.phase, "idle");
+    assert.equal(state.draft, "draft");
+    assert.match(state.status ?? "", /Dictation failed/);
+  });
 });
