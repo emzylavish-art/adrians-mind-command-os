@@ -11,6 +11,28 @@ import {
 } from "./tools.ts";
 
 describe("mcp tools", () => {
+  it("stops reading oversized Notion JSON and returns a safe non-success", async () => {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 2_000_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(100_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await notionReadPage({
+      pageIdOrUrl: "40b1aa27632381768d58cde0731f142a",
+      token: "fixture-token",
+      fetch: async () => new Response(body, { status: 200 }) as never,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.text, /oversized response/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("parses Notion page ids from bare ids and URLs", () => {
     assert.equal(parseNotionPageId("40b1aa27632381768d58cde0731f142a"), "40b1aa27-6323-8176-8d58-cde0731f142a");
     assert.equal(
@@ -65,6 +87,27 @@ describe("mcp tools", () => {
     const result = await pcRunShell({ command: "pwd", env: {}, confirm: true });
     assert.equal(result.ok, false);
     assert.match(result.text, /No paired PC online/);
+  });
+
+  it("cancels oversized paired-PC results and marks the command outcome unconfirmed", async () => {
+    let reads = 0;
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 64_000 : 1));
+      },
+      cancel() { canceled = true; },
+    }, { highWaterMark: 0 });
+    const result = await pcRunShell({
+      command: "echo hello", confirm: true, env: { MIND_PC_AGENT_URL: "https://pc.example" },
+      fetch: (async () => new Response(body, { status: 200 })) as typeof fetch,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.text, /outcome is unconfirmed/i);
+    assert.deepEqual(result.data, { outcome: "unknown" });
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
   });
 
   it("ignores confirm:true for non-allowlisted shell commands even when a PC URL is set", async () => {
@@ -265,5 +308,56 @@ describe("pc_run_shell allowlist cannot be smuggled past with shell metacharacte
     const refused = await notionReadPage(input(reply(404, { message: "not found" })));
     assert.equal(refused.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 refusal is a live Notion answer");
+  });
+});
+
+describe("mcp notion read body-read timeout", () => {
+  it("records a timeout outage when the 2xx Notion body reports a normalized abort error", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 11_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-mtn:oauth:notion";
+    const controller = new AbortController();
+    const input = {
+      pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", token: "synthetic-token", ownerId: "owner-mtn",
+      circuits, circuitKey: key, signal: controller.signal,
+      fetch: async () => ({ ok: false, status: 503, json: async () => null }),
+    };
+    await notionReadPage(input);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const normalizedAbort = async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    });
+    const result = await notionReadPage({ ...input, fetch: normalizedAbort as never });
+    assert.equal(result.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a normalized body abort with TimeoutError reason must reopen the trial");
+  });
+
+  it("records an outage when the 2xx page body read is aborted by our deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 10_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:owner-mto:oauth:notion";
+    const failing = async () => ({ ok: false, status: 503, json: async () => null });
+    const timedOut = async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    });
+    const input = (fetchImpl: typeof failing) => ({
+      pageIdOrUrl: "40b1aa27632381768d58cde0731f142a", token: "synthetic-token", ownerId: "owner-mto",
+      fetch: fetchImpl as never, circuits, circuitKey: key,
+    });
+    const failed = await notionReadPage(input(failing));
+    assert.equal(failed.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const timedOutResult = await notionReadPage(input(timedOut as unknown as typeof failing));
+    assert.equal(timedOutResult.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
   });
 });

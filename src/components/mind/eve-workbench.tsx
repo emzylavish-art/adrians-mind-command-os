@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
 import { Activity, ArrowUpRight, Bot, CircleAlert, Clock3, FileText, Globe2, ShieldCheck } from "lucide-react";
@@ -12,10 +12,12 @@ import { CONVERSATIONAL_PERSONALITIES, resolvePersonalityId } from "@/lib/mind/p
 import type { WorkbenchCommand } from "@/lib/mind/workbench-command";
 import { writeStoredVoiceChoice } from "@/lib/mind/voice/voices";
 import type { Workspace } from "@/lib/mind/types";
-import { APPROVABLE_TODAY, BLOCKED_CONTROL, decideComputerAction } from "@/lib/mind/computer-control";
+import { APPROVABLE_TODAY, BLOCKED_CONTROL } from "@/lib/mind/computer-control";
 import { projectFromSpeech } from "@/lib/mind/eve-projection";
+import { eveComputerDecision, evePairingStatus, type EvePairingStatus } from "./eve-pairing-presentation";
 import { OwnerFlow } from "@/components/mind/owner-flow";
 import { NuanceCallCard } from "@/components/mind/nuance-call";
+import { IntelligenceArtifacts } from "./intelligence-artifacts";
 
 function stamp(value: string): string {
   const parsed = Date.parse(value);
@@ -36,6 +38,28 @@ function stateTone(value: string): string {
   return "border-line bg-surface-2 text-muted";
 }
 
+function taskStatusCounts(runs: ReadonlyArray<{ state: string }>) {
+  const counts = { queued: 0, running: 0, approval: 0, external: 0, cancelRequested: 0 };
+  for (const run of runs) {
+    if (run.state === "queued") counts.queued++;
+    else if (run.state === "running") counts.running++;
+    else if (run.state === "waiting_approval") counts.approval++;
+    else if (run.state === "waiting_external") counts.external++;
+    else if (run.state === "cancel_requested") counts.cancelRequested++;
+  }
+  return { ...counts, total: counts.queued + counts.running + counts.approval + counts.external + counts.cancelRequested };
+}
+
+type EveReceipt = { id: string; state: string; action: string; detail: string };
+type ReceiptListStatus = "checking" | "ready" | "sign-in" | "unavailable";
+
+function parseEveReceipts(body: unknown): EveReceipt[] | null {
+  if (!body || typeof body !== "object") return null;
+  const value = body as Record<string, unknown>;
+  if (value.ok !== true || !Array.isArray(value.receipts)) return null;
+  return value.receipts.every((row: unknown) => row && typeof row === "object" && ["id", "state", "action", "detail"].every((key) => typeof (row as Record<string, unknown>)[key] === "string") && Boolean((row as EveReceipt).id.trim())) ? value.receipts as EveReceipt[] : null;
+}
+
 type PaperclipView = {
   state: "not_configured" | "unavailable" | "connected";
   message: string;
@@ -43,6 +67,14 @@ type PaperclipView = {
   agents: { id: string }[];
   runs: { id: string }[];
 };
+
+function parsePaperclipView(value: unknown): PaperclipView | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  const validRows = (rows: unknown) => Array.isArray(rows) && rows.every(row => row && typeof row === "object" && typeof row.id === "string");
+  if (!["not_configured", "unavailable", "connected"].includes(String(data.state)) || typeof data.message !== "string" || typeof data.checkedAt !== "string" || !validRows(data.agents) || !validRows(data.runs)) return null;
+  return data as PaperclipView;
+}
 
 
 export function EveWorkbench({
@@ -75,7 +107,7 @@ export function EveWorkbench({
   onOpenAgents: () => void;
   onOpenRuns: () => void;
   onOpenConnections: () => void;
-  onCommand: (command: WorkbenchCommand) => void;
+  onCommand: (command: WorkbenchCommand) => { ok: boolean; message: string };
   onToggleStop: () => void;
   onPreviewVoice?: (line: string) => void;
   onTalk?: () => void;
@@ -95,23 +127,44 @@ export function EveWorkbench({
   const visibleRuns = runs.slice(0, 12);
   const events = [...workspace.runEvents].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 12);
   const browsers = [...workspace.browserSessions].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 4);
-  const activeRuns = workspace.runs.filter((run) => run.state === "queued" || run.state === "running" || run.state === "waiting_approval" || run.state === "waiting_external");
-  const queued = workspace.runs.filter((run) => run.state === "queued").length;
-  const running = workspace.runs.filter((run) => run.state === "running").length;
+  const taskCounts = taskStatusCounts(workspace.runs);
   const failedRuns = workspace.runs.filter((run) => run.state === "failed").length;
-  const waiting = workspace.runs.filter((run) => run.state === "waiting_approval").length;
   const agents = workspace.agents.filter((agent) => !agent.archived);
   const firstAgentId = agents[0]?.id ?? "";
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = runs.find((run) => run.id === selectedId) ?? visibleRuns[0] ?? null;
   const [goal, setGoal] = useState("");
   const [agentId, setAgentId] = useState(agents[0]?.id ?? "");
+  const [localTaskNote, setLocalTaskNote] = useState<string | null>(null);
+  const [localTaskNeedsReview, setLocalTaskNeedsReview] = useState(false);
+  const localTaskReview = useRef(false);
+  const localTaskSubmitted = useRef(false);
+  const selectedAgentAvailable = agents.some(agent => agent.id === agentId);
   const [characterId, setCharacterId] = useState(() => readStoredCharacterId(preferenceStorage));
   const [framing, setFraming] = useState<AvatarFraming>(() => readStoredFraming(preferenceStorage));
   const [expression, setExpression] = useState<AvatarExpression | null>(null);
   const [paperclip, setPaperclip] = useState<PaperclipView | null>(null);
+  const [paperclipChecking, setPaperclipChecking] = useState(false);
+  const [paperclipOpened, setPaperclipOpened] = useState(false);
+  const paperclipMounted = useRef(true);
+  const paperclipRequest = useRef(0);
+  const paperclipResultScope = useRef(-1);
+  const paperclipScope = useRef({ owner: ownerId, generation: 0 });
+  if (paperclipScope.current.owner !== ownerId) paperclipScope.current = { owner: ownerId, generation: paperclipScope.current.generation + 1 };
+  const visiblePaperclip = paperclipResultScope.current === paperclipScope.current.generation ? paperclip : null;
   const [serverNote, setServerNote] = useState<string | null>(null);
   const [serverBusy, setServerBusy] = useState(false);
+  const [serverNeedsReview, setServerNeedsReview] = useState(false);
+  const serverFlight = useRef(false);
+  const serverReview = useRef(false);
+  const serverMounted = useRef(true);
+  const serverScope = useRef({ owner: ownerId, generation: 0 });
+  if (serverScope.current.owner !== ownerId) serverScope.current = { owner: ownerId, generation: serverScope.current.generation + 1 };
+  useEffect(() => {
+    serverMounted.current = true;
+    setServerNote(null); setServerBusy(serverFlight.current); setServerNeedsReview(false); serverReview.current = false;
+    return () => { serverMounted.current = false; };
+  }, [ownerId]);
   const [ask, setAsk] = useState("");
   const [eveBand, setEveBand] = useState<"talk" | "video" | "status" | "pairing" | "tasks" | "figure" | "records" | "skills">("talk");
   const [skillEvents, setSkillEvents] = useState<Array<{ eventId: string; taskId: string; skillId: string; source: string; status: string; at: string; detail: Record<string, unknown> }>>([]);
@@ -119,16 +172,32 @@ export function EveWorkbench({
   const [skillEventsRefresh, setSkillEventsRefresh] = useState(0);
   const [askBusy, setAskBusy] = useState(false);
   const [askReply, setAskReply] = useState<string | null>(null);
-  const [receipts, setReceipts] = useState<Array<{ id: string; state: string; action: string; detail: string }>>([]);
-  const [pairedComputer, setPairedComputer] = useState(false);
+  const askRequest = useRef(0);
+  const askFlight = useRef(false);
+  const askOwner = useRef(ownerId);
+  if (askOwner.current !== ownerId) { askOwner.current = ownerId; askRequest.current++; askFlight.current = false; }
+  useEffect(() => {
+    setAsk(""); setAskReply(null); setAskBusy(false);
+    return () => { askRequest.current++; askFlight.current = false; };
+  }, [ownerId]);
+  const [receipts, setReceipts] = useState<EveReceipt[]>([]);
+  const [receiptListStatus, setReceiptListStatus] = useState<ReceiptListStatus>("checking");
+  const [receiptListAttempt, setReceiptListAttempt] = useState(0);
+  const receiptWriteEpoch = useRef(0);
+  const receiptScope = useRef({ owner: ownerId, generation: 0 });
+  if (receiptScope.current.owner !== ownerId) receiptScope.current = { owner: ownerId, generation: receiptScope.current.generation + 1 };
+  useEffect(() => () => { receiptScope.current.generation++; }, [ownerId]);
+  const [pairingStatus, setPairingStatus] = useState<EvePairingStatus>("checking");
+  const pairedComputer = pairingStatus === "paired";
   useEffect(() => {
     let gone = false;
+    setPairingStatus("checking");
     void fetch("/api/mind/pairing/status", { credentials: "include" })
-      .then((response) => response.json())
-      .then((data) => { if (!gone) setPairedComputer(data?.card?.paired === true); })
-      .catch(() => { if (!gone) setPairedComputer(false); });
+      .then(async (response) => evePairingStatus(response.ok, response.ok ? await response.json() : null))
+      .then((status) => { if (!gone) setPairingStatus(status); })
+      .catch(() => { if (!gone) setPairingStatus("unavailable"); });
     return () => { gone = true; };
-  }, []);
+  }, [ownerId]);
   const roster = rosterAvailability();
   const style = CONVERSATIONAL_PERSONALITIES.find((item) => item.id === resolvePersonalityId(personalityId));
   const codeThreads = workspace.chats.filter((chat) => isIntelligenceThread(chat.customPersonality)).slice(0, 4);
@@ -153,49 +222,62 @@ export function EveWorkbench({
     if (!agentId && firstAgentId) setAgentId(firstAgentId);
   }, [agentId, firstAgentId]);
 
+  useEffect(() => { setReceipts([]); }, [ownerId]);
+
   useEffect(() => {
     let canceled = false;
-    setReceipts([]);
+    const writeEpoch = receiptWriteEpoch.current;
+    setReceiptListStatus(ownerId ? "checking" : "sign-in");
     if (!ownerId) return () => { canceled = true; };
     void fetch("/api/mind/receipts", {
-      method: "POST",
-      credentials: "include",
-      cache: "no-store",
+      method: "POST", credentials: "include", cache: "no-store",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ operation: "list" }),
     })
-      .then((response) => {
-        if (response.status === 401 || response.status === 403) return null;
-        return response.ok ? response.json() : null;
+      .then(async (response) => {
+        if (response.status === 401) return { status: "sign-in" as const, rows: null };
+        if (!response.ok) return { status: "unavailable" as const, rows: null };
+        const rows = parseEveReceipts(await response.json());
+        return { status: rows ? "ready" as const : "unavailable" as const, rows };
       })
-      .then((body: { ok?: boolean; receipts?: Array<{ id: string; state: string; action: string; detail: string }> } | null) => {
-        if (!canceled && body?.ok !== false && Array.isArray(body?.receipts)) setReceipts(body.receipts);
+      .then(({ status, rows }) => {
+        if (canceled || writeEpoch !== receiptWriteEpoch.current) return;
+        if (rows) setReceipts((current) => {
+          if (canceled || writeEpoch !== receiptWriteEpoch.current) return current;
+          const seen = new Set(current.map((item) => item.id));
+          return [...current, ...rows.filter((row) => { if (seen.has(row.id)) return false; seen.add(row.id); return true; })].slice(0, 8);
+        });
+        setReceiptListStatus(status);
       })
-      .catch(() => undefined);
-    return () => {
-      canceled = true;
-    };
+      .catch(() => { if (!canceled && writeEpoch === receiptWriteEpoch.current) setReceiptListStatus("unavailable"); });
+    return () => { canceled = true; };
+  }, [ownerId, receiptListAttempt]);
+
+  const refreshPaperclip = useCallback(async (manual = false) => {
+    if (!paperclipMounted.current || paperclipScope.current.owner !== ownerId) return;
+    if (manual) setPaperclipOpened(true);
+    const generation = paperclipScope.current.generation, request = ++paperclipRequest.current;
+    const current = () => paperclipMounted.current && paperclipScope.current.owner === ownerId && paperclipScope.current.generation === generation && paperclipRequest.current === request;
+    paperclipResultScope.current = -1;
+    setPaperclip(null);
+    setPaperclipChecking(true);
+    try {
+      const snapshot = await paperclipStatus();
+      if (current()) { paperclipResultScope.current = generation; setPaperclip(parsePaperclipView(snapshot)); }
+    } catch {
+      if (current()) setPaperclip(null);
+    } finally {
+      if (current()) setPaperclipChecking(false);
+    }
   }, [ownerId]);
 
   useEffect(() => {
-    let canceled = false;
-    void paperclipStatus()
-      .then((snapshot) => {
-        if (!canceled) setPaperclip(snapshot);
-      })
-      .catch(() => {
-        if (!canceled) setPaperclip(null);
-      });
-    return () => {
-      canceled = true;
-    };
-  }, []);
-
-  function refreshPaperclip() {
-    void paperclipStatus()
-      .then((snapshot) => setPaperclip(snapshot))
-      .catch(() => setPaperclip(null));
-  }
+    const sequence = paperclipRequest;
+    paperclipMounted.current = true;
+    setPaperclipOpened(false);
+    void refreshPaperclip();
+    return () => { paperclipMounted.current = false; sequence.current++; };
+  }, [refreshPaperclip]);
 
   function chooseCharacter(id: string) {
     const character = writeStoredCharacterId(id, preferenceStorage);
@@ -204,57 +286,89 @@ export function EveWorkbench({
     if (typeof window !== "undefined") window.dispatchEvent(new Event("amcos-character"));
   }
 
-  function openFile(file: Workspace["files"][number]) {
-    const blob = new Blob([file.text], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = file.name || "artifact.txt";
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
   async function stepServerCopy() {
+    if (serverFlight.current || !serverMounted.current || serverScope.current.owner !== ownerId) return;
+    if (serverReview.current) { setServerNote("The previous server-pass outcome is unconfirmed. Check the saved server workspace before acknowledging it."); return; }
+    const scope = serverScope.current.generation;
+    const current = () => serverMounted.current && serverScope.current.owner === ownerId && serverScope.current.generation === scope;
+    serverFlight.current = true;
     setServerBusy(true);
     setServerNote(null);
     try {
       const result = await runDurableCorePass();
-      setServerNote(result.ok ? `${result.message} The open browser workspace was not replaced.` : result.error);
+      if (!current()) return;
+      if (result?.ok === true && typeof result.message === "string" && result.message.trim()) setServerNote(`${result.message} The open browser workspace was not replaced.`);
+      else {
+        serverReview.current = true; setServerNeedsReview(true);
+        const detail = result && "error" in result && typeof result.error === "string" && result.error.trim() ? `${result.error.trim()} ` : "";
+        setServerNote(`${detail}The server-pass outcome is unconfirmed. Check the saved server workspace before retrying.`);
+      }
     } catch {
-      setServerNote("The server pass did not answer. Nothing was marked complete.");
+      if (current()) { serverReview.current = true; setServerNeedsReview(true); setServerNote("The server-pass response was lost. Its outcome is unconfirmed; check the saved server workspace before retrying."); }
     } finally {
-      setServerBusy(false);
+      serverFlight.current = false;
+      if (serverMounted.current) setServerBusy(false);
+    }
+  }
+
+  function queueLocalTask(event: { preventDefault: () => void }) {
+    event.preventDefault();
+    if (localTaskReview.current || localTaskSubmitted.current) return;
+    if (workspace.halted || !selectedAgentAvailable || !goal.trim()) {
+      setLocalTaskNote("Check the selected agent, task and emergency stop. No task was queued.");
+      return;
+    }
+    const submitted = goal;
+    localTaskSubmitted.current = true;
+    try {
+      const result = onCommand({ type: "enqueue", agentId, goal: submitted });
+      if (!result || typeof result.ok !== "boolean" || typeof result.message !== "string") throw new Error("Unconfirmed queue result");
+      setLocalTaskNote(result.ok ? `${result.message} Workspace persistence is separate.` : result.message);
+      if (result.ok) setGoal(current => current === submitted ? "" : current);
+      else localTaskSubmitted.current = false;
+    } catch {
+      localTaskReview.current = true; setLocalTaskNeedsReview(true);
+      setLocalTaskNote("The local queue outcome is unconfirmed. The task was kept; check the task list before acknowledging or retrying.");
     }
   }
 
   async function askEve(event: { preventDefault: () => void }) {
     event.preventDefault();
     const text = ask.trim();
-    if (!text || !onAsk || askBusy) return;
-    const decision = decideComputerAction({ text, halted: workspace.halted, paired: pairedComputer, actor: "eve" });
-    if (decision.kind !== "none") {
-      setAskReply(decision.message);
-      const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-      if (recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
-      return;
-    }
+    if (!text || !onAsk || askBusy || askFlight.current) return;
+    const request = ++askRequest.current;
+    const current = () => askRequest.current === request && askOwner.current === ownerId;
+    const scope = receiptScope.current, generation = scope.generation;
+    const receiptCurrent = () => receiptScope.current === scope && scope.generation === generation;
+    const rememberReceipt = (body: unknown) => {
+      if (!receiptCurrent()) return;
+      const receipt = parseEveReceipts({ ok: (body as { ok?: unknown } | null)?.ok, receipts: [(body as { receipt?: unknown } | null)?.receipt] })?.[0];
+      if (receipt) setReceipts((prev) => receiptCurrent() ? [receipt, ...prev.filter((item) => item.id !== receipt.id)].slice(0, 8) : prev);
+      else { receiptWriteEpoch.current++; setReceiptListStatus("unavailable"); }
+    };
+    askFlight.current = true;
     setAskBusy(true);
-    setAskReply("EVE is answering.");
-    void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).catch(() => undefined);
     try {
-      const result = await onAsk(text, setAskReply);
-      if (!result.ok) {
-        setAskReply(result.error);
+      const decision = eveComputerDecision(text, workspace.halted, pairingStatus);
+      if (decision.kind !== "none") {
+        setAskReply(decision.message);
+        const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "computer-control", detail: decision.message }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+        rememberReceipt(recorded);
         return;
       }
+      setAskReply("EVE is answering.");
+      void fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "PROPOSED", action: "ask-eve", detail: "Asked EVE a question." }) }).then((response) => response.ok ? response.json() : null).then(rememberReceipt).catch(() => rememberReceipt(null));
+      const result = await onAsk(text, (answer) => { if (current()) setAskReply(answer); });
+      if (!current()) return;
+      if (!result.ok) { setAskReply(result.error); return; }
       setAskReply(result.playbackError ? `${result.text}\n\nAudio: ${result.playbackError}` : result.text);
       setAsk("");
       const recorded = await fetch("/api/mind/receipts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "record", state: "EXECUTED", action: "ask-eve", detail: "EVE returned a written answer." }) }).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-      if (recorded?.ok !== false && recorded?.receipt) setReceipts((prev) => [recorded.receipt, ...prev].slice(0, 8));
+      rememberReceipt(recorded);
     } catch {
-      setAskReply("EVE did not finish that reply. Nothing was marked complete.");
+      if (current()) setAskReply("EVE did not finish that reply. Nothing was marked complete.");
     } finally {
-      setAskBusy(false);
+      if (current()) { askFlight.current = false; setAskBusy(false); }
     }
   }
 
@@ -346,7 +460,9 @@ export function EveWorkbench({
           </div>
           <div className="mt-3" data-testid="eve-receipts">
             <p className="text-xs uppercase tracking-wide text-muted">Receipts</p>
-            {receipts.length === 0 ? <p className="mt-1 text-sm text-muted">No receipt yet. Ask EVE and the account store records it.</p> : receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
+            <p className="mt-1 text-sm text-muted" role="status">{receiptListStatus === "checking" ? "Checking account receipts…" : receiptListStatus === "sign-in" ? "Sign in to check account receipts." : receiptListStatus === "unavailable" ? "Account receipts may be incomplete. Check them again." : receipts.length === 0 ? "No account receipts were reported." : "Recent account receipts"}</p>
+            {receiptListStatus === "unavailable" && <button type="button" className="mt-2 min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => setReceiptListAttempt((attempt) => attempt + 1)}>Retry receipt check</button>}
+            {receipts.map((item) => <p key={item.id} className="mt-1 text-sm">{item.state} · {item.action} · {item.detail}</p>)}
           </div>
           {codeThreads.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2" aria-label="Recent coding threads">
@@ -361,9 +477,10 @@ export function EveWorkbench({
 
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Workbench status" hidden={eveBand !== "status"}>
           <div className="rounded-panel border border-line bg-surface p-4">
-            <p className="text-xs uppercase tracking-wide text-muted">Active tasks</p>
-            <p className="mt-2 text-3xl font-semibold tabular-nums">{activeRuns.length}</p>
-            <p className="mt-1 text-xs text-muted">{queued} queued · {running} running · {waiting} awaiting approval</p>
+            <p className="text-xs uppercase tracking-wide text-muted">Open task records</p>
+            <p className="mt-2 text-3xl font-semibold tabular-nums">{taskCounts.total}</p>
+            <p className="mt-1 text-xs text-muted">{taskCounts.queued} queued · {taskCounts.running} running · {taskCounts.approval} awaiting approval · {taskCounts.external} waiting on an external step · {taskCounts.cancelRequested} cancellation requested</p>
+            <p className="mt-1 text-xs text-muted">These are workspace records; an external step or cancellation may still be unconfirmed.</p>
           </div>
           <div className="rounded-panel border border-line bg-surface p-4">
             <p className="text-xs uppercase tracking-wide text-muted">Failed tasks</p>
@@ -385,7 +502,7 @@ export function EveWorkbench({
           </div>
           <div className="rounded-panel border border-line bg-surface p-4" data-testid="computer-control">
             <p className="text-xs uppercase tracking-wide text-muted">Your computer</p>
-            <p className="mt-2 text-xl font-semibold">{pairedComputer ? "Paired" : "Not paired"}</p>
+            <p className="mt-2 text-xl font-semibold">{pairingStatus === "paired" ? "Paired" : pairingStatus === "not_paired" ? "Not paired" : pairingStatus === "checking" ? "Checking pairing status" : "Pairing status unavailable"}</p>
             <p className="mt-1 text-xs text-muted">Opening Build does not move a Windows PC. Coding runs only when Build shows a hosted worker or this computer is paired. Nothing was started from this status.</p>
             <p className="mt-2 text-xs text-muted">Blocked: {BLOCKED_CONTROL.join(", ")}. {pairedComputer ? `Approvable only by you: ${APPROVABLE_TODAY.join(", ")}.` : "Nothing on a Windows PC moves until that computer is paired and you approve the exact action."} EVE cannot approve or press the stop.</p>
           </div>
@@ -407,37 +524,37 @@ export function EveWorkbench({
           <p className="mt-1 text-sm text-muted">Queues a saved agent on this device.</p>
           <form
             className="mt-3 grid gap-2 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!agentId) return;
-              onCommand({ type: "enqueue", agentId, goal });
-              setGoal("");
-            }}
+            onSubmit={queueLocalTask}
           >
             <label className="grid gap-1 text-xs text-muted">
               Agent
               <select value={agentId} onChange={(event) => setAgentId(event.target.value)} className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm text-fg" disabled={agents.length === 0 || workspace.halted}>
-                {agents.length === 0 ? <option value="">No saved agent</option> : agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                {agents.length === 0 && <option value="">No saved agent</option>}
+                {agentId && !selectedAgentAvailable && <option value={agentId} disabled>Selected agent {agentId} · unavailable</option>}
+                {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
               </select>
             </label>
             <label className="grid gap-1 text-xs text-muted">
               Goal
-              <input value={goal} onChange={(event) => setGoal(event.target.value)} maxLength={2000} placeholder="What should this agent do with stored data?" className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm text-fg" disabled={workspace.halted} />
+              <input value={goal} onChange={(event) => { localTaskSubmitted.current = false; setGoal(event.target.value); }} maxLength={2000} placeholder="What should this agent do with stored data?" className="min-h-11 rounded-panel border border-line bg-bg px-3 text-sm text-fg" disabled={workspace.halted} />
             </label>
-            <button type="submit" className="inline-flex min-h-11 items-center justify-center self-end rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={workspace.halted || !agentId || !goal.trim()}>
+            <button type="submit" className="inline-flex min-h-11 items-center justify-center self-end rounded-panel bg-accent px-4 text-sm font-semibold text-accent-ink disabled:opacity-50" disabled={workspace.halted || !selectedAgentAvailable || !goal.trim() || localTaskNeedsReview}>
               Queue task
             </button>
           </form>
-          {agents.length === 0 ? <p className="mt-2 text-sm text-muted">No local agent is saved. Add one on Agents. Nothing was queued.</p> : null}
+          {localTaskNote && <p role="status" className="mt-2 text-sm text-muted">{localTaskNote}</p>}
+          {localTaskNeedsReview && <button type="button" className="mt-2 min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => { localTaskReview.current = false; localTaskSubmitted.current = false; setLocalTaskNeedsReview(false); setLocalTaskNote("The earlier queue outcome is still unconfirmed. Check the task list before retrying; acknowledgement does not reconcile it."); }}>I understand the queue outcome is unconfirmed</button>}
+          {agents.length === 0 ? <p className="mt-2 text-sm text-muted">No local agent is saved. Add one on Agents. Nothing was queued.</p> : !selectedAgentAvailable && agentId ? <p className="mt-2 text-sm text-muted">The selected agent is no longer available. Choose another; the task remains in the field.</p> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={workspace.halted} onClick={() => onCommand({ type: "step" })}>
               Step local worker
             </button>
-            <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={serverBusy} onClick={() => void stepServerCopy()}>
+            <button type="button" className="inline-flex min-h-11 items-center rounded-panel border border-line px-3 text-sm disabled:opacity-50" disabled={serverBusy || serverNeedsReview} onClick={() => void stepServerCopy()}>
               {serverBusy ? "Stepping server copy…" : "Step saved server copy"}
             </button>
           </div>
           {serverNote ? <p className="mt-2 text-sm text-muted" role="status">{serverNote}</p> : null}
+          {serverNeedsReview ? <button type="button" className="mt-2 min-h-11 rounded-panel border border-warning px-3 text-sm" onClick={() => { serverReview.current = false; setServerNeedsReview(false); setServerNote("The earlier server-pass outcome is still unconfirmed. Check the saved server workspace before retrying."); }}>I understand the server-pass outcome is unconfirmed</button> : null}
         </section>
 
         <section className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,0.8fr)]" hidden={eveBand !== "tasks" && eveBand !== "figure"}>
@@ -539,7 +656,7 @@ export function EveWorkbench({
             <section className="rounded-panel border border-line bg-surface p-4">
               <h2 className="flex items-center gap-2 font-semibold"><Globe2 className="size-5" /> Browser sessions</h2>
               {browsers.length === 0 ? (
-                <p className="mt-2 text-sm text-muted">No browser session is recorded. Remote browsing is not running.</p>
+                <p className="mt-2 text-sm text-muted">No browser session is recorded in this workspace. Remote browser status is not confirmed here.</p>
               ) : (
                 <ul className="mt-3 space-y-2">
                   {browsers.map((browser) => (
@@ -552,14 +669,14 @@ export function EveWorkbench({
               )}
             </section>
 
-            {paperclip?.state === "connected" ? (
+            {visiblePaperclip?.state === "connected" || paperclipOpened ? (
               <section className="rounded-panel border border-line bg-surface p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-semibold">Paperclip</h2>
-                  <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-xs" onClick={refreshPaperclip}>Refresh</button>
+                  <button type="button" disabled={paperclipChecking} className="min-h-11 rounded-panel border border-line px-3 text-xs disabled:opacity-50" onClick={() => void refreshPaperclip(true)}>Refresh</button>
                 </div>
-                <p className="mt-2 text-sm text-muted" role="status">{paperclip.message}</p>
-                <p className="mt-2 text-xs text-muted">{paperclip.agents.length} agent(s), {paperclip.runs.length} heartbeat run(s). Checked {stamp(paperclip.checkedAt)}.</p>
+                <p className="mt-2 text-sm text-muted" role="status">{paperclipChecking ? "Checking Paperclip status…" : visiblePaperclip?.message || "Paperclip status could not be confirmed."}</p>
+                {visiblePaperclip && <p className="mt-2 text-xs text-muted">{visiblePaperclip.agents.length} agent(s), {visiblePaperclip.runs.length} heartbeat run(s). Checked {stamp(visiblePaperclip.checkedAt)}; availability may have changed.</p>}
               </section>
             ) : null}
           </div>
@@ -600,16 +717,7 @@ export function EveWorkbench({
           </div>
           <div className="rounded-panel border border-line bg-surface p-4">
             <h2 className="flex items-center gap-2 font-semibold"><FileText className="size-5" /> Artifacts</h2>
-            {workspace.files.length === 0 ? <p className="mt-2 text-sm text-muted">No files are stored.</p> : (
-              <ul className="mt-3 space-y-2">
-                {workspace.files.slice(0, 8).map((file) => (
-                  <li key={file.id}>
-                    <button type="button" className="min-h-11 text-left text-sm underline" onClick={() => openFile(file)}>{file.name}</button>
-                    <p className="text-xs text-muted">{file.bytes} bytes · {stamp(file.createdAt)}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <IntelligenceArtifacts key={ownerId ?? "no-owner"} files={workspace.files} />
           </div>
         </section>
 
@@ -632,7 +740,7 @@ export function EveWorkbench({
             <h2 className="flex items-center gap-2 font-semibold"><ShieldCheck className="size-5" /> What is actually connected</h2>
             <ul className="mt-3 space-y-3 text-sm">
               <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" /><span>Local queue, pause, resume, cancel, schedule pause and emergency stop use the saved workspace.</span></li>
-              {paperclip?.state === "connected" ? <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" /><span>Paperclip answered a health check for the configured company.</span></li> : null}
+              {visiblePaperclip?.state === "connected" ? <li className="flex items-start gap-2"><ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" /><span>Paperclip answered a health check for the configured company.</span></li> : null}
               <li className="flex items-start gap-2"><CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" /><span>Lip-sync, a hosted always-on process, and external OAuth actions are not claimed by this screen.</span></li>
             </ul>
           </div>

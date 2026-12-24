@@ -64,7 +64,18 @@ export async function defaultJwksFetch(
       }
       return null;
     }
-    const body = (await res.json().catch(() => null)) as GateJwks | null;
+    let body: GateJwks | null;
+    try {
+      body = (await res.json()) as GateJwks | null;
+    } catch (caught) {
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        // Our own 5 s deadline aborted the body read: an upstream timeout, not
+        // a malformed answer, so record a failure rather than releasing the trial.
+        circuits?.failure(GATE_JWKS_CIRCUIT_KEY, { status: null });
+        return null;
+      }
+      body = null;
+    }
     if (!Array.isArray(body?.keys)) {
       // A 2xx reply with an unusable key set is a malformed answer, not an outage.
       circuits?.success(GATE_JWKS_CIRCUIT_KEY);

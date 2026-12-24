@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
-import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, resourceEstimate, resourcePlanAllowed, isAutomaticallyFreeModelRoute, type ResourcePolicy, type ResourcePrice } from "./resource-policy.ts";
+import { DEFAULT_RESOURCE_POLICY, readResourcePolicy, resourceEstimate, resourcePlanAllowed, isAutomaticallyFreeModelRoute, type ResourcePolicy, type ResourcePolicyDailyUsage, type ResourcePrice } from "./resource-policy.ts";
 
 export type ResourceReservation = { operationId: string; taskId: string; owner: string; day: string; estimate: number | null; price?: ResourcePrice; inputTokens: number; outputTokens: number };
 async function database(): Promise<Sql> { return (await import("../db.ts")).getSql(); }
@@ -8,6 +8,28 @@ export async function getResourcePolicy(owner: string, db?: Sql): Promise<{ poli
   const sql = db ?? await database();
   const [row] = await sql<{ policy: unknown; revision: number }>`select policy, revision from mind_resource_policy where owner_id = ${owner}`;
   return row ? { policy: readResourcePolicy(row.policy), revision: row.revision } : { policy: { ...DEFAULT_RESOURCE_POLICY, prices: {} }, revision: 0 };
+}
+
+/** Reads the exact UTC-day counters used by Resource Policy enforcement. */
+export async function getResourcePolicyDailyUsage(owner: string, db?: Sql, now = new Date()): Promise<ResourcePolicyDailyUsage> {
+  const sql = db ?? await database();
+  const day = now.toISOString().slice(0, 10);
+  const [usage] = await sql.query<{ calls: unknown; tokens: unknown; reserved_usd_micros: unknown; calculated_usd_micros: unknown }>(
+    "select calls,tokens,reserved_usd_micros,calculated_usd_micros from mind_resource_day where owner_id=$1 and day=$2",
+    [owner, day],
+  );
+  const [running] = await sql.query<{ active: unknown }>(
+    "select count(*)::integer as active from mind_resource_operation where owner_id=$1 and status='reserved' and created_at>$2::timestamptz-interval '10 minutes'",
+    [owner, now.toISOString()],
+  );
+  return {
+    day,
+    calls: usage ? usage.calls : 0,
+    tokens: usage ? usage.tokens : "0",
+    reservedUsdMicros: usage ? usage.reserved_usd_micros : "0",
+    calculatedUsdMicros: usage ? usage.calculated_usd_micros : "0",
+    active: running ? running.active : null,
+  };
 }
 export async function saveResourcePolicy(owner: string, value: unknown, expectedRevision: number, db?: Sql): Promise<number> {
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("Invalid policy revision.");
@@ -62,9 +84,45 @@ export async function settleResourceOperation(reservation: ResourceReservation, 
     if (known) await tx.query("update mind_resource_day set tokens=greatest(0,tokens-$3)+$4 where owner_id=$1 and day=$2", [reservation.owner, reservation.day, reservation.inputTokens + reservation.outputTokens, prompt + completion]);
   });
 }
-export async function resourceLedger(owner: string, db?: Sql) {
+const RESOURCE_LEDGER_PAGE_SIZE = 100;
+type ResourceOperationRow = Record<string, unknown> & { operation_id: string; created_at: Date | string };
+export type ResourceLedgerPage = { operations: ResourceOperationRow[]; nextCursor: string | null; hasMore: boolean };
+
+function parseResourceLedgerCursor(value: string): { timestamp: string; operationId: string } {
+  const split = value.lastIndexOf("|");
+  const timestamp = split > 0 ? value.slice(0, split) : "";
+  const operationId = split > 0 ? value.slice(split + 1) : "";
+  const parsedTime = Date.parse(timestamp);
+  const canonicalTime = Number.isFinite(parsedTime) ? new Date(parsedTime).toISOString() : null;
+  if (value.length > 300 || !canonicalTime || canonicalTime !== timestamp || !operationId || operationId.length > 120) {
+    throw new Error("Invalid resource ledger cursor.");
+  }
+  return { timestamp, operationId };
+}
+
+/** Reads a stable, owner-scoped page; the continuation never broadens owner access. */
+export async function resourceLedgerPage(owner: string, before?: string, db?: Sql): Promise<ResourceLedgerPage> {
   const sql = db ?? await database();
-  return sql.query("select operation_id, task_id, provider, model, status, estimated_usd_micros, reserved_usd_micros, calculated_usd_micros, pricing_revision, usage, request_id, created_at from mind_resource_operation where owner_id=$1 order by created_at desc limit 100", [owner]);
+  const cursor = before ? parseResourceLedgerCursor(before) : null;
+  const rows = await sql.query<ResourceOperationRow>(`select operation_id, task_id, provider, model, status, estimated_usd_micros, reserved_usd_micros, calculated_usd_micros, pricing_revision, usage, request_id, created_at
+    from mind_resource_operation where owner_id=$1
+    and ($2::timestamptz is null or (created_at, operation_id) < ($2::timestamptz, $3))
+    order by created_at desc, operation_id desc limit $4`,
+  [owner, cursor?.timestamp ?? null, cursor?.operationId ?? "", RESOURCE_LEDGER_PAGE_SIZE + 1]);
+  const operations = rows.slice(0, RESOURCE_LEDGER_PAGE_SIZE);
+  const hasMore = rows.length > RESOURCE_LEDGER_PAGE_SIZE;
+  const last = operations.at(-1);
+  const createdAt = last ? (last.created_at instanceof Date ? last.created_at : new Date(last.created_at)).toISOString() : "";
+  return {
+    operations,
+    hasMore,
+    nextCursor: hasMore && last ? `${createdAt}|${last.operation_id}` : null,
+  };
+}
+
+/** Compatibility helper for existing callers that only need the newest page. */
+export async function resourceLedger(owner: string, db?: Sql): Promise<unknown[]> {
+  return (await resourceLedgerPage(owner, undefined, db)).operations;
 }
 
 /** Shared dispatch wrapper; each helper and final answer reserves independently. */

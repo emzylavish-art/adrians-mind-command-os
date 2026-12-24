@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A 2xx Grok screenshot response whose text body read is normalized into another error type must still count as a timeout outage when the effective request signal carries TimeoutError.",
+  "constraints": "Malformed non-timeout 2xx bodies remain answered shape failures; preserve screenshot fallback behavior for permanent model refusals, caller cancellation, and no invented content.",
+  "sourceOfTruth": "src/lib/mind/adrian-pc.server.ts readScreenshotWithGrok; src/lib/mind/adrian-pc.test.ts; docs/integrations/resilience.md.",
+  "scope": "Compose optional caller signal with the 45-second screenshot request deadline, preserve it through model fallback, and inspect effective signal reason when response.text fails; extend half-open timeout test.",
+  "acceptanceCriteria": [
+    "A normalized TypeError body read with TimeoutError signal reason returns timeout wording and reopens half-open screenshot vision circuit.",
+    "Existing direct TimeoutError and non-timeout malformed body behavior remain unchanged.",
+    "Screenshot reader tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "readScreenshotWithGrok accepts an optional caller signal and composes it with the 45-second deadline; the effective signal is used for fetch and checked in the response text catch. Timeout identity comes from either the thrown error or signal reason. Permanent-refusal model fallback carries caller signal forward. Added normalized TypeError regression.",
+    "files": [
+      "src/lib/mind/adrian-pc.server.ts",
+      "src/lib/mind/adrian-pc.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/adrian-pc.test.ts -> 18 pass, 0 fail",
+    "Pre-fix proof: restore prior adrian-pc.server.ts -> normalized timeout returns unreadable response and test fails (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The optional caller signal does not change existing callers; retries of dispatched vision requests remain prohibited except the existing explicit permanent model-compatibility fallback."
+}

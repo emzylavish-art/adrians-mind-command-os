@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "constraints": "GitHub API failure classification is unchanged; caller aborts and rate-limit resets keep their existing settlement; only a post-read local failure changes.",
+  "acceptanceCriteria": [
+    "A Research Library listing throw after four successful GitHub reads leaves the half-open trial closed and returns ok:false with the local error.",
+    "Existing GitHub watch tests pass; tsc passes."
+  ],
+  "objective": "Settle the GitHub repository watch breaker as soon as all four GitHub reads answered, so a later local Research Library failure cannot be recorded as an upstream outage.",
+  "scope": "Track upstreamAnswered after the four readApi responses are validated, settle circuits.success there, and short-circuit the catch to a settled local failure when the reads already answered.",
+  "sourceOfTruth": "src/lib/mind/github-repository-watch.server.ts, src/lib/mind/github-repository-watch.server.test.ts, docs/integrations/resilience.md.",
+  "implementation": {
+    "summary": "Added an upstreamAnswered flag that settles the breaker right after the validated GitHub listing reads and routes later local failures to a settled ok:false return; added a regression test where list() throws after a successful half-open trial.",
+    "files": [
+      "src/lib/mind/github-repository-watch.server.ts",
+      "src/lib/mind/github-repository-watch.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test github-repository-watch.server.test.ts -> 13 pass, 0 fail",
+    "Pre-fix proof: stash impl -> new local listing test fails (12 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local report-building or library throw after a successful GitHub read now returns a local error without recording an outage; upstream read errors are classified exactly as before."
+}

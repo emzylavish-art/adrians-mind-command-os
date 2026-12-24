@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "objective": "Let owners inspect older account-scoped Resource Policy operations through stable, bounded pages without misrepresenting loaded evidence as complete history.",
+  "constraints": "Use validated keyset cursors ordered by timestamp and operation ID; every query stays owner-scoped and caps each response at 100 rows. Preserve existing filters, exact summaries, exports, and operation evidence. Keep the bounded-history and unverified-billing disclosures accurate.",
+  "sourceOfTruth": "The resource operation database ledger, authenticated Resource Policy API, and existing usage helpers define the records, account boundary, evidence values, and filter behavior.",
+  "scope": "Resource Policy ledger pagination from database query through authenticated API and Settings UI; append loaded rows, preserve owner isolation, maintain filtering and exports over loaded rows, and disclose remaining history status.",
+  "acceptanceCriteria": [
+    "The initial and continuation responses contain no more than 100 operations and remain restricted to the authenticated owner.",
+    "A stable timestamp plus operation-ID cursor returns consecutive, non-overlapping rows in descending order, including timestamp ties.",
+    "Malformed or oversized cursors are rejected as client errors before database queries are executed.",
+    "The Settings pane can append older pages without duplicating operation IDs or mixing data across owner changes.",
+    "Filters, summaries, detail rows, and CSV operate on currently loaded pages, and the interface identifies the loaded-row count and whether an older page is available.",
+    "No message implies complete provider history; the existing not-a-verified-invoice warning remains visible."
+  ],
+  "implementation": {
+    "summary": "Added stable owner-scoped resource ledger pagination, validated cursor errors, and a Settings control to load and append older operation pages while retaining loaded-page filters, summaries, and exports.",
+    "files": [
+      "src/components/mind/resource-settings.tsx",
+      "src/lib/mind/resource-governor.server.ts",
+      "src/lib/mind/resource-http.server.ts",
+      "src/lib/mind/resource-http.server.test.ts",
+      "src/lib/mind/resource-ledger-pagination.test.ts",
+      "src/lib/mind/resource-usage.test.ts",
+      "src/lib/mind/resource-usage.ts"
+    ]
+  },
+  "verification": [
+    "Focused ledger-pagination, Resource Policy SSR, API, and usage helper suite passed: 15 tests, 0 failures.",
+    "Full npm test suite passed: 4,682 passed, 0 failed, 6 skipped.",
+    "npm run typecheck passed after preserving the existing resourceLedger compatibility type.",
+    "Targeted ESLint and git diff --check passed.",
+    "APEX staged gate passed with seven engineering files scoped to this pagination task.",
+    "npm run build passed with existing dependency externalization, bundle-size, direct-eval, and module-directive warnings."
+  ],
+  "risks": "Pagination lets owners inspect older database rows but does not guarantee the database retains complete provider history or turn estimates into verified billing."
+}

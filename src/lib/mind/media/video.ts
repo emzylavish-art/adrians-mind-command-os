@@ -1,6 +1,7 @@
 import { dispatchContext, reserveDispatchAttempt, settleDispatchResult, type ReserveDispatch, type SettleDispatch } from "../dispatch-attempt.ts";
 import { resolveVideoApiKey } from "./xai-key.ts";
 import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 /** Owner-scoped key helper; process fallback when no owner is supplied. */
 export const VIDEO_CIRCUIT_KEY = "media:video";
@@ -10,6 +11,7 @@ export { VIDEO_MODEL, normalizeVideoPrompt, clampVideoDuration, validateVideoSet
 export type { VideoSettings } from "./video-settings.ts";
 
 const VIDEO_START_URL = "https://api.x.ai/v1/videos/generations";
+const MAX_VIDEO_JSON_BYTES = 256_000;
 const REQUEST_ID = /^[A-Za-z0-9-]{8,80}$/;
 
 export type VideoStartResult =
@@ -36,9 +38,16 @@ function errorMessage(body: unknown, status: number, fallback: string): string {
   return publicError(raw || `Video generation failed (HTTP ${status}).`);
 }
 
+async function readVideoJson(response: Response): Promise<{ ok: true; body: unknown } | { ok: false }> {
+  // Compatibility for test transports that expose json() but no Fetch body stream.
+  if (response.body === undefined) return { ok: true, body: await response.json() };
+  const capped = await readCappedBody(response, MAX_VIDEO_JSON_BYTES);
+  return capped.ok ? { ok: true, body: JSON.parse(capped.text) as unknown } : { ok: false };
+}
+
 export async function startOwnerVideo(
   input: { prompt: string; duration?: number; aspectRatio?: VideoSettings["aspectRatio"]; resolution?: VideoSettings["resolution"] },
-  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; operationId?: string; taskId?: string; projectId?: string; reserve?: ReserveDispatch; settle?: SettleDispatch; circuits?: CircuitRegistry | null } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; operationId?: string; taskId?: string; projectId?: string; reserve?: ReserveDispatch; settle?: SettleDispatch; circuits?: CircuitRegistry | null; signal?: AbortSignal } = {},
 ): Promise<VideoStartResult> {
   const normalized = normalizeVideoPrompt(input.prompt);
   if (!normalized.ok) return { ok: false, error: normalized.error, status: 400, dispatched: false };
@@ -56,7 +65,15 @@ export async function startOwnerVideo(
     return { ok: false, error: "Video generation is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503, dispatched: false };
   }
   const context = dispatchContext({ operationId: options.operationId, taskId: options.taskId, projectId: options.projectId, provider: "xai", model: VIDEO_MODEL, stage: "video-start", args: { prompt: normalized.prompt, ...validated.settings }, textOnly: false });
-  const reserved = options.ownerId ? await reserveDispatchAttempt(options.ownerId, context, options.reserve) : { ok: true as const, reservationId: undefined };
+  let reserved: Awaited<ReturnType<typeof reserveDispatchAttempt>>;
+  try {
+    reserved = options.ownerId ? await reserveDispatchAttempt(options.ownerId, context, options.reserve) : { ok: true as const, reservationId: undefined };
+  } catch {
+    // The pre-dispatch budget guard failed locally: nothing reached the video
+    // service, so release any half-open trial lease instead of holding it.
+    circuits?.success(circuitKey);
+    return { ok: false, error: "The video budget could not be verified. The video service was not contacted.", status: 503, dispatched: false };
+  }
   if (!reserved.ok) {
     // A pre-dispatch reservation refusal never reached the video service: release the trial lease.
     circuits?.success(circuitKey);
@@ -66,12 +83,13 @@ export async function startOwnerVideo(
   let providerRequestId: string | null = null;
   try {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let response: Response;
   try {
     response = await fetchImpl(VIDEO_START_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(30_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -91,8 +109,20 @@ export async function startOwnerVideo(
   providerRequestId = response.headers.get("x-request-id");
   let body: unknown;
   try {
-    body = await response.json();
-  } catch {
+    const parsed = await readVideoJson(response);
+    if (!parsed.ok) {
+      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+      return { ok: false, error: response.ok ? "Video generation returned a response that exceeded the size limit." : errorMessage(null, response.status, "Video generation did not start."), status: response.ok ? 502 : response.status };
+    }
+    body = parsed.body;
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "The video generation request timed out. Nothing was started.", status: 504 };
+    }
     // The status line arrived: settle on it. A 2xx or non-retryable 4xx with an
     // unreadable body is a live answer; only 408/429/5xx are an outage.
     if (circuits) {
@@ -124,7 +154,7 @@ export async function startOwnerVideo(
 
 export async function readOwnerVideo(
   requestId: string,
-  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; circuits?: CircuitRegistry | null } = {},
+  options: { fetchImpl?: typeof fetch; apiKey?: string; ownerId?: string; circuits?: CircuitRegistry | null; signal?: AbortSignal } = {},
 ): Promise<VideoStatusResult> {
   if (!REQUEST_ID.test(requestId)) return { ok: false, error: "That video request is not recognized.", status: 400 };
   const apiKey = options.apiKey ?? resolveVideoApiKey();
@@ -139,12 +169,13 @@ export async function readOwnerVideo(
     return { ok: false, error: "Video status is paused after repeated upstream failures. Nothing was queried. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", status: 503 };
   }
   const fetchImpl = options.fetchImpl ?? fetch;
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
   let response: Response;
   try {
     response = await fetchImpl(`https://api.x.ai/v1/videos/${encodeURIComponent(requestId)}`, {
       redirect: "error",
       headers: { authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(20_000),
+      signal: requestSignal,
     });
   } catch {
     circuits?.failure(circuitKey, { status: null });
@@ -152,8 +183,21 @@ export async function readOwnerVideo(
   }
   let body: unknown;
   try {
-    body = await response.json();
-  } catch {
+    const parsed = await readVideoJson(response);
+    if (!parsed.ok) {
+      if (response.ok) circuits?.success(circuitKey);
+      else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+      return { ok: false, error: response.ok ? "Video status response exceeded the size limit." : errorMessage(null, response.status, "Video status could not be read."), status: response.ok ? 502 : response.status };
+    }
+    body = parsed.body;
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, error: "The video status check timed out.", status: 504 };
+    }
     // A 2xx with an unreadable body is a malformed answer, not an outage.
     if (response.ok) circuits?.success(circuitKey);
     else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });

@@ -240,7 +240,7 @@ export const MCP_DISCOVERY_MAX_TOOLS=4096;
 export const MCP_DISCOVERY_MAX_PAGES=128;
 const MCP_DISCOVERY_DEADLINE_MS=25000;
 
-async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string; retryAfterHeader?: string | null }> {
+async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; lookup?: DnsLookupFn; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; onDispatch?: () => void; authorizeDispatch?: () => Promise<boolean>; isStopped?: () => boolean | Promise<boolean> }, token: string): Promise<{ ok: true; status: number; text: string; sessionId: string | null } | { ok: false; status: CallStatus; httpStatus: number; error: string; retryAfterHeader?: string | null; callerAborted?: boolean }> {
   const checked = endpointProblem(url);
   if (!checked.ok) return { ok: false, status: "incompatible", httpStatus: 0, error: checked.error };
   const parsed = new URL(checked.url);
@@ -258,7 +258,7 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
   });
   const signal=deps.signal?AbortSignal.any([deps.signal,controller.signal]):controller.signal;
   const timed = { ...init, redirect: "manual" as const, signal };
-  const fail = (status: CallStatus, error: string, httpStatus = 0, retryAfterHeader: string | null = null) => ({ ok: false as const, status, httpStatus, error, retryAfterHeader });
+  const fail = (status: CallStatus, error: string, httpStatus = 0, retryAfterHeader: string | null = null, callerAborted = false) => ({ ok: false as const, status, httpStatus, error, retryAfterHeader, ...(callerAborted ? { callerAborted: true } : {}) });
   const operation = async () => {
     let response: Awaited<ReturnType<FetchLike>>;
     signal.throwIfAborted();
@@ -268,7 +268,10 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       if (!pin.ok) return fail("error", `${pin.error} Nothing was called.`);
       if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", deps.isStopped && await deps.isStopped() ? "Emergency stop is on. No MCP tool was called." : "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
-      deps.onDispatch?.();
+      // A local dispatch callback failure before any request leaves this
+      // process is not an upstream outage: refuse locally as incompatible.
+      try { deps.onDispatch?.(); }
+      catch { return fail("incompatible", "The call dispatch could not be recorded locally. Nothing was called."); }
       response = deps.fetch
         ? await deps.fetch(checked.url, timed)
         : await pinnedHttpFetch(parsed, pin.pinnedAddress, pin.hostname, timed);
@@ -276,7 +279,10 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
       const fetchImpl = deps.fetch ?? (globalThis.fetch as FetchLike);
       if (deps.authorizeDispatch && !await deps.authorizeDispatch()) return fail("incompatible", deps.isStopped && await deps.isStopped() ? "Emergency stop is on. No MCP tool was called." : "The connection or access changed. No further request was sent.");
       signal.throwIfAborted();
-      deps.onDispatch?.();
+      // A local dispatch callback failure before any request leaves this
+      // process is not an upstream outage: refuse locally as incompatible.
+      try { deps.onDispatch?.(); }
+      catch { return fail("incompatible", "The call dispatch could not be recorded locally. Nothing was called."); }
       response = await fetchImpl(checked.url, timed);
     }
     signal.throwIfAborted();
@@ -296,6 +302,11 @@ async function send(url: string, init: RequestInit, deps: { fetch?: FetchLike; l
     return await Promise.race([operation(), deadline]);
   } catch {
     if (timedOut) return fail("timeout", "The server did not answer in time. Nothing was retried.");
+    // The caller (not our own timeout) ended the request: no upstream answer
+    // was ever received, but this says nothing about the destination's health.
+    if (deps.signal?.aborted && !(deps.signal.reason instanceof Error && deps.signal.reason.name === "TimeoutError")) {
+      return fail("error", "The server could not be reached.", 0, null, true);
+    }
     return fail("error", "The server could not be reached.");
   } finally {
     clearTimeout(timer);
@@ -413,6 +424,8 @@ type McpRefreshDeps = {
   circuits?: CircuitRegistry;
   circuitKey?: string;
   now?: () => number;
+  /** Internal: marks the admitted breaker settled so an outer catch cannot overwrite it. */
+  onSettle?: () => void;
 };
 
 type McpRefreshBackoff = { failures: number; retryAt: number };
@@ -523,12 +536,21 @@ async function refreshMcpOnce(db: ConnectionDb | null, userId: string, id: strin
     }
     deps.circuits.admit(circuitKey);
   }
+  let settled = false;
+  const settle = () => {
+    // Only settle once: a failure recorded inside the admitted section (e.g. a
+    // real 503/transport outage) must not be wiped by a later local bookkeeping
+    // throw on its way out.
+    if (settled) return;
+    settled = true;
+    deps.circuits?.success(circuitKey);
+  };
   try {
-    return await refreshMcpAdmitted(db, userId, id, deps, row, circuitKey);
+    return await refreshMcpAdmitted(db, userId, id, { ...deps, onSettle: () => { settled = true; } }, row, circuitKey);
   } catch (error) {
     // Every transport/HTTP outcome is handled inside; a throw that escapes the
-    // admitted section is a local bookkeeping failure, so release the lease.
-    deps.circuits?.success(circuitKey);
+    // admitted section after no settlement is a local bookkeeping failure.
+    settle();
     throw error;
   }
 }
@@ -541,6 +563,26 @@ async function refreshMcpAdmitted(
   row: RegistryRecord,
   circuitKey: string,
 ): Promise<PublicConnection> {
+  // Track every breaker settlement so the outer catch knows this attempt
+  // already recorded its outcome and must not overwrite it with a success.
+  if (deps.circuits) {
+    const registry = deps.circuits;
+    deps = {
+      ...deps,
+      circuits: new Proxy(registry, {
+        get(target, property, receiver) {
+          if (property === "success" || property === "failure") {
+            return (...args: unknown[]) => {
+              deps.onSettle?.();
+              return (target as unknown as Record<string, (...a: unknown[]) => unknown>)[property as string](...args);
+            };
+          }
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    };
+  }
   const url = row.url;
   if (!url) {
     deps.circuits?.success(circuitKey);
@@ -557,12 +599,12 @@ async function refreshMcpAdmitted(
   const dispatchDeps = {...deps, authorizeDispatch: stillCurrent};
   const publish = async (next: RegistryRecord, discoveryStatus?: CallStatus) => await stillCurrent() && await publishDiscovery(db, userId, row, next) ? { ...toPublic(next)!, ...(discoveryStatus ? { discoveryStatus } : {}) }
     : { ...toPublic(row)!, state: "failed" as const, operations: [], error: "The connection or access changed during discovery. Refresh its current state." };
-  const fail = (state: ConnectionState, error: string, status?: CallStatus, upstream?: { httpStatus?: number; retryAfterHeader?: string | null }) => {
+  const fail = (state: ConnectionState, error: string, status?: CallStatus, upstream?: { httpStatus?: number; retryAfterHeader?: string | null; callerAborted?: boolean }) => {
     // Only transport/server failures count toward the circuit; a schema
-    // problem (incompatible) or auth refusal is not an upstream outage.
-    // Forward the real upstream HTTP status and (on 429) Retry-After when the
-    // failing transport result carries them.
-    if (deps.circuits && state === "failed" && status !== "incompatible") {
+    // problem (incompatible), auth refusal or caller-initiated abort is not an
+    // upstream outage. Forward the real upstream HTTP status and (on 429)
+    // Retry-After when the failing transport result carries them.
+    if (deps.circuits && state === "failed" && status !== "incompatible" && upstream?.callerAborted !== true) {
       // 0 means no HTTP response at all (transport failure), which must record
       // status:null rather than status:0 so the breaker counts it as an outage.
       const httpStatus = typeof upstream?.httpStatus === "number" && upstream.httpStatus > 0 ? upstream.httpStatus : null;
@@ -595,8 +637,9 @@ async function refreshMcpAdmitted(
   }, dispatchDeps, token);
   if (!opened.ok) {
     if (deps.circuits) {
-      if (opened.status === "unauthorized" || opened.status === "incompatible") {
-        // A 401/403 refusal or a local policy/authorization guard: release any trial lease.
+      if (opened.callerAborted === true || opened.status === "unauthorized" || opened.status === "incompatible") {
+        // A caller-initiated abort, a 401/403 refusal or a local policy/authorization
+        // guard: release any trial lease.
         deps.circuits.success(circuitKey);
       } else {
         // httpStatus 0 means no HTTP answer (unreachable host, timeout or a local
@@ -637,7 +680,7 @@ async function refreshMcpAdmitted(
       headers: { "content-type": "application/json", ...protocolHeaders, ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
     }, dispatchDeps, token);
-    if (!notified.ok) return fail("failed", notified.error, notified.status, { httpStatus: notified.httpStatus, retryAfterHeader: notified.retryAfterHeader ?? null });
+    if (!notified.ok) return fail("failed", notified.error, notified.status, { httpStatus: notified.httpStatus, retryAfterHeader: notified.retryAfterHeader ?? null, callerAborted: notified.callerAborted === true });
   }
   const operations: PublicOperation[] = [];
   const names=new Set<string>();
@@ -651,8 +694,9 @@ async function refreshMcpAdmitted(
     }, dispatchDeps, token);
     if (!listed.ok) {
       if (deps.circuits) {
-        if (listed.status === "unauthorized" || listed.status === "incompatible") {
-          // A 401/403 refusal or a local policy/authorization guard: release any trial lease.
+        if (listed.callerAborted === true || listed.status === "unauthorized" || listed.status === "incompatible") {
+          // A caller-initiated abort, a 401/403 refusal or a local policy/authorization
+          // guard: release any trial lease.
           deps.circuits.success(circuitKey);
         } else {
           const listedStatus = listed.httpStatus > 0 ? listed.httpStatus : null;
@@ -813,7 +857,9 @@ export async function callCustomConnection(input: {
       // remain outages. Settle before the local access write so a bookkeeping
       // throw cannot leave the lease held.
       const answered = httpStatus !== null && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429;
-      if (answered || response.status === "incompatible") {
+      if (answered || response.status === "incompatible" || response.callerAborted === true) {
+        // A caller-initiated abort never received an upstream answer and says
+        // nothing about the destination: release the half-open trial lease.
         circuits.success(circuitKey);
       } else {
         circuits.failure(circuitKey, { status: httpStatus, retryAfterHeader: httpStatus === 429 ? response.retryAfterHeader ?? null : null });
@@ -910,8 +956,10 @@ export async function callCustomConnection(input: {
   // Legacy catalogues have no full-definition fingerprint and need rediscovery first.
   if (!operation.definitionFingerprint || currentOperation?.definitionFingerprint !== operation.definitionFingerprint) {
     const next = { ...row, operations: refreshed, state: refreshed.some(item => item.compatible) ? "ready" : "incompatible", error: "" };
-    const published = await publishDiscovery(input.db, input.userId, row, next);
+    // The server answered tools/list; settle before the local catalogue write so a
+    // storage throw cannot leave the half-open trial lease held.
     if (circuits) circuits.success(circuitKey);
+    const published = await publishDiscovery(input.db, input.userId, row, next);
     return { ...stale(), status: "definition_changed", connection: published ? toPublic(next) : null };
   }
   if (!await stillReviewed()) return staleSettled();

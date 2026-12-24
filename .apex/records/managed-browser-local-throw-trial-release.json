@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open managed-browser breaker lease when a local halt-state read or SQL claim transaction throws after admission, instead of letting the exception escape with the lease held.",
+  "constraints": "A valid halt state and a successful claim keep the existing paths; local guards still settle via recordLocalGuard; no worker request is made on a local throw.",
+  "sourceOfTruth": "src/lib/mind/managed-browser.server.ts, src/lib/mind/managed-browser.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap the post-admission localHalt read and the claim transaction in try/catch that call recordLocalGuard and return a 503 error, and add a regression test.",
+  "acceptanceCriteria": [
+    "A local throw from the SQL claim transaction returns 503, makes no worker call, and leaves the breaker closed.",
+    "A local halt-state read throw likewise releases the lease with 503.",
+    "Existing managed-browser tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Guarded the post-admission localHalt read and the claim transaction inside managedBrowserRequest so a local throw settles the breaker via recordLocalGuard and returns a 503 error, plus a regression test that throws from sql.transaction after the breaker opens and cooldown passes.",
+    "files": [
+      "src/lib/mind/managed-browser.server.ts",
+      "src/lib/mind/managed-browser.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test managed-browser.test.ts -> 11 pass, 0 fail",
+    "Pre-fix proof: stash managed-browser.server.ts -> new test fails (10 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Converts an unhandled local throw into a 503 guard; no worker or breaker semantics change otherwise."
+}

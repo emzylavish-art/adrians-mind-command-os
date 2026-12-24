@@ -59,8 +59,15 @@ export function createVoiceUsageTracker(ownerId: string, deps: {
         try { await record(ownerId, initial); }
         catch { blocked = true; throw new Error(failure); }
 
+        // The local dispatch marker runs outside the transport try: a marker
+        // throw happens before any request leaves this process, so the journaled
+        // receipt stays not_sent instead of claiming a provider dispatch.
+        try { onDispatch?.(); }
+        catch (error) {
+          throw error;
+        }
         let response: Response;
-        try { onDispatch?.(); response = await transport(input, init); }
+        try { response = await transport(input, init); }
         catch (error) {
           await record(ownerId, { ...initial, dispatched: true, providerDispatch: stage === "realtime-session" ? "unknown" : "sent", outcome: "unconfirmed" }).catch(() => undefined);
           throw error;

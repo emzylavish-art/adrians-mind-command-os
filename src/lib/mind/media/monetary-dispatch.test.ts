@@ -10,6 +10,19 @@ import type { MonetarySettlement } from "../financial-policy.ts";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const image = "data:image/png;base64," + png;
 
+function oversizedVideoResponse(status: number, limit = 256_000) {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? limit : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  return { response: new Response(body, { status, headers: { "content-type": "application/json" } }), get reads() { return reads; }, get canceled() { return canceled; } };
+}
+
 test("the shared Imagine generation/edit adapters enforce exactly one contextual account gate", async () => {
   for (const edit of [false, true]) {
     resetImagineRateLimitForTests(); resetImagineSpendLedgerForTests();
@@ -98,6 +111,34 @@ test("video generation circuit breaker: refuses while open and closes on a healt
     assert.equal(circuits.snapshot("owner:vid-owner:media:video")?.state, "closed");
 });
 
+test("video start and status reads cap streamed JSON and keep breaker classification honest", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const circuits = new CircuitRegistry({ failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "media:video";
+
+  const startReply = oversizedVideoResponse(200);
+  const start = await startOwnerVideo({ prompt: "Fixture video" }, { apiKey: "k", circuits, fetchImpl: async () => startReply.response });
+  assert.equal(start.ok, false);
+  if (!start.ok) assert.match(start.error, /exceeded the size limit/i);
+  assert.equal(startReply.reads, 2);
+  assert.equal(startReply.canceled, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "oversize 2xx is an answered response-shape failure");
+
+  const statusReply = oversizedVideoResponse(200);
+  const status = await readOwnerVideo("req-12345678", { apiKey: "k", circuits, fetchImpl: async () => statusReply.response });
+  assert.equal(status.ok, false);
+  if (!status.ok) assert.match(status.error, /exceeded the size limit/i);
+  assert.equal(statusReply.reads, 2);
+  assert.equal(statusReply.canceled, true);
+  assert.equal(circuits.snapshot(key)?.state, "closed");
+
+  const outageReply = oversizedVideoResponse(503);
+  const outage = await startOwnerVideo({ prompt: "Fixture video" }, { apiKey: "k", circuits, fetchImpl: async () => outageReply.response });
+  assert.equal(outage.ok, false);
+  assert.equal(outageReply.canceled, true);
+  assert.equal(circuits.snapshot(key)?.state, "open", "oversized 5xx still counts as an outage");
+});
+
 test("a video status poll 2xx resolves a half-open video trial on pending, done, unreadable and refused answers", async () => {
   const { CircuitRegistry } = await import("../integration-resilience.ts");
   let clock = 30_000_000;
@@ -153,4 +194,76 @@ test("a video start reservation refusal and an unreadable 2xx body each resolve 
   });
   assert.equal(unreadable.ok, false);
   assert.equal(circuits.snapshot(key)?.state, "closed", "an unreadable 2xx start body is not an outage");
+});
+
+test("video start releases a half-open trial when the budget reservation step throws", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 40_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:vid-reserve-throw:media:video";
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-reserve-throw", apiKey: "k", fetchImpl: failing, circuits });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const blocked = await startOwnerVideo({ prompt: "Fixture video" }, {
+    ownerId: "vid-reserve-throw", apiKey: "k", circuits, fetchImpl: failing,
+    reserve: async () => { throw new Error("budget ledger unavailable"); },
+  });
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) assert.match(blocked.error, /budget could not be verified/i);
+  assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the video trial");
+});
+
+test("video start and status 2xx body-read timeouts record an outage instead of releasing the trial", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  let clock = 32_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const timedOut = (async () => ({
+    ok: true, status: 200, headers: new Headers({ "x-request-id": "req-timeout" }),
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  })) as unknown as typeof fetch;
+  const failing = (async () => new Response("{}", { status: 503 })) as typeof fetch;
+  const startKey = "owner:vid-tto:media:video";
+  const startFail = () => startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", fetchImpl: failing, circuits });
+  await startFail();
+  assert.equal(circuits.snapshot(startKey)?.state, "open");
+  clock += 5_000;
+  const started = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", circuits, fetchImpl: timedOut });
+  assert.equal(started.ok, false);
+  assert.equal(circuits.snapshot(startKey)?.state, "open", "a video start body-read timeout must stay an outage");
+  clock = Date.parse(circuits.snapshot(startKey)?.openUntil ?? "") + 1;
+  const startController = new AbortController();
+  const normalizedStart = (async () => ({
+    ok: true, status: 200, headers: new Headers({ "x-request-id": "req-normalized" }),
+    json: async () => {
+      startController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const normalizedStarted = await startOwnerVideo({ prompt: "Fixture video" }, { ownerId: "vid-tto", apiKey: "k", circuits, fetchImpl: normalizedStart, signal: startController.signal });
+  assert.equal(normalizedStarted.ok, false);
+  assert.match(normalizedStarted.error, /timed out/i);
+  assert.equal(circuits.snapshot(startKey)?.state, "open", "normalized start timeout must reopen the half-open circuit");
+  clock += 5_000;
+  const statusKey = "owner:vid-tto2:media:video";
+  const statusFail = () => readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", fetchImpl: failing, circuits });
+  await statusFail();
+  assert.equal(circuits.snapshot(statusKey)?.state, "open");
+  clock += 5_000;
+  const polled = await readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", circuits, fetchImpl: timedOut });
+  assert.equal(polled.ok, false);
+  assert.equal(circuits.snapshot(statusKey)?.state, "open", "a video status body-read timeout must stay an outage");
+  clock = Date.parse(circuits.snapshot(statusKey)?.openUntil ?? "") + 1;
+  const statusController = new AbortController();
+  const normalizedStatus = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => {
+      statusController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  const normalizedPoll = await readOwnerVideo("req-12345678", { ownerId: "vid-tto2", apiKey: "k", circuits, fetchImpl: normalizedStatus, signal: statusController.signal });
+  assert.equal(normalizedPoll.ok, false);
+  assert.match(normalizedPoll.error, /timed out/i);
+  assert.equal(circuits.snapshot(statusKey)?.state, "open", "normalized status timeout must reopen the half-open circuit");
 });

@@ -125,6 +125,27 @@ describe("Adrian PC", () => {
   });
 });
 
+it("vision reader cancels an oversized response body and never parses partial output", async () => {
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  const originalFetch = globalThis.fetch;
+  let reads = 0;
+  let canceled = false;
+  globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 1_000_000 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(30_000));
+    },
+    cancel() { canceled = true; },
+  }), { status: 200 })) as typeof fetch;
+  try {
+    const result = await readScreenshotWithGrok(Buffer.alloc(64), "fixture-key", "grok-4.7");
+    assert.match(result, /unreadable response/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 it("vision screenshot reading pauses after repeated upstream failures", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
@@ -236,6 +257,43 @@ it("a vision 2xx whose body breaks mid-read releases a half-open trial", async (
     const reading = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
     assert.match(reading, /unreadable response/);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is not an outage");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+it("a vision 2xx whose body read timed out records an outage instead of releasing the trial", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const { readScreenshotWithGrok } = await import("./adrian-pc.server.ts");
+  let clock = 7_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-p3:vision:timeout";
+  const originalFetch = globalThis.fetch;
+  try {
+    const png = Buffer.alloc(64);
+    globalThis.fetch = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    const reading = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key);
+    assert.match(reading, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout must stay an outage");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    globalThis.fetch = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      text: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalized = await readScreenshotWithGrok(png, "test-key", "grok-4.7", circuits, key, controller.signal);
+    assert.match(normalized, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open vision trial");
   } finally {
     globalThis.fetch = originalFetch;
   }

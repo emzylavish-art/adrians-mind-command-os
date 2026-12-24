@@ -3,8 +3,40 @@ import type { CircuitRegistry } from "./integration-resilience.ts";
 
 export type ImageAnalysis = { ok: boolean; analyzed: boolean; provider: "openai" | null; text: string; error: string };
 
-type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get(name: string): string | null } }>;
+type FetchLike = (url: string, init?: RequestInit) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get(name: string): string | null }; body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null }>;
 export const IMAGE_ANALYSIS_MODEL = "gpt-4.1-mini";
+const MAX_IMAGE_ANALYSIS_RESPONSE_BYTES = 500_000;
+
+async function readBoundedImageReply(response: Awaited<ReturnType<FetchLike>>): Promise<string> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_IMAGE_ANALYSIS_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Vision response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_IMAGE_ANALYSIS_RESPONSE_BYTES) throw new Error("Vision response exceeded the configured size limit.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_IMAGE_ANALYSIS_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Vision response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
 export type ImageAnalysisInput = { name: string; bytes: number; imageBase64: string; visionKey: string | undefined };
 
 export function validateImageAnalysis(input: ImageAnalysisInput): { ok: true; mime: string } | (ImageAnalysis & { ok: false }) {
@@ -28,7 +60,7 @@ export function validateImageAnalysis(input: ImageAnalysisInput): { ok: true; mi
   return { ok: true, mime };
 }
 
-export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLike; circuits?: CircuitRegistry; circuitKey?: string }): Promise<ImageAnalysis> {
+export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLike; circuits?: CircuitRegistry; circuitKey?: string; signal?: AbortSignal }): Promise<ImageAnalysis> {
   const prepared = validateImageAnalysis(input);
   if (!prepared.ok) return prepared;
   const { mime } = prepared;
@@ -43,6 +75,7 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
       };
     }
   }
+  const requestSignal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   let response: Awaited<ReturnType<FetchLike>>;
   try {
     response = await input.fetch("https://api.openai.com/v1/chat/completions", {
@@ -53,7 +86,7 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
         model: IMAGE_ANALYSIS_MODEL,
         messages: [{ role: "user", content: [{ type: "text", text: "Describe this image." }, { type: "image_url", image_url: { url: `data:${mime};base64,${input.imageBase64}` } }] }],
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: requestSignal,
     });
   } catch {
     circuits?.failure(circuitKey, { status: null });
@@ -67,11 +100,20 @@ export async function analyzeImage(input: ImageAnalysisInput & { fetch: FetchLik
   }
   let raw = "";
   try {
-    raw = await response.text();
-  } catch {
-    // The status line arrived: a broken body read is a shape defect, not an outage.
+    raw = await readBoundedImageReply(response);
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      // Our own deadline aborted the body read: an upstream timeout.
+      circuits?.failure(circuitKey, { status: null });
+      return { ok: false, analyzed: false, provider: "openai", text: "", error: "The vision request timed out. Nothing was invented." };
+    }
+    // The status line arrived: a broken/oversized body read is a shape defect, not an outage.
     circuits?.success(circuitKey);
-    return { ok: false, analyzed: false, provider: "openai", text: "", error: "Vision returned an unreadable reply. Nothing was invented." };
+    return { ok: false, analyzed: false, provider: "openai", text: "", error: caught instanceof Error && caught.message.includes("exceeded the configured size")
+      ? "Vision returned an oversized reply. Nothing was invented."
+      : "Vision returned an unreadable reply. Nothing was invented." };
   }
   const text = parseProviderText("openai", raw).slice(0, 2000);
   if (!text.trim()) {

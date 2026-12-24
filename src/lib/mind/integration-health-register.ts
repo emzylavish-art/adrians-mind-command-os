@@ -49,7 +49,8 @@ export type IntegrationKind =
   | "notification"
   | "media-generation"
   | "notion-turn"
-  | "kimi-catalog";
+  | "kimi-catalog"
+  | "process-wide-breaker";
 
 export type IntegrationCatalogueEntry = {
   id: string;

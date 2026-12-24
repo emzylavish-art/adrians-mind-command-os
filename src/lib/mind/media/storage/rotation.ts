@@ -15,6 +15,7 @@ import {
   type StorageService,
   type StoreMediaInput,
   type StoreMediaResult,
+  type StoreMediaSuccess,
 } from "./types.ts";
 
 export type RotationDeps = {
@@ -122,14 +123,38 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
       continue;
     }
 
+    let uploaded: Awaited<ReturnType<StorageProvider["upload"]>>;
     try {
-      const uploaded = await provider.upload({
+      uploaded = await provider.upload({
         accessToken: tokenResult.token,
         bytes: input.bytes,
         fileName,
         mimeType,
         folderSegments,
       });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Upload failed.";
+      // Do not leak tokens if an error message somehow included one.
+      const safe = message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
+      const statusMatch = /returned (\d{3})/.exec(message);
+      const failureStatus = err instanceof StorageHttpError ? err.status : statusMatch ? Number(statusMatch[1]) : null;
+      const retryAfterHeader = err instanceof StorageHttpError ? err.retryAfterHeader : null;
+      if (circuits) {
+        // Only a transport failure or a 408/429/5xx reply is an outage; a
+        // non-retryable refusal (401/403/404/413/422) or a malformed 2xx reply
+        // means the provider answered, so release any half-open trial lease.
+        const malformed = err instanceof StorageMalformedReplyError;
+        const outage = !malformed && (failureStatus === null || failureStatus === 408 || failureStatus === 429 || failureStatus >= 500);
+        if (outage) circuits.failure(circuitKey, { status: failureStatus, retryAfterHeader });
+        else circuits.success(circuitKey);
+      }
+      lastFailure = { service: account.service, error: safe };
+      continue;
+    }
+    // The provider accepted the upload: the destination is live, so settle the
+    // breaker before any local ledger/audit bookkeeping that could throw.
+    circuits?.success(circuitKey);
+    try {
       const newUsed = await bumpLedgerUsed(
         account.service,
         account.accountEmail,
@@ -159,7 +184,6 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
         deps.auditPath,
       );
 
-      circuits?.success(circuitKey);
       return {
         ok: true,
         service: account.service,
@@ -172,23 +196,23 @@ export async function storeMedia(input: StoreMediaInput, deps: RotationDeps = {}
         switchedFrom: switchEvent ? switchedFrom : undefined,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Upload failed.";
-      // Do not leak tokens if an error message somehow included one.
+      // The upload already succeeded; a local ledger/audit write failure is not
+      // an upstream outage. Keep the delivery answer honest instead of retrying
+      // the upload into the next destination and double-storing the bytes.
+      const message = err instanceof Error ? err.message : "Storage bookkeeping failed.";
       const safe = message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
-      const statusMatch = /returned (\d{3})/.exec(message);
-      const failureStatus = err instanceof StorageHttpError ? err.status : statusMatch ? Number(statusMatch[1]) : null;
-      const retryAfterHeader = err instanceof StorageHttpError ? err.retryAfterHeader : null;
-      if (circuits) {
-        // Only a transport failure or a 408/429/5xx reply is an outage; a
-        // non-retryable refusal (401/403/404/413/422) or a malformed 2xx reply
-        // means the provider answered, so release any half-open trial lease.
-        const malformed = err instanceof StorageMalformedReplyError;
-        const outage = !malformed && (failureStatus === null || failureStatus === 408 || failureStatus === 429 || failureStatus >= 500);
-        if (outage) circuits.failure(circuitKey, { status: failureStatus, retryAfterHeader });
-        else circuits.success(circuitKey);
-      }
-      lastFailure = { service: account.service, error: safe };
-      continue;
+      return {
+        ok: true,
+        service: account.service,
+        accountEmail: account.accountEmail,
+        remoteId: uploaded.remoteId,
+        remotePath: uploaded.remotePath,
+        bytes: input.bytes.byteLength,
+        usedBytes: quota.source === "live" ? used + input.bytes.byteLength : readLedgerUsed(account.service, account.accountEmail, deps.ledgerPath),
+        capBytes: cap,
+        switchedFrom: switchedFrom && switchedFrom !== account.service ? switchedFrom : undefined,
+        ...(safe ? { bookkeepingWarning: `Stored, but the local ledger/audit update failed: ${safe}` } : {}),
+      };
     }
   }
 

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch callback from being reported as an upstream provider outage in createBudgetedAgentModel, leaking an admitted breaker lease.",
+  "constraints": "Real transport errors, timeouts and non-2xx answers keep their existing breaker settlement; receipt stays not_sent and the reservation is released; no provider request is sent after a callback throw.",
+  "sourceOfTruth": "src/lib/mind/agent-model-dispatch.server.ts, src/lib/mind/agent-model-dispatch.test.ts, docs/integrations/resilience.md.",
+  "scope": "Guard deps.onDispatch in model() before increments to dispatches/receipt.state, settling the admitted breaker lease with success and returning a local not_sent refusal.",
+  "acceptanceCriteria": [
+    "A throwing onDispatch makes zero fetch calls and returns ok:false, dispatched:false with receipt state not_sent.",
+    "The admitted agent provider breaker stays closed after that local callback throw.",
+    "The dispatch reservation is released as a not-sent refusal.",
+    "Existing agent-model-dispatch tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wrapped deps.onDispatch in model() in a local try before marking the round, releasing the admitted breaker lease and returning a local refusal; added a regression test with a PGlite harness and a single-failure breaker registry.",
+    "files": [
+      "src/lib/mind/agent-model-dispatch.server.ts",
+      "src/lib/mind/agent-model-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test agent-model-dispatch.test.ts -> 41 pass, 0 fail",
+    "Pre-fix proof: stash agent-model-dispatch.server.ts -> 1 new test fails (40 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch-accounting failure now returns a not_sent refusal and closes a half-open trial instead of recording a provider outage; upstream failures are unchanged."
+}

@@ -186,3 +186,24 @@ describe("speech fallback surfaces the fallback provider status", () => {
     }
   });
 });
+
+describe("voice direct-chat body deadlines", () => {
+  it("preserves timeout classification through xAI and OpenAI chat readers", async () => {
+    const timeoutBody = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const xai = await directChatWithFallback({
+      messages: [{ role: "user", content: "hello" }], xaiKey: XAI,
+      fetchImpl: (async () => ({ ok: true, status: 200, json: async () => { throw timeoutBody(); } })) as unknown as typeof fetch,
+    });
+    assert.equal(xai.ok, false);
+    if (!xai.ok) assert.match(xai.error, /timed out/i);
+
+    const openai = await directChatWithFallback({
+      messages: [{ role: "user", content: "hello" }], xaiKey: XAI, openaiKey: OPENAI, fallbackProvider: "openai",
+      fetchImpl: (async (url: string | URL | Request) => String(url).includes("api.x.ai")
+        ? new Response(JSON.stringify({ error: `Incorrect API key provided: ${XAI}` }), { status: 400 })
+        : { ok: true, status: 200, json: async () => { throw timeoutBody(); } }) as unknown as typeof fetch,
+    });
+    assert.equal(openai.ok, false);
+    if (!openai.ok) assert.match(openai.error, /timed out/i, "fallback handling must not erase the timeout classification");
+  });
+});

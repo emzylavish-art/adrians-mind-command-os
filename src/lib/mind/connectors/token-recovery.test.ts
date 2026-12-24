@@ -37,6 +37,28 @@ test("expired token renews once, retains exact account and rotates encrypted ref
   assert.equal(calls, 1);
 });
 
+test("oversized OAuth refresh reply is bounded and does not falsely mark the grant revoked", async () => {
+  setup();
+  storeAccessToken({ ownerId: "owner", connector: "google_drive", accessToken: "old-access", refreshToken: "old-refresh", expiresAt: new Date(0).toISOString(), scopes: "drive.readonly" });
+  let reads = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 128_000 : 1));
+      if (reads === 2) controller.enqueue(new Uint8Array(20_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const result = await resolveOAuthAccessToken({ ownerId: "owner", connector: "google_drive", env, fetch: async () => new Response(stream, { status: 200 }) as never });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, false);
+  assert.equal(getAccessToken("owner", "google_drive"), "old-access");
+  assert.equal(getRefreshToken("owner", "google_drive"), "old-refresh");
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("rejected refresh persists reconnect state and does not loop on subsequent access", async () => {
   setup();
   storeAccessToken({ ownerId: "owner", connector: "notion", workspaceId: "A", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString() });
@@ -266,4 +288,78 @@ test("a local renewal guard releases a half-open trial lease without overwriting
   assert.equal(raced.ok, false);
   assert.notEqual(circuits.snapshot(key)?.state, "open", "the trial lease is resolved, not leaked");
   assert.notEqual(circuits.snapshot(key)?.state, "half-open", "the trial lease is resolved, not leaked");
+});
+
+test("a 2xx token body-read timeout during renewal records an outage instead of a rejection", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-t" });
+  let clock = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:oauth:gmail:timeout";
+  const failing = async () => reply({}, 503);
+  const timedOut = async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    text: async () => "",
+  });
+  const first = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-t", env, fetch: failing, circuits, circuitKey: key, now: clock });
+  assert.equal(first.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const timedOutResult = await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-t", env, fetch: timedOut, circuits, circuitKey: key, now: clock });
+  assert.equal(timedOutResult.ok, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a renewal body-read timeout must stay an outage");
+});
+
+test("a normalized renewal body abort with TimeoutError reason stays transient", async () => {
+  setup();
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  storeAccessToken({ ownerId: "owner", connector: "gmail", accessToken: "old", refreshToken: "refresh", expiresAt: new Date(0).toISOString(), externalAccountId: "google-fixture-tn" });
+  let clock = 10_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner:oauth:gmail:normalized-timeout";
+  const failing = async () => reply({}, 503);
+  await resolveOAuthAccessToken({ ownerId: "owner", connector: "gmail", accountId: "google-fixture-tn", env, fetch: failing, circuits, circuitKey: key, now: clock });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 6_000;
+  const controller = new AbortController();
+  const normalizedAbort = async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => {
+      controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    }, text: async () => "",
+  });
+  const result = await resolveOAuthAccessToken({
+    ownerId: "owner", connector: "gmail", accountId: "google-fixture-tn", env,
+    fetch: normalizedAbort, circuits, circuitKey: key, now: clock, signal: controller.signal,
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reconnect, false, "a deadline timeout must not mark a rotating refresh grant as revoked");
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open trial");
+  assert.notEqual(readLocalOAuthRecovery("owner", "gmail")?.status, "reconnect_required");
+});
+
+test("a Slack revoke body-read timeout records an outage instead of a reachable answer", async () => {
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const { oauthExchangeCircuitKey } = await import("./oauth-provider.ts");
+  setup();
+  let now = 11_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+  const key = oauthExchangeCircuitKey("slack");
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-seed", accountLabel: "slack-team" });
+  const failed = await disconnectProvider(getProvider("slack"), { ownerId: "owner", env, circuits, fetch: async () => reply({}, 503) });
+  assert.equal(failed.revokeOk, false);
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  storeAccessToken({ ownerId: "owner", connector: "slack", accessToken: "xoxb-again", accountLabel: "slack-team" });
+  const timedOut = async () => ({
+    ok: true, status: 200,
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    text: async () => "",
+  });
+  const answer = await disconnectProvider(getProvider("slack"), { ownerId: "owner", env, circuits, fetch: timedOut });
+  assert.equal(answer.revokeOk, false);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a revoke body-read timeout must stay an outage");
 });

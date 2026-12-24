@@ -57,7 +57,7 @@ function registryFixture(profile: catalogue.CatalogModelProfile | undefined, res
   };
   const exports: any = {};
   const code = ts.transpileModule(readFileSync(new URL("./ai-provider-config.server.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInNewContext(code, { exports, require: (id: string) => { assert.ok(imports[id], id); return imports[id]; }, URL, AbortSignal, Date });
+  runInNewContext(code, { exports, require: (id: string) => { assert.ok(imports[id], id); return imports[id]; }, URL, AbortSignal, Date, TextEncoder, TextDecoder });
   return { exports, writes, requests: () => requests };
 }
 const profile = () => catalogue.normalizeCatalogModels([{ id: "fixture-model", architecture: { input_modalities: ["text"], output_modalities: ["text"] }, context_length: 100, pricing: { prompt: "0", completion: "0" } }])[0];

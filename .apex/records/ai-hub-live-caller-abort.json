@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Caller cancellation of an AI Hub xAI live probe must not be misclassified as a provider outage or malformed provider response.",
+  "constraints": "Keep the adapter's own timeout classified as an outage, preserve dispatched/HTTP evidence, and preserve existing malformed-body DOM-break handling.",
+  "sourceOfTruth": "src/lib/mind/ai-hub-live-adapter.ts; src/lib/mind/ai-hub-live-adapter.test.ts; docs/integrations/resilience.md.",
+  "scope": "Distinguish task-signal cancellation from the adapter's internal timeout in successful-response body reads and transport failures; report caller-aborted results as unknown with cancellation-specific proof.",
+  "acceptanceCriteria": [
+    "A normalized body-read error after caller-signal abort returns failureType unknown, not outage or dom-break.",
+    "The adapter's own deadline remains outage and malformed non-timeout JSON remains dom-break.",
+    "Focused adapter tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "The xAI live adapter now distinguishes the task caller signal from its private timeout controller. A caller-aborted normalized response read returns unknown with explicit cancellation proof; transport catches also avoid classifying caller cancellation as outage. A regression test aborts the caller during a 2xx body read and verifies the classification, alongside timeout and malformed-body coverage.",
+    "files": [
+      "src/lib/mind/ai-hub-live-adapter.ts",
+      "src/lib/mind/ai-hub-live-adapter.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/ai-hub-live-adapter.test.ts -> 7 pass, 0 fail",
+    "Pre-fix proof: caller-abort regression returned dom-break instead of unknown (1 failure)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "The request has already been dispatched when a response-body read is canceled, so the result remains unverified/unknown; no upstream outage is recorded."
+}

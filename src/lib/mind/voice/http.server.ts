@@ -134,13 +134,24 @@ export async function handleVoiceSession(request: Request, deps: VoiceHttpDeps =
   if (blocked) return blocked;
   if (!resolveVoiceApiKey(deps.env ?? process.env, deps.secretsPath)) return coded("provider_not_configured", 200, false);
   const context = dispatchContext({ operationId: request.headers.get("x-mind-operation-id"), provider: "xai", model: "", stage: "realtime-session", args: { expiresAfter: 300 }, textOnly: false });
-  const reserved = await reserveAudio(opened.userId, context, deps);
-  if (!reserved.ok) return reserved.response;
   const circuits = await voiceCircuits(deps);
   const circuitKey = voiceCircuitKey(opened.userId, "session");
   if (circuits) {
     const admitted = circuits.admit(circuitKey);
     if (!admitted.allowed) return pausedVoiceResponse("realtime session", admitted.retryAt);
+  }
+  const reserved = await (async () => {
+    try { return await reserveAudio(opened.userId, context, deps); }
+    catch (error) {
+      // The pre-dispatch budget guard failed locally: release the admitted lease.
+      circuits?.success(circuitKey);
+      throw error;
+    }
+  })();
+  if (!reserved.ok) {
+    // A refused budget means nothing was sent: release the admitted lease.
+    circuits?.success(circuitKey);
+    return reserved.response;
   }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
   let minted: Awaited<ReturnType<typeof mintRealtimeClientSecret>>;
@@ -238,13 +249,24 @@ export async function handleVoiceTts(request: Request, deps: VoiceHttpDeps = {})
   const selected = await resolveSelectedSpeechCredential(opened.userId, read.body.provider, { env, secretsPath: deps.secretsPath, customCredential: deps.customCredential });
   if (!selected.ok) return json({ ok: false, code: "provider_not_configured", error: selected.error, dispatched: false });
   const context = speechContext(request, read.body, selected, "tts", { text: parsed.text, voiceId });
-  const reserved = await reserveAudio(opened.userId, context, deps);
-  if (!reserved.ok) return reserved.response;
   const circuits = await voiceCircuits(deps);
   const circuitKey = voiceCircuitKey(opened.userId, "tts");
   if (circuits) {
     const admitted = circuits.admit(circuitKey);
     if (!admitted.allowed) return pausedVoiceResponse("speech", admitted.retryAt);
+  }
+  const reserved = await (async () => {
+    try { return await reserveAudio(opened.userId, context, deps); }
+    catch (error) {
+      // The pre-dispatch budget guard failed locally: release the admitted lease.
+      circuits?.success(circuitKey);
+      throw error;
+    }
+  })();
+  if (!reserved.ok) {
+    // A refused budget means nothing was sent: release the admitted lease.
+    circuits?.success(circuitKey);
+    return reserved.response;
   }
   const tracker = createVoiceUsageTracker(opened.userId, { operationId: context.operationId, fetchImpl: deps.fetchImpl, record: deps.recordUsage });
   let spoken: { ok: true; audio: string; mime: "audio/mpeg" | "audio/wav"; provider: string } | { ok: false; provider: null; error: string; status?: number; retryAfterHeader?: string | null } | { ok: false; dispatched: false; error: string };

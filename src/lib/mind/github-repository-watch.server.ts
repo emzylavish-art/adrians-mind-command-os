@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readCappedBody } from "./mcp/http-body.ts";
 import { buildEvidenceReport } from "./research-evidence.server.ts";
 import { listResearchReports, saveResearchReport } from "./research-library.server.ts";
 import type { ResearchCitation, ResearchResult, ResearchRoute, ResearchSource } from "./research.ts";
@@ -119,8 +120,9 @@ async function readApi<T>(url: string, signal: AbortSignal, fetchImpl: FetchLike
       "user-agent": USER_AGENT,
     },
   });
-  const text = await response.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES) throw new Error("GitHub returned a response larger than the research limit.");
+  const capped = await readCappedBody(response, MAX_RESPONSE_BYTES);
+  if (!capped.ok) throw new Error("GitHub returned a response larger than the research limit.");
+  const text = capped.text;
   if (!response.ok) {
     if (response.status === 403 || response.status === 429) {
       const retryAt = rateLimitReset(response, nowMs);
@@ -194,6 +196,7 @@ export async function inspectGithubRepository(
       };
     }
   }
+  let upstreamAnswered = false;
   try {
     const [metadata, commits, pulls, issues] = await Promise.all([
       readApi<RepoMeta>(apiRoot, signal, fetchImpl, nowMs),
@@ -204,6 +207,10 @@ export async function inspectGithubRepository(
     if (!Array.isArray(commits) || !Array.isArray(pulls) || !Array.isArray(issues)) {
       throw new Error("GitHub returned an unexpected repository listing. No report was saved.");
     }
+    // Every GitHub read answered: settle the breaker now so a later local
+    // report/library failure cannot be recorded as an upstream outage.
+    upstreamAnswered = true;
+    circuits?.success(circuitKey);
     const fullName = safeText(metadata.full_name, 160) || label;
     const htmlRepo = safeGithubUrl(metadata.html_url, `/${owner}/${repo}`, `https://github.com/${owner}/${repo}`);
     const defaultBranch = safeText(metadata.default_branch, 120) || "unknown";
@@ -348,6 +355,12 @@ export async function inspectGithubRepository(
     circuits?.success(circuitKey);
     return { ok: true, owner, repo, report: result };
   } catch (error) {
+    if (upstreamAnswered) {
+      // The GitHub reads already succeeded; a local report/library failure is
+      // not an outage and must not re-open the breaker for a live API.
+      circuits?.success(circuitKey);
+      return { ok: false, owner, repo, error: error instanceof Error ? error.message : "GitHub repository research failed." };
+    }
     if (error instanceof RateLimitError) {
       // Honour GitHub's exact reset window when it is known so the breaker does
       // not re-probe while the API is still rate limited.

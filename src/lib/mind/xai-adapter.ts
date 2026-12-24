@@ -38,6 +38,8 @@ export type XaiUnavailable = {
   text: "";
   model: string | null;
   usage: null;
+  /** True when a request reached the xAI endpoint; false when nothing was sent. */
+  dispatched?: boolean;
 };
 
 export type XaiOk = {
@@ -56,7 +58,7 @@ export type XaiResult = XaiOk | XaiUnavailable;
 function unavailable(
   reason: XaiUnavailableReason,
   error: string,
-  extra: Partial<Pick<XaiUnavailable, "status" | "requestId" | "latencyMs" | "model">> = {},
+  extra: Partial<Pick<XaiUnavailable, "status" | "requestId" | "latencyMs" | "model" | "dispatched">> = {},
 ): XaiUnavailable {
   return {
     ok: false,
@@ -69,6 +71,7 @@ function unavailable(
     text: "",
     model: extra.model ?? null,
     usage: null,
+    ...(extra.dispatched === undefined ? {} : { dispatched: extra.dispatched }),
   };
 }
 
@@ -76,6 +79,7 @@ function missingKey(): XaiUnavailable {
   return unavailable(
     "missing_key",
     "XAI_API_KEY is missing. Grok is unavailable. Nothing was sent and nothing was persisted as a model reply.",
+    { dispatched: false },
   );
 }
 
@@ -83,6 +87,7 @@ function malformedKey(): XaiUnavailable {
   return unavailable(
     "malformed_key",
     "XAI_API_KEY is malformed. Grok is unavailable. Nothing was sent and nothing was persisted as a model reply.",
+    { dispatched: false },
   );
 }
 
@@ -90,6 +95,7 @@ function managementKeyMisconfigured(): XaiUnavailable {
   return unavailable(
     "misconfigured_management_key",
     "misconfigured: management key. XAI_API_KEY matches XAI_MANAGEMENT_KEY and cannot be used for inference. Nothing was sent and nothing was persisted as a model reply.",
+    { dispatched: false },
   );
 }
 
@@ -327,7 +333,15 @@ export async function listXaiModels(input: {
   let payload: { data?: { id?: string }[] };
   try {
     payload = (await res.json()) as { data?: { id?: string }[] };
-  } catch {
+  } catch (caught) {
+    if (caught instanceof Error && caught.name === "TimeoutError") {
+      circuits?.failure(circuitKey, { status: null });
+      return unavailable("unreachable", "xAI model list request timed out. Nothing was sent.", {
+        status: res.status,
+        requestId: res.headers.get("x-request-id"),
+        latencyMs: Date.now() - started,
+      });
+    }
     // The 2xx status line already arrived: an unreadable body is a shape defect,
     // not an outage, so release a half-open trial lease instead of throwing.
     circuits?.success(circuitKey);
@@ -374,7 +388,7 @@ export async function callXaiChat(input: {
   const circuitKey = input.circuitKey ?? "xai:chat";
   const admitted = circuits ? circuits.admit(circuitKey) : null;
   if (admitted && !admitted.allowed) {
-    return unavailable("rate_limited", "xAI is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", { latencyMs: 0, model });
+    return unavailable("rate_limited", "xAI is paused after repeated upstream failures. Nothing was sent. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".", { latencyMs: 0, model, dispatched: false });
   }
   let attempt = 0;
 
@@ -405,7 +419,7 @@ export async function callXaiChat(input: {
         isTimeout
           ? "xAI request timed out. Nothing was persisted as a model reply."
           : "xAI could not be reached. Nothing was persisted as a model reply.",
-        { latencyMs: Date.now() - started, model },
+        { latencyMs: Date.now() - started, model, dispatched: true },
       );
     }
 
@@ -425,6 +439,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
 
@@ -439,6 +454,7 @@ export async function callXaiChat(input: {
           requestId,
           latencyMs,
           model,
+          dispatched: true,
         });
       }
       settleCircuit(circuits, circuitKey, { status: res.status, retryAfterHeader: res.headers.get("retry-after") });
@@ -447,6 +463,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
 
@@ -457,14 +474,27 @@ export async function callXaiChat(input: {
     };
     try {
       payload = (await res.json()) as typeof payload;
-    } catch {
-      // A 2xx with an unreadable body is a malformed answer, not an outage.
+    } catch (caught) {
+      // A 2xx with an unreadable body is a malformed answer, not an outage —
+      // unless our own request deadline aborted the body read (an upstream
+      // timeout), which must record a breaker failure like any other timeout.
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        circuits?.failure(circuitKey, { status: null });
+        return unavailable("unreachable", "xAI request timed out. Nothing was persisted as a model reply.", {
+          status: res.status,
+          requestId,
+          latencyMs,
+          model,
+          dispatched: true,
+        });
+      }
       circuits?.success(circuitKey);
       return unavailable("empty_reply", "xAI returned an unreadable body. Nothing was persisted as a model reply.", {
         status: res.status,
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
     const text = payload.choices?.[0]?.message?.content ?? "";
@@ -475,6 +505,7 @@ export async function callXaiChat(input: {
         requestId,
         latencyMs,
         model,
+        dispatched: true,
       });
     }
     circuits?.success(circuitKey);

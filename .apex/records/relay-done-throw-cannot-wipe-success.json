@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a local throw from relayModelStream's done/canceled stream bookkeeping after a completed answer from overwriting the breaker success already recorded, which re-opened the owner grok breaker.",
+  "constraints": "Real transport/timeout outages that occur before any settle still record a failure; 408/429/5xx keep recording failures; open breakers still refuse; the done event still fires on success.",
+  "sourceOfTruth": "src/lib/mind/relay.ts, src/lib/mind/relay.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add a breakerSettled latch to relayModelStream and guard both the per-path settles and the outer catch so a local bookkeeping throw never records a second, failure outcome; add a regression test that forces a done-event serialization throw after the breaker records success.",
+  "acceptanceCriteria": [
+    "A local done-event serialization throw after a completed provider stream leaves the breaker closed (success preserved), not opened by a status-null failure.",
+    "Genuine outages (503/transport/timeout) still open the breaker, and the open-breaker refusal and cancel/abort paths are unchanged.",
+    "All relay tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added a breakerSettled boolean to relayModelStream, set it whenever the attempt records a success or failure at each of the settle sites (dispatch-callback guard, HTTP status, broken/empty stream, done success, timeout, outer catch), and skipped the outer catch's failure when a settlement already happened. Added a test using a meta object whose toJSON throws to prove a local bookkeeping throw cannot overwrite the recorded success.",
+    "files": [
+      "src/lib/mind/relay.ts",
+      "src/lib/mind/relay.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/relay.test.ts -> 16 pass, 0 fail",
+    "Pre-fix proof: stash relay.ts -> test 6 fails (15 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local bookkeeping throw after a recorded outcome still ends the stream with an error event but no longer reopens the breaker; no transport classification changed."
+}

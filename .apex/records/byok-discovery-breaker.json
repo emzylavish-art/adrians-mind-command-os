@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Give discoverAiModels the owner-scoped discovery circuit breaker so repeated model-catalogue failures pause refreshes instead of retrying every save/discover action.",
+  "constraints": "Injected deps.request stubs stay exempt; only transport throws and 408/429/5xx count as outages; 401/403/404 and malformed 2xx bodies release the trial lease; existing discovery response shapes unchanged.",
+  "sourceOfTruth": "src/lib/mind/ai-provider-config.server.ts, src/lib/mind/ai-provider-lifecycle.test.ts, docs/integrations/resilience.md.",
+  "scope": "Admit and settle owner:<userId>:discovery:<providerId> (overridable via deps.circuitKey) around the models request in discoverAiModels on sharedIntegrationCircuits when no request stub is injected.",
+  "acceptanceCriteria": [
+    "Two 503 discovery responses open owner:<id>:discovery:<providerId>; the paused call sends no request and reports paused.",
+    "A cooldown retry that succeeds closes the breaker; a 401 refusal leaves it closed; a transport throw opens it.",
+    "Existing provider and agent suites and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Wired circuitDecision/admit/settlement into discoverAiModels, classifying outages via circuitFailureStatus and answered errors, and added a regression test covering open, recovery, refusal and transport paths.",
+    "files": [
+      "src/lib/mind/ai-provider-config.server.ts",
+      "src/lib/mind/ai-provider-lifecycle.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test ai-provider-lifecycle.test.ts -> 20 pass, 0 fail",
+    "provider + agent suites (ai-provider-lifecycle, ai-provider-config.server, c5-provider-recovery, agent-model-dispatch) -> 72 pass, 0 fail",
+    "Pre-fix proof: stash ai-provider-config.server.ts -> 1 new test fails (19 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A provider whose catalogue endpoint keeps failing now pauses its own discovery until the breaker cooldown; inference on already-selected models is unchanged."
+}

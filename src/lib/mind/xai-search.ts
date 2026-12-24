@@ -227,9 +227,11 @@ export async function searchWithGrok(
       signal: requestSignal,
     });
   } catch (caught) {
-    // A stop requested by the owner is not an outage; a transport failure is.
+    // A stop requested by the owner is not an outage; a transport failure or an
+    // expired timeout budget is.
     if (!options.signal?.aborted) circuits?.failure(circuitKey, { status: null });
     else if (!isTimeoutAbort(options.signal, options.signal.reason)) circuits?.success(circuitKey);
+    else circuits?.failure(circuitKey, { status: null });
     const error = options.signal?.aborted
       ? (isTimeoutAbort(options.signal, options.signal.reason) ? "Search timed out. No citations were created." : "Research stopped. No citations were created.")
       : isTimeoutAbort(requestSignal, caught) ? "Search timed out. No citations were created." : "The search provider did not answer. No citations were created.";
@@ -248,11 +250,13 @@ export async function searchWithGrok(
     }
     body = JSON.parse(raw) as unknown;
   } catch (caught) {
-    // The response status is already known here: settle the trial on what arrived
-    // (transport-level body failure stays unresolved unless a status was answered).
+    // The response status is already known here: settle the trial on what arrived.
+    // An expired timeout budget while reading the body is an upstream outage; a
+    // caller stop is not.
     const timedOut = isTimeoutAbort(requestSignal, caught) || (options.signal?.aborted === true && isTimeoutAbort(options.signal, options.signal.reason));
     if (options.signal?.aborted && !timedOut) circuits?.success(circuitKey);
-    else if (!options.signal?.aborted && !timedOut) {
+    else if (timedOut) circuits?.failure(circuitKey, { status: null });
+    else {
       if (response.ok) circuits?.success(circuitKey);
       else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
       else circuits?.success(circuitKey);

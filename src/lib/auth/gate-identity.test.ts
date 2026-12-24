@@ -665,3 +665,27 @@ describe("gate JWKS circuit breaker", () => {
     assert.equal(calls, 3);
   });
 });
+
+describe("gate identity JWKS body-read timeout", () => {
+  it("records an outage when the 2xx key-set body read is aborted by the deadline", async () => {
+    const original = globalThis.fetch;
+    const { CircuitRegistry } = await import("../mind/integration-resilience.ts");
+    let clock = 56_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const url = uniqueUrl();
+    globalThis.fetch = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    try {
+      assert.equal(await defaultJwksFetch(url, circuits), null);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "open");
+      clock += 6_000;
+      globalThis.fetch = (async () => ({
+        ok: true, status: 200, headers: new Headers(),
+        json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+      })) as unknown as typeof fetch;
+      assert.equal(await defaultJwksFetch(url, circuits), null);
+      assert.equal(circuits.snapshot(GATE_JWKS_CIRCUIT_KEY)?.state, "open", "a body-read timeout must stay an outage");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

@@ -45,22 +45,23 @@ export function ChatRailStatusDetails({
     <>
       <p className="mt-2 text-xs text-muted">{agentActivity.label}</p>
       <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2">
-        <div className={`h-full ${agentActivity.live ? "bg-accent" : agentActivity.percent > 0 ? "bg-ok" : "bg-transparent"}`} style={{ width: `${agentActivity.percent}%` }} />
+        <div className={`h-full ${agentActivity.live ? "bg-accent" : agentActivity.percent > 0 ? "bg-muted" : "bg-transparent"}`} style={{ width: `${agentActivity.percent}%` }} />
       </div>
       <p className="mt-2 text-xs text-muted">
-        {agentActivity.total === 0 ? agentActivity.detail : `Step ${agentActivity.step} of ${agentActivity.total}: ${agentActivity.detail}`}
+        {agentActivity.total === 0 ? agentActivity.detail : `Step ${agentActivity.step} of ${agentActivity.total}: ${agentActivity.detail} Progress counts finished steps, including unsuccessful ones.`}
       </p>
       <section className="glass-panel mt-3 rounded-panel p-3 text-sm" data-testid="recent-tasks">
-        <p className="font-semibold">Recent Tasks</p>
-        {recentTasks.length === 0 && <p className="mt-2 text-xs text-muted">No tasks yet. Actions you take show up here.</p>}
-        <ul className="mt-2 space-y-2">
+        <p className="font-semibold">Recent workspace activity</p>
+        <p className="mt-1 text-xs text-muted">Recent audit entries across this workspace, not just this chat.</p>
+        {recentTasks.length === 0 && <p className="mt-2 text-xs text-muted">No recent workspace activity is recorded.</p>}
+        {recentTasks.length > 0 && <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto" tabIndex={0} aria-label="Recent workspace activity results">
           {recentTasks.map((task) => (
-            <li key={task.id} className="flex items-start justify-between gap-2 text-xs">
-              <span className="min-w-0 truncate font-medium">{task.label}</span>
-              <span className="shrink-0 text-muted">{task.result}</span>
+            <li key={task.id} className="min-w-0 text-xs [overflow-wrap:anywhere]">
+              <span className="block font-medium">{task.label}</span>
+              <span className="block text-muted">{task.result}</span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </section>
     </>
   );
@@ -73,22 +74,23 @@ export function ChatConnectionsRail({
   connectedServices: Array<{ name: string; state: string; tone: string }>;
   systemStatus: { rows: Array<{ name: string; state: string; ok: boolean }> };
 }) {
-  if (!connectedServices.some((item) => item.tone === "ok") && !systemStatus.rows.some((row) => row.ok)) return null;
+  const visibleServices = connectedServices.filter((item) => item.tone === "ok" || item.name === "MCP" || item.name === "Notion");
+  if (!visibleServices.length && !systemStatus.rows.some((row) => row.ok)) return null;
   return (
     <details className="rail-pack">
       <summary>Connections</summary>
       <section className="glass-panel rounded-panel p-3 text-sm" data-testid="connected-services-rail">
-        <p className="font-semibold">Connected Services</p>
+        <p className="font-semibold">Service status</p>
         <ul className="mt-2 space-y-2">
-          {connectedServices.filter((item) => item.tone === "ok").map((item) => (
-            <li key={item.name} className="flex items-center justify-between gap-2 text-xs">
+          {visibleServices.map((item) => (
+            <li key={item.name} className="flex min-w-0 items-center justify-between gap-2 break-words text-xs">
               <span>{item.name}</span>
               <span className={item.tone === "ok" ? "text-ok" : item.tone === "danger" ? "text-danger" : "text-muted"}>{item.state}</span>
             </li>
           ))}
         </ul>
       </section>
-      <section className="glass-panel rounded-panel p-3 text-sm" data-testid="system-status-rail">
+      {systemStatus.rows.some((row) => row.ok) && <section className="glass-panel rounded-panel p-3 text-sm" data-testid="system-status-rail">
         <p className="font-semibold">System Status</p>
         <ul className="mt-2 space-y-2">
           {systemStatus.rows.filter((row) => row.ok).map((row) => (
@@ -98,7 +100,7 @@ export function ChatConnectionsRail({
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
     </details>
   );
 }

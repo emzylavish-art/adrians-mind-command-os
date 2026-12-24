@@ -54,8 +54,8 @@ async function owner(changes: Partial<FinancialPolicy> = {}) {
   }, sql), { ok: true });
   return id;
 }
-function adapter(ownerId: string, overrides: AgentDispatchDependencies = {}, identity: { operationId?: string; taskId?: string; projectId?: string } = {}) {
-  return createBudgetedAgentModel({ ownerId, apiKey: key, signal: signal(), options, operationId: `agent-run-${++serial}`, projectId: "project-fixture", ...identity }, {
+function adapter(ownerId: string, overrides: AgentDispatchDependencies = {}, identity: { operationId?: string; taskId?: string; projectId?: string } = {}, dispatchSignal: AbortSignal = signal()) {
+  return createBudgetedAgentModel({ ownerId, apiKey: key, signal: dispatchSignal, options, operationId: `agent-run-${++serial}`, projectId: "project-fixture", ...identity }, {
     halt: async () => "off", memory: async () => ({ ok: true }), catalogue: async () => ({ ok: true }), resolveKey: () => ({ ok: true, key }),
     reserve: (id, context) => reserveOwnerDispatch(id, sql, NOW, context),
     settle: (id, reservationId, receipt) => settleOwnerDispatch(id, reservationId, receipt, sql),
@@ -69,6 +69,25 @@ async function run(controller: ReturnType<typeof adapter>, goal = "List the curr
   return controller.finish(await runBoundedAgent({ ws, goal, model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true, execute }));
 }
 function reply(text = "Fixture answer") { return Response.json({ model: "grok-fixture-reported", choices: [{ message: { content: text } }], usage: { prompt_tokens: 20, completion_tokens: 4, cost: 0.001 } }, { headers: { "x-request-id": "provider-fixture-receipt" } }); }
+
+test("agent model response streaming is canceled when the configured byte cap is crossed", async () => {
+  const id = await owner();
+  let canceled = false;
+  let pulls = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array(pulls === 1 ? 2_000_000 : 1));
+      if (pulls === 2) controller.enqueue(new Uint8Array(100_000));
+    },
+    cancel() { canceled = true; },
+  });
+  const controller = adapter(id, { fetchImpl: async () => new Response(stream, { status: 200 }) });
+  await assert.rejects(controller.model({ messages: [{ role: "user", content: "Answer" }], signal: signal() }), /could not be confirmed/i);
+  assert.equal(pulls, 2);
+  assert.equal(canceled, true);
+  assert.equal(controller.finish({ ok: false, text: "", log: [] }).modelRounds[0]?.state, "unknown");
+});
 
 test("text-only model routes do not require tool support or send any tool definitions", async () => {
   const id = await owner();
@@ -542,3 +561,157 @@ for (const target of [1, 2] as const) {
     assert.equal(snapshot.totals.dayMicros, (permitted ? target : target - 1) * 250_000);
   });
 }
+
+test("an open provider breaker refuses the agent round before any fetch and settles it as not_sent", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  circuits.failure(circuitKey, { status: 503 });
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open");
+  let calls = 0;
+  const result = await run(adapter(id, {
+    circuits, now: () => now,
+    fetchImpl: async () => { calls++; return reply(); },
+  }));
+  assert.equal(result.ok, false);
+  assert.equal(calls, 0, "the open breaker must refuse before any provider fetch");
+  assert.equal(result.modelRounds[0]!.state, "not_sent");
+  assert.equal(result.dispatched, false);
+  assert.match(result.error || "", /paused after repeated upstream failures/);
+  const snapshot = await readFinancialSnapshot(id, sql, NOW);
+  assert.equal(snapshot.ledger[0]!.state, "released", "a not-sent refusal must release the reservation");
+  assert.equal(snapshot.totals.dayMicros, 0);
+});
+
+test("an agent provider outage opens the owner breaker and a non-retryable refusal resolves it", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  let status = 503;
+  const controller = adapter(id, { circuits, now: () => now, fetchImpl: async () => new Response("{}", { status }) });
+  const failed = await run(controller);
+  assert.equal(failed.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open", "a 503 records a breaker failure");
+  now += 6_000;
+  status = 422;
+  const refused = await run(controller);
+  assert.equal(refused.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "closed", "a 422 refusal means the provider answered");
+});
+
+test("saved-BYOK agent rounds share the owner custom breaker with chat", () => {
+  const source = readFileSync(new URL("./agent-model-dispatch.server.ts", import.meta.url), "utf8");
+  assert.match(source, /circuits, circuitKey: "owner:" \+ input\.ownerId \+ ":custom:" \+ input\.savedProviderSelection\.id/);
+});
+
+test("a local agent dispatch callback throw is not an upstream outage and sends nothing", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  let fetches = 0;
+  const controller = adapter(id, {
+    circuits, now: () => now,
+    onDispatch: () => { throw new Error("usage journal unavailable"); },
+    fetchImpl: async () => { fetches++; return reply(); },
+  });
+  const result = await run(controller);
+  assert.equal(result.ok, false);
+  assert.equal(result.dispatched, false, "nothing reached the provider");
+  assert.equal(fetches, 0, "a local callback throw happens before any request");
+  assert.equal(result.modelRounds[0]?.state, "not_sent");
+  assert.equal(circuits.snapshot(circuitKey)?.state, "closed", "a local callback throw is not an outage");
+  const snapshot = await readFinancialSnapshot(id, sql, NOW);
+  assert.equal(snapshot.ledger[0]?.state, "released", "a not-sent refusal must release the reservation");
+});
+
+test("a saved-BYOK agent callback throw leaves the round not_sent instead of an unknown dispatch", async () => {
+  const { getSql } = await import("../db.ts");
+  const { encryptSecret } = await import("./connectors/crypto.ts");
+  const id = await owner();
+  const prior = process.env.CONNECTOR_TOKEN_SECRET;
+  process.env.CONNECTOR_TOKEN_SECRET = "agent-saved-byok-fixture-secret";
+  try {
+    const providerId = "11111111-1111-4111-8111-111111111111";
+    const model = "fixture/model:free";
+    const sqlx = await getSql();
+    await sqlx.query(
+      "insert into mind_ai_providers (user_id, id, label, base_url, key_ciphertext, default_model, models, status, last_error, model_profiles, model_capabilities) values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb) on conflict (user_id, id) do update set base_url=$4, key_ciphertext=$5, default_model=$6, models=$7::jsonb, status=$8, last_error=$9, model_profiles=$10::jsonb, model_capabilities=$11::jsonb",
+      [id, providerId, "Saved BYOK", "https://api.groq.com/openai/v1", encryptSecret("saved-fixture-key").ciphertext, model, JSON.stringify([model]), "catalogued", "",
+       JSON.stringify({ [model]: { id: model, inputModalities: ["text"], outputModalities: ["text"], contextTokens: 8192, promptPrice: 0, completionPrice: 0, supportsTools: true } }),
+       JSON.stringify({ [model]: { imageInput: "unsupported", source: "catalogue", reasoningLevels: [], maxOutputTokens: 2048, contextWindowTokens: 8192, limitsSource: "catalogue" } })],
+    );
+    let fetches = 0;
+    const controller = createBudgetedAgentModel({ ownerId: id, apiKey: key, signal: signal(), options, operationId: `agent-run-${++serial}`, projectId: "project-fixture", savedProviderSelection: { id: providerId, model } }, {
+      halt: async () => "off", memory: async () => ({ ok: true }),
+      catalogue: async () => ({ ok: true }),
+      resolveKey: () => ({ ok: true, key }),
+      reserve: (ownerId, context) => reserveOwnerDispatch(ownerId, sql, NOW, context),
+      settle: (ownerId, reservationId, receipt) => settleOwnerDispatch(ownerId, reservationId, receipt, sql),
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      fetchImpl: async () => { fetches++; return reply(); },
+    });
+    const ws = emptyWorkspace();
+    ws.projects = [{ id: "project-fixture", name: "Saved project", description: "", createdAt: "2026-01-01T00:00:00.000Z" }];
+    const result = controller.finish(await runBoundedAgent({ ws, goal: "List the current projects", model: controller.model, signal: signal(), autonomy: "ask", halted: false, approved: true }));
+    assert.equal(result.ok, false);
+    assert.equal(fetches, 0, "a local callback throw happens before any provider request");
+    assert.equal(result.dispatched, false, "a local callback throw must not count as a dispatch");
+    assert.equal(result.modelRounds[0]?.state, "not_sent", "the round was never sent");
+    assert.notEqual(result.retryable, false, "a not-sent refusal stays retryable");
+  } finally {
+    if (prior === undefined) delete process.env.CONNECTOR_TOKEN_SECRET; else process.env.CONNECTOR_TOKEN_SECRET = prior;
+  }
+});
+
+test("an agent body abort normalized to TypeError retains its TimeoutError breaker outcome", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  circuits.failure(circuitKey, { status: 503 });
+  now += 6_000;
+  const controller = new AbortController();
+  const dispatch = adapter(id, {
+    circuits, now: () => now,
+    fetchImpl: (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch,
+  }, {}, controller.signal);
+  const result = await run(dispatch);
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open", "normalized body abort with TimeoutError reason must reopen the trial");
+});
+
+test("an agent body-read timeout records an outage instead of a reachable answer", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  const id = await owner();
+  let now = NOW;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const circuitKey = `owner:${id}:grok`;
+  circuits.failure(circuitKey, { status: 503 });
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open");
+  now += 6_000;
+  const controller = adapter(id, {
+    circuits, now: () => now,
+    fetchImpl: (async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch,
+  });
+  const result = await run(controller);
+  assert.equal(result.ok, false);
+  assert.equal(circuits.snapshot(circuitKey)?.state, "open", "a 2xx body-read timeout must record a breaker failure, not close the trial");
+});

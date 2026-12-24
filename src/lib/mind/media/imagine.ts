@@ -5,6 +5,7 @@ import type { MonetaryDispatchContext } from "../financial-policy.ts";
 import { IMAGINE_MAX_N, checkImagineRateLimit, imagineRateLimitKey, mapImagineHttpError } from "./harden.ts";
 import { imagineUsage, reserveImagine } from "./spend-ledger.ts";
 import { sharedIntegrationCircuits, type CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 /** Process fallback key when no owner meter is supplied; HTTP/agent paths pass owner:<id>. */
 export const IMAGINE_CIRCUIT_KEY = "media:imagine";
@@ -54,6 +55,16 @@ export type ImagineResult =
   | { ok: false; error: string; status?: number; approvalId?: string };
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Four maximum returned data URLs plus bounded provider metadata. */
+export const MAX_IMAGINE_RESPONSE_BYTES = MAX_DATA_URL_CHARS * MAX_IMAGES_PER_TURN + 512_000;
+
+async function readImagineJson(response: Response): Promise<{ ok: true; body: unknown } | { ok: false }> {
+  // Compatibility for test transports that expose json() but no Fetch body stream.
+  if (response.body === undefined) return { ok: true, body: await response.json() };
+  const capped = await readCappedBody(response, MAX_IMAGINE_RESPONSE_BYTES);
+  return capped.ok ? { ok: true, body: JSON.parse(capped.text) as unknown } : { ok: false };
+}
 
 function clampCount(n: unknown): number {
   const num = typeof n === "number" ? n : Number(n);
@@ -170,6 +181,7 @@ export async function generateImagineImages(
     settleDispatch?: SettleDispatch;
     circuits?: CircuitRegistry | null;
     circuitKey?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -206,24 +218,35 @@ export async function generateImagineImages(
     model, stage: "generation", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
   catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
-  const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
-    ownerId: options.meter?.ownerId ?? "",
-    model,
-    n: n,
-  }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-generate", args: { prompt: normalized.prompt, n, model, responseFormat }, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+  let reservation: Awaited<ReturnType<typeof reserveImageDispatch>> | null = null;
+  if (!options.skipSpendControls) {
+    try {
+      reservation = await reserveImageDispatch({
+        ownerId: options.meter?.ownerId ?? "",
+        model,
+        n: n,
+      }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-generate", args: { prompt: normalized.prompt, n, model, responseFormat }, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+    } catch {
+      // The pre-dispatch budget guard failed locally: nothing reached the image
+      // provider, so release any half-open trial lease instead of holding it.
+      circuits?.success(circuitKey);
+      return attempt.finish({ ok: false, error: "The image budget could not be verified. The image provider was not contacted.", status: 503 });
+    }
+  }
   if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
   let response: Response | undefined;
   let usagePayload: unknown;
   const finish = (result: ImagineResult) => attempt.finish(result, response, usagePayload);
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000);
   try {
   try {
     attempt.dispatch();
     response = await fetchImpl(endpoint, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -244,8 +267,22 @@ export async function generateImagineImages(
   providerRequestId = response.headers.get("x-request-id");
   let body: unknown;
   try {
-    body = await response.json();
-  } catch {
+    const parsed = await readImagineJson(response);
+    if (!parsed.ok) {
+      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+      return finish({ ok: false, error: response.ok ? "Image generation response exceeded the supported size." : `Image generation failed (HTTP ${response.status}).`, status: response.ok ? 502 : response.status });
+    }
+    body = parsed.body;
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      // Our own 60 s deadline aborted the body read: that is an upstream
+      // timeout, not a malformed 2xx answer, so it still pauses the breaker.
+      circuits?.failure(circuitKey, { status: null });
+      return finish({ ok: false, error: "The image generation request timed out. Nothing was returned.", status: 504 });
+    }
     if (response.ok) circuits?.success(circuitKey);
     else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
     else circuits?.success(circuitKey);
@@ -368,6 +405,7 @@ export async function editImagineImage(
     settleDispatch?: SettleDispatch;
     circuits?: CircuitRegistry | null;
     circuitKey?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<ImagineResult> {
   const normalized = normalizeImaginePrompt(input.prompt);
@@ -428,24 +466,35 @@ export async function editImagineImage(
     model, stage: "edit", operationId: options.meter?.operationId, record: options.recordUsage });
   try { await attempt.prepare(); }
   catch { circuits?.success(circuitKey); return { ok: false, error: "Execution accounting is unavailable. The image provider was not contacted.", status: 503 }; }
-  const reservation = options.skipSpendControls ? null : await reserveImageDispatch({
-    ownerId: options.meter?.ownerId ?? "",
-    model,
-    n: 1,
-  }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-edit", args: requestBody, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+  let reservation: Awaited<ReturnType<typeof reserveImageDispatch>> | null = null;
+  if (!options.skipSpendControls) {
+    try {
+      reservation = await reserveImageDispatch({
+        ownerId: options.meter?.ownerId ?? "",
+        model,
+        n: 1,
+      }, dispatchContext({ operationId: options.meter?.operationId, taskId: options.meter?.taskId, projectId: options.meter?.projectId, provider: "xai", model, stage: "image-edit", args: requestBody, textOnly: false }), options.reserveDispatch, options.settleDispatch);
+    } catch {
+      // The pre-dispatch budget guard failed locally: nothing reached the editing
+      // provider, so release any half-open trial lease instead of holding it.
+      circuits?.success(circuitKey);
+      return attempt.finish({ ok: false, error: "The image budget could not be verified. The image editing provider was not contacted.", status: 503 });
+    }
+  }
   if (reservation && !reservation.ok) { circuits?.success(circuitKey); return attempt.finish(reservation); }
   let monetaryCompleted = false;
   let providerRequestId: string | null = null;
   let response: Response | undefined;
   let usagePayload: unknown;
   const finish = (result: ImagineResult) => attempt.finish(result, response, usagePayload);
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000);
   try {
   try {
     attempt.dispatch();
     response = await fetchImpl(endpoint, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: requestSignal,
       headers: {
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
@@ -460,8 +509,20 @@ export async function editImagineImage(
   providerRequestId = response.headers.get("x-request-id");
   let responseJson: unknown;
   try {
-    responseJson = await response.json();
-  } catch {
+    const parsed = await readImagineJson(response);
+    if (!parsed.ok) {
+      if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") ?? null : null });
+      else circuits?.success(circuitKey);
+      return finish({ ok: false, error: response.ok ? "Image editing response exceeded the supported size." : `Image editing failed (HTTP ${response.status}).`, status: response.ok ? 502 : response.status });
+    }
+    responseJson = parsed.body;
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      circuits?.failure(circuitKey, { status: null });
+      return finish({ ok: false, error: "The image editing request timed out. Nothing was returned.", status: 504 });
+    }
     if (response.ok) circuits?.success(circuitKey);
     else if (circuits && (response.status === 429 || response.status >= 500 || response.status === 408)) circuits.failure(circuitKey, { status: response.status, retryAfterHeader: response.status === 429 ? response.headers?.get("retry-after") : null });
     else circuits?.success(circuitKey);

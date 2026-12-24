@@ -419,4 +419,67 @@ describe("provider relay circuit breaker", () => {
     await readAll(relayModelStream({ ...base, requestSignal: controller.signal, fetchImpl }));
     assert.equal(circuits.snapshot(key)?.state, "open", "a pre-admission abort must never settle an open breaker");
   });
+
+  it("a local dispatch callback throw is not an upstream outage and sends nothing", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const circuits = new CircuitRegistry({ now: () => 1_000_000, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-callback:grok";
+    let calls = 0;
+    let settled: Record<string, unknown> | undefined;
+    const raw = await readAll(relayModelStream({
+      apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [],
+      requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key,
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      onSettled: async (outcome) => { settled = outcome as Record<string, unknown>; },
+      fetchImpl: (async () => { calls += 1; return new Response("unexpected"); }) as typeof fetch,
+    }));
+    assert.equal(calls, 0, "a local callback throw must happen before any provider request");
+    assert.match(raw, /event: error/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+    assert.equal(settled?.dispatched, false);
+  });
+
+  it("a local auth-fallback throw after a live 401 answer is not recorded as an outage", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 11_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-fallback:grok";
+    const base = { apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [], requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key };
+    const failing = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await readAll(relayModelStream({ ...base, fetchImpl: failing }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    // xAI answers 401 (a live refusal, breaker resolved as success) and the local
+    // fallback throws: the breaker must not be opened again for that local fault.
+    const raw = await readAll(relayModelStream({
+      ...base, fetchImpl: (async () => new Response("{\"error\":\"invalid api key\"}", { status: 401 })) as typeof fetch,
+      authFallback: async () => { throw new Error("local fallback unavailable"); },
+    }));
+    assert.match(raw, /event: error/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local fallback throw after a live 401 is not an outage");
+  });
+
+  it("a local done-event serialization throw does not overwrite a recorded relay success", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let clock = 12_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:relay-done-throw:grok";
+    const base = { apiKey: "k", model: "grok-4.5", messages: [{ role: "user", content: "hi" }], usedIds: [], requestSignal: new AbortController().signal, timeoutMs: 5_000, circuits, circuitKey: key };
+    await readAll(relayModelStream({ ...base, fetchImpl: (async () => new Response("down", { status: 503 })) as typeof fetch }));
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    // The provider stream completes, the breaker records success, and the local
+    // done-event JSON serialization throws on the way out: the catch must not
+    // record an outage over the success that was already recorded.
+    const okStream = (async () => new Response(
+      "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n",
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    )) as typeof fetch;
+    const raw = await readAll(relayModelStream({
+      ...base, fetchImpl: okStream,
+      meta: { boom: { toJSON() { throw new Error("local serialization fault"); } } },
+    }));
+    assert.match(raw, /event: error/);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local done-event throw must not overwrite the recorded success");
+  });
 });

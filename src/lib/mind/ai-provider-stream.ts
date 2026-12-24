@@ -2,7 +2,7 @@ import { reportedModel } from "./stream.ts";
 import type { AiWireProtocol, ParsedAnswer } from "./ai-provider-native.ts";
 
 /** Read public answer deltas only; private reasoning and tool arguments are never surfaced. */
-export async function consumeProviderStream(kind: AiWireProtocol, body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> }, onDelta: (text: string) => void, onReceipt?: (event: Record<string, unknown>) => void): Promise<ParsedAnswer> {
+export async function consumeProviderStream(kind: AiWireProtocol, body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> }, onDelta: (text: string) => void, onReceipt?: (event: Record<string, unknown>) => void, signal?: AbortSignal): Promise<ParsedAnswer> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "", text = "", model = "model unknown", characters = 0, complete = false;
@@ -60,6 +60,12 @@ export async function consumeProviderStream(kind: AiWireProtocol, body: { getRea
     if (!text.trim()) return { ok: false, error: "The provider returned no assistant text." };
     return { ok: true, text: text.trim(), model, usage };
   } catch (error) {
-    return { ok: false, error: error instanceof Error && /Tool execution|supported size|stream error/.test(error.message) ? error.message : "The provider stream could not be completed. No retry or fallback was dispatched." };
+    const timedOut = (error instanceof Error && error.name === "TimeoutError") ||
+      (signal?.aborted === true && signal.reason instanceof Error && signal.reason.name === "TimeoutError");
+    return {
+      ok: false,
+      error: timedOut ? "The provider stream timed out before completion. No retry or fallback was dispatched." : error instanceof Error && /Tool execution|supported size|stream error/.test(error.message) ? error.message : "The provider stream could not be completed. No retry or fallback was dispatched.",
+      ...(timedOut ? { timedOut: true } : {}),
+    };
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }

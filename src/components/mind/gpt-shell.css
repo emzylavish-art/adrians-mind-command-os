@@ -2651,6 +2651,13 @@ html[data-theme="light"] .shell .topbar > button[aria-label="Open menu"] {
   overflow: hidden;
 }
 
+/* Tool details and audit evidence must remain readable in Chat settings. */
+.rail-pack [data-testid="chat-activity-detail"] .text-xs {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
 [data-testid="chat-right-rail"] {
   max-height: calc(100dvh - 4.5rem);
   overflow: auto;

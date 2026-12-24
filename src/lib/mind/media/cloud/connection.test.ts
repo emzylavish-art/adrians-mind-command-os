@@ -424,3 +424,49 @@ it("a Drive 2xx file body that breaks mid-read releases a half-open download tri
   assert.match(result.error, /unreadable file body/i);
   assert.equal(circuits.snapshot(key)?.state, "closed", "a broken 2xx file body is not an outage");
 });
+
+it("Drive 2xx listing and file body timeouts reopen their half-open circuits", async () => {
+  const { CircuitRegistry } = await import("../../integration-resilience.ts");
+  let clock = 12_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const listingKey = "owner:timeout-list:cloud:google_drive";
+  const downloadKey = "owner:timeout-download:cloud:google_drive";
+  const failedStatus = (async () => ({ ok: false, status: 503, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" })) as never;
+  await listGoogleDriveFiles({ token: "t", fetchImpl: failedStatus, circuits, circuitKey: listingKey });
+  const listUntil = circuits.snapshot(listingKey)?.openUntil;
+  assert.equal(circuits.snapshot(listingKey)?.state, "open");
+  clock = Date.parse(listUntil ?? "") + 1;
+  const listTimeout = (async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" })) as never;
+  await listGoogleDriveFiles({ token: "t", fetchImpl: listTimeout, circuits, circuitKey: listingKey });
+  assert.equal(circuits.snapshot(listingKey)?.state, "open", "listing body timeout must reopen its trial");
+  clock = Date.parse(circuits.snapshot(listingKey)?.openUntil ?? "") + 1;
+  const listController = new AbortController();
+  const listNormalized = (async () => ({
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => {
+      listController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    }, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "",
+  })) as never;
+  await listGoogleDriveFiles({ token: "t", fetchImpl: listNormalized, circuits, circuitKey: listingKey, signal: listController.signal });
+  assert.equal(circuits.snapshot(listingKey)?.state, "open", "normalized listing timeout must reopen its trial");
+
+  await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: failedStatus, circuits, circuitKey: downloadKey });
+  const downloadUntil = circuits.snapshot(downloadKey)?.openUntil;
+  assert.equal(circuits.snapshot(downloadKey)?.state, "open");
+  clock = Math.max(clock, Date.parse(downloadUntil ?? "") + 1);
+  const downloadTimeout = (async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({}), arrayBuffer: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); }, text: async () => "" })) as never;
+  await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: downloadTimeout, circuits, circuitKey: downloadKey });
+  assert.equal(circuits.snapshot(downloadKey)?.state, "open", "file body timeout must reopen its trial");
+  clock = Date.parse(circuits.snapshot(downloadKey)?.openUntil ?? "") + 1;
+  const downloadController = new AbortController();
+  const downloadNormalized = (async () => ({
+    ok: true, status: 200, headers: { get: () => null }, json: async () => ({}),
+    arrayBuffer: async () => {
+      downloadController.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    }, text: async () => "",
+  })) as never;
+  await fetchGoogleDriveFile({ token: "t", fileId: "f", name: "x.txt", mimeType: "text/plain", fetchImpl: downloadNormalized, circuits, circuitKey: downloadKey, signal: downloadController.signal });
+  assert.equal(circuits.snapshot(downloadKey)?.state, "open", "normalized download timeout must reopen its trial");
+});

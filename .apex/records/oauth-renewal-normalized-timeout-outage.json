@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A successful OAuth token-renewal response body that fails with a normalized error while its effective deadline signal carries TimeoutError must remain a transient outage, not a grant rejection that persists reconnect_required.",
+  "constraints": "Direct TimeoutError renewal handling remains; ordinary malformed 2xx renewal bodies retain answered/rejection semantics, and no external operation is retried. Caller cancellation with non-timeout reason is not classified as a timeout.",
+  "sourceOfTruth": "src/lib/mind/connectors/token-refresh.ts resolveOAuthAccessToken; src/lib/mind/connectors/token-recovery.test.ts; docs/integrations/resilience.md.",
+  "scope": "Compose an optional caller signal with the existing 15-second renewal deadline, pass it to fetch, and detect TimeoutError from either the caught body-read error or effective signal reason before the reject/reconnect-required branch; add half-open regression.",
+  "acceptanceCriteria": [
+    "A 2xx body TypeError with effective TimeoutError signal reason records a breaker failure and reopens half-open renewal circuit.",
+    "Such a timeout remains reconnect:false and does not persist reconnect_required.",
+    "Existing explicit body timeout and token recovery behavior, focused tests, and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "resolveOAuthAccessToken accepts an optional AbortSignal and composes it with the existing 15-second timeout. The effective request signal is used for fetch and inspected in the JSON parse catch; timeout identity routes through the transient outage helper, preserving connection state. Added test where the body abort reason is TimeoutError but response.json rejects TypeError.",
+    "files": [
+      "src/lib/mind/connectors/token-refresh.ts",
+      "src/lib/mind/connectors/token-recovery.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/connectors/token-recovery.test.ts -> 18 pass, 0 fail",
+    "Pre-fix proof: stash implementation -> normalized renewal test not ok 17 (17 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Optional signal support is additive; non-timeout caller cancellation retains existing behavior. Dispatched token refreshes are not retried, and the stored grant remains unchanged on a timeout."
+}

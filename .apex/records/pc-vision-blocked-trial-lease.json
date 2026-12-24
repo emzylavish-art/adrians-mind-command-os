@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Release the half-open PC screenshot vision trial when a local resource-policy guard blocks the dispatch before any provider request.",
+  "constraints": "Emergency stop and budget blocks must send no request and return the existing refusal text; a transport throw remains a breaker failure and an AbortError stays unrecorded; the vision response shape is unchanged.",
+  "sourceOfTruth": "src/lib/mind/pc-vision.server.ts, src/lib/mind/pc-vision.server.test.ts, src/lib/mind/external-resource-call.server.ts, docs/integrations/resilience.md.",
+  "scope": "Detect the {code: \"resource_policy\"} result returned by externalResourceCall after admitting the vision breaker and call sharedIntegrationCircuits.success on the owner vision key.",
+  "acceptanceCriteria": [
+    "With the breaker half-open and the emergency stop on, the screenshot reader sends no request and returns the Emergency stop refusal.",
+    "The half-open owner vision breaker is released to closed after that local policy block instead of staying leased.",
+    "pc-vision tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added a resource_policy result branch after externalResourceCall in ownerScreenshotReader that resolves the admitted vision breaker, plus a regression test that opens the breaker, advances into a half-open trial, enables the halt file and asserts the lease releases.",
+    "files": [
+      "src/lib/mind/pc-vision.server.ts",
+      "src/lib/mind/pc-vision.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test pc-vision.server.test.ts -> 5 pass, 0 fail",
+    "node --experimental-strip-types --test pc-vision.server.test.ts external-resource-call.server.test.ts -> 6 pass, 0 fail",
+    "Pre-fix proof: stash pc-vision.server.ts -> 1 new test fails (4 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local halt/budget guard during a half-open trial now closes the vision breaker instead of holding the lease; outage failures and caller aborts are settled exactly as before."
+}

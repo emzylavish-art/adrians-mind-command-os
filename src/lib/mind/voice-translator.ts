@@ -1,3 +1,5 @@
+import { readCappedBody } from "./mcp/http-body.ts";
+
 export const SOKUJI_SOURCE = "https://github.com/kizuna-ai-lab/sokuji";
 export const OPUS_MT_SOURCE = "https://github.com/Helsinki-NLP/Opus-MT";
 export const REJECTED_GOOGLE_TRANSLATOR = "https://github.com/SamirPaulb/real-time-voice-translator";
@@ -223,6 +225,8 @@ export function translateVoice(text: string, target = "es", fetchImpl: typeof fe
   return translateWithOpus(text, target, fetchImpl);
 }
 
+const MAX_OPUS_TRANSLATION_RESPONSE_BYTES = 128_000;
+
 export async function translateWithOpus(
   text: string,
   target = "es",
@@ -248,7 +252,7 @@ export async function translateWithOpus(
       body: JSON.stringify({ text: spoken, target }),
       signal: AbortSignal.timeout(60_000),
     });
-    const body = await response.json() as {
+    let body: {
       ok?: boolean;
       text?: string;
       note?: string;
@@ -256,6 +260,12 @@ export async function translateWithOpus(
       weightsLoaded?: boolean;
       error?: string;
     };
+    if (response.body === undefined) body = await response.json() as typeof body;
+    else {
+      const capped = await readCappedBody(response, MAX_OPUS_TRANSLATION_RESPONSE_BYTES);
+      if (!capped.ok) return { ...base, weightsLoaded: false, text: null, note: "Opus-MT returned an oversized translation. Nothing was sent to Google." };
+      body = JSON.parse(capped.text) as typeof body;
+    }
     const translated = body.text?.trim() ?? "";
     if (response.ok && body.ok && body.weightsLoaded && translated) {
       return {

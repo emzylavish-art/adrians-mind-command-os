@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown onDispatch callback from being treated as an upstream provider outage or reporting dispatched true in callConfiguredProvider and the ollama route.",
+  "constraints": "Transport throws, timeouts and caller aborts keep their existing breaker and retry-guidance behaviour; an open breaker still refuses with dispatched false; the returned refusal shape stays a normal provider-call result.",
+  "sourceOfTruth": "src/lib/mind/provider-call.ts, src/lib/mind/provider-call.test.ts, src/lib/mind/model-route.test.ts, docs/integrations/resilience.md.",
+  "scope": "Move input.onDispatch out of the fetch try block in callConfiguredProvider and in routeSelectedModel's ollama branch, resolving the admitted breaker and returning a dispatched:false refusal when the callback throws.",
+  "acceptanceCriteria": [
+    "A throwing onDispatch makes zero fetches and returns ok:false with dispatched:false on both provider and ollama routes.",
+    "The admitted breaker stays closed after that local callback throw rather than recording an outage.",
+    "Existing provider and model-route tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Separated the local onDispatch invocation from the transport try in both provider-call paths, releasing the admitted breaker lease and returning a dispatched:false refusal on a local throw, and added one regression test per path.",
+    "files": [
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/provider-call.test.ts",
+      "src/lib/mind/model-route.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test provider-call.test.ts model-route.test.ts -> 22 pass, 0 fail",
+    "Pre-fix proof: stash provider-call.ts -> 2 new tests fail (20 pass, 2 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local dispatch-accounting failure now returns a structured refusal with dispatched:false instead of an outage-shaped result; upstream transport failures are unchanged."
+}

@@ -38,6 +38,28 @@ describe("provider calls", () => {
     }
   });
 
+  it("caps buffered provider JSON replies while streaming and rejects oversized output", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 500_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(40_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await callConfiguredProvider({
+      id: "openai", key: "fixture", prompt: "read this",
+      fetch: async () => new Response(stream, { status: 200 }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.dispatched, true);
+    assert.match(result.error, /larger than the supported limit/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("forwards cancellation to the actual pending vendor fetch", async () => {
     const controller = new AbortController();
     let sawAbort = false;
@@ -281,5 +303,66 @@ describe("provider call caller aborts", () => {
     });
     assert.equal(stopped.ok, false);
     assert.equal(circuits.snapshot("openai")?.state, "closed", "an owner stop is not an upstream outage");
+  });
+
+  it("a successful status with a timed-out body read reopens a provider trial", async () => {
+    let now = 3_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "openai";
+    circuits.failure(key, { status: 503 });
+    now += 6_000;
+    const timedOut = await callConfiguredProvider({
+      id: "openai", key: "fixture", prompt: "hello", circuits, now: () => now,
+      fetch: async () => ({ ok: true, status: 200, text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); } }),
+    });
+    assert.equal(timedOut.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "2xx body-read timeout must be recorded as transport failure");
+  });
+
+  it("a hosted provider stream timeout reopens its half-open circuit", async () => {
+    let now = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:stream-timeout:openai";
+    circuits.failure(key, { status: 503 });
+    now += 6_000;
+    const timedOut = await callConfiguredProvider({
+      id: "openai", key: "fixture", prompt: "hello", circuits, circuitKey: key, now: () => now, onDelta: () => undefined,
+      fetch: async () => ({
+        ok: true, status: 200, headers: new Headers({ "content-type": "text/event-stream" }),
+        body: new ReadableStream({ start(controller) { controller.error(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })); } }),
+        text: async () => "",
+      }),
+    });
+    assert.equal(timedOut.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "stream TimeoutError must be recorded even if the request signal did not expire");
+  });
+
+  it("a successful local runner status with a timed-out body read reopens its trial", async () => {
+    let now = 4_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "ollama";
+    circuits.failure(key, { status: 503 });
+    now += 6_000;
+    const timedOut = await routeSelectedModel({
+      id: "ollama", prompt: "hello", env: { LOCAL_MODEL_URL: "http://127.0.0.1:11434/api/generate" }, circuits, now: () => now,
+      fetch: async () => ({ ok: true, status: 200, text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); } }),
+    });
+    assert.equal(timedOut.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "open", "2xx local runner body-read timeout must record transport failure");
+  });
+
+  it("a local dispatch callback throw is not an upstream outage and reports dispatched false", async () => {
+    let now = 2_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    let calls = 0;
+    const refused = await callConfiguredProvider({
+      id: "openai", key: "fixture", prompt: "hello", circuits, circuitKey: "owner:cb-owner:openai", now: () => now,
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      fetch: async () => { calls += 1; return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "ok" } }] }) }; },
+    });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.dispatched, false, "nothing reached the provider");
+    assert.equal(calls, 0, "a local callback throw must happen before any request");
+    assert.equal(circuits.snapshot("owner:cb-owner:openai")?.state, "closed", "a local callback throw is not an outage");
   });
 });

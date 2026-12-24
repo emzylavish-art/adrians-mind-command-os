@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Google Drive 2xx listing JSON and file-byte reads aborted by TimeoutError must count as outages rather than closing half-open breaker trials as success.",
+  "constraints": "Non-timeout malformed/broken 2xx bodies remain answered shape defects; all HTTP status, file-size, export, and token-refusal behavior remains unchanged.",
+  "sourceOfTruth": "src/lib/mind/media/cloud/drive.ts listGoogleDriveFiles and fetchGoogleDriveFile; src/lib/mind/media/cloud/connection.test.ts; docs/integrations/resilience.md.",
+  "scope": "Defer 2xx breaker success until listing JSON or capped download bytes are read; classify TimeoutError as null-status failure and add regression coverage for both paths.",
+  "acceptanceCriteria": [
+    "A listing response.json TimeoutError reopens its half-open breaker.",
+    "A file response body TimeoutError reopens its half-open breaker.",
+    "Existing Drive connection tests pass and TypeScript compile exits 0."
+  ],
+  "implementation": {
+    "summary": "Drive list and download paths now settle successful HTTP responses after consuming their bodies. TimeoutError records failure(key, { status: null }); non-timeout body errors still settle success. Added deterministic half-open timeout checks for both listing and download.",
+    "files": [
+      "src/lib/mind/media/cloud/drive.ts",
+      "src/lib/mind/media/cloud/connection.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/media/cloud/connection.test.ts -> 14 pass, 0 fail",
+    "Pre-fix proof: stash drive.ts -> not ok 7 (13 pass, 1 regression group failure)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A timed-out Drive listing/download may have reached Google; the response remains unavailable and breaker failure reflects uncertain completion. No automatic replay was added."
+}

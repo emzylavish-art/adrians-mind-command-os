@@ -21,3 +21,15 @@ test("interrupted streams and tool requests cannot become successful answers", a
   assert.equal((await consumeProviderStream("openai", stream([{ choices: [{ delta: { content: "partial" } }] }]), () => {})).ok, false);
   assert.equal((await consumeProviderStream("anthropic", stream([{ type: "content_block_start", content_block: { type: "tool_use" } }]), () => {})).ok, false);
 });
+
+test("an aborted request deadline marks even a normalized stream error as timed out", async () => {
+  const controller = new AbortController();
+  controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+  const body = new ReadableStream<Uint8Array>({ start(stream) { stream.error(new TypeError("stream was aborted")); } });
+  const result = await consumeProviderStream("openai", { getReader: () => body.getReader() }, () => undefined, undefined, controller.signal);
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.timedOut, true);
+    assert.match(result.error, /timed out/i);
+  }
+});

@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+const source=readFileSync(new URL('../src/components/mind/eve-workbench.tsx',import.meta.url),'utf8');const file=ts.createSourceFile('eve-workbench.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let fn;function visit(node){if(ts.isFunctionDeclaration(node)&&node.name?.text==='taskStatusCounts')fn=node;if(!fn)ts.forEachChild(node,visit)}visit(file);assert.ok(fn);
+const code=ts.transpileModule(`const target = ${fn.getText(file)};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;const count=new Function(`${code};return target;`)();
+test('Intelligence counts external waits and cancellation requests without calling either completed',()=>{const states=['queued','running','waiting_approval','waiting_external','waiting_external','cancel_requested','paused','completed','failed','canceled'];assert.deepEqual(count(states.map(state=>({state}))),{queued:1,running:1,approval:1,external:2,cancelRequested:1,total:6});assert.deepEqual(count([]),{queued:0,running:0,approval:0,external:0,cancelRequested:0,total:0});assert.match(source,/external step or cancellation may still be unconfirmed/);assert.match(source,/\{taskCounts\.external\} waiting on an external step/);assert.match(source,/\{taskCounts\.cancelRequested\} cancellation requested/);});

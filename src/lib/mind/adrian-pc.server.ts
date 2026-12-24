@@ -8,6 +8,38 @@ import { destructiveSpeechRefusal } from "./reversibility.ts";
 import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 
 const execFileAsync = promisify(execFile);
+const MAX_SCREEN_MODEL_RESPONSE_BYTES = 1_000_000;
+
+async function readBoundedScreenModelResponse(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  const contentLength = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_SCREEN_MODEL_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Vision response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_SCREEN_MODEL_RESPONSE_BYTES) throw new Error("Vision response exceeded the configured size limit.");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_SCREEN_MODEL_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Vision response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally { reader.releaseLock(); }
+}
 
 const FILE_INTENT = /\b(my files|my desktop|list (my )?(files|desktop)|open my (files|desktop)|go to my files)\b/i;
 const MOUSE_INTENT = /\b(move the mouse|move my mouse|click|control my (pc|computer))\b/i;
@@ -162,6 +194,7 @@ export async function readScreenshotWithGrok(
   model = "grok-4.3",
   circuits?: import("./integration-resilience.ts").CircuitRegistry,
   circuitKey = "",
+  callerSignal?: AbortSignal,
 ): Promise<string> {
   if (circuits) {
     const admitted = circuits.admit(circuitKey);
@@ -179,6 +212,8 @@ export async function readScreenshotWithGrok(
       ],
     }],
   };
+  const deadline = AbortSignal.timeout(45_000);
+  const requestSignal = callerSignal ? AbortSignal.any([callerSignal, deadline]) : deadline;
   let response: Response;
   try {
     response = await fetch("https://api.x.ai/v1/responses", {
@@ -186,7 +221,7 @@ export async function readScreenshotWithGrok(
       redirect: "error",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(45_000),
+      signal: requestSignal,
     });
   } catch (caught) {
     const aborted = caught instanceof Error && caught.name === "AbortError";
@@ -199,8 +234,14 @@ export async function readScreenshotWithGrok(
   }
   let raw = "";
   try {
-    raw = await response.text();
-  } catch {
+    raw = await readBoundedScreenModelResponse(response);
+  } catch (caught) {
+    const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+    if (timedOut) {
+      circuits?.failure(circuitKey, { status: null });
+      return "The screen was captured. The connected vision model timed out. Nothing was invented.";
+    }
     // The status line arrived: a broken body read on a 2xx or non-retryable 4xx
     // is a shape defect, not an outage; a 408/429/5xx status is still an outage.
     if (response.ok || (response.status !== 429 && response.status !== 408 && response.status < 500)) {
@@ -216,7 +257,7 @@ export async function readScreenshotWithGrok(
       // A permanent model refusal (not 429/5xx/408) shows the endpoint answered;
       // resolve the trial before retrying with the newer vision model.
       if (circuits && response.status !== 429 && response.status !== 408 && response.status < 500) circuits.success(circuitKey);
-      return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey);
+      return readScreenshotWithGrok(png, apiKey, "grok-4.7", circuits, circuitKey, callerSignal);
     }
     // A non-retryable refusal (401/403/404/422) that is not an outage means the
     // endpoint answered: release a half-open trial lease instead of leaking it.

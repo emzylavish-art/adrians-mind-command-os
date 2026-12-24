@@ -70,19 +70,25 @@ async function getJson(
   ip: string,
   hostname: string,
   request: RequestFn,
+  callerSignal?: AbortSignal,
 ): Promise<{ ok: true; value: unknown } | { ok: false; status: number; retryAfterHeader?: string | null; answered?: boolean }> {
+  const requestSignal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000);
   try {
     const result = await request(url, ip, hostname, {
       method: "GET", redirect: "error",
       headers: { accept: "application/json", authorization: "Bearer " + config.key },
-      signal: AbortSignal.timeout(10_000),
+      signal: requestSignal,
     });
     if (!result.ok) return { ok: false, status: result.status, retryAfterHeader: result.status === 429 ? result.headers?.get("retry-after") ?? null : null };
     let raw = "";
     try {
       raw = await result.text();
-    } catch {
-      // The status line arrived: a broken body read is a malformed reply, not an outage.
+    } catch (caught) {
+      // A deadline-aborted body read is still a transport outage, even after a
+      // 2xx status line. Other body defects are answered malformed replies.
+      const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
+        (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");
+      if (timedOut) return { ok: false, status: 408 };
       return { ok: false, status: 502, answered: true };
     }
     // A 2xx with an oversize or unparseable body is a malformed upstream reply,
@@ -97,7 +103,7 @@ async function getJson(
 
 export async function getPaperclipSnapshot(
   env: Record<string, string | undefined> = process.env,
-  deps: { pin?: PinFn; request?: RequestFn; circuits?: CircuitRegistry | null } = {},
+  deps: { pin?: PinFn; request?: RequestFn; circuits?: CircuitRegistry | null; signal?: AbortSignal } = {},
 ): Promise<PaperclipSnapshot> {
   const config = paperclipConfig(env);
   if (!config) return fail("not_configured", NO_AGENT_RUNTIME);
@@ -120,7 +126,7 @@ export async function getPaperclipSnapshot(
   }
 
   const root = config.base.origin;
-  const health = await getJson(new URL("/api/health", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
+  const health = await getJson(new URL("/api/health", root), config, pinned.pinnedAddress, pinned.hostname, requestFn, deps.signal);
   if (!health.ok || !health.value || typeof health.value !== "object" ||
       (health.value as { status?: unknown }).status !== "ok") {
     const answered = !health.ok && health.answered === true;
@@ -135,8 +141,8 @@ export async function getPaperclipSnapshot(
     return fail("unavailable", "Paperclip health check failed. No agents were marked as live.");
   }
   const company = encodeURIComponent(config.companyId);
-  const agentsResult = await getJson(new URL("/api/companies/" + company + "/agents", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
-  const runsResult = await getJson(new URL("/api/companies/" + company + "/heartbeat-runs?summary=true&limit=25", root), config, pinned.pinnedAddress, pinned.hostname, requestFn);
+  const agentsResult = await getJson(new URL("/api/companies/" + company + "/agents", root), config, pinned.pinnedAddress, pinned.hostname, requestFn, deps.signal);
+  const runsResult = await getJson(new URL("/api/companies/" + company + "/heartbeat-runs?summary=true&limit=25", root), config, pinned.pinnedAddress, pinned.hostname, requestFn, deps.signal);
   if (!agentsResult.ok || !runsResult.ok ||
       !Array.isArray(agentsResult.value) || !Array.isArray(runsResult.value)) {
     const answered = (!agentsResult.ok && agentsResult.answered === true) || (!runsResult.ok && runsResult.answered === true);

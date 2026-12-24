@@ -9,6 +9,7 @@ import {
   circuitRecordSuccess,
   CIRCUIT_CLOSED_STALE_MS,
   collectProcessWideCatalogCircuits,
+  collectProcessWideIntegrationCircuits,
   DEFAULT_CIRCUIT_COOLDOWN_MS,
   DEFAULT_CIRCUIT_FAILURE_THRESHOLD,
   httpStatusFromMessage,
@@ -441,5 +442,62 @@ describe("half-open trial resolved by a non-retryable client error", () => {
     assert.equal(registry.snapshot("dest")?.state, "closed");
     assert.equal(registry.admit("dest").allowed, true);
     assert.equal(registry.admit("dest").allowed, true, "a closed circuit admits concurrent callers");
+  });
+});
+
+describe("a non-retryable refusal never clears an open outage pause", () => {
+  it("keeps the open breaker open and its retry time intact when failure() is called with a 404/400", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000, maxCooldownMs: 60_000 });
+    registry.failure("dest-guarded", { status: 503 });
+    const opened = registry.snapshot("dest-guarded")!;
+    assert.equal(opened.state, "open");
+    // A mis-settled caller might record a 404 against an already-open breaker.
+    // That must not release the outage pause or let traffic straight through.
+    now += 100;
+    registry.failure("dest-guarded", { status: 404 });
+    const still = registry.snapshot("dest-guarded")!;
+    assert.equal(still.state, "open", "an open breaker keeps its pause");
+    assert.equal(still.openUntil, opened.openUntil, "the original retry time is preserved");
+    assert.equal(still.consecutiveFailures, opened.consecutiveFailures);
+    assert.equal(registry.admit("dest-guarded").allowed, false, "still paused until the cooldown");
+    assert.equal(registry.admit("dest-guarded").state, "open");
+  });
+
+  it("a closed breaker still clears its failure streak on a non-retryable refusal", () => {
+    let now = 0;
+    const registry = new CircuitRegistry({ now: () => now, failureThreshold: 3, cooldownMs: 5_000 });
+    registry.failure("dest-closed", { status: 503 });
+    registry.failure("dest-closed", { status: 503 });
+    assert.equal(registry.snapshot("dest-closed")?.consecutiveFailures, 2);
+    registry.failure("dest-closed", { status: 404 });
+    assert.equal(registry.snapshot("dest-closed")?.consecutiveFailures, 0);
+    assert.equal(registry.snapshot("dest-closed")?.state, "closed");
+  });
+});
+
+describe("collectProcessWideIntegrationCircuits", () => {
+  it("reports open ownerless integration breakers and skips owner, catalogue and named keys", () => {
+    let clock = 9_000_000;
+    const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000 });
+    registry.failure("oauth-exchange:gmail", { status: 503 });
+    registry.failure("oauth-register:hyperbrowser", { status: 429 });
+    registry.failure("google:userinfo", { status: 503 });
+    registry.failure("vision:screenshot", { status: 503 });
+    registry.failure("owner:u:vision:screenshot", { status: 503 });
+    registry.failure("pipedream-components", { status: 503 });
+    registry.failure("paperclip:snapshot", { status: 503 });
+    registry.failure("notification:email", { status: 503 });
+    registry.success("voice-clone:xai:list");
+    const report = collectProcessWideIntegrationCircuits(registry, clock);
+    assert.equal(report["oauth-exchange:gmail"].state, "open");
+    assert.equal(report["oauth-register:hyperbrowser"].state, "open");
+    assert.equal(report["google:userinfo"].state, "open");
+    assert.equal(report["vision:screenshot"].state, "open");
+    assert.equal(report["voice-clone:xai:list"], undefined, "a closed/healthy breaker is not reported");
+    assert.equal(report["owner:u:vision:screenshot"], undefined, "owner-scoped keys stay in owner reporting");
+    assert.equal(report["pipedream-components"], undefined, "catalogue keys are reported under catalog:");
+    assert.equal(report["paperclip:snapshot"], undefined, "named process-wide rows are not duplicated");
+    assert.equal(report["notification:email"], undefined);
   });
 });

@@ -19,6 +19,24 @@ test("an access question lists repositories without sending conversation history
   assert.equal(reply.requestId, "fixture");
 });
 
+test("cancels an oversized GitHub repository metadata response before parsing", async () => {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? 64_000 : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  await assert.rejects(
+    runGithubAction({ kind: "repos" }, "fixture", signal, async () => new Response(body, { status: 200 })),
+    /exceeded the supported size/i,
+  );
+  assert.equal(reads, 2);
+  assert.equal(canceled, true);
+});
+
 test("updating a file requires the current revision, branch and replacement content", async () => {
   assert.equal(githubAction("/github update owner/repo review README.md"), null);
   assert.equal(githubAction("/github read owner/repo main ../outside"), null);

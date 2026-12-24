@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "A transport throw or an explicit HTTP 403/5xx on a GitHub skill-source read must record a breaker failure instead of being released as a success by the finally block's message-regex classifier.",
+  "constraints": "Answered shape defects (invalid 2xx JSON, broken body) and validation/licence/path refusals still release a half-open trial; existing 429/5xx wording classification still works for errors without a status or outage tag.",
+  "sourceOfTruth": "src/lib/mind/skill-upstream.server.ts readJson and the inspectPublicGitHubSkillSource catch/finally, src/lib/mind/skill-upstream.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Tag request throws that never reach an HTTP status line and status-bearing errors as classified outages, classify 403 rate limits and 408/429/5xx through circuitFailureStatus, and add a regression test proving a transport throw opens the github:skill-source breaker.",
+  "acceptanceCriteria": [
+    "A request throw before any status line (socket hang up, ECONNREFUSED) records a failure and opens the breaker.",
+    "A 403 rate limit still records a failure; a 404 still closes a half-open trial.",
+    "A 2xx body throw that is not the operation's own deadline remains an answered shape defect and closes the trial.",
+    "All skill-upstream tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Added a ClassifiedError type; readJson wraps the request call so transport throws carry outage:true, preserves the status line's timeout-vs-shape distinction, and tags 403/429 and other !ok statuses with their status; the catch classifies outages as transport-tagged or status-based via circuitFailureStatus (403 rate limit included) and keeps the message regex only for legacy unclassified errors; finally still releases trials unless a failure was recorded.",
+    "files": [
+      "src/lib/mind/skill-upstream.server.ts",
+      "src/lib/mind/skill-upstream.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/skill-upstream.server.test.ts -> 12 pass, 0 fail",
+    "Pre-fix proof: stash skill-upstream.server.ts -> test 12 fails (11 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "An injected request throwing a non-Error value is normalized to an Error message; any unclassified legacy error still falls back to the original wording regex."
+}

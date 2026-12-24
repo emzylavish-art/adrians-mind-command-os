@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "An xAI dictation-refinement 2xx response whose JSON body read is normalized into another error type must still count as a timeout outage when its effective request signal carries TimeoutError.",
+  "constraints": "Local transcript remains authoritative on every failure; ordinary malformed 2xx JSON remains an answered response and resolves the trial. Existing request timeout and optional-only polish behavior stay intact.",
+  "sourceOfTruth": "src/lib/mind/whisper-flow/llm-refine.ts polishDictationWithXai; src/lib/mind/whisper-flow/llm-refine.test.ts; docs/integrations/resilience.md.",
+  "scope": "Compose optional caller signal with existing configured timeout, use effective signal for fetch, and check caught error plus signal reason in body parse catch; extend half-open outage test with normalized abort.",
+  "acceptanceCriteria": [
+    "A normalized TypeError from a successful JSON body read with TimeoutError signal reason returns timeout/skipped semantics and reopens half-open refinement circuit.",
+    "Malformed non-timeout 2xx bodies still settle as live answers, preserving local text.",
+    "Focused dictation-refine tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "polishDictationWithXai accepts an optional signal and composes it with the existing timeout. Its request uses the effective signal, and the JSON body catch recognizes direct TimeoutError or the signal's TimeoutError abort reason as transient outage. The half-open timeout test now checks normalized TypeError as well as direct TimeoutError.",
+    "files": [
+      "src/lib/mind/whisper-flow/llm-refine.ts",
+      "src/lib/mind/whisper-flow/llm-refine.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/whisper-flow/llm-refine.test.ts -> 6 pass, 0 fail",
+    "Pre-fix proof: restore prior llm-refine.ts -> normalized body failure is reported unreadable and test fails (0 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Optional signal support is additive; local dictation remains available, and no automatic second provider request is introduced."
+}

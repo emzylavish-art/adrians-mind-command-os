@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a locally thrown helper dispatch callback in askConnectedModule from being classified as a routed provider transport outage (breaking the breaker) for the nemotron/ollama/openrouter, configured, and grok helper paths.",
+  "constraints": "A real transport failure, timeout, or upstream status keeps its existing breaker settlement and messages; the dispatch callback still runs exactly once before any provider request leaves the process; real helper replies are unchanged.",
+  "sourceOfTruth": "src/lib/mind/turn.server.ts, src/lib/mind/helper-dispatch-callback.test.ts, docs/integrations/resilience.md.",
+  "scope": "Remove onDispatch from web askConnectedModule's transport fetch wrapper, pass it as onDispatch to routeSelectedModel and callConfiguredProvider, and guard the grok helper path's direct callback call.",
+  "acceptanceCriteria": [
+    "A throwing helper dispatch callback returns ok:false with a 'could not be recorded locally' error and sends no provider request.",
+    "The routed helper breakers (owner:owner:nemotron, owner:owner:openai) stay closed after a local callback throw.",
+    "callFleetProvider only marks its reservation dispatched after onDispatch succeeds.",
+    "Existing provider-http, usage-dispatch, resilience, c5-recovery, fleet-model, fleet-claim-fence tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Removed the eager onDispatch call from askConnectedModule's transport wrapper, forwarded onDispatch to routeSelectedModel and callConfiguredProvider so their existing local-refusal guards apply, guarded the grok helper callback, and marked callFleetProvider's dispatched flag only after onDispatch succeeds; added a VM regression test over the real askConnectedModule with the real provider helpers.",
+    "files": [
+      "src/lib/mind/turn.server.ts",
+      "src/lib/mind/helper-dispatch-callback.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test helper-dispatch-callback.test.ts -> 1 pass, 0 fail",
+    "Pre-fix proof: stash turn.server.ts -> new test fails with error 'openrouter could not be reached. Nothing was substituted.' instead of a local refusal",
+    "node --experimental-strip-types --test provider-http usage-dispatch c2-model-provider-contract consultation-failure integration-resilience legacy-turn legacy-turn.server c5-provider-recovery fleet-model fleet-claim-fence -> 111 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The helper dispatch callback now runs once via the provider helpers before their pinned fetch; grok's direct helper callback is guarded locally. Upstream outage classification and real refusal messages are unchanged."
+}

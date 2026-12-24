@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import type { Sql } from "../db.ts";
 import { connectorTokenSecretStatus, decryptSecret, encryptSecret } from "./connectors/crypto.ts";
 import { isLocalHostname, isPrivateAddressLiteral, resolveAndPinMcpHostname, pinnedHttpFetch } from "./mcp/http-dns-pin.ts";
+import { readCappedBody } from "./mcp/http-body.ts";
 import { managedBrowserHeight, managedBrowserWidth, type BrowserInput, type BrowserPhase, type ManagedFrame } from "./managed-browser.ts";
 
 const HYPERBROWSER_API = "https://api.hyperbrowser.ai";
@@ -150,19 +151,19 @@ async function defaultJsonRequest(method: string, url: URL, headers: Record<stri
     headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(12_000),
+    streamResponse: "all",
   });
-  let text = "";
-  try {
-    text = await response.text();
-  } catch {
-    // The status line arrived: a broken body read is an answered malformed reply, not an outage.
-    throw Object.assign(new Error("Hyperbrowser returned an unreadable response."), { answered: true });
-  }
-  if (Buffer.byteLength(text, "utf8") > MAX_JSON_BYTES) throw Object.assign(new Error("Hyperbrowser response exceeded the size limit."), { answered: true });
   let data: unknown = {};
-  if (text) {
-    try { data = JSON.parse(text) as unknown; }
-    catch { throw Object.assign(new Error("Hyperbrowser returned an invalid response."), { answered: true }); }
+  try {
+    const capped = await readCappedBody(response, MAX_JSON_BYTES);
+    if (!capped.ok) throw Object.assign(new Error("Hyperbrowser response exceeded the size limit."), { answered: true });
+    if (capped.text) data = JSON.parse(capped.text) as unknown;
+  } catch (caught) {
+    // A deadline timeout remains a transport outage after the status line; only
+    // other broken body reads are answered malformed replies.
+    if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
+    if (caught instanceof Error && (caught as Error & { answered?: boolean }).answered) throw caught;
+    throw Object.assign(new Error("Hyperbrowser returned an unreadable or invalid response."), { answered: true });
   }
   return { status: response.status, ok: response.ok, data,
     ...(response.ok ? {} : { retryAfter: response.status === 429 ? response.headers?.get?.("retry-after") ?? null : null }) };

@@ -177,12 +177,17 @@ function ScopedBrowserActivity({ owner, storageKey, onAttach, halted }: Props & 
 
   function openWebsite() {
     if (halted) { setWebsiteNotice("Clear the emergency stop before starting a new browser handoff."); return; }
-    const result = websiteOpening(localStorage, owner ?? null, address, true);
+    let result: ReturnType<typeof websiteOpening>;
+    try { result = websiteOpening(localStorage, owner ?? null, address, true); }
+    catch { setWebsiteNotice("Website permissions could not be verified. No tab was requested."); return; }
     if (!result.url) { setWebsiteNotice(result.error); return; }
+    let item: { id: string; origin: string };
+    try { item = { id: crypto.randomUUID(), origin: result.url.origin }; }
+    catch { setWebsiteNotice("This device could not prepare the handoff. No tab was requested."); return; }
     // The tab must open from the user gesture. The receipt records the request;
     // a null window handle cannot distinguish a blocked popup from noopener.
-    window.open(result.url.href, "_blank", "noopener,noreferrer");
-    const item = { id: crypto.randomUUID(), origin: result.url.origin };
+    try { window.open(result.url.href, "_blank", "noopener,noreferrer"); }
+    catch { setWebsiteNotice("The browser could not open the website. No handoff was recorded."); return; }
     setAddress("");
     setWebsiteNotice("");
     setPending(item);

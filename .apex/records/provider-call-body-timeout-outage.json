@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Hosted provider and Ollama 2xx response bodies that time out while being read must record breaker outages rather than status-line success.",
+  "constraints": "HTTP error status classification remains unchanged; non-timeout malformed/oversize bodies remain answered; caller cancellation is not an outage; request payloads, no-fallback behavior, and stream parsing remain unchanged.",
+  "sourceOfTruth": "src/lib/mind/provider-call.ts callConfiguredProvider and routeSelectedModel; src/lib/mind/provider-call.test.ts; docs/integrations/resilience.md.",
+  "scope": "Defer 2xx success settlement until buffered/stream body consumption completes; record TimeoutError as null-status failure in hosted and Ollama buffered paths and honor deadline aborts after stream reads; add tests.",
+  "acceptanceCriteria": [
+    "Hosted provider 2xx response.text TimeoutError reopens a half-open breaker.",
+    "Ollama 2xx response.text TimeoutError reopens its half-open breaker.",
+    "Existing provider-call tests pass and TypeScript compile exits 0."
+  ],
+  "implementation": {
+    "summary": "Moved success settlement for successful status responses until after body consumption in callConfiguredProvider and Ollama routing. TimeoutError while reading buffered content records failure(key, { status: null }); ordinary shape errors and oversize bodies remain answered success. Streaming paths now defer settlement and classify request-signal deadline expiry as failure. Added two half-open regression tests.",
+    "files": [
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/provider-call.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-call.test.ts -> 18 pass, 0 fail",
+    "Pre-fix proof: stash provider-call.ts -> 2 new tests not ok (16 pass, 2 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Streaming body consumers normalize errors; own request deadline reason is inspected after consumption to distinguish timeout outages from incomplete/malformed streams."
+}

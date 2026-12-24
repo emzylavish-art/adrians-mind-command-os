@@ -65,7 +65,16 @@ describe("kimi plugin catalogue body-read trial resolution", () => {
     })) as unknown as typeof fetch;
     const result = await listKimiPlugins(owner, brokenBody, circuits);
     assert.equal(result.ok, false);
-    assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx whose body broke is a shape defect, not an outage");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a non-timeout 2xx body break is a shape defect, not an outage");
+    await listKimiPlugins(owner, down, circuits);
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const timedOutBody = (async () => ({
+      ok: true, status: 200,
+      body: new ReadableStream({ start(controller) { controller.error(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })); } }),
+    })) as unknown as typeof fetch;
+    await listKimiPlugins(owner, timedOutBody, circuits);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a body-read TimeoutError is a transport outage");
   });
 });
 

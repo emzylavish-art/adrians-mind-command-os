@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Report whether callXaiChat dispatched a request so an open-breaker refusal is recorded as not_sent instead of unknown spend.",
+  "constraints": "Only additive dispatched flags change; all existing xai-adapter and fleet tests must pass; success results keep their shape.",
+  "sourceOfTruth": "src/lib/mind/xai-adapter.ts, src/lib/mind/fleet-connected-adapters.server.ts, src/lib/mind/fleet-connected-adapters.server.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add optional dispatched to XaiUnavailable, set false for pre-dispatch refusals (missing/malformed/management key, open breaker) and true once a response was attempted; simplify the fleet grok branch to pass the result through.",
+  "acceptanceCriteria": [
+    "A paused owner grok breaker makes executeConnectedFleetStep return outcome not_sent with zero fetches.",
+    "Existing xai-adapter, probes and fleet tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added dispatched flags to callXaiChat's unavailable results and updated the fleet grok adapter to rely on them; added a regression test for the open-breaker case.",
+    "files": [
+      "src/lib/mind/xai-adapter.ts",
+      "src/lib/mind/fleet-connected-adapters.server.ts",
+      "src/lib/mind/fleet-connected-adapters.server.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test xai-adapter.test.ts xai-adapter.probes.test.ts fleet-connected-adapters.server.test.ts -> 33 pass, 0 fail",
+    "Pre-fix proof: stash impl files -> new paused-breaker test fails (2 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Callers that previously inferred dispatch from result.ok now receive an explicit dispatched flag; only the fleet adapter reads it."
+}

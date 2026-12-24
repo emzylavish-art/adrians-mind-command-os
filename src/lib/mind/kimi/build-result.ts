@@ -4,7 +4,7 @@ import type { Workspace } from "../types.ts";
 import { buildBranchName, buildRunId, workStorageKey } from "./build-scope.ts";
 import { readBuildArtifactStatus, type BuildArtifactStatus } from "./build-artifact.ts";
 
-export type BuildStoredJob = { id: string; status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout"; output: string; error: string; createdAt: string; updatedAt: string };
+export type BuildStoredJob = { id: string; status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout" | "unconfirmed"; output: string; error: string; createdAt: string; updatedAt: string };
 export type BuildStoredReceipt = {
   operationId?: string; outputComplete?: boolean; requestDispatched?: boolean;
   runtimeKind?: "managed-hosted";
@@ -55,7 +55,7 @@ export function parseBuildResult(raw: string | null, owner: string, projectId: s
   const saved = JSON.parse(raw);
   if (!saved || saved.owner !== owner || (saved.projectId ?? null) !== projectId || typeof saved.job?.id !== "string" || (saved.job.id !== "local" && !/^[a-f0-9]{16,64}$/.test(saved.job.id))) return null;
   const job = saved.job;
-  const statuses = job.id === "local" ? ["done", "error", "timeout", "cancelled"] : ["queued", "running", "cancel_requested", "done", "error", "timeout", "cancelled"];
+  const statuses = job.id === "local" ? ["done", "error", "timeout", "cancelled", "unconfirmed"] : ["queued", "running", "cancel_requested", "done", "error", "timeout", "cancelled"];
   if (typeof job.output !== "string" || typeof job.error !== "string" || typeof job.createdAt !== "string" || typeof job.updatedAt !== "string" || !statuses.includes(job.status)) throw new Error("The saved Build result is incomplete. It was kept for recovery; no completed outcome was assumed.");
   const source = saved.receipt;
   const returnSource = readBuildReturnSource(saved.source);

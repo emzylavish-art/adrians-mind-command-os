@@ -9,7 +9,7 @@ test("account change releases task tracks without a notice", async () => {
   const next = releaseTaskCapture(stream, { stop: () => Promise.resolve().then(() => { settled = true; return null; }) });
   assert.equal(next, null);
   assert.deepEqual(stopped, ["track"]);
-  await Promise.resolve();
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(settled, true);
   assert.equal(releaseTaskCapture(null, { stop: () => Promise.reject(new Error("idle")) }), null);
 });

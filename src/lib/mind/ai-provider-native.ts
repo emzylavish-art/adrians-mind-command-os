@@ -15,7 +15,7 @@ export type ProviderRequest = { path: string; headers: Record<string, string>; b
 export type ProviderChatOptions = { stream?: boolean; images?: ImageAttachment[]; controls?: ModelControls };
 export type ParsedAnswer =
   | { ok: true; text: string; model: string; usage: { prompt_tokens?: number; completion_tokens?: number } | null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; timedOut?: true };
 
 /** Preserve historical source labels and turn position; resolve no external image URLs. */
 export function toNativeProviderTurns(messages: { role: "system" | "user" | "assistant"; content: ChatContent }[]): { ok: true; messages: TextTurn[] } | { ok: false; error: string } {

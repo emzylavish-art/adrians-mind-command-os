@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "objective": "Give signed-in owners a reliable Resource Policy workspace for limits, bounded usage summaries, safe exports, and auditable per-operation evidence.",
+  "constraints": "Keep usage owner-scoped and honest about the 100-newest-record server limit; never convert unknown evidence to zero or imply provider estimates are invoices. Preserve exact PostgreSQL BIGINT decimal values without unsafe JavaScript number conversion. Keep navigation and unrelated workspace changes intact.",
+  "sourceOfTruth": "The Resource Policy API and server ledger define returned operation evidence; the Settings pane and resource-usage helper format only those rows. The schema and existing Settings routing/tests are the source of truth for policy validation and navigation behavior.",
+  "scope": "Resource Policy Settings navigation, account-scoped limits and recent operation evidence, 7/30/90-day and all-returned filtering, provider/status/evidence/search facets across operation/task/provider request IDs, exact token/cost summaries, expandable per-operation receipts, copyable identifiers, and spreadsheet-safe CSV export of the selected filtered view.",
+  "acceptanceCriteria": [
+    "An authenticated owner can reach the Resource Policy pane from Settings and signed-out users cannot edit account limits or see another owner's evidence.",
+    "Owners can filter the latest 100 returned operations by supported time window and see totals that distinguish known zero from missing, malformed, negative, or out-of-range values.",
+    "PostgreSQL BIGINT decimal strings and aggregate sums remain exact above Number.MAX_SAFE_INTEGER, while unsafe JavaScript numbers remain unknown.",
+    "The CSV export contains only the selected window rows, preserves exact decimal strings in its file content, marks unknown fields, escapes CSV cells, and neutralizes formula-leading provider text.",
+    "Provider, operation-status, evidence-quality, and case-insensitive provider/model/operation-ID filters work together, update the visible list, summary, and CSV, and offer individual and clear-all actions.",
+    "Owners can choose to render 12, 50, or 100 matching rows while the CSV continues to include every matching row from the bounded server result.",
+    "The interface clearly states the server-returned ledger limit, unverified billing status, and spreadsheet text-import caution for high-digit values.",
+    "Each visible operation can be expanded to inspect operation, task, and provider request IDs; reserved, estimated, and calculated amounts; and input/output token receipts, with missing or malformed values presented as unknown rather than zero.",
+    "Owners can copy available operation, task, and provider request identifiers and search by any of those identifiers.",
+    "CSV export includes operation/task/request identifiers and exact reserved, estimated, calculated, and token values while preserving unknowns and spreadsheet-safety protections."
+  ],
+  "implementation": {
+    "summary": "Added an owner-scoped Resource Policy Settings pane with direct-link navigation, policy editing, rolling usage-window filters, provider/status/evidence facets, case-insensitive search, adjustable visible row counts, expandable and copyable per-operation evidence, identifier search, unknown-aware exact BIGINT summaries, and spreadsheet-safe CSV export of selected returned rows.",
+    "files": [
+      "src/components/mind/command-app.tsx",
+      "src/components/mind/resource-settings.test.ts",
+      "src/components/mind/resource-settings.tsx",
+      "src/lib/mind/app-location.test.ts",
+      "src/lib/mind/app-location.ts",
+      "src/lib/mind/resource-usage.test.ts",
+      "src/lib/mind/resource-usage.ts"
+    ]
+  },
+  "verification": [
+    "Focused Resource Policy helper and SSR suite passed: 9 tests, 0 failures.",
+    "Full npm test suite passed: 4,678 passed, 0 failed, 6 skipped.",
+    "npm run typecheck passed.",
+    "Targeted ESLint and git diff --check passed.",
+    "APEX gate passed for the Resource Policy change set.",
+    "npm run build passed with existing dependency externalization, bundle-size, direct-eval, and module-directive warnings."
+  ],
+  "risks": "The ledger remains bounded to the 100 newest records returned by the server and is not complete billing history. Spreadsheet applications may round high-digit numeric strings unless users import those columns as text. No other known functional risk."
+}

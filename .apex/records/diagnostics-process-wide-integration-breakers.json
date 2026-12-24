@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "objective": "Report open process-wide (non-owner) integration breakers such as oauth-exchange:<connector> in owner self-diagnostics so a paused integration is never invisible.",
+  "constraints": "Owner-scoped keys still surface only to their owner; catalogue keys keep the catalog:<key> id; already-named process-wide rows (paperclip:snapshot, github:skill-source, notification:email/push) are not duplicated; only open/half-open breakers are reported.",
+  "sourceOfTruth": "src/lib/mind/integration-resilience.ts, src/lib/mind/integration-diagnostics-fns.ts, tests integration-resilience.test.ts and integration-self-diag.test.ts, docs/integrations/resilience.md.",
+  "scope": "Add collectProcessWideIntegrationCircuits and merge its output into integrationCircuits after the catalogue collector.",
+  "acceptanceCriteria": [
+    "An open oauth-exchange:gmail / google:userinfo / vision:screenshot breaker appears in the diagnostics integrationCircuits map.",
+    "Owner-scoped, catalogue, closed and named process-wide keys are not reported by the new collector.",
+    "Resilience and self-diag tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Added collectProcessWideIntegrationCircuits (skips owner: keys, catalogue keys and named process-wide keys) and wired it into integration-diagnostics-fns.ts; added unit and source-match tests.",
+    "files": [
+      "src/lib/mind/integration-resilience.ts",
+      "src/lib/mind/integration-diagnostics-fns.ts",
+      "src/lib/mind/integration-resilience.test.ts",
+      "src/lib/mind/integration-self-diag.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test integration-resilience.test.ts integration-self-diag.test.ts diagnostic-entrypoint.test.ts -> 70 pass, 0 fail",
+    "Pre-fix proof: stash both impl files -> new collector and wiring tests fail (39 pass, 2 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "The diagnostics payload may list additional short keys for process-wide breakers; owner-filtered keys are unchanged."
+}

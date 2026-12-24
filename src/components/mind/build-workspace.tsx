@@ -1,9 +1,14 @@
 import { knownCodeFilesFor, reviewedRelatedNavigation, type CodeBufferSource } from "@/lib/mind/kimi/code-navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Square, Terminal, WifiOff } from "lucide-react";
+import { Activity, Code2, FileDiff, FolderOpen, RefreshCw, Send, ShieldCheck, Terminal, WifiOff } from "lucide-react";
 import { KimiPhase4Panel } from "@/components/mind/kimi-phase4-panel";
 import { GitReview, type GitReport } from "@/components/mind/git-review";
+import { companionStatusLabel, parseCompanionStatus, type CompanionState } from "@/components/mind/companion-presentation";
+import { buildHandoffCompleted, directBuildTurnCompleted, workTaskStatus } from "@/components/mind/work-task-status";
 import { CodeIde } from "@/components/mind/code-ide";
+import { WorkChangeReview } from "./work-change-review";
+import { terminalRecoveryRegistry, useTerminalRecovery, WorkTerminalRecovery } from "./work-terminal-recovery";
+import { useWorkFilePages, WorkFilePageControls, WorkFilePageError } from "./work-file-pages";
 import { useAccountPreferences } from "@/components/mind/account-preferences-context";
 import { collectAccountSkillApplications, skillReceiptSummary } from "@/lib/mind/skill-activation";
 import { InlineImage } from "./media/inline-image";
@@ -14,10 +19,11 @@ import { BuildAcceptanceCard } from "@/components/mind/build-acceptance-card";
 import { ActionsButton, ActionOverlay } from "@/components/mind/conversation-menu";
 import { getBearerToken } from "@/lib/auth/client";
 import { readVoicePreferences } from "@/lib/mind/voice-preferences";
+import { readSavedSpeechPace } from "@/lib/mind/voice/stage-routing";
 import type { ModelTier, ModelTierCatalogRow } from "@/lib/mind/model-tiers";
 import type { ImageAttachment } from "@/lib/mind/media";
 import { ComposerMore, MenuCluster, menuChip } from "@/components/mind/menu-material";
-import { ComposerQueue } from "@/components/mind/composer-queue";
+import { ComposerQueue, queueRemovalMatches } from "@/components/mind/composer-queue";
 import { cueMessage, dropCued, EMPTY_CUE, hasCueAttachments, moveCued, readCue, receiveTransferredCue, type CuedMessage, type CueAttachments, type CuedFile } from "@/lib/mind/message-cue";
 import { approvedPlan, canQueuePlan, type QueuedPlanApproval } from "@/lib/mind/kimi/queued-plan";
 import { useComposerDraft } from "@/lib/mind/use-composer-draft";
@@ -36,15 +42,6 @@ import { MAX_BUILD_TASK_CHARACTERS } from "@/lib/mind/kimi/build-guidance";
 import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { publicBuildReadError } from "@/lib/mind/kimi/build-storage-error";
 
-type CompanionState = {
-  ok?: boolean;
-  agents?: { id: string; label: string; lastSeenAt: string }[];
-  onlineAgentIds?: string[];
-  hostedBuild?: { id: string; label: string; online: boolean; ready: boolean } | null;
-  detail?: string;
-  error?: string;
-};
-
 type BuildEvent = {
   id: string;
   type: string;
@@ -55,7 +52,7 @@ type BuildEvent = {
 type BuildJob = {
   sourceReceipt?: { workspace: string; cwd: string; files: { path: string; sha256: string }[]; policy: string } | null;
   id: string;
-  status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout";
+  status: "queued" | "running" | "cancel_requested" | "cancelled" | "done" | "error" | "timeout" | "unconfirmed";
   output: string;
   error: string;
   createdAt: string;
@@ -174,7 +171,7 @@ function BuildRunReview({ owner, projectId, runId, onBack }: { owner?: string; p
   return <section className="dense-card min-w-0 space-y-3" aria-label="Saved Build run">
     <button type="button" className="min-h-11 underline" onClick={onBack}>Back to Work draft</button>
     <h2 className="font-semibold">Build run receipt</h2>
-    {result ? <>{result.receipt?.verifiedBranch && <p className="text-sm text-muted">Git branch verified before dispatch · {result.receipt.verifiedBranch}</p>}{result.receipt?.artifact && <BuildArtifactLink artifact={result.receipt.artifact} runId={runId} projectId={projectId} />}<div className="build-reading-result">{buildResultHandoff(result.receipt?.filesChanged || [], result.job.output, result.receipt?.operationId || runId, { outputComplete: result.receipt?.outputComplete })}</div></>
+    {result ? <>{result.receipt?.verifiedBranch && <p className="text-sm text-muted">Git branch verified before dispatch · {result.receipt.verifiedBranch}</p>}{result.receipt?.artifact && <BuildArtifactLink artifact={result.receipt.artifact} runId={runId} projectId={projectId} />}<div className="build-reading-result">{buildResultHandoff(result.receipt?.filesChanged || [], result.job.output, result.receipt?.operationId || runId, { completed: true, outputComplete: result.receipt?.outputComplete })}</div></>
       : <p role="status">{result === undefined ? "Loading saved receipt…" : "This receipt is unavailable for the current account, project, or browser. No task was started."}</p>}
   </section>;
 }
@@ -197,9 +194,15 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }, [preferenceStorage]);
   const apiPrefix = typeof window === "undefined" ? "" : previewPathPrefix(window.location.hostname, window.location.pathname) || "";
   const mounted = useRef(true);
+  const buildSpeechGeneration = useRef(0);
+  const voiceSubmitFlight = useRef(false);
+  const [voiceSubmitting, setVoiceSubmitting] = useState(false);
+  const currentDraftKey = useRef(draftKey);
+  currentDraftKey.current = draftKey;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [companion, setCompanion] = useState<CompanionState>({});
+  const companionRequest = useRef(0);
   const [band, setBand] = useState<"actions" | "files" | "message" | "editor">("message");
   const [prompt, setPrompt] = useState("");
   const [queuedTasks, setQueuedTasks] = useComposerDraft(
@@ -217,6 +220,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }, [props.halted]);
   const [cwd, setCwd] = useState("");
   const [runtimeChoice, setRuntimeChoice] = useState("");
+  const filePageKey = JSON.stringify([props.ownerId ?? null, projectId, runtimeChoice, cwd.trim()]);
+  const filePageScope = useRef({ key: filePageKey });
+  if (filePageScope.current.key !== filePageKey) filePageScope.current = { key: filePageKey };
   const [branch, setBranch] = useState("");
   const [artifactName, setArtifactName] = useState("");
   const [job, setJob] = useState<BuildJob | null>(null);
@@ -246,7 +252,10 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const [newFileName, setNewFileName] = useState("");
   const [browserFrame, setBrowserFrame] = useState("");
   const [browserNotice, setBrowserNotice] = useState("");
-  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
+  const browserFlight = useRef(false);
+  const browserReview = useRef(false);
+  const [browserBusy, setBrowserBusy] = useState(false);
+  const [browserNeedsReview, setBrowserNeedsReview] = useState(false);
   const [selectedFile, setSelectedFile] = useState("");
   const [tabs, setTabs] = useState<string[]>([]);
   const [buffers, setBuffers] = useState<Record<string, EditorBuffer>>({});
@@ -257,29 +266,43 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const buffersRef = useRef(buffers);
   const [fileRequests, setFileRequests] = useState(0);
   const fileBusy = fileRequests > 0;
-  const [listingTarget, setListingTarget] = useState<FileTarget>();
-  const [matchTarget, setMatchTarget] = useState<FileTarget>();
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [terminalCommand, setTerminalCommand] = useState("");
   const [terminalOutput, setTerminalOutput] = useState("");
-  const [terminalApproval, setTerminalApproval] = useState<{ id: string; token: string; command: string; hosted?: boolean; expiresAt?: string } | null>(null);
+  const [terminalApproval, setTerminalApproval] = useState<{ id: string; token: string; command: string; scopeGeneration: number; gateLease: number; hosted?: boolean; expiresAt?: string } | null>(null);
+  const workScope = useRef({ key: draftKey, generation: 0 });
+  if (workScope.current.key !== draftKey) workScope.current = { key: draftKey, generation: workScope.current.generation + 1 };
   const [terminalHistory, setTerminalHistory] = useState<{ command: string; text: string; ok: boolean }[]>([]);
-  const [gitReport, setGitReport] = useState<GitReport | null>(null);
+  const [terminalReference, setTerminalReference] = useState<{ id: string; command: string; hosted: boolean } | null>(null);
+  const [gitReport, setGitReport] = useState<{ generation: number; report: GitReport } | null>(null);
+  const gitFlight = useRef(false);
+  const gitReviewRequired = useRef(false);
+  const [gitNeedsReview, setGitNeedsReview] = useState(false);
   const [terminalBusy, setTerminalBusy] = useState(false);
+  const [terminalNeedsReview, setTerminalNeedsReview] = useState(false);
+  const terminalFlight = useRef(false);
+  const terminalLease = useRef<number | null>(null);
+  const terminalGate = useTerminalRecovery(ownerKey);
+  useEffect(() => () => terminalRecoveryRegistry.leave(ownerKey, terminalLease.current), [ownerKey]);
   const [lastDiff, setLastDiff] = useState<{ path: string; before: string; after: string } | null>(null);
   const [capabilities, setCapabilities] = useState<{ id: string; label: string; status: string; evidence: string }[]>([]);
   const [projects, setProjects] = useState<{ id: string; label: string; cwd: string; instructions: string }[]>([]);
   const [sessions, setSessions] = useState<{ jobId: string; name: string; archived: boolean }[]>([]);
   const [providers, setProviders] = useState<{ id: string; label: string; model: string; hasKey: boolean; runtimeUse: string }[]>([]);
   const [storageError, setStorageError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchMatches, setSearchMatches] = useState<string[]>([]);
   const [transcript, setTranscript] = useState("");
   const [model, setModel] = useState("grok");
   const [apiKey, setApiKey] = useState("");
   const [mode, setMode] = useState<"default" | "plan" | "auto">("default");
   const [buildReceipt, setBuildReceipt] = useState<BuildStoredReceipt | null>(null);
   const [sessionId, setSessionId] = useState("");
+  const sessionRef = useRef(sessionId);
+  sessionRef.current = sessionId;
+  const sessionCloseFlight = useRef(false);
+  const sessionCloseReview = useRef(false);
+  const [sessionCloseBusy, setSessionCloseBusy] = useState(false);
+  const [sessionCloseNeedsReview, setSessionCloseNeedsReview] = useState(false);
+  const [sessionCloseNotice, setSessionCloseNotice] = useState<string | null>(null);
   const planScope = props.ownerId && !props.halted && !props.freeOnly && !sourceChatId
     ? JSON.stringify([props.ownerId, projectId, cwd, branch, mode, planningTier ?? props.sharedTier ?? "Heavy", selectedFile]) : null;
   const planningContext = useMemo(() => ({ scope: planScope, buffers }), [planScope, buffers]);
@@ -295,8 +318,15 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     () => events.map(updateText).filter(Boolean).join(""),
     [events],
   );
-  const online = (companion.onlineAgentIds?.length ?? 0) > 0;
+  const filePages = useWorkFilePages(filePageKey, (kind, cursor, query, target) => runFileOperation(kind, undefined, undefined, { ...(target ? { workspace: target.workspace, ...(target.cwd ? { cwd: target.cwd } : {}) } : {}), ...(cursor ? { cursor } : {}), ...(query ? { query } : {}) }));
+  const workspaceFiles = filePages.listing?.rows ?? [];
+  const listingTarget = filePages.listing?.target;
+  const searchMatches = filePages.search?.rows.map(item => item.path) ?? [];
+  const matchTarget = filePages.search?.target;
+  const companionStatus = companionStatusLabel(companion);
+  const online = companionStatus.online;
   const active = job?.status === "queued" || job?.status === "running" || job?.status === "cancel_requested";
+  const taskStatus = workTaskStatus(job?.status);
   buffersRef.current = buffers;
   const editorText = buffers[selectedFile]?.draft ?? "";
   const editorDirty = Object.values(buffers).some((buffer) => buffer.draft !== buffer.saved);
@@ -311,12 +341,14 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   const hasWorkspaceSurface = Boolean(job) || panel !== "agent" || workspaceFiles.length > 0;
 
   async function refreshCompanion() {
+    const request = ++companionRequest.current, owner = planOwner.current;
+    const current = () => mounted.current && planOwner.current === owner && companionRequest.current === request;
     try {
       const response = await fetch("/api/mind/pc/status", { credentials: "include", cache: "no-store" });
-      const data = (await response.json()) as CompanionState;
-      setCompanion(data);
+      const data: unknown = await response.json();
+      if (current()) setCompanion(parseCompanionStatus(response.ok, data));
     } catch {
-      setCompanion({ ok: false, error: "Companion status could not be read." });
+      if (current()) setCompanion({ ok: false, error: "Companion status could not be read." });
     }
   }
 
@@ -348,44 +380,54 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     }
   }
 
-  async function runFileOperation(operation: "list" | "read" | "write" | "search" | "rename" | "delete", path?: string, content?: string, extra?: { query?: string; to?: string; confirm?: boolean; workspace?: string; cwd?: string; expectedMissing?: boolean; expectedContent?: string }): Promise<FileResult | null> {
+  async function runFileOperation(operation: "list" | "read" | "write" | "search" | "rename" | "delete", path?: string, content?: string, extra?: { query?: string; cursor?: string; to?: string; confirm?: boolean; workspace?: string; cwd?: string; expectedMissing?: boolean; expectedContent?: string }): Promise<FileResult | null> {
+    const paging = operation === "list" || operation === "search";
+    const scope = filePageScope.current;
+    const scopeBound = paging || operation === "read";
+    const current = () => mounted.current && (!scopeBound || filePageScope.current === scope);
+    const report = (message: unknown, retryable = true) => {
+      const text = typeof message === "string" && message.trim() ? message : "File operation could not be confirmed.";
+      if (paging && current()) throw new WorkFilePageError(text, retryable);
+      if (!paging && current()) setFileNotice(text);
+    };
     setFileRequests((pending) => pending + 1);
-    setFileNotice(null);
+    if (!paging) setFileNotice(null);
     try {
-      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation, cwd: cwd.trim() || undefined, path, content, expectedOwnerId: props.ownerId, projectId, ...(runtimeChoice ? { workspace: runtimeChoice } : projectId && !cwd.trim() ? { workspace: "hosted" } : {}), ...extra }) });
+      const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", ...(paging ? { signal: AbortSignal.timeout(30_000) } : {}), headers: { "content-type": "application/json" }, body: JSON.stringify({ operation, cwd: cwd.trim() || undefined, path, content, expectedOwnerId: props.ownerId, projectId, ...(runtimeChoice ? { workspace: runtimeChoice } : projectId && !cwd.trim() ? { workspace: "hosted" } : {}), ...extra }) });
       const queued = await response.json();
-      if (!mounted.current) return null;
+      if (!current()) return null;
       if (response.ok && queued.ok && !queued.jobId) {
         const workspace = response.headers.get("X-Mind-Workspace");
-        if (!workspace) { setFileNotice("The server did not identify the workspace. Reload after updating Mind OS."); return null; }
+        if (!workspace) { report("The server did not identify the workspace. Reload after updating Mind OS.", false); return null; }
         if (workspace === "hosted" && projectId && props.ownerId !== "dev-user" && response.headers.get("X-Mind-Project") !== projectId) {
-          setFileNotice("The server did not confirm the selected project scope. Do not retry this operation until the file location has been reviewed."); return null;
+          report("The server did not confirm the selected project scope. Do not retry this operation until the file location has been reviewed.", false); return null;
         }
         return { ...(queued.result || queued), workspace };
       }
-      if (!response.ok || !queued.ok || !queued.jobId) { setFileNotice(queued.error || "File operation could not be queued."); return null; }
+      if (!response.ok || !queued.ok || !queued.jobId) { report(queued.error || "File operation could not be queued."); return null; }
       for (let attempt = 0; attempt < 90; attempt += 1) {
-        const statusResponse = await fetch(`/api/mind/build/files?jobId=${encodeURIComponent(queued.jobId)}`, { credentials: "include", cache: "no-store" });
+        const statusResponse = await fetch(`/api/mind/build/files?jobId=${encodeURIComponent(queued.jobId)}`, { credentials: "include", cache: "no-store", ...(paging ? { signal: AbortSignal.timeout(30_000) } : {}) });
         const status = (await statusResponse.json()) as { ok?: boolean; job?: { status: string; output?: string; error?: string }; error?: string };
-        if (!mounted.current) return null;
-        if (!statusResponse.ok || !status.ok || !status.job) { setFileNotice(status.error || "File operation status could not be read."); return null; }
+        if (!current()) return null;
+        if (!statusResponse.ok || !status.ok || !status.job) { report(status.error || "File operation status could not be read."); return null; }
         if (["done", "error", "timeout", "cancelled"].includes(status.job.status)) {
-          if (status.job.status !== "done") { setFileNotice(status.job.error || "File operation failed."); return null; }
+          if (status.job.status !== "done") { report(status.job.error || "File operation failed."); return null; }
           try {
             const result = JSON.parse(status.job.output || "");
             if (!queued.workspace || !result || typeof result !== "object") throw new Error();
             return { ...result, workspace: queued.workspace, cwd: result.cwd || extra?.cwd || undefined };
           } catch {
-            setFileNotice("The PC completed the operation but its result is unreadable. Check the file before retrying.");
+            report("The PC completed the operation but its result is unreadable. Check the file before retrying.");
             return null;
           }
         }
         await new Promise((resolve) => window.setTimeout(resolve, 500));
       }
-      setFileNotice("File operation timed out. No completion was assumed.");
+      report("File operation timed out. No completion was assumed.");
       return null;
-    } catch {
-      setFileNotice("File operation could not reach Adrian OS.");
+    } catch (error) {
+      if (paging && current()) throw error instanceof WorkFilePageError ? error : new WorkFilePageError("File operation could not reach Adrian OS.");
+      report("File operation could not reach Adrian OS.");
       return null;
     } finally {
       setFileRequests((pending) => pending - 1);
@@ -393,42 +435,60 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function browseWorkspace(openEditor = true) {
-    const result = await runFileOperation("list");
-    if (!result?.files) return;
-    if (result.truncated) setFileNotice("Showing a limited file listing. Use Search for other paths.");
-    setListingTarget({ workspace: result.workspace, cwd: result.cwd });
-    setWorkspaceFiles(result.files);
-    if (openEditor) { setPanel("editor"); setBand("editor"); }
+    if (await filePages.load("list") && openEditor) { setPanel("editor"); setBand("editor"); }
   }
 
   async function closeCodingBrowser() {
+    if (browserFlight.current || browserReview.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    browserFlight.current = true; setBrowserBusy(true);
+    const generation = workScope.current.generation;
+    const current = () => mounted.current && planOwner.current === props.ownerId && workScope.current.generation === generation;
     try {
-      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "DELETE", credentials: "include" });
-      if (!response.ok) throw new Error("Close failed");
+      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "DELETE", credentials: "include", signal: AbortSignal.timeout(30_000) });
+      const data: unknown = await response.json();
+      if (!current()) return;
+      if (!response.ok || !data || typeof data !== "object" || (data as { ok?: unknown }).ok !== true || (data as { closed?: unknown }).closed !== true) throw new Error(typeof (data as { error?: unknown } | null)?.error === "string" ? (data as { error: string }).error : "Close response could not be verified.");
       setBrowserFrame("");
-      setBrowserNotice("Coding browser closed.");
-    } catch {
-      setBrowserNotice("Could not verify that the coding browser closed.");
-    }
+      setBrowserNotice("The server reported the coding browser closed.");
+    } catch (error) {
+      if (current()) { browserReview.current = true; setBrowserNeedsReview(true); setBrowserNotice(`${error instanceof Error ? error.message : "Close request failed."} The coding browser close outcome is unconfirmed. Check its status before trying another action.`); }
+    } finally { browserFlight.current = false; if (current()) setBrowserBusy(false); }
   }
 
   async function openCodingBrowser() {
-    setPanel("browser");
-    if (browserFrame) return;
-    setBrowserNotice("Opening the coding browser on this computer.");
+    if (browserFlight.current || browserReview.current || browserFrame || !mounted.current || planOwner.current !== props.ownerId || haltedRef.current) return;
+    browserFlight.current = true; setBrowserBusy(true);
+    const generation = workScope.current.generation;
+    const current = () => mounted.current && planOwner.current === props.ownerId && workScope.current.generation === generation;
+    setBrowserNotice("Requesting the coding browser on this computer.");
     try {
-      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "POST", credentials: "include" });
-      const data = (await response.json()) as { ok?: boolean; frame?: string; package?: string; error?: string };
-      if (!response.ok || !data.ok || !data.frame) {
-        setBrowserFrame("");
-        setBrowserNotice(data.error || "The coding browser did not start. No separate login was requested.");
-        return;
-      }
-      setBrowserFrame(data.frame.startsWith("/api/") ? `${apiPrefix}${data.frame}` : data.frame);
-      setBrowserNotice(`${data.package || "In-repo coding package"} is open on this computer. It is not a public page.`);
-    } catch {
-      setBrowserNotice("The coding browser could not be reached.");
-    }
+      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { method: "POST", credentials: "include", signal: AbortSignal.timeout(30_000) });
+      const data = (await response.json()) as { ok?: boolean; frame?: unknown; package?: unknown; error?: unknown };
+      if (!current()) return;
+      const expectedFrame = "/api/mind/build/browser?view=frame";
+      if (!response.ok || !data || data.ok !== true || (data.frame !== expectedFrame && data.frame !== `${apiPrefix}${expectedFrame}`)) throw new Error(typeof data?.error === "string" ? data.error : "Start response could not be verified.");
+      setBrowserFrame(`${apiPrefix}${expectedFrame}`);
+      setBrowserNotice(`${typeof data.package === "string" && data.package ? data.package : "In-repo coding package"} was reported open on this computer. It is not a public page.`);
+    } catch (error) {
+      if (current()) { browserReview.current = true; setBrowserNeedsReview(true); setBrowserNotice(`${error instanceof Error ? error.message : "Start request failed."} The coding browser start outcome is unconfirmed. Check its status before trying another action.`); }
+    } finally { browserFlight.current = false; if (current()) setBrowserBusy(false); }
+  }
+
+  async function checkCodingBrowser() {
+    if (browserFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    browserFlight.current = true; setBrowserBusy(true);
+    const generation = workScope.current.generation;
+    const current = () => mounted.current && planOwner.current === props.ownerId && workScope.current.generation === generation;
+    try {
+      const response = await fetch(`${apiPrefix}/api/mind/build/browser`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(12_000) });
+      const data: unknown = await response.json();
+      if (!current()) return;
+      if (!response.ok || !data || typeof data !== "object" || (data as { ok?: unknown }).ok !== true || typeof (data as { running?: unknown }).running !== "boolean") throw new Error("Unconfirmed status");
+      const running = (data as { running: boolean }).running;
+      setBrowserFrame(running ? `${apiPrefix}/api/mind/build/browser?view=frame` : "");
+      setBrowserNotice(running ? "The server reports a running coding browser. Availability may have changed." : "The server reports no running coding browser in its current registry. This does not confirm a process has exited.");
+    } catch { if (current()) setBrowserNotice("Coding browser status is unconfirmed. Check the local runtime before another action."); }
+    finally { browserFlight.current = false; if (current()) setBrowserBusy(false); }
   }
 
   function showFile(target: FileTarget, path: string, text: string) {
@@ -441,6 +501,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function openFile(path: string, target?: FileTarget) {
+    const scope = filePageScope.current;
     const cached = target && bufferKey(target, path);
     if (cached && buffersRef.current[cached]) {
       setSelectedFile(cached);
@@ -449,6 +510,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       return;
     }
     const result = await runFileOperation("read", path, undefined, target);
+    if (!mounted.current || filePageScope.current !== scope) return;
     if (result?.truncated) { setFileNotice("This file exceeds the editable size limit."); return; }
     if (typeof result?.content === "string") showFile({ workspace: result.workspace, cwd: result.cwd }, path, result.content);
   }
@@ -530,73 +592,161 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function requestTerminalApproval() {
+    if (terminalFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. No terminal approval was requested."); return; }
+    if (terminalNeedsReview) { setFileNotice("The previous terminal outcome is unconfirmed. Review its reference before requesting another approval."); return; }
+    if (terminalApproval) { setFileNotice("Review or discard the existing approval before requesting another."); return; }
     if (!terminalCommand.trim()) { setFileNotice("Enter a terminal command before requesting approval."); return; }
+    const command = terminalCommand.trim(), owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    const gateLease = terminalRecoveryRegistry.begin(ownerKey, projectId, command);
+    if (gateLease === null) { setFileNotice("Another terminal request needs review before a new one can be requested."); return; }
+    terminalLease.current = gateLease;
+    terminalFlight.current = true;
     setTerminalBusy(true);
     try {
-      const response = await fetch("/api/mind/build/terminal", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: terminalCommand.trim() }) });
+      const response = await fetch("/api/mind/build/terminal", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ command }), signal: AbortSignal.timeout(30_000) });
       const data = (await response.json()) as { ok?: boolean; hosted?: boolean; approval?: { id: string; token: string; command: string }; error?: string };
-      if (!response.ok || !data.ok || !data.approval) { setFileNotice(data.error || "Terminal approval request failed."); return; }
-      setTerminalApproval({ ...data.approval, hosted: data.hosted === true });
+      if (!data || !response.ok || data.ok !== true || typeof data.approval?.id !== "string" || !data.approval.id.trim() || typeof data.approval.token !== "string" || !data.approval.token.trim() || data.approval.command !== command) {
+        terminalRecoveryRegistry.review(ownerKey, gateLease, "Approval response could not be verified. Check pending approvals before another request.");
+        if (current()) setFileNotice(data?.error || "Terminal approval could not be verified. Check pending approvals before requesting another.");
+        return;
+      }
+      terminalRecoveryRegistry.approval(ownerKey, gateLease, data.approval.id, data.hosted === true);
+      if (!current()) { terminalRecoveryRegistry.review(ownerKey, gateLease, "The Work view changed. The reported approval may still be pending."); return; }
+      setTerminalApproval({ ...data.approval, gateLease, scopeGeneration: scope, hosted: data.hosted === true });
       setFileNotice("Terminal approval created. Review the exact command before approving.");
-    } catch { setFileNotice("Terminal approval request could not reach Adrian OS."); } finally { setTerminalBusy(false); }
+    } catch { terminalRecoveryRegistry.review(ownerKey, gateLease, "Approval response was lost or timed out. An approval may still be pending."); if (current()) setFileNotice("Terminal approval response could not be confirmed. Check pending approvals before requesting another."); }
+    finally {
+      terminalFlight.current = false;
+      if (sameOwner()) {
+        setTerminalBusy(false);
+        if (!current()) setFileNotice("The Work project changed while approval was requested. The response was not shown; an approval may still be pending. Check pending approvals before requesting another.");
+      }
+    }
   }
 
   async function approveTerminal() {
-    if (!terminalApproval) return;
+    if (!terminalApproval || terminalFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. The terminal approval was not submitted."); return; }
+    if (terminalNeedsReview) { setFileNotice("The previous terminal outcome is unconfirmed. Review its reference before submitting another approval."); return; }
+    if (terminalApproval.scopeGeneration !== workScope.current.generation) { setFileNotice("The Work project changed after this approval was prepared. Discard it locally and check pending approvals before requesting another."); return; }
+    const approval = terminalApproval, owner = props.ownerId, scope = workScope.current.generation;
+    if (!terminalRecoveryRegistry.execute(ownerKey, approval.gateLease)) { setFileNotice("This approval is no longer available for submission. Review terminal recovery before continuing."); return; }
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    terminalFlight.current = true;
     setTerminalBusy(true);
+    setTerminalApproval(null);
+    setTerminalReference({ id: approval.id, command: approval.command, hosted: approval.hosted === true });
+    setTerminalOutput("");
+    setFileNotice("Approval submitted. Waiting for the terminal result; the outcome is not yet confirmed.");
     try {
-      const response = await fetch(terminalApproval.hosted ? "/api/mind/build/terminal" : "/api/mind/pc/approve", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalId: terminalApproval.id, token: terminalApproval.token, command: terminalApproval.command, confirm: terminalApproval.hosted === true }) });
+      const response = await fetch(approval.hosted ? "/api/mind/build/terminal" : "/api/mind/pc/approve", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalId: approval.id, token: approval.token, command: approval.command, confirm: approval.hosted === true }), signal: AbortSignal.timeout(30_000) });
       const data = (await response.json()) as { ok?: boolean; text?: string; error?: string };
+      if (!current()) { terminalRecoveryRegistry.review(ownerKey, approval.gateLease, "The Work view changed after submission. Check runtime history before repeating the command."); return; }
+      if (!data || (data.text !== undefined && typeof data.text !== "string") || (data.error !== undefined && typeof data.error !== "string")) { terminalRecoveryRegistry.review(ownerKey, approval.gateLease, "Terminal response could not be verified. Check runtime history before repeating the command."); setTerminalNeedsReview(true); setFileNotice("Terminal response could not be verified. Check terminal or runtime history before issuing the command again; the outcome may be unconfirmed."); return; }
       const text = data.text || data.error || "No terminal output returned.";
       setTerminalOutput(text);
-      setTerminalHistory((prev) => [{ command: terminalApproval.command, text, ok: data.ok === true }, ...prev].slice(0, 8));
-      setFileNotice(data.ok ? "Approved terminal command completed." : data.error || "Approved terminal command failed.");
-      setTerminalApproval(null);
-    } catch { setFileNotice("Terminal approval could not be completed."); } finally { setTerminalBusy(false); }
+      if (!response.ok || data.ok !== true) { terminalRecoveryRegistry.review(ownerKey, approval.gateLease, "The terminal outcome was not confirmed. Check runtime history before repeating the command."); setTerminalNeedsReview(true); setFileNotice(`${data.error || data.text || "Terminal response could not be verified."} Check terminal or runtime history before issuing the command again; the outcome may be unconfirmed.`); return; }
+      terminalRecoveryRegistry.finish(ownerKey, approval.gateLease);
+      setTerminalHistory((prev) => [{ command: approval.command, text, ok: true }, ...prev].slice(0, 8));
+      setFileNotice("The approved terminal command reported completion.");
+    } catch { terminalRecoveryRegistry.review(ownerKey, approval.gateLease, "Terminal response was lost or timed out. Check runtime history before repeating the command."); if (current()) { setTerminalNeedsReview(true); setFileNotice("Terminal outcome is unconfirmed. Check terminal or runtime history before issuing the command again."); } }
+    finally {
+      terminalFlight.current = false;
+      if (sameOwner()) {
+        setTerminalBusy(false);
+        if (!current()) { setTerminalNeedsReview(true); setFileNotice("The Work project changed after the terminal command was submitted. Its outcome is unconfirmed here; check the saved reference and runtime history before issuing it again."); }
+      }
+    }
   }
 
   async function readGit(init = false) {
+    if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (init && gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
+    if (init && haltedRef.current) { setFileNotice("Emergency stop is on. Git initialization was not requested."); return; }
+    const owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    gitFlight.current = true;
     setFileRequests((pending) => pending + 1);
+    setGitReport(null);
     setFileNotice(null);
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: init ? "git-init" : "git", confirm: init }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
-      setGitReport(data);
-      setFileNotice(data.notice || data.error || "Git read finished. Nothing was pushed.");
+      if (!current()) return;
+      if (!response.ok || data.ok !== true) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setGitReport(null); setFileNotice(`${data.error || "Git response could not be verified."} ${init ? "Initialization outcome is unconfirmed; read Git before retrying." : "Git status was not confirmed."}`); return; }
+      setGitReport({ generation: scope, report: data });
+      setFileNotice(data.notice || "Git read finished. Nothing was pushed.");
     } catch {
-      setFileNotice("Git status could not be read. Nothing was committed or pushed.");
+      if (current()) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setGitReport(null); setFileNotice(init ? "Git initialization outcome is unconfirmed. Read Git before retrying." : "Git status could not be read. No status was confirmed."); }
     } finally {
-      setFileRequests((pending) => pending - 1);
+      gitFlight.current = false;
+      if (sameOwner()) {
+        setFileRequests((pending) => pending - 1);
+        if (!current()) { if (init) { gitReviewRequired.current = true; setGitNeedsReview(true); } setFileNotice(init ? "The Work project changed during Git initialization. Its outcome is unconfirmed; read Git before retrying." : "The Work project changed during the Git read. No status was shown."); }
+      }
     }
   }
 
   async function commitGit(message: string) {
+    if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git commit was requested."); return; }
+    const owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    gitFlight.current = true;
     setFileRequests((pending) => pending + 1);
+    setGitReport(null);
     setFileNotice(null);
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-commit", confirm: true, content: message }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
-      setGitReport(data);
-      setFileNotice(data.notice || data.error || "Local commit finished. Nothing was pushed.");
+      if (!current()) return;
+      if (!response.ok || data.ok !== true) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice(`${data.error || "Local commit response could not be verified."} Check Git history before retrying; the outcome may be unconfirmed.`); return; }
+      setGitReport({ generation: scope, report: data });
+      setFileNotice(data.notice || "Local commit reported success. Read Git to review it.");
     } catch {
-      setFileNotice("Local commit could not be completed. Nothing was pushed.");
+      if (current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice("Local commit outcome is unconfirmed. Read Git history before retrying."); }
     } finally {
-      setFileRequests((pending) => pending - 1);
+      gitFlight.current = false;
+      if (sameOwner()) {
+        setFileRequests((pending) => pending - 1);
+        if (!current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setFileNotice("The Work project changed during the Git commit. Its outcome is unconfirmed; read Git history before retrying."); }
+      }
     }
   }
 
   async function branchGit(name: string) {
+    if (gitFlight.current || !mounted.current || planOwner.current !== props.ownerId) return;
+    if (gitReviewRequired.current) { setFileNotice("The previous Git mutation outcome is unconfirmed. Review Git before acknowledging it."); return; }
+    if (haltedRef.current) { setFileNotice("Emergency stop is on. No Git branch change was requested."); return; }
+    const owner = props.ownerId, scope = workScope.current.generation;
+    const sameOwner = () => mounted.current && planOwner.current === owner;
+    const current = () => sameOwner() && workScope.current.generation === scope;
+    gitFlight.current = true;
     setFileRequests((pending) => pending + 1);
+    setGitReport(null);
     setFileNotice(null);
     try {
       const response = await fetch("/api/mind/build/files", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ operation: "git-branch", confirm: true, to: name }) });
       const data = (await response.json()) as GitReport & { ok?: boolean };
-      setGitReport(data);
-      setFileNotice(data.notice || data.error || "Local branch finished. Nothing was pushed.");
+      if (!current()) return;
+      if (!response.ok || data.ok !== true) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice(`${data.error || "Local branch response could not be verified."} Read Git before retrying; the outcome may be unconfirmed.`); return; }
+      setGitReport({ generation: scope, report: data });
+      setFileNotice(data.notice || "Local branch change reported success. Read Git to review it.");
     } catch {
-      setFileNotice("Local branch could not be created. Nothing was pushed.");
+      if (current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setGitReport(null); setFileNotice("Local branch outcome is unconfirmed. Read Git before retrying."); }
     } finally {
-      setFileRequests((pending) => pending - 1);
+      gitFlight.current = false;
+      if (sameOwner()) {
+        setFileRequests((pending) => pending - 1);
+        if (!current()) { gitReviewRequired.current = true; setGitNeedsReview(true); setFileNotice("The Work project changed during the Git branch request. Its outcome is unconfirmed; read Git before retrying."); }
+      }
     }
   }
 
@@ -651,10 +801,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         if (saved) { setJob(saved.job); setBuildReceipt(saved.receipt); setResultSource(saved.source); }
       } catch (error) { setNotice(error instanceof Error ? error.message : "The previous Build receipt could not be recovered. Check your saved conversation before repeating the task."); }
     }
-    void fetch(`${apiPrefix}/api/mind/build/browser`, { credentials: "include", cache: "no-store" }).then(response => { if (!response.ok) throw new Error("Browser status unavailable"); return response.json(); }).then(data => {
-      if (!mounted.current) return;
-      if (data.running === true) { setBrowserFrame(`${apiPrefix}/api/mind/build/browser?view=frame`); setBrowserNotice("Recovered this account's running local coding browser. Website handoff permissions are separate."); }
-    }).catch(() => { if (mounted.current) setBrowserNotice("Coding browser status could not be verified. Starting a session is an explicit action."); });
+    void checkCodingBrowser();
     try {
       const live = sessionStorage.getItem(liveKey);
       if (live) setSessionId(live);
@@ -876,7 +1023,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     }
   }
 
-  const canRestoreTask = !prompt.trim() && !sourceChatId && !props.composer?.staged && !props.composer?.images.length;
+  const canRestoreTask = !prompt.length && !sourceChatId && !props.composer?.staged && !props.composer?.images.length;
   function receiveDeviceTask(row: CuedMessage) {
     let accepted = false;
     const saved = setQueuedTasks(previous => {
@@ -886,28 +1033,29 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     });
     return saved && accepted;
   }
-  const taskQueue = <ComposerQueue title="Work and Build queue" items={armedPlan ? queuedTaskRows.map(row => row.id === armedPlan ? { ...row, paused: false } : row) : queuedTaskRows}
+  const taskQueue = <ComposerQueue scopeToken={JSON.stringify([props.ownerId, projectId])} title="Work and Build queue" items={armedPlan ? queuedTaskRows.map(row => row.id === armedPlan ? { ...row, paused: false } : row) : queuedTaskRows}
     renderFollowUp={renderPlanApproval}
     deviceTransfer={props.ownerId && props.deviceQueueEnabled && draftHydrated ? { owner: props.ownerId, scope: { kind: "work", id: projectId }, receive: receiveDeviceTask } : undefined}
     description="Tasks wait in this project. Move one to the composer to review its branch, workspace and action before submitting."
     canQueue={Boolean(props.ownerId && draftHydrated && !props.halted && (prompt.trim() || props.composer?.staged || props.composer?.images.length))}
     canRestore={canRestoreTask && draftHydrated && Boolean(props.ownerId)}
     onQueue={queueTask}
-    onRemove={id => { revokePlanApproval(id); setQueuedTasks(previous => dropCued(readCue(previous), id)); }}
+    onRemove={expected => { let matched = false; const saved = setQueuedTasks(previous => { const rows = readCue(previous); if (!queueRemovalMatches(expected, rows.find(row => row.id === expected.id))) return previous; matched = true; revokePlanApproval(expected.id); return dropCued(rows, expected.id); }); return matched && saved; }}
     onMove={(id, offset) => setQueuedTasks(previous => moveCued(readCue(previous), id, offset))}
     onEditStart={revokePlanApproval}
     onEdit={(id, text) => setQueuedTasks(previous => readCue(previous).map(row => row.id === id ? { ...row, text: text.trim() } : row))}
     onRestore={id => {
       const row = readCue(queuedTasks).find(item => item.id === id && !item.claimed);
-      if (!row || !canRestoreTask || (!row.text.trim() && !hasCueAttachments(row.attachments))) return;
-      if (hasCueAttachments(row.attachments) && !props.composer) return;
+      if (!row || !canRestoreTask || (!row.text.trim() && !hasCueAttachments(row.attachments))) return false;
+      if (hasCueAttachments(row.attachments) && !props.composer) return false;
       revokePlanApproval(id);
-      if (!setQueuedTasks(previous => dropCued(readCue(previous), id))) return;
+      if (!setQueuedTasks(previous => dropCued(readCue(previous), id))) return false;
       setPrompt(row.text);
       props.composer?.replaceAttachments(row.attachments);
       if (row.attachmentsUnavailable) setNotice("Some saved attachments are unavailable. Review the recovered text and attach the files again before submitting.");
       setBand("message");
       requestAnimationFrame(() => taskField.current?.focus());
+      return true;
     }} />;
 
   function withTaskFile(words: string) {
@@ -916,9 +1064,12 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function runBuild(policy: "saved" | "save") {
+    if (submittingBuild.current || active) return;
     setExecutionChoice(false);
     const receipt = await props.operatorCommand?.(prompt);
+    if (!mounted.current || planOwner.current !== props.ownerId) return;
     if (typeof receipt === "string") { setNotice(receipt); return; }
+    if (sessionCloseFlight.current || sessionCloseReview.current) { setNotice("A coding session close is pending or unconfirmed. Open Editor → Task, check the session reference and acknowledge its uncertain outcome before continuing. No Build task was started."); return; }
     if (haltedRef.current) { setNotice("Emergency stop is on. No Build task was started."); return; }
     if (props.freeOnly) { setNotice("Free-only is selected. Build has no verified free coding model for this action."); return; }
     if (props.composer?.images.length || workMedia?.images.length) { setNotice("Use Plan with Grok to review these images, then remove them before running the text-only coding task."); return; }
@@ -930,9 +1081,19 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     if (submittingBuild.current || active) return;
     submittingBuild.current = true;
     const selectedBuffer = buffersRef.current[selectedFile];
+    if (!selectedBuffer && !runtimeChoice && companion.ok !== true) {
+      submittingBuild.current = false;
+      setNotice("Runtime status could not be confirmed. Refresh status or explicitly select the intended runtime before running this task.");
+      return;
+    }
     if (!selectedBuffer && !runtimeChoice && (companion.onlineAgentIds?.length ?? 0) > 1) {
       submittingBuild.current = false;
       setNotice("Open a file on the intended computer before running this task.");
+      return;
+    }
+    if (!selectedBuffer && runtimeChoice && runtimeChoice !== "hosted" && runtimeChoice !== companion.hostedBuild?.id && !companion.onlineAgentIds?.includes(runtimeChoice)) {
+      submittingBuild.current = false;
+      setNotice("The selected runtime is no longer confirmed in the latest status. Refresh status or choose the intended runtime before running this task.");
       return;
     }
     const workspace = selectedBuffer?.workspace ?? (runtimeChoice || companion.onlineAgentIds?.[0] || "hosted");
@@ -954,7 +1115,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
     }
     if (agentId && !managed && !expectedBranch && !companion.onlineAgentIds?.includes(agentId)) {
       submittingBuild.current = false;
-      setNotice("The original computer is offline. Reconnect it before running this task.");
+      setNotice("The original computer's online status could not be confirmed. Check its connection before running this task.");
       return;
     }
     const runId = crypto.randomUUID().replaceAll("-", "");
@@ -1009,7 +1170,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       if (!mounted.current) return;
       if (!response.ok || !data.ok || !data.jobId) {
         if (data.executed || data.toolReceipts?.length || data.filesChanged?.length) {
-          const completed = data.ok === true;
+          const completed = directBuildTurnCompleted(response.ok, data);
           let sessionWarning = "";
           setBuildReceipt(data);
           if (data.sessionId) {
@@ -1021,17 +1182,17 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           if (change) setLastDiff(change);
           const alive = data.processAlive === true;
           const reused = data.reused === true;
-          setNotice(`${completed ? "Coding request completed; implementation verification is still pending." : `Coding request did not complete: ${data.error || "Completion was not confirmed"}. Recorded changes were preserved for review.`} ${sessionWarning}${data.outputComplete === false ? "Output exceeded the supported limit; review the incomplete receipt. " : ""}${data.mode || mode} mode ${reused ? "used the same running process" : data.resumed ? "resumed the last session" : "was requested"}. ${alive ? "The process is still running for this session." : ""} ${change ? `Recorded change: ${change.path}.` : "No file change was reported."}`);
-          const result = buildResultHandoff(data.filesChanged || [], data.output || "", data.operationId, { completed, error: data.error, outputComplete: data.outputComplete });
+          setNotice(`${completed ? "Coding request completed; implementation verification is still pending." : `Coding request outcome is unconfirmed${data.error ? `: ${data.error}` : "."} Recorded changes were preserved for review. Check session history before retrying.`} ${sessionWarning}${data.outputComplete === false ? "Output exceeded the supported limit; review the incomplete receipt. " : ""}${data.mode || mode} mode ${reused ? "used the same running process" : data.resumed ? "resumed the last session" : "was requested"}. ${alive ? "The process is still running for this session." : ""} ${change ? `Recorded change: ${change.path}.` : "No file change was reported."}`);
+          const result = buildResultHandoff(data.filesChanged || [], data.output || "", data.operationId, { completed: completed ? true : undefined, error: data.error, outputComplete: data.outputComplete });
           if (projectId === null && !runSource && sessionStorage.getItem(`adrian-human-return.${ownerKey}`)) props.onResult?.(result);
-          setJob({ id: "local", status: completed ? "done" : "error", output: [data.package, data.mode ? `mode ${data.mode}` : "", data.resumed ? "resumed" : "", data.forkedSessionId ? `fork ${data.forkedSessionId}` : "", data.output].filter(Boolean).join("\n") || "No textual output returned.", error: completed ? "" : data.error || "Coding request did not complete.", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+          setJob({ id: "local", status: completed ? "done" : "unconfirmed", output: [data.package, data.mode ? `mode ${data.mode}` : "", data.resumed ? "resumed" : "", data.forkedSessionId ? `fork ${data.forkedSessionId}` : "", data.output].filter(Boolean).join("\n") || "No textual output returned.", error: data.error || "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
           setResultSource(runSource);
           setPanel("agent");
           setBand("editor");
           try { localStorage.removeItem(lastJobKey); } catch { /* The hosted receipt is visible in Work. */ }
           return;
         }
-        setNotice(data.error || "The build session could not be queued.");
+        setNotice([data.error, "The task outcome could not be confirmed. Check session history before retrying."].filter(Boolean).join(" "));
         return;
       }
       ++pollSequence.current;
@@ -1055,7 +1216,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   async function planWithGrok(words = prompt, images: unknown[] = props.composer?.images ?? [], github = /^\/github(?:\s|$)/i.test(words), queued?: { context: typeof planningContext; instruction: string; onDispatch: (id: string) => boolean }) {
     if (planFlight.current || props.halted) return;
     const receipt = !queued && await props.operatorCommand?.(words);
+    if (!mounted.current || planOwner.current !== props.ownerId) return;
     if (typeof receipt === "string") { setNotice(receipt); return receipt; }
+    if (haltedRef.current) { setNotice("Emergency stop is on. No planning request was started."); return; }
     const owner = props.ownerId;
     if (props.freeOnly && !github) { setNotice("Free-only is selected. Build has no verified free coding model for this action."); return; }
     const text = github || queued ? words.trim() : withTaskFile(words);
@@ -1128,7 +1291,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       setSeparatePlan("");
       id ??= await prepareTurnId("/api/mind/turn", headers, signal);
       if (!mounted.current || planOwner.current !== owner || signal.aborted) return;
-      if (queued && (leftForeground || document.hidden || haltedRef.current || currentPlanContext.current !== queued.context || loadModeInstructions(preferenceStorage).build !== queued.instruction)) {
+      if (haltedRef.current) { setNotice("Emergency stop is on. No planning model request was started."); return; }
+      if (queued && (leftForeground || document.hidden || currentPlanContext.current !== queued.context || loadModeInstructions(preferenceStorage).build !== queued.instruction)) {
         setNotice("The planning context changed. The follow-up is held for review.");
         return;
       }
@@ -1224,24 +1388,37 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function endCodingSession() {
-    if (!sessionId) return;
+    if (!sessionId || sessionCloseFlight.current || sessionCloseReview.current) return;
+    if (submittingBuild.current) { setSessionCloseNotice("A Build task is being submitted. Wait for its outcome before requesting a session close."); return; }
+    sessionCloseFlight.current = true;
+    setSessionCloseBusy(true);
+    setSessionCloseNotice(null);
+    const generation = workScope.current.generation;
+    const requestedSession = sessionId;
+    const current = () => mounted.current && workScope.current.generation === generation && sessionRef.current === requestedSession;
     try {
-      const response = await fetch("/api/mind/build/session", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close", resumeSessionId: sessionId, expectedOwnerId: props.ownerId }) });
-      const data = (await response.json()) as { ok?: boolean; closed?: boolean; error?: string };
-      if (!response.ok || !data.ok) { setNotice(data.error || "The coding process was not closed."); return; }
-      sessionStorage.removeItem(liveKey);
-      setSessionId("");
-      setNotice(data.closed ? "The coding process for this session was closed." : "No coding process was still running.");
+      const response = await fetch("/api/mind/build/session", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "close", resumeSessionId: requestedSession, expectedOwnerId: props.ownerId }) });
+      const data: unknown = await response.json();
+      if (!current()) return;
+      if (!response.ok || !data || typeof data !== "object" || !("ok" in data) || data.ok !== true || !("sessionId" in data) || data.sessionId !== requestedSession || !("closed" in data) || typeof data.closed !== "boolean") throw new Error("Unconfirmed close response");
+      sessionCloseReview.current = true;
+      setSessionCloseNeedsReview(true);
+      setSessionCloseNotice(data.closed
+        ? "The server reports a close was requested for this coding session. Process exit is not confirmed. Keep the session reference and check the runtime before continuing."
+        : "The server did not find this session in its current registry. That does not confirm the process stopped. Keep the session reference and check the runtime before continuing.");
     } catch {
-      setNotice("The coding process could not be closed.");
+      if (!current()) return;
+      sessionCloseReview.current = true;
+      setSessionCloseNeedsReview(true);
+      setSessionCloseNotice("The close outcome is unconfirmed. The request may have reached the server; keep the session reference and check the runtime before continuing.");
+    } finally {
+      sessionCloseFlight.current = false;
+      if (mounted.current) setSessionCloseBusy(false);
     }
   }
 
   async function searchWorkspace() {
-    const result = await runFileOperation("search", undefined, undefined, { query: searchQuery });
-    setMatchTarget(result ? { workspace: result.workspace, cwd: result.cwd } : undefined);
-    setSearchMatches(result?.matches?.map((item) => item.path) || []);
-    if (result) { setPanel("editor"); setBand("editor"); }
+    if (await filePages.load("search")) { setPanel("editor"); setBand("editor"); }
   }
 
   async function restoreLatestCheckpoint() {
@@ -1280,20 +1457,44 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
   }
 
   async function submitVoice() {
+    if (voiceSubmitFlight.current || props.halted) return;
     if (props.freeOnly) { setNotice("Free-only is selected. A free Build voice task route is unavailable."); return; }
     if (branch.trim()) { setNotice("Paste the transcript into the Coding task field to check the target Git branch before running."); return; }
     if (!transcript.trim()) return;
-    if (runtimeChoice && runtimeChoice === companion.hostedBuild?.id) { setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it and submit using the selected hosted project."); return; }
-    const instructions = projects.find((project) => project.cwd === cwd)?.instructions || "";
-    const response = await fetch("/api/mind/build/voice", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ transcript, cwd, instructions, ...(runtimeChoice ? { agentId: runtimeChoice } : {}) }) });
-    const data = await response.json() as { ok?: boolean; jobId?: string; error?: string; limitation?: string };
-    if (data.jobId) {
-      ++pollSequence.current;
-      setJob({ id: data.jobId, status: "queued", output: "", error: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-      setResultSource(undefined);
-      try { localStorage.setItem(lastJobKey, data.jobId); } catch { /* The accepted job remains visible in this session. */ }
+    const voiceAgentId = runtimeChoice || ((companion.onlineAgentIds?.length === 1) ? companion.onlineAgentIds[0] : "");
+    if (runtimeChoice === "hosted" || runtimeChoice === companion.hostedBuild?.id || (!runtimeChoice && !companion.onlineAgentIds?.length)) {
+      if (prompt.trim()) { setNotice("Your current Coding task was kept. Copy the transcript into it when you are ready."); return; }
+      setPrompt(transcript.trim()); setNotice("Transcript placed in Coding task. Review it, select the intended project and runtime, then submit."); return;
     }
-    setNotice(data.ok ? data.limitation || "Voice transcript queued." : data.error || "Voice transcript was not queued.");
+    if (!voiceAgentId) { setNotice("Choose a paired PC before submitting the voice task."); return; }
+    const owner = props.ownerId;
+    const scope = draftKey;
+    const current = () => mounted.current && planOwner.current === owner && currentDraftKey.current === scope;
+    voiceSubmitFlight.current = true;
+    setVoiceSubmitting(true);
+    try {
+      const instructions = projects.find((project) => project.cwd === cwd)?.instructions || "";
+      const response = await fetch("/api/mind/build/voice", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ transcript, cwd, instructions, agentId: voiceAgentId }) });
+      const data = await response.json() as { ok?: boolean; jobId?: string; error?: string; limitation?: string; executed?: boolean };
+      if (!current()) return;
+      if (response.ok && data.ok === true && typeof data.jobId === "string" && data.jobId.trim()) {
+        ++pollSequence.current;
+        setJob({ id: data.jobId, status: "queued", output: "", error: "", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+        setResultSource(undefined);
+        try { localStorage.setItem(lastJobKey, data.jobId); } catch { /* The accepted job remains visible in this session. */ }
+        setNotice(data.limitation || "Voice transcript queued.");
+      } else if (data.ok === false && !data.jobId && data.executed === false) {
+        setNotice(data.error || "Voice transcript was not executed.");
+      } else {
+        const detail = data.ok === false && typeof data.error === "string" && data.error.trim() ? `${data.error.trim()} ` : "";
+        setNotice(`${detail}Could not confirm the voice task outcome. Check Build history before retrying; your transcript was kept.`);
+      }
+    } catch {
+      if (current()) setNotice("Could not confirm the voice task outcome. Check Build history before retrying; your transcript was kept.");
+    } finally {
+      voiceSubmitFlight.current = false;
+      if (mounted.current) setVoiceSubmitting(false);
+    }
   }
 
   async function saveProvider() {
@@ -1306,15 +1507,21 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
 
   function speakResult() {
     const text = assistantText || job?.output || "";
-    if (!text) { setNotice("There is no Build result to read aloud yet."); return; }
+    if (!text.trim()) { setNotice("There is no Build result to read yet."); return; }
     if (props.onSpeak) { props.onSpeak(text.slice(0, 1_000)); return; }
-    if (typeof window === "undefined" || !window.speechSynthesis) { setNotice("Speech output is not available in this browser."); return; }
-   window.speechSynthesis.cancel();
+    if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") { setNotice("Speech output is not available in this browser."); return; }
+    const generation = ++buildSpeechGeneration.current;
+    window.speechSynthesis.cancel();
     window.dispatchEvent(new Event("adrian-one-voice"));
-   const utterance = new SpeechSynthesisUtterance(text.slice(0, 1_000));
-    const pace = preferenceStorage.getItem("adrian-speak-rate");
-    utterance.rate = pace === "slow" ? 0.85 : pace === "brisk" ? 1.15 : 1;
-    window.speechSynthesis.speak(utterance);
+    const utterance = new SpeechSynthesisUtterance(text.slice(0, 1_000));
+    utterance.rate = readSavedSpeechPace(preferenceStorage);
+    utterance.onerror = () => { if (mounted.current && buildSpeechGeneration.current === generation) setNotice("Browser speech did not finish. The Build result is still available as text."); };
+    try {
+      window.speechSynthesis.speak(utterance);
+      setNotice(text.length > 1_000 ? "Starting browser speech for the first 1,000 characters of the result." : "Starting browser speech for the Build result.");
+    } catch {
+      setNotice("Browser speech could not start. The Build result is still available as text.");
+    }
   }
 
   return (
@@ -1337,8 +1544,8 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
       <section className={`intelligence-group flex flex-wrap items-center gap-3 ${online ? "border-success/40" : "border-warning/40"}`} aria-label="Status" hidden={band !== "actions"}>
         <h3 className="w-full">Status</h3>
         {online ? <Activity className="size-5 text-success" aria-hidden="true" /> : <WifiOff className="size-5 text-warning" aria-hidden="true" />}
-        <p className="min-w-0 flex-1 text-sm">{online ? (companion.detail || "Paired computer connected.") : "No paired Build agent is online. Account files are available in the editor."}</p>
-        <span className="rounded-full border border-line px-2 py-1 text-xs">{online ? "Ready to queue" : "Account file editor"}</span>
+        <p className="min-w-0 flex-1 text-sm">{companionStatus.detail}</p>
+        <span className="rounded-full border border-line px-2 py-1 text-xs">{companionStatus.badge}</span>
       </section>
 
       <nav className="intelligence-group" aria-label="Build sections">
@@ -1515,28 +1722,30 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           <summary className="min-h-10 cursor-pointer text-sm font-semibold">Workspace and advanced controls</summary>
           <label className="mt-3 flex flex-col gap-1 text-sm">Execution runtime
             <select aria-label="Execution runtime" value={runtimeChoice} disabled={fileBusy || active} onChange={event => {
-              const next = event.target.value; setRuntimeChoice(next); setSelectedFile(""); setListingTarget(undefined); setWorkspaceFiles([]); setSearchMatches([]);
+              const next = event.target.value; filePageScope.current = { key: "invalidated" }; setRuntimeChoice(next); setSelectedFile("");
               setCwd(next === companion.hostedBuild?.id && projectId ? "project:" + projectId : "");
             }} className="min-h-11 rounded-panel border border-line bg-transparent px-2">
               <option value="">Current workspace / runtime default</option>
               <option value="hosted">Account files / local development</option>
+              {runtimeChoice && runtimeChoice !== "hosted" && runtimeChoice !== companion.hostedBuild?.id && !companion.onlineAgentIds?.includes(runtimeChoice) && <option value={runtimeChoice} disabled>Selected runtime {runtimeChoice} · status unconfirmed</option>}
               {(companion.agents ?? []).filter(agent => companion.onlineAgentIds?.includes(agent.id)).map(agent => <option key={agent.id} value={agent.id}>{agent.label} · paired PC</option>)}
               {companion.hostedBuild && <option value={companion.hostedBuild.id} disabled={!projectId || !companion.hostedBuild.ready}>Isolated hosted Build worker {companion.hostedBuild.ready ? "· ready" : "· unavailable"}</option>}
             </select>
           </label>
-          <p className="text-xs text-muted">{companion.hostedBuild ? "Hosted execution uses a separate project-isolated worker. Account files and runner files are distinct." : "No dedicated hosted coding worker is configured for this account."}</p>
-          <div className="mt-3 flex gap-2"><input value={cwd} readOnly={Boolean(runtimeChoice && runtimeChoice === companion.hostedBuild?.id)} onChange={(event) => setCwd(event.target.value)} placeholder={projectId ? "Optional approved PC path; blank opens saved project files" : "Optional local path, or leave blank for the hosted workspace"} className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Approved workspace path" /><button type="button" disabled={fileBusy} onClick={() => void browseWorkspace()} className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm disabled:opacity-50"><FolderOpen className="size-4" />{fileBusy ? "Loading…" : "Browse"}</button></div>
+          <p className="text-xs text-muted">{companion.ok === undefined ? "Checking hosted worker status…" : companion.ok !== true ? "Hosted worker status could not be confirmed." : companion.hostedBuild ? "Hosted execution uses a separate project-isolated worker. Account files and runner files are distinct." : "No dedicated hosted coding worker was reported at the last check."}</p>
+          <div className="mt-3 flex gap-2"><input value={cwd} readOnly={Boolean(runtimeChoice && runtimeChoice === companion.hostedBuild?.id)} onChange={(event) => { filePageScope.current = { key: "invalidated" }; setCwd(event.target.value); }} placeholder={projectId ? "Optional approved PC path; blank opens saved project files" : "Optional local path, or leave blank for the hosted workspace"} className="min-h-11 min-w-0 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Approved workspace path" /><button type="button" disabled={fileBusy} onClick={() => void browseWorkspace()} className="inline-flex min-h-11 items-center gap-2 rounded-panel border border-line px-3 text-sm disabled:opacity-50"><FolderOpen className="size-4" />{fileBusy ? "Loading…" : "Browse"}</button></div>
           <div className="mt-3 flex flex-wrap gap-2">
-          <input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search approved workspace" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Workspace search" />
-          <button type="button" disabled={fileBusy || !searchQuery.trim()} onClick={() => void searchWorkspace()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Search</button>
+          <input value={filePages.query} onChange={(event) => filePages.changeQuery(event.target.value)} placeholder="Search approved workspace" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Workspace search" />
+          <button type="button" disabled={fileBusy || !filePages.query.trim()} onClick={() => void searchWorkspace()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Search</button>
+          {filePages.notice && <p role="status" className="w-full text-sm">{filePages.notice}</p>}
           <button type="button" disabled={!cwd.trim()} onClick={() => void registerProject()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Register workspace</button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
           <input value={transcript} onChange={(event) => setTranscript(event.target.value)} placeholder="Dictate or paste an Adrian Speak transcript" className="min-h-11 min-w-40 flex-1 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Voice transcript" />
-          <button type="button" disabled={!transcript.trim()} onClick={() => void submitVoice()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Send transcript</button>
+          <button type="button" disabled={!transcript.trim() || voiceSubmitting || props.halted} onClick={() => void submitVoice()} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{voiceSubmitting ? "Sending transcript…" : "Send transcript"}</button>
           <button type="button" onClick={speakResult} className="min-h-11 rounded-panel border border-line px-3 text-sm">Read result</button>
           <button type="button" disabled={!prompt.trim()} onClick={() => props.onDiscuss?.(prompt)} className="min-h-11 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discuss in Intelligence</button>
-          <button type="button" onClick={() => props.onResult?.(buildResultHandoff(buildReceipt?.filesChanged?.length ? buildReceipt.filesChanged : lastDiff ? [lastDiff] : [], job?.output || notice || prompt || "Build has no result yet.", buildReceipt?.operationId, { completed: job?.status === "done", error: job?.error, outputComplete: buildReceipt?.outputComplete }))} className="min-h-11 rounded-panel border border-line px-3 text-sm">Save result in Intelligence</button>
+          <button type="button" onClick={() => props.onResult?.(buildResultHandoff(buildReceipt?.filesChanged?.length ? buildReceipt.filesChanged : lastDiff ? [lastDiff] : [], job?.output || "", buildReceipt?.operationId, { completed: buildHandoffCompleted(job?.status), error: job?.error, outputComplete: buildReceipt?.outputComplete }))} className="min-h-11 rounded-panel border border-line px-3 text-sm">Save result in Intelligence</button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
           <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Grok" className="min-h-11 w-40 rounded-panel border border-line bg-transparent px-3 text-sm outline-none focus:border-accent" aria-label="Build model" />
@@ -1573,7 +1782,7 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
         <div className="build-panel-grid grid gap-4">
           <nav className="dense-card h-fit space-y-1" aria-label="Build panels">
             {(["agent", "timeline", "changes", "editor", "terminal", "browser", "capabilities"] as const).map((item) => (
-              <button key={item} type="button" onClick={() => item === "browser" ? void openCodingBrowser() : setPanel(item)} className={`flex min-h-11 w-full items-center justify-between rounded-panel px-3 text-left text-sm ${panel === item ? "bg-accent text-accent-ink" : "text-muted hover:bg-white/5"}`}>
+              <button key={item} type="button" onClick={() => setPanel(item)} className={`flex min-h-11 w-full items-center justify-between rounded-panel px-3 text-left text-sm ${panel === item ? "bg-accent text-accent-ink" : "text-muted hover:bg-white/5"}`}>
                 <span className="flex items-center gap-2">{item === "agent" ? <Activity className="size-4" /> : item === "changes" ? <FileDiff className="size-4" /> : item === "editor" ? <Code2 className="size-4" /> : <Terminal className="size-4" />}{{ agent: "Task", timeline: "Steps", changes: "Changes", editor: "Files", terminal: "Terminal", browser: "Preview", capabilities: "Status" }[item]}</span>
                 {item === "changes" && changedFiles.length ? <span>{changedFiles.length}</span> : null}
               </button>
@@ -1582,9 +1791,9 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
           <section className="dense-card min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div><p className="text-xs uppercase tracking-[0.18em] text-muted">Build panel</p><h3 className="font-semibold">{panel === "agent" ? "Agent output" : panel === "timeline" ? "Execution timeline" : panel === "changes" ? "File-change review" : panel === "editor" ? "Code editor" : panel === "terminal" ? "Integrated terminal" : panel === "browser" ? "Coding browser" : "Capability inventory"}</h3></div>
-              {active ? <Square className="size-4 animate-pulse text-warning" aria-label="Task active" /> : <ShieldCheck className="size-5 text-success" aria-label="Task settled" />}
+              <span data-testid="work-task-status" className={`text-xs ${taskStatus.tone === "success" ? "text-success" : taskStatus.tone === "active" || taskStatus.tone === "attention" ? "text-warning" : "text-muted"}`}>{taskStatus.label}</span>
             </div>
-            {panel === "browser" ? <div className="space-y-2"><BrowserEnvironments /><p className="text-sm text-muted" role="status">{browserNotice || "The coding browser uses the in-repo package and the saved Grok key. It does not ask for a separate login."}</p>{browserFrame ? <><button type="button" className="min-h-11 rounded-panel border border-line px-3" onClick={() => void closeCodingBrowser()}>Close coding browser</button><iframe title="Coding browser" src={browserFrame} className="h-[32rem] w-full rounded-panel border border-line bg-black" /></> : null}</div> : null}
+            {panel === "browser" ? <div className="space-y-2"><BrowserEnvironments /><p className="text-sm text-muted" role="status">{browserNotice || "The coding browser uses the in-repo package and the saved Grok key. Starting it is a separate action."}</p><div className="flex flex-wrap gap-2"><button type="button" disabled={browserBusy} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void checkCodingBrowser()}>Check coding browser status</button>{browserFrame ? <button type="button" disabled={browserBusy || browserNeedsReview} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void closeCodingBrowser()}>Close coding browser</button> : <button type="button" disabled={browserBusy || browserNeedsReview || props.halted} className="min-h-11 rounded-panel border border-line px-3 disabled:opacity-50" onClick={() => void openCodingBrowser()}>Start coding browser</button>}</div>{browserNeedsReview ? <button type="button" disabled={browserBusy} onClick={() => { browserReview.current = false; setBrowserNeedsReview(false); setBrowserNotice("The previous browser action remains unconfirmed. Acknowledgement does not stop or reconcile a process; check the local runtime before continuing."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the browser outcome is unconfirmed</button> : null}{browserFrame ? <iframe title="Coding browser" src={browserFrame} className="h-[32rem] w-full rounded-panel border border-line bg-black" /> : null}</div> : null}
             {panel === "agent" ? <>
               {buildReceipt?.verifiedBranch && <p className="text-xs text-muted">Git branch verified before dispatch · {buildReceipt.verifiedBranch}</p>}
               {buildReceipt ? <details className="rounded-panel border border-line p-3 text-sm"><summary className="cursor-pointer font-semibold">Execution receipt · implementation unverified</summary><p className="mt-2 break-all text-xs text-muted">Operation: {buildReceipt.operationId || "not supplied"}</p><p className="text-xs text-muted">Builder instruction version: {buildReceipt.verification?.builderInstructionDigest || "not reported"}</p><ul className="mt-2 space-y-1">{buildReceipt.verification?.checks.map(check => <li key={check.id}>{check.id.replaceAll("_", " ")}: {check.status.replaceAll("_", " ")}</li>)}{buildReceipt.skillReceipts?.map(receipt => <li key={receipt.skillId}>{receipt.skillId} · version {receipt.version}: {skillReceiptSummary(receipt)}</li>)}{buildReceipt.toolReceipts?.map((receipt, index) => <li key={index}>{receipt.method}{receipt.path ? ` · ${receipt.path}` : ""}: {receipt.status.replaceAll("_", " ")}{receipt.detail ? ` — ${receipt.detail}` : ""}</li>)}</ul><p className="mt-2 text-xs text-muted">{buildReceipt.fileReviewScope}</p>{buildReceipt.fileReviewWarnings?.map((warning, index) => <p key={index} className="text-xs text-warning">{warning}</p>)}<p className="mt-2 text-xs text-muted">Provider statements are not independent test evidence. Review the changed files and run the required checks before accepting the implementation.</p></details> : null}
@@ -1599,19 +1808,23 @@ function BuildWorkspaceSession(props: BuildWorkspaceProps & { projectId: string 
                 <BuildArtifactLink artifact={buildReceipt.artifact} runId={job.id} projectId={projectId} />
                 <a href={buildRunPath(projectId, job.id)} className="block min-h-11 underline">Open saved Build result</a>
               </div>}
-              {sessionId ? <button type="button" onClick={() => void endCodingSession()} className="min-h-10 rounded-panel border border-line px-3 text-sm">End coding session</button> : null}
+              {sessionId ? <div className="space-y-2"><p className="break-all text-xs text-muted">Coding session reference: {sessionId}</p><button type="button" disabled={sessionCloseBusy || sessionCloseNeedsReview} onClick={() => void endCodingSession()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{sessionCloseBusy ? "Requesting close…" : "End coding session"}</button></div> : null}
+              {sessionCloseNotice ? <p role="status" className="break-words text-sm text-warning">{sessionCloseNotice}</p> : null}
+              {sessionCloseNeedsReview ? <button type="button" disabled={sessionCloseBusy} onClick={() => { sessionCloseReview.current = false; setSessionCloseNeedsReview(false); setSessionCloseNotice("The previous close outcome remains unconfirmed. Check the runtime before continuing Build or requesting another close; acknowledgement does not stop or reconcile the process."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the close outcome is unconfirmed</button> : null}
               {job?.error ? <p className="text-sm text-danger" role="alert">{job.error}</p> : null}
             </> : null}
             {panel === "timeline" && (events.length ? <div className="max-h-96 overflow-auto"><RunActivity label="Build execution activity" rows={events.map(item => ({
               id: item.id, label: eventLabel(item), detail: updateText(item).slice(0, 240), meta: new Date(item.createdAt).toLocaleTimeString(),
             }))} /></div> : <p className="text-sm text-muted">No events yet.</p>)}
-            {panel === "changes" ? <GitReview report={gitReport} busy={fileBusy} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
-            {panel === "changes" ? <div className="space-y-2">{changedFiles.map((path) => <div key={path} className="rounded-panel border border-line p-3 text-sm"><FileDiff className="mr-2 inline size-4 text-accent" />{path}<span className="ml-2 text-xs text-muted">written by ACP</span></div>)}{(buildReceipt?.filesChanged || []).filter(change => change.path !== lastDiff?.path).map(change => <details key={change.path} className="rounded-panel border border-line p-3 text-xs"><summary>{change.path} · verified local change</summary><p className="mt-2 whitespace-pre-wrap text-danger">{change.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{change.after}</p></details>)}{lastDiff ? <div className="rounded-panel border border-line p-3 text-xs"><p className="font-semibold">Reviewed save: {lastDiff.path}</p><p className="mt-2 whitespace-pre-wrap text-danger">{lastDiff.before}</p><hr className="my-2 border-line" /><p className="whitespace-pre-wrap text-success">{lastDiff.after}</p></div> : null}{!changedFiles.length && !lastDiff ? <p className="text-sm text-muted">No file-write events have been reported for this session.</p> : null}<p className="text-xs text-muted">Reviewed file saves return before/after content for bounded change review.</p></div> : null}
+            {panel === "changes" && fileNotice ? <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p> : null}
+            {panel === "changes" ? <GitReview report={gitReport?.generation === workScope.current.generation ? gitReport.report : null} busy={fileBusy} needsReview={gitNeedsReview} onAcknowledge={() => { gitReviewRequired.current = false; setGitNeedsReview(false); setFileNotice("The previous Git mutation outcome is still unconfirmed. Review Git before repeating an action."); }} onRead={() => void readGit(false)} onInit={() => void readGit(true)} onCommit={(message) => void commitGit(message)} onBranch={(name) => void branchGit(name)} onOpen={(path) => { setPanel("editor"); void openFile(path, { workspace: "hosted" }); }} /> : null}
+            {panel === "changes" ? <WorkChangeReview key={`${props.ownerId}:${projectId ?? "no-project"}:${job?.id ?? "no-job"}`} events={changedFiles} receipt={buildReceipt?.filesChanged ?? []} save={lastDiff} /> : null}
             {panel === "changes" ? <button type="button" className="min-h-11 rounded-panel border border-line px-3 text-sm" onClick={() => void restoreLatestCheckpoint()}>Restore last checkpoint</button> : null}
+            {panel === "editor" ? <WorkFilePageControls key={filePageKey} pages={filePages} onOpen={(path, target) => void openFile(path, target)} /> : null}
             {panel === "editor" ? <CodeIde ownerId={props.ownerId} projectId={projectId} bufferSource={buffers[selectedFile] ? { ...buffers[selectedFile], text: editorText } : undefined} relatedFiles={buffers[selectedFile] ? knownCodeFilesFor(buffers[selectedFile], { target: listingTarget, files: workspaceFiles }, Object.values(buffers)) : []} onOpenRelated={openRelatedFile} files={workspaceFiles} matches={searchMatches} tabs={tabs.map((id) => ({ id, path: buffers[id]?.path || "", workspace: buffers[id]?.workspace || "", cwd: buffers[id]?.cwd }))} dirty={dirtyTabs} selectedId={selectedFile} selected={buffers[selectedFile]?.path || ""} text={editorText} selection={buffers[selectedFile]?.selection} onSelectionChange={(selection) => setBuffers((prev) => prev[selectedFile] && (prev[selectedFile].selection?.anchor !== selection.anchor || prev[selectedFile].selection?.head !== selection.head) ? { ...prev, [selectedFile]: { ...prev[selectedFile], selection } } : prev)} busy={fileBusy} notice={fileNotice} newName={newFileName} onNewName={setNewFileName} onCreate={() => void createFile()} onOpen={(path) => void openFile(path, listingTarget)} onOpenMatch={(path) => void openFile(path, matchTarget)} onSelectTab={setSelectedFile} onCloseTab={closeTab} onChange={(value) => setBuffers((prev) => prev[selectedFile] ? { ...prev, [selectedFile]: { ...prev[selectedFile], draft: value } } : prev)} onCheck={() => void checkFileState()} onSave={() => void saveFile()} /> : null}
             {panel === "capabilities" ? <div className="space-y-2">{capabilities.map((item) => <div key={item.id} className="rounded-panel border border-line p-3 text-sm"><div className="flex items-center justify-between gap-2"><span className="font-medium">{item.label}</span><span className="text-xs text-muted">{item.status.replaceAll("_", " ")}</span></div><p className="mt-1 text-xs text-muted">{item.evidence}</p></div>)}{!capabilities.length ? <p className="text-sm text-muted">Capability inventory has not loaded.</p> : null}<div className="rounded-panel border border-line p-3 text-xs text-muted"><p>Projects: {storageError || projects.map((project) => project.label).join(", ") || "none"}</p><p>Sessions: {storageError || sessions.map((session) => session.name).join(", ") || "none"}</p><p>Providers: {storageError || providers.map((provider) => `${provider.model}${provider.hasKey ? " (key stored)" : ""} · ${provider.runtimeUse}`).join(", ") || "none"}</p></div></div> : null}
             {panel === "capabilities" ? <KimiPhase4Panel initializeResponse={null} updates={events} /> : null}
-            {panel === "terminal" ? <div className="space-y-3"><input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Requesting…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · hosted workspace</p> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
+            {panel === "terminal" ? <div className="space-y-3">{fileNotice && <p role="status" className="rounded-panel border border-line p-3 text-sm">{fileNotice}</p>}{terminalGate && <WorkTerminalRecovery record={terminalGate} onAcknowledge={() => { if (terminalRecoveryRegistry.acknowledge(ownerKey, terminalGate.lease)) { setTerminalNeedsReview(false); setFileNotice("Acknowledged locally. The runtime outcome remains unconfirmed."); } }} />}<input value={terminalCommand} onChange={(event) => setTerminalCommand(event.target.value)} placeholder="Command requiring explicit approval" className="min-h-11 w-full rounded-panel border border-line bg-transparent px-3 font-mono text-sm outline-none focus:border-accent" aria-label="Terminal command" /><div className="flex flex-wrap gap-2"><button type="button" disabled={terminalBusy || terminalNeedsReview || Boolean(terminalGate) || Boolean(terminalApproval) || !terminalCommand.trim()} onClick={() => void requestTerminalApproval()} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">{terminalBusy ? "Working…" : "Request approval"}</button>{terminalApproval ? <button type="button" disabled={terminalBusy || terminalApproval.scopeGeneration !== workScope.current.generation} onClick={() => void approveTerminal()} className="min-h-10 rounded-panel bg-accent px-3 text-sm font-semibold text-accent-ink disabled:opacity-50">Approve exact command</button> : null}{terminalApproval ? <button type="button" disabled={terminalBusy} onClick={() => { terminalRecoveryRegistry.review(ownerKey, terminalApproval.gateLease, "The approval was discarded from this view and may remain pending."); setTerminalApproval(null); setFileNotice("Approval discarded from this view. It may remain pending until it expires; check pending approvals before requesting another."); }} className="min-h-10 rounded-panel border border-line px-3 text-sm disabled:opacity-50">Discard from view</button> : null}</div>{terminalApproval ? <p className="rounded-panel border border-warning/40 bg-warning/10 p-3 text-xs">Pending approval: <code>{terminalApproval.command}</code>{terminalApproval.expiresAt ? ` · expires ${terminalApproval.expiresAt}` : ""} · {terminalApproval.hosted ? "hosted workspace" : "paired computer"}{terminalApproval.scopeGeneration !== workScope.current.generation ? " · Work project changed; discard locally and check pending approvals before requesting another." : ""}</p> : null}{terminalReference ? <p className="break-all text-xs text-muted">Last submitted approval reference: {terminalReference.id} · {terminalReference.hosted ? "hosted workspace" : "paired computer"} · <code>{terminalReference.command}</code>. Keep this reference when checking history or asking for support.</p> : null}{terminalNeedsReview && !terminalGate ? <button type="button" disabled={terminalBusy} onClick={() => { setTerminalNeedsReview(false); setFileNotice("The previous outcome is still unconfirmed. Check its reference before issuing the command again."); }} className="min-h-11 rounded-panel border border-warning px-3 text-sm">I understand the outcome is unconfirmed</button> : null}<div className="min-h-40 whitespace-pre-wrap rounded-panel border border-line bg-black/20 p-4 font-mono text-xs text-muted">{terminalOutput || (deniedTerminals ? `${deniedTerminals} ACP terminal request${deniedTerminals === 1 ? "" : "s"} denied by the agent safety policy.` : "No approved terminal output yet.")}</div><p className="text-xs text-muted">The exact command runs only after you approve it. A signed-in account needs an isolated execution runtime or an approved paired PC; saved project files are not a terminal runtime. Dangerous commands are refused by the server even after approval. {terminalHistory.map((item) => `${item.ok ? "ok" : "failed"}: ${item.command}`).join(" · ")}</p></div> : null}
           </section>
         </div>
       </section>

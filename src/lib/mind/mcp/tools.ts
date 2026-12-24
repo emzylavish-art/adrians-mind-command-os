@@ -1,4 +1,5 @@
 import type { CircuitRegistry } from "../integration-resilience.ts";
+import { readCappedBody } from "./http-body.ts";
 
 /**
  * Built-in MCP tool handlers for Adrian's Mind.
@@ -16,8 +17,63 @@ export type NotionFetch = (url: string, init?: RequestInit) => Promise<{
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
+  text?: () => Promise<string>;
+  body?: { getReader: () => ReadableStreamDefaultReader<Uint8Array> } | null;
   headers?: { get(name: string): string | null };
 }>;
+
+const MAX_NOTION_RESPONSE_BYTES = 2_000_000;
+const MAX_PAIRED_PC_RESPONSE_BYTES = 64_000;
+
+async function readPairedPcJson(response: Awaited<ReturnType<NotionFetch>>): Promise<{ ok: true; body: unknown } | { ok: false }> {
+  // Legacy injected transports used by tests expose json() without a Fetch body.
+  if (response.body === undefined) {
+    try { return { ok: true, body: await response.json() }; }
+    catch { return { ok: false }; }
+  }
+  const capped = await readCappedBody({
+    headers: response.headers ?? { get: () => null },
+    body: response.body,
+    text: () => response.text ? response.text() : response.json().then(value => JSON.stringify(value)),
+  }, MAX_PAIRED_PC_RESPONSE_BYTES);
+  if (!capped.ok) return { ok: false };
+  try { return { ok: true, body: JSON.parse(capped.text) as unknown }; }
+  catch { return { ok: false }; }
+}
+
+async function readBoundedNotionJson(response: Awaited<ReturnType<NotionFetch>>): Promise<unknown> {
+  const reader = response.body?.getReader();
+  const length = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(length) && length > MAX_NOTION_RESPONSE_BYTES) {
+    if (reader) void reader.cancel().catch(() => undefined);
+    throw new Error("Notion response exceeded the configured size limit.");
+  }
+  if (!reader) {
+    if (response.text) {
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > MAX_NOTION_RESPONSE_BYTES) throw new Error("Notion response exceeded the configured size limit.");
+      return JSON.parse(text) as unknown;
+    }
+    return response.json();
+  }
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_NOTION_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Notion response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
+}
 
 const NOTION_VERSION = "2022-06-28";
 
@@ -71,11 +127,12 @@ async function notionApi(
   circuit?: { registry: CircuitRegistry; key: string },
 ): Promise<{ ok: true; body: unknown } | { ok: false; text: string }> {
   let response: Awaited<ReturnType<NotionFetch>>;
+  const requestSignal = init.signal ?? AbortSignal.timeout(15_000);
   try {
     response = await fetchImpl(`https://api.notion.com/v1${path}`, {
       ...init,
       redirect: "error",
-      signal: init.signal ?? AbortSignal.timeout(15_000),
+      signal: requestSignal,
       headers: {
         Authorization: `Bearer ${token}`,
         "Notion-Version": NOTION_VERSION,
@@ -87,7 +144,25 @@ async function notionApi(
     if (circuit) circuit.registry.failure(circuit.key, { status: null });
     return { ok: false, text: "Notion could not be reached. Nothing was changed." };
   }
-  const body = await response.json().catch(() => null);
+  let body: unknown = null;
+  let bodyTimedOut = false;
+  let bodyTooLarge = false;
+  try {
+    body = await readBoundedNotionJson(response);
+  } catch (caught) {
+    bodyTimedOut = response.ok && ((caught instanceof Error && caught.name === "TimeoutError") ||
+      (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError"));
+    bodyTooLarge = caught instanceof Error && caught.message.includes("Notion response exceeded the configured size limit");
+  }
+  if (bodyTimedOut) {
+    // The 2xx status arrived but our own 15 s deadline aborted the body read.
+    if (circuit) circuit.registry.failure(circuit.key, { status: null });
+    return { ok: false, text: "Notion could not be reached. Nothing was changed." };
+  }
+  if (bodyTooLarge && response.ok) {
+    if (circuit) circuit.registry.success(circuit.key);
+    return { ok: false, text: "Notion returned an oversized response. Nothing was changed." };
+  }
   if (!response.ok) {
     if (circuit) {
       if (response.status === 429 || response.status >= 500 || response.status === 408) {
@@ -112,6 +187,7 @@ export async function notionReadPage(input: {
   fetch?: NotionFetch;
   circuits?: CircuitRegistry;
   circuitKey?: string;
+  signal?: AbortSignal;
 }): Promise<ToolResult> {
   const token = input.token ?? await resolveNotionTokenPersistent(input.ownerId);
   if (!token) {
@@ -138,7 +214,7 @@ export async function notionReadPage(input: {
   }
   const circuit = circuits ? { registry: circuits, key: circuitKey } : undefined;
   const fetchImpl = input.fetch ?? (globalThis.fetch as NotionFetch);
-  const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET" }, circuit);
+  const blocks = await notionApi(fetchImpl, token, `/blocks/${pageId}/children?page_size=50`, { method: "GET", signal: input.signal }, circuit);
   if (!blocks.ok) return { ok: false, status: "error", text: blocks.text };
   const body = blocks.body as { results?: unknown; has_more?: unknown } | null;
   if (!body || !Array.isArray(body.results)) {
@@ -342,7 +418,14 @@ export async function pcRunShell(input: {
   } catch {
     return { ok: false, status: "error", text: "No paired PC online. The pairing endpoint could not be reached. Nothing ran." };
   }
-  const body = await response.json().catch(() => null);
+  const parsed = await readPairedPcJson(response);
+  if (!parsed.ok) {
+    return { ok: false, status: "error", text: response.ok
+      ? "Paired PC returned an unreadable or oversized result. The command outcome is unconfirmed; nothing was treated as complete."
+      : `Paired PC returned HTTP ${response.status} with an unreadable result. The command outcome is unconfirmed.`,
+      data: { outcome: "unknown" } };
+  }
+  const body = parsed.body;
   if (!response.ok) {
     const message =
       body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string"

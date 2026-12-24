@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Gmail successful response bodies must remain outages when body consumption normalizes an effective request timeout abort into another error type.",
+  "constraints": "Preserve the per-owner Gmail circuit, bounded request deadlines, unknown send outcome semantics, no automatic send replay, and answered-response settlement for non-timeout malformed bodies.",
+  "sourceOfTruth": "src/lib/mind/fleet-gmail.ts; src/lib/mind/fleet-gmail.test.ts; docs/integrations/resilience.md.",
+  "scope": "Retain each Gmail request's effective signal through response body parsing and classify normalized TimeoutError abort reasons as null-status breaker failures for profile, mailbox listing/detail, and send receipt reads.",
+  "acceptanceCriteria": [
+    "A normalized successful send-receipt body timeout reopens a half-open Gmail breaker while reporting unknown outcome and never replaying the send.",
+    "A normalized successful Gmail read body timeout reopens a half-open breaker and does not report an incomplete read as complete.",
+    "Existing behavior for ordinary non-timeout malformed 2xx bodies remains answered; focused tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "Gmail request helpers compose the optional caller signal with existing request deadlines and associate each response with its effective signal. Body-read settlement now treats a direct TimeoutError or a normalized error whose request signal has a TimeoutError reason as an outage. Regression coverage proves half-open send/read breaker reopening, unknown delivery state, no replay, and incomplete-read honesty.",
+    "files": [
+      "src/lib/mind/fleet-gmail.ts",
+      "src/lib/mind/fleet-gmail.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/fleet-gmail.test.ts -> 14 pass, 0 fail",
+    "Pre-fix proof: removing effective-signal TimeoutError classification makes the normalized send receipt and read body regression cases fail.",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "A timed-out receipt cannot prove whether Gmail accepted the email, so the result remains unknown and is never automatically replayed. Non-timeout body defects preserve existing answered-response handling."
+}

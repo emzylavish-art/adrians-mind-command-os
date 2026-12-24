@@ -15,16 +15,20 @@ function decodeBase64(b64: string): Uint8Array {
 export class SharedAudioOutput {
   private ctx: AudioContext | null = null;
   private sources: AudioBufferSourceNode[] = [];
+  private pcmFinishes = new Map<AudioBufferSourceNode, () => void>();
   private stopped = false;
   private outputGain: GainNode | null = null;
   private outputVolume = 1;
   private pcmRate = 1;
+  private readAloudRate: number | null = null;
   private nextChunkAt = 0;
   private generation = 0;
-  private playing = false;
   private onEnded: (() => void) | null = null;
   private htmlAudio: HTMLAudioElement | null = null;
   private htmlFinish: (() => void) | null = null;
+  private htmlStopFailed: (() => void) | null = null;
+  private htmlUrl: string | null = null;
+  private htmlShutdownUnconfirmed = false;
   private clockListeners = new Set<(clock: { playing: boolean; current: number; duration: number }) => void>();
 
   onClock(listener: (clock: { playing: boolean; current: number; duration: number }) => void): () => void {
@@ -36,7 +40,7 @@ export class SharedAudioOutput {
   private clock() {
     const audio = this.htmlAudio;
     const duration = audio && Number.isFinite(audio.duration) ? audio.duration : 0;
-    return { playing: this.playing, current: audio?.currentTime ?? 0, duration };
+    return { playing: this.isPlaying, current: audio?.currentTime ?? 0, duration };
   }
 
   private emitClock() {
@@ -45,7 +49,11 @@ export class SharedAudioOutput {
   }
 
   get isPlaying() {
-    return this.playing;
+    return this.sources.length > 0 || this.htmlAudio !== null;
+  }
+
+  get recordedAudioShutdownUnconfirmed() {
+    return this.htmlShutdownUnconfirmed;
   }
 
   setEndedListener(listener: (() => void) | null) {
@@ -56,9 +64,39 @@ export class SharedAudioOutput {
     if (Number.isFinite(rate)) this.pcmRate = Math.max(0.7, Math.min(1.5, rate));
   }
 
+  /** A temporary playback choice, separate from the account-owned voice settings. */
+  setReadAloudRate(rate: number | null, fallback = 1): boolean {
+    if (rate !== null && (!Number.isFinite(rate) || rate < 0.75 || rate > 3)) return false;
+    if (!Number.isFinite(fallback) || fallback < 0.75 || fallback > 3) return false;
+    if (this.htmlAudio) {
+      const audio = this.htmlAudio;
+      let previous: number | undefined;
+      try {
+        previous = audio.playbackRate;
+        const next = rate ?? fallback;
+        audio.playbackRate = next;
+        if (!Number.isFinite(audio.playbackRate) || Math.abs(audio.playbackRate - next) > 0.0001) throw new Error("Playback speed was not accepted");
+      } catch {
+        if (previous !== undefined && Number.isFinite(previous)) {
+          try { audio.playbackRate = previous; } catch { /* Current playback speed remains unconfirmed. */ }
+        }
+        return false;
+      }
+    }
+    this.readAloudRate = rate;
+    return true;
+  }
+
+  clearReadAloudRate() { this.readAloudRate = null; }
+
+  getReadAloudRate(fallback = 1): number {
+    return this.readAloudRate ?? fallback;
+  }
+
   setOutputVolume(level: number) {
     if (!Number.isFinite(level)) return;
-    this.outputVolume = Math.max(0, Math.min(1, level));
+    // Do not restore audible output while a detached player still needs cleanup.
+    this.outputVolume = this.htmlShutdownUnconfirmed ? 0 : Math.max(0, Math.min(1, level));
     if (this.outputGain) this.outputGain.gain.value = this.outputVolume;
     if (this.htmlAudio) this.htmlAudio.volume = this.outputVolume;
   }
@@ -86,15 +124,20 @@ export class SharedAudioOutput {
     this.stopped = true;
     this.generation++;
     this.nextChunkAt = 0;
-    this.playing = false;
     for (const source of this.sources) {
+      const finish = this.pcmFinishes.get(source);
       try {
         source.stop();
       } catch {
-        /* already stopped */
+        /* already stopped or unable to signal completion */
+      } finally {
+        try { source.disconnect(); } catch { /* already disconnected */ }
+        finish?.();
+        this.pcmFinishes.delete(source);
       }
     }
     this.sources = [];
+    this.emitClock();
   }
 
   async playPcm16Base64(b64: string, format: PcmFormat = { sampleRate: 24000 }) {
@@ -119,19 +162,27 @@ export class SharedAudioOutput {
     source.playbackRate.value = this.pcmRate;
     source.connect(this.outputGain!);
     this.sources.push(source);
-    this.playing = true;
-    await new Promise<void>((resolve) => {
-      source.onended = () => {
+    await new Promise<void>((resolve, reject) => {
+      this.pcmFinishes.set(source, resolve);
+      const removeSource = () => {
+        this.pcmFinishes.delete(source);
         this.sources = this.sources.filter((item) => item !== source);
         if (generation === this.generation && this.sources.length === 0) {
-          this.playing = false;
-          this.onEnded?.();
+          this.emitClock();
+        }
+      };
+      source.onended = () => {
+        this.pcmFinishes.delete(source);
+        this.sources = this.sources.filter((item) => item !== source);
+        if (generation === this.generation && this.sources.length === 0) {
+          if (!this.isPlaying) this.onEnded?.();
           this.emitClock();
         }
         resolve();
       };
       try {
         if (this.stopped) {
+          removeSource();
           resolve();
           return;
         }
@@ -139,13 +190,19 @@ export class SharedAudioOutput {
         source.start(start);
         this.nextChunkAt = start + buffer.duration / this.pcmRate;
         this.emitClock();
-      } catch {
-        resolve();
+      } catch (error) {
+        source.onended = null;
+        removeSource();
+        reject(error instanceof Error ? error : new Error("Audio playback could not start."));
       }
     });
   }
 
   async playMpegBase64(b64: string, options?: { rate?: number; volume?: number }) {
+    // Detached Audio elements are not found by document.querySelectorAll. Settle the
+    // previous playback before replacing its references, so it cannot keep playing
+    // or leave its awaiting caller pending indefinitely.
+    if (!this.stopHtmlAudio()) throw new Error("Previous audio shutdown could not be confirmed. Check your device and retry stopping it before playing another reply.");
     this.stopped = false;
     if (typeof document !== "undefined") {
       document.querySelectorAll("audio").forEach((element) => {
@@ -163,44 +220,60 @@ export class SharedAudioOutput {
     const blob = new Blob([copy], { type: "audio/mpeg" });
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
-    if (options?.rate && Number.isFinite(options.rate)) audio.playbackRate = Math.min(1.5, Math.max(0.7, options.rate));
+    if (options?.rate && Number.isFinite(options.rate)) {
+      try {
+        const requested = Math.min(3, Math.max(0.75, options.rate));
+        audio.playbackRate = requested;
+        if (!Number.isFinite(audio.playbackRate) || Math.abs(audio.playbackRate - requested) > 0.0001) throw new Error();
+      } catch { URL.revokeObjectURL(url); throw new Error("This browser could not use that playback speed."); }
+    }
     audio.volume = options?.volume != null && Number.isFinite(options.volume) ? Math.min(this.outputVolume, Math.max(0, options.volume)) : this.outputVolume;
     this.htmlAudio = audio;
-    this.playing = true;
+    this.htmlUrl = url;
     this.emitClock();
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<"ended" | "interrupted">((resolve, reject) => {
       let settled = false;
-      const finish = () => {
+      const finish = (outcome: "ended" | "interrupted") => {
         if (settled) return;
         settled = true;
-        this.playing = false;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
+        this.htmlStopFailed = null;
+        if (this.htmlUrl === url) this.htmlUrl = null;
         URL.revokeObjectURL(url);
-        this.onEnded?.();
+        if (outcome === "ended" && !this.isPlaying) this.onEnded?.();
         this.emitClock();
-        resolve();
+        resolve(outcome);
       };
       const fail = (err: Error) => {
         if (settled) return;
         settled = true;
-        this.playing = false;
         if (this.htmlAudio === audio) this.htmlAudio = null;
         this.htmlFinish = null;
+        this.htmlStopFailed = null;
+        if (this.htmlUrl === url) this.htmlUrl = null;
         URL.revokeObjectURL(url);
         this.emitClock();
         reject(err);
       };
-      this.htmlFinish = finish;
+      this.htmlFinish = () => finish("interrupted");
+      this.htmlStopFailed = () => {
+        if (settled) return;
+        settled = true;
+        this.htmlFinish = null;
+        this.htmlStopFailed = null;
+        reject(new Error("Recorded audio shutdown could not be confirmed. Check your device audio and retry stopping it."));
+      };
       if (this.stopped) {
-        finish();
+        finish("interrupted");
         return;
       }
-      audio.onended = finish;
+      audio.onended = () => finish("ended");
       audio.ontimeupdate = () => this.emitClock();
       audio.onerror = () => fail(new Error("The browser blocked playback."));
-      audio.onerror = () => fail(new Error("The browser blocked playback."));
-      const played = audio.play();
+      let played: Promise<void>;
+      try { played = audio.play(); }
+      catch (err) { fail(err instanceof Error ? err : new Error("The browser blocked playback.")); return; }
       if (!played || typeof (played as Promise<void>).catch !== "function") {
         fail(new Error("The browser blocked playback."));
         return;
@@ -209,32 +282,47 @@ export class SharedAudioOutput {
     });
   }
 
-  stopHtmlAudio() {
+  /** Request every cleanup step; retain the detached player if any step fails. */
+  stopHtmlAudio(): boolean {
     const audio = this.htmlAudio;
+    if (!audio) return true;
     const finish = this.htmlFinish;
-    if (audio) {
-      try {
-        audio.onended = null;
-        audio.onerror = null;
-        audio.pause();
-        audio.removeAttribute("src");
-        audio.load();
-      } catch {
-        /* ignore */
-      }
-      this.htmlAudio = null;
+    let failed = false;
+    const attempt = (action: () => void) => {
+      try { action(); } catch { failed = true; }
+    };
+    attempt(() => { audio.onended = null; });
+    attempt(() => { audio.onerror = null; });
+    attempt(() => { audio.ontimeupdate = null; });
+    attempt(() => audio.pause());
+    attempt(() => audio.removeAttribute("src"));
+    attempt(() => audio.load());
+    if (failed) {
+      this.htmlShutdownUnconfirmed = true;
+      this.outputVolume = 0;
+      try { if (this.outputGain) this.outputGain.gain.value = 0; } catch { /* Silence cannot be confirmed. */ }
+      try { audio.volume = 0; } catch { /* Silence cannot be confirmed. */ }
+      this.htmlStopFailed?.();
+      this.emitClock();
+      return false;
     }
-    // Always resolve a pending playMpeg await so Speaking can clear.
-    finish?.();
-    this.htmlFinish = null;
+    this.htmlShutdownUnconfirmed = false;
+    if (finish) finish();
+    else {
+      this.htmlAudio = null;
+      if (this.htmlUrl) URL.revokeObjectURL(this.htmlUrl);
+      this.htmlUrl = null;
+      this.emitClock();
+    }
+    return true;
   }
 
   /** Hard cut used for barge-in / mic stop / Speak cancel. */
-  interrupt() {
+  interrupt(): boolean {
     this.stop();
-    this.stopHtmlAudio();
-    this.playing = false;
+    const stopped = this.stopHtmlAudio();
     this.emitClock();
+    return stopped;
   }
 }
 

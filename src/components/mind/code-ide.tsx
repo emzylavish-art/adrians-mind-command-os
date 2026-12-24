@@ -13,6 +13,17 @@ import { inspectCodeBuffer, resolveKnownDependency, type CodeBufferSource } from
 import "./code-ide-navigation.css";
 import { normalizeBuildSelection, type BuildEditorSelection } from "@/lib/mind/kimi/build-review";
 
+type DebugCapability = { owner: string | undefined; generation: number; status: "checking" | "reported" | "unavailable" | "sign-in"; debug: boolean; reason: string };
+
+function debuggerCapability(owner: string | undefined, generation: number, status: number, value: unknown): DebugCapability {
+  if (status === 401) return { owner, generation, status: "sign-in", debug: false, reason: "Sign in to check debugger availability." };
+  if (status >= 200 && status < 300 && value && typeof value === "object") {
+    const body = value as Record<string, unknown>;
+    if (body.ok === true && typeof body.debug === "boolean" && typeof body.reason === "string" && body.reason.trim()) return { owner, generation, status: "reported", debug: body.debug, reason: body.reason };
+  }
+  return { owner, generation, status: "unavailable", debug: false, reason: "Debugger availability could not be verified. Retry the check." };
+}
+
 type IdeFile = { path: string; bytes: number };
 
 type TreeNode = {
@@ -183,23 +194,31 @@ export function CodeIde(props: {
   const [debugText, setDebugText] = useState("");
   const [toolNotice, setToolNotice] = useState("");
   const [breakLine, setBreakLine] = useState(3);
-  const [debugCapability, setDebugCapability] = useState<{ debug: boolean; reason: string }>({ debug: false, reason: "Checking debugger availability…" });
+  const capabilityScope = useRef({ owner: props.ownerId, generation: 0 });
+  if (capabilityScope.current.owner !== props.ownerId) capabilityScope.current = { owner: props.ownerId, generation: capabilityScope.current.generation + 1 };
+  const [debugCapability, setDebugCapability] = useState<DebugCapability>({ owner: props.ownerId, generation: 0, status: "checking", debug: false, reason: "Checking debugger availability…" });
+  const [debugCheckAttempt, setDebugCheckAttempt] = useState(0);
+  const visibleDebugCapability = debugCapability.generation === capabilityScope.current.generation ? debugCapability : { status: "checking" as const, debug: false, reason: "Checking debugger availability…" };
   const [toolBusy, setToolBusy] = useState(false);
   const toolAttempt = useRef<AbortController | null>(null);
-  const selection = useRef({ id: props.selectedId, text: props.text });
-  selection.current = { id: props.selectedId, text: props.text };
+  const cursor = normalizeBuildSelection(props.selection, props.text.length)?.head ?? 0;
+  const toolScope = JSON.stringify([props.ownerId ?? null, props.projectId ?? null, props.selectedId, props.selected, props.bufferSource?.workspace ?? null, props.bufferSource?.cwd ?? null, props.bufferSource?.revision ?? null]);
+  const selection = useRef({ scope: toolScope, text: props.text, cursor, breakLine });
+  selection.current = { scope: toolScope, text: props.text, cursor, breakLine };
   useEffect(() => {
-    const controller = new AbortController();
-    setDebugCapability({ debug: false, reason: "Checking debugger availability…" });
+    const controller = new AbortController(), generation = capabilityScope.current.generation;
+    const current = () => !controller.signal.aborted && capabilityScope.current.generation === generation;
+    setDebugCapability({ owner: props.ownerId, generation, status: "checking", debug: false, reason: "Checking debugger availability…" });
     void fetch("/api/mind/build/ide", {
       method: "POST", credentials: "include", headers: { "content-type": "application/json" },
-      signal: controller.signal, body: JSON.stringify({ action: "capabilities" }),
+      signal: controller.signal, body: JSON.stringify({ action: "capabilities", expectedOwnerId: props.ownerId }),
     }).then(async (response) => {
-      const body = await response.json() as { ok?: boolean; debug?: boolean; reason?: string; error?: string };
-      if (!controller.signal.aborted) setDebugCapability({ debug: response.ok && body.ok === true && body.debug === true, reason: body.reason || body.error || "Debugger availability could not be verified." });
-    }).catch(() => { if (!controller.signal.aborted) setDebugCapability({ debug: false, reason: "Debugger availability could not be verified. Reload to check again." }); });
+      const body: unknown = await response.json().catch(() => null);
+      if (current()) setDebugCapability((previous) => current() ? debuggerCapability(props.ownerId, generation, response.status, body) : previous);
+    }).catch(() => { if (current()) setDebugCapability((previous) => current() ? debuggerCapability(props.ownerId, generation, 0, null) : previous); });
     return () => controller.abort();
-  }, [props.ownerId]);
+  }, [props.ownerId, debugCheckAttempt]);
+
   useEffect(() => {
     toolAttempt.current?.abort();
     toolAttempt.current = null;
@@ -208,9 +227,11 @@ export function CodeIde(props: {
     setDebugText("");
     setToolNotice("");
     return () => { toolAttempt.current?.abort(); toolAttempt.current = null; };
-  }, [props.selectedId, props.ownerId]);
+  }, [toolScope]);
+  // Results describe the buffer submitted to the tool, not subsequent edits.
+  useEffect(() => { setCompletions([]); setDebugText(""); }, [props.text, cursor]);
   const debugAllowed = canDebugFile({
-    capability: debugCapability.debug, selected: Boolean(props.selected),
+    capability: visibleDebugCapability.debug, selected: Boolean(props.selected),
     hosted: props.tabs.find((tab) => tab.id === props.selectedId)?.workspace === "hosted",
     dirty, busy: props.busy || toolBusy,
   });
@@ -218,12 +239,13 @@ export function CodeIde(props: {
     if (toolAttempt.current || !props.selected || props.busy || (action === "debug" && !debugAllowed)) return;
     const controller = new AbortController();
     toolAttempt.current = controller;
-    const selected = { id: props.selectedId, text: props.text };
-    const isCurrent = () => toolAttempt.current === controller && !controller.signal.aborted && selection.current.id === selected.id && selection.current.text === selected.text;
+    const selected = { scope: toolScope, text: props.text, cursor, breakLine };
+    const isCurrent = () => toolAttempt.current === controller && !controller.signal.aborted && selection.current.scope === selected.scope && selection.current.text === selected.text && (action === "complete" ? selection.current.cursor === selected.cursor : selection.current.breakLine === selected.breakLine);
     setToolBusy(true);
     setToolNotice(action === "debug" ? "Debugging the saved file…" : "Loading completions…");
+    setCompletions([]);
     setDebugText("");
-    const lines = props.text.split("\n");
+    const lines = props.text.slice(0, cursor).split("\n");
     try {
       const response = await fetch("/api/mind/build/ide", {
         method: "POST", credentials: "include", signal: controller.signal,
@@ -235,19 +257,23 @@ export function CodeIde(props: {
       const body = await response.json().catch(() => ({})) as { ok?: boolean; completions?: string[]; pausedLine?: number; locals?: Array<{ name: string; value: string }>; error?: string };
       if (!isCurrent()) return;
       if (!response.ok || !body.ok) { setToolNotice(body.error || "The editor tool did not complete."); return; }
-      if (action === "complete") setCompletions(Array.isArray(body.completions) ? body.completions : []);
-      else {
-        const locals = (body.locals ?? []).map((item) => `${item.name} = ${item.value}`).join(", ");
-        setDebugText(`Paused at line ${body.pausedLine}${locals ? `. ${locals}` : ""}`);
+      if (action === "complete") {
+        if (!Array.isArray(body.completions) || !body.completions.every((item) => typeof item === "string")) { setToolNotice("The completion response could not be verified."); return; }
+        setCompletions(body.completions);
+        setToolNotice(body.completions.length ? "" : "No completions returned for the current buffer.");
+      } else {
+        if (!Number.isSafeInteger(body.pausedLine) || body.pausedLine! < 1 || !Array.isArray(body.locals) || !body.locals.every((item) => item && typeof item.name === "string" && typeof item.value === "string")) { setToolNotice("The debugger response could not be verified. Check the runtime before retrying."); return; }
+        const locals = body.locals.map((item) => `${item.name} = ${item.value}`).join(", ");
+        setDebugText(`Breakpoint reported at line ${body.pausedLine}${locals ? `. ${locals}` : ""}. Current debugger session status is unconfirmed.`);
+        setToolNotice("");
       }
-      setToolNotice("");
     } catch {
       if (isCurrent()) setToolNotice(action === "debug" ? "The debugger could not be reached. No pause was confirmed." : "The editor tool could not be reached. No completion was confirmed.");
     } finally {
       if (toolAttempt.current === controller) {
         toolAttempt.current = null;
         setToolBusy(false);
-        if (selection.current.id === selected.id && selection.current.text !== selected.text) setToolNotice("The buffer changed. Run the tool again for the current text.");
+        if (selection.current.scope === selected.scope && (selection.current.text !== selected.text || (action === "complete" ? selection.current.cursor !== selected.cursor : selection.current.breakLine !== selected.breakLine))) setToolNotice("The buffer, cursor or breakpoint changed. Run the tool again for the current selection.");
       }
     }
   }
@@ -263,13 +289,13 @@ export function CodeIde(props: {
         {props.matches.map((path) => <button key={path} type="button" className="code-ide-match" onClick={() => props.onOpenMatch(path)}>Match: {path}</button>)}
       </aside>
       <section>
-        <div className="code-ide-tabs" role="tablist" aria-label="Open files">
+        <div className="code-ide-tabs" role="group" aria-label="Open files">
           {props.tabs.map(({ id, path, workspace, cwd }) => (
-            <div key={id} className="code-ide-tab" role="presentation" title={`${workspace} ${cwd || ""} ${path}`}>
-              <button type="button" role="tab" aria-selected={id === props.selectedId} onClick={() => props.onSelectTab(id)}>
+            <div key={id} className="code-ide-tab" title={`${workspace} ${cwd || ""} ${path}`}>
+              <button type="button" aria-pressed={id === props.selectedId} aria-label={`${path} · ${workspace}${cwd ? ` · ${cwd}` : ""}${props.dirty.includes(id) ? " · unsaved changes" : ""}`} onClick={() => props.onSelectTab(id)}>
                 {path.split("/").at(-1)}{props.dirty.includes(id) ? " •" : ""}
               </button>
-              <button type="button" aria-label={`Close ${path}`} onClick={() => props.onCloseTab(id)}>×</button>
+              <button type="button" aria-label={`Close ${path} · ${workspace}${cwd ? ` · ${cwd}` : ""}`} onClick={() => props.onCloseTab(id)}>×</button>
             </div>
           ))}
           {!props.tabs.length ? <span className="code-ide-empty">No file open</span> : null}
@@ -305,9 +331,10 @@ export function CodeIde(props: {
             Breakpoint line
             <input aria-label="Breakpoint line" type="number" min={1} value={breakLine} onChange={(event) => setBreakLine(Number(event.target.value) || 1)} />
           </label>
-          <button type="button" disabled={!debugAllowed} title={debugCapability.reason} onClick={() => void runTool("debug")}>Debug</button>
+          <button type="button" disabled={!debugAllowed} title={visibleDebugCapability.reason} onClick={() => void runTool("debug")}>Debug</button>
         </div>
-        {!debugCapability.debug ? <p className="code-ide-empty" role="status">{debugCapability.reason}</p> : null}
+        {!visibleDebugCapability.debug ? <p className="code-ide-empty" role="status">{visibleDebugCapability.reason}</p> : null}
+        {visibleDebugCapability.status === "unavailable" && <button type="button" className="min-h-11 px-3 text-sm" onClick={() => setDebugCheckAttempt((attempt) => attempt + 1)}>Retry debugger check</button>}
         {completions.length || debugText || toolNotice ? <div className="code-ide-results">
           {completions.length ? <ul data-testid="completions">{completions.map((name) => <li key={name}>{name}</li>)}</ul> : null}
           {debugText ? <p data-testid="debug-pause">{debugText}</p> : null}

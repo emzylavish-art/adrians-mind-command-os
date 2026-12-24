@@ -347,3 +347,75 @@ it("releases a half-open hyperbrowser registration trial when the caller aborts"
   ));
   assert.equal(circuits.snapshot(key)?.state, "closed", "a caller abort is not an upstream outage");
 });
+
+it("records an outage when the 2xx registration body read is aborted by our deadline", async () => {
+  const { registerHyperbrowserOAuthClient } = await import("./hyperbrowser-mcp.ts");
+  const { CircuitRegistry } = await import("../integration-resilience.ts");
+  const redirect = "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback";
+  const goodMetadata = {
+    issuer: HYPERBROWSER_OAUTH_ISSUER,
+    authorization_endpoint: "https://app.hyperbrowser.ai/oauth/authorize",
+    token_endpoint: "https://app.hyperbrowser.ai/oauth/token",
+    registration_endpoint: "https://app.hyperbrowser.ai/oauth/reg",
+  };
+  let now = 3_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = hyperbrowserRegistrationCircuitKey;
+  const outage = (async (input: URL | RequestInfo) =>
+    String(input).endsWith("/.well-known/oauth-authorization-server")
+      ? response(goodMetadata, 200)
+      : response({}, 503)) as typeof fetch;
+  await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, outage, circuits));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  const timedOut = (async (input: URL | RequestInfo) => {
+    if (String(input).endsWith("/.well-known/oauth-authorization-server")) return response(goodMetadata, 200);
+    return {
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    };
+  }) as unknown as typeof fetch;
+  await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, timedOut, circuits));
+  assert.equal(circuits.snapshot(key)?.state, "open", "a registration body-read timeout must stay an outage");
+});
+
+it("preserves timeout abort reasons for both Hyperbrowser OAuth metadata and registration bodies", async () => {
+  const redirect = "https://adrians-mind.vercel.app/api/mind/oauth/hyperbrowser/callback";
+  const goodMetadata = {
+    issuer: HYPERBROWSER_OAUTH_ISSUER,
+    authorization_endpoint: "https://app.hyperbrowser.ai/oauth/authorize",
+    token_endpoint: "https://app.hyperbrowser.ai/oauth/token",
+    registration_endpoint: "https://app.hyperbrowser.ai/oauth/reg",
+  };
+  let now = 4_000_000;
+  const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = hyperbrowserRegistrationCircuitKey;
+  await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, (async () => response({}, 503)) as typeof fetch, circuits));
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  now += 5_000;
+  const metadataAbort = new AbortController();
+  const metadataReader = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => {
+      metadataAbort.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw new TypeError("The operation was aborted");
+    },
+  })) as unknown as typeof fetch;
+  await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, metadataReader, circuits, metadataAbort.signal));
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized metadata-body abort must reopen the trial");
+
+  now += 5_000;
+  const registrationAbort = new AbortController();
+  const registrationReader = (async (input: URL | RequestInfo) => {
+    if (String(input).endsWith("/.well-known/oauth-authorization-server")) return response(goodMetadata);
+    return {
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        registrationAbort.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    };
+  }) as unknown as typeof fetch;
+  await assert.rejects(() => registerHyperbrowserOAuthClient(redirect, registrationReader, circuits, registrationAbort.signal));
+  assert.equal(circuits.snapshot(key)?.state, "open", "normalized registration-body abort must reopen the trial");
+});

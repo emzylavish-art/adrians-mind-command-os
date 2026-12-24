@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Official provider API adapters must distinguish a task caller's cancellation from an upstream provider outage while preserving internal deadline classification.",
+  "constraints": "Do not dispatch tasks whose signal is already aborted; preserve unknown outcome after an in-flight request is canceled, keep provider request timeouts as outages, and retain all existing provider-specific request behavior.",
+  "sourceOfTruth": "src/lib/mind/provider-brain-adapters.ts; src/lib/mind/provider-brain-adapters.test.ts; docs/integrations/resilience.md.",
+  "scope": "Preflight task cancellation before provider dispatch, mark caller-aborted request/body errors explicitly, return unknown for dispatched caller cancellations, and preserve a distinct internal TimeoutError when the adapter's own deadline fires.",
+  "acceptanceCriteria": [
+    "An already-aborted task makes no network request and returns dispatched=false with failureType unknown.",
+    "A normalized provider body-read error after caller cancellation returns dispatched=true and failureType unknown, not outage.",
+    "The adapter's own normalized body-read deadline still returns an outage with timeout identity; focused tests and TypeScript pass."
+  ],
+  "implementation": {
+    "summary": "OfficialProviderApiAdapter now refuses dispatch for pre-aborted tasks, distinguishes upstream task-signal aborts from its own timeout inside #request, and reports in-flight caller cancellation as unknown. Its internal deadline now aborts with a named TimeoutError and preserves timeout identity through normalized body-read errors. Tests cover pre-dispatch cancellation, body cancellation, and internal deadline behavior.",
+    "files": [
+      "src/lib/mind/provider-brain-adapters.ts",
+      "src/lib/mind/provider-brain-adapters.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-brain-adapters.test.ts -> 10 pass, 0 fail",
+    "Pre-fix proof: caller-cancellation regression returned outage instead of unknown (1 failure)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "A caller cancellation after dispatch leaves the provider outcome unverified, so the result is unknown and is never represented as a provider outage. Internal request deadlines remain outage evidence."
+}

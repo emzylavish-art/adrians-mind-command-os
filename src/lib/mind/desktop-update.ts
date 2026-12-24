@@ -1,4 +1,5 @@
 import release from "../../../public/desktop-update.json" with { type: "json" };
+import { readCappedBody } from "./mcp/http-body.ts";
 
 export const CLOUD_ORIGIN = "https://adrians-mind.vercel.app";
 export const UPDATE_PATH = "/api/mind/desktop-update";
@@ -20,6 +21,7 @@ const ASSET_HOSTS = new Set([
   "objects.githubusercontent.com",
   "github-releases.githubusercontent.com",
 ]);
+const MAX_UPDATE_MANIFEST_BYTES = 64_000;
 
 export type UpdateAction = "stay" | "switch" | "install";
 
@@ -146,7 +148,9 @@ async function readFeed(fetcher: typeof fetch, url: string, allowPlain: boolean)
     if (!response.ok) return null;
     const type = response.headers.get("content-type") || "";
     if (!allowPlain && !type.includes("json")) return null;
-    const body = type.includes("json") ? await response.json() : JSON.parse(await response.text());
+    const capped = await readCappedBody(response, MAX_UPDATE_MANIFEST_BYTES);
+    if (!capped.ok) return null;
+    const body = JSON.parse(capped.text) as unknown;
     if (!isManifest(body)) return null;
     const record = body as Record<string, unknown>;
     return {

@@ -135,3 +135,38 @@ it("closes a half-open xAI search trial when the caller's own stop interrupts th
   assert.match(stopped.error, /stopped/i);
   assert.equal(circuits.snapshot(key)?.state, "closed", "an owner stop is not an upstream outage");
 });
+
+it("records an upstream failure when the xAI search body read times out", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 53_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-s4:research:search";
+  const opts = { apiKey: "fixture-not-real", circuits, circuitKey: key };
+  await searchWithGrok("fixture query", { ...opts, fetchImpl: (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const timedOutBody = (async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode("{")); controller.error(new DOMException("The operation timed out", "TimeoutError")); },
+  }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  const result = await searchWithGrok("fixture query", { ...opts, fetchImpl: timedOutBody });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /timed out/i);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a body-read timeout is an upstream outage, not a lease left held");
+});
+
+it("records an upstream failure when the caller's own timeout budget aborts the xAI search fetch", async () => {
+  const { CircuitRegistry } = await import("./integration-resilience.ts");
+  let clock = 54_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const key = "owner:owner-s5:research:search";
+  const opts = { apiKey: "fixture-not-real", circuits, circuitKey: key };
+  await searchWithGrok("fixture query", { ...opts, fetchImpl: (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch });
+  assert.equal(circuits.snapshot(key)?.state, "open");
+  clock += 5_000;
+  const stop = new AbortController();
+  stop.abort(new DOMException("The operation timed out", "TimeoutError"));
+  const result = await searchWithGrok("fixture query", { ...opts, signal: stop.signal, fetchImpl: (async () => { throw stop.signal.reason; }) as unknown as typeof fetch });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /timed out/i);
+  assert.equal(circuits.snapshot(key)?.state, "open", "a timed-out caller budget is an outage, not a lease left held");
+});

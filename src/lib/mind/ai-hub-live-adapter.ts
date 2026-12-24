@@ -20,6 +20,7 @@ import { resolveXaiInferenceApiKey } from "./media/xai-key.ts";
 export const DEFAULT_XAI_MODEL = "grok-4.20-0309-non-reasoning";
 const XAI_CHAT_ENDPOINT = "https://api.x.ai/v1/chat/completions";
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_RESPONSE_BYTES = 1_000_000;
 
 export interface LiveReplyProof {
   verified: boolean;
@@ -40,6 +41,33 @@ function classifyHttpFailure(status: number): BrainFailureType {
 
 function safePreview(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+async function readBoundedJson(response: Response): Promise<unknown> {
+  const contentLength = Number(response.headers?.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error("Live Grok response exceeded the configured size limit.");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return response.json();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error("Live Grok response exceeded the configured size limit.");
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return JSON.parse(chunks.join("")) as unknown;
+  } finally { reader.releaseLock(); }
 }
 
 export interface XaiLiveAdapterOptions {
@@ -136,7 +164,7 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(new DOMException("The provider request timed out.", "TimeoutError")), timeoutMs);
     const started = Date.now();
     try {
       const response = await transport(endpoint, {
@@ -177,8 +205,11 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
       }
       let payload: unknown;
       try {
-        payload = await response.json();
-      } catch {
+        payload = await readBoundedJson(response);
+      } catch (caught) {
+        const callerAborted = task.signal?.aborted === true && !controller.signal.aborted;
+        const timedOut = !callerAborted && (controller.signal.aborted || (caught instanceof Error && caught.name === "TimeoutError"));
+        const oversized = caught instanceof Error && caught.message.includes("exceeded the configured size limit");
         proof = {
           verified: false,
           provider: "grok",
@@ -186,13 +217,13 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
           httpStatus: response.status,
           latencyMs,
           preview: null,
-          reason: "Live Grok probe returned invalid JSON.",
+          reason: callerAborted ? "Live Grok probe was canceled by its caller before a verified reply." : timedOut ? `Live Grok probe timed out after ${timeoutMs} ms while reading the response.` : oversized ? "Live Grok probe response exceeded the configured size limit." : "Live Grok probe returned invalid JSON.",
         };
         return {
           ok: false,
           dispatched: true,
           httpStatus: response.status,
-          failureType: "dom-break",
+          failureType: callerAborted ? "unknown" : timedOut ? "outage" : "dom-break",
           rawResponse: { error: proof.reason },
         };
       }
@@ -239,7 +270,8 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
       };
     } catch (error) {
       const latencyMs = Date.now() - started;
-      const aborted = error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+      const callerAborted = task.signal?.aborted === true && !controller.signal.aborted;
+      const aborted = !callerAborted && (controller.signal.aborted || (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")));
       proof = {
         verified: false,
         provider: "grok",
@@ -247,12 +279,12 @@ export function createXaiLiveBrainAdapter(options: XaiLiveAdapterOptions = {}): 
         httpStatus: null,
         latencyMs,
         preview: null,
-        reason: aborted ? `Live Grok probe timed out after ${timeoutMs} ms.` : "Live Grok probe could not reach api.x.ai.",
+        reason: callerAborted ? "Live Grok probe was canceled by its caller before a verified reply." : aborted ? `Live Grok probe timed out after ${timeoutMs} ms.` : "Live Grok probe could not reach api.x.ai.",
       };
       return {
         ok: false,
         dispatched: true,
-        failureType: "outage",
+        failureType: callerAborted ? "unknown" : "outage",
         rawResponse: { error: proof.reason },
       };
     } finally {

@@ -30,7 +30,12 @@ async function limitedJson(response: Response): Promise<Record<string, unknown>>
       text += decoder.decode(next.value, { stream: true });
     }
     text += decoder.decode();
-    const json: unknown = JSON.parse(text);
+    let json: unknown;
+    try { json = JSON.parse(text); } catch {
+      // The status line already arrived: an unreadable 2xx body is a shape
+      // defect, not a transport outage, so refuse it as a local ReadError guard.
+      throw new ReadError("The service returned an unexpected response.");
+    }
     if (!json || typeof json !== "object" || Array.isArray(json)) throw new ReadError("The service returned an unexpected response.");
     return json as Record<string, unknown>;
   } finally { reader.releaseLock(); }
@@ -70,11 +75,23 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
     if (!admitted.allowed) throw new ReadError(label + " is paused after repeated upstream failures. Nothing was read. Try again explicitly after " + (admitted.retryAt ?? "the cooldown") + ".");
   };
   let recordedFailure = false;
+  // A local authorization recheck failure (halt storage or token store throw) is
+  // a local guard, not an upstream outage: treat it as "no longer authorized".
+  const authorizedNow = async () => {
+    try {
+      if (deps.signal?.aborted) return false;
+      const ok = await deps.stillAuthorized();
+      return Boolean(ok && !deps.signal?.aborted);
+    } catch { return false; }
+  };
   const get = async (url: URL, body?: Record<string, unknown>) => {
-    if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
+    if (!await authorizedNow()) throw new ReadError("The connection, cancellation or emergency-stop state changed. No further request was sent.");
     const timeout = AbortSignal.timeout(10_000);
     const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout;
-    deps.onDispatch?.();
+    // A local dispatch callback failure before any request leaves this process
+    // is not an upstream outage; surface it as a local ReadError guard instead.
+    try { deps.onDispatch?.(); }
+    catch { throw new ReadError("The read dispatch could not be recorded locally. Nothing was read."); }
     const response = await deps.fetch(url.href, { method: body ? "POST" : "GET", redirect: "error", cache: "no-store", signal,
       headers: { authorization: "Bearer " + token, accept: "application/json", ...(body ? { "content-type": "application/json", "Notion-Version": "2022-06-28" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) {
@@ -147,7 +164,7 @@ export async function executeNativeRead(owner: string, request: NativeRead, gran
         more = Boolean(data.nextPageToken);
       }
     }
-    if (deps.signal?.aborted || !await deps.stillAuthorized() || deps.signal?.aborted) {
+    if (!await authorizedNow()) {
       if (!recordedFailure) circuits?.success(circuitKey);
       return fail("The authorization or cancellation state changed before the result could be returned.");
     }

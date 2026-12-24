@@ -64,3 +64,63 @@ describe("selected model routing", () => {
     assert.match(local.error, /Grok was not substituted/);
   });
 });
+
+describe("local runner breaker", () => {
+  it("refuses a paused local runner before any fetch and recovers after cooldown", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let now = 5_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:local-owner:ollama";
+    let calls = 0;
+    const env = { LOCAL_MODEL_URL: "http://127.0.0.1:9400/api/generate" };
+    const failing = await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      fetch: async () => { calls++; return { ok: false, status: 503, text: async () => "", headers: new Headers() }; } });
+    assert.equal(failing.ok, false);
+    assert.equal(failing.dispatched, true);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a 503 records a local-runner outage");
+    const paused = await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      fetch: async () => { calls++; return { ok: true, status: 200, text: async () => JSON.stringify({ response: "hi" }) }; } });
+    assert.equal(paused.ok, false);
+    assert.equal(paused.dispatched, false);
+    assert.equal(calls, 1, "the open breaker makes no second fetch");
+    assert.match(paused.error, /paused after repeated upstream failures/);
+    now += 6_000;
+    const recovered = await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      fetch: async () => { calls++; return { ok: true, status: 200, text: async () => JSON.stringify({ response: "hello back" }) }; } });
+    assert.equal(recovered.ok, true);
+    assert.equal(calls, 2);
+    assert.equal(circuits.snapshot(key)?.state, "closed");
+  });
+
+  it("a non-retryable local refusal resolves a half-open local-runner trial", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let now = 6_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:local-owner:ollama";
+    const env = { LOCAL_MODEL_URL: "http://127.0.0.1:9400/api/generate" };
+    await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      fetch: async () => { throw new Error("runner down"); } });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    now += 6_000;
+    const refused = await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      fetch: async () => ({ ok: false, status: 400, text: async () => "", headers: new Headers() }) });
+    assert.equal(refused.ok, false);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a 400 refusal means the runner answered");
+  });
+
+  it("a local dispatch callback throw on the ollama route is not an outage and reports dispatched false", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    let now = 9_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:cb-local-owner:ollama";
+    const env = { LOCAL_MODEL_URL: "http://127.0.0.1:9400/api/generate" };
+    let calls = 0;
+    const refused = await routeSelectedModel({ id: "ollama", prompt: "hi", env, circuits, circuitKey: key, now: () => now,
+      onDispatch: () => { throw new Error("usage journal unavailable"); },
+      fetch: async () => { calls++; return { ok: true, status: 200, text: async () => JSON.stringify({ response: "hi" }) }; } });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.dispatched, false, "nothing reached the local runner");
+    assert.equal(calls, 0, "a local callback throw must happen before any request");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local callback throw is not an outage");
+  });
+});

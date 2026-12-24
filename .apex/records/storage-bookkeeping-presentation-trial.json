@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "Settle the storage rotation breaker on the successful upload answer before local ledger/audit bookkeeping, so a bookkeeping throw neither records an outage for a live destination nor retries the upload into another account.",
+  "constraints": "Upload transport/HTTP classification is unchanged; a completed upload returns its real remote id/path; local bookkeeping failures surface as a warning rather than an outage.",
+  "sourceOfTruth": "src/lib/mind/media/storage/rotation.ts, src/lib/mind/media/storage/types.ts, src/lib/mind/media/storage/rotation.test.ts, docs/integrations/resilience.md.",
+  "scope": "Split the upload catch from the post-upload bookkeeping block, settle circuits.success immediately after a successful provider.upload, and return the delivered result with a bookkeepingWarning when the local ledger/audit write throws.",
+  "acceptanceCriteria": [
+    "A local audit/ledger throw after a successful upload closes the half-open trial and returns ok:true with the real remote id.",
+    "The upload is not repeated into the alternate destination after a local bookkeeping failure.",
+    "Storage rotation tests pass; tsc passes."
+  ],
+  "implementation": {
+    "summary": "Narrowed the upload try/catch to the provider call, moved circuits.success ahead of bumpLedgerUsed/appendStorageAudit, returned the delivered success with a warning from the bookkeeping catch, and added StoreMediaSuccess.bookkeepingWarning plus a regression test.",
+    "files": [
+      "src/lib/mind/media/storage/rotation.ts",
+      "src/lib/mind/media/storage/types.ts",
+      "src/lib/mind/media/storage/rotation.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test media/storage/rotation.test.ts -> 18 pass, 0 fail",
+    "Pre-fix proof: stash rotation.ts/types.ts -> new bookkeeping test fails (17 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A storage bookkeeping failure now reports the upload as delivered (with a warning) instead of falling through to a second destination; transport and HTTP failure handling for uploads is unchanged."
+}

@@ -91,8 +91,14 @@ export async function completeLegacyModelReply(prepared: LegacyPreparedTurn, dep
     let raw = "";
     try {
       raw = await response.text();
-    } catch {
-      // The 2xx status line arrived: a broken body read is a shape defect, not an outage.
+    } catch (caught) {
+      // The 2xx status line arrived, so a broken body read is a shape defect, not
+      // an outage. But if our own 25 s deadline aborted the body read, that is an
+      // upstream timeout and must record a failure rather than release the trial.
+      if (caught instanceof Error && caught.name === "TimeoutError") {
+        circuits?.failure(circuitKey, { status: null });
+        return { ok: false as const, error: CHAT_TIMEOUT_REPLY };
+      }
       circuits?.success(circuitKey);
       return { ok: false as const, error: "Grok returned an unreadable response. Nothing was saved as a success." };
     }

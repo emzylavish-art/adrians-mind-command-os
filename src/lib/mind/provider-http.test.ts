@@ -96,3 +96,16 @@ describe("non-Grok provider path rate limit", () => {
     }
   });
 });
+
+describe("custom provider breaker wiring", () => {
+  it("interactive custom-chat turns pass the owner-scoped custom breaker to every executeCustomChat call", () => {
+    const source = readFileSync(new URL("./turn.server.ts", import.meta.url), "utf8");
+    const calls = source.split("executeCustomChat(").slice(1);
+    assert.ok(calls.length >= 2, "expected both the direct custom chat and helper custom chat call sites");
+    for (const tail of calls) {
+      const options = tail.slice(0, tail.indexOf(");") + 1);
+      assert.match(options, /circuits: sharedProviderCircuits/, "a custom-chat call must pass the shared provider breaker");
+      assert.match(options, /circuitKey: "owner:" \+ userId \+ ":custom:" \+ chosen\.id/, "the custom-chat breaker must be owner- and connection-scoped");
+    }
+  });
+});

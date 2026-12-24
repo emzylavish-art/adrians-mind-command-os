@@ -19,7 +19,7 @@ test("C2 AA056: the actual approval entry point accepts registered adapters and 
     for (const halted of [false, true]) {
       let dispatched = 0;
       const errors: string[] = [];
-      const ctx = { pending: { id: "exact-operation", kind, run: () => { dispatched++; } }, active: { autonomy: "automatic" }, autonomy: "automatic", ws: { halted }, decide, approvalTokenFor,
+      const ctx = { pending: { id: "exact-operation", kind, run: () => { dispatched++; } }, active: { autonomy: "automatic" }, autonomy: "automatic", wsRef: { current: { halted } }, sessionCallbacksRef: { current: { claimedApprovals: new WeakSet<object>() } }, decide, approvalTokenFor,
         setError: (error: string) => errors.push(error), setPending() {} };
       const confirm = actualHandler("  function confirmPending()", "  function recordToolTurn", ctx);
       confirm();

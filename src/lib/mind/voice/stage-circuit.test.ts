@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+﻿import assert from "node:assert/strict";
+import { describe, it, test } from "node:test";
 import { CircuitRegistry } from "../integration-resilience.ts";
 import { admitVoiceStage, voiceStageKey, voiceStagePausedMessage } from "./stage-circuit.ts";
 
@@ -201,7 +201,7 @@ describe("legacy serverFn stage leases release on local throws", () => {
     const ts = (await import("typescript")).default;
     const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8");
     const ttsFragment = source.slice(source.indexOf("export const speakText ="), source.indexOf("export const createVoiceClientSecret ="));
-    const sttFragment = source.slice(source.indexOf("export const transcribeDictation ="), source.indexOf("/**\n * MCP server list"));
+    const sttFragment = source.slice(source.indexOf("export const transcribeDictation ="), source.indexOf("export const refineDictationOptional ="));
     const voiceInput = await import("./voice-input.ts");
 
     let clock = 9_000_000;
@@ -248,4 +248,106 @@ describe("legacy serverFn stage leases release on local throws", () => {
     await assert.rejects(() => sttExports.transcribeDictation!({ audioBase64: Buffer.from(new Uint8Array(32).fill(5)).toString("base64"), mime: "audio/webm", provider: "openai" }), /transcription stage failed locally/i);
     assert.equal(circuits.snapshot(sttKey)?.state, "closed", "a local throw after admission must release the half-open STT lease");
   });
+});
+
+test("xAI and OpenAI transcription body deadlines count as network failures", async () => {
+  const { transcribeWavBytes } = await import("./stt.ts");
+  const { openAiTranscribe } = await import("./provider-fallback.ts");
+  let clock = 9_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const timeoutReply = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    text: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  })) as unknown as typeof fetch;
+  const run = async (owner: string, transcribe: () => Promise<{ ok: boolean; error?: string; code?: string; status?: number; retryAfterHeader?: string | null }>) => {
+    const admission = admitVoiceStage(circuits, owner, "stt");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) return;
+    const result = await transcribe();
+    assert.equal(result.ok, false);
+    assert.equal(result.code, "network_failure");
+    admission.finish({ ok: result.ok, error: result.error, code: result.code, status: result.status ?? null, retryAfterHeader: result.retryAfterHeader });
+    assert.equal(circuits.snapshot(voiceStageKey(owner, "stt"))?.state, "open");
+  };
+  await run("stt-timeout-xai", () => transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl: timeoutReply }));
+  await run("stt-timeout-openai", () => openAiTranscribe({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl: timeoutReply }));
+  for (const [owner, transcribe] of [
+    ["stt-timeout-xai", (signal: AbortSignal, fetchImpl: typeof fetch) => transcribeWavBytes({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl, signal })],
+    ["stt-timeout-openai", (signal: AbortSignal, fetchImpl: typeof fetch) => openAiTranscribe({ bytes: new Uint8Array([1]), apiKey: "k", fetchImpl, signal })],
+  ] as const) {
+    const key = voiceStageKey(owner, "stt");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+      text: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const admission = admitVoiceStage(circuits, owner, "stt");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) continue;
+    const result = await transcribe(controller.signal, normalizedAbort);
+    assert.equal(result.ok, false);
+    if (result.ok) throw new Error("Expected transcription timeout failure");
+    assert.equal(result.code, "network_failure");
+    admission.finish({ ok: result.ok, error: result.error, code: result.code });
+    assert.equal(circuits.snapshot(key)?.state, "open", "a normalized timeout must reopen the half-open STT trial");
+  }
+});
+
+test("xAI and OpenAI speech body deadlines reopen half-open TTS breakers", async () => {
+  const { callXaiTts } = await import("./tts-call.ts");
+  const { openAiSpeech } = await import("./provider-fallback.ts");
+  let clock = 10_000_000;
+  const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+  const timeoutReply = (async () => ({
+    ok: true, status: 200, headers: new Headers(),
+    arrayBuffer: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+  })) as unknown as typeof fetch;
+  for (const [owner, speak] of [
+    ["tts-timeout-xai", () => callXaiTts({ text: "hello", apiKey: "k", fetchImpl: timeoutReply })],
+    ["tts-timeout-openai", () => openAiSpeech({ text: "hello", apiKey: "k", fetchImpl: timeoutReply })],
+  ] as const) {
+    const key = voiceStageKey(owner, "tts");
+    circuits.failure(key, { status: 503 });
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const admission = admitVoiceStage(circuits, owner, "tts");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) continue;
+    const result = await speak();
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /timed out/i);
+    admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error, status: result.ok ? undefined : result.status ?? null });
+    assert.equal(circuits.snapshot(key)?.state, "open", "speech body timeout must reopen trial");
+  }
+  for (const [owner, speak] of [
+    ["tts-timeout-xai", (signal: AbortSignal, fetchImpl: typeof fetch) => callXaiTts({ text: "hello", apiKey: "k", fetchImpl, signal })],
+    ["tts-timeout-openai", (signal: AbortSignal, fetchImpl: typeof fetch) => openAiSpeech({ text: "hello", apiKey: "k", fetchImpl, signal })],
+  ] as const) {
+    const key = voiceStageKey(owner, "tts");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const controller = new AbortController();
+    const normalizedAbort = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      arrayBuffer: async () => {
+        controller.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const admission = admitVoiceStage(circuits, owner, "tts");
+    assert.equal(admission.allowed, true);
+    if (!admission.allowed) continue;
+    const result = await speak(controller.signal, normalizedAbort);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /timed out/i);
+    admission.finish({ ok: result.ok, error: result.ok ? undefined : result.error });
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized timeout must reopen the half-open TTS trial");
+  }
 });

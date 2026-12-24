@@ -25,7 +25,8 @@ function makeHandler(overrides: Record<string, unknown> = {}) {
     readBearerToken, sessionErrorStatus, decideFetchSite, assertSameOrigin, readJsonObjectBody, withFailureEnvelope,
     requireUserId: async () => "owner-1",
     getResourcePolicy: async () => ({ policy: {}, revision: 1 }),
-    resourceLedger: async () => [],
+    getResourcePolicyDailyUsage: async () => ({ day: "2026-12-15", calls: 0, tokens: "0", reservedUsdMicros: "0", calculatedUsdMicros: "0", active: 0 }),
+    resourceLedgerPage: async () => ({ operations: [], nextCursor: null, hasMore: false }),
     saveResourcePolicy: async () => 2,
     ...overrides,
   });
@@ -65,7 +66,42 @@ test("handleResourcePolicy returns 401 when unauthenticated, 405 on POST, and 40
 
   const r200 = await handler(new Request("https://app.example/api/mind/resource", { method: "GET" }));
   assert.equal(r200.status, 200);
-  const body = await r200.json() as { ok: boolean; monetaryEvidence: string };
+  const body = await r200.json() as { ok: boolean; monetaryEvidence: string; operations: unknown[]; hasMore: boolean; nextCursor: string | null; usage: { day: string; calls: number } };
   assert.equal(body.ok, true);
   assert.match(body.monetaryEvidence, /not a verified billing statement/i);
+  assert.deepEqual(body.operations, []);
+  assert.equal(body.hasMore, false);
+  assert.equal(body.nextCursor, null);
+  assert.equal(body.usage.day, "2026-12-15");
+  assert.equal(body.usage.calls, 0);
+});
+
+test("handleResourcePolicy passes the opaque ledger cursor and returns the next-page state", async () => {
+  let requestedOwner = "";
+  let requestedCursor: string | undefined;
+  const handler = makeHandler({
+    resourceLedgerPage: async (owner: string, before?: string) => {
+      requestedOwner = owner;
+      requestedCursor = before;
+      return { operations: [{ operation_id: "older-op" }], nextCursor: "2026-01-01T00:00:00.000Z|older-op", hasMore: true };
+    },
+  });
+  const cursor = "2026-02-01T00:00:00.000Z|current-op";
+  const response = await handler(new Request(`https://app.example/api/mind/resources?before=${encodeURIComponent(cursor)}`));
+  const body = await response.json() as { operations: Array<{ operation_id: string }>; nextCursor: string; hasMore: boolean };
+  assert.equal(response.status, 200);
+  assert.equal(requestedOwner, "owner-1");
+  assert.equal(requestedCursor, cursor);
+  assert.deepEqual(body.operations.map((row) => row.operation_id), ["older-op"]);
+  assert.equal(body.nextCursor, "2026-01-01T00:00:00.000Z|older-op");
+  assert.equal(body.hasMore, true);
+});
+
+test("handleResourcePolicy reports a malformed page cursor as a client error", async () => {
+  const handler = makeHandler({
+    resourceLedgerPage: async () => { throw new Error("Invalid resource ledger cursor."); },
+  });
+  const response = await handler(new Request("https://app.example/api/mind/resources?before=malformed"));
+  assert.equal(response.status, 400);
+  assert.match((await response.json() as { error: string }).error, /Invalid resource ledger cursor/);
 });

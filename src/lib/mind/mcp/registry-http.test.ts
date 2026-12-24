@@ -422,6 +422,43 @@ describe("MCP registry breaker trial resolution", () => {
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 404 model/tool refusal is an answer, not an outage");
   });
 
+  it("releases a half-open call trial when the local registry re-read throws after initialize", async () => {
+    let clock = 8_000_000;
+    const circuits = new resilience.CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:reread-owner:mcp:reread-server";
+    let reads = 0;
+    let rpcCalls = 0;
+    const row = { id: "reread-server", label: "Fixture", kind: "http", protocol: "mcp", enabled: true, url: "https://mcp.example.test/rpc", state: "unchecked" };
+    const storage = {
+      registryBuiltinId: () => "builtin-mind", databaseConfigured: () => true,
+      loadRegistry: async () => {
+        reads += 1;
+        // The second read (after a successful initialize) simulates a local storage fault.
+        if (reads > 1) throw new Error("registry storage unavailable");
+        return { servers: [{ ...row }] };
+      },
+      saveRegistry: async () => ({ ok: true }),
+    };
+    const dns = {
+      isLocalHostname: () => false, isPrivateAddressLiteral: () => false,
+      resolveAndPinMcpHostname: async () => ({ ok: true, pinnedAddress: "203.0.113.42", hostname: "mcp.example.test" }),
+      pinnedHttpFetch: async (_url: URL, _address: string, _host: string, init: RequestInit) => {
+        rpcCalls += 1;
+        const message = JSON.parse(String(init.body)) as { id: number; method: string };
+        return Response.json({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2024-11-05" } });
+      },
+    };
+    const registry = compileRegistryFixture(storage, dns);
+    circuits.failure(key, { status: 503 });
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 6_000;
+    const result = await registry.callRegistryTool({ userId: "reread-owner", serverId: "reread-server", tool: "ping", getSql: noSql, circuits, circuitKey: key });
+    assert.equal(result.ok, false);
+    assert.match(result.text, /could not be read before dispatch/);
+    assert.equal(rpcCalls, 1, "only initialize reached the server; tools/call never ran");
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local registry read failure after initialize must release the trial lease");
+  });
+
   it("records a breaker failure when a half-open trial times out, and closes a trial on a 401 refusal", async () => {
     let mode: "fail" | "hang" | "unauth" = "fail";
     const url = await listen((req, res) => {

@@ -40,22 +40,22 @@ export function FirstSteps({
   return (
     <section className="settings-card home-guide" data-testid="first-steps" aria-label="Next step">
       <div className="min-w-0">
-        <div className="flex items-center gap-3">
-          <p className="text-xs uppercase tracking-wide text-muted">
-            Step {state.step + 1} of {FIRST_STEPS.length}
-          </p>
-          {/* Decorative progress: the step counter above already announces it. */}
-          <div className="flex flex-1 gap-1" aria-hidden="true">
-            {FIRST_STEPS.map((_, index) => (
-              <span
-                key={index}
-                className={`h-1 flex-1 rounded-full ${index <= state.step ? "bg-accent" : "bg-line"}`}
-              />
-            ))}
-          </div>
-        </div>
-        {/* Step changes from Back/Next/action must reach screen readers. */}
+        {/* Announce the position as well as the updated guidance. */}
         <div aria-live="polite" aria-atomic="true">
+          <div className="flex items-center gap-3">
+            <p className="text-xs uppercase tracking-wide text-muted">
+              Step {state.step + 1} of {FIRST_STEPS.length}
+            </p>
+            {/* Decorative progress: the step counter above already announces it. */}
+            <div className="flex flex-1 gap-1" aria-hidden="true">
+              {FIRST_STEPS.map((_, index) => (
+                <span
+                  key={index}
+                  className={`h-1 flex-1 rounded-full ${index <= state.step ? "bg-accent" : "bg-line"}`}
+                />
+              ))}
+            </div>
+          </div>
           <h2 className="font-display text-xl font-bold" data-testid="first-steps-title">
             {step.title}
           </h2>
@@ -126,7 +126,7 @@ export function SignInGuide() {
       <figcaption className="text-sm leading-relaxed">
         <strong className="block">{step.title}</strong>
         <span>
-          {step.body} Password reset email is not set up.
+          {step.body} If password recovery is available, use Forgot password on the sign-in form.
         </span>
       </figcaption>
     </figure>

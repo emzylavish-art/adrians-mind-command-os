@@ -59,6 +59,28 @@ describe("mcp", () => {
     assert.equal(JSON.stringify(probed).includes("super-secret"), false);
   });
 
+  it("cancels an oversized MCP initialize body and keeps the server failed", async () => {
+    setMcpDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-")));
+    const saved = saveMcp("owner", { label: "Desk", url: "https://mcp.example/tools", token: "fixture" });
+    if (!saved.ok) return;
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 2_000_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(50_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const fetch = async () => new Response(stream, { status: 200, headers: { "mcp-session-id": "session-fixture" } });
+    const probed = await probeMcp("owner", saved.server.id, fetch as never);
+    assert.equal(probed.state, "failed");
+    assert.deepEqual(probed.tools, []);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("does not mark a failed handshake connected", async () => {
     setMcpDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-")));
     const saved = saveMcp("owner", { label: "Desk", url: "https://mcp.example/tools", token: "" });

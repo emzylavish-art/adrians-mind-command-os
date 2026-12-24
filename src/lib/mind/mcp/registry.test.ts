@@ -269,4 +269,38 @@ describe("mcp registry", () => {
       process.env.MIND_MCP_STDIO_ALLOW = saved;
     }
   });
+
+  it("a local stdio runner throw releases the command server trial instead of escaping", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let now = 20_000_000;
+    const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
+    setMcpRegistryDirectory(mkdtempSync(join(tmpdir(), "mind-mcp-reg-")));
+    const server = await registerFixture("stdio-throw-owner");
+    await setServerEnabled("stdio-throw-owner", server.id, true);
+    const key = "owner:stdio-throw-owner:mcp:" + server.id;
+    const saved = process.env.MIND_MCP_STDIO_ALLOW;
+    try {
+      delete process.env.MIND_MCP_STDIO_ALLOW;
+      const failing = await callRegistryTool({ userId: "stdio-throw-owner", serverId: server.id, tool: "echo", args: {}, getSql: noSql, isHalted: () => false, circuits, circuitKey: key });
+      assert.equal(failing.ok, false);
+      assert.equal(circuits.snapshot(key)?.state, "open");
+      now += 6_000;
+      process.env.MIND_MCP_STDIO_ALLOW = process.execPath;
+      // Reading a local stdio option throws after admission and before any spawn.
+      const throwing = { get allowEnv(): NodeJS.ProcessEnv { throw new Error("stdio options unavailable"); } } as unknown as import("./stdio.ts").StdioOptions;
+      const called = await callRegistryTool({ userId: "stdio-throw-owner", serverId: server.id, tool: "echo", args: {}, getSql: noSql, isHalted: () => false, circuits, circuitKey: key, stdio: throwing });
+      assert.equal(called.ok, false);
+      assert.equal(called.status, "error");
+      assert.match(called.text, /could not be called locally/);
+      assert.equal(circuits.snapshot(key)?.state, "closed", "a local stdio runner throw releases the half-open trial");
+
+      // The list path must also return a local error row rather than rejecting.
+      const listed = await listRegistryTools("stdio-throw-owner", undefined, { isHalted: () => false, stdio: throwing });
+      const row = listed.find((t) => t.serverId === server.id);
+      assert.equal(row?.status, "error");
+      assert.match(row?.description ?? "", /could not be started locally/);
+    } finally {
+      if (saved === undefined) delete process.env.MIND_MCP_STDIO_ALLOW; else process.env.MIND_MCP_STDIO_ALLOW = saved;
+    }
+  });
 });

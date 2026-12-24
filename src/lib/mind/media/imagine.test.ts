@@ -4,12 +4,26 @@ import {
   editImagineImage,
   generateImagineImages,
   GROK_IMAGINE_MODEL,
+  MAX_IMAGINE_RESPONSE_BYTES,
   normalizeImaginePrompt,
   parseImagineCommand,
 } from "./imagine.ts";
 
 const TINY_PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function oversizedImagineResponse(status: number) {
+  let reads = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      reads++;
+      controller.enqueue(new Uint8Array(reads === 1 ? MAX_IMAGINE_RESPONSE_BYTES : 1));
+    },
+    cancel() { canceled = true; },
+  }, { highWaterMark: 0 });
+  return { response: new Response(body, { status, headers: { "content-type": "application/json" } }), get reads() { return reads; }, get canceled() { return canceled; } };
+}
 
 describe("imagine prompt helpers", () => {
   it("normalizes and rejects empty prompts", () => {
@@ -222,6 +236,34 @@ describe("adversarial: imagine download SSRF", () => {
 });
 
 describe("imagine circuit breaker", () => {
+  it("cancels oversized generation/edit JSON and preserves HTTP outage classification", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const circuits = new CircuitRegistry({ failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:img-size:media:imagine";
+    const generatedReply = oversizedImagineResponse(200);
+    const generated = await generateImagineImages({ prompt: "a red circle", n: 1 }, {
+      skipSpendControls: true, apiKey: "k", circuits, circuitKey: key,
+      fetchImpl: async () => generatedReply.response,
+    });
+    assert.equal(generated.ok, false);
+    if (!generated.ok) assert.match(generated.error, /response exceeded the supported size/i);
+    assert.equal(generatedReply.reads, 2);
+    assert.equal(generatedReply.canceled, true);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "an oversized 2xx is an answered shape defect");
+
+    const image = `data:image/png;base64,${TINY_PNG_B64}`;
+    const failedReply = oversizedImagineResponse(503);
+    const edited = await editImagineImage({ prompt: "make it blue", imageDataUrl: image }, {
+      skipSpendControls: true, apiKey: "k", circuits, circuitKey: key,
+      fetchImpl: async () => failedReply.response,
+    });
+    assert.equal(edited.ok, false);
+    if (!edited.ok) assert.equal(edited.status, 503);
+    assert.equal(failedReply.reads, 2);
+    assert.equal(failedReply.canceled, true);
+    assert.equal(circuits.snapshot(key)?.state, "open", "an oversized 503 still counts as an outage");
+  });
+
   it("refuses without calling xAI while the owner breaker is open, and closes on a healthy generation", async () => {
     const { CircuitRegistry } = await import("../integration-resilience.ts");
     let clock = 8_000_000;
@@ -317,5 +359,89 @@ describe("imagine half-open trial with a downloaded image URL", () => {
     });
     assert.equal(result.ok, false);
     assert.equal(circuits.snapshot(key)?.state, "closed", "a 2xx download whose body breaks is an answered malformed reply");
+  });
+});
+
+describe("imagine half-open trial when the pre-dispatch budget guard throws", () => {
+  it("releases the generate and edit trials when reserveDispatch throws after admission", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    const key = "owner:img-reserve-throw:media:imagine";
+    let clock = 13_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const open = async () => {
+      circuits.failure(key, { status: 503 });
+      assert.equal(circuits.snapshot(key)?.state, "open");
+      clock += 6_000;
+    };
+    const options = {
+      meter: { ownerId: "img-reserve-throw" }, apiKey: "k", circuits, circuitKey: key,
+      reserveDispatch: async () => { throw new Error("budget ledger unavailable"); },
+      fetchImpl: (async () => new Response(JSON.stringify({}), { status: 500 })) as unknown as typeof fetch,
+    };
+    await open();
+    const generated = await generateImagineImages({ prompt: "a red circle", n: 1 }, options);
+    assert.equal(generated.ok, false);
+    assert.match(generated.ok ? "" : generated.error, /budget could not be verified/i);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the generate trial");
+    await open();
+    const edited = await editImagineImage({ prompt: "make it blue", imageDataUrls: ["data:image/png;base64,iVBORw0KGgo="] }, options);
+    assert.equal(edited.ok, false);
+    assert.match(edited.ok ? "" : edited.error, /budget could not be verified/i);
+    assert.equal(circuits.snapshot(key)?.state, "closed", "a local reservation throw releases the edit trial");
+  });
+});
+
+describe("imagine body-read timeout", () => {
+  it("records an outage when a 2xx image response body read is aborted by the deadline", async () => {
+    const { CircuitRegistry } = await import("../integration-resilience.ts");
+    let clock = 14_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const key = "owner:img-timeout:media:imagine";
+    const opts = { skipSpendControls: true, apiKey: "k", circuits, circuitKey: key } as const;
+    const fail = () => generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: (async () => new Response(JSON.stringify({ error: "down" }), { status: 503 })) as typeof fetch });
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers({ "x-request-id": "req-timeout" }),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    await fail();
+    assert.equal(circuits.snapshot(key)?.state, "open");
+    clock += 5_000;
+    const generated = await generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: timedOut });
+    assert.equal(generated.ok, false);
+    assert.match(generated.ok ? "" : generated.error, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "a generate body-read timeout must stay an outage");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const generateController = new AbortController();
+    const normalizedGenerate = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        generateController.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalizedGenerated = await generateImagineImages({ prompt: "a red circle", n: 1 }, { ...opts, fetchImpl: normalizedGenerate, signal: generateController.signal });
+    assert.equal(normalizedGenerated.ok, false);
+    assert.match(normalizedGenerated.ok ? "" : normalizedGenerated.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized generation timeout must reopen its trial");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    await fail();
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const edited = await editImagineImage({ prompt: "make it blue", imageDataUrls: [`data:image/png;base64,${TINY_PNG_B64}`] }, { ...opts, fetchImpl: timedOut });
+    assert.equal(edited.ok, false);
+    assert.match(edited.ok ? "" : edited.error, /timed out/);
+    assert.equal(circuits.snapshot(key)?.state, "open", "an edit body-read timeout must stay an outage");
+    clock = Date.parse(circuits.snapshot(key)?.openUntil ?? "") + 1;
+    const editController = new AbortController();
+    const normalizedEdit = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => {
+        editController.abort(new DOMException("The operation timed out", "TimeoutError"));
+        throw new TypeError("The operation was aborted");
+      },
+    })) as unknown as typeof fetch;
+    const normalizedEdited = await editImagineImage({ prompt: "make it blue", imageDataUrls: [`data:image/png;base64,${TINY_PNG_B64}`] }, { ...opts, fetchImpl: normalizedEdit, signal: editController.signal });
+    assert.equal(normalizedEdited.ok, false);
+    assert.match(normalizedEdited.ok ? "" : normalizedEdited.error, /timed out/i);
+    assert.equal(circuits.snapshot(key)?.state, "open", "normalized edit timeout must reopen its trial");
   });
 });

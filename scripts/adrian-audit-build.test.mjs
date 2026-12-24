@@ -43,6 +43,17 @@ test("AA010: actual editor renders no empty result strip, and disabled Debug has
   assert.doesNotMatch(markup, /class="code-ide-results"/);
   assert.match(markup, /disabled=""[^>]*title="Checking debugger availability/);
   assert.match(markup, /role="status">Checking debugger availability/);
+  const filesMarkup = renderToStaticMarkup(createElement(CodeIde, {
+    ownerId: "owner-a", files: [], matches: [],
+    tabs: [{ id: "a", path: "src/index.ts", workspace: "hosted", cwd: "/alpha" }, { id: "b", path: "lib/index.ts", workspace: "paired", cwd: "/beta" }],
+    dirty: ["a"], selectedId: "a", selected: "src/index.ts", text: "", busy: false, notice: null, newName: "",
+    onSelectTab: noop, onOpenMatch: noop, onNewName: noop, onCreate: noop, onOpen: noop, onCloseTab: noop, onChange: noop, onSave: noop, onCheck: noop,
+  }));
+  assert.match(filesMarkup, /role="group" aria-label="Open files"/);
+  assert.doesNotMatch(filesMarkup, /role="tab(?:list)?"/);
+  assert.match(filesMarkup, /aria-pressed="true" aria-label="src\/index.ts · hosted · \/alpha · unsaved changes"/);
+  assert.match(filesMarkup, /aria-pressed="false" aria-label="lib\/index.ts · paired · \/beta"/);
+  assert.match(filesMarkup, /aria-label="Close src\/index.ts · hosted · \/alpha"/);
 });
 
 test("AA010: live shell appearance reconfigures CodeMirror without losing dirty text or cursor selection", () => {

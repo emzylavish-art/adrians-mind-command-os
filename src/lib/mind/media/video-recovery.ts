@@ -1,4 +1,5 @@
 import { VIDEO_MODEL, validateVideoSettings, type VideoSettings } from "./video-settings.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 import type { VideoJob, VideoJobResult } from "./video-jobs.ts";
 
 export const VIDEO_RECOVERY_KEY = "amcos.video-jobs.v1";
@@ -9,6 +10,7 @@ export type VideoClientContext = {
 };
 const owns = (context: VideoClientContext) => context.currentOwner() === context.ownerId && !context.signal?.aborted;
 const canceled = (): VideoJobResult => ({ ok: false, status: 409, error: "The media operation belongs to a different or closed session. No result was committed." });
+export const MAX_VIDEO_RECOVERY_RESPONSE_BYTES = 256_000;
 
 export function readVideoRecovery(storage: Pick<Storage, "getItem">, ownerId: string): VideoJob[] {
   try {
@@ -38,7 +40,9 @@ export function mergeVideoRecovery(local: VideoJob[], saved: VideoJob[], ownerId
 
 async function request(context: VideoClientContext, body: Record<string, unknown>): Promise<VideoJobResult> {
   const response = await (context.fetchImpl || fetch)(context.endpoint || "/api/mind/media/generate", { method: "POST", credentials: "include", signal: context.signal, headers: { "content-type": "application/json", ...(context.bearer ? { authorization: `Bearer ${context.bearer}` } : {}) }, body: JSON.stringify({ kind: "video", ...body }) });
-  const result = await response.json() as VideoJobResult;
+  const capped = await readCappedBody(response, MAX_VIDEO_RECOVERY_RESPONSE_BYTES);
+  if (!capped.ok) throw new Error("The saved video operation response exceeded the size limit.");
+  const result = JSON.parse(capped.text) as VideoJobResult;
   if (!result.ok && !result.status) return { ...result, status: response.status || 502 };
   return result;
 }
@@ -69,7 +73,7 @@ export async function beginRecoverableVideo(input: { operationId?: string; chatI
     return result;
   } catch {
     if (!owns(context)) return canceled();
-    const pending = { ...job, state: "unconfirmed" as const, error: "The start response was interrupted. Check the saved operation before considering another paid generation." };
+    const pending = { ...job, state: "unconfirmed" as const, error: "The start response was interrupted or could not be verified. The generation outcome is unconfirmed; check this saved operation before considering another paid generation." };
     rememberVideoJob(context, pending);
     return { ok: false, status: 502, error: pending.error, job: pending };
   }
@@ -90,7 +94,7 @@ export async function retryBlockedVideo(job: VideoJob, context: VideoClientConte
     return result;
   } catch {
     if (!owns(context)) return canceled();
-    const pending = { ...job, state: "unconfirmed" as const, error: "The explicit retry response was lost. Check this same operation; no automatic retry was started." };
+    const pending = { ...job, state: "unconfirmed" as const, error: "The explicit retry response was lost. The retry outcome is unconfirmed; check this same operation. No automatic retry was started." };
     rememberVideoJob(context, pending);
     return { ok: false, status: 502, error: pending.error, job: pending };
   }

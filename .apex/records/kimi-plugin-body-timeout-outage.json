@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "A Kimi plugin catalog response-body TimeoutError after a 2xx status must reopen the owner-scoped half-open breaker instead of being treated as an answered malformed stream.",
+  "constraints": "Non-timeout body breaks and oversized/paginated/malformed 2xx catalogs remain answered; owner scoping, Kimi token use, catalog parsing and no automatic retries remain unchanged.",
+  "sourceOfTruth": "src/lib/mind/kimi/plugin-catalog.server.ts listKimiPlugins; src/lib/mind/kimi/plugin-catalog-circuit.test.ts; docs/integrations/resilience.md.",
+  "scope": "Distinguish TimeoutError in the catalog body-read catch and record a null-status circuit failure; preserve existing malformed-body trial behavior.",
+  "acceptanceCriteria": [
+    "A timed-out 2xx Kimi catalog stream reopens the half-open owner breaker.",
+    "A non-timeout 2xx stream break continues to resolve the trial as success.",
+    "Kimi plugin catalog circuit tests pass and tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "listKimiPlugins now detects TimeoutError in its outer stream-read catch and records failure(key, { status: null }); existing status-based classification remains unchanged for other errors. Expanded the half-open body-read regression to cover both a TypeError and a TimeoutError.",
+    "files": [
+      "src/lib/mind/kimi/plugin-catalog.server.ts",
+      "src/lib/mind/kimi/plugin-catalog-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/kimi/plugin-catalog-circuit.test.ts -> 4 pass, 0 fail",
+    "Pre-fix proof: stash plugin-catalog.server.ts -> not ok 1 body-read trial test (3 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A catalog response may have been partially streamed before timeout; no retry is triggered automatically and the owner must explicitly request the catalog again."
+}

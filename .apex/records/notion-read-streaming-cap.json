@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Built-in Notion tool responses must have a bounded byte size while reading rather than consuming arbitrary response.json buffers.",
+  "constraints": "Preserve the 15-second request timeout, non-retryable safe error messages, successful partial-page semantics, and answered-body circuit settlement.",
+  "sourceOfTruth": "src/lib/mind/mcp/tools.ts; src/lib/mind/mcp/tools.test.ts; docs/integrations/resilience.md.",
+  "scope": "Parse Notion JSON from an incremental stream capped at 2 MB, reject oversized content-length/body, keep compatibility for custom fixtures without streams, and verify oversized response safety.",
+  "acceptanceCriteria": [
+    "Built-in Notion responses are capped at 2 MB actual bytes while streaming, with early declared-length rejection.",
+    "Oversized 2xx bodies are canceled and return safe non-success without parsing partial page data.",
+    "Timeout, circuit behavior, focused suite, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "Added bounded incremental JSON parsing to Notion MCP reads. Standard Fetch bodies are consumed with a byte counter and canceled when oversized; content-length can reject early. Text-only test transports use a bounded compatibility path where available. Oversized 2xx bodies resolve the circuit as answered and return a generic safe error. Added adapter-level oversized stream regression.",
+    "files": [
+      "src/lib/mind/mcp/tools.ts",
+      "src/lib/mind/mcp/tools.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp/tools.test.ts -> 19 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Custom test transports exposing only json() retain that transport's buffering behavior; production Fetch responses expose readable streams and are capped."
+}

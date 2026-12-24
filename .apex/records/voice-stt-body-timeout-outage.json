@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "objective": "xAI and OpenAI STT 2xx transcript body-read timeouts must be classified as network failures so the voice-stage breaker records the outage instead of treating the response as a provider refusal.",
+  "constraints": "Non-timeout malformed 2xx bodies remain provider_rejected and resolve the trial as an answered response; silence, auth refusal, explicit fallback policy, transcript privacy, and request payloads remain unchanged.",
+  "sourceOfTruth": "src/lib/mind/voice/stt.ts; src/lib/mind/voice/provider-fallback.ts openAiTranscribe; src/lib/mind/voice/stage-circuit.ts; src/lib/mind/voice/stage-circuit.test.ts; docs/integrations/resilience.md.",
+  "scope": "Map body-read TimeoutError to network_failure for both STT providers and test stage breaker settlement while preserving existing malformed-body behavior.",
+  "acceptanceCriteria": [
+    "xAI STT TimeoutError returns network_failure and opens the admitted owner STT breaker.",
+    "OpenAI STT TimeoutError returns network_failure and opens its admitted owner STT breaker.",
+    "Existing non-timeout malformed 2xx body trial resolution and voice tests pass; tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Both STT readers now inspect response.json() failures: TimeoutError returns code network_failure; other unreadable 2xx bodies remain provider_rejected. Added stage-circuit tests proving both providers record breaker failure under a simulated body deadline.",
+    "files": [
+      "src/lib/mind/voice/stt.ts",
+      "src/lib/mind/voice/provider-fallback.ts",
+      "src/lib/mind/voice/stage-circuit.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/voice/stage-circuit.test.ts src/lib/mind/voice/stt.test.ts src/lib/mind/voice/provider-fallback.test.ts -> 24 pass, 0 fail",
+    "Pre-fix proof: stash both STT sources -> not ok 13 (23 pass, 1 regression group failure)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "An STT provider may have completed recognition before receipt parsing timed out; no audio resend or fallback retry was added for an unconfirmed timeout."
+}

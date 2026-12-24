@@ -119,6 +119,7 @@ export function connectedServicesRail(input: {
   grokConfigured: boolean | null;
   notionState?: string | null;
   mcpConnected: boolean;
+  mcpListStatus?: "loading" | "ready" | "unauthenticated" | "error";
 }): RailService[] {
   const grok =
     input.grokConfigured === true
@@ -128,14 +129,18 @@ export function connectedServicesRail(input: {
         : { name: "Grok", state: "Checking", tone: "muted" as const };
   const notion =
     input.notionState === "connected"
-      ? { name: "Notion", state: "Connected", tone: "ok" as const }
-      : { name: "Notion", state: "Not connected", tone: "danger" as const };
+      ? { name: "Notion", state: "Setup reported; access unverified", tone: "muted" as const }
+      : input.notionState === "disconnected"
+        ? { name: "Notion", state: "Disconnected", tone: "danger" as const }
+        : input.notionState === "unconfigured"
+          ? { name: "Notion", state: "Not configured", tone: "danger" as const }
+          : { name: "Notion", state: "Status unavailable", tone: "muted" as const };
   return [
     grok,
     notion,
     { name: "Gmail", state: "Not connected", tone: "danger" },
     { name: "Local computer", state: "Not paired", tone: "danger" },
-    { name: "MCP", state: input.mcpConnected ? "Connected" : "Not connected", tone: input.mcpConnected ? "ok" : "danger" },
+    { name: "MCP", state: input.mcpListStatus === "loading" ? "Checking saved servers" : input.mcpListStatus === "unauthenticated" ? "Sign in to check" : input.mcpListStatus === "error" ? "Status unavailable" : input.mcpConnected ? "Saved ready; reachability unverified" : "No ready server reported", tone: "muted" },
     { name: "Web search", state: capabilityWord(CAPABILITIES.find((item) => item.id === "research")?.status ?? "unconfigured"), tone: "warn" },
   ];
 }

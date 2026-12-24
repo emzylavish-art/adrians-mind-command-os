@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Buffered hosted provider calls must enforce the existing 500 KB response limit while consuming bytes, not only after fully materializing response.text.",
+  "constraints": "Keep SSE stream decoding unchanged, preserve body deadline as outage, classify oversized 2xx as answered non-success, and never substitute a different provider.",
+  "sourceOfTruth": "src/lib/mind/provider-call.ts; src/lib/mind/provider-call.test.ts; docs/integrations/resilience.md.",
+  "scope": "Incrementally read non-SSE provider responses with the existing 500 KB cap, cancel at the first over-limit chunk, apply the same bound to parsed error metadata, and test the dispatched oversized 2xx path.",
+  "acceptanceCriteria": [
+    "Buffered provider JSON bodies are capped at 500 KB of actual bytes with optional content-length early rejection.",
+    "Oversized streams are canceled promptly and return a dispatched non-success rather than parsed partial assistant text.",
+    "SSE behavior, caller/timeout circuit semantics, focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "Added a bounded incremental provider text reader used for both error metadata and buffered success replies. SSE responses continue through the existing SSE parser. Oversized 2xx bodies are answered non-success results and are never substituted or replayed; timeout errors retain outage breaker classification. Added a buffered response streaming cancellation regression.",
+    "files": [
+      "src/lib/mind/provider-call.ts",
+      "src/lib/mind/provider-call.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/provider-call.test.ts -> 20 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Providers returning buffered JSON larger than 500 KB are rejected; streaming SSE remains governed by its dedicated parser and signal."
+}

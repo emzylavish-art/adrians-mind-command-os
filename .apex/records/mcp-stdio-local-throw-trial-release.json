@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Stop a local throw from the stdio MCP runner (before any spawn/answer) from escaping after breaker admission and leaving the half-open command-server lease held.",
+  "constraints": "Spawn failures, refusals and timeouts keep counting as breaker failures; a tool-level error from a live server still counts as success; local throws make no spawn and release the trial.",
+  "sourceOfTruth": "src/lib/mind/mcp/registry.ts, src/lib/mind/mcp/registry.test.ts, docs/integrations/resilience.md.",
+  "scope": "Wrap listStdioTools and callStdioTool in the command-server branches of listRegistryTools and callRegistryTool with try/catch that settle the admitted breaker as success and return a local error, plus a regression test.",
+  "acceptanceCriteria": [
+    "A local throw from listStdioTools/callStdioTool releases the half-open command-server trial and returns a local error result instead of rejecting.",
+    "listRegistryTools still emits an error row for the failing command server.",
+    "Existing mcp registry tests and tsc pass."
+  ],
+  "implementation": {
+    "summary": "Guarded the stdio list and call paths in mcp/registry.ts after breaker admission; a caught local throw settles circuits.success and returns a local error result/row. Added an it() to registry.test.ts that opens the breaker, then injects a stdio options object whose allowEnv getter throws after admission and asserts the lease is released and both paths return errors.",
+    "files": [
+      "src/lib/mind/mcp/registry.ts",
+      "src/lib/mind/mcp/registry.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/mcp/registry.test.ts -> 15 pass, 0 fail",
+    "Pre-fix proof: stash registry.ts -> test 15 fails (14 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "A local runner throw is now reported as a local error instead of an unhandled rejection; transport spawn failures still go through the existing failure path."
+}

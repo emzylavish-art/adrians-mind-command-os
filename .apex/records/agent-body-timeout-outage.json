@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "An agent model round whose 2xx body read is aborted by our own deadline must record a breaker failure instead of closing the trial as a reachable provider answer.",
+  "constraints": "Non-timeout malformed 2xx bodies keep releasing the trial as success; non-ok status settlement (outage failure / non-retryable success) is unchanged; the saved-BYOK path via executeCustomAgentRound is untouched.",
+  "sourceOfTruth": "src/lib/mind/agent-model-dispatch.server.ts createBudgetedAgentModel; src/lib/mind/agent-model-dispatch.test.ts; docs/integrations/resilience.md.",
+  "scope": "Defer the 2xx success settlement until after response.json() and wrap the body read so a TimeoutError records circuits.failure(key, { status: null }); add a regression test.",
+  "acceptanceCriteria": [
+    "A 2xx agent body-read timeout leaves the owner breaker open.",
+    "Existing agent dispatch tests (open breaker refusal, 503/422 settlement, local callback throw) still pass.",
+    "tsc exits 0."
+  ],
+  "implementation": {
+    "summary": "Moved the response.ok success settlement to after the body read and wrapped response.json() in a try/catch: TimeoutError records circuits.failure(circuitKey, { status: null }), other parse errors record success (malformed 2xx body releases the trial). Added a regression test that opens the breaker with a 503, advances the clock and feeds a 200 whose json() throws TimeoutError.",
+    "files": [
+      "src/lib/mind/agent-model-dispatch.server.ts",
+      "src/lib/mind/agent-model-dispatch.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/agent-model-dispatch.test.ts -> 43 pass, 0 fail",
+    "Pre-fix proof: stash agent-model-dispatch.server.ts -> not ok 43 (42 pass, 1 fail)",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0"
+  ],
+  "risks": "Only an Error named TimeoutError is treated as an outage; generic parse failures keep releasing the trial."
+}

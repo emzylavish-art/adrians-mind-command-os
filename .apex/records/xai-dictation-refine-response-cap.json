@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "objective": "Optional xAI dictation-refinement output should be compact; cap the response stream before JSON parsing so oversized model output cannot allocate unbounded memory or displace the deterministic local transcript.",
+  "constraints": "Keep local refinement as the fallback, preserve request-deadline timeout outages, and treat oversized 2xx as an answered shape defect that releases half-open trials rather than an outage.",
+  "sourceOfTruth": "src/lib/mind/whisper-flow/llm-refine.ts; src/lib/mind/whisper-flow/llm-refine.test.ts; src/lib/mind/mcp/http-body.ts; docs/integrations/resilience.md.",
+  "scope": "Use readCappedBody with a 128 KB ceiling for successful xAI refinement JSON; cancel overflow and return skipped while keeping local text.",
+  "acceptanceCriteria": [
+    "Production xAI refinement JSON is limited to 128 KB actual bytes before parsing.",
+    "Oversized streams cancel, return skipped, preserve local refinement, and settle the 2xx circuit as answered.",
+    "Body-read deadlines remain outages; focused tests, TypeScript, and APEX pass."
+  ],
+  "implementation": {
+    "summary": "polishDictationWithXai now consumes successful responses through readCappedBody at 128 KB. Oversize returns a safe skipped result that explicitly keeps local refinement and releases the breaker; existing TimeoutError classification remains unchanged. Added a half-open oversized-stream cancellation test.",
+    "files": [
+      "src/lib/mind/whisper-flow/llm-refine.ts",
+      "src/lib/mind/whisper-flow/llm-refine.test.ts"
+    ]
+  },
+  "verification": [
+    "node --experimental-strip-types --test src/lib/mind/whisper-flow/llm-refine.test.ts -> 7 pass, 0 fail",
+    "./node_modules/.bin/tsc --noEmit -p tsconfig.json -> exit 0",
+    "npm run apex:guard -> passed; 2 engineering files covered by this record"
+  ],
+  "risks": "Refinement intentionally returns only a short transcript; a larger response is rejected in favor of the deterministic local result and does not trigger a retry."
+}

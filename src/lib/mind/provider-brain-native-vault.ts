@@ -1,4 +1,7 @@
 import type { ProviderRuntimeSnapshot } from "./provider-brain-persistence.ts";
+import { readCappedBody } from "./mcp/http-body.ts";
+
+export const MAX_DESKTOP_VAULT_RESPONSE_BYTES = 1_000_000;
 
 export interface NativeProviderVaultBridge {
   postMessage(message: {
@@ -25,16 +28,32 @@ function decodeBase64(value: string): string {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
+function assertNativeVaultTimeout(timeoutMs: number): void {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 10 || timeoutMs > 60_000) throw new Error("Invalid native provider vault timeout");
+}
+
+async function awaitNativeVaultReply<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("Native provider vault operation timed out; write outcome may be unknown.")), timeoutMs);
+  });
+  try { return await Promise.race([work, deadline]); }
+  finally { clearTimeout(timer!); }
+}
+
 export class WKWebViewProviderVaultBridge implements NativeProviderVaultBridge {
   #handler: { postMessage(message: unknown): Promise<unknown> };
-  constructor(handler?: { postMessage(message: unknown): Promise<unknown> }) {
+  #timeoutMs: number;
+  constructor(handler?: { postMessage(message: unknown): Promise<unknown> }, timeoutMs = 15_000) {
     const nativeHandler = handler ?? (typeof window !== "undefined" ? (window as WebKitBridgeWindow).webkit?.messageHandlers?.providerVault : undefined);
     if (!nativeHandler || typeof nativeHandler.postMessage !== "function") throw new Error("Native iOS provider vault is unavailable; refusing insecure browser storage fallback.");
+    assertNativeVaultTimeout(timeoutMs);
     this.#handler = nativeHandler;
+    this.#timeoutMs = timeoutMs;
   }
   async postMessage(message: { operation: "read" | "write" | "remove"; providerId: string; plaintextBase64?: string }): Promise<{ ok: true; plaintextBase64?: string }> {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(message.providerId)) throw new Error("Invalid provider id");
-    const result = await this.#handler.postMessage(message) as { ok?: unknown; plaintextBase64?: unknown };
+    const result = await awaitNativeVaultReply(this.#handler.postMessage(message), this.#timeoutMs) as { ok?: unknown; plaintextBase64?: unknown };
     if (!result || result.ok !== true || (result.plaintextBase64 !== undefined && typeof result.plaintextBase64 !== "string")) throw new Error("Native provider vault returned an invalid response");
     return result as { ok: true; plaintextBase64?: string };
   }
@@ -64,13 +83,16 @@ type AndroidVaultWindow = Window & {
 
 export class AndroidWebViewProviderVaultBridge {
   #native: AndroidProviderVaultJavascriptInterface;
-  #pending = new Map<string, { resolve(value: { ok: true; plaintextBase64?: string }): void; reject(error: Error): void }>();
+  #timeoutMs: number;
+  #pending = new Map<string, { resolve(value: { ok: true; plaintextBase64?: string }): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
 
-  constructor(native?: AndroidProviderVaultJavascriptInterface, target?: AndroidVaultWindow) {
+  constructor(native?: AndroidProviderVaultJavascriptInterface, target?: AndroidVaultWindow, timeoutMs = 15_000) {
     const browserTarget = target ?? (typeof window !== "undefined" ? window as AndroidVaultWindow : undefined);
     const bridge = native ?? browserTarget?.MindOSProviderVault;
     if (!bridge) throw new Error("Native Android provider vault is unavailable; refusing insecure browser storage fallback.");
+    assertNativeVaultTimeout(timeoutMs);
     this.#native = bridge;
+    this.#timeoutMs = timeoutMs;
     const receive = (event: { data: string }) => {
       let parsed: { callbackId?: string; result?: { ok?: boolean; plaintextBase64?: string } | null; error?: string | null };
       try { parsed = JSON.parse(event.data) as typeof parsed; } catch { return; }
@@ -78,6 +100,7 @@ export class AndroidWebViewProviderVaultBridge {
       const pending = this.#pending.get(parsed.callbackId);
       if (!pending) return;
       this.#pending.delete(parsed.callbackId);
+      clearTimeout(pending.timer);
       if (parsed.error) pending.reject(new Error(parsed.error));
       else if (parsed.result?.ok === true) pending.resolve(parsed.result as { ok: true; plaintextBase64?: string });
       else pending.reject(new Error("Native Android provider vault returned an invalid response"));
@@ -93,8 +116,19 @@ export class AndroidWebViewProviderVaultBridge {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(providerId)) return Promise.reject(new Error("Invalid provider id"));
     const callbackId = crypto.randomUUID().replaceAll("-", "");
     return new Promise((resolve, reject) => {
-      this.#pending.set(callbackId, { resolve, reject });
-      this.#native.postMessage(JSON.stringify({ callbackId, operation, providerId, ...(plaintextBase64 ? { plaintextBase64 } : {}) }));
+      const timer = setTimeout(() => {
+        const pending = this.#pending.get(callbackId);
+        if (!pending) return;
+        this.#pending.delete(callbackId);
+        reject(new Error("Native provider vault operation timed out; write outcome may be unknown."));
+      }, this.#timeoutMs);
+      this.#pending.set(callbackId, { resolve, reject, timer });
+      try { this.#native.postMessage(JSON.stringify({ callbackId, operation, providerId, ...(plaintextBase64 ? { plaintextBase64 } : {}) })); }
+      catch (error) {
+        clearTimeout(timer);
+        this.#pending.delete(callbackId);
+        reject(error instanceof Error ? error : new Error("Native Android provider vault request failed"));
+      }
     });
   }
 
@@ -215,11 +249,14 @@ export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultSt
   #ownerId: string;
   #fetch: typeof fetch;
   #token: string | undefined;
-  constructor(ownerId: string, token?: string, fetchImpl: typeof fetch = fetch) {
+  #timeoutMs: number;
+  constructor(ownerId: string, token?: string, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000) {
     if (!ownerId.trim()) throw new Error("An authenticated owner is required for the desktop provider vault.");
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 10 || timeoutMs > 60_000) throw new Error("Invalid desktop provider vault timeout");
     this.#ownerId = ownerId;
     this.#fetch = fetchImpl;
     this.#token = token;
+    this.#timeoutMs = timeoutMs;
   }
   async #request(operation: "read" | "write" | "remove", payload?: string): Promise<string | undefined> {
     const response = await this.#fetch("/api/mind/provider-brain-vault", {
@@ -228,8 +265,11 @@ export class DesktopApiProviderVaultBridge implements ProviderBrainNativeVaultSt
       cache: "no-store",
       headers: { "content-type": "application/json", ...(this.#token ? { authorization: `Bearer ${this.#token}` } : {}) },
       body: JSON.stringify({ operation, payload, expectedOwnerId: this.#ownerId }),
+      signal: AbortSignal.timeout(this.#timeoutMs),
     });
-    const result = await response.json() as { ok?: unknown; payload?: unknown; error?: unknown };
+    const capped = await readCappedBody(response, MAX_DESKTOP_VAULT_RESPONSE_BYTES);
+    if (!capped.ok) throw new Error("Desktop native provider vault response exceeded the size limit.");
+    const result = JSON.parse(capped.text) as { ok?: unknown; payload?: unknown; error?: unknown };
     if (!response.ok || result.ok !== true) throw new Error(typeof result.error === "string" ? result.error : "Desktop native provider vault operation failed.");
     if (operation === "read" && typeof result.payload !== "string") throw new Error("Desktop native provider vault returned no payload.");
     return typeof result.payload === "string" ? result.payload : undefined;

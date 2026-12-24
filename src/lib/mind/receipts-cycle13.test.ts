@@ -9,7 +9,8 @@ test("Cycle 13: EveWorkbench gates /api/mind/receipts on verified ownerId and us
   assert.match(wb, /if \(!ownerId\) return \(\) => \{ canceled = true; \};/);
   assert.match(wb, /credentials:\s*"include"/);
   assert.match(wb, /cache:\s*"no-store"/);
-  assert.match(wb, /response\.status === 401 \|\| response\.status === 403/);
+  assert.match(wb, /response\.status === 401/);
+  assert.match(wb, /if \(!response\.ok\) return \{ status: "unavailable"/);
   assert.match(wb, /\}, \[ownerId\]\);/);
 
   const route = readFileSync("src/routes/api/mind/receipts.ts", "utf8");

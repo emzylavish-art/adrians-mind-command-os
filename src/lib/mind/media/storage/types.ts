@@ -1,5 +1,7 @@
 /** Multi-account cloud storage rotation types (server-only). */
 
+import { readCappedBody } from "../../mcp/http-body.ts";
+
 export const STORAGE_SERVICES = ["google_drive", "dropbox", "onedrive"] as const;
 export type StorageService = (typeof STORAGE_SERVICES)[number];
 
@@ -73,6 +75,8 @@ export type StoreMediaSuccess = {
   usedBytes: number;
   capBytes: number;
   switchedFrom?: StorageService;
+  /** Set when the provider accepted the upload but the local ledger/audit write failed. */
+  bookkeepingWarning?: string;
 };
 
 export type StoreMediaFailure = {
@@ -142,10 +146,31 @@ export class StorageMalformedReplyError extends Error {
 }
 
 /** Read JSON from a 2xx storage reply, classifying an unusable body as a malformed reply. */
-export async function readStorageJson<T>(prefix: string, response: { json(): Promise<unknown> }): Promise<T> {
+export const MAX_STORAGE_JSON_BYTES = 128_000;
+
+type StorageJsonResponse = {
+  json(): Promise<unknown>;
+  headers?: { get(name: string): string | null };
+  body?: unknown;
+  text?: () => Promise<string>;
+};
+
+export async function readStorageJson<T>(prefix: string, response: StorageJsonResponse): Promise<T> {
   try {
-    return (await response.json()) as T;
-  } catch {
+    // Compatibility for synthetic test transports; production Fetch responses expose a stream.
+    if (response.body === undefined) return (await response.json()) as T;
+    const capped = await readCappedBody({
+      headers: response.headers ?? { get: () => null },
+      body: response.body,
+      text: () => response.text ? response.text() : response.json().then(value => JSON.stringify(value)),
+    }, MAX_STORAGE_JSON_BYTES);
+    if (!capped.ok) throw new StorageMalformedReplyError(`${prefix} exceeded the response size limit.`);
+    return JSON.parse(capped.text) as T;
+  } catch (caught) {
+    // A request deadline expiring while the body is read is transport failure;
+    // only non-timeout unreadable 2xx bodies are malformed answered replies.
+    if (caught instanceof Error && caught.name === "TimeoutError") throw caught;
+    if (caught instanceof StorageMalformedReplyError) throw caught;
     throw new StorageMalformedReplyError(`${prefix} returned an unreadable reply.`);
   }
 }

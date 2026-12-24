@@ -95,3 +95,23 @@ describe("notification transport circuit breakers", () => {
     assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "closed");
   });
 });
+
+describe("notification transport body-read timeout", () => {
+  it("records an outage when the Resend 2xx receipt read is aborted by the deadline", async () => {
+    const { CircuitRegistry } = await import("./integration-resilience.ts");
+    const { NOTIFICATION_EMAIL_CIRCUIT_KEY } = await import("./notification-transports.server.ts");
+    let clock = 7_000_000;
+    const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
+    const env = { MIND_NOTIFICATION_EMAIL_FROM: "alerts@example.com", MIND_NOTIFICATION_EMAIL_KEY: "k" };
+    const failing = (async () => new Response("down", { status: 503 })) as unknown as typeof fetch;
+    const timedOut = (async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); },
+    })) as unknown as typeof fetch;
+    assert.equal(await notificationTransports(env, failing, circuits).email!.send("owner@example.com", "idem-a"), "unknown");
+    assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "open");
+    clock += 5_000;
+    assert.equal(await notificationTransports(env, timedOut, circuits).email!.send("owner@example.com", "idem-b"), "unknown");
+    assert.equal(circuits.snapshot(NOTIFICATION_EMAIL_CIRCUIT_KEY)?.state, "open", "a receipt body-read timeout must stay an outage");
+  });
+});
