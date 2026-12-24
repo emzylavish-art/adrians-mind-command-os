@@ -98,7 +98,7 @@ function database(ws: Workspace, receipt?: unknown) {
     await previous;
     try { return await fn(sql); } finally { release(); }
   };
-  return { sql, read: () => JSON.parse(snapshot) as Workspace };
+  return { sql, read: () => JSON.parse(snapshot) as Workspace, write: (next: Workspace) => { snapshot = JSON.stringify(next); } };
 }
 
 test("owner reconciliation as not-sent releases the reserved slot and requires fresh approval", () => {
@@ -324,14 +324,25 @@ test("matching repeated owner reconciliation remains idempotent", async () => {
   assert.equal(first.runEvent?.kind, "model_outcome_reconciled");
   assert.equal(first.runEvent?.detail, "fleet:fixture-operation · confirmed_not_sent");
   assert.equal(first.runEvent?.at, LATER);
-  const savedAfterFirst = db.read();
+  const newerEvents = Array.from({ length: 400 }, (_, index) => ({
+    id: `later-model-event-${index}`, runId: `later-model-run-${index}`,
+    at: new Date(Date.parse("2026-12-17T12:00:00.000Z") + index).toISOString(), kind: "tool_result", detail: "Later Fleet activity",
+  }));
+  const afterFirst = db.read();
+  db.write({ ...afterFirst, runEvents: [...newerEvents, ...afterFirst.runEvents] });
+  assert.equal(readFleet(db.read()).runEvents.some(event => event.id === first.runEvent!.id), false, "the bounded history fixture must evict the original event");
   const repeated = await reconcileFleetModelStep(db.sql, "owner-a", input, "2026-12-16T12:04:00.000Z");
   assert.equal(repeated.ok, true);
   if (repeated.ok) {
     assert.match(repeated.message, /already reconciled/);
     assert.deepEqual(repeated.runEvent, first.runEvent, "an idempotent response returns the original persisted event");
   }
-  assert.deepEqual(db.read(), savedAfterFirst);
+  const restored = db.read();
+  assert.equal(restored.runEvents.filter(event => event.id === first.runEvent!.id).length, 1, "the original model event is rehydrated exactly once");
+  const repeatedAgain = await reconcileFleetModelStep(db.sql, "owner-a", input, "2026-12-16T12:05:00.000Z");
+  assert.equal(repeatedAgain.ok, true);
+  if (repeatedAgain.ok) assert.deepEqual(repeatedAgain.runEvent, first.runEvent);
+  assert.deepEqual(db.read(), restored, "a second idempotent response neither duplicates nor rewrites the event");
 });
 
 test("concurrent conflicting owner dispositions linearize to one persisted reconciliation", async () => {

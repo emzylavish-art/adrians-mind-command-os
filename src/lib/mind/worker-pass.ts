@@ -162,7 +162,7 @@ export async function runLocalSchedulePass(sql: Sql, now: string, workerId: stri
       const justAttempted = due.schedules.some((job, i) => job !== heartbeat.schedules[i]);
       const heartbeatChanged = heartbeat.schedules.some((job, i) => job !== current.schedules[i]);
       if (!active && !justAttempted && !heartbeatChanged) return { result: { ran: 0, failed: 0, admission: passAdmission } };
-      const stepped = tickFleet({ ...due, runs: scheduledRuns }, { workerId, now, runtime: "scheduled-local", environment });
+      const stepped = tickFleet({ ...due, runs: scheduledRuns }, { workerId, now, runtime: "scheduled-local", environment, capacityRuns: due.runs });
       const changed = stepped.runs.filter((run) => !run.parentId && current.runs.find(old => old.id === run.id)?.state !== run.state);
       // This local step finished inside the owner snapshot transaction. A later one-shot
       // process can safely take the next step as soon as the transaction commits.
@@ -238,7 +238,7 @@ export async function runPersistentAgentPass(sql: Sql, now: string, workerId: st
       });
       const active = eligible.filter(run => run.persistent?.enabled && run.executionTarget === "hosted-worker" && !terminal.has(run.state) && run.state !== "paused");
       const beforeById = new Map(active.map(run => [run.id, run]));
-      const stepped = tickFleet({ ...current, runs: active }, { workerId, now, runtime: "scheduled-local", environment: "hosted-worker" });
+      const stepped = tickFleet({ ...current, runs: active }, { workerId, now, runtime: "scheduled-local", environment: "hosted-worker", capacityRuns: eligible });
       const byId = new Map(stepped.runs.map(run => [run.id, run]));
       const ran = stepped.runs.filter(run => {
         const before = beforeById.get(run.id);

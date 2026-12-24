@@ -12,7 +12,7 @@ const hooks = registerHooks({ load(url, context, next) {
   if (url.endsWith("/run-evidence.tsx")) return { format: "module", shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX } }).outputText };
   return next(url, context);
 } });
-const { RunCountsView, RunEvidence, RunReconciliationEvidence } = await import("./run-evidence.tsx");
+const { RunCapacityNotice, RunCountsView, RunEvidence, RunReconciliationEvidence } = await import("./run-evidence.tsx");
 hooks.deregister();
 
 test("AA020/021/023 real run evidence markup separates local completion, objective proof and cancellation", () => {
@@ -30,10 +30,32 @@ test("AA107 real count markup includes paused, approval work, and terminal uncer
     ...created.run, id: "fixture-canceled-unknown", state: "canceled" as const,
     modelOperation: { id: "fleet:fixture-uncertain", state: "uncertain" as const, provider: "gemini" },
   };
-  const html = renderToStaticMarkup(createElement(RunCountsView, { runs: [...pending, canceledUnknown] }));
+  const now = "2026-04-01T12:00:00.000Z";
+  const liveLease = { ...created.run, id: "fixture-live-lease", state: "running" as const, workerId: "worker", leaseUntil: "2026-04-01T12:01:00.000Z" };
+  const html = renderToStaticMarkup(createElement(RunCountsView, { runs: [...pending, canceledUnknown, liveLease], now }));
+  assert.match(html, /Active \(max 8\)<\/dt><dd[^>]*>2<\/dd>/);
+  assert.match(html, /Queued<\/dt><dd[^>]*>1<\/dd>/);
   assert.match(html, /Waiting for approval/); assert.match(html, /Cancellation pending/);
   assert.match(html, /Terminal uncertain<\/dt><dd[^>]*>1<\/dd>/);
-  assert.match(html, /Unresolved total<\/dt><dd[^>]*>6<\/dd>/);
+  assert.match(html, /Unresolved total<\/dt><dd[^>]*>7<\/dd>/);
+  const panel = readFileSync(new URL("./fleet-panels.tsx", import.meta.url), "utf8");
+  assert.match(panel, /<RunCountsView runs=\{ws\.runs\} now=\{capacityAsOf\} \/>/);
+  assert.match(panel, /<RunCapacityNotice runs=\{ws\.runs\} now=\{capacityAsOf\} \/>/);
+});
+
+test("Runs explains workspace backpressure when all eight active slots are occupied", () => {
+  const added = addAgentFromTemplate(emptyWorkspace(), "Personal assistant"); assert(added.ok);
+  const created = enqueueRun(added.ws, added.agent.id, "Read projects"); assert(created.ok);
+  const now = "2026-04-01T12:00:00.000Z";
+  const active = Array.from({ length: 8 }, (_, index) => ({
+    ...created.run, id: `active-${index}`, state: "running" as const, leaseUntil: "2026-04-01T12:01:00.000Z",
+  }));
+  const queued = { ...created.run, id: "backlogged-run", state: "queued" as const };
+  const html = renderToStaticMarkup(createElement(RunCapacityNotice, { runs: [...active, queued], now }));
+  assert.match(html, /Workspace active-run capacity is 8 of 8/);
+  assert.match(html, /1 queued run remains pending/);
+  assert.match(html, /unresolved model or external outcomes/);
+  assert.equal(renderToStaticMarkup(createElement(RunCapacityNotice, { runs: [...active.slice(0, 7), queued], now })), "");
 });
 
 test("AA108 Needs attention surfaces unresolved canceled and paused runs without keeping settled history", () => {
@@ -197,11 +219,16 @@ test("AA113 successful model and external reconciliation responses merge one aut
       event: { id: "model-reconciliation-sync", runId: created.run.id, at, kind: "model_outcome_reconciled", detail: "model:sync · confirmed_dispatched_no_result" },
     },
   ];
+  const newerEvents = Array.from({ length: 400 }, (_, index) => ({
+    id: `newer-history-event-${index}`, runId: `newer-run-${index}`,
+    at: new Date(Date.parse(at) + 60_000 + index).toISOString(), kind: "tool_result", detail: "Later Fleet activity",
+  }));
   for (const { run, event } of cases) {
-    const initial = { ...created.ws, runs: created.ws.runs.map(item => item.id === run.id ? created.run : item) };
+    const initial = { ...created.ws, runs: created.ws.runs.map(item => item.id === run.id ? created.run : item), runEvents: newerEvents };
     const merged = mergeFleetReconciliationResult(initial, run, event);
     assert.deepEqual(merged.runs.find(item => item.id === run.id), run);
     assert.deepEqual(merged.runEvents[0], event);
+    assert.equal(merged.runEvents.length, 400);
     const repeated = mergeFleetReconciliationResult(merged, run, event);
     assert.equal(repeated.runEvents.filter(item => item.id === event.id).length, 1);
     const mismatched = mergeFleetReconciliationResult(merged, run, { ...event, runId: "another-run" });
@@ -209,7 +236,7 @@ test("AA113 successful model and external reconciliation responses merge one aut
   }
   const panel = readFileSync(new URL("./fleet-panels.tsx", import.meta.url), "utf8");
   assert.equal(panel.match(/mergeFleetReconciliationResult\(prev, returned, runEvent\)/g)?.length, 2);
-  assert.ok(panel.includes('import { RunReconciliationEvidence } from "@/components/mind/run-evidence";'));
+  assert.ok(panel.includes('import { RunCapacityNotice, RunCountsView, RunReconciliationEvidence } from "@/components/mind/run-evidence";'));
 });
 
 test("AA109 saved-run search matches task, agent, status and operation evidence without mutating records", () => {

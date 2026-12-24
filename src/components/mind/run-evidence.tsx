@@ -1,10 +1,25 @@
 import { countRuns } from "../../lib/mind/core-runtime.ts";
-import type { AgentRun, RunEvent } from "../../lib/mind/fleet.ts";
+import { fleetRunCapacity, MAX_ACTIVE_FLEET_RUNS, type AgentRun, type RunEvent } from "../../lib/mind/fleet.ts";
 
-export function RunCountsView({ runs }: { runs: AgentRun[] }) {
+export function RunCountsView({ runs, now = new Date().toISOString() }: { runs: AgentRun[]; now?: string }) {
   const counts = countRuns(runs);
-  const fields = [["Executing", counts.executing], ["Queued", counts.queued], ["Waiting for approval", counts.waitingApproval], ["Waiting externally", counts.waitingExternal], ["Cancellation pending", counts.cancellationPending], ["Paused", counts.paused], ["Terminal uncertain", counts.terminalUnresolved], ["Unresolved total", counts.unresolved]] as const;
+  const active = fleetRunCapacity({ runs }, now).active;
+  const fields = [[`Active (max ${MAX_ACTIVE_FLEET_RUNS})`, active], ["Queued", counts.queued], ["Waiting for approval", counts.waitingApproval], ["Waiting externally", counts.waitingExternal], ["Cancellation pending", counts.cancellationPending], ["Paused", counts.paused], ["Terminal uncertain", counts.terminalUnresolved], ["Unresolved total", counts.unresolved]] as const;
   return <dl aria-label="Run status counts" className="mt-3 grid grid-cols-2 gap-2 rounded-panel border border-line p-3 text-xs sm:grid-cols-4">{fields.map(([label, count]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-semibold">{count}</dd></div>)}</dl>;
+}
+
+/** Explain workspace backpressure instead of making queued work look stuck or lost. */
+export function RunCapacityNotice({ runs, now = new Date().toISOString() }: { runs: AgentRun[]; now?: string }) {
+  const capacity = fleetRunCapacity({ runs }, now);
+  const queued = runs.filter(run => run.state === "queued").length;
+  if (capacity.available || queued === 0) return null;
+  return (
+    <aside role="status" aria-label="Fleet queue capacity" className="mt-3 rounded-panel border border-line p-3 text-sm">
+      <p className="font-semibold">Workspace active-run capacity is {capacity.active} of {capacity.limit}.</p>
+      <p className="mt-1">{queued} queued run{queued === 1 ? " remains" : "s remain"} pending and will be eligible when a slot opens.</p>
+      <p className="mt-1 text-xs text-muted">Active slots include live worker leases and unresolved model or external outcomes; queued and approval-waiting work do not consume a slot.</p>
+    </aside>
+  );
 }
 
 export function RunEvidence({ run }: { run: AgentRun }) {

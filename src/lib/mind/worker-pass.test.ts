@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, addSchedule, approveRunAction, claimFleetModelStep, enqueueRun, enqueuePersistentRun, tickFleet, type ScheduleJob } from "./fleet.ts";
+import { addAgentFromTemplate, addCustomAgent, addSchedule, approveRunAction, claimFleetModelStep, enqueueRun, enqueuePersistentRun, fleetRunCapacity, MAX_ACTIVE_FLEET_RUNS, tickFleet, type ScheduleJob } from "./fleet.ts";
 import type { Workspace } from "./types.ts";
 import { claimSchedules, runLocalSchedulePass, runWorkerPass, runPersistentAgentPass } from "./worker-pass.ts";
 import { emptyWorkspace } from "./workspace.ts";
@@ -36,6 +36,21 @@ function db(initial: { userId: string; ws: Workspace }[]) {
   sql.query = async <T = Record<string, unknown>>(text: string) => (text.includes("select halted from mind_control") ? [{ halted: false }] : []) as T[];
   sql.transaction = async (fn) => fn(sql);
   return { sql, snaps };
+}
+
+function withActiveLeases(input: Workspace, count: number, now: string): Workspace {
+  let ws = input;
+  const leaseUntil = new Date(Date.parse(now) + 5 * 60_000).toISOString();
+  for (let index = 0; index < count; index += 1) {
+    const added = addCustomAgent(ws, { name: `Occupying agent ${index}`, instructions: "Read projects only.", tools: ["list_projects"], maxConcurrentRuns: 1 }, now);
+    if (!added.ok) throw new Error(added.error);
+    const queued = enqueueRun(added.ws, added.agent.id, "List projects", now);
+    if (!queued.ok) throw new Error(queued.error);
+    ws = { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? {
+      ...run, state: "running" as const, workerId: `occupier-${index}`, leaseUntil,
+    } : run) };
+  }
+  return ws;
 }
 
 describe("worker pass", () => {
@@ -85,6 +100,26 @@ describe("worker pass", () => {
     const saved = JSON.parse(snaps.get("fixture")!) as Workspace;
     assert.equal(saved.runs.find(run => run.id === manual.run.id)?.state, "queued");
     assert.equal(saved.schedules[0]?.lastStatus, "ran");
+  });
+
+  it("scheduled local admission leaves its new run queued when other targets occupy all eight slots", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const ws = withActiveLeases(emptyWorkspace(), MAX_ACTIVE_FLEET_RUNS, now);
+    const added = addCustomAgent(ws, { name: "Scheduled reader", instructions: "Read projects only.", tools: ["list_projects"], maxConcurrentRuns: 1 }, now);
+    if (!added.ok) throw new Error(added.error);
+    const schedule = addSchedule(added.ws, "Capped schedule", added.agent.id, 60, now);
+    if (!schedule.ok) throw new Error(schedule.error);
+    schedule.ws.schedules[0] = { ...schedule.ws.schedules[0]!, executionTarget: "local-worker", nextRunAt: now };
+    const { sql, snaps } = db([{ userId: "scheduled-cap-owner", ws: schedule.ws }]);
+
+    const result = await runLocalSchedulePass(sql, now, "scheduled-worker", async () => "off");
+    assert.equal(result.ran, 0);
+    assert.equal(result.admission?.queued, 1);
+    const saved = JSON.parse(snaps.get("scheduled-cap-owner")!) as Workspace;
+    const queuedRun = saved.runs.find(run => run.id === saved.schedules[0]?.lastQueuedRunId);
+    assert.equal(queuedRun?.state, "queued");
+    assert.equal(queuedRun?.step, 0);
+    assert.deepEqual(fleetRunCapacity(saved, now), { available: false, active: 8, limit: 8 });
   });
 
   it("claims before running so a second worker skips, and an expired lease can be recovered", () => {
@@ -180,6 +215,25 @@ describe("hosted persistent agent pass", () => {
     assert.equal(persistentRun.workerId, null);
     assert.equal(ordinaryRun.step, 0);
     assert.equal(ordinaryRun.state, "queued");
+  });
+
+  it("hosted persistent admission counts nonpersistent runs outside its filtered execution subset", async () => {
+    const now = "2026-04-01T12:00:00.000Z";
+    const occupied = withActiveLeases(emptyWorkspace(), MAX_ACTIVE_FLEET_RUNS, now);
+    const made = addCustomAgent(occupied, { name: "Persistent reader", instructions: "Read projects only.", tools: ["list_projects"], maxConcurrentRuns: 1 }, now);
+    if (!made.ok) throw new Error(made.error);
+    const persistent = enqueuePersistentRun(made.ws, made.agent.id, "List projects", { durationHours: 1, checkInMinutes: 15 }, undefined, now);
+    if (!persistent.ok) throw new Error(persistent.error);
+    const { sql, snaps } = db([{ userId: "persistent-cap-owner", ws: persistent.ws }]);
+    const at = "2026-04-01T12:00:30.000Z";
+
+    const result = await runPersistentAgentPass(sql, at, "hosted-worker", async () => "off");
+    assert.equal(result.ran, 0);
+    const saved = JSON.parse(snaps.get("persistent-cap-owner")!) as Workspace;
+    const savedRun = saved.runs.find(run => run.id === persistent.run.id)!;
+    assert.equal(savedRun.state, "queued");
+    assert.equal(savedRun.step, 0);
+    assert.deepEqual(fleetRunCapacity(saved, at), { available: false, active: 8, limit: 8 });
   });
 
   it("pauses at owner check-in and hard duration limits without dispatching a tool", async () => {

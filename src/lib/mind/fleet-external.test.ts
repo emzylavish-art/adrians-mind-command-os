@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
 import type { Workspace } from "./types.ts";
-import { addCustomAgent, agentRunCapacity, approveRunAction, enqueueConfiguredRun, enqueueRun, FLEET_EXTERNAL_RECONCILIATION_DELAY_MS, hasUnresolvedRunOutcome, isFleetExternalReconciliationCandidate, modelCallsUsedForRun, readFleet, reconcileFleetExternalOperation, resumeRun, tickFleet, type AgentRun } from "./fleet.ts";
+import { addCustomAgent, agentRunCapacity, approveRunAction, enqueueConfiguredRun, enqueueRun, fleetRunCapacity, FLEET_EXTERNAL_RECONCILIATION_DELAY_MS, hasUnresolvedRunOutcome, isFleetExternalReconciliationCandidate, MAX_ACTIVE_FLEET_RUNS, modelCallsUsedForRun, readFleet, reconcileFleetExternalOperation, resumeRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { reconcileExternalFleetOperationForUser, runExternalFleetStep, type ExternalFleetOutcome } from "./fleet-external.ts";
 import { preserveServerRunAuthority } from "./store.ts";
@@ -22,6 +22,20 @@ function preparedGmail(maxConcurrentRuns = 1) {
   } : run) };
   const pending = tickFleet(withInput, { now: NOW, workerId: "local" });
   return approveRunAction(pending, queued.run.id, pending.runs.find(run => run.id === queued.run.id)!.pendingApproval!.id, NOW);
+}
+function withActiveLeases(input: Workspace, count: number) {
+  let ws = input;
+  const leaseUntil = new Date(Date.parse(NOW) + 60_000).toISOString();
+  for (let index = 0; index < count; index += 1) {
+    const added = addCustomAgent(ws, { name: `Occupied ${index}`, instructions: "Read projects only.", tools: ["list_projects"], maxConcurrentRuns: 1 }, NOW);
+    if (!added.ok) throw new Error(added.error);
+    const queued = enqueueRun(added.ws, added.agent.id, "List projects", NOW);
+    if (!queued.ok) throw new Error(queued.error);
+    ws = { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? {
+      ...run, state: "running" as const, workerId: `occupier-${index}`, leaseUntil,
+    } : run) };
+  }
+  return ws;
 }
 function database(ws: Workspace) {
   const rows = new Map<string, string>([["owner-a", JSON.stringify(ws)]]);
@@ -63,6 +77,51 @@ test("connected dispatch commits the claim before calling the adapter, then pers
   assert.equal(db.read().runs[0]!.step, 1);
   assert.equal(db.read().runs[0]!.externalOperation!.state, "succeeded");
   assert.equal(db.read().runs[0]!.stepResults![0]!.receipt!.provider, "gemini");
+});
+
+test("concurrent durable external claims serialize the eighth slot and refuse a ninth dispatch", async () => {
+  const first = prepared();
+  const second = prepared();
+  const firstRun = first.runs[0]!;
+  const secondRun = second.runs[0]!;
+  const combined = {
+    ...first,
+    agents: [...first.agents, ...second.agents],
+    runs: [...first.runs, ...second.runs],
+    runEvents: [...first.runEvents, ...second.runEvents],
+  };
+  const workspace = withActiveLeases(combined, MAX_ACTIVE_FLEET_RUNS - 1);
+  const db = database(workspace);
+  let releaseFirst!: () => void;
+  let markFirstEntered!: () => void;
+  const waitingForRelease = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const firstEntered = new Promise<void>(resolve => { markFirstEntered = resolve; });
+  let firstDispatches = 0, secondDispatches = 0;
+  const firstClaim = runExternalFleetStep(db.sql, "owner-a", {
+    runId: firstRun.id, approvalId: firstRun.pendingApproval!.id,
+  }, {
+    now: () => NOW, stop: async () => "off", execute: async () => {
+      firstDispatches++;
+      markFirstEntered();
+      await waitingForRelease;
+      return success;
+    },
+  });
+  await firstEntered;
+  assert.deepEqual(fleetRunCapacity(db.read(), NOW), { available: false, active: 8, limit: 8 });
+
+  const ninth = await runExternalFleetStep(db.sql, "owner-a", {
+    runId: secondRun.id, approvalId: secondRun.pendingApproval!.id,
+  }, {
+    now: () => NOW, stop: async () => "off", execute: async () => { secondDispatches++; return success; },
+  });
+  assert.equal(ninth.ok, false);
+  assert.match(ninth.error ?? "", /Workspace active-run limit reached \(8\/8\)/);
+  assert.equal(firstDispatches, 1);
+  assert.equal(secondDispatches, 0);
+  releaseFirst();
+  const eighth = await firstClaim;
+  assert.equal(eighth.ok, true);
 });
 
 test("invalid successful Gmail receipts and unspecified failures stay unresolved and are not replayed", async () => {
@@ -576,11 +635,18 @@ test("confirmed dispatched external outcome closes without retry and cannot be r
   const noRetry = tickFleet(db.read(), { now: "2026-11-25T12:02:00.000Z", workerId: "later" });
   assert.equal(noRetry.runs[0]!.state, "failed");
   assert.equal(calls, 1, "the only model invocation was the original fixture dispatch");
+  const newerEvents = Array.from({ length: 400 }, (_, index) => ({
+    id: `later-fleet-event-${index}`, runId: `later-run-${index}`,
+    at: new Date(Date.parse("2026-11-26T12:00:00.000Z") + index).toISOString(), kind: "tool_result", detail: "Later Fleet activity",
+  }));
+  const beforeAging = db.read();
+  db.write({ ...beforeAging, runEvents: [...newerEvents, ...beforeAging.runEvents] });
+  assert.equal(readFleet(db.read()).runEvents.some(event => event.id === resolved.runEvent!.id), false, "the bounded history fixture must evict the original event");
   const idempotent = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
     runId: run.id, operationId: run.externalOperation!.id, disposition: "confirmed_dispatched_no_result",
   }, "2026-11-25T12:02:00.000Z");
   assert.equal(idempotent.ok, true);
-  if (idempotent.ok) assert.deepEqual(idempotent.runEvent, resolved.runEvent, "an idempotent response returns the same persisted event");
+  if (idempotent.ok) assert.deepEqual(idempotent.runEvent, resolved.runEvent, "an idempotent response restores and returns the same persisted event");
   assert.equal(db.read().runEvents.filter(event => event.runId === run.id && event.kind === "external_operation_reconciled").length, 1);
   const conflict = await reconcileExternalFleetOperationForUser(db.sql, "owner-a", {
     runId: run.id, operationId: run.externalOperation!.id, disposition: "confirmed_not_sent",

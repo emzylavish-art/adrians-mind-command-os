@@ -958,9 +958,11 @@ function withFleet(ws: Workspace, fleet: FleetShape): Workspace {
   return { ...ws, ...fleet };
 }
 
-function event(fleet: FleetShape, runId: string, at: string, kind: string, detail: string) {
-  fleet.runEvents.unshift({ id: nid("ev"), runId, at, kind, detail: detail.slice(0, 500) });
+function event(fleet: FleetShape, runId: string, at: string, kind: string, detail: string, id = nid("ev")): RunEvent {
+  const record = { id, runId, at, kind, detail: detail.slice(0, 500) };
+  fleet.runEvents.unshift(record);
   fleet.runEvents = fleet.runEvents.slice(0, 400);
+  return record;
 }
 
 export function addAgentFromTemplate(ws: Workspace, templateName: string, now?: string): { ok: true; ws: Workspace; agent: AgentDefinition } | { ok: false; error: string } {
@@ -1455,8 +1457,17 @@ export function reconcileFleetExternalOperation(
   const operation = run.externalOperation;
   if (!operation || operation.id !== operationId) return { ok: false, error: "The exact external operation is no longer unresolved. Refresh the run before making another choice." };
   if (operation.state === "reconciled_not_sent" || operation.state === "reconciled_dispatched") {
-    if (operation.reconciliation?.disposition !== disposition) return { ok: false, error: "This external operation was already reconciled with a different outcome." };
-    return { ok: true, workspace: ws, run, message: "This exact external operation was already reconciled. No provider call was started." };
+    const reconciliation = operation.reconciliation;
+    if (!reconciliation) return { ok: false, error: "This external reconciliation is missing its saved outcome evidence." };
+    if (reconciliation.disposition !== disposition) return { ok: false, error: "This external operation was already reconciled with a different outcome." };
+    const detail = `${operationId} · ${reconciliation.disposition}`;
+    const existingEvent = fleet.runEvents.find(item => item.runId === run.id && item.kind === "external_operation_reconciled"
+      && item.detail === detail && item.at === reconciliation.at);
+    if (existingEvent) return { ok: true, workspace: ws, run, message: "This exact external operation was already reconciled. No provider call was started." };
+    const runEvent: RunEvent = { id: `external-reconciliation-${operationId}`, runId: run.id, at: reconciliation.at, kind: "external_operation_reconciled", detail };
+    const runEvents = [runEvent, ...fleet.runEvents.filter(item => item.id !== runEvent.id)].slice(0, 400);
+    const workspace = withFleet(ws, { ...fleet, runEvents });
+    return { ok: true, workspace, run, message: "This exact external operation was already reconciled. No provider call was started." };
   }
   if (operation.state !== "unknown" && operation.state !== "dispatching") return { ok: false, error: "The exact external operation is already settled. Refresh the run before making another choice." };
   if (["completed", "queued", "waiting_approval"].includes(run.state)) return { ok: false, error: "This run state cannot own an unresolved external operation. Keep it fenced and inspect the saved run." };
@@ -1502,7 +1513,36 @@ export function reconcileFleetExternalOperation(
   return { ok: true, workspace, run: nextRun, message: nextRun.error };
 }
 
+export const MAX_ACTIVE_FLEET_RUNS = 8;
+export type FleetRunCapacity = { available: boolean; active: number; limit: typeof MAX_ACTIVE_FLEET_RUNS };
 export type AgentRunCapacity = { available: boolean; active: number; limit: number };
+
+/** A live worker lease or an unresolved side effect occupies one slot, never two. */
+function occupiesRunCapacity(run: AgentRun, nowMs: number): boolean {
+  const leaseUntil = run.leaseUntil ? Date.parse(run.leaseUntil) : Number.NaN;
+  const hasLease = run.state === "running" || run.state === "cancel_requested";
+  return (hasLease && Number.isFinite(leaseUntil) && leaseUntil > nowMs) || hasUnresolvedRunOutcome(run);
+}
+
+/**
+ * Count workspace-wide claims under a fixed ceiling independent of per-agent settings.
+ * Queued and approval-waiting runs stay pending and use no slot.
+ * Live leases and unresolved dispatch outcomes each occupy one slot; uncertain
+ * provider work stays reserved even after a worker lease expires.
+ */
+export function fleetRunCapacity(
+  ws: Pick<Workspace, "runs">,
+  now: string,
+  excludeRunId?: string,
+): FleetRunCapacity {
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return { available: false, active: Number.MAX_SAFE_INTEGER, limit: MAX_ACTIVE_FLEET_RUNS };
+  let active = 0;
+  for (const run of ws.runs) {
+    if (run.id !== excludeRunId && occupiesRunCapacity(run, nowMs)) active += 1;
+  }
+  return { available: active < MAX_ACTIVE_FLEET_RUNS, active, limit: MAX_ACTIVE_FLEET_RUNS };
+}
 
 /** Count only in-flight leases and unresolved dispatches; queued and approval-waiting work stays pending. */
 export function agentRunCapacity(
@@ -1518,10 +1558,7 @@ export function agentRunCapacity(
   let active = 0;
   for (const run of ws.runs) {
     if (run.agentId !== agentId || run.id === excludeRunId) continue;
-    const leaseUntil = run.leaseUntil ? Date.parse(run.leaseUntil) : Number.NaN;
-    const hasLease = run.state === "running" || run.state === "cancel_requested";
-    const liveLease = hasLease && Number.isFinite(leaseUntil) && leaseUntil > nowMs;
-    if (liveLease || hasUnresolvedRunOutcome(run)) active += 1;
+    if (occupiesRunCapacity(run, nowMs)) active += 1;
   }
   return { available: !!agent && active < limit, active, limit };
 }
@@ -1629,6 +1666,8 @@ export type TickEnv = {
   gmail?: (request: FleetExternalRequest & { action: "gmail_read" | "gmail_send"; accountId: string }) => { ok: true; text: string; accountId: string; operationId: string } | LocalAdapterFailure;
   verify?: (run: AgentRun) => { met: boolean; detail: string };
   environment?: "browser" | "local-worker" | "hosted-worker";
+  /** Full workspace snapshot when this worker processes only one execution target. */
+  capacityRuns?: readonly AgentRun[];
 };
 
 export type FleetExternalRequest = {
@@ -1797,10 +1836,13 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
   if (ws.halted) return haltFleet(ws, at);
   const extra: AgentRun[] = [];
   // This pass is sequential, so later admissions must see earlier run outcomes
-  // instead of repeatedly counting the unchanged workspace snapshot.
-  const admissionRuns = [...fleet.runs];
+  // instead of repeatedly counting the unchanged workspace snapshot. Filtered
+  // workers still consult every run from other targets before claiming a slot.
+  const admissionRuns = [...(env.capacityRuns ?? fleet.runs)];
+  const admissionWorkspace = { agents: fleet.agents, runs: admissionRuns };
+  const admissionIndexById = new Map(admissionRuns.map((run, index) => [run.id, index]));
   let processed = 0;
-  const runs = fleet.runs.map((run, index) => {
+  const runs = fleet.runs.map((run) => {
     const outcome = (() => {
       const ownerId = scheduleOwnerId(run, fleet.schedules, fleet.runs);
       const scheduled = fleet.schedules.find(job => job.id === ownerId);
@@ -1821,7 +1863,8 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
         event(fleet, run.id, at, "failed", reason);
         return finish(run, "failed", at, reason);
       }
-      if (!agentRunCapacity({ agents: fleet.agents, runs: admissionRuns }, agent.id, at, run.id).available) return run;
+      if (!agentRunCapacity(admissionWorkspace, agent.id, at, run.id).available
+        || !fleetRunCapacity(admissionWorkspace, at, run.id).available) return run;
       processed += 1;
       // Legacy records acquire a snapshot before further execution. They never inherit a legacy grant.
       let claimed: AgentRun = { ...run, configuration: run.configuration ?? configurationOf(agent), approvedActions: [], state: "running", workerId: env.workerId, leaseUntil: new Date(Date.parse(at) + 30_000).toISOString(), updatedAt: at };
@@ -2035,7 +2078,13 @@ export function tickFleet(ws: Workspace, env: TickEnv): Workspace {
         return fail("The model adapter threw after dispatch. A billable outcome may be unknown; inspect the provider receipt before retrying.");
       }
     })();
-    admissionRuns[index] = outcome;
+    const admissionIndex = admissionIndexById.get(run.id);
+    if (admissionIndex === undefined) {
+      admissionIndexById.set(run.id, admissionRuns.length);
+      admissionRuns.push(outcome);
+    } else {
+      admissionRuns[admissionIndex] = outcome;
+    }
     return outcome;
   });
   let chats = ws.chats;
@@ -2256,6 +2305,8 @@ export function claimFleetModelStep(ws: Workspace, runId: string, operationId: s
   if (modelCallsUsedForRun(run) >= modelLimit) return { ok: false, error: "The saved model-call limit is exhausted. No model operation was claimed." };
   const capacity = agentRunCapacity(ws, agent.id, now, run.id);
   if (!capacity.available) return { ok: false, error: `Agent concurrent-run limit reached (${capacity.active}/${capacity.limit}). Wait for an active run to finish.` };
+  const workspaceCapacity = fleetRunCapacity(ws, now, run.id);
+  if (!workspaceCapacity.available) return { ok: false, error: `Workspace active-run limit reached (${workspaceCapacity.active}/${workspaceCapacity.limit}). No model operation was claimed; retry after a slot opens.` };
   if (!run.execution?.provider || !run.agentVersion || run.agentVersion !== agent.version) return { ok: false, error: "Review the agent provider and revision before starting its model step." };
   const grant = run.pendingApproval;
   if (!grant || grant.tool !== "model" || grant.stepId !== step.id || grant.state !== "granted" || !Number.isFinite(Date.parse(grant.expiresAt)) || Date.parse(grant.expiresAt) <= Date.parse(now) || grant.binding !== actionBinding(run, agent, step)) {
@@ -2326,8 +2377,17 @@ export function reconcileFleetModelOperation(
   }
   if (operation.state === "reconciled_not_sent" || operation.state === "reconciled_dispatched") {
     if (!lateDispatchCorrection) {
-      if (operation.reconciliation?.disposition !== disposition) return { ok: false, error: "This model operation was already reconciled with a different outcome." };
-      return { ok: true, workspace: ws, run, message: "This exact model operation was already reconciled. No provider call was started." };
+      const reconciliation = operation.reconciliation;
+      if (!reconciliation) return { ok: false, error: "This model reconciliation is missing its saved outcome evidence." };
+      if (reconciliation.disposition !== disposition) return { ok: false, error: "This model operation was already reconciled with a different outcome." };
+      const detail = `${operationId} · ${reconciliation.disposition}`;
+      const existingEvent = fleet.runEvents.find(item => item.runId === run.id && item.kind === "model_outcome_reconciled"
+        && item.detail === detail && item.at === reconciliation.at);
+      if (existingEvent) return { ok: true, workspace: ws, run, message: "This exact model operation was already reconciled. No provider call was started." };
+      const runEvent: RunEvent = { id: `model-reconciliation-${operationId}-${reconciliation.disposition}`, runId: run.id, at: reconciliation.at, kind: "model_outcome_reconciled", detail };
+      const runEvents = [runEvent, ...fleet.runEvents.filter(item => item.id !== runEvent.id)].slice(0, 400);
+      const workspace = withFleet(ws, { ...fleet, runEvents });
+      return { ok: true, workspace, run, message: "This exact model operation was already reconciled. No provider call was started." };
     }
   }
   const resolvedDisposition: FleetModelResolution = lateDispatchCorrection ? "confirmed_dispatched_no_result" : disposition;
@@ -2398,7 +2458,7 @@ export function reconcileFleetModelOperation(
         ? "The owner reconciled this model operation as not sent. No call slot was consumed. Resume only to request fresh approval before another attempt."
         : "The owner reconciled this model operation as dispatched, but no usable reply was recovered. Its per-run call slot remains consumed; this run is closed without retry. Start a new run for another reviewed call.",
   };
-  event(fleet, run.id, now, "model_outcome_reconciled", `${operationId} · ${resolvedDisposition}`);
+  event(fleet, run.id, now, "model_outcome_reconciled", `${operationId} · ${resolvedDisposition}`, `model-reconciliation-${operationId}-${resolvedDisposition}`);
   const workspace = withFleet(ws, { ...fleet, runs: fleet.runs.map(item => item.id === run.id ? nextRun : item) });
   return { ok: true, workspace, run: nextRun, message: nextRun.error };
 }

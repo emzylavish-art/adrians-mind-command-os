@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, agentRunCapacity, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
+import { addAgentFromTemplate, addCustomAgent, agentRunCapacity, approveRunAction, enqueueRun, fleetRunCapacity, hasUnresolvedRunOutcome, MAX_ACTIVE_FLEET_RUNS, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
@@ -41,6 +41,21 @@ function fixture(provider = "gemini", maxConcurrentRuns = 1, maxModelCalls = 8) 
   return { sql, queued: reviewed, read: (): Workspace => JSON.parse(snapshot) };
 }
 
+function withActiveLeases(input: Workspace, count: number, now: string): Workspace {
+  let ws = input;
+  const leaseUntil = new Date(Date.parse(now) + 60_000).toISOString();
+  for (let index = 0; index < count; index += 1) {
+    const added = addCustomAgent(ws, { name: `Occupied ${index}`, instructions: "Read projects only.", tools: ["list_projects"], maxConcurrentRuns: 1 }, now);
+    if (!added.ok) throw new Error(added.error);
+    const queued = enqueueRun(added.ws, added.agent.id, "List projects", now);
+    if (!queued.ok) throw new Error(queued.error);
+    ws = { ...queued.ws, runs: queued.ws.runs.map(run => run.id === queued.run.id ? {
+      ...run, state: "running" as const, workerId: `occupier-${index}`, leaseUntil,
+    } : run) };
+  }
+  return ws;
+}
+
 test("direct model dispatch refuses a run without an exact, current approval", async () => {
   const f = fixture();
   const unapproved = { ...f.queued.ws, runs: f.queued.ws.runs.map(run => ({ ...run, pendingApproval: undefined, approvalHistory: [], state: "queued" as const })) };
@@ -70,6 +85,31 @@ test("an explicit stale approval ID cannot authorize the current durable model c
   assert.match(result.error ?? "", /exact reviewed model authorization changed/);
   assert.equal(calls, 0);
   assert.equal(f.read().runs[0]!.modelOperation, undefined);
+});
+
+test("durable model claims respect the workspace ceiling across other agents", async () => {
+  const f = fixture();
+  const at = new Date().toISOString();
+  const full = withActiveLeases(f.queued.ws, MAX_ACTIVE_FLEET_RUNS, at);
+  await updateOwnerWorkspace(f.sql, "owner", () => ({ workspace: full, result: undefined }));
+  const current = f.read();
+  assert.deepEqual(fleetRunCapacity(current, at), { available: false, active: 8, limit: 8 });
+  const modelRun = current.runs.find(run => run.id === f.queued.run.id)!;
+  let receipts = 0, calls = 0;
+
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: modelRun.id, approvalId: modelRun.pendingApproval!.id, expectedRevision: snapshotRevision(current), freeOnly: false, allowPaid: true,
+  }, {
+    now: () => at, stop: async () => "off", record: async () => { receipts++; },
+    call: async () => { calls++; return { ok: true, text: "Must not be sent" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /Workspace active-run limit reached \(8\/8\)/);
+  assert.equal(receipts, 0);
+  assert.equal(calls, 0);
+  const saved = f.read().runs.find(run => run.id === modelRun.id)!;
+  assert.equal(saved.modelOperation, undefined);
+  assert.equal(saved.pendingApproval?.state, "granted", "capacity refusal preserves the reviewed authorization without claiming work");
 });
 
 test("a model claim is revalidated at the provider boundary after owner authorization changes", async () => {

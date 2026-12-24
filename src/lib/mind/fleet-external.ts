@@ -1,5 +1,5 @@
 import type { Sql } from "../db.ts";
-import { agentRunCapacity, hasUnresolvedRunOutcome, reconcileFleetExternalOperation, tickFleet, type AgentRun, type FleetExternalRequest, type FleetExternalResolution, type RunEvent } from "./fleet.ts";
+import { agentRunCapacity, fleetRunCapacity, hasUnresolvedRunOutcome, reconcileFleetExternalOperation, tickFleet, type AgentRun, type FleetExternalRequest, type FleetExternalResolution, type RunEvent } from "./fleet.ts";
 import { updateOwnerWorkspace } from "./store.ts";
 import type { Workspace } from "./types.ts";
 
@@ -106,6 +106,8 @@ export async function runExternalFleetStep(
     if (hasUnresolvedRunOutcome(run)) return { result: { ok: false, error: "An earlier dispatch outcome is unresolved. Reconcile it before any replacement operation.", run } };
     const capacity = agentRunCapacity(current, agent.id, at, run.id);
     if (!capacity.available) return { result: { ok: false, error: `Agent concurrent-run limit reached (${capacity.active}/${capacity.limit}). Wait for an active run to finish.`, run } };
+    const workspaceCapacity = fleetRunCapacity(current, at, run.id);
+    if (!workspaceCapacity.available) return { result: { ok: false, error: `Workspace active-run limit reached (${workspaceCapacity.active}/${workspaceCapacity.limit}). This operation remains pending until a slot opens.`, run } };
     const grant = run.pendingApproval;
     if (!grant || grant.id !== input.approvalId || grant.state !== "granted" || grant.expiresAt <= at) return { result: { ok: false, error: "The exact saved authorization is missing or expired. Review the action again.", run } };
     const tool = run.plan[run.step]?.tool;
@@ -113,7 +115,7 @@ export async function runExternalFleetStep(
     let captured: ExternalFleetRequest | undefined;
     const isolated = { ...current, runs: [{ ...run, state: "queued" as const, workerId: null, leaseUntil: null }] };
     const checked = tickFleet(isolated, {
-      now: at, workerId: "external-claim",
+      now: at, workerId: "external-claim", capacityRuns: current.runs,
       model: request => { captured = { ...request, action: "model" }; return { ok: false, error: "Dispatch reserved.", outcome: "not_sent" }; },
       gmail: request => { captured = request; return { ok: false, error: "Dispatch reserved.", outcome: "not_sent" }; },
     });

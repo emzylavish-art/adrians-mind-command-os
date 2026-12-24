@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   addAgentFromTemplate,
   agentRunCapacity,
+  fleetRunCapacity,
+  MAX_ACTIVE_FLEET_RUNS,
   assignDelegation,
   claimFleetModelStep,
   completeFleetModelStep,
@@ -442,6 +444,55 @@ describe("C5 pinned fleet contracts", () => {
       assert.equal(agentRunCapacity({ ...ws, runs: [unresolved] }, agentId, NOW).active, 1, unresolved.id);
     }
     assert.equal(agentRunCapacity(ws, agentId, "invalid-time").available, false);
+  });
+
+  it("workspace capacity counts each live lease or unresolved dispatch once and leaves pending work free", () => {
+    const ws = started();
+    const run = ws.runs[0]!;
+    const leasedClaim = {
+      ...run, id: "leased-claim", state: "running" as const, leaseUntil: "2026-04-01T12:01:00.000Z",
+      externalOperation: { id: "dispatching-op", stepId: run.plan[0]!.id, state: "dispatching" as const, startedAt: NOW },
+    };
+    const terminalUnknown = {
+      ...run, id: "terminal-unknown", state: "canceled" as const,
+      modelOperation: { id: "uncertain-op", state: "uncertain" as const, provider: "gemini" },
+    };
+    const waitingApproval = { ...run, id: "approval-only", state: "waiting_approval" as const };
+    const waitingExternal = { ...run, id: "external-wait-only", state: "waiting_external" as const };
+    assert.deepEqual(fleetRunCapacity({ runs: [leasedClaim, terminalUnknown, run, waitingApproval, waitingExternal] }, NOW), {
+      available: true, active: 2, limit: MAX_ACTIVE_FLEET_RUNS,
+    });
+    const full = Array.from({ length: MAX_ACTIVE_FLEET_RUNS }, (_, index) => ({
+      ...run, id: `full-${index}`, state: "running" as const, leaseUntil: "2026-04-01T12:01:00.000Z",
+    }));
+    assert.deepEqual(fleetRunCapacity({ runs: full }, NOW), { available: false, active: 8, limit: 8 });
+    assert.equal(fleetRunCapacity({ runs: full }, "invalid-time").available, false);
+  });
+
+  it("stops same-pass local admissions at eight and keeps excess work queued", () => {
+    let ws = emptyWorkspace();
+    for (let index = 0; index < MAX_ACTIVE_FLEET_RUNS + 1; index += 1) {
+      const added = addCustomAgent(ws, { name: `Capacity agent ${index}`, instructions: "Read workspace projects only.", tools: ["list_projects"], maxConcurrentRuns: 1 }, NOW);
+      if (!added.ok) throw new Error(added.error);
+      const queued = enqueueRun(added.ws, added.agent.id, "List projects", NOW);
+      if (!queued.ok) throw new Error(queued.error);
+      ws = queued.ws;
+    }
+    const at = "2026-04-01T12:00:01.000Z";
+    const alreadyActive = new Set(ws.runs.slice(0, MAX_ACTIVE_FLEET_RUNS - 1).map(run => run.id));
+    const occupied = {
+      ...ws,
+      runs: ws.runs.map(run => alreadyActive.has(run.id) ? {
+        ...run, state: "running" as const, workerId: "other-worker", leaseUntil: "2026-04-01T12:01:00.000Z",
+      } : run),
+    };
+    assert.equal(occupied.runs.filter(run => run.state === "queued").length, 2);
+    const next = tickFleet(occupied, { now: at, workerId: "capacity-worker" });
+    assert.deepEqual(fleetRunCapacity(next, at), { available: false, active: 8, limit: 8 });
+    assert.equal(next.runs.filter(run => run.state === "running").length, 8);
+    assert.equal(next.runs.filter(run => run.state === "queued").length, 1);
+    const waiting = next.runs.find(run => run.state === "queued")!;
+    assert.equal(waiting.step, 0, "the ninth task stays queued without starting a local step");
   });
 
   it("a local tick cannot redispatch an uncertain model operation", () => {

@@ -78,7 +78,7 @@ import {
   type McpCallActionState,
 } from "@/lib/mind/mcp-call-action";
 import { CustomConnections } from "@/components/mind/custom-connections";
-import { RunReconciliationEvidence } from "@/components/mind/run-evidence";
+import { RunCapacityNotice, RunCountsView, RunReconciliationEvidence } from "@/components/mind/run-evidence";
 import {
   OpenPageActionStatusRows,
   onceRetry as onceOpenPageRetry,
@@ -705,12 +705,15 @@ export function FleetPanel({
     const needsAttention = ws.runs.filter(isFleetRunAttentionRequired);
     const agentNames = new Map(ws.agents.map(agent => [agent.id, agent.name]));
     const runs = selectFleetRunHistory(ws.runs, runFilter, runSearch, focusRunId, run => agentNames.get(run.agentId) ?? "Agent", ws.runEvents);
+    const capacityAsOf = new Date().toISOString();
     return (
       <section className="page-shell">
         <div className="page-hero mb-4">
         <h2 className="font-display text-3xl font-bold">Agent runs</h2>
         <p className="text-sm text-muted">Local steps use the device worker. Connected model and Gmail steps run only after you review their exact action and choose Run connected step.</p>
         </div>
+        <RunCountsView runs={ws.runs} now={capacityAsOf} />
+        <RunCapacityNotice runs={ws.runs} now={capacityAsOf} />
         <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(10rem,1fr)_minmax(12rem,2fr)]">
           <label className="grid gap-1 text-sm">Bot<select aria-label="Choose agent" value={active?.id ?? ""} onChange={(event) => setAgentId(event.target.value)} className="min-h-11 min-w-0 rounded-panel border border-line bg-surface px-3 text-sm">
             <option value="">Choose agent</option>
