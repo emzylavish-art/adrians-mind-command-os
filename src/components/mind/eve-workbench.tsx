@@ -17,6 +17,7 @@ import { projectFromSpeech } from "@/lib/mind/eve-projection";
 import { eveComputerDecision, evePairingStatus, type EvePairingStatus } from "./eve-pairing-presentation";
 import { OwnerFlow } from "@/components/mind/owner-flow";
 import { NuanceCallCard } from "@/components/mind/nuance-call";
+import { IntelligenceArtifacts } from "./intelligence-artifacts";
 
 function stamp(value: string): string {
   const parsed = Date.parse(value);
@@ -264,16 +265,6 @@ export function EveWorkbench({
     writeStoredVoiceChoice(character.voiceId, preferenceStorage);
     setCharacterId(character.id);
     if (typeof window !== "undefined") window.dispatchEvent(new Event("amcos-character"));
-  }
-
-  function openFile(file: Workspace["files"][number]) {
-    const blob = new Blob([file.text], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = file.name || "artifact.txt";
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   async function stepServerCopy() {
@@ -688,16 +679,7 @@ export function EveWorkbench({
           </div>
           <div className="rounded-panel border border-line bg-surface p-4">
             <h2 className="flex items-center gap-2 font-semibold"><FileText className="size-5" /> Artifacts</h2>
-            {workspace.files.length === 0 ? <p className="mt-2 text-sm text-muted">No files are stored.</p> : (
-              <ul className="mt-3 space-y-2">
-                {workspace.files.slice(0, 8).map((file) => (
-                  <li key={file.id}>
-                    <button type="button" className="min-h-11 text-left text-sm underline" onClick={() => openFile(file)}>{file.name}</button>
-                    <p className="text-xs text-muted">{file.bytes} bytes · {stamp(file.createdAt)}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <IntelligenceArtifacts key={ownerId ?? "no-owner"} files={workspace.files} />
           </div>
         </section>
 
