@@ -10,6 +10,7 @@ import {
   navigateShare,
   resolveShare,
   sameShareLocation,
+  settingsPaneFromSearch,
   shareMissLabel,
   shareWriteForView,
   shareWriteDropsMissing,
@@ -39,6 +40,15 @@ const catalog = {
 };
 
 describe("share location", () => {
+  it("opens the account resource policy from a direct settings link and rejects it outside Settings", () => {
+    assert.equal(settingsPaneFromSearch("?section=settings&pane=resources"), "resources");
+    assert.equal(settingsPaneFromSearch("?section=command&pane=resources"), null);
+    assert.equal(settingsPaneFromSearch("?section=settings&pane=unknown"), null);
+    assert.equal(writeShareSearch("?section=settings", {
+      section: "settings", pane: "resources", workProject: null, workRun: null,
+      chat: null, project: null, file: null, bot: null,
+    }, sections), "?section=settings&pane=resources");
+  });
   it("keeps section history and adds one chat id", () => {
     const search = writeShareSearch("?section=settings&mode=agent", shareWriteForView("chat", {
       chat: "chat-1",
