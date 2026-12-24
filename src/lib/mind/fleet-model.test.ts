@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../db.ts";
-import { addAgentFromTemplate, approveRunAction, enqueueRun, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
+import { addAgentFromTemplate, approveRunAction, enqueueRun, hasUnresolvedRunOutcome, modelCallsUsedForRun, pauseRun, tickFleet, type AgentRun } from "./fleet.ts";
 import { executeFleetModelStep } from "./fleet-model.server.ts";
 import { emptyWorkspace } from "./workspace.ts";
 import { preserveServerRunAuthority, snapshotRevision, updateOwnerWorkspace } from "./store.ts";
@@ -121,6 +121,101 @@ test("an unknown stop outcome blocks durable model dispatch before provider invo
   assert.match(result.error ?? "", /unresolved/);
   assert.equal(calls, 0);
   assert.equal(f.read().runs[0]!.modelOperation, undefined);
+});
+
+test("an initial model stop-read exception refuses before claim, usage receipt, or provider call", async () => {
+  const f = fixture(); const before = JSON.stringify(f.read());
+  const receipts: UsageReceipt[] = []; let calls = 0;
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => { throw new Error("Synthetic stop read failure"); },
+    record: async (_sql, _owner, receipt) => { receipts.push(receipt); },
+    call: async () => { calls++; return { ok: true, text: "Must not run" }; },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /emergency stop|could not be verified/i);
+  assert.equal(calls, 0);
+  assert.equal(receipts.length, 0);
+  assert.equal(JSON.stringify(f.read()), before);
+});
+
+test("a pre-provider model stop-read exception settles as not-dispatched", async () => {
+  const f = fixture(); let reads = 0; let calls = 0;
+  const receipts: UsageReceipt[] = [];
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => { if (++reads === 2) throw new Error("Synthetic stop read failure"); return "off"; },
+    record: async (_sql, _owner, receipt) => { receipts.push(receipt); },
+    call: async () => { calls++; return { ok: true, text: "Must not run" }; },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.dispatched, false);
+  assert.equal(calls, 0);
+  assert.equal(receipts.at(-1)?.outcome, "rejected_before_dispatch");
+  assert.equal(receipts.at(-1)?.dispatched, false);
+  assert.equal(f.read().runs[0]!.modelOperation, undefined);
+  assert.equal(hasUnresolvedRunOutcome(f.read().runs[0]!), false);
+});
+
+test("a final stop-read exception preserves a confirmed model result and halts follow-on work", async () => {
+  const f = fixture(); let reads = 0; let calls = 0;
+  const receipts: UsageReceipt[] = [];
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => { if (++reads === 3) throw new Error("Synthetic final stop read failure"); return "off"; },
+    record: async (_sql, _owner, receipt) => { receipts.push(receipt); },
+    call: async (_owner, _provider, _prompt, dispatch) => {
+      calls++; dispatch(); return { ok: true, text: "Confirmed fixture answer", model: "fixture-model", requestId: "fixture-request" };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.dispatched, true);
+  assert.equal(calls, 1);
+  assert.equal(receipts.at(-1)?.outcome, "completed");
+  assert.equal(receipts.at(-1)?.dispatched, true);
+  assert.equal(result.ws.halted, true);
+  const run = result.ws.runs[0]!;
+  assert.equal(run.state, "canceled");
+  assert.equal(run.step, 1);
+  assert.equal(run.stepResults?.[0]?.text, "Confirmed fixture answer");
+  assert.equal(run.modelOperation?.state, "completed");
+  assert.equal(run.stopDispatchOutcome, "confirmed_result");
+});
+
+test("a final stop-read exception keeps an uncertain dispatched model claim fenced", async () => {
+  const f = fixture(); let reads = 0; let calls = 0;
+  const receipts: UsageReceipt[] = [];
+  const result = await executeFleetModelStep(f.sql, "owner", {
+    runId: f.queued.run.id, expectedRevision: snapshotRevision(f.queued.ws), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => { if (++reads === 3) throw new Error("Synthetic final stop read failure"); return "off"; },
+    record: async (_sql, _owner, receipt) => { receipts.push(receipt); },
+    call: async (_owner, _provider, _prompt, dispatch) => {
+      calls++; dispatch(); return { ok: false, text: "", error: "Synthetic lost reply" };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.dispatched, true);
+  assert.equal(calls, 1);
+  assert.equal(receipts.at(-1)?.outcome, "unconfirmed");
+  assert.equal(receipts.at(-1)?.dispatched, true);
+  assert.equal(result.ws.halted, true);
+  const run = result.ws.runs[0]!;
+  assert.equal(run.modelOperation?.state, "uncertain");
+  assert.equal(run.stopDispatchOutcome, "outcome_unknown");
+  assert.equal(hasUnresolvedRunOutcome(run), true);
+  assert.equal(modelCallsUsedForRun(run), 1);
+
+  const retried = await executeFleetModelStep(f.sql, "owner", {
+    runId: run.id, expectedRevision: snapshotRevision(f.read()), freeOnly: false, allowPaid: true,
+  }, {
+    stop: async () => "off", record: async () => {}, call: async () => { calls++; return { ok: true, text: "Must not be retried" }; },
+  });
+  assert.equal(retried.ok, false);
+  assert.equal(calls, 1);
 });
 
 test("an unresolved external claim blocks a durable model replacement", async () => {

@@ -61,7 +61,11 @@ async function fleetClaimStillAuthorized(sql: Sql, owner: string, request: Fleet
 /** Claim is durable before dispatch. An interrupted claim is never automatically replayed. */
 export async function executeFleetModelStep(sql: Sql, owner: string, input: FleetModelInput, deps: FleetModelDependencies): Promise<Result> {
   if (!sql.transaction) return { ok: false, error: "Shared execution transactions are unavailable. Nothing ran." };
-  if (await deps.stop(owner) !== "off") return { ok: false, error: "Emergency stop is on or unconfirmed. Nothing ran." };
+  try {
+    if (await deps.stop(owner) !== "off") return { ok: false, error: "Emergency stop is on or unconfirmed. Nothing ran." };
+  } catch {
+    return { ok: false, error: "Emergency stop could not be verified. Nothing ran." };
+  }
   const operationId = `fleet:${randomUUID()}`;
   const now = deps.now?.() ?? new Date().toISOString();
   const nowMs = Date.parse(now);
@@ -138,7 +142,9 @@ export async function executeFleetModelStep(sql: Sql, owner: string, input: Flee
   const receipt: UsageReceipt = { ...initial, dispatched, outcome: answer.ok ? "completed" : dispatched ? "unconfirmed" : "rejected_before_dispatch", model: answer.model || "model unknown", requestId: answer.requestId || null, promptTokens: answer.usage?.prompt_tokens ?? null, completionTokens: answer.usage?.completion_tokens ?? null };
   // Accounting failure must not repeat inference or discard its durable run result.
   await deps.record(sql, owner, receipt).catch(() => undefined);
-  const stop = await deps.stop(owner);
+  // A failed final stop read is unconfirmed, not permission to continue; still settle from the provider receipt.
+  let stop: "on" | "off" | "unknown" = "unknown";
+  try { stop = await deps.stop(owner); } catch { /* persist the fail-closed stop and retain dispatch evidence */ }
   return updateOwnerWorkspace<Result>(sql, owner, (ws) => {
     const next = completeFleetModelStep({ ...ws, halted: ws.halted || stop !== "off" }, request, { ...answer, provider: request.provider, error, dispatched }, new Date().toISOString());
     return { workspace: next, result: { ok: true, ws: next, workspace: next, revision: snapshotRevision(next), dispatched,

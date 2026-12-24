@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "objective": "Keep durable Fleet model execution fail-closed and recoverable when emergency-stop reads throw before or after provider dispatch.",
+  "constraints": "Continue on dashboard/evolution-5h from synchronized origin/dashboard/evolution-5h at 735036f536c2b35bedb433ce08f8a8b98ec717a8. Preserve owner-transaction claims, exact one-use approvals, provider dispatch receipts, cancellation, model-call accounting, and outcome-unknown fencing. Never call a provider when stop state is not confirmed off. Never label a post-dispatch result as not-sent. Do not add providers, credentials, paid services, schema migrations, or settings. Do not merge or deploy.",
+  "sourceOfTruth": "src/lib/mind/fleet-model.server.ts executeFleetModelStep() reads the emergency-stop state before claiming, before provider dispatch, during a stop watcher, and after provider settlement. The initial stop read currently throws out of the function before claim; the final stop read can throw after a provider result and durable usage receipt exist, leaving the run's model claim unsettled. Existing deterministic fake-SQL coverage is in src/lib/mind/fleet-model.test.ts and src/lib/mind/fleet-model-reconciliation.test.ts.",
+  "scope": "Contain stop-reader exceptions in durable model execution. An initial exception returns a fail-closed refusal without claiming, recording usage, or invoking the provider. A pre-provider exception remains a known non-dispatch and is settled without invoking the provider. A final stop-reader exception after provider work is treated as an unconfirmed stop (persist halted state) while settling from the actual dispatch/result evidence: preserve a confirmed provider answer or retain an uncertain dispatched claim, never discard/retry it. Keep ordinary on/off/unknown semantics unchanged.",
+  "acceptanceCriteria": [
+    "An initial thrown stop read returns a safe refusal, does not mutate the saved workspace, writes no usage receipt, and calls no provider.",
+    "A thrown pre-provider stop read never calls the provider and does not leave a claimed operation occupying capacity when the final persistence step is available.",
+    "A thrown post-provider stop read does not reject/throw away the final result; a successful dispatched answer is recorded and the run is stopped before any next step.",
+    "If provider dispatch/result is uncertain when the final stop read throws, the operation remains uncertain and fenced; it is never converted to not-sent.",
+    "Returned on/unknown stop states, exact approvals, per-run call accounting, and existing receipt reconciliation behavior remain intact; tests use no live provider.",
+    "Run focused Fleet model/reconciliation tests, scoped TypeScript, targeted lint, architecture/APEX checks, staged APEX guard, and push to dashboard/evolution-5h. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "The initial emergency-stop read now returns a safe refusal if it throws, before claim, usage receipt, or provider call. A thrown final stop read after provider work is normalized to unknown; the workspace is persisted halted and Fleet settles from actual evidence, retaining a successful answer and canceling follow-on work or preserving an uncertain dispatched claim as fenced. Pre-provider stop exceptions continue through existing not-sent settlement. Added deterministic fake-provider regressions and documented the model/external stop boundary.",
+    "files": [
+      "src/lib/mind/fleet-model.server.ts",
+      "src/lib/mind/fleet-model.test.ts"
+    ],
+    "documentationFiles": [
+      "docs/AGENT_EXECUTION_CONTRACTS.md"
+    ]
+  },
+  "verification": [
+    "FAIL THEN FIXED — Baseline tests reproduced the thrown initial stop read escaping before claim and the thrown final read escaping after provider use. The pre-provider stop-read exception regression passed on baseline because the existing outer settlement already records it as not-dispatched. After the fix, all added paths pass.",
+    "PASS — Focused regression batch across fleet-model.test.ts, fleet-model-reconciliation.test.ts, fleet-external.test.ts, fleet-claim-fence.test.ts, and fleet-dispatch.test.ts: 90/90 tests passed, including successful-answer preservation, uncertain-operation fencing, and no live provider invocation.",
+    "PASS — Scoped TypeScript compiler-API check for fleet-model.server.ts, fleet-model.test.ts, and fleet-model-reconciliation.test.ts plus imported dependencies: no diagnostics.",
+    "PASS — npx eslint src/lib/mind/fleet-model.server.ts src/lib/mind/fleet-model.test.ts completed with exit 0; git diff --check passed.",
+    "PASS — npm run check:architecture completed with ok=true and zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
+    "PASS — npm run build completed client and SSR/Nitro bundles and copied PGlite assets; exit 0. Existing non-fatal bundler warnings include externalized Node imports, chunk sizes, PGlite eval, dynamic imports, module directives, and plugin timing.",
+    "PENDING — Pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the final remote head. No merge or deployment."
+  ],
+  "risks": "A failed initial stop read is safely rejected before a claim. A final stop read exception occurs after the model call path; treating it as unknown and persisting the global halt follows the existing behavior for a returned unknown stop state. Provider receipt and dispatch evidence continue to determine whether a result is confirmed or the operation remains uncertain. Database write failures remain conservative and may still require reconciliation. No real provider connectivity is claimed.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "implementation-and-verification-passed-awaiting-apex-push",
+    "lastSuccessfulAction": "The 90-test focused Fleet batch, three-root scoped TypeScript, targeted ESLint, architecture, APEX skill, production build, and diff check all passed.",
+    "lastFailedAction": "Baseline regressions correctly exposed the escaping initial and final stop-read exceptions. The pre-provider exception path already settled as not-dispatched; it remains covered. No remaining failing checks.",
+    "nextAction": "Stage code, tests, docs, and APEX evidence; pass npm run apex:guard; commit and push only to dashboard/evolution-5h; fetch and verify the remote head. Do not merge or deploy."
+  }
+}
