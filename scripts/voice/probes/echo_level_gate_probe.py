@@ -99,7 +99,10 @@ def ir(rt60: float) -> np.ndarray:
     rt = _validate_finite(rt60, "rt60")
     if rt <= 0:
         return np.array([1.0], dtype=np.float64)
-    n = max(2, int(SR * rt))
+    n_f = SR * rt
+    if not math.isfinite(n_f):
+        raise ValueError(f"rt60 out of range: {rt60!r}")
+    n = max(2, int(n_f))
     t = np.arange(n, dtype=np.float64) / float(SR)
     tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt))
     tail[0] = 0.0

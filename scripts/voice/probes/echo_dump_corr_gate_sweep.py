@@ -122,8 +122,12 @@ def run(
     if mic_arr.size < N * B or ref_arr.size < N * B:
         raise ValueError(f"mic ({mic_arr.size}) and ref ({ref_arr.size}) must have at least {N * B} samples for {N} frames")
 
-    L = int(16 * maxlag_f)
-    H = max(1, int(16 * hist_f))
+    l_f = 16.0 * maxlag_f
+    h_f = 16.0 * hist_f
+    if not math.isfinite(l_f) or not math.isfinite(h_f):
+        raise ValueError(f"maxlag_ms/hist_ms out of range: maxlag_ms={maxlag_ms!r}, hist_ms={hist_ms!r}")
+    L = int(l_f)
+    H = max(1, int(h_f))
     ex: list[float] = []
     ud: list[float] = []
     min_m_norm = math.sqrt(B) * 100.0
@@ -176,7 +180,7 @@ def main() -> None:
     for th in (0.5, 0.7, 0.85):
         t0 = time.monotonic()
         summary = run(th, frames, mic, ref)
-        print(th, summary, f"{(time.monotonic() - t0) / N * 1000.0:.2f} ms/frame")
+        print(th, summary, f"{max(0.0, time.monotonic() - t0) / N * 1000.0:.2f} ms/frame")
 
 
 if __name__ == "__main__":

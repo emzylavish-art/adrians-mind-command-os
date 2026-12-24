@@ -101,7 +101,10 @@ def ir(rt60: float) -> np.ndarray:
     rt = _validate_finite(rt60, "rt60")
     if rt <= 0:
         return np.array([1.0], dtype=np.float64)
-    n = max(2, int(SR * rt))
+    n_f = SR * rt
+    if not math.isfinite(n_f):
+        raise ValueError(f"rt60 out of range: {rt60!r}")
+    n = max(2, int(n_f))
     t = np.arange(n, dtype=np.float64) / float(SR)
     tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt))
     tail[0] = 0.0
@@ -196,7 +199,7 @@ def run_probe(dump_path: str | Path = DEFAULT_DUMP, out_path: str | Path | None 
                     "echo_only_gated": round(float(g[eo[:n]].mean()), 3) if eo[:n].any() else None,
                     "user_dom_n": int(ud[:n].sum()),
                     "user_dom_gated": round(float(g[ud[:n]].mean()), 3) if ud[:n].any() else None,
-                    "ms_per_frame": round((time.monotonic() - t0) / max(1, n) * 1000.0, 2),
+                    "ms_per_frame": round(max(0.0, time.monotonic() - t0) / max(1, n) * 1000.0, 2),
                 }
                 out["rows"].append(row)
                 print(row, flush=True)

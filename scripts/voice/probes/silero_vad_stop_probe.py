@@ -94,7 +94,9 @@ async def run_probe(
     stop_secs_list: Sequence[float] | Iterable[float] = DEFAULT_STOP_SECS,
 ) -> dict:
     trail_val = _validate_finite(trail_ms, "trail_ms", min_val=0.0)
-    if isinstance(stop_secs_list, (str, bytes, bytearray)):
+    if not math.isfinite(16.0 * trail_val):
+        raise ValueError(f"trail_ms out of range: {trail_ms!r}")
+    if isinstance(stop_secs_list, (str, bytes, bytearray, memoryview)):
         raise ValueError("stop_secs_list must be a sequence of positive finite numbers, not str/bytes")
     validated_stops = tuple(
         (s, _validate_finite(s, "stop_secs", positive=True)) for s in stop_secs_list

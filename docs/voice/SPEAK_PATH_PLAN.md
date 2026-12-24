@@ -3723,3 +3723,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 424.8 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 1.0 ms, `whisper_loop_fast`: 90.3 ms).
 - **Honest scope note**: Cycle 566 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 22.5% < 90%; not pushed).
+
+
+### Cycle 567 — Harden Standalone Echo, VAD & Utility Probes (2026-12-24, 20261224T155305Z)
+- **Scope**: Audited the standalone non-`pipecat_ws` probes in `scripts/voice/probes/` and fixed verified float64-multiplication `OverflowError`, `memoryview` sequence-guard bypass, and negative monotonic-clock-delta defects across 9 probes:
+  1. `scripts/voice/probes/echo_doubletalk_reverb_probe.py`: guarded `SR * rt` in `ir()` with `math.isfinite()` (raises `ValueError` instead of `OverflowError`); clamped `time.monotonic() - t0` to `>= 0.0` in `ms_per_frame`.
+  2. `scripts/voice/probes/echo_dump_corr_gate_sweep.py`: guarded `16.0 * maxlag_f` and `16.0 * hist_f` in `run()` with `math.isfinite()`; clamped `time.monotonic() - t0` to `>= 0.0` in `main()`.
+  3. `scripts/voice/probes/echo_fdaf_gate_probe.py`: guarded `SR * rt` in `ir()`; rejected `memoryview` alongside `(str, bytes, bytearray)` for `ths` in `fdaf_gate()`; clamped `time.monotonic() - t0` to `>= 0.0` in `run_probe()`.
+  4. `scripts/voice/probes/echo_level_gate_probe.py`: guarded `SR * rt` in `ir()` with `math.isfinite()`.
+  5. `scripts/voice/probes/echo_reverb_aware_gate_probe.py`: guarded `SR * rt` in `ir()` and `train_f * SR` in `run_probe()` (fail-fast before `_load_dump()`); clamped `time.monotonic() - t0` to `>= 0.0` in `ms_per_frame`.
+  6. `scripts/voice/probes/llm_punctuation_probe.py`: rejected `memoryview` alongside `(str, bytes, bytearray)` for `variants` in `run_variants()`.
+  7. `scripts/voice/probes/make_gap_fixtures.py`: rejected `memoryview` alongside `(str, bytes, bytearray)` for `gaps_ms` in `build_gap_fixtures()`.
+  8. `scripts/voice/probes/silero_vad_stop_probe.py`: guarded `16.0 * trail_val` in `run_probe()` (raises `ValueError` instead of `OverflowError`); rejected `memoryview` alongside `(str, bytes, bytearray)` for `stop_secs_list`.
+  9. `scripts/voice/probes/vad_false_start_probe.py`: rejected `memoryview` alongside `(str, bytes, bytearray)` for `start_secs_list` in `run_probe()`.
+- **Tests**:
+  - Added `test_cycle567_echo_probes_overflow_memoryview_and_clock_clamp` (`test_echo_probes.py`) and `test_cycle567_standalone_probes_memoryview_and_trail_overflow` (`test_standalone_probes.py`).
+  - Targeted suites (`test_core_probes.py`, `test_standalone_probes.py`, `test_echo_probes.py`): **29/29 passed in 1.80 s** (0 failures, 0 skips, offline).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 388.0 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 57.5 ms).
+- **Honest scope note**: Cycle 567 tests run locally on Python probe unit suites and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 23.6% < 90%; not pushed).

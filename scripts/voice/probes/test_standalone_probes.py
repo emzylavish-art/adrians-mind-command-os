@@ -255,3 +255,30 @@ def test_cycle554_standalone_probes_bool_overflow_iterable_and_cli_guards(
     gen_out = tmp_path / "gen_gaps"
     written = mg.build_gap_fixtures(src, gen_out, gaps_ms=(g for g in (120, 160)))
     assert [p.name for p in written] == ["gap120.pcm", "gap160.pcm"]
+
+
+def test_cycle567_standalone_probes_memoryview_and_trail_overflow():
+    import asyncio as _asyncio
+
+    llm_mod = _load("llm_punctuation_probe")
+
+    class _StubLLM:
+        def create_chat_completion(self, **kwargs):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    with pytest.raises(ValueError):
+        llm_mod.run_variants(_StubLLM(), "sys", memoryview(b"abc"))
+
+    gap_mod = _load("make_gap_fixtures")
+    with pytest.raises(ValueError):
+        gap_mod.build_gap_fixtures(gaps_ms=memoryview(b"\x14"))
+
+    silero_mod = _load("silero_vad_stop_probe")
+    with pytest.raises(ValueError):
+        _asyncio.run(silero_mod.run_probe(trail_ms=1e308))
+    with pytest.raises(ValueError):
+        _asyncio.run(silero_mod.run_probe(stop_secs_list=memoryview(b"\x01")))
+
+    fs_mod = _load("vad_false_start_probe")
+    with pytest.raises(ValueError):
+        _asyncio.run(fs_mod.run_probe(start_secs_list=memoryview(b"\x01")))

@@ -22,7 +22,7 @@ def build_gap_fixtures(
 ) -> list[Path]:
     if isinstance(out_dir, str) and not out_dir.strip():
         raise ValueError("out_dir must not be empty")
-    if isinstance(gaps_ms, (str, bytes, bytearray)):
+    if isinstance(gaps_ms, (str, bytes, bytearray, memoryview)):
         raise ValueError("gaps_ms must be a sequence of positive multiples of 20, not str/bytes")
     gaps = tuple(gaps_ms)
     if not gaps:

@@ -234,3 +234,43 @@ def test_cycle553_echo_probes_bool_int_overflow_and_sweep_guards():
     huge_frames = [(np.full(320, 1e200), np.full(320, 1e200)) for _ in range(5)]
     huge_out = erle_mod.run(_PassThroughGuard(), huge_frames)
     assert "nan" not in huge_out.lower() and "inf" not in huge_out.lower()
+
+
+def test_cycle567_echo_probes_overflow_memoryview_and_clock_clamp(monkeypatch):
+    import numpy as _np
+
+    for mod_name in (
+        "echo_doubletalk_reverb_probe",
+        "echo_fdaf_gate_probe",
+        "echo_level_gate_probe",
+        "echo_reverb_aware_gate_probe",
+    ):
+        mod = _load(mod_name)
+        with pytest.raises(ValueError):
+            mod.ir(1e308)
+
+    corr_mod = _load("echo_dump_corr_gate_sweep")
+    m = _np.zeros(320, dtype=_np.float64)
+    r = _np.zeros(320, dtype=_np.float64)
+    with pytest.raises(ValueError):
+        corr_mod.run(0.7, [(m, r, 0.0, 0.0)], m, r, maxlag_ms=1e308)
+    with pytest.raises(ValueError):
+        corr_mod.run(0.7, [(m, r, 0.0, 0.0)], m, r, hist_ms=1e308)
+
+    fdaf_mod = _load("echo_fdaf_gate_probe")
+    with pytest.raises(ValueError):
+        fdaf_mod.fdaf_gate(m, r, memoryview(b"abc"), tail_ms=200)
+
+    rev_mod = _load("echo_reverb_aware_gate_probe")
+    with pytest.raises(ValueError):
+        rev_mod.run_probe(dump_path="/nonexistent", train_s=1e308, out_path=None)
+
+    ticks = iter([100.0, 95.0, 90.0, 85.0, 80.0, 75.0])
+    monkeypatch.setattr(corr_mod.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(corr_mod, "_load_dump", lambda _p: ([(m, r, 0.0, 0.0)], m, r))
+    monkeypatch.setattr(corr_mod, "run", lambda th, fr, mm, rr: "ok")
+    out_lines = []
+    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: out_lines.append(" ".join(str(a) for a in args)))
+    corr_mod.main()
+    assert len(out_lines) == 3
+    assert all("0.00 ms/frame" in line for line in out_lines)

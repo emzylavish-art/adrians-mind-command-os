@@ -120,7 +120,7 @@ async def run_probe(
     user_clip: str | Path = DEFAULT_USER_CLIP,
     start_secs_list: Sequence[float] | Iterable[float] = DEFAULT_START_SECS,
 ) -> dict:
-    if isinstance(start_secs_list, (str, bytes, bytearray)):
+    if isinstance(start_secs_list, (str, bytes, bytearray, memoryview)):
         raise ValueError("start_secs_list must be a sequence of positive finite numbers, not str/bytes")
     validated_starts = tuple(
         (s, _validate_finite(s, "start_secs", positive=True)) for s in start_secs_list

@@ -53,7 +53,7 @@ def run_variants(
         raise ValueError("system_prompt must be a non-empty string")
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
         raise ValueError(f"max_tokens must be a positive int, got {max_tokens!r}")
-    if isinstance(variants, (str, bytes, bytearray)):
+    if isinstance(variants, (str, bytes, bytearray, memoryview)):
         raise ValueError("variants must be a sequence of non-empty strings, not str/bytes")
     variant_list = tuple(variants)
     if not variant_list:

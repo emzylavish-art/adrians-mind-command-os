@@ -100,7 +100,10 @@ def ir(rt60: float) -> np.ndarray:
     rt = _validate_finite(rt60, "rt60")
     if rt <= 0:
         return np.array([1.0], dtype=np.float64)
-    n = max(2, int(SR * rt))
+    n_f = SR * rt
+    if not math.isfinite(n_f):
+        raise ValueError(f"rt60 out of range: {rt60!r}")
+    n = max(2, int(n_f))
     t = np.arange(n, dtype=np.float64) / float(SR)
     tail = np.random.default_rng(77).normal(0.0, 1.0, n) * (10.0 ** (-3.0 * t / rt))
     tail[0] = 0.0
@@ -140,7 +143,7 @@ def fdaf_gate(
     mu: float = 0.5,
     warm: int = 50,
 ) -> dict[float, np.ndarray]:
-    if isinstance(ths, (str, bytes, bytearray)):
+    if isinstance(ths, (str, bytes, bytearray, memoryview)):
         raise ValueError("ths must be a sequence of finite numeric thresholds, not str/bytes")
     tail_f = _validate_finite(tail_ms, "tail_ms")
     if tail_f <= 0:
@@ -211,7 +214,7 @@ def run_probe(dump_path: str | Path = DEFAULT_DUMP, out_path: str | Path | None 
             for tail in (200, 500, 900):
                 t0 = time.monotonic()
                 gs = fdaf_gate(m, ref, (0.6, 0.7, 0.85), tail, warm=warm)
-                dt = (time.monotonic() - t0) / max(1, len(E)) * 1000.0
+                dt = max(0.0, time.monotonic() - t0) / max(1, len(E)) * 1000.0
                 for th, g in gs.items():
                     n = len(g)
                     f = lambda k: round(float(g[k[:n]].mean()), 3) if k[:n].any() else None
