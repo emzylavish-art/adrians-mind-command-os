@@ -1,6 +1,7 @@
 /** Server-side xAI speech-to-text (POST /v1/stt). Never log the API key. */
 
 import { audioMimeBase, isAllowedAudioMime, sanitizeAudioFilename } from "./voice-input.ts";
+import { readCappedBody } from "../mcp/http-body.ts";
 
 export const STT_URL = "https://api.x.ai/v1/stt";
 export const STT_MODEL = "grok-voice-transcribe-2.0";
@@ -49,7 +50,9 @@ export async function transcribeWavBytes(input: {
   }
   let payload: { text?: string; duration?: number };
   try {
-    payload = (await response.json()) as { text?: string; duration?: number };
+    const capped = await readCappedBody(response, 256_000);
+    if (!capped.ok) return { ok: false, code: "provider_rejected", error: "Speech-to-text returned a response that was too large." };
+    payload = JSON.parse(capped.text) as { text?: string; duration?: number };
   } catch (caught) {
     const timedOut = (caught instanceof Error && caught.name === "TimeoutError") ||
       (requestSignal.aborted && requestSignal.reason instanceof Error && requestSignal.reason.name === "TimeoutError");

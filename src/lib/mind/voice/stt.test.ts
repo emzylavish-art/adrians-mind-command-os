@@ -42,6 +42,24 @@ describe("stt", () => {
   });
 
 
+  it("cancels an oversized transcript response before accepting transcript text", async () => {
+    let reads = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        controller.enqueue(new Uint8Array(reads === 1 ? 256_000 : 1));
+        if (reads === 2) controller.enqueue(new Uint8Array(30_000));
+      },
+      cancel() { canceled = true; },
+    });
+    const result = await transcribeWavBytes({ bytes: new Uint8Array([1, 2, 3]), apiKey: "test-key", fetchImpl: async () => new Response(stream, { status: 200 }) });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.error, /response that was too large/i);
+    assert.equal(reads, 2);
+    assert.equal(canceled, true);
+  });
+
   it("falls back unsafe mime and sanitises path filenames before upload", async () => {
     let seenName = "";
     let seenType = "";
