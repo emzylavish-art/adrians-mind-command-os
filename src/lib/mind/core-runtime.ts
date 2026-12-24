@@ -10,13 +10,14 @@ export type CorePassSummary = {
   message: string;
 };
 
-export type RunCounts = { executing: number; queued: number; waitingApproval: number; waitingExternal: number; cancellationPending: number; paused: number; unresolved: number };
+export type RunCounts = { executing: number; queued: number; waitingApproval: number; waitingExternal: number; cancellationPending: number; paused: number; terminalUnresolved: number; unresolved: number };
 const PENDING_RUN_STATES = new Set<AgentRun["state"]>(["running", "queued", "waiting_approval", "waiting_external", "cancel_requested", "paused"]);
 
 export function countRuns(runs: AgentRun[]): RunCounts {
   const count = (state: AgentRun["state"]) => runs.filter((run) => run.state === state).length;
-  const counts = { executing: count("running"), queued: count("queued"), waitingApproval: count("waiting_approval"), waitingExternal: count("waiting_external"), cancellationPending: count("cancel_requested"), paused: count("paused"), unresolved: 0 };
-  counts.unresolved = runs.filter(run => PENDING_RUN_STATES.has(run.state) || hasUnresolvedRunOutcome(run)).length;
+  const terminalUnresolved = runs.filter(run => !PENDING_RUN_STATES.has(run.state) && hasUnresolvedRunOutcome(run)).length;
+  const counts = { executing: count("running"), queued: count("queued"), waitingApproval: count("waiting_approval"), waitingExternal: count("waiting_external"), cancellationPending: count("cancel_requested"), paused: count("paused"), terminalUnresolved, unresolved: 0 };
+  counts.unresolved = counts.executing + counts.queued + counts.waitingApproval + counts.waitingExternal + counts.cancellationPending + counts.paused + counts.terminalUnresolved;
   return counts;
 }
 

@@ -99,7 +99,7 @@ test("AA104 shared plan preserves independent comparison and synthesis dependenc
 test("AA107 unresolved counts include waiting and paused work consistently", () => {
   const { workspace } = runFixture();
   const runs = ["queued", "running", "waiting_approval", "waiting_external", "paused", "cancel_requested"].map((state, i) => ({ ...workspace.runs[0]!, id: String(i), state: state as typeof workspace.runs[0]["state"] }));
-  assert.deepEqual(countRuns(runs), { executing: 1, queued: 1, waitingApproval: 1, waitingExternal: 1, cancellationPending: 1, paused: 1, unresolved: 6 });
+  assert.deepEqual(countRuns(runs), { executing: 1, queued: 1, waitingApproval: 1, waitingExternal: 1, cancellationPending: 1, paused: 1, terminalUnresolved: 0, unresolved: 6 });
 });
 
 test("AA107 unresolved total includes terminal unknown outcomes once per run", () => {
@@ -120,7 +120,9 @@ test("AA107 unresolved total includes terminal unknown outcomes once per run", (
   };
   const counts = countRuns([canceledModel, failedExternal, canceledStop, activeUnknown]);
   assert.equal(counts.waitingExternal, 1);
+  assert.equal(counts.terminalUnresolved, 3);
   assert.equal(counts.unresolved, 4, "terminal unresolved operations count, while an active uncertain run is counted once");
+  assert.equal(counts.unresolved, counts.executing + counts.queued + counts.waitingApproval + counts.waitingExternal + counts.cancellationPending + counts.paused + counts.terminalUnresolved);
 });
 
 

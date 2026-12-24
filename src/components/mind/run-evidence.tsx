@@ -3,7 +3,7 @@ import type { AgentRun } from "../../lib/mind/fleet.ts";
 
 export function RunCountsView({ runs }: { runs: AgentRun[] }) {
   const counts = countRuns(runs);
-  const fields = [["Executing", counts.executing], ["Queued", counts.queued], ["Waiting for approval", counts.waitingApproval], ["Waiting externally", counts.waitingExternal], ["Cancellation pending", counts.cancellationPending], ["Paused", counts.paused], ["Unresolved total", counts.unresolved]] as const;
+  const fields = [["Executing", counts.executing], ["Queued", counts.queued], ["Waiting for approval", counts.waitingApproval], ["Waiting externally", counts.waitingExternal], ["Cancellation pending", counts.cancellationPending], ["Paused", counts.paused], ["Terminal uncertain", counts.terminalUnresolved], ["Unresolved total", counts.unresolved]] as const;
   return <dl aria-label="Run status counts" className="mt-3 grid grid-cols-2 gap-2 rounded-panel border border-line p-3 text-xs sm:grid-cols-4">{fields.map(([label, count]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-semibold">{count}</dd></div>)}</dl>;
 }
 

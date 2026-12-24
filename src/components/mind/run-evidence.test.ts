@@ -31,5 +31,7 @@ test("AA107 real count markup includes paused, approval work, and terminal uncer
     modelOperation: { id: "fleet:fixture-uncertain", state: "uncertain" as const, provider: "gemini" },
   };
   const html = renderToStaticMarkup(createElement(RunCountsView, { runs: [...pending, canceledUnknown] }));
-  assert.match(html, /Waiting for approval/); assert.match(html, /Cancellation pending/); assert.match(html, /Unresolved total<\/dt><dd[^>]*>6<\/dd>/);
+  assert.match(html, /Waiting for approval/); assert.match(html, /Cancellation pending/);
+  assert.match(html, /Terminal uncertain<\/dt><dd[^>]*>1<\/dd>/);
+  assert.match(html, /Unresolved total<\/dt><dd[^>]*>6<\/dd>/);
 });

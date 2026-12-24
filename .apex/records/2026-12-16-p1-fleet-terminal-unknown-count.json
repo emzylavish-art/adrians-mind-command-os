@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "objective": "Explain Fleet's expanded unresolved total by showing a distinct count of terminal runs that still have uncertain dispatch outcomes.",
+  "constraints": "Continue on dashboard/evolution-5h from synchronized origin/dashboard/evolution-5h at b835103cef340c7cec67a16f86b65f1128c56332. Reporting-only change: do not alter execution, reconciliation, capacity or stop behavior. Do not add providers, credentials, paid services, schema migrations, or settings. Do not merge or deploy.",
+  "sourceOfTruth": "src/lib/mind/core-runtime.ts countRuns() now includes terminal runs with hasUnresolvedRunOutcome() in unresolved total while preserving the six open-state buckets. src/components/mind/run-evidence.tsx renders only those six buckets plus the total, so the terminal unknown-outcome contribution is not separately explained. Component and aggregate tests are in src/components/mind/run-evidence.test.ts and src/lib/mind/c1-runtime-regressions.test.ts.",
+  "scope": "Add a disjoint terminal-uncertain bucket for runs with unresolved provider/stop evidence whose state is not already represented by the current pending-state categories. Keep the total and state buckets accurate, avoid double-counting, and show the new bucket in RunCountsView. Tests must prove active uncertain runs stay represented under their existing state bucket while canceled/failed uncertain runs appear in the terminal bucket. No provider invocation.",
+  "acceptanceCriteria": [
+    "Terminal canceled/failed runs with unresolved model, external, or stop evidence are reported in a dedicated bucket.",
+    "Active or pending runs with unresolved evidence are counted in their existing state category, not duplicated in the terminal-uncertain bucket.",
+    "Unresolved total remains equal to the sum of the existing pending-state buckets plus the terminal-uncertain bucket.",
+    "RunCountsView renders the new category and existing categories unchanged; tests use fake workspace data only.",
+    "Run focused count/UI tests, scoped TypeScript, targeted ESLint, architecture/APEX checks, staged APEX guard, and push only to dashboard/evolution-5h. Do not merge or deploy."
+  ],
+  "implementation": {
+    "summary": "RunCounts now exposes terminalUnresolved as a disjoint count of runs with unresolved model/external/stop outcome evidence outside the existing six active/pending states. Unresolved total is computed as the six preserved state buckets plus terminalUnresolved, and RunCountsView renders the new 'Terminal uncertain' bucket. No execution or capacity behavior changed.",
+    "files": [
+      "src/lib/mind/core-runtime.ts",
+      "src/lib/mind/c1-runtime-regressions.test.ts",
+      "src/components/mind/run-evidence.tsx",
+      "src/components/mind/run-evidence.test.ts"
+    ],
+    "documentationFiles": []
+  },
+  "verification": [
+    "PASS — Baseline red tests showed the rendered UI omitted 'Terminal uncertain' and countRuns() returned no terminalUnresolved category for three terminal uncertain fixtures; these were expected failures before implementation.",
+    "PASS — After implementation, focused c1-runtime-regressions, core-runtime and rendered UI tests passed 18/18. Three terminal uncertain cases count in the dedicated bucket; an active uncertain run stays in its original state bucket; the aggregate equals the disjoint bucket sum.",
+    "PASS — Scoped TypeScript compiler-API check for four count/core/UI roots plus imports reported no diagnostics; targeted ESLint and git diff --check passed.",
+    "PASS — npm run check:architecture reported ok=true and zero violations; npm run apex:skill:check verified all 11 required discovery entry points.",
+    "PASS — npm run build completed client and SSR/Nitro builds and copied PGlite assets (exit 0). Existing non-fatal bundler warnings include externalized Node imports, chunk sizes, PGlite eval, dynamic imports, and module directives.",
+    "PENDING — Validate this evidence record and staged diff, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, then fetch and verify the remote head. No merge or deployment."
+  ],
+  "risks": "This only improves attribution in counts. Execution policy and the previously corrected unresolved total remain unchanged. No live providers are called.",
+  "missionState": {
+    "state": "IN_PROGRESS",
+    "phase": "implementation-and-verification-passed-awaiting-staged-apex-push",
+    "lastSuccessfulAction": "The focused 18-test count/core/UI batch, scoped TypeScript, targeted ESLint, architecture/APEX checks, build, and diff check all passed. Baseline assertions reproduced the missing terminal category.",
+    "lastFailedAction": "The new count/UI assertions intentionally failed before implementation because terminalUnresolved and its markup were absent. Both passed after the disjoint bucket and view were added; no remaining failures.",
+    "nextAction": "Validate the evidence JSON, stage exact files, pass the staged APEX guard, commit and push only to dashboard/evolution-5h, fetch-verify, then continue the Fleet audit without waiting for another prompt."
+  }
+}
