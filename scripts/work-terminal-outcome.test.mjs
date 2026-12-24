@@ -1,3 +1,4 @@
+import { TerminalRecoveryRegistry } from "../src/components/mind/work-terminal-registry.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -9,8 +10,11 @@ function compile(name, context) {
   return new Function(...Object.keys(context), `${js}; return target;`)(...Object.values(context));
 }
 function fixture(fetch) {
-  const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false, scopeGeneration: 0 }, reference: null, review: false, busy: false, calls: 0 };
-  const context = { props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalNeedsReview: false, terminalFlight: { current: false }, workScope: { current: { key: "scope", generation: 0 } }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalNeedsReview: value => { state.review = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
+  const terminalRecoveryRegistry = new TerminalRecoveryRegistry();
+  const gateLease = terminalRecoveryRegistry.begin("owner", null, "reviewed command");
+  terminalRecoveryRegistry.approval("owner", gateLease, "id", false);
+  const state = { notice: "", output: "previous", history: [], approval: { id: "id", token: "token", command: "reviewed command", hosted: false, scopeGeneration: 0, gateLease }, reference: null, review: false, busy: false, calls: 0 };
+  const context = { terminalRecoveryRegistry, ownerKey: "owner", projectId: null, terminalLease: { current: gateLease }, props: { ownerId: "owner" }, terminalApproval: state.approval, terminalCommand: "reviewed command", terminalNeedsReview: false, terminalFlight: { current: false }, workScope: { current: { key: "scope", generation: 0 } }, haltedRef: { current: false }, mounted: { current: true }, planOwner: { current: "owner" }, currentDraftKey: { current: "scope" }, setFileNotice: value => { state.notice = value; }, setTerminalOutput: value => { state.output = value; }, setTerminalApproval: value => { state.approval = value; }, setTerminalReference: value => { state.reference = value; }, setTerminalNeedsReview: value => { state.review = value; }, setTerminalHistory: update => { state.history = update(state.history); }, setTerminalBusy: value => { state.busy = value; }, fetch: (...args) => { state.calls++; return fetch(...args); } };
   return { context, state };
 }
 
@@ -39,7 +43,7 @@ test("terminal responses do not turn malformed or failed outcomes into completio
 test("terminal approval requires the exact requested command and respects emergency stop", async () => {
   for (const scenario of ["mismatched-command", "missing-token", "valid", "halted"]) {
     const { context, state } = fixture(async () => ({ ok: true, json: async () => ({ ok: true, hosted: false, approval: { id: "id", token: scenario === "missing-token" ? "" : "token", command: scenario === "mismatched-command" ? "different" : "reviewed command" } }) }));
-    context.terminalApproval = null; state.approval = null; if (scenario === "halted") context.haltedRef.current = true;
+    context.terminalApproval = null; state.approval = null; context.terminalRecoveryRegistry.finish("owner", context.terminalLease.current); if (scenario === "halted") context.haltedRef.current = true;
     await compile("requestTerminalApproval", context)();
     if (scenario === "valid") { assert.equal(state.approval.command, "reviewed command"); assert.match(state.notice, /Review the exact command/); }
     else { assert.equal(state.approval, null); assert.match(state.notice, scenario === "halted" ? /Emergency stop/ : /could not be verified/); }
@@ -89,7 +93,7 @@ test("an approval prepared for an earlier Work project cannot be submitted after
 
 test("a project change during approval request releases the busy indicator and warns about pending approval", async () => {
   let resolve; const response = new Promise(done => { resolve = done; });
-  const { context, state } = fixture(() => response); context.terminalApproval = null; state.approval = null;
+  const { context, state } = fixture(() => response); context.terminalApproval = null; state.approval = null; context.terminalRecoveryRegistry.finish("owner", context.terminalLease.current);
   const pending = compile("requestTerminalApproval", context)();
   context.workScope.current = { key: "other-project", generation: 1 };
   resolve({ ok: true, json: async () => ({ ok: true, approval: { id: "id", token: "token", command: "reviewed command" } }) });
@@ -105,4 +109,28 @@ test("a project change after terminal dispatch retains the reference and gates a
   await pending;
   assert.equal(state.busy, false); assert.equal(state.review, true); assert.equal(state.reference.id, "id");
   assert.deepEqual(state.history, []); assert.match(state.notice, /outcome is unconfirmed/);
+});
+
+test("approval resolving after unmount is retained for the next Work view without a token", async () => {
+  let resolve; const response = new Promise(done => { resolve = done; });
+  const { context, state } = fixture(() => response);
+  context.terminalApproval = null; state.approval = null; context.terminalRecoveryRegistry.finish("owner", context.terminalLease.current);
+  const pending = compile("requestTerminalApproval", context)();
+  context.mounted.current = false;
+  resolve({ ok: true, json: async () => ({ ok: true, hosted: true, approval: { id: "later-id", token: "private-token", command: "reviewed command" } }) });
+  await pending;
+  const record = context.terminalRecoveryRegistry.get("owner");
+  assert.equal(record.phase, "review"); assert.equal(record.reference, "later-id");
+  assert.doesNotMatch(JSON.stringify(record), /private-token/);
+  assert.equal(context.terminalRecoveryRegistry.begin("owner", "new-project", "another"), null);
+});
+
+test("command completion after Work unmount requires runtime review in the next view", async () => {
+  let resolve; const response = new Promise(done => { resolve = done; });
+  const { context } = fixture(() => response);
+  const pending = compile("approveTerminal", context)(); context.mounted.current = false;
+  resolve({ ok: true, json: async () => ({ ok: true, text: "finished" }) }); await pending;
+  const record = context.terminalRecoveryRegistry.get("owner");
+  assert.equal(record.phase, "review"); assert.equal(record.reference, "id");
+  assert.match(record.note, /Check runtime history/);
 });
