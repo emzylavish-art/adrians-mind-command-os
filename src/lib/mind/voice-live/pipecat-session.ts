@@ -161,9 +161,10 @@ export class PipecatVoiceSession {
   private stopped = false;
 
   constructor(handlers: PipecatSessionHandlers = {}, deps: PipecatSessionDeps = {}) {
-    this.handlers = handlers;
-    this.deps = deps;
-    const rawRate = deps.wireSampleRate;
+    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
+    const safeDeps = deps && typeof deps === "object" ? deps : {};
+    this.deps = safeDeps;
+    const rawRate = safeDeps.wireSampleRate;
     this.currentWireSampleRate =
       typeof rawRate === "number" &&
       Number.isFinite(rawRate) &&
@@ -312,7 +313,15 @@ export class PipecatVoiceSession {
                   /* ignore */
                 }
               }
-              this.playback?.interrupt();
+              try {
+                try {
+      this.playback?.interrupt();
+    } catch {
+      /* ignore */
+    }
+              } catch {
+                /* ignore */
+              }
               if (this.connectAbort === abortController) {
                 // Socket closed after open while start() is still awaiting post-open setup (e.g. mic.start()).
                 // Defer 1013 retry / teardown to start()'s catch/post-setup path so endFlight() runs before any retry fires.
@@ -576,7 +585,11 @@ export class PipecatVoiceSession {
     const abort = this.connectAbort;
     this.connectAbort = null;
     if (abort) {
-      abort.abort();
+      try {
+        abort.abort();
+      } catch {
+        /* ignore */
+      }
     }
     this.cleanupTransport();
     this.disposeOwnedPlayback();
@@ -609,12 +622,13 @@ export class PipecatVoiceSession {
 
   setMuted(next: boolean) {
     if (this.phase === "off" || this.phase === "error") return;
-    this.muted = next;
-    if (next) this.level = 0;
-    this.mic?.setMuted(next);
-    if (this.phase === "listening" && next) {
+    const muted = Boolean(next);
+    this.muted = muted;
+    if (muted) this.level = 0;
+    this.mic?.setMuted(muted);
+    if (this.phase === "listening" && muted) {
       this.setPhase("muted");
-    } else if (this.phase === "muted" && !next) {
+    } else if (this.phase === "muted" && !muted) {
       this.setPhase("listening");
     } else {
       this.emitState();
@@ -724,7 +738,11 @@ export class PipecatVoiceSession {
     }
     this.audioEpoch += 1;
     this.mic?.setSampleRate(sampleRate);
-    this.playback?.interrupt();
+    try {
+      this.playback?.interrupt();
+    } catch {
+      /* ignore */
+    }
     return true;
   }
 
@@ -746,7 +764,11 @@ export class PipecatVoiceSession {
     }
     const cleanId = typeof id === "string" && id.trim().length > 0 ? id.trim() : null;
     const bargeId = cleanId ?? `bi-${++this.bargeInSeq}`;
-    this.playback?.interrupt();
+    try {
+      this.playback?.interrupt();
+    } catch {
+      /* ignore */
+    }
     this.assistantSpeakingStartedAt = null;
     this.activeUtteranceId = null;
     this.audioEpoch += 1;
@@ -816,8 +838,8 @@ export class PipecatVoiceSession {
   }
 
   private createSocket(url: string): PipecatSocketLike {
-    if (this.deps.socketFactory) return this.deps.socketFactory(url);
-    if (typeof WebSocket === "undefined") {
+    if (typeof this.deps.socketFactory === "function") return this.deps.socketFactory(url);
+    if (typeof WebSocket !== "function") {
       throw new Error("WebSocket is not available in this environment.");
     }
     return new WebSocket(url) as unknown as PipecatSocketLike;
@@ -842,7 +864,11 @@ export class PipecatVoiceSession {
         /* ignore */
       }
     }
-    this.playback?.interrupt();
+    try {
+      this.playback?.interrupt();
+    } catch {
+      /* ignore */
+    }
   }
 
   private async handleMessage(ws: PipecatSocketLike, event: MessageEvent) {
@@ -1014,7 +1040,11 @@ export class PipecatVoiceSession {
           this.pendingBargeIns.delete(firstKey);
         }
         this.audioEpoch += 1;
-        this.playback?.interrupt();
+        try {
+      this.playback?.interrupt();
+    } catch {
+      /* ignore */
+    }
         if (this.pendingBargeIns.size === 0) {
           this.dropAudioUntilNextTurn = false;
         }

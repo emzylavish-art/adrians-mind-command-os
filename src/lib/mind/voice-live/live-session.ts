@@ -95,6 +95,9 @@ type WsLike = {
 };
 
 function defaultSocketFactory(url: string, protocols: string[]): WsLike {
+  if (typeof WebSocket !== "function") {
+    throw new Error("WebSocket is not available in this environment.");
+  }
   return new WebSocket(url, protocols) as unknown as WsLike;
 }
 
@@ -104,7 +107,8 @@ const INVALID_WS_TOKEN_RE = /[\s,\x00-\x1f\x7f]/;
 
 function getSafeLocalStorage(): Storage | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage;
+    if (typeof localStorage === "undefined" || localStorage === null) return null;
+    return typeof localStorage.getItem === "function" ? localStorage : null;
   } catch {
     return null;
   }
@@ -148,11 +152,12 @@ export class LiveVoiceSession {
   private dropCancelledResponseOutput = false;
 
   constructor(handlers: LiveSessionHandlers = {}, deps: LiveSessionDeps) {
-    this.handlers = handlers;
-    this.deps = deps;
-    this.ownsSpeaker = !deps.speaker;
+    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
+    const safeDeps = (deps && typeof deps === "object" ? deps : {}) as LiveSessionDeps;
+    this.deps = safeDeps;
+    this.ownsSpeaker = !safeDeps.speaker;
     this.playback = createLivePlayback(
-      deps.speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage())),
+      safeDeps.speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage())),
     );
   }
 
@@ -164,8 +169,19 @@ export class LiveVoiceSession {
     return this.phase !== "off" && this.phase !== "error";
   }
 
+  private safeGetMode(): VoiceRoutingMode {
+    if (typeof this.deps.getMode === "function") {
+      try {
+        return this.deps.getMode();
+      } catch {
+        /* fall back to stored mode */
+      }
+    }
+    return getVoiceMode();
+  }
+
   private buildState(): LiveVoicePublicState {
-    const mode = this.deps.getMode?.() ?? getVoiceMode();
+    const mode = this.safeGetMode();
     return {
       phase: this.phase,
       uiAttr: phaseToUiAttr(this.phase, this.muted),
@@ -378,9 +394,17 @@ export class LiveVoiceSession {
     this.conductorSeq += 1;
     this.clearErrorSettle();
     this.clearReconnect();
-    this.connectAbort?.abort();
+    try {
+      this.connectAbort?.abort();
+    } catch {
+      /* ignore */
+    }
     this.connectAbort = null;
-    this.mintAbort?.abort();
+    try {
+      this.mintAbort?.abort();
+    } catch {
+      /* ignore */
+    }
     this.mintAbort = null;
     this.teardownMedia(true);
     if (this.ownsSpeaker) {
@@ -403,6 +427,7 @@ export class LiveVoiceSession {
     if (this.phase === "off" || this.phase === "error") return;
     const muted = Boolean(next);
     this.muted = muted;
+    if (muted) this.level = 0;
     this.mic?.setMuted(muted);
     if (muted && (this.phase === "listening" || this.phase === "user_speaking")) {
       this.phase = "muted";
@@ -636,7 +661,7 @@ export class LiveVoiceSession {
     }
 
     const voiceId = resolveXaiVoiceId(this.deps.getVoiceId?.());
-    const mode = this.deps.getMode?.() ?? getVoiceMode();
+    const mode = this.safeGetMode();
     this.send({
       type: "session.update",
       session: {
@@ -939,7 +964,7 @@ export class LiveVoiceSession {
     this.lastUserTranscript = clean;
     this.handlers.onUserTranscript?.(clean);
 
-    const mode = this.deps.getMode?.() ?? getVoiceMode();
+    const mode = this.safeGetMode();
     if (mode !== "orchestrator") {
       // Direct: native realtime model already answers; transcript only.
       this.setPhase(this.muted ? "muted" : "thinking");

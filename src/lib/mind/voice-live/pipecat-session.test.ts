@@ -2676,4 +2676,50 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     session.stop();
     setLiveVoiceOccupied(false);
   });
+
+  it("handles null handlers/deps, boolean mute coercion, and throwing playback.interrupt on close (cycle 675)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // Null handlers and null deps construct cleanly with default wireSampleRate (16000).
+    const nullSession = new PipecatVoiceSession(
+      null as unknown as Parameters<typeof PipecatVoiceSession>[0],
+      null as unknown as Parameters<typeof PipecatVoiceSession>[1],
+    );
+    assert.equal(nullSession.wireSampleRate, 16000);
+    assert.doesNotThrow(() => nullSession.stop());
+
+    // Throwing playback.interrupt during post-open close must not prevent clean transition to error.
+    let wsRef: FakePipecatSocket | null = null;
+    const pb = makeFakePlayback();
+    pb.playback.interrupt = () => {
+      throw new Error("AudioContext already closed");
+    };
+    const throwingPlaybackSession = new PipecatVoiceSession(
+      {},
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await throwingPlaybackSession.start(), true);
+    // Non-boolean truthy/falsy values passed to setMuted coerce strictly to boolean.
+    throwingPlaybackSession.setMuted(1 as unknown as boolean);
+    assert.equal(throwingPlaybackSession.getPublicState().muted, true);
+    assert.equal(throwingPlaybackSession.currentPhase, "muted");
+    throwingPlaybackSession.setMuted(0 as unknown as boolean);
+    assert.equal(throwingPlaybackSession.getPublicState().muted, false);
+    assert.equal(throwingPlaybackSession.currentPhase, "listening");
+
+    assert.doesNotThrow(() => wsRef!.close(1006));
+    assert.equal(throwingPlaybackSession.currentPhase, "off");
+    throwingPlaybackSession.stop();
+    setLiveVoiceOccupied(false);
+  });
 });

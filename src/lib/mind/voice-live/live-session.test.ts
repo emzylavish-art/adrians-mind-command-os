@@ -1115,4 +1115,45 @@ describe("LiveVoiceSession", () => {
     orchSession.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("handles null handlers/deps, throwing getMode, and resets level on mute (cycle 675)", async () => {
+    setLiveVoiceOccupied(false);
+
+    // Null handlers & throwing getMode must not throw during construction, state reads, or end().
+    const throwingModeSession = new LiveVoiceSession(
+      null as unknown as Parameters<typeof LiveVoiceSession>[0],
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test_675", expiresAt: Date.now() + 60_000 }),
+        getMode: () => {
+          throw new Error("mode store broken");
+        },
+        probeMic: okProbe,
+        skipMic: true,
+        socketFactory: () => {
+          const ws = new FakeSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      },
+    );
+
+    assert.equal(throwingModeSession.state.phase, "off");
+    await throwingModeSession.start();
+    assert.equal(throwingModeSession.state.phase, "listening");
+    (throwingModeSession as unknown as { level: number }).level = 0.75;
+    assert.equal(throwingModeSession.state.level, 0.75);
+    throwingModeSession.setMuted(true);
+    assert.equal(throwingModeSession.state.level, 0, "expected level reset to 0 when muted");
+    assert.equal(throwingModeSession.state.phase, "muted");
+    throwingModeSession.end();
+
+    // Null deps must also construct cleanly and end() without throwing.
+    const nullDepsSession = new LiveVoiceSession(
+      null as unknown as Parameters<typeof LiveVoiceSession>[0],
+      null as unknown as Parameters<typeof LiveVoiceSession>[1],
+    );
+    assert.equal(nullDepsSession.state.phase, "off");
+    assert.doesNotThrow(() => nullDepsSession.end());
+    setLiveVoiceOccupied(false);
+  });
 });

@@ -169,4 +169,18 @@ describe("useLiveVoiceSession config & secret minter hardening (cycle 658)", () 
       `expected >= 12 mountedRef.current guards in use-live-voice-session.ts, got ${mountedGuards.length}`,
     );
   });
+
+  it("use-live-voice-session.ts guards null options, hostile storage, DOM listeners, and abort/dispose teardown (cycle 675)", () => {
+    const src = fs.readFileSync(
+      path.join(path.dirname(new URL(import.meta.url).pathname), "use-live-voice-session.ts"),
+      "utf8",
+    );
+    assert.match(src, /typeof localStorage\.getItem === "function"/);
+    assert.match(src, /const safeOptions: UseLiveVoiceSessionOptions =[\s\S]*?options && typeof options === "object" \? options : \{\};/);
+    assert.match(src, /typeof optionsRef\.current\.mintSecret === "function"/);
+    assert.match(src, /typeof optionsRef\.current\.isOverlayMicOpen !== "function"/);
+    assert.match(src, /function safeAbortController\(/);
+    assert.match(src, /typeof document\.addEventListener !== "function"/);
+    assert.match(src, /typeof doc\.removeEventListener === "function"/);
+  });
 });
