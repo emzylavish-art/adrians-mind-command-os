@@ -21,6 +21,7 @@ from loop_profile import setting
 from faster_whisper import WhisperModel
 from pipecat.frames.frames import (
     CancelFrame,
+    EndFrame,
     Frame,
     InputAudioRawFrame,
     InterruptionFrame,
@@ -549,7 +550,7 @@ class FasterWhisperSTT(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         meta = getattr(frame, "metadata", None)
-        if isinstance(frame, CancelFrame) or (
+        if isinstance(frame, (CancelFrame, EndFrame)) or (
             isinstance(frame, InterruptionFrame)
             and isinstance(meta, dict)
             and meta.get("source") == "disconnect"

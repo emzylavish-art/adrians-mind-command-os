@@ -340,3 +340,47 @@ def test_cycle613_cancel_end_and_cleanup_reset_turn_gate_state(monkeypatch):
         assert g._held == [] and g._sent == [] and g._speaking is False
 
     asyncio.run(run())
+
+def test_cycle616_turn_gate_propagates_vs_turn_src_id_and_clears_on_reset(monkeypatch):
+    from pipecat.frames.frames import CancelFrame, VADUserStoppedSpeakingFrame
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=40, mode="cancel", revoke_ms=200)
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g.push_frame = push
+
+        # Single final propagates explicit vs_turn_src_id instead of losing it on re-emitted frame
+        tf1 = TranscriptionFrame(text="hello", user_id="u1", timestamp="")
+        tf1.metadata["vs_turn_src_id"] = 42
+        await g.process_frame(tf1, D)
+        emitted = [f for f in out if isinstance(f, TranscriptionFrame)]
+        assert len(emitted) == 1
+        assert emitted[0].metadata.get("vs_turn_src_id") == 42
+
+        # Revoke within window + merge newer fragment keeps max(vs_turn_src_id)
+        out.clear()
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        tf2 = TranscriptionFrame(text="world", user_id="u1", timestamp="")
+        tf2.metadata["vs_turn_src_id"] = 77
+        await g.process_frame(tf2, D)
+        await g.process_frame(VADUserStoppedSpeakingFrame(), D)
+        await asyncio.sleep(0.08)
+        emitted2 = [f for f in out if isinstance(f, TranscriptionFrame)]
+        assert len(emitted2) == 1
+        assert emitted2[0].text == "hello world"
+        assert emitted2[0].metadata.get("vs_turn_src_id") == 77
+
+        # CancelFrame clears held/sent src_id state so next session starts clean
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        tf3 = TranscriptionFrame(text="abandoned", user_id="u1", timestamp="")
+        tf3.metadata["vs_turn_src_id"] = 999
+        await g.process_frame(tf3, D)
+        await g.process_frame(CancelFrame(), D)
+        assert g._held_src_id is None and g._sent_src_id is None
+
+    asyncio.run(run())

@@ -13,7 +13,7 @@ from collections import deque
 import time
 
 import numpy as np
-from pipecat.frames.frames import CancelFrame, Frame, InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
+from pipecat.frames.frames import CancelFrame, EndFrame, Frame, InputAudioRawFrame, InterruptionFrame, TTSAudioRawFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from echo_guard import SR, MdfEchoGuard, NlmsEchoGuard
@@ -539,7 +539,7 @@ class EchoCancelIn(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         meta = getattr(frame, "metadata", None)
-        if isinstance(frame, CancelFrame) or (
+        if isinstance(frame, (CancelFrame, EndFrame)) or (
             isinstance(frame, InterruptionFrame)
             and isinstance(meta, dict)
             and meta.get("source") == "disconnect"
@@ -737,7 +737,7 @@ def playback_tap(ref: PlaybackRef, inner=None):
     def on_frame(frame):
         if isinstance(frame, TTSAudioRawFrame):
             ref.write(frame.audio, frame.sample_rate)
-        elif isinstance(frame, CancelFrame):
+        elif isinstance(frame, (CancelFrame, EndFrame)):
             ref.reset()
         elif isinstance(frame, InterruptionFrame):
             meta = getattr(frame, "metadata", None)

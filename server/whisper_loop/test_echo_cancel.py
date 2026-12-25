@@ -2361,3 +2361,46 @@ def test_cycle612_echo_cancel_reset_syncs_reset_copies_from_guard():
         assert ec._aec_converged is False
 
     asyncio.run(_run())
+
+def test_cycle616_echo_cancel_and_playback_tap_reset_on_end_frame():
+    import asyncio
+    from echo_cancel import playback_tap
+    from pipecat.frames.frames import EndFrame, InputAudioRawFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    ref = PlaybackRef()
+    ec = EchoCancelIn(ref)
+    tap = playback_tap(ref)
+
+    async def _run():
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        ec.push_frame = capture
+
+        # Seed PlaybackRef and EchoCancelIn state
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        await ec.process_frame(
+            InputAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        assert float(ec.guard.mic_hist @ ec.guard.mic_hist) > 0.0
+
+        # EndFrame through EchoCancelIn resets filter + PlaybackRef and forwards EndFrame
+        end = EndFrame()
+        await ec.process_frame(end, FrameDirection.DOWNSTREAM)
+        assert ref.segs == []
+        assert ref.play_end == 0.0
+        assert float(ec.guard.mic_hist @ ec.guard.mic_hist) == 0.0
+        assert any(f is end for f in pushed)
+
+        # playback_tap resets PlaybackRef on EndFrame
+        tap(TTSAudioRawFrame(audio=b"\x10\x00" * 320, sample_rate=SR, num_channels=1))
+        assert len(ref.segs) == 1
+        tap(EndFrame())
+        assert ref.segs == [] and ref.play_end == 0.0
+
+    asyncio.run(_run())

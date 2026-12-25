@@ -35,6 +35,24 @@ def _finite_nonneg(value: object, default: float, hi: float | None = 60_000.0) -
 
 
 DEFAULT_MAX_EVENTS = 1024
+TURN_SRC_KEY = "vs_turn_src_id"
+
+
+def _valid_src_id(value: object) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def _extract_src_id(frame: Frame) -> int | float | None:
+    meta = getattr(frame, "metadata", None)
+    if isinstance(meta, dict):
+        src = _valid_src_id(meta.get(TURN_SRC_KEY))
+        if src is not None:
+            return src
+    return _valid_src_id(getattr(frame, "id", None))
 
 
 class TurnGate(FrameProcessor):
@@ -56,10 +74,12 @@ class TurnGate(FrameProcessor):
         raw_mode = mode.strip().lower() if isinstance(mode, str) else "hold"
         self.mode = raw_mode if raw_mode in ("hold", "cancel") else "hold"
         self._sent: list[str] = []          # cancel mode: last released text, still revocable
+        self._sent_src_id: int | float | None = None
         self._sent_t = 0.0
         self.cancelled_replies = 0
         self.events: list[tuple[float, str]] = []  # (loop time, what) for probes
         self._held: list[str] = []
+        self._held_src_id: int | float | None = None
         self._user_id = ""
         self._timer: asyncio.Task | None = None
         self.merged_turns = 0     # finals folded into a later one
@@ -75,7 +95,9 @@ class TurnGate(FrameProcessor):
         """Clear per-session held/revocable turns, cancel grace timer, and reset speaking state."""
         self._cancel_timer()
         self._held = []
+        self._held_src_id = None
         self._sent = []
+        self._sent_src_id = None
         self._sent_t = 0.0
         self._user_id = ""
         self._speaking = False
@@ -96,13 +118,20 @@ class TurnGate(FrameProcessor):
         text = " ".join(t.strip() for t in self._held if isinstance(t, str) and t.strip())
         if not text:
             self._held = []
+            self._held_src_id = None
             return
+        src_id = self._held_src_id
         if self.mode == "cancel":
             self._sent, self._sent_t = list(self._held), asyncio.get_running_loop().time()
+            self._sent_src_id = src_id
         self._held = []
+        self._held_src_id = None
         self.released += 1
-        await self.push_frame(TranscriptionFrame(text=text, user_id=self._user_id,
-                                                 timestamp=datetime.now(timezone.utc).isoformat()), direction)
+        tf = TranscriptionFrame(text=text, user_id=self._user_id,
+                                timestamp=datetime.now(timezone.utc).isoformat())
+        if src_id is not None:
+            tf.metadata[TURN_SRC_KEY] = src_id
+        await self.push_frame(tf, direction)
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -128,6 +157,9 @@ class TurnGate(FrameProcessor):
             if self._held:
                 self.merged_turns += 1
             self._held.append(clean_text)
+            src_id = _extract_src_id(frame)
+            if src_id is not None:
+                self._held_src_id = src_id if self._held_src_id is None else max(self._held_src_id, src_id)
             if isinstance(frame.user_id, str):
                 self._user_id = frame.user_id
             self._cancel_timer()
@@ -148,7 +180,14 @@ class TurnGate(FrameProcessor):
                 self.cancelled_replies += 1
                 self.merged_turns += 1
                 self._held = self._sent + self._held
+                if self._sent_src_id is not None:
+                    self._held_src_id = (
+                        self._sent_src_id
+                        if self._held_src_id is None
+                        else max(self._held_src_id, self._sent_src_id)
+                    )
             self._sent = []
+            self._sent_src_id = None
             if self._held:
                 self._cancel_timer()  # speech resumed: keep holding until the next final
         elif isinstance(frame, VADUserStoppedSpeakingFrame):

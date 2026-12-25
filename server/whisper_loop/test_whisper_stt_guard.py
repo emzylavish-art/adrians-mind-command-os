@@ -812,3 +812,45 @@ def test_cycle612_whisper_stt_retires_stale_jobs_on_turn_start_rate_switch_and_r
         await asyncio.gather(j1, j2, j3)
 
     asyncio.run(_run())
+
+def test_cycle616_whisper_stt_resets_and_retires_jobs_on_end_frame():
+    import asyncio
+    from pipecat.frames.frames import EndFrame, InputAudioRawFrame, VADUserStartedSpeakingFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from whisper_stt import FasterWhisperSTT
+
+    async def _run():
+        stt = FasterWhisperSTT(trim_lead_silence=False)
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = capture
+
+        await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        await stt.process_frame(
+            InputAudioRawFrame(audio=b"\x01\x00" * 320, sample_rate=16000, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        j_prefix = asyncio.create_task(asyncio.sleep(0, result="prefix"))
+        j_spec = asyncio.create_task(asyncio.sleep(0, result="spec"))
+        stt._jobs.append(j_prefix)
+        stt._spec = (0, 640, j_spec)
+        stt._commit = 320
+        gen_before = stt._turn_gen
+
+        end = EndFrame()
+        await stt.process_frame(end, FrameDirection.DOWNSTREAM)
+        assert len(stt._buf) == 0
+        assert stt._commit == 0
+        assert stt._jobs == []
+        assert stt._spec is None
+        assert stt._in_speech is False
+        assert stt._turn_gen == gen_before + 1
+        assert any(f is end for f in pushed)
+
+        # Drain cancelled/retired tasks cleanly
+        await asyncio.gather(j_prefix, j_spec, return_exceptions=True)
+
+    asyncio.run(_run())
