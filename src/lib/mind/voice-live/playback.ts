@@ -28,10 +28,11 @@ function getSafeLocalStorage(): Pick<Storage, "getItem"> | null {
 
 export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
   const sp = speaker ?? new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
+  let disposed = false;
   return {
     speaker: sp,
     async playDeltaBase64(b64: string, sampleRate?: number) {
-      if (typeof b64 !== "string" || !b64.trim()) return;
+      if (disposed || typeof b64 !== "string" || !b64.trim()) return;
       const safeRate =
         typeof sampleRate === "number" && Number.isFinite(sampleRate) && sampleRate > 0
           ? sampleRate
@@ -39,15 +40,24 @@ export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
       await sp.playPcm16Base64(b64, safeRate);
     },
     interrupt() {
+      if (disposed) return;
       sp.interrupt();
     },
     get isPlaying() {
-      return Boolean(sp.isPlaying);
+      if (disposed) return false;
+      try {
+        return Boolean(sp.isPlaying);
+      } catch {
+        return false;
+      }
     },
     reset() {
+      if (disposed) return;
       sp.interrupt();
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       sp.dispose();
     },
   };

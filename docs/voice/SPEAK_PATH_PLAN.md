@@ -5318,3 +5318,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - Added Cycle 689 unit test in `src/lib/mind/voice-live/live-session.test.ts` and ran `node --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **30 passed** (2 suites, 0 failures, 0.41 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 705.3 ms, `pipecat_ws`: 19.0 ms, `whisper_loop`: 3.3 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 214.2 ms).
 - **Honest scope note**: Cycle 689 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.6% < 90%; not pushed).
+
+### Cycle 690 — Harden Playback Post-Dispose, LiveSpeakerGain Context-State & LatestWinsConfigLane Disposal Guards (2026-12-25)
+- **Changes**:
+  - **Live playback wrapper (`src/lib/mind/voice-live/playback.ts`)**:
+    - Added a `disposed` latch to `createLivePlayback()` so late `playDeltaBase64()` calls after `dispose()` cannot resurrect a leaked `AudioContext`, `dispose()` is idempotent, `interrupt()`/`reset()` no-op after disposal, and `isPlaying` safely returns `false` after disposal or if the speaker getter throws.
+  - **LiveSpeakerGain (`src/lib/mind/voice-live/speaker-gain.ts`)**:
+    - Added `safeContextState()` guarding `ctx.state` reads in `safeCloseContext()` and `playPcm16Base64()` against hostile/closed `AudioContext` getters, and called `clearDeadContextState()` if `ctx` transitions to `"closed"` during `await ctx.resume()` so stale references are cleared immediately.
+  - **Transport selector (`src/lib/mind/voice-live/transport-selector.ts`)**:
+    - Added `settleDisposedWaiters()` in `createLatestWinsConfigLane()` so a throwing `onDisposed()` callback rejects pending/post-dispose waiters instead of hanging promises unsettled or throwing out of `dispose()`.
+    - Added `!this.disposed` guards before reconnecting in `setPipecatWsUrl()` and `setWireSampleRate()`.
+- **Tests & verification**:
+  - Added Cycle 690 unit tests in `src/lib/mind/voice-live/playback.test.ts`, `src/lib/mind/voice-live/speaker-gain.test.ts`, and `src/lib/mind/voice-live/transport-selector.test.ts`.
+  - `node --test src/lib/mind/voice-live/playback.test.ts src/lib/mind/voice-live/speaker-gain.test.ts`: **16 passed** (3 suites, 0 failures, 0.12 s).
+  - `node --test --test-name-pattern='createLatestWinsConfigLane|probePipecatWsHealth' src/lib/mind/voice-live/transport-selector.test.ts`: **5 passed** (3 suites, 0 failures, 0.79 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 402.6 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.3 ms).
+- **Honest scope note**: Cycle 690 verification ran locally on Node unit tests (including live `ws_server.py` health loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.7% < 90%; not pushed).

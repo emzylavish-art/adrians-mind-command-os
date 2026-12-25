@@ -123,4 +123,38 @@ describe("voice-live playback", () => {
       }
     }
   });
+
+  it("blocks post-dispose playDeltaBase64 resurrection, makes dispose idempotent, and guards hostile isPlaying (cycle 690)", async () => {
+    const calls: string[] = [];
+    let throwOnIsPlaying = false;
+    const fakeSpeaker = {
+      get isPlaying() {
+        if (throwOnIsPlaying) throw new Error("hostile getter");
+        return true;
+      },
+      async playPcm16Base64(b64: string) {
+        calls.push(`play:${b64}`);
+      },
+      interrupt() {
+        calls.push("interrupt");
+      },
+      dispose() {
+        calls.push("dispose");
+      },
+    } as unknown as LiveSpeakerGain;
+
+    const pb = createLivePlayback(fakeSpeaker);
+    throwOnIsPlaying = true;
+    assert.strictEqual(pb.isPlaying, false);
+    throwOnIsPlaying = false;
+    assert.strictEqual(pb.isPlaying, true);
+
+    pb.dispose?.();
+    pb.dispose?.(); // idempotent
+    assert.strictEqual(pb.isPlaying, false);
+    await pb.playDeltaBase64("AAAA", 16000);
+    pb.interrupt();
+    pb.reset();
+    assert.deepEqual(calls, ["dispose"]);
+  });
 });

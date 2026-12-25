@@ -25,6 +25,7 @@ import {
   type PipecatSessionLike,
   type XaiSessionLike,
   type VoiceTransportResolution,
+  createLatestWinsConfigLane,
 } from "./transport-selector.ts";
 import { DEFAULT_PIPECAT_WS_URL, type PipelineMode, type PipecatSessionHandlers } from "./pipecat-session.ts";
 import type { LiveSessionHandlers } from "./live-session.ts";
@@ -8960,5 +8961,43 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
       signal: hostileSignal,
     });
     assert.equal(okRes.ok, true);
+  });
+
+  it("createLatestWinsConfigLane settles waiters with rejection when onDisposed throws (cycle 690)", async () => {
+    const lane = createLatestWinsConfigLane<string, string>();
+    let releaseFirst!: () => void;
+    const firstDone = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+
+    const p1 = lane.run(
+      "a",
+      async (v) => {
+        await firstDone;
+        return v;
+      },
+      () => "disposed-a",
+    );
+    const p2 = lane.run(
+      "b",
+      async (v) => v,
+      () => {
+        throw new Error("onDisposed boom");
+      },
+    );
+
+    assert.doesNotThrow(() => lane.dispose());
+    await assert.rejects(p2, /onDisposed boom/);
+    releaseFirst();
+    assert.equal(await p1, "a");
+
+    const p3 = lane.run(
+      "c",
+      async (v) => v,
+      () => {
+        throw new Error("post-dispose boom");
+      },
+    );
+    await assert.rejects(p3, /post-dispose boom/);
   });
 });

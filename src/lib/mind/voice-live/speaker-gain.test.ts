@@ -577,4 +577,69 @@ it("normalizes -0 volumes and isolates hostile GainNode setters and sync/non-Pro
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("guards hostile ctx.state getter and clears dead context closed during resume (cycle 690)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let ctxCount = 0;
+
+    class ClosedDuringResumeCtx {
+      private _state: AudioContextState = "suspended";
+      private reads = 0;
+      destination = {};
+      constructor() {
+        ctxCount += 1;
+      }
+      get state(): AudioContextState {
+        this.reads += 1;
+        // 1st read in playPcm16Base64 sees "suspended", resume() closes it,
+        // 2nd read throws on ctx #1 to test hostile getter handling.
+        if (ctxCount === 1 && this.reads >= 2) {
+          throw new Error("ctx.state getter boom");
+        }
+        return this._state;
+      }
+      async resume() {
+        this._state = "closed";
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      createBuffer(_ch: number, len: number) {
+        const data = new Float32Array(len);
+        return { getChannelData: () => data };
+      }
+      createBufferSource() {
+        return {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          connect() {},
+          disconnect() {},
+          start() {
+            this.onended?.();
+          },
+          stop() {},
+        };
+      }
+      close() {
+        this._state = "closed";
+        return Promise.resolve();
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = ClosedDuringResumeCtx;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array([100, -100]).buffer).toString("base64");
+      // ctx #1 throws on state after resume -> treated as closed, clears dead context cleanly
+      await sp.playPcm16Base64(pcm);
+      assert.equal(sp.isPlaying, false);
+      // Next call recreates fresh context (ctx #2) instead of reusing dead ctx #1
+      await sp.playPcm16Base64(pcm);
+      assert.equal(ctxCount, 2);
+      assert.equal(sp.isPlaying, false);
+      sp.dispose();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

@@ -1151,7 +1151,7 @@ export class VoiceTransportController {
       releaseLiveVoiceOccupancy(this.occupancyOwner);
     }
     this.currentPipecatWsUrl = valid;
-    if (wasActiveOnPipecat) {
+    if (wasActiveOnPipecat && !this.disposed) {
       await this.start();
     }
     return this.currentPipecatWsUrl;
@@ -1196,7 +1196,7 @@ export class VoiceTransportController {
     if (onPipecat) {
       releaseLiveVoiceOccupancy(this.occupancyOwner);
     }
-    if (wasActiveOnPipecat) {
+    if (wasActiveOnPipecat && !this.disposed) {
       await this.start();
     }
     return this.currentWireSampleRate;
@@ -1225,6 +1225,18 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
     waiters: Array<{ resolve: (r: R) => void; reject: (err: unknown) => void }>;
   } | null = null;
 
+  const settleDisposedWaiters = (
+    onDisposed: () => R,
+    waiters: Array<{ resolve: (r: R) => void; reject: (err: unknown) => void }>,
+  ) => {
+    try {
+      const fallback = onDisposed();
+      for (const w of waiters) w.resolve(fallback);
+    } catch (err) {
+      for (const w of waiters) w.reject(err);
+    }
+  };
+
   const drain = async (
     firstValue: T,
     firstApply: (v: T) => Promise<R>,
@@ -1248,8 +1260,7 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
             const next = pending;
             pending = null;
             if (disposed) {
-              const fallback = next.onDisposed();
-              for (const w of next.waiters) w.resolve(fallback);
+              settleDisposedWaiters(next.onDisposed, next.waiters);
               break;
             }
             curValue = next.value;
@@ -1265,8 +1276,7 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
         const next = pending;
         pending = null;
         if (disposed) {
-          const fallback = next.onDisposed();
-          for (const w of next.waiters) w.resolve(fallback);
+          settleDisposedWaiters(next.onDisposed, next.waiters);
           break;
         }
         curValue = next.value;
@@ -1282,7 +1292,11 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
   return {
     run(value, apply, onDisposed) {
       if (disposed) {
-        return Promise.resolve(onDisposed());
+        try {
+          return Promise.resolve(onDisposed());
+        } catch (err) {
+          return Promise.reject(err);
+        }
       }
       return new Promise<R>((resolve, reject) => {
         if (!inflight) {
@@ -1309,8 +1323,7 @@ export function createLatestWinsConfigLane<T, R>(): LatestWinsConfigLane<T, R> {
       if (pending) {
         const dropped = pending;
         pending = null;
-        const fallback = dropped.onDisposed();
-        for (const w of dropped.waiters) w.resolve(fallback);
+        settleDisposedWaiters(dropped.onDisposed, dropped.waiters);
       }
     },
     isDisposed() {

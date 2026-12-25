@@ -16,10 +16,19 @@ function clampVolume(value: number): number {
   return clamped === 0 ? 0 : clamped;
 }
 
+function safeContextState(ctx: AudioContext | null): AudioContextState | "closed" {
+  if (!ctx) return "closed";
+  try {
+    return ctx.state;
+  } catch {
+    return "closed";
+  }
+}
+
 function safeCloseContext(ctx: AudioContext | null): void {
   if (!ctx) return;
   try {
-    if (ctx.state !== "closed" && typeof ctx.close === "function") {
+    if (safeContextState(ctx) !== "closed" && typeof ctx.close === "function") {
       void Promise.resolve(ctx.close()).catch(() => undefined);
     }
   } catch {
@@ -242,7 +251,7 @@ export class LiveSpeakerGain {
     if (!bytes || bytes.byteLength < 2) return;
     const { ctx, gain } = this.ensure();
     const myGen = this.playGen;
-    if (ctx.state === "suspended") {
+    if (safeContextState(ctx) === "suspended") {
       try {
         await ctx.resume();
       } catch {
@@ -250,7 +259,11 @@ export class LiveSpeakerGain {
       }
     }
     // Barge-in interrupt() or dispose() occurred while waiting for AudioContext.resume().
-    if (this.playGen !== myGen || this.ctx !== ctx || ctx.state === "closed") return;
+    if (this.playGen !== myGen || this.ctx !== ctx) return;
+    if (safeContextState(ctx) === "closed") {
+      this.clearDeadContextState();
+      return;
+    }
 
     const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 2));
