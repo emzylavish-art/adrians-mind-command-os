@@ -82,6 +82,7 @@ from speak_state_bridge import PIPELINE_MODES, SpeakStateBridge  # noqa: E402
 
 _MAX_PENDING_BARGEIN_IDS = 64
 _MAX_PENDING_SPEAK_EVENTS = 256
+_MAX_RESAMPLE_OUT_SAMPLES = 16000 * 600
 
 
 def _is_pos_int(val: Any) -> bool:
@@ -177,10 +178,15 @@ def resample_pcm16_mono(raw: bytes, src_sr: int, dst_sr: int) -> bytes:
     n_in = len(buf) // 2
     if n_in == 0:
         return b""
+    if n_in * dst_sr > _MAX_RESAMPLE_OUT_SAMPLES * src_sr:
+        return b""
     samples_i16 = np.frombuffer(buf[: n_in * 2], dtype=np.int16)
     if _soxr is not None and n_in >= 4:
-        out_i16 = _soxr.resample(samples_i16, src_sr, dst_sr, quality="HQ")
-        return np.asarray(out_i16, dtype=np.int16).tobytes()
+        try:
+            out_i16 = _soxr.resample(samples_i16, src_sr, dst_sr, quality="HQ")
+            return np.asarray(out_i16, dtype=np.int16).tobytes()
+        except (ValueError, OverflowError):
+            return b""
     samples = samples_i16.astype(np.float32)
     n_out = max(1, int(round(n_in * dst_sr / src_sr)))
     if n_in == 1:
@@ -508,7 +514,8 @@ class SpeakStateForwarder(FrameProcessor):
                 await self._flush()
                 return
         if (
-            isinstance(frame, ClientConnectedFrame)
+            direction == FrameDirection.DOWNSTREAM
+            and isinstance(frame, ClientConnectedFrame)
             and self._last_mode_event is not None
             and not any(ev.get("type") == "pipeline.mode" for ev in self._pending)
         ):
@@ -531,6 +538,8 @@ class BotSpeechMonitor:
     """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        if not callable(clock):
+            raise TypeError("clock must be callable")
         self._clock = clock
         self._synthesizing: bool = False
         self._play_end: float = 0.0

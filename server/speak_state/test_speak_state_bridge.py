@@ -466,6 +466,30 @@ def test_cycle637_set_mode_emit_failure_retries_announce_and_reset_watermark():
 
     asyncio.run(run())
 
+def test_cycle642_bridge_ignores_upstream_media_frames_but_handles_upstream_interruption():
+    import asyncio
+    from pipecat.processors.frame_processor import FrameDirection
+
+    emitted: list[dict] = []
+
+    async def _run():
+        b = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+        b.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: asyncio.sleep(0)  # type: ignore[method-assign]
+        # Upstream TTS/STT frames must not emit duplicate events or mutate utterance state
+        await b.process_frame(TTSStartedFrame(context_id="utt-up"), FrameDirection.UPSTREAM)
+        await b.process_frame(TranscriptionFrame(text="upstream", user_id="u", timestamp="0"), FrameDirection.UPSTREAM)
+        assert emitted == [{"type": "pipeline.mode", "mode": "pipecat"}]
+        assert b.state.utterance_id is None
+
+        # Downstream TTSStartedFrame starts utterance, and upstream InterruptionFrame still clears it
+        await b.process_frame(TTSStartedFrame(context_id="utt-down"), FrameDirection.DOWNSTREAM)
+        assert b.state.utterance_id == "utt-down"
+        await b.process_frame(InterruptionFrame(), FrameDirection.UPSTREAM)
+        assert b.state.utterance_id is None
+
+    asyncio.run(_run())
+
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -249,7 +249,8 @@ class SpeakStateBridge(FrameProcessor):
                     self.state.reset()
                 await self.push_frame(frame, direction)
                 return
-        ev = self.state.frame_to_inbound(frame)
-        if ev is not None:
-            self.emit(ev)
+        if direction == FrameDirection.DOWNSTREAM or isinstance(frame, InterruptionFrame):
+            ev = self.state.frame_to_inbound(frame)
+            if ev is not None:
+                self.emit(ev)
         await self.push_frame(frame, direction)

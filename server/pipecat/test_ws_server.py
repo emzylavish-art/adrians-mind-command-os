@@ -4343,3 +4343,42 @@ def test_speak_state_forwarder_overflow_preserves_mode_and_snapshots_events():
     assert fwd.dropped_overflow == 6
     assert fwd._pending[0] == {"type": "pipeline.mode", "mode": "pipecat"}
     assert fwd._pending[-1]["seq"] == _MAX_PENDING_SPEAK_EVENTS + 4
+
+
+def test_cycle642_ws_server_resample_clock_and_forwarder_direction_guards():
+    from pipecat.frames.frames import ClientConnectedFrame, OutputTransportMessageUrgentFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import BotSpeechMonitor, SpeakStateForwarder, resample_pcm16_mono
+
+    # Extreme upsample ratio must be bounded and return b"" rather than OOMing or raising
+    pcm = b"\x01\x00" * 16
+    assert resample_pcm16_mono(pcm, 1, 10**9) == b""
+
+    # BotSpeechMonitor must reject non-callable clock eagerly
+    for bad_clock in (None, 123, "monotonic"):
+        try:
+            BotSpeechMonitor(clock=bad_clock)  # type: ignore[arg-type]
+            raise AssertionError(f"expected TypeError for clock={bad_clock!r}")
+        except TypeError:
+            pass
+
+    # SpeakStateForwarder must only re-announce pipeline.mode on DOWNSTREAM ClientConnectedFrame
+    async def _run():
+        fwd = SpeakStateForwarder()
+        fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+        fwd.drop_pending()
+        pushed: list[tuple[object, FrameDirection]] = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append((frame, direction))
+
+        fwd.push_frame = _capture  # type: ignore[method-assign]
+        await fwd.process_frame(ClientConnectedFrame(), FrameDirection.UPSTREAM)
+        assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f, _ in pushed)
+
+        pushed.clear()
+        await fwd.process_frame(ClientConnectedFrame(), FrameDirection.DOWNSTREAM)
+        msgs = [f.message for f, _ in pushed if isinstance(f, OutputTransportMessageUrgentFrame)]
+        assert msgs == [{"type": "pipeline.mode", "mode": "pipecat"}]
+
+    asyncio.run(_run())
