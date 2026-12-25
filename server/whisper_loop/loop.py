@@ -161,7 +161,7 @@ def make_stt() -> FrameProcessor:
     else the stub (keeps dry-construct dependency-free)."""
     import os
 
-    if os.environ.get("VS_WHISPER_STT") == "faster":
+    if (os.environ.get("VS_WHISPER_STT") or "").strip().lower() == "faster":
         try:
             from whisper_stt import FasterWhisperSTT
 
@@ -177,7 +177,7 @@ def make_tts() -> FrameProcessor:
     file exists, else the stub (keeps dry-construct dependency-free)."""
     import os
 
-    if os.environ.get("VS_WHISPER_TTS") == "piper":
+    if (os.environ.get("VS_WHISPER_TTS") or "").strip().lower() == "piper":
         try:
             from piper_tts import PiperTTS, voice_available
 
@@ -195,7 +195,7 @@ def make_llm() -> FrameProcessor:
     exists, else the stub (keeps dry-construct dependency-free)."""
     import os
 
-    if os.environ.get("VS_WHISPER_LLM") == "llama":
+    if (os.environ.get("VS_WHISPER_LLM") or "").strip().lower() == "llama":
         try:
             import llama_cpp  # noqa: F401
             from local_llm import LocalLLM, model_available
@@ -390,7 +390,7 @@ class AudioFrameOut(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if self._on_frame is not None and direction == FrameDirection.DOWNSTREAM:
+        if callable(self._on_frame) and direction == FrameDirection.DOWNSTREAM:
             self._on_frame(frame)
         await self.push_frame(frame, direction)
 
@@ -400,7 +400,7 @@ def make_vad() -> FrameProcessor | None:
     emitting VADUserStarted/StoppedSpeakingFrame from the audio itself. VS_VAD_STOP_SECS sets
     stop_secs (default 0.2, pipecat's VAD_STOP_SECS). Silero runs at 8/16 kHz: the analyzer
     takes the pipeline audio_in_sample_rate (16000 by default), so feed 16 kHz audio."""
-    if setting("VS_VAD") != "silero":
+    if setting("VS_VAD").strip().lower() != "silero":
         return None
     try:
         from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -435,6 +435,8 @@ def build_processors(emit=None, mode: str = MODE, on_out=None) -> List[FrameProc
         raise ValueError(f"whisper_loop build_processors expects mode={MODE!r}, got {mode!r}")
     if emit is not None and not callable(emit):
         raise TypeError("emit must be callable or None")
+    if on_out is not None and not callable(on_out):
+        raise TypeError("on_out must be callable or None")
     emit = emit or (lambda ev: None)
     vad = make_vad()
     grace_ms = _parse_finite_float(setting("VS_TURN_GRACE_MS"), None, min_val=0.0)
@@ -512,6 +514,8 @@ def build_pipeline(emit=None) -> Pipeline:
 
 
 def build_worker(pipeline: Pipeline | None = None) -> PipelineWorker:
+    if pipeline is not None and not isinstance(pipeline, Pipeline):
+        raise TypeError(f"pipeline must be a Pipeline or None, got {type(pipeline).__name__}")
     pipeline = pipeline or build_pipeline()
     params = PipelineParams(
         enable_metrics=True,
@@ -533,7 +537,7 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
 
     warmup_ms: dict[str, float] = {}
     jobs = {}
-    if os.environ.get("VS_WHISPER_STT") == "faster":
+    if (os.environ.get("VS_WHISPER_STT") or "").strip().lower() == "faster":
         def _stt():
             from whisper_stt import load_model, warmup_model
             model_name = (os.environ.get("VS_WHISPER_MODEL") or "").strip() or "tiny.en"
@@ -541,12 +545,12 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
             if warmup:
                 warmup_ms["stt"] = warmup_model(model_name)
         jobs["stt"] = _stt
-    if os.environ.get("VS_WHISPER_TTS") == "piper":
+    if (os.environ.get("VS_WHISPER_TTS") or "").strip().lower() == "piper":
         def _tts():
             from piper_tts import load_voice
             load_voice()
         jobs["tts"] = _tts
-    if os.environ.get("VS_WHISPER_LLM") == "llama":
+    if (os.environ.get("VS_WHISPER_LLM") or "").strip().lower() == "llama":
         def _llm():
             from local_llm import load_llm
             load_llm()
@@ -588,6 +592,8 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
 def _convolve_valid_fft(h, ir, ir_fft=None, nfft: int = 0):
     """Exact equivalent of np.convolve(h, ir, mode='valid') using rfft with zero-input fast path."""
     import numpy as np
+    if len(ir) == 0:
+        return np.zeros(0, dtype=np.float64)
     out_len = len(h) - len(ir) + 1
     if out_len <= 0 or not np.any(h):
         return np.zeros(max(0, out_len), dtype=np.float64)
@@ -680,6 +686,12 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         if bargein_f is None:
             raise ValueError(f"bargein_after_s must be None or a finite non-negative number, got {bargein_after_s!r}")
         bargein_after_s = bargein_f
+
+    pcm_file = Path(os.fspath(pcm_path))
+    if not pcm_file.exists():
+        raise FileNotFoundError(f"pcm_path does not exist: {pcm_path!r}")
+    if not pcm_file.is_file():
+        raise IsADirectoryError(f"pcm_path is not a regular file: {pcm_path!r}")
 
     preload = preload_models()
     seen: dict[str, Any] = {"first_audio_t": None, "audio_bytes": 0, "texts": []}
@@ -797,7 +809,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         pcm = _f.read()
     if len(pcm) & 1:
         pcm = pcm[:-1]
-    step = sample_rate * 2 * 20 // 1000
+    step = max(2, (sample_rate * 2 * 20 // 1000) & ~1)
 
     if off:  # real VAD: feed 16 kHz (Silero), add trailing silence, no injected stop
         import numpy as np
@@ -809,7 +821,7 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
             vad_trail_s = _trail_override
         x = np.concatenate([x, np.zeros(int(16000 * vad_trail_s))])
         pcm, sample_rate = x.astype(np.int16).tobytes(), 16000
-        step = sample_rate * 2 * 20 // 1000
+        step = max(2, (sample_rate * 2 * 20 // 1000) & ~1)
 
     async def feed():
         import numpy as np

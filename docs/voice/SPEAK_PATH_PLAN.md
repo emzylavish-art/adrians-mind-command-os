@@ -5136,3 +5136,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/pipecat/test_bus_bargein.py server/pipecat/test_pipecat_streaming.py`: **17 passed** (0 failures, 0.93 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 399.7 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.1 ms).
 - **Honest scope note**: Cycle 676 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 47.6% < 90%; not pushed).
+
+### Cycle 677 — Harden Whisper-Loop Guards, Fail-Fast Validation & PCM Framing Alignment (2026-12-25)
+- **Changes**:
+  - **Whisper loop (`server/whisper_loop/loop.py`)**:
+    - Guarded `AudioFrameOut.process_frame()` with `callable(self._on_frame)` so a mutated non-callable sink cannot raise `TypeError` mid-frame.
+    - Normalized whitespace and case for `VS_WHISPER_STT`, `VS_WHISPER_TTS`, `VS_WHISPER_LLM`, and `VS_VAD` in `make_stt()`, `make_tts()`, `make_llm()`, `make_vad()`, and `preload_models()`.
+    - Added fail-fast validation of `on_out` in `build_processors()` before constructing/loading VAD, EchoCancelIn, STT, LLM, or TTS, and validated `pipeline` type in `build_worker()`.
+    - Guarded `_convolve_valid_fft()` against empty impulse responses (`len(ir) == 0`) to prevent negative slice indexing.
+    - Added fail-fast `pcm_path` existence/regular-file checks in `run_file()` *before* `preload_models()` so invalid paths fail immediately without loading Whisper/LLM/Piper models.
+    - Aligned 20 ms PCM chunk `step` in `run_file()` to an even positive byte count (`max(2, (sample_rate * 2 * 20 // 1000) & ~1)`) so sample rates like 125 Hz never split 16-bit PCM samples or crash `np.frombuffer(..., dtype=np.int16)`.
+- **Tests & verification**:
+  - Added `test_cycle677_whisper_loop_guards_validation_and_pcm_alignment` in `server/whisper_loop/test_whisper_loop.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_loop_profile.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/whisper_loop/test_preload.py server/whisper_loop/test_fallback_reason.py server/whisper_loop/test_bus_bargein.py`: **39 passed** (0 failures, 2.40 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 442.1 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 62.2 ms).
+- **Honest scope note**: Cycle 677 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48% < 90%; not pushed).

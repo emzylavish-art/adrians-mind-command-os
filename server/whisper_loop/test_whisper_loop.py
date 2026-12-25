@@ -457,3 +457,77 @@ def test_cycle639_valid_cut_id_negative_audio_byte_len_and_strict_json(capsys):
     parsed = json.loads(capsys.readouterr().out)
     assert parsed["ok"] is True
     assert parsed["mode"] == "whisper_loop"
+
+
+def test_cycle677_whisper_loop_guards_validation_and_pcm_alignment(monkeypatch, tmp_path):
+    """Cycle 677: AudioFrameOut callable guard, fail-fast build/run_file validation, env normalization, empty-IR FFT guard, and even 16-bit PCM chunk alignment."""
+    import asyncio
+    import builtins
+    import numpy as np
+    import pytest
+    import loop as wl
+    from pipecat.frames.frames import TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    # 1. AudioFrameOut tolerates mutated non-callable _on_frame
+    async def check_audio_out():
+        ao = wl.AudioFrameOut(on_frame=lambda f: None)
+        ao._on_frame = "not-callable"  # type: ignore[assignment]
+        ao_out = []
+        async def _push(f, d=FrameDirection.DOWNSTREAM):
+            ao_out.append(f)
+        ao.push_frame = _push
+        t1 = TextFrame(text="hello")
+        await ao.process_frame(t1, FrameDirection.DOWNSTREAM)
+        assert ao_out == [t1]
+
+    asyncio.run(check_audio_out())
+
+    # 2. build_processors fails fast on invalid on_out before make_vad/make_stt/make_llm/make_tts
+    called = []
+    monkeypatch.setattr(wl, "make_vad", lambda: called.append("vad") or None)
+    monkeypatch.setattr(wl, "make_stt", lambda: called.append("stt") or wl.StubWhisperSTT())
+    with pytest.raises(TypeError, match="on_out"):
+        wl.build_processors(on_out="not-callable")  # type: ignore[arg-type]
+    assert called == []
+
+    # 3. build_worker rejects non-Pipeline objects
+    with pytest.raises(TypeError, match="Pipeline"):
+        wl.build_worker("not-a-pipeline")  # type: ignore[arg-type]
+
+    # 4. _convolve_valid_fft handles empty impulse response safely
+    empty_res = wl._convolve_valid_fft(np.ones(16, dtype=np.float64), np.zeros(0, dtype=np.float64))
+    assert empty_res.shape == (0,) and empty_res.dtype == np.float64
+
+    # 5. run_file fails fast on missing path or directory before preload_models()
+    preload_calls = []
+    monkeypatch.setattr(wl, "preload_models", lambda *a, **k: preload_calls.append(1) or {})
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(wl.run_file(str(tmp_path / "missing.pcm"), paced=False, tail_s=0.0))
+    with pytest.raises(IsADirectoryError):
+        asyncio.run(wl.run_file(str(tmp_path), paced=False, tail_s=0.0))
+    assert preload_calls == []
+
+    # 6. run_file handles odd-step sample_rate (125 Hz -> 125*2*20//1000 == 5) without crashing int16 framing
+    monkeypatch.undo()
+    for k in ("VS_WHISPER_STT", "VS_WHISPER_TTS", "VS_WHISPER_LLM", "VS_VAD", "VS_ECHO_GUARD"):
+        monkeypatch.delenv(k, raising=False)
+    pcm = tmp_path / "lowrate.pcm"
+    pcm.write_bytes(b"\x00\x00" * 50)
+    out = asyncio.run(asyncio.wait_for(wl.run_file(str(pcm), sample_rate=125, paced=False, tail_s=0.05), timeout=20))
+    assert out["mode"] == "whisper_loop"
+    assert out["no_disk_speak_step"] is True
+
+    # 7. Env whitespace/case normalization in make_stt / make_tts / make_llm / make_vad
+    wl.FALLBACKS.clear()
+    monkeypatch.setenv("VS_WHISPER_STT", "  FASTER  ")
+    real_import = builtins.__import__
+    def fake_import(mod, *a, **k):
+        if mod == "whisper_stt":
+            raise ImportError("blocked whisper_stt")
+        return real_import(mod, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    stt = wl.make_stt()
+    assert isinstance(stt, wl.StubWhisperSTT)
+    assert "stt" in wl.FALLBACKS
+    wl.FALLBACKS.clear()
