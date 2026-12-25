@@ -25,7 +25,7 @@ function normalizeApiKey(raw: string | undefined): string {
 }
 
 function normalizeExpiresSeconds(raw: number | undefined): number {
-  if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_EXPIRES_SECONDS;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return DEFAULT_EXPIRES_SECONDS;
   return Math.min(MAX_EXPIRES_SECONDS, Math.max(MIN_EXPIRES_SECONDS, Math.floor(raw)));
 }
 
@@ -75,6 +75,7 @@ export async function mintRealtimeClientSecret(input: {
       body: JSON.stringify({ expires_after: { seconds: normalizeExpiresSeconds(input.expiresSeconds) } }),
     });
     if (!response.ok) {
+      void response.body?.cancel?.().catch(() => undefined);
       return {
         ok: false,
         error: `The realtime client-secret endpoint returned ${formatHttpStatus(response.status)}. Live voice is not connected. Nothing was invented.`,
@@ -128,6 +129,7 @@ export async function transcribeWithXai(input: {
       body: form,
     });
     if (!response.ok) {
+      void response.body?.cancel?.().catch(() => undefined);
       return { ok: false, error: `Provider STT returned ${formatHttpStatus(response.status)}. Nothing was transcribed.` };
     }
     const payload: unknown = await response.json();

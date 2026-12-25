@@ -120,4 +120,23 @@ describe("mintRealtimeClientSecret", () => {
       assert.equal(bad.ok, false);
     }
   });
+
+  it("cancels response.body on non-OK HTTP responses to avoid leaking sockets", async () => {
+    let cancelled = false;
+    const res = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: async () =>
+        ({
+          ok: false,
+          status: 503,
+          body: {
+            cancel: async () => {
+              cancelled = true;
+            },
+          },
+        }) as unknown as Response,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(cancelled, true);
+  });
 });

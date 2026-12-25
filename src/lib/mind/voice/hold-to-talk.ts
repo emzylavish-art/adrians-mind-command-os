@@ -278,15 +278,19 @@ export function createHoldToTalkController(input: {
         return;
       }
       try {
-        holdStarted = true;
-        if (!input.isListening()) {
-          input.start();
+        if (input.isListening()) {
+          cancelPending();
+          holdStarted = false;
+          return;
         }
+        holdStarted = true;
+        input.start();
       } catch {
         cancelPending();
         holdStarted = false;
       }
     }, delayMs);
+    (thresholdTimer as { unref?: () => void }).unref?.();
   };
 
   return {

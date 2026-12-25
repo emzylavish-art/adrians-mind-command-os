@@ -4299,3 +4299,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 379 ms, `pipecat_ws`: 9.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.1 ms).
 - **Honest scope note**: Cycle 599 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback), `tsc --noEmit`, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.1% < 90%; not pushed).
+
+### Cycle 600 (20261225T002913Z) — `hold-to-talk` Pre-Existing Session Ownership Guard & `client-secret` / `realtime` Error-Body Cleanup
+- **Gaps fixed**:
+  1. `createHoldToTalkController()` in `src/lib/mind/voice/hold-to-talk.ts` set `holdStarted = true` before checking `if (!input.isListening())`, so holding and releasing Space (or blurring) while a toggle/click voice session was already active hijacked ownership and called `input.stop()` on a session hold-to-talk never started. Fixed to return early without setting `holdStarted` when `input.isListening()` is already true, and `unref()`'d the threshold timer so un-disposed controllers do not pin Node event loops.
+  2. `mintRealtimeClientSecret()` in `src/lib/mind/voice/client-secret.ts` left non-OK HTTP response bodies uncancelled, risking socket leaks in Node/undici.
+  3. `mintRealtimeClientSecret()` and `transcribeWithXai()` in `src/lib/mind/voice/realtime.ts` also left non-OK HTTP response bodies uncancelled; additionally aligned `normalizeExpiresSeconds()` to fall back to `300` when `expiresSeconds <= 0` (matching `client-secret.ts`).
+- **Files changed**:
+  1. **`src/lib/mind/voice/hold-to-talk.ts`**: checked `input.isListening()` before setting `holdStarted = true` / calling `input.start()`, and called `.unref?.()` on `thresholdTimer`.
+  2. **`src/lib/mind/voice/client-secret.ts`**: cancelled `response.body` on non-OK HTTP responses.
+  3. **`src/lib/mind/voice/realtime.ts`**: cancelled `response.body` on non-OK HTTP responses in both `mintRealtimeClientSecret` and `transcribeWithXai`, and normalized `expiresSeconds <= 0` to `300`.
+- **Tests**:
+  - Added 3 regression tests across `src/lib/mind/voice/hold-to-talk.test.ts`, `src/lib/mind/voice/client-secret.test.ts`, and `src/lib/mind/voice/realtime.test.ts`.
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **223/223 passed in 0.74 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts src/components/mind/live-voice-bar/*.test.ts`: **172/172 passed in 77.01 s** (23 suites including local `ws_server.py` loopback; 0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 594.1 ms, `pipecat_ws`: 15.2 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 157.7 ms).
+- **Honest scope note**: Cycle 600 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.3% < 90%; not pushed).

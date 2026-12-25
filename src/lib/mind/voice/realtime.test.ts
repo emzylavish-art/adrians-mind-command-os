@@ -144,4 +144,47 @@ describe("realtime voice helpers", () => {
     });
     assert.equal(clampedStt.ok, true);
   });
+
+  it("cancels response.body on non-OK responses and falls back to 300s when expiresSeconds <= 0", async () => {
+    let mintCancelled = false;
+    let seenSeconds: number | undefined;
+    const mintRes = await mintRealtimeClientSecret({
+      apiKey: "test-key-not-for-production",
+      expiresSeconds: 0,
+      fetch: (async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { expires_after?: { seconds?: number } };
+        seenSeconds = parsed.expires_after?.seconds;
+        return {
+          ok: false,
+          status: 502,
+          body: {
+            cancel: async () => {
+              mintCancelled = true;
+            },
+          },
+        } as unknown as Response;
+      }) as typeof fetch,
+    });
+    assert.equal(seenSeconds, 300);
+    assert.equal(mintRes.ok, false);
+    assert.equal(mintCancelled, true);
+
+    let sttCancelled = false;
+    const sttRes = await transcribeWithXai({
+      apiKey: "test-key-not-for-production",
+      bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+      fetch: (async () =>
+        ({
+          ok: false,
+          status: 503,
+          body: {
+            cancel: async () => {
+              sttCancelled = true;
+            },
+          },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(sttRes.ok, false);
+    assert.equal(sttCancelled, true);
+  });
 });

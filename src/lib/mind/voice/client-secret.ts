@@ -83,6 +83,7 @@ export async function mintRealtimeClientSecret(input: {
     return { ok: false, error: "Voice secret service did not answer in time." };
   }
   if (!response.ok) {
+    void response.body?.cancel?.().catch(() => undefined);
     return { ok: false, error: formatClientSecretHttpError(response.status) };
   }
   let payload: unknown;

@@ -271,4 +271,22 @@ describe("hold-to-talk Space", () => {
     assert.equal(stopCalls2, 0);
     ctl2.dispose();
   });
+
+  it("does not hijack or stop a pre-existing listening session when Space is held and released", async () => {
+    const log: string[] = [];
+    const ctl = createHoldToTalkController({
+      start: () => log.push("start"),
+      stop: () => log.push("stop"),
+      isListening: () => true,
+      thresholdMs: 20,
+      getDocument: () => ({ querySelector: () => null }),
+    });
+    const target = el({ tagName: "DIV" });
+    ctl.onKeyDown({ key: " ", repeat: false, target, preventDefault() {} } as unknown as KeyboardEvent);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(ctl.isHolding(), false);
+    ctl.onKeyUp({ key: " ", preventDefault() {} } as unknown as KeyboardEvent);
+    ctl.onBlurOrHide();
+    assert.deepEqual(log, []);
+  });
 });
