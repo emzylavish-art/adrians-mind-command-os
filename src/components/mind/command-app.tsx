@@ -54,7 +54,7 @@ import { updateMemoryMetadata } from "@/lib/mind/memory/maintenance";
 import { selectMemoryContext } from "@/lib/mind/memory/relevant";
 import { SpendingControls } from "@/components/mind/spending-controls";
 import { ResourceSettings } from "@/components/mind/resource-settings";
-import { dismissRecovery, failureKindForAction, recoveryKind, readRecoveries, serializeRecoveries, upsertRecovery, type RecoveryEntry, saveRecovery, closeRecovery } from "@/lib/mind/recovery-inbox";
+import { dismissRecovery, failureKindForAction, recoveryKind, readRecoveries, resolveToolRecovery, serializeRecoveries, upsertRecovery, type RecoveryEntry, saveRecovery, closeRecovery } from "@/lib/mind/recovery-inbox";
 import { SurfaceErrorBoundary } from "@/components/mind/surface-error-boundary";
 import { SessionCenter } from "@/components/mind/session-center";
 import { ProjectWorkspace } from "@/components/mind/project-workspace";
@@ -3240,6 +3240,7 @@ const controlsPopoverAnchor = useCallback(() => {
     setBusy(true);
     setError(null);
     setToolResultStatus("running");
+    const previousFailure = failure;
     try {
       const result = await mcpCommand({ data: { text, confirmed, approvalServerId, approvalId } });
       if (turnOwner.current !== draftOwner) return;
@@ -3290,7 +3291,7 @@ const controlsPopoverAnchor = useCallback(() => {
         reportFailure(failure.message, failure.kind, failure.target, () => {
           void askMcp(chat, text, false);
         });
-      }
+      } else if (result.ok) setPendingFailures(rows => resolveToolRecovery(rows, previousFailure, chat.id));
       recordToolTurn(chat, text, `[${status}] ${reply}`, undefined, { tool: "mcp", ok: result.ok, action: "chat" });
       return reply;
     } catch {

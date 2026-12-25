@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "objective": "Clear the stale MCP failure banner shown alongside a successful tool result.",
+  "constraints": "Preserve unrelated incident records, owner isolation, approval checks and newer failures.",
+  "sourceOfTruth": "Production Vercel list_ai_gateway_models returned 573 models while the earlier selection error remained visible.",
+  "scope": "Chat tool success and recovery inbox.",
+  "acceptanceCriteria": [
+    "Successful tool calls clear the previous MCP failure for the current conversation.",
+    "Unrelated and newer failures remain available."
+  ],
+  "implementation": {
+    "summary": "Capture the prior visible failure at dispatch and remove that exact recovery entry after a successful tool response.",
+    "files": [
+      "src/components/mind/command-app.tsx",
+      "src/lib/mind/recovery-inbox.ts",
+      "src/lib/mind/recovery-inbox.test.ts"
+    ]
+  },
+  "verification": [
+    "13 recovery and provider tests passed.",
+    "Six frontend architecture tests passed."
+  ],
+  "risks": "Legacy generic MCP failures lack a conversation identifier. Only the previously visible matching entry is eligible for dismissal."
+}
