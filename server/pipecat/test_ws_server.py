@@ -4148,3 +4148,43 @@ def test_cycle610_forwarder_session_epoch_and_wire_config_default_noop():
         assert serialized is not None and json.loads(serialized) == {"type": "pipeline.mode", "mode": "pipecat"}
 
     asyncio.run(_run())
+
+
+def test_cycle614_end_frame_clears_bot_speech_monitor_and_acoustic_bargein():
+    """EndFrame must clear BotSpeechMonitor speaking state, advance _cut_below_id,
+    reset AcousticBargeIn double-talk streak, and honor vs_turn_src_id precedence."""
+    from pipecat.frames.frames import EndFrame, TTSStartedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import AcousticBargeIn, BotSpeechMonitor, BotSpeechTap
+
+    async def _run():
+        mon = BotSpeechMonitor()
+        tap = BotSpeechTap(mon)
+        abi = AcousticBargeIn(mon, fast_dt_frames=2, fast_dt_min_rms=1000.0)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tap.push_frame = _capture  # type: ignore[method-assign]
+        abi.push_frame = _capture  # type: ignore[method-assign]
+
+        await tap.process_frame(TTSStartedFrame(), FrameDirection.DOWNSTREAM)
+        assert mon.speaking is True
+        abi._dt_streak = 1
+        abi._dt_consec_hits = 1
+
+        end = EndFrame()
+        await abi.process_frame(end, FrameDirection.DOWNSTREAM)
+        assert mon.speaking is False
+        assert mon._cut_below_id >= end.id
+        assert abi._dt_streak == 0
+        assert abi._dt_consec_hits == 0
+
+        # A frame whose vs_turn_src_id >= _cut_below_id is NOT stale even if its own id < _cut_below_id.
+        fresh = TTSStartedFrame()
+        fresh.id = 1
+        fresh.metadata["vs_turn_src_id"] = end.id + 10
+        assert mon._is_stale(fresh) is False
+
+    asyncio.run(_run())

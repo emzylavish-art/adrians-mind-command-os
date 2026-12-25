@@ -474,3 +474,55 @@ def test_cycle611_cancel_frame_advances_watermark_and_drops_stale_transcription(
         )
 
     asyncio.run(run())
+
+
+def test_cycle614_local_llm_end_frame_resets_and_wakes_blocked_queue():
+    """EndFrame must advance cut_below_id, wake any blocked _generate queue immediately,
+    and drop subsequent stale TranscriptionFrames (including float TURN_SRC_KEY)."""
+    import threading
+    from unittest.mock import patch
+    from pipecat.frames.frames import EndFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def run():
+        llm = LocalLLM(max_tokens=16)
+        pushed = []
+        entered_worker = threading.Event()
+        release_worker = threading.Event()
+
+        class _SlowLLM:
+            def reset(self): pass
+            def set_cache(self, _): pass
+            def create_chat_completion(self, **kwargs):
+                entered_worker.set()
+                release_worker.wait(timeout=2.0)
+                yield {"choices": [{"delta": {"content": "late token."}}]}
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        llm.push_frame = _capture  # type: ignore[method-assign]
+        with patch("local_llm.load_llm", return_value=_SlowLLM()):
+            t1 = TranscriptionFrame(text="hello world", user_id="u", timestamp="0")
+            await llm.process_frame(t1, FrameDirection.DOWNSTREAM)
+            assert await asyncio.to_thread(entered_worker.wait, 2.0)
+            end = EndFrame()
+            await llm.process_frame(end, FrameDirection.DOWNSTREAM)
+            # Blocked _generate must wake and finish immediately without waiting for release_worker.
+            await asyncio.wait_for(asyncio.gather(*list(llm._tasks), return_exceptions=True), timeout=0.5)
+            release_worker.set()
+
+        assert llm.cut_below_id >= end.id
+        assert llm.cancelled == 1
+        assert not any(
+            isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame) for f in pushed
+        )
+
+        # Stale TranscriptionFrame with float TURN_SRC_KEY < cut_below_id must be dropped.
+        stale = TranscriptionFrame(text="stale float src", user_id="u", timestamp="1")
+        stale.metadata[TURN_SRC_KEY] = float(end.id - 1)
+        await llm.process_frame(stale, FrameDirection.DOWNSTREAM)
+        assert llm.stale_transcripts_dropped == 1
+        await llm.cleanup()
+
+    asyncio.run(run())

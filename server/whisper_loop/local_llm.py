@@ -20,6 +20,7 @@ from pathlib import Path
 from loop_profile import setting
 from pipecat.frames.frames import (
     CancelFrame,
+    EndFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -140,7 +141,15 @@ class LocalLLM(FrameProcessor):
         self.errors = 0
         self._task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
+        self._queues: set[asyncio.Queue] = set()
         self._stop: threading.Event | None = None
+
+    def _wake_queues(self) -> None:
+        for q in tuple(self._queues):
+            try:
+                q.put_nowait(None)
+            except Exception:
+                pass
 
     def reset(self, cut_below_id: int = 0) -> None:
         """Immediately stop any in-flight generation on disconnect while preserving telemetry."""
@@ -148,6 +157,7 @@ class LocalLLM(FrameProcessor):
             self._stop.set()
             self._stop = None
         self._gen += 1
+        self._wake_queues()
         cid = _valid_cut_id(cut_below_id)
         if cid is not None and cid > self.cut_below_id:
             self.cut_below_id = cid
@@ -161,6 +171,7 @@ class LocalLLM(FrameProcessor):
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()
+        self._queues.add(q)
 
         def _put(item) -> None:
             try:
@@ -230,13 +241,14 @@ class LocalLLM(FrameProcessor):
             if gen == self._gen and full.strip():
                 self.replies.append(full.strip())
         finally:
+            self._queues.discard(q)
             stop.set()
             if self._stop is stop:
                 self._stop = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, CancelFrame):
+        if isinstance(frame, (CancelFrame, EndFrame)):
             fid = _valid_cut_id(getattr(frame, "id", None))
             self.reset(fid or 0)
             await self.push_frame(frame, direction)
@@ -246,6 +258,7 @@ class LocalLLM(FrameProcessor):
                 self._stop.set()
                 self._stop = None
             self._gen += 1
+            self._wake_queues()
             fid = _valid_cut_id(getattr(frame, "id", None))
             if fid is not None and fid > self.cut_below_id:
                 self.cut_below_id = fid
@@ -259,6 +272,7 @@ class LocalLLM(FrameProcessor):
                 self._stop.set()
                 self._stop = None
                 self._gen += 1
+                self._wake_queues()
                 self.vad_cancelled += 1
             fid = _valid_cut_id(getattr(frame, "id", None))
             if fid is not None and fid > self.cut_below_id:
@@ -270,13 +284,9 @@ class LocalLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
-            src_id = _meta_dict(frame).get(TURN_SRC_KEY)
+            src_id = _valid_cut_id(_meta_dict(frame).get(TURN_SRC_KEY))
             fid = _valid_cut_id(getattr(frame, "id", None))
-            turn_id = (
-                src_id
-                if isinstance(src_id, int) and not isinstance(src_id, bool)
-                else (fid if fid is not None else 0)
-            )
+            turn_id = src_id if src_id is not None else (fid if fid is not None else 0)
             if turn_id < self.cut_below_id:
                 self.stale_transcripts_dropped += 1
                 return

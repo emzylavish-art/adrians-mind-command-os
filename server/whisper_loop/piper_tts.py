@@ -19,6 +19,7 @@ from pathlib import Path
 from piper import PiperVoice
 from pipecat.frames.frames import (
     CancelFrame,
+    EndFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -152,6 +153,8 @@ class PiperTTS(FrameProcessor):
             await self.push_frame(started, direction)
             while gen == self._gen:
                 chunk = await loop.run_in_executor(None, next, it, None)
+                if gen != self._gen:
+                    return
                 if chunk is None:
                     break
                 data = _pcm16_bytes(getattr(chunk, "audio_int16_bytes", None))
@@ -198,7 +201,7 @@ class PiperTTS(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, CancelFrame):
+        if isinstance(frame, (CancelFrame, EndFrame)):
             fid = _valid_cut_id(getattr(frame, "id", None))
             self.reset(fid or 0)
             await self.push_frame(frame, direction)
@@ -232,7 +235,7 @@ class PiperTTS(FrameProcessor):
             src = _valid_cut_id(raw_src)
             fid = _valid_cut_id(getattr(frame, "id", None))
             if (src is not None and src < self.cut_below_id) or (
-                src is None and fid is not None and fid < self.cut_below_id
+                src is None and ((fid is not None and fid < self.cut_below_id) or (fid is None and self.cut_below_id > 0))
             ):
                 self.dropped_replies += 1
                 return

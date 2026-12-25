@@ -38,6 +38,7 @@ import numpy as np
 from pipecat.frames.frames import (
     CancelFrame,
     ClientConnectedFrame,
+    EndFrame,
     Frame,
     InputAudioRawFrame,
     InterruptionFrame,
@@ -552,14 +553,14 @@ class BotSpeechMonitor:
             return False
         meta = getattr(frame, "metadata", None)
         src_id = _valid_frame_id(meta.get("vs_turn_src_id")) if isinstance(meta, dict) else None
-        if src_id is not None and src_id < self._cut_below_id:
-            return True
+        if src_id is not None:
+            return src_id < self._cut_below_id
         fid = _valid_frame_id(getattr(frame, "id", None))
         return fid is not None and fid < self._cut_below_id
 
     def on_frame(self, frame: Frame) -> bool:
         now = _safe_clock(self._clock)
-        if isinstance(frame, (InterruptionFrame, CancelFrame)):
+        if isinstance(frame, (InterruptionFrame, CancelFrame, EndFrame)):
             self.mark_interrupted(getattr(frame, "id", 0) or 0)
             return True
         if isinstance(frame, (TTSStartedFrame, TTSAudioRawFrame, OutputAudioRawFrame, TTSStoppedFrame)):
@@ -619,7 +620,7 @@ class BotSpeechTap(FrameProcessor):
         if direction == FrameDirection.DOWNSTREAM:
             if not self.monitor.on_frame(frame):
                 return
-        elif direction == FrameDirection.UPSTREAM and isinstance(frame, (InterruptionFrame, CancelFrame)):
+        elif direction == FrameDirection.UPSTREAM and isinstance(frame, (InterruptionFrame, CancelFrame, EndFrame)):
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
         await self.push_frame(frame, direction)
 
@@ -669,7 +670,7 @@ class AcousticBargeIn(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, (InterruptionFrame, CancelFrame)):
+        if isinstance(frame, (InterruptionFrame, CancelFrame, EndFrame)):
             self.monitor.mark_interrupted(getattr(frame, "id", 0) or 0)
             self.reset()
             await self.push_frame(frame, direction)

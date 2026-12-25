@@ -419,3 +419,35 @@ def test_cycle611_cancel_frame_advances_watermark_and_drops_untagged_stale_text(
         assert not any(isinstance(f, (TextFrame, TTSStartedFrame)) for f in pushed)
 
     asyncio.run(run())
+
+
+def test_cycle614_piper_tts_end_frame_resets_and_drops_untagged_id_none_text():
+    """EndFrame must synchronously reset PiperTTS and advance cut_below_id; untagged
+    TextFrames with id=None arriving after a watermark must be dropped."""
+    from pipecat.frames.frames import EndFrame, TTSStartedFrame
+
+    async def run():
+        tts = PiperTTS(pace=False)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tts.push_frame = _capture  # type: ignore[method-assign]
+        tts.speaking = True
+        gen_before = tts._gen
+        end = EndFrame()
+        await tts.process_frame(end, FrameDirection.DOWNSTREAM)
+        assert tts.speaking is False
+        assert tts._gen == gen_before + 1
+        assert tts.cut_below_id >= end.id
+        assert any(isinstance(f, EndFrame) for f in pushed)
+
+        # Untagged TextFrame with id=None must be dropped when cut_below_id > 0.
+        untagged = TextFrame(text="stale untagged")
+        untagged.id = None  # type: ignore[assignment]
+        await tts.process_frame(untagged, FrameDirection.DOWNSTREAM)
+        assert tts.dropped_replies == 1
+        assert not any(isinstance(f, (TTSStartedFrame, TTSAudioRawFrame)) for f in pushed)
+
+    asyncio.run(run())
