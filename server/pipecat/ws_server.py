@@ -388,7 +388,12 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 sr = msg.get("sample_rate")
                 if not isinstance(sr, int) or isinstance(sr, bool) or sr not in SUPPORTED_WIRE_SAMPLE_RATES:
                     return None
-                changed = (self.input_sample_rate != sr) or (self.output_sample_rate != sr)
+                effective_out_sr = (
+                    self.output_sample_rate
+                    if self.output_sample_rate is not None
+                    else self.pipeline_sample_rate
+                )
+                changed = (self.input_sample_rate != sr) or (effective_out_sr != sr)
                 self.input_sample_rate = sr
                 self.output_sample_rate = sr
                 if changed and self.on_wire_config is not None:
@@ -429,11 +434,19 @@ class SpeakStateForwarder(FrameProcessor):
     pipeline.mode on StartFrame before any WebSocket client is attached.
     """
 
-    def __init__(self, emit: Callable[[dict[str, Any]], None] | None = None, **kwargs):
+    def __init__(
+        self,
+        emit: Callable[[dict[str, Any]], None] | None = None,
+        get_session_epoch: Callable[[], int] | None = None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         if emit is not None and not callable(emit):
             raise TypeError("emit must be callable or None")
+        if get_session_epoch is not None and not callable(get_session_epoch):
+            raise TypeError("get_session_epoch must be callable or None")
         self._emit = emit
+        self._get_session_epoch = get_session_epoch
         self._pending: list[dict[str, Any]] = []
         self._last_mode_event: dict[str, Any] | None = None
 
@@ -451,11 +464,19 @@ class SpeakStateForwarder(FrameProcessor):
     def drop_pending(self) -> None:
         self._pending.clear()
 
+    def _make_msg_frame(self, ev: dict[str, Any]) -> OutputTransportMessageUrgentFrame:
+        frame = OutputTransportMessageUrgentFrame(message=ev)
+        if self._get_session_epoch is not None:
+            epoch = self._get_session_epoch()
+            if isinstance(epoch, int) and not isinstance(epoch, bool):
+                frame.metadata["session_epoch"] = epoch
+        return frame
+
     async def _flush(self) -> None:
         while self._pending:
             ev = self._pending.pop(0)
             await self.push_frame(
-                OutputTransportMessageUrgentFrame(message=ev),
+                self._make_msg_frame(ev),
                 FrameDirection.DOWNSTREAM,
             )
 
@@ -483,7 +504,7 @@ class SpeakStateForwarder(FrameProcessor):
             and not any(ev.get("type") == "pipeline.mode" for ev in self._pending)
         ):
             await self.push_frame(
-                OutputTransportMessageUrgentFrame(message=dict(self._last_mode_event)),
+                self._make_msg_frame(dict(self._last_mode_event)),
                 FrameDirection.DOWNSTREAM,
             )
         await self._flush()
@@ -857,9 +878,10 @@ def build_ws_processors(
     if emit is not None and not callable(emit):
         raise TypeError("emit must be callable or None")
 
-    fwd = SpeakStateForwarder(emit=emit) if forward_speak_events else None
-    bridge_emit = fwd.record if fwd is not None else (emit or (lambda ev: None))
     ser = getattr(getattr(transport, "_params", None), "serializer", None)
+    get_epoch = (lambda _s=ser: _s._session_epoch) if isinstance(ser, RawPcmSpeakSerializer) else None
+    fwd = SpeakStateForwarder(emit=emit, get_session_epoch=get_epoch) if forward_speak_events else None
+    bridge_emit = fwd.record if fwd is not None else (emit or (lambda ev: None))
 
     def _attach_disconnect_handler(
         monitor_ref: BotSpeechMonitor | None = None,

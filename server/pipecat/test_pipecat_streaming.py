@@ -11,7 +11,8 @@ for p in (_HERE, _HERE.parent / "speak_state"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from pipecat.frames.frames import (  # noqa: E402
+from pipecat.frames.frames import (
+    CancelFrame,  # noqa: E402
     InterimTranscriptionFrame, InterruptionFrame, TextFrame, TranscriptionFrame,
     VADUserStartedSpeakingFrame,
 )
@@ -211,6 +212,67 @@ def test_cycle581_stub_llm_textframe_watermark_and_turn_src_propagation():
     assert tts2.speaking is False
     assert llm2.dropped_turns + tts2.dropped_replies == 1
     assert not any(type(f) is TextFrame for f in down2)
+
+
+def test_cycle610_stub_tts_untagged_stale_textframe_and_cancel_frame():
+    """Cycle 610: StubTTS drops untagged stale TextFrames by frame.id and both StubLLM/StubTTS handle CancelFrame."""
+    from pipecat.processors.frame_processor import FrameDirection
+    # Untagged TextFrame created before cut_below_id must be dropped by StubTTS without speaking.
+    tts = StubTTS()
+    stale_untagged = TextFrame(text="pre-interruption")
+    inter = InterruptionFrame()
+    assert stale_untagged.id < inter.id
+    tts.reset(cut_below_id=inter.id)
+
+    async def _run_untagged():
+        pushed = []
+
+        async def _cap(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        tts.push_frame = _cap
+        await tts.process_frame(stale_untagged, FrameDirection.DOWNSTREAM)
+        return pushed
+
+    pushed = asyncio.run(_run_untagged())
+    assert tts.speaking is False
+    assert tts.dropped_replies == 1
+    assert pushed == []
+
+    # CancelFrame clears StubTTS.speaking and advances cut_below_id on both StubLLM and StubTTS.
+    llm = StubLLM()
+    tts2 = StubTTS()
+    tts2.speaking = True
+    pre_cancel_txt = TextFrame(text="before-cancel")
+    cancel = CancelFrame()
+    assert pre_cancel_txt.id < cancel.id
+
+    async def _run_cancel():
+        llm_out = []
+        tts_out = []
+
+        async def _cap_llm(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append(frame)
+
+        async def _cap_tts(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append(frame)
+
+        llm.push_frame = _cap_llm
+        tts2.push_frame = _cap_tts
+        await llm.process_frame(cancel, FrameDirection.DOWNSTREAM)
+        await tts2.process_frame(cancel, FrameDirection.DOWNSTREAM)
+        await llm.process_frame(pre_cancel_txt, FrameDirection.DOWNSTREAM)
+        await tts2.process_frame(pre_cancel_txt, FrameDirection.DOWNSTREAM)
+        return llm_out, tts_out
+
+    llm_out, tts_out = asyncio.run(_run_cancel())
+    assert tts2.speaking is False
+    assert llm.cut_below_id >= cancel.id
+    assert tts2.cut_below_id >= cancel.id
+    assert llm.dropped_turns == 1
+    assert tts2.dropped_replies == 1
+    assert [type(f) for f in llm_out] == [CancelFrame]
+    assert [type(f) for f in tts_out] == [CancelFrame]
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, List
 
 from pipecat.frames.frames import (
+    CancelFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -75,7 +76,7 @@ class StubLLM(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         fid = _valid_frame_id(getattr(frame, "id", None))
-        if isinstance(frame, InterruptionFrame):
+        if isinstance(frame, (InterruptionFrame, CancelFrame)):
             if fid is not None and fid > self.cut_below_id:
                 self.cut_below_id = fid
             await self.push_frame(frame, direction)
@@ -140,9 +141,9 @@ class StubTTS(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         fid = _valid_frame_id(getattr(frame, "id", None))
-        if isinstance(frame, InterruptionFrame):
+        if isinstance(frame, (InterruptionFrame, CancelFrame)):
             self.speaking = False
-            # Cancel by turn, not arrival order: InterruptionFrame is a SystemFrame and can
+            # Cancel by turn, not arrival order: InterruptionFrame/CancelFrame can
             # overtake a queued reply. Any reply answering a transcript created before this
             # interruption (pipecat frame ids are globally increasing) is dropped.
             if fid is not None and fid > self.cut_below_id:
@@ -165,7 +166,9 @@ class StubTTS(FrameProcessor):
         ):
             meta = getattr(frame, "metadata", None)
             src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if src is not None and src < self.cut_below_id:
+            if (src is not None and src < self.cut_below_id) or (
+                fid is not None and fid < self.cut_below_id
+            ):
                 self.dropped_replies += 1
                 return  # stale reply from an interrupted turn
             self.speaking = True

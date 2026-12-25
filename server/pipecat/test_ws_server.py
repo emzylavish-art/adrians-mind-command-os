@@ -4085,3 +4085,66 @@ def test_serializer_session_epoch_drops_stale_pre_disconnect_frames():
         assert interruption_callbacks == 1
 
     asyncio.run(_run())
+
+
+def test_cycle610_forwarder_session_epoch_and_wire_config_default_noop():
+    """Cycle 610: SpeakStateForwarder stamps session_epoch on urgent frames and wire.config
+    treats default output_sample_rate=None at pipeline_sample_rate as a no-op."""
+    from pipecat.frames.frames import ClientConnectedFrame, Frame, OutputTransportMessageUrgentFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import SpeakStateForwarder, build_ws_processors, build_ws_transport
+
+    async def _run():
+        # 1. Default output_sample_rate=None at 16 kHz must not fire on_wire_config on 16 kHz no-op.
+        ser = RawPcmSpeakSerializer(input_sample_rate=16000)
+        wire_changes: list[int] = []
+        ser.on_wire_config = wire_changes.append
+
+        noop_frame = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 16000}))
+        assert noop_frame is not None
+        assert wire_changes == []
+
+        change_frame = await ser.deserialize(json.dumps({"type": "wire.config", "sample_rate": 8000}))
+        assert change_frame is not None
+        assert wire_changes == [8000]
+
+        # 2. SpeakStateForwarder stamps session_epoch so pre-disconnect Speak State frames
+        #    queued in transport.output() are dropped by serialize() after reset_session().
+        transport = build_ws_transport(host="127.0.0.1", port=0)
+        t_ser = transport._params.serializer
+        assert isinstance(t_ser, RawPcmSpeakSerializer)
+        procs = build_ws_processors(transport=transport, mode="pipecat", use_real_local=False)
+        fwd = next(p for p in procs if isinstance(p, SpeakStateForwarder))
+
+        captured: list[Frame] = []
+
+        async def _capture(frame: Frame, direction: FrameDirection = FrameDirection.DOWNSTREAM):
+            captured.append(frame)
+
+        fwd.push_frame = _capture  # type: ignore[method-assign]
+        fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+        fwd.record({"type": "stt.final", "text": "pre-disconnect", "latency_ms": 12})
+        await fwd._flush()
+        assert len(captured) == 2
+        assert all(f.metadata.get("session_epoch") == 0 for f in captured)
+
+        # Disconnect bumps session_epoch -> stale epoch-0 Speak State frames drop in serialize().
+        t_ser.reset_session()
+        assert await t_ser.serialize(captured[0]) is None
+        assert await t_ser.serialize(captured[1]) is None
+
+        # Reconnect ClientConnectedFrame re-announces pipeline.mode with epoch 1 -> serializes cleanly.
+        captured.clear()
+        await fwd.process_frame(ClientConnectedFrame(), FrameDirection.DOWNSTREAM)
+        mode_frames = [
+            f for f in captured
+            if isinstance(f, OutputTransportMessageUrgentFrame)
+            and isinstance(f.message, dict)
+            and f.message.get("type") == "pipeline.mode"
+        ]
+        assert len(mode_frames) == 1
+        assert mode_frames[0].metadata.get("session_epoch") == 1
+        serialized = await t_ser.serialize(mode_frames[0])
+        assert serialized is not None and json.loads(serialized) == {"type": "pipeline.mode", "mode": "pipecat"}
+
+    asyncio.run(_run())
