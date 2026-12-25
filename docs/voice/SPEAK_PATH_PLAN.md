@@ -5186,3 +5186,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 425.1 ms, `pipecat_ws`: 10.6 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.9 ms).
 - **Honest scope note**: Cycle 654 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 43.5% < 90%; not pushed).
+
+### Cycle 655 (20261225T143431Z) — Harden Pipecat Stub Direction Guards & Voice Harness WAV/Redaction/WS Utilities
+- **Scope**: Audited and hardened `server/pipecat/pipeline.py` and `scripts/voice/_harness_utils.mjs`:
+  - `server/pipecat/pipeline.py`: Guarded `StubLLM.process_frame()` (`InterimTranscriptionFrame`, `TranscriptionFrame`, `TextFrame`) and `StubTTS.process_frame()` (`TextFrame`) with `direction == FrameDirection.DOWNSTREAM` so upstream frames pass straight through without fabricating `[stub-llm]` replies upstream, incrementing drop counters, or mutating `StubTTS.speaking`.
+  - `scripts/voice/_harness_utils.mjs`: Exported `MAX_SAMPLE_RATE = 192_000` and `MAX_PCM_BYTES = 28_800_000`; extended `redactSecret()` to redact configured secret env values (`XAI_VOICE_API_KEY`, `OPENAI_API_KEY`, `XAI_MANAGEMENT_API_KEY`) plus `gh[pousr]_` / `github_pat_` tokens; validated non-empty `varName` in `parseEnvSecret()` and `loadVoiceKey()`; enforced `MAX_SAMPLE_RATE` and `MAX_PCM_BYTES` in `pcm16ToWav()` and `wavToPcm16()`; validated PCM16 mono `fmt ` headers (`audioFormat === 1`, `numChannels === 1`, `bitsPerSample === 16`), `defaultRate`, non-empty path/buffer inputs, and even data byte length in `wavToPcm16()`; hardened `safeWsSend()` to check `typeof ws.send === "function"` and return `false` if `ws.send()` throws on a closing socket race.
+- **Tests**:
+  - Added Cycle 655 Python unit test `test_cycle655_stub_llm_and_tts_ignore_upstream_text_and_transcription_frames` in `server/pipecat/test_pipecat_streaming.py`.
+  - Added 4 Cycle 655 Node unit tests in `scripts/voice/voice-scripts.test.mjs` covering env/PAT redaction, `varName` validation, WAV PCM16 mono/bounds validation, and `safeWsSend` error resilience.
+- **Verification**:
+  - `server/pipecat/.venv/bin/pytest -q` (23 local test files/dirs including all 4 standalone WS probe suites + `test_bus_bargein.py`): **427 passed** (0 failures, 0 skips, 81.24s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **17 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 397.7 ms, `pipecat_ws`: 10.8 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 224.3 ms).
+- **Honest scope note**: Cycle 655 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 43.7% < 90%; not pushed).
+

@@ -89,6 +89,9 @@ class StubLLM(FrameProcessor):
                 self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
+        if direction != FrameDirection.DOWNSTREAM:
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterimTranscriptionFrame):
             await self.push_frame(frame, direction)  # pass through for stt.partial
             return
@@ -168,8 +171,10 @@ class StubTTS(FrameProcessor):
                 self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
-        if isinstance(frame, TextFrame) and not isinstance(
-            frame, (InterimTranscriptionFrame, TranscriptionFrame)
+        if (
+            direction == FrameDirection.DOWNSTREAM
+            and isinstance(frame, TextFrame)
+            and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))
         ):
             meta = getattr(frame, "metadata", None)
             src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None

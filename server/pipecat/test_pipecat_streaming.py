@@ -373,3 +373,43 @@ def test_cycle639_stub_llm_idless_transcript_after_cut_and_dry_construct_mode_an
     res = dry_construct()
     assert res["ok"] is True
     assert res["bridge_mode_announce"] == {"type": "pipeline.mode", "mode": "pipecat"}
+
+def test_cycle655_stub_llm_and_tts_ignore_upstream_text_and_transcription_frames():
+    """Cycle 655: Upstream TextFrame/TranscriptionFrame pass through StubLLM and StubTTS without generating replies or speaking."""
+    from pipecat.processors.frame_processor import FrameDirection
+
+    llm = StubLLM()
+    tts = StubTTS()
+    llm.reset(cut_below_id=100)
+    tts.reset(cut_below_id=100)
+
+    up_tf = TranscriptionFrame(text="upstream transcript", user_id="u", timestamp=TS)
+    up_tf.id = 10
+    up_txt = TextFrame(text="upstream text")
+    up_txt.id = 11
+
+    async def _run():
+        llm_out, tts_out = [], []
+
+        async def _cap_llm(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append((frame, direction))
+
+        async def _cap_tts(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append((frame, direction))
+
+        llm.push_frame = _cap_llm
+        tts.push_frame = _cap_tts
+        await llm.process_frame(up_tf, FrameDirection.UPSTREAM)
+        await llm.process_frame(up_txt, FrameDirection.UPSTREAM)
+        await tts.process_frame(up_txt, FrameDirection.UPSTREAM)
+        return llm_out, tts_out
+
+    llm_out, tts_out = asyncio.run(_run())
+    assert llm.dropped_turns == 0
+    assert tts.dropped_replies == 0
+    assert tts.speaking is False
+    assert [(type(f), d) for f, d in llm_out] == [
+        (TranscriptionFrame, FrameDirection.UPSTREAM),
+        (TextFrame, FrameDirection.UPSTREAM),
+    ]
+    assert [(type(f), d) for f, d in tts_out] == [(TextFrame, FrameDirection.UPSTREAM)]

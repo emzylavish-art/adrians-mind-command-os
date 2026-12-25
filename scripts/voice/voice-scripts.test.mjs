@@ -128,3 +128,73 @@ describe("scripts/voice harness guardrails (Cycle 635)", () => {
     assert.ok(e2e.includes("redactSecret("));
   });
 });
+
+describe("scripts/voice/_harness_utils bounds, WAV PCM16 & WS guards (Cycle 655)", () => {
+  it("redactSecret redacts github_pat/ghs tokens and configured env secret values", () => {
+    const prev = process.env.XAI_VOICE_API_KEY;
+    try {
+      process.env.XAI_VOICE_API_KEY = "custom_nonprefixed_voice_secret_98765";
+      const sample =
+        "leak=" + process.env.XAI_VOICE_API_KEY +
+        " pat=" + "github_pat" + "_11ABCDE1234567890" +
+        " srv=" + "ghs" + "_9876543210abcdef";
+      const out = redactSecret(sample);
+      assert.ok(!out.includes("custom_nonprefixed_voice_secret_98765"));
+      assert.ok(!out.includes("11ABCDE1234567890"));
+      assert.ok(!out.includes("9876543210abcdef"));
+    } finally {
+      if (prev === undefined) delete process.env.XAI_VOICE_API_KEY;
+      else process.env.XAI_VOICE_API_KEY = prev;
+    }
+  });
+
+  it("parseEnvSecret and loadVoiceKey reject blank or non-string varName", () => {
+    assert.throws(() => parseEnvSecret("A=1", ""), TypeError);
+    assert.throws(() => parseEnvSecret("A=1", "   "), TypeError);
+    assert.throws(() => loadVoiceKey({ varName: "" }), TypeError);
+  });
+
+  it("pcm16ToWav and wavToPcm16 enforce sampleRate cap, PCM16 mono fmt validation, and even data length", () => {
+    const pcm = Buffer.from([1, 2, 3, 4]);
+    assert.throws(() => pcm16ToWav(pcm, 2_147_483_648), RangeError);
+    assert.throws(() => wavToPcm16(pcm16ToWav(pcm, 24000), 0), RangeError);
+    assert.throws(() => wavToPcm16("", 24000), RangeError);
+    assert.throws(() => wavToPcm16(null, 24000), TypeError);
+
+    // Reject stereo WAV (numChannels=2)
+    const stereo = Buffer.from(pcm16ToWav(pcm, 24000));
+    stereo.writeUInt16LE(2, 22);
+    assert.throws(() => wavToPcm16(stereo), /channel count/i);
+
+    // Reject non-PCM WAV (audioFormat=3 IEEE float)
+    const ieee = Buffer.from(pcm16ToWav(pcm, 24000));
+    ieee.writeUInt16LE(3, 20);
+    assert.throws(() => wavToPcm16(ieee), /audio format/i);
+
+    // Reject 8-bit WAV (bitsPerSample=8)
+    const eightBit = Buffer.from(pcm16ToWav(pcm, 24000));
+    eightBit.writeUInt16LE(8, 34);
+    assert.throws(() => wavToPcm16(eightBit), /bit depth/i);
+
+    // Reject odd-length data chunk
+    const odd = Buffer.from(pcm16ToWav(pcm, 24000));
+    odd.writeUInt32LE(3, 40);
+    assert.throws(() => wavToPcm16(odd), /odd byte length/i);
+  });
+
+  it("safeWsSend handles missing send method and socket-close send errors safely", () => {
+    assert.equal(safeWsSend({ readyState: 1 }, { ok: true }), false);
+    assert.equal(
+      safeWsSend(
+        {
+          readyState: 1,
+          send: () => {
+            throw new Error("socket closed");
+          },
+        },
+        { ok: true },
+      ),
+      false,
+    );
+  });
+});
