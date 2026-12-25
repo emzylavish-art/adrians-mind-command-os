@@ -105,4 +105,61 @@ describe("voice test audio", () => {
     assert.equal(result, null);
     assert.equal(cancelled, true);
   });
+
+  it("short-circuits pre-aborted signal, cancels body on mid-body abort, and enforces timeout (cycle 625)", async () => {
+    // 1. Pre-aborted signal never invokes fetchImpl
+    let fetchCalls = 0;
+    const pre = new AbortController();
+    pre.abort();
+    const preRes = await fetchVoiceTestAudioBlob(
+      "hello",
+      async () => {
+        fetchCalls += 1;
+        throw new Error("should not be called");
+      },
+      { signal: pre.signal },
+    );
+    assert.equal(preRes, null);
+    assert.equal(fetchCalls, 0);
+
+    // 2. Mid-body abort cancels response.body and returns null
+    const mid = new AbortController();
+    let bodyCancelled = false;
+    const midRes = await fetchVoiceTestAudioBlob(
+      "hello",
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: {
+            cancel: async () => {
+              bodyCancelled = true;
+            },
+          },
+          arrayBuffer: async () => {
+            mid.abort();
+            return new ArrayBuffer(128);
+          },
+        }) as unknown as Response,
+      { signal: mid.signal },
+    );
+    assert.equal(midRes, null);
+    assert.equal(bodyCancelled, true);
+
+    // 3. Timeout aborts stalled fetchImpl and returns null cleanly
+    let sawTimeoutAbort = false;
+    const timeoutRes = await fetchVoiceTestAudioBlob(
+      "hello",
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            sawTimeoutAbort = true;
+            reject(init.signal?.reason ?? new Error("aborted"));
+          });
+        }),
+      { timeoutMs: 25 },
+    );
+    assert.equal(timeoutRes, null);
+    assert.equal(sawTimeoutAbort, true);
+  });
 });

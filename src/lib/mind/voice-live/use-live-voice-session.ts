@@ -94,6 +94,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   const sessionRef = useRef<VoiceTransportController | null>(null);
   const mountedRef = useRef(true);
   const configCoordinatorRef = useRef(createSessionConfigCoordinator());
+  const healthProbeAbortRef = useRef<AbortController | null>(null);
   const transportResolutionRef = useRef(transportResolution);
   transportResolutionRef.current = transportResolution;
   const pipecatWsUrlRef = useRef(pipecatWsUrl);
@@ -307,9 +308,28 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
   );
 
   const checkPipecatHealth = useCallback(
-    (urlOverride?: string): Promise<PipecatWsHealthResult> =>
-      probePipecatWsHealth(urlOverride ?? pipecatWsUrl),
-    [pipecatWsUrl],
+    async (urlOverride?: string): Promise<PipecatWsHealthResult> => {
+      const targetUrl = urlOverride ?? pipecatWsUrlRef.current;
+      if (!mountedRef.current) {
+        return {
+          ok: false,
+          url: typeof targetUrl === "string" ? targetUrl.trim() : "",
+          latencyMs: 0,
+          error: "Health check canceled.",
+        };
+      }
+      healthProbeAbortRef.current?.abort();
+      const controller = new AbortController();
+      healthProbeAbortRef.current = controller;
+      try {
+        return await probePipecatWsHealth(targetUrl, { signal: controller.signal });
+      } finally {
+        if (healthProbeAbortRef.current === controller) {
+          healthProbeAbortRef.current = null;
+        }
+      }
+    },
+    [],
   );
 
   useEffect(() => {
@@ -348,6 +368,8 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     document.addEventListener("visibilitychange", onVis);
     return () => {
       mountedRef.current = false;
+      healthProbeAbortRef.current?.abort();
+      healthProbeAbortRef.current = null;
       configCoordinatorRef.current.dispose();
       document.removeEventListener("visibilitychange", onVis);
       sessionRef.current?.dispose();

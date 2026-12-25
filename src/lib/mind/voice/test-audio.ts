@@ -1,5 +1,7 @@
 /** Dev-only voice test audio helpers (URL ?voiceTestAudio=…). Never used in production builds. */
 
+import { createRequestSignal } from "./request-signal.ts";
+
 export type VoiceTestAudioKind = "hello" | "tone" | "path";
 
 const MAX_TONE_SECONDS = 60;
@@ -178,20 +180,38 @@ export function dictationTranscriptForTestAudio(raw: string | null | undefined):
 export async function fetchVoiceTestAudioBlob(
   raw: string,
   fetchImpl: typeof fetch = fetch,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<{ blob: Blob; mime: string } | null> {
   if (typeof raw !== "string" || !raw.trim() || typeof fetchImpl !== "function") return null;
+  if (options?.signal?.aborted) return null;
   const url = resolveVoiceTestAudioUrl(raw);
   if (!url || url.startsWith("tone:")) return null;
+  const rawTimeout = options?.timeoutMs;
+  const timeoutMs =
+    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? rawTimeout
+      : 10_000;
+  const req = createRequestSignal(timeoutMs, options?.signal);
   try {
-    const res = await fetchImpl(url);
+    const res = await fetchImpl(url, { signal: req.signal });
+    if (req.signal.aborted) {
+      void res?.body?.cancel?.().catch(() => undefined);
+      return null;
+    }
     if (!res || !res.ok) {
       void res?.body?.cancel?.().catch(() => undefined);
       return null;
     }
     const buf = await res.arrayBuffer();
+    if (req.signal.aborted) {
+      void res?.body?.cancel?.().catch(() => undefined);
+      return null;
+    }
     if (buf.byteLength < 64) return null;
     return { blob: new Blob([buf], { type: "audio/wav" }), mime: "audio/wav" };
   } catch {
     return null;
+  } finally {
+    req.cleanup();
   }
 }

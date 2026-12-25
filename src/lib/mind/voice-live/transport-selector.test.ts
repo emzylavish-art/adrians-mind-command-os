@@ -8645,4 +8645,63 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
 
     ctrl.dispose();
   });
+
+  it("probePipecatWsHealth handles non-string URLs, pre-aborted signals, mid-flight cancellation, and listener cleanup (cycle 625)", async () => {
+    const badUrl = await probePipecatWsHealth(null as unknown as string);
+    assert.equal(badUrl.ok, false);
+    assert.match(badUrl.error, /string/i);
+
+    let constructed = 0;
+    const removedEvents: string[] = [];
+    let closedCount = 0;
+    class TrackingWs {
+      private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+      constructor(_url: string) {
+        constructed += 1;
+      }
+      addEventListener(type: string, fn: (...args: unknown[]) => void) {
+        let set = this.listeners.get(type);
+        if (!set) {
+          set = new Set();
+          this.listeners.set(type, set);
+        }
+        set.add(fn);
+      }
+      removeEventListener(type: string, fn: (...args: unknown[]) => void) {
+        this.listeners.get(type)?.delete(fn);
+        removedEvents.push(type);
+      }
+      close() {
+        closedCount += 1;
+      }
+    }
+
+    // 1. Pre-aborted signal never constructs WebSocket
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preRes = await probePipecatWsHealth("ws://127.0.0.1:8765/ws", {
+      WebSocketImpl: TrackingWs as unknown as typeof WebSocket,
+      signal: preAborted.signal,
+    });
+    assert.equal(preRes.ok, false);
+    assert.match(preRes.error, /canceled/i);
+    assert.equal(constructed, 0);
+
+    // 2. Mid-flight abort closes WebSocket and detaches all socket listeners
+    const mid = new AbortController();
+    const pending = probePipecatWsHealth("ws://127.0.0.1:8765/ws", {
+      timeoutMs: 5_000,
+      WebSocketImpl: TrackingWs as unknown as typeof WebSocket,
+      signal: mid.signal,
+    });
+    assert.equal(constructed, 1);
+    mid.abort();
+    const midRes = await pending;
+    assert.equal(midRes.ok, false);
+    assert.match(midRes.error, /canceled/i);
+    assert.equal(closedCount, 1);
+    assert.ok(removedEvents.includes("open"));
+    assert.ok(removedEvents.includes("error"));
+    assert.ok(removedEvents.includes("close"));
+  });
 });

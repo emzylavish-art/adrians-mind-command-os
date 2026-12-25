@@ -180,8 +180,16 @@ export type PipecatWsHealthResult =
  */
 export async function probePipecatWsHealth(
   url: string,
-  options: { timeoutMs?: number; WebSocketImpl?: typeof WebSocket } = {},
+  options: { timeoutMs?: number; WebSocketImpl?: typeof WebSocket; signal?: AbortSignal } = {},
 ): Promise<PipecatWsHealthResult> {
+  if (typeof url !== "string") {
+    return {
+      ok: false,
+      url: "",
+      latencyMs: 0,
+      error: "URL must be a string.",
+    };
+  }
   const trimmed = url.trim();
   if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) {
     return {
@@ -228,6 +236,16 @@ export async function probePipecatWsHealth(
     };
   }
 
+  const callerSignal = options.signal;
+  if (callerSignal?.aborted) {
+    return {
+      ok: false,
+      url: trimmed,
+      latencyMs: 0,
+      error: "Health check canceled.",
+    };
+  }
+
   const rawTimeout = options.timeoutMs;
   const timeoutMs =
     typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
@@ -242,11 +260,28 @@ export async function probePipecatWsHealth(
 
   return new Promise<PipecatWsHealthResult>((resolve) => {
     let settled = false;
-    let ws: WebSocket;
+    let ws: WebSocket | null = null;
+    let onOpen: (() => void) | null = null;
+    let onError: (() => void) | null = null;
+    let onClose: ((ev: CloseEvent) => void) | null = null;
+    let onAbort: (() => void) | null = null;
+
     const finish = (res: PipecatWsHealthResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (callerSignal && onAbort) {
+        callerSignal.removeEventListener("abort", onAbort);
+        onAbort = null;
+      }
+      if (ws && typeof ws.removeEventListener === "function") {
+        if (onOpen) ws.removeEventListener("open", onOpen);
+        if (onError) ws.removeEventListener("error", onError);
+        if (onClose) ws.removeEventListener("close", onClose);
+      }
+      onOpen = null;
+      onError = null;
+      onClose = null;
       resolve(res);
     };
     const timer = setTimeout(() => {
@@ -262,6 +297,7 @@ export async function probePipecatWsHealth(
         error: `Timed out after ${timeoutMs} ms`,
       });
     }, timeoutMs);
+    (timer as { unref?: () => void }).unref?.();
 
     try {
       ws = new WsCtor(trimmed);
@@ -275,19 +311,19 @@ export async function probePipecatWsHealth(
       return;
     }
 
-    ws.addEventListener("open", () => {
+    onOpen = () => {
       const latencyMs = elapsed();
       try {
-        ws.close(1000, "health-check");
+        ws?.close(1000, "health-check");
       } catch {
         /* ignore */
       }
       finish({ ok: true, url: trimmed, latencyMs });
-    });
+    };
 
-    ws.addEventListener("error", () => {
+    onError = () => {
       try {
-        ws.close();
+        ws?.close();
       } catch {
         /* ignore */
       }
@@ -297,16 +333,37 @@ export async function probePipecatWsHealth(
         latencyMs: elapsed(),
         error: "WebSocket connection refused or failed.",
       });
-    });
+    };
 
-    ws.addEventListener("close", (ev) => {
+    onClose = (ev) => {
       finish({
         ok: false,
         url: trimmed,
         latencyMs: elapsed(),
         error: `Closed before open (code ${ev.code || 1006})`,
       });
-    });
+    };
+
+    ws.addEventListener("open", onOpen);
+    ws.addEventListener("error", onError);
+    ws.addEventListener("close", onClose);
+
+    if (callerSignal) {
+      onAbort = () => {
+        try {
+          ws?.close();
+        } catch {
+          /* ignore */
+        }
+        finish({
+          ok: false,
+          url: trimmed,
+          latencyMs: elapsed(),
+          error: "Health check canceled.",
+        });
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+    }
   });
 }
 

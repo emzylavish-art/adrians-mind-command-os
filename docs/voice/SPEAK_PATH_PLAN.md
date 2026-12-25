@@ -4681,3 +4681,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 13.32 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 390.7 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.8 ms, `whisper_loop_fast`: 48.2 ms).
 - **Honest scope note**: Cycle 624 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.3% < 90%; not pushed).
+
+### Cycle 625 (20261225T064632Z) — `probePipecatWsHealth`, `useLiveVoiceSession` Health-Probe Cancellation & `fetchVoiceTestAudioBlob` Request-Signal Hygiene
+- **Root-cause fixes**:
+  - `src/lib/mind/voice-live/transport-selector.ts` (`probePipecatWsHealth`):
+    - Added non-string `url` guard so malformed runtime inputs return `{ ok: false, error: "URL must be a string." }` instead of throwing.
+    - Added optional `signal?: AbortSignal` with pre-abort fast-path (skips WebSocket construction and timer creation), mid-flight abort handling that closes the socket cleanly, `unref()` on the timeout timer, and complete listener teardown (`open`, `error`, `close`, and `abort`) inside `finish()`.
+  - `src/lib/mind/voice-live/use-live-voice-session.ts` (`checkPipecatHealth`):
+    - Switched default URL resolution from stale closure `pipecatWsUrl` to `pipecatWsUrlRef.current`, tracked in-flight health probes via `healthProbeAbortRef` so superseded calls abort prior handshakes, and aborted any pending probe on unmount.
+  - `src/lib/mind/voice/test-audio.ts` (`fetchVoiceTestAudioBlob`):
+    - Added optional `{ timeoutMs?: number; signal?: AbortSignal }` backed by `createRequestSignal` (default 10 s timeout), pre-abort fast-path, and post-header/mid-body `response.body?.cancel()` teardown with `req.cleanup()` in `finally`.
+- **Tests & verification**:
+  - Added regression tests in `src/lib/mind/voice-live/transport-selector.test.ts` and `src/lib/mind/voice/test-audio.test.ts` (cycle 625).
+  - `node --experimental-strip-types --test src/lib/mind/voice/test-audio.test.ts src/lib/mind/voice-live/transport-selector.test.ts`: **59/59 passed in 79.84 s** (7 suites, including live `ws_server.py` loopback & phone-4G jitter tests, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **234/234 passed in 0.88 s** (39 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 40.33 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 884.9 ms, `pipecat_ws`: 12.5 ms, `whisper_loop`: 5.9 ms, `xai_realtime`: 4.3 ms, `whisper_loop_fast`: 49.8 ms).
+- **Honest scope note**: Cycle 625 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.5% < 90%; not pushed).
