@@ -480,3 +480,67 @@ def test_cycle653_live_xai_pcm_cap_ws_endpoint_and_timing_guards(monkeypatch, tm
     out_nan = json.loads(capsys.readouterr().out)
     assert out_nan["status"] == "FAIL"
     assert "invalid v2v_ms" in out_nan["error"]
+
+
+def test_cycle682_live_probe_ignores_empty_audio_deltas_and_redacts_server_errors(monkeypatch):
+    # 1. Empty/whitespace audio deltas must NOT set first_audio or trigger premature barge-in
+    clock_state = {"t": 10.0}
+
+    class EmptyDeltaWS:
+        def __init__(self):
+            self.sent = []
+            self.frames = [
+                (10.0, json.dumps({"type": "input_audio_buffer.speech_stopped"})),
+                (10.1, json.dumps({"type": "response.output_audio.delta", "delta": "   "})),
+                (10.5, json.dumps({"type": "response.output_audio.delta", "delta": ""})),
+                (10.6, json.dumps({"type": "response.output_audio.delta", "delta": "AAAA"})),
+                (11.0, json.dumps({"type": "response.output_audio.delta", "delta": "BBBB"})),
+                (11.1, json.dumps({"type": "response.done"})),
+            ]
+            self.i = 0
+
+        async def send(self, s):
+            self.sent.append(json.loads(s))
+
+        async def recv(self):
+            if self.i >= len(self.frames):
+                raise asyncio.TimeoutError()
+            ts, f = self.frames[self.i]
+            self.i += 1
+            clock_state["t"] = ts
+            return f
+
+    ws = EmptyDeltaWS()
+    metrics = asyncio.run(probe.run_session(ws, b"\x00\x00" * 480, clock=lambda: clock_state["t"], pace=False))
+    # First non-empty delta arrived at 10.6 (600 ms after speech_stopped at 10.0), NOT 10.1
+    assert metrics["v2v_ms"] == 600.0
+    assert metrics["adapter_v2v_ms"] == [600.0]
+    # Barge-in fired on BBBB at 11.0 (400 ms after first non-empty delta at 10.6)
+    assert any(msg.get("type") == "response.cancel" for msg in ws.sent)
+    assert metrics["cancel_to_done_ms"] == 100.0
+
+    # 2. Server error message containing secret key is redacted and capped at 200 chars
+    secret = "sk-xai-secret-value-682"
+    monkeypatch.setenv("XAI_VOICE_API_KEY", secret)
+
+    class ErrorWS:
+        def __init__(self):
+            self.done = False
+
+        async def send(self, s):
+            pass
+
+        async def recv(self):
+            if self.done:
+                raise asyncio.TimeoutError()
+            self.done = True
+            return json.dumps({
+                "type": "error",
+                "error": {"message": f"Rejected bearer {secret} " + ("x" * 300)},
+            })
+
+    err_metrics = asyncio.run(probe.run_session(ErrorWS(), b"\x00\x00" * 480, pace=False))
+    assert "error" in err_metrics
+    assert secret not in err_metrics["error"]
+    assert "[REDACTED]" in err_metrics["error"]
+    assert len(err_metrics["error"]) <= 200

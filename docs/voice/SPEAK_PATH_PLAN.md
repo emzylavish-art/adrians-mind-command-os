@@ -5209,3 +5209,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py server/whisper_loop/test_loop_profile.py`: **53 passed** (0 failures, 5.57 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 399.2 ms, `pipecat_ws`: 14.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.6 ms); also verified **exit 0, 5/5 modes ok** under dirty ambient `VS_WHISPER_PREFIX=0 VS_WHISPER_CHUNK=fixed VS_LLM_STRIP_END=0 VS_WHISPER_LOOP_PROFILE=bogus`.
 - **Honest scope note**: Cycle 681 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.9% < 90%; not pushed).
+
+### Cycle 682 — Harden xai_realtime Adapter Parity, Synthetic Utterance Done-Handling, Emit Rollback & Live Probe Redaction/Delta Guards (2026-12-25)
+- **Changes**:
+  - **xAI realtime adapter (`server/xai_realtime/adapter.py`)**:
+    - Aligned `decide_barge_in_cutoff()` with `src/lib/mind/voice-live/barge-in.ts`: enforce strict boolean checks (`assistant_playing is not True`, `cancel_allowed is not True`) and gate the echo-guard check on `started > 0 and guard_ms > 0` so `echo_guard_ms=0` disables the echo guard even when `now_ms` is non-finite or regressed.
+    - Tracked `_utterance_is_synthetic` on `XaiRealtimeAdapter` so when un-ID'd audio deltas start a synthetic `utt-N` utterance and `response.done` / `response.cancelled` later arrives carrying a server `response.id` (that is not a known previously-cancelled response), the adapter ends the active synthetic utterance and emits `tts.end` instead of staying stuck in speaking state.
+    - Added rollback around `tts.start` emission in `AUDIO_DELTA` so if `emit()` raises, `utterance_id`, `speaking_started_at_ms`, and `_utterance_is_synthetic` are cleanly restored.
+  - **Live xAI realtime probe (`scripts/voice/probes/live_xai_realtime_probe.py`)**:
+    - Redacted and capped (`redact_secret(...)[:200]`) server `error` event messages so echoed auth headers/keys cannot leak in probe output.
+    - Ignored empty/whitespace `delta` audio frames before recording `first_audio`, counting `audio_after_cancel_deltas`, or triggering barge-in, keeping probe timing aligned with `XaiRealtimeAdapter`.
+- **Tests & verification**:
+  - Added `test_cycle682_decide_parity_synthetic_done_and_tts_start_emit_rollback` in `server/xai_realtime/test_adapter.py` and `test_cycle682_live_probe_ignores_empty_audio_deltas_and_redacts_server_errors` in `scripts/voice/probes/test_live_xai_realtime_probe.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/xai_realtime/test_adapter.py scripts/voice/probes/test_live_xai_realtime_probe.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py`: **73 passed** (0 failures, 5.34 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 421.2 ms, `pipecat_ws`: 14.3 ms, `whisper_loop`: 3.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 78.9 ms).
+- **Honest scope note**: Cycle 682 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.1% < 90%; not pushed).

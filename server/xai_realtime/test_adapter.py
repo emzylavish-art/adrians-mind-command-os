@@ -536,3 +536,62 @@ def test_cycle643_bus_vad_speech_start_clears_stale_turn_clock_when_idle():
     assert a.utterance_id == "r1"
     assert a.on_speak_event({"type": "vad.speech_start"}) == []
     assert a.utterance_id == "r1"
+
+
+def test_cycle682_decide_parity_synthetic_done_and_tts_start_emit_rollback():
+    # 1. decide_barge_in_cutoff matches barge-in.ts: guard_ms == 0 skips echo guard
+    # even with non-finite/regressed now_ms; non-bool assistant_playing/cancel_allowed rejected.
+    d_zero_guard = decide_barge_in_cutoff(True, 1000.0, float("nan"), True, echo_guard_ms=0)
+    assert d_zero_guard == {"cut": True, "send_cancel": True, "reason": "speech_started"}
+    d_nonbool_play = decide_barge_in_cutoff("true", 1000.0, 2000.0, True)  # type: ignore[arg-type]
+    assert d_nonbool_play["reason"] == "idle"
+    d_nonbool_cancel = decide_barge_in_cutoff(True, 1000.0, 2000.0, "true")  # type: ignore[arg-type]
+    assert d_nonbool_cancel["reason"] == "budget_exhausted"
+
+    # 2. Un-ID'd audio deltas create synthetic utt-N; response.done with server response.id
+    # ends the synthetic utterance (unless response.id is a known previously-cancelled response).
+    a, ev, c = _mk()
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "resp-old"})
+    c.t += 500
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == [{"type": "response.cancel"}]
+    c.t += 100
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    c.t += 120
+    # New turn arrives without response_id on delta -> synthetic utt-2
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB="})
+    assert a.utterance_id == "utt-2"
+    ev.clear()
+    # Late response.done for previously cancelled resp-old must NOT end active synthetic utt-2
+    a.on_server_message({"type": "response.done", "response": {"id": "resp-old"}})
+    assert a.utterance_id == "utt-2"
+    assert ev == []
+    # Real response.done for the active synthetic turn carries server response.id -> ends utt-2
+    a.on_server_message({"type": "response.done", "response": {"id": "resp-new"}})
+    assert a.utterance_id is None
+    assert ev == [{"type": "tts.end", "utterance_id": "utt-2"}]
+
+    # 3. If emit() raises during tts.start, adapter rolls back utterance state cleanly
+    ev3: list[dict] = []
+    fail_once = [True]
+
+    def flaky_start(e: dict) -> None:
+        if e.get("type") == "tts.start" and fail_once[0]:
+            fail_once[0] = False
+            raise RuntimeError("emit failed on tts.start")
+        ev3.append(e)
+
+    b = XaiRealtimeAdapter(emit=flaky_start, clock_ms=c)
+    b.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    c.t += 80
+    try:
+        b.on_server_message({"type": "response.output_audio.delta", "delta": "CCC=", "response_id": "resp-3"})
+        assert False, "expected RuntimeError"
+    except RuntimeError:
+        pass
+    assert b.utterance_id is None
+    assert b.speaking_started_at_ms is None
+    assert b._await_first_audio is True
+    # Subsequent delta cleanly emits tts.start and tts.chunk_played
+    b.on_server_message({"type": "response.output_audio.delta", "delta": "DDD=", "response_id": "resp-3"})
+    assert b.utterance_id == "resp-3"
+    assert [e["type"] for e in ev3] == ["pipeline.mode", "tts.start", "tts.chunk_played"]

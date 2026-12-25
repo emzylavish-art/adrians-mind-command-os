@@ -30,7 +30,7 @@ import time
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import KEY_ENV, _has_bad_url_chars, auth_headers, fail, key_present, ok, skip  # noqa: E402
+from _common import KEY_ENV, _has_bad_url_chars, auth_headers, fail, key_present, ok, redact_secret, skip  # noqa: E402
 
 _ADAPTER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "server", "xai_realtime"))
 sys.path.insert(0, _ADAPTER_DIR)
@@ -229,11 +229,12 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
             if typ == "error":
                 err_obj = msg.get("error")
                 if isinstance(err_obj, dict):
-                    m["error"] = str(err_obj.get("message") or "realtime error")
+                    raw_err = str(err_obj.get("message") or "realtime error")
                 elif isinstance(err_obj, str) and err_obj.strip():
-                    m["error"] = err_obj.strip()
+                    raw_err = err_obj.strip()
                 else:
-                    m["error"] = "realtime error"
+                    raw_err = "realtime error"
+                m["error"] = redact_secret(raw_err)[:200]
                 break
             send_failed = False
             for out in adapter.on_server_message(msg):
@@ -245,7 +246,8 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
                 break
             if typ == "input_audio_buffer.speech_stopped" and "first_audio" not in t:
                 t["speech_stopped"] = now
-            if typ in ("response.output_audio.delta", "response.audio.delta"):
+            raw_delta = msg.get("delta")
+            if typ in ("response.output_audio.delta", "response.audio.delta") and isinstance(raw_delta, str) and raw_delta.strip():
                 t.setdefault("first_audio", now)
                 if "cancel_sent" in t:
                     m["audio_after_cancel_deltas"] = m.get("audio_after_cancel_deltas", 0) + 1

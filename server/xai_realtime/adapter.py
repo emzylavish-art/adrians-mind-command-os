@@ -70,17 +70,17 @@ def decide_barge_in_cutoff(
     echo_guard_ms: int = BARGE_IN_ECHO_GUARD_MS,
 ) -> dict[str, Any]:
     """Python port of decideBargeInCutoff (same order of checks, same reasons)."""
-    if not assistant_playing:
+    if assistant_playing is not True:
         return {"cut": False, "send_cancel": False, "reason": "idle"}
     raw_guard = _to_finite_float(echo_guard_ms)
     guard_ms = max(0.0, raw_guard) if raw_guard is not None else float(BARGE_IN_ECHO_GUARD_MS)
     raw_started = _to_finite_float(speaking_started_at_ms)
     started = raw_started if raw_started is not None else 0.0
-    if started > 0:
+    if started > 0 and guard_ms > 0:
         now_f = _to_finite_float(now_ms)
         if now_f is None or now_f - started < guard_ms:
             return {"cut": False, "send_cancel": False, "reason": "echo_guard"}
-    if not cancel_allowed:
+    if cancel_allowed is not True:
         return {"cut": False, "send_cancel": False, "reason": "budget_exhausted"}
     return {"cut": True, "send_cancel": True, "reason": "speech_started"}
 
@@ -103,6 +103,7 @@ class XaiRealtimeAdapter:
         self.max_v2v_samples = max_v2v_samples
         self.utterance_seq = 0
         self.utterance_id: Optional[str] = None
+        self._utterance_is_synthetic = False
         self.speaking_started_at_ms: Optional[float] = None
         self.speech_end_ms: Optional[float] = None
         self.announced = False
@@ -164,6 +165,7 @@ class XaiRealtimeAdapter:
             self._end_utterance()
         else:
             self.utterance_id = None
+            self._utterance_is_synthetic = False
             self.speaking_started_at_ms = None
 
     def _stt_latency(self) -> int:
@@ -181,6 +183,7 @@ class XaiRealtimeAdapter:
     def _end_utterance(self) -> None:
         uid = self.utterance_id
         self.utterance_id = None
+        self._utterance_is_synthetic = False
         self.speaking_started_at_ms = None
         if uid:
             self.emit({"type": "tts.end", "utterance_id": uid})
@@ -243,10 +246,18 @@ class XaiRealtimeAdapter:
                     self._end_utterance()
                 if self.utterance_id is None:
                     self.utterance_seq += 1
-                    self.utterance_id = rid or f"utt-{self.utterance_seq}"
+                    uid = rid or f"utt-{self.utterance_seq}"
                     now = self._now_ms()
+                    self.utterance_id = uid
+                    self._utterance_is_synthetic = rid is None
                     self.speaking_started_at_ms = now
-                    self.emit({"type": "tts.start", "utterance_id": self.utterance_id})
+                    try:
+                        self.emit({"type": "tts.start", "utterance_id": uid})
+                    except Exception:
+                        self.utterance_id = None
+                        self._utterance_is_synthetic = False
+                        self.speaking_started_at_ms = None
+                        raise
                     start = _to_finite_float(self.speech_end_ms)
                     if self._await_first_audio and start is not None and now is not None:
                         delta = now - start
@@ -259,9 +270,14 @@ class XaiRealtimeAdapter:
         elif t in ("response.done", "response.cancelled"):
             rid = _extract_response_id(msg)
             if rid is not None:
-                if self.utterance_id is not None and rid != self.utterance_id:
-                    self._forget_cancelled(rid)
-                elif self.utterance_id is None:
+                is_known_cancelled = (
+                    rid == self._cancelled_response_id or rid in self._recent_cancelled_ids
+                )
+                matches_active = self.utterance_id is not None and (
+                    rid == self.utterance_id
+                    or (self._utterance_is_synthetic and not is_known_cancelled)
+                )
+                if not matches_active:
                     self._forget_cancelled(rid)
                 else:
                     self.speech_end_ms = None
