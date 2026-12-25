@@ -537,7 +537,9 @@ export class VoiceTransportController {
     this.speaker =
       deps.speaker ??
       new LiveSpeakerGain(readStoredVolume(getSafeLocalStorage()));
-    this.requestedMode = deps.pipelineMode ?? "xai_realtime";
+    this.requestedMode = isValidPipelineMode(deps.pipelineMode)
+      ? deps.pipelineMode
+      : "xai_realtime";
     this.activeMode = this.requestedMode;
     this.activeTransport = transportForPipelineMode(this.requestedMode);
     this.currentPipecatWsUrl = sanitizePipecatWsUrl(deps.pipecatWsUrl, DEFAULT_PIPECAT_WS_URL);
@@ -633,11 +635,8 @@ export class VoiceTransportController {
           });
         },
         onPipelineMode: (serverMode) => {
-          if (this.pipecatSession !== session) return;
-          if (
-            this.activeTransport === "pipecat" &&
-            serverMode !== this.requestedMode
-          ) {
+          if (this.pipecatSession !== session || this.activeTransport !== "pipecat") return;
+          if (!isValidPipelineMode(serverMode) || serverMode !== this.requestedMode) {
             return;
           }
           this.activeMode = serverMode;
@@ -880,6 +879,11 @@ export class VoiceTransportController {
       } else if (gen === this.startGeneration && !xai.isActive) {
         this.wantActive = false;
       }
+    } catch (err) {
+      if (gen === this.startGeneration && !this.isActive) {
+        this.wantActive = false;
+      }
+      throw err;
     } finally {
       if (this.startInFlightGen === gen) {
         this.startInFlightGen = null;
@@ -898,12 +902,13 @@ export class VoiceTransportController {
 
   setMuted(next: boolean): void {
     if (!this.isActive) return;
+    const muted = Boolean(next);
     if (this.activeTransport === "pipecat") {
-      this.pipecatMuted = next;
-      this.pipecatSession?.setMuted(next);
+      this.pipecatMuted = muted;
+      this.pipecatSession?.setMuted(muted);
       return;
     }
-    this.xaiSession?.setMuted?.(next);
+    this.xaiSession?.setMuted?.(muted);
   }
 
   toggleMute(): void {
@@ -947,7 +952,7 @@ export class VoiceTransportController {
       return this.xaiSession.attachImageContext(jpegBase64, caption);
     }
     void jpegBase64;
-    const trimmed = caption?.trim();
+    const trimmed = typeof caption === "string" ? caption.trim() : "";
     if (trimmed) {
       const captionSent = this.sendText(`(Attached image) ${trimmed}`);
       if (!captionSent) {
@@ -971,6 +976,11 @@ export class VoiceTransportController {
   }
 
   end(notice?: string): void {
+    if (this.disposed) return;
+    this.endInternal(notice);
+  }
+
+  private endInternal(notice?: string): void {
     this.startGeneration += 1;
     this.wantActive = false;
     this.pipecatMuted = false;
@@ -1000,7 +1010,7 @@ export class VoiceTransportController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.end();
+    this.endInternal();
     this.pipecatSession = null;
     this.xaiSession = null;
     try {
@@ -1022,7 +1032,7 @@ export class VoiceTransportController {
    *   transport cleanly and reconnects if a session was active.
    */
   async setPipelineMode(next: PipelineMode): Promise<VoiceTransportResolution> {
-    if (this.disposed) return this.resolution;
+    if (this.disposed || !isValidPipelineMode(next)) return this.resolution;
     const wasActive = this.isActive;
     const wasActiveOrStarting = wasActive || (this.wantActive && this.isStarting);
     const prevTransport = this.activeTransport;
@@ -1063,18 +1073,23 @@ export class VoiceTransportController {
     if (valid === this.currentPipecatWsUrl) {
       return this.currentPipecatWsUrl;
     }
+    const onPipecat = this.activeTransport === "pipecat";
     const wasActiveOnPipecat =
-      this.activeTransport === "pipecat" &&
+      onPipecat &&
       (Boolean(this.pipecatSession?.isActive) || (this.wantActive && this.isStarting));
-    this.startGeneration += 1;
-    this.pipecatMuted = false;
-    this.setNegotiatedWireSampleRate(null);
+    if (onPipecat) {
+      this.startGeneration += 1;
+      this.pipecatMuted = false;
+      this.setNegotiatedWireSampleRate(null);
+    }
     if (this.pipecatSession) {
       const oldSession = this.pipecatSession;
       this.pipecatSession = null;
       oldSession.stop();
     }
-    releaseLiveVoiceOccupancy(this.occupancyOwner);
+    if (onPipecat) {
+      releaseLiveVoiceOccupancy(this.occupancyOwner);
+    }
     this.currentPipecatWsUrl = valid;
     if (wasActiveOnPipecat) {
       await this.start();
@@ -1096,24 +1111,31 @@ export class VoiceTransportController {
     if (valid === this.currentWireSampleRate) {
       return this.currentWireSampleRate;
     }
+    const onPipecat = this.activeTransport === "pipecat";
     const isLivePipecat =
-      this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+      onPipecat && Boolean(this.pipecatSession?.isActive);
     const wasActiveOnPipecat =
-      this.activeTransport === "pipecat" &&
+      onPipecat &&
       (isLivePipecat || (this.wantActive && this.isStarting));
-    this.setNegotiatedWireSampleRate(null);
+    if (onPipecat) {
+      this.setNegotiatedWireSampleRate(null);
+    }
     this.currentWireSampleRate = valid;
     if (isLivePipecat && this.pipecatSession?.setWireSampleRate?.(valid)) {
       return this.currentWireSampleRate;
     }
-    this.startGeneration += 1;
-    this.pipecatMuted = false;
+    if (onPipecat) {
+      this.startGeneration += 1;
+      this.pipecatMuted = false;
+    }
     if (this.pipecatSession) {
       const oldSession = this.pipecatSession;
       this.pipecatSession = null;
       oldSession.stop();
     }
-    releaseLiveVoiceOccupancy(this.occupancyOwner);
+    if (onPipecat) {
+      releaseLiveVoiceOccupancy(this.occupancyOwner);
+    }
     if (wasActiveOnPipecat) {
       await this.start();
     }

@@ -8704,4 +8704,185 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
     assert.ok(removedEvents.includes("error"));
     assert.ok(removedEvents.includes("close"));
   });
+
+  it("validates runtime pipelineMode, guards non-string caption, coerces setMuted, and suppresses end(notice) after dispose (cycle 661)", async () => {
+    const notices: string[] = [];
+    const mutedCalls: boolean[] = [];
+    let pipecatActive = false;
+
+    const ctrl = new VoiceTransportController(
+      { onNotice: (msg) => notices.push(msg) },
+      {
+        pipelineMode: "invalid_mode" as unknown as PipelineMode,
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        createPipecatSession: () => ({
+          get isActive() { return pipecatActive; },
+          get mode() { return "pipecat" as const; },
+          get currentPhase() { return pipecatActive ? "listening" as const : "off" as const; },
+          async start() { pipecatActive = true; return true; },
+          stop() { pipecatActive = false; },
+          setMuted(next: boolean) { mutedCalls.push(next); },
+          sendText() { return true; },
+          setPipelineMode() { return true; },
+          sendBargeIn() { return null; },
+        }),
+      },
+    );
+
+    // Invalid constructor pipelineMode falls back to xai_realtime
+    assert.equal(ctrl.resolution.requestedMode, "xai_realtime");
+    assert.equal(ctrl.resolution.activeMode, "xai_realtime");
+    assert.equal(ctrl.transport, "xai_realtime");
+
+    // Invalid runtime setPipelineMode is ignored without corrupting state
+    const badRes = await ctrl.setPipelineMode("bogus" as unknown as PipelineMode);
+    assert.equal(badRes.requestedMode, "xai_realtime");
+    assert.equal(badRes.transport, "xai_realtime");
+
+    // Switch to pipecat, start, test boolean coercion on setMuted & non-string caption on attachImageContext
+    await ctrl.setPipelineMode("pipecat");
+    await ctrl.start();
+    ctrl.setMuted(1 as unknown as boolean);
+    ctrl.setMuted(0 as unknown as boolean);
+    assert.deepEqual(mutedCalls, [true, false]);
+
+    const imgRes = ctrl.attachImageContext("abc", 12345 as unknown as string);
+    assert.equal(imgRes.native, false);
+    assert.equal(imgRes.captionSent, false);
+
+    // end(notice) after dispose() must be a silent no-op
+    ctrl.dispose();
+    ctrl.end("should-not-fire");
+    assert.deepEqual(notices, []);
+  });
+
+  it("ignores late Pipecat onPipelineMode after switching to xai_realtime and clears wantActive when start() rejects (cycle 661)", async () => {
+    let pipecatHandlers: PipecatSessionHandlers | null = null;
+    let pipecatActive = false;
+    let xaiActive = false;
+    let shouldRejectXai = false;
+    const resolutions: VoiceTransportResolution[] = [];
+
+    const ctrl = new VoiceTransportController(
+      { onTransportChange: (r) => resolutions.push({ ...r }) },
+      {
+        pipelineMode: "pipecat",
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        createPipecatSession: (handlers) => {
+          pipecatHandlers = handlers;
+          return {
+            get isActive() { return pipecatActive; },
+            get mode() { return "pipecat" as const; },
+            get currentPhase() { return pipecatActive ? "listening" as const : "off" as const; },
+            async start() { pipecatActive = true; return true; },
+            stop() { pipecatActive = false; },
+            setMuted() {},
+            sendText() { return true; },
+            setPipelineMode() { return true; },
+            sendBargeIn() { return null; },
+          };
+        },
+        createXaiSession: () => ({
+          speaker: new LiveSpeakerGain(1),
+          get isActive() { return xaiActive; },
+          get lastTranscript() { return ""; },
+          async pressMic() {},
+          async start() {
+            if (shouldRejectXai) throw new Error("xai boom");
+            xaiActive = true;
+          },
+          end() { xaiActive = false; },
+          toggleMute() {},
+          sendText() { return true; },
+          attachImageContext() { return { native: true, note: "ok" }; },
+        }),
+      },
+    );
+
+    await ctrl.start();
+    assert.equal(ctrl.transport, "pipecat");
+
+    // Switch to xai_realtime; pipecatSession stays cached but stopped
+    await ctrl.setPipelineMode("xai_realtime");
+    assert.equal(ctrl.transport, "xai_realtime");
+    assert.equal(ctrl.mode, "xai_realtime");
+    const countBeforeLateAck = resolutions.length;
+
+    // Late onPipelineMode from the inactive Pipecat session must be ignored
+    pipecatHandlers!.onPipelineMode?.("pipecat");
+    pipecatHandlers!.onPipelineMode?.("invalid" as unknown as PipelineMode);
+    assert.equal(ctrl.mode, "xai_realtime");
+    assert.equal(ctrl.transport, "xai_realtime");
+    assert.equal(resolutions.length, countBeforeLateAck);
+
+    // Rejected start() clears wantActive so subsequent setPipelineMode does not auto-start
+    ctrl.end();
+    shouldRejectXai = true;
+    await assert.rejects(() => ctrl.start(), /xai boom/);
+    shouldRejectXai = false;
+    await ctrl.setPipelineMode("pipecat");
+    assert.equal(ctrl.isActive, false, "setPipelineMode after rejected start() must not auto-start");
+
+    ctrl.dispose();
+  });
+
+  it("preserves in-flight xai_realtime start generation when setPipecatWsUrl or setWireSampleRate runs (cycle 661)", async () => {
+    let releaseXaiStart!: () => void;
+    let xaiActive = false;
+    let xaiStartCount = 0;
+    let pipecatStartCount = 0;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "xai_realtime",
+        mintSecret: async () => ({ ok: true, value: "tok", expiresAt: 0 }),
+        createPipecatSession: () => ({
+          get isActive() { return false; },
+          get mode() { return "pipecat" as const; },
+          get currentPhase() { return "off" as const; },
+          async start() { pipecatStartCount += 1; return false; },
+          stop() {},
+          setMuted() {},
+          sendText() { return false; },
+          setPipelineMode() { return true; },
+          sendBargeIn() { return null; },
+        }),
+        createXaiSession: () => ({
+          speaker: new LiveSpeakerGain(1),
+          get isActive() { return xaiActive; },
+          get lastTranscript() { return ""; },
+          async pressMic() {},
+          async start() {
+            xaiStartCount += 1;
+            await new Promise<void>((resolve) => { releaseXaiStart = resolve; });
+            // Simulate start failing without activating
+            xaiActive = false;
+          },
+          end() { xaiActive = false; },
+          toggleMute() {},
+          sendText() { return false; },
+          attachImageContext() { return { native: false, note: "off" }; },
+        }),
+      },
+    );
+
+    const startPromise = ctrl.start();
+    assert.equal(xaiStartCount, 1);
+
+    // Updating Pipecat-only settings while xai_realtime start is in flight must not clobber startGeneration
+    await ctrl.setPipecatWsUrl("ws://127.0.0.1:9123/ws");
+    await ctrl.setWireSampleRate(8_000);
+    assert.equal(ctrl.pipecatWsUrl, "ws://127.0.0.1:9123/ws");
+    assert.equal(ctrl.wireSampleRate, 8_000);
+    assert.equal(pipecatStartCount, 0);
+
+    // Complete the failed xai start; because startGeneration was preserved, wantActive is cleared
+    releaseXaiStart();
+    await startPromise;
+    await ctrl.setPipelineMode("pipecat");
+    assert.equal(pipecatStartCount, 0, "wantActive must have been cleared when xai start finished inactive");
+
+    ctrl.dispose();
+  });
 });
