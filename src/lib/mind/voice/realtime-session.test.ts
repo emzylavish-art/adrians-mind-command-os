@@ -622,4 +622,94 @@ describe("RealtimeVoiceSession", () => {
       else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
     }
   });
+
+  it("stopCapture() tears down nodes, tracks, and AudioContext before firing onLevel(0) so re-entrant startCapture() is not clobbered", async () => {
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevRaf = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+    const prevCancelRaf = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+
+    const tracks: Array<{ stopped: boolean; stop: () => void }> = [];
+    const contexts: Array<{ closed: boolean; close: () => Promise<void> }> = [];
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => {
+            const track = {
+              stopped: false,
+              stop() { this.stopped = true; },
+            };
+            tracks.push(track);
+            return { getTracks: () => [track] };
+          },
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class TrackingAudioContext {
+        state = "running";
+        destination = {};
+        closed = false;
+        constructor() { contexts.push(this); }
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+        createAnalyser() { return { fftSize: 2048, getByteTimeDomainData() {}, disconnect() {} }; }
+        createScriptProcessor() { return { onaudioprocess: null, connect() {}, disconnect() {} }; }
+        close() {
+          this.closed = true;
+          this.state = "closed";
+          return Promise.resolve();
+        }
+      },
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 1 });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
+
+    try {
+      let restarted: Promise<void> | null = null;
+      let sawOldReleasedInOnLevel = false;
+      const session = new RealtimeVoiceSession(
+        {
+          onLevel: (lvl) => {
+            if (lvl === 0 && !restarted && tracks.length === 1) {
+              sawOldReleasedInOnLevel = tracks[0]!.stopped && contexts[0]!.closed;
+              restarted = session.startCapture();
+            }
+          },
+        },
+        new SharedAudioOutput(),
+        () => {
+          const ws = new FakeSocket();
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await session.startCapture();
+      assert.equal(tracks.length, 1);
+
+      session.stopCapture();
+      assert.equal(sawOldReleasedInOnLevel, true);
+      assert.ok(restarted);
+      await restarted;
+      assert.equal(tracks.length, 2);
+      assert.equal(session.isCapturing, true);
+      assert.equal(tracks[0]!.stopped, true);
+      assert.equal(contexts[0]!.closed, true);
+      assert.equal(tracks[1]!.stopped, false);
+      assert.equal(contexts[1]!.closed, false);
+
+      session.close();
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (prevRaf) Object.defineProperty(globalThis, "requestAnimationFrame", prevRaf);
+      else delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+      if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
+      else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    }
+  });
 });

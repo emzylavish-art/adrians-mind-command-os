@@ -63,8 +63,38 @@ export class SharedAudioOutput {
     }
   }
 
+  private clearDeadContextState() {
+    this.generation++;
+    this.nextStartTime = 0;
+    this.ctx = null;
+    const staleSources = [...this.sources];
+    this.sources = [];
+    const finishers = [...this.sourceFinishers.values()];
+    this.sourceFinishers.clear();
+    for (const source of staleSources) {
+      try {
+        source.onended = null;
+        source.stop();
+      } catch {
+        /* already stopped */
+      }
+      try {
+        source.disconnect?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.playing = Boolean(this.htmlAudio);
+    for (const finish of finishers) {
+      finish();
+    }
+  }
+
   private ensureCtx(sampleRate: number) {
     if (this.ctx && this.ctx.state !== "closed") return this.ctx;
+    if (this.ctx) {
+      this.clearDeadContextState();
+    }
     const Ctx = (globalThis as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
       ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) throw new Error("This browser has no audio output.");
@@ -107,9 +137,9 @@ export class SharedAudioOutput {
     if (sampleCount <= 0) return;
 
     this.stopped = false;
-    const myGen = this.generation;
     const sampleRate = normalizeSampleRate(format);
     const ctx = this.ensureCtx(sampleRate);
+    const myGen = this.generation;
     if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
     if (this.stopped || myGen !== this.generation) return;
 
@@ -153,7 +183,7 @@ export class SharedAudioOutput {
         }
         const now = (ctx as { currentTime?: unknown }).currentTime;
         if (typeof now === "number" && Number.isFinite(now)) {
-          const startAt = Math.max(now, this.nextStartTime);
+          const startAt = Math.max(0, now, this.nextStartTime);
           const rawDur = (buffer as { duration?: unknown }).duration;
           const duration =
             typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0

@@ -4635,3 +4635,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.78 s** (38 suites, 0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 469.7 ms, `pipecat_ws`: 11.3 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 83.3 ms).
 - **Honest scope note**: Cycle 621 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35.8% < 90%; not pushed).
+
+### Cycle 622 — `SharedAudioOutput` Closed-Context Recovery & `RealtimeVoiceSession.stopCapture()` Re-Entrant Teardown Order (2026-12-25)
+- **Changes**:
+  - `src/lib/mind/voice/audio-output.ts`:
+    - Added `clearDeadContextState()` invoked by `ensureCtx()` when replacing an externally closed `AudioContext` (`state === "closed"`): increments `generation`, resets `nextStartTime = 0`, stops/disconnects and drains stale `sources`, invokes stale `sourceFinishers` so pending `playPcm16` promises resolve without firing `onEnded`, and updates `playing = Boolean(this.htmlAudio)` before creating the replacement `AudioContext`.
+    - Captured `myGen = this.generation` after `this.ensureCtx(sampleRate)` in `playPcm16()` and clamped `startAt = Math.max(0, now, this.nextStartTime)`.
+  - `src/lib/mind/voice/realtime-session.ts`:
+    - Reordered `stopCapture()` so `ScriptProcessorNode`, `AnalyserNode`, `MediaStreamAudioSourceNode`, media tracks, and `AudioContext` are all released before calling `interruptPlayback()`, `handlers.onLevel?.(0)`, and `handlers.onStatus?.("idle")`, preventing a re-entrant `startCapture()` inside `onLevel(0)` from having its freshly acquired resources clobbered by the outer `stopCapture()`.
+- **Tests & verification**:
+  - Added 2 regression tests in `src/lib/mind/voice/audio-output.test.ts` and `src/lib/mind/voice/realtime-session.test.ts` (cycle 622).
+  - `node --experimental-strip-types --test src/lib/mind/voice/audio-output.test.ts src/lib/mind/voice/realtime-session.test.ts`: **27/27 passed in 0.66 s** (2 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **228/228 passed in 0.82 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 13.36 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 379.0 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 46.8 ms).
+- **Honest scope note**: Cycle 622 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35.9% < 90%; not pushed).

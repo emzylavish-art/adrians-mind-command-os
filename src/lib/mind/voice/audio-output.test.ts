@@ -444,4 +444,73 @@ describe("SharedAudioOutput", () => {
       g.AudioContext = prevCtx;
     }
   });
+
+  it("ensureCtx() resets nextStartTime and resolves stale sources when replacing an externally closed AudioContext", async () => {
+    const contexts: Array<{ state: string; currentTime: number }> = [];
+    const startedAt: number[] = [];
+    const sources: Array<{ onended: (() => void) | null; stopped: boolean; disconnected: boolean }> = [];
+    const FakeCtx = class {
+      state = "running";
+      destination = {};
+      currentTime: number;
+      constructor() {
+        this.currentTime = contexts.length === 0 ? 10.0 : 0;
+        contexts.push(this);
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          stopped: false,
+          disconnected: false,
+          connect() {},
+          disconnect() { this.disconnected = true; },
+          start(when?: number) { startedAt.push(when ?? 0); },
+          stop() { this.stopped = true; },
+        };
+        sources.push(src);
+        return src;
+      }
+      close() {
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    };
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      let endedCalls = 0;
+      out.setEndedListener(() => { endedCalls++; });
+      const chunk = new Uint8Array(2400 * 2); // 0.1 s at 24 kHz
+      const p1 = out.playPcm16(chunk, { sampleRate: 24000 });
+      await Promise.resolve();
+      assert.equal(contexts.length, 1);
+      assert.ok(Math.abs((startedAt[0] ?? -1) - 10.0) < 1e-6);
+
+      // Simulate external AudioContext closure (e.g. OS audio device reset) without calling dispose().
+      contexts[0]!.state = "closed";
+
+      const p2 = out.playPcm16(chunk, { sampleRate: 24000 });
+      await p1; // stale source promise from dead context must resolve immediately
+      assert.equal(contexts.length, 2);
+      assert.equal(sources[0]!.stopped, true);
+      assert.equal(sources[0]!.disconnected, true);
+      assert.equal(endedCalls, 0);
+      // Fresh context schedules at 0, not stuck on old context's 10.1 timeline.
+      assert.ok(Math.abs((startedAt[1] ?? -1) - 0) < 1e-6);
+      assert.equal(out.isPlaying, true);
+
+      sources[1]!.onended?.();
+      await p2;
+      assert.equal(out.isPlaying, false);
+      assert.equal(endedCalls, 1);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
 });

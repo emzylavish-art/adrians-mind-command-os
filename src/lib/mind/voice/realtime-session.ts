@@ -534,8 +534,6 @@ export class RealtimeVoiceSession {
     this.capturing = false;
     if (this.levelRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.levelRaf);
     this.levelRaf = 0;
-    safeCall(() => this.handlers.onLevel?.(0));
-    this.interruptPlayback();
     const processor = this.processor;
     const analyser = this.analyser;
     const source = this.source;
@@ -558,6 +556,8 @@ export class RealtimeVoiceSession {
     const audioCtx = this.audioCtx;
     this.audioCtx = null;
     safeCloseAudioContext(audioCtx);
+    this.interruptPlayback();
+    safeCall(() => this.handlers.onLevel?.(0));
     safeCall(() => this.handlers.onStatus?.("idle"));
   }
 
