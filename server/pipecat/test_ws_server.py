@@ -4312,6 +4312,7 @@ def test_cycle618_acoustic_bargein_stamps_session_epoch_and_audio_out_cuts_on_ca
         assert wired_abi._get_session_epoch() == 0
         ec = next(p for p in procs if type(p).__name__ == "EchoCancelIn")
         aout = next(p for p in procs if type(p).__name__ == "AudioFrameOut")
+        ec.ref.clock = lambda: 1000.0
         ec.ref.write(b"\x10\x00" * 320, 16000)
         assert len(ec.ref.segs) == 1
         aout._on_frame(CancelFrame())

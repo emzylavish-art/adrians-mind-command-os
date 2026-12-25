@@ -390,3 +390,60 @@ def test_cycle_651_standalone_vad_and_v2v_probe_guards(
     assert payload["probe"] == "v2v_budget"
     assert payload["status"] == "FAIL"
     assert "RuntimeError: adapter exploded" in payload["error"]
+
+
+def test_cycle654_fixture_builders_bounds_and_path_guards(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    """Cycle 654: make_gap_fixtures and make_synth_pause_clip enforce bounds, path types, and CLI errors."""
+    import importlib.util
+    import types
+    import numpy as np
+
+    # 1. make_gap_fixtures guards
+    mg = _load("make_gap_fixtures")
+    src = tmp_path / "clip.pcm"
+    src.write_bytes(b"\x00\x01" * (mg.MIN_FRAMES * (mg.FRAME_BYTES // 2)))
+
+    with pytest.raises(ValueError, match="src_path"):
+        mg.build_gap_fixtures(None, tmp_path / "out")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="src_path"):
+        mg.build_gap_fixtures("   ", tmp_path / "out")
+    with pytest.raises(ValueError, match="out_dir"):
+        mg.build_gap_fixtures(src, 123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="iterable"):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms=120)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms=(mg.MAX_GAP_MS + 20,))
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms=tuple(20 * (i + 1) for i in range(mg.MAX_GAPS + 1)))
+    with pytest.raises(ValueError, match="duplicate gap_ms"):
+        mg.build_gap_fixtures(src, tmp_path / "out", gaps_ms=(120, 120))
+    # CLI extra args returns exit code 2
+    assert mg.main(["dir1", "dir2"]) == 2
+    assert "usage:" in capsys.readouterr().err
+
+    # 2. make_synth_pause_clip guards
+    clip_script = ROOT / "scripts" / "voice" / "make_synth_pause_clip.py"
+    spec = importlib.util.spec_from_file_location("_test_make_synth_pause_clip_c654", clip_script)
+    assert spec is not None and spec.loader is not None
+    mc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mc)
+
+    with pytest.raises(ValueError, match="out of range"):
+        mc.silence(mc.MAX_SILENCE_MS + 1.0)
+    with pytest.raises(ValueError, match="out of range"):
+        mc.silence(10.0, target_sr=mc.MAX_SAMPLE_RATE + 1)
+
+    class _Voice:
+        def __init__(self, chunks):
+            self._chunks = chunks
+
+        def synthesize(self, text):
+            return self._chunks
+
+    with pytest.raises(ValueError, match="out of range"):
+        mc.speak(_Voice([types.SimpleNamespace(sample_rate=mc.MAX_SAMPLE_RATE + 1, audio_int16_bytes=b"\x01\x00")]), "hi")
+    with pytest.raises(ValueError, match="exceeds maximum"):
+        big = b"\x01\x00" * ((mc.MAX_PCM_BYTES // 2) + 1)
+        mc.speak(_Voice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=big)]), "hi")
+    with pytest.raises(ValueError, match="out_path"):
+        mc.build_synth_pause_clip(None, voice=_Voice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=np.array([1, 2], dtype=np.int16).tobytes())]))  # type: ignore[arg-type]

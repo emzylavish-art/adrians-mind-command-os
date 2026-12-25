@@ -29,6 +29,8 @@ def main() -> int:
     url = f"{base}/v1/models"
     try:
         status, t_models, snippet = timed_http("GET", url, headers=auth_headers())
+        if isinstance(status, bool) or not isinstance(status, int) or not (100 <= status <= 599):
+            raise ValueError(f"invalid HTTP status: {status!r}")
         if not _is_finite_number(t_models) or t_models < 0:
             raise ValueError(f"invalid auth RTT measurement: {t_models!r}")
     except Exception as e:

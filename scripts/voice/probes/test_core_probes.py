@@ -661,3 +661,15 @@ def test_cycle653_core_probe_url_timeout_and_bargein_bounds(monkeypatch, capsys)
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "FAIL"
     assert "RuntimeError: boom" in out["error"]
+
+
+def test_cycle654_stt_and_tts_probe_reject_invalid_http_status(monkeypatch, capsys):
+    """Cycle 654: stt_probe and tts_probe reject bool, non-int, and out-of-range HTTP status codes cleanly."""
+    monkeypatch.setenv(_common.KEY_ENV, "xai-cycle654-test-key")
+    for mod in (stt_probe, tts_probe):
+        for bad_status in (True, "200", None, 99, 600, object()):
+            monkeypatch.setattr(mod, "timed_http", lambda *a, _s=bad_status, **kw: (_s, 12.5, "ok"))
+            assert mod.main() == 1
+            out = json.loads(capsys.readouterr().out)
+            assert out["status"] == "FAIL"
+            assert "invalid HTTP status" in out["error"]

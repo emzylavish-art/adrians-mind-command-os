@@ -17,6 +17,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Sequence
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server"
@@ -34,7 +35,11 @@ EXPECT_MODE = {"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"}
 
 
 def _load(mode: str, path: Path | str):
+    if not isinstance(mode, str) or not mode.strip():
+        raise ValueError(f"mode must be a non-empty str, got {mode!r}")
     if isinstance(path, str):
+        if not path.strip():
+            raise ValueError(f"mode {mode!r} path must not be empty")
         path = Path(path)
     elif not isinstance(path, Path):
         raise ValueError(f"mode {mode!r} path must be a Path or str, got {type(path).__name__}")
@@ -134,10 +139,14 @@ def run(modes: list[str]) -> dict:
     return {"ok": bool(results) and all(v["ok"] is True for v in results.values()), "modes": results}
 
 
-if __name__ == "__main__":
+def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=sorted(MODES), action="append")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     out = run(a.mode or list(MODES))
     print(json.dumps(out, indent=2, allow_nan=False))
-    sys.exit(0 if out["ok"] else 1)
+    return 0 if out["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

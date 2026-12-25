@@ -2146,3 +2146,27 @@ def test_cycle_648_mid_utterance_and_wire_switch_probe_guards(monkeypatch):
     assert ph["turn1_bleed_after_ack_bytes"] == 640
     assert ph["turn2_audio_bytes"] == 640
     assert ph["ok"] is False
+
+
+def test_cycle654_dry_construct_all_load_and_main_guards(monkeypatch, capsys):
+    """Cycle 654: dry_construct_all._load rejects blank mode/path and main() returns clean JSON + exit code."""
+    import json
+
+    dca = _load_mod("test_dca_cycle654", "scripts/voice/dry_construct_all.py")
+    with pytest.raises(ValueError, match="mode"):
+        dca._load("   ", dca.MODES["xai_realtime"])
+    with pytest.raises(ValueError, match="empty"):
+        dca._load("xai_realtime", "   ")
+
+    monkeypatch.setattr(dca, "run", lambda modes: {"ok": True, "modes": {m: {"ok": True, "mode": m, "ms": 1.0} for m in modes}})
+    rc = dca.main(["--mode", "xai_realtime"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert list(payload["modes"].keys()) == ["xai_realtime"]
+
+    monkeypatch.setattr(dca, "run", lambda modes: {"ok": False, "modes": {"xai_realtime": {"ok": False, "error": "boom", "ms": 1.0}}})
+    rc_fail = dca.main(["--mode", "xai_realtime"])
+    assert rc_fail == 1
+    payload_fail = json.loads(capsys.readouterr().out)
+    assert payload_fail["ok"] is False
