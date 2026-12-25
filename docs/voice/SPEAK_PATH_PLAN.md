@@ -5334,3 +5334,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test --test-name-pattern='createLatestWinsConfigLane|probePipecatWsHealth' src/lib/mind/voice-live/transport-selector.test.ts`: **5 passed** (3 suites, 0 failures, 0.79 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 402.6 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.3 ms).
 - **Honest scope note**: Cycle 690 verification ran locally on Node unit tests (including live `ws_server.py` health loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.7% < 90%; not pushed).
+
+### Cycle 691 — Harden Mic Stream Teardown/Resample/Context-State, Barge-In Input & Mic Probe Iterable/Options Guards (2026-12-25)
+- **Changes**:
+  - **Live mic stream (`src/lib/mind/voice-live/mic-stream.ts`)**:
+    - Wrapped `processor.onaudioprocess = null` in `try/catch` in both `stop()` and `startInternal()` catch cleanup so a throwing teardown setter cannot abort cleanup and leak active microphone tracks or `AudioContext`.
+    - Added `safeAudioContextState()`, `extractMediaTracks()` (supporting non-Array iterables), and `isTrackEnded()` (isolating hostile `readyState` getters), and aborted `startInternal()` cleanly with `InvalidStateError` if `AudioContext` is `"closed"` after `await ctx.resume()`.
+    - Bounded `audioCtx.sampleRate <= MAX_MIC_SAMPLE_RATE` in `onaudioprocess` and guarded `downsample()` against non-finite or `<= 0` `ratio` / `rawOutLen` so extreme sample rates cannot trigger 262,144-sample per-frame allocations.
+    - Wrapped `bufferToBase64()` `Uint8Array` view creation in `try/catch` so detached `ArrayBuffer` views return `""` safely.
+  - **Barge-in cutoff (`src/lib/mind/voice-live/barge-in.ts`)**:
+    - Isolated hostile property getters on `assistantPlaying`, `echoGuardMs`, `speakingStartedAtMs`, and `nowMs` so throwing getters fail closed (`idle` / default echo guard / `echo_guard`) instead of throwing synchronously.
+  - **Mic preflight probe (`src/lib/mind/voice-live/mic-probe.ts`)**:
+    - Updated `stopStreamTracks()` to iterate any iterable returned by `stream.getTracks()` (not only Arrays) and isolated hostile `options` getters (`signal`, `getUserMedia`, `enumerateDevices`) in `probeMicrophone()`.
+- **Tests & verification**:
+  - Added Cycle 691 unit tests in `src/lib/mind/voice-live/mic-stream.test.ts`, `src/lib/mind/voice-live/barge-in.test.ts`, and `src/lib/mind/voice-live/mic-probe.test.ts`.
+  - `node --test src/lib/mind/voice-live/mic-stream.test.ts src/lib/mind/voice-live/barge-in.test.ts src/lib/mind/voice-live/mic-probe.test.ts`: **25 passed** (3 suites, 0 failures, 0.14 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 552.1 ms, `pipecat_ws`: 13.6 ms, `whisper_loop`: 3.6 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 88.1 ms).
+- **Honest scope note**: Cycle 691 verification ran locally on Node unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.9% < 90%; not pushed).

@@ -238,4 +238,40 @@ it("isolates hostile device getters, Error subclasses, AbortSignal getters, and 
     });
     assert.deepEqual(res, { ok: true });
   });
+
+  it("stops tracks returned as non-Array iterables and isolates hostile options getters (Cycle 691)", async () => {
+    let stopped = 0;
+    const track = {
+      stop() {
+        stopped += 1;
+      },
+    } as unknown as MediaStreamTrack;
+    const iterableStream = {
+      getTracks: () => new Set([track]),
+    } as unknown as MediaStream;
+
+    const okRes = await probeMicrophone({
+      enumerateDevices: async () => [{ kind: "audioinput" } as MediaDeviceInfo],
+      getUserMedia: async () => iterableStream,
+    });
+    assert.deepEqual(okRes, { ok: true });
+    assert.equal(stopped, 1);
+
+    const hostileOptions = {
+      get signal(): AbortSignal {
+        throw new Error("signal option boom");
+      },
+      get getUserMedia(): (constraints: MediaStreamConstraints) => Promise<MediaStream> {
+        throw new Error("gum option boom");
+      },
+      get enumerateDevices(): () => Promise<MediaDeviceInfo[]> {
+        throw new Error("enum option boom");
+      },
+    };
+    const fallbackRes = await probeMicrophone(hostileOptions);
+    assert.equal(fallbackRes.ok, false);
+    if (!fallbackRes.ok) {
+      assert.ok(["unavailable", "no_device"].includes(fallbackRes.code));
+    }
+  });
 });

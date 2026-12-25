@@ -46,7 +46,10 @@ function downsample(input: Float32Array, fromRate: number, toRate: number): Floa
   }
   if (fromRate === toRate) return input;
   const ratio = fromRate / toRate;
-  const outLen = Math.min(MAX_DOWNSAMPLE_OUTPUT_SAMPLES, Math.max(1, Math.floor(input.length / ratio)));
+  if (!Number.isFinite(ratio) || ratio <= 0) return input;
+  const rawOutLen = Math.floor(input.length / ratio);
+  if (!Number.isFinite(rawOutLen) || rawOutLen <= 0) return input;
+  const outLen = Math.min(MAX_DOWNSAMPLE_OUTPUT_SAMPLES, Math.max(1, rawOutLen));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const idx = Math.floor(i * ratio);
@@ -63,6 +66,36 @@ function safeGetDefaultGetUserMedia(): typeof navigator.mediaDevices.getUserMedi
     return mediaDevices.getUserMedia.bind(mediaDevices);
   } catch {
     return undefined;
+  }
+}
+
+function safeAudioContextState(ctx: AudioContext | null | undefined): AudioContextState | "unknown" {
+  if (!ctx) return "closed";
+  try {
+    return ctx.state;
+  } catch {
+    return "unknown";
+  }
+}
+
+function extractMediaTracks(media: MediaStream | null | undefined): MediaStreamTrack[] {
+  if (!media || typeof media !== "object") return [];
+  try {
+    if (typeof media.getTracks !== "function") return [];
+    const raw = media.getTracks();
+    if (!raw || typeof raw[Symbol.iterator] !== "function") return [];
+    return Array.from(raw);
+  } catch {
+    return [];
+  }
+}
+
+function isTrackEnded(track: MediaStreamTrack | null | undefined): boolean {
+  if (!track) return false;
+  try {
+    return track.readyState === "ended";
+  } catch {
+    return false;
   }
 }
 
@@ -209,9 +242,8 @@ export class LiveMicStream {
       if (!media || typeof media !== "object") {
         throw Object.assign(new Error("Microphone stream unavailable."), { name: "NotReadableError" });
       }
-      const rawTracks = typeof media.getTracks === "function" ? media.getTracks() : [];
-      const tracks = Array.isArray(rawTracks) ? rawTracks : [];
-      if (tracks.length > 0 && tracks.every((t) => t?.readyState === "ended")) {
+      const tracks = extractMediaTracks(media);
+      if (tracks.length > 0 && tracks.every((t) => isTrackEnded(t))) {
         throw Object.assign(new Error("Microphone track already ended."), { name: "NotReadableError" });
       }
 
@@ -220,7 +252,7 @@ export class LiveMicStream {
         (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) throw new Error("This browser has no AudioContext.");
       ctx = new Ctx();
-      if (ctx.state === "suspended") {
+      if (safeAudioContextState(ctx) === "suspended") {
         try {
           await ctx.resume();
         } catch {
@@ -235,7 +267,13 @@ export class LiveMicStream {
         return;
       }
 
-      if (tracks.length > 0 && tracks.every((t) => t?.readyState === "ended")) {
+      if (safeAudioContextState(ctx) === "closed") {
+        throw Object.assign(new Error("AudioContext closed before microphone capture started."), {
+          name: "InvalidStateError",
+        });
+      }
+
+      if (tracks.length > 0 && tracks.every((t) => isTrackEnded(t))) {
         throw Object.assign(new Error("Microphone track ended before capture started."), { name: "NotReadableError" });
       }
 
@@ -262,7 +300,12 @@ export class LiveMicStream {
         let fromRate = this.sampleRate;
         try {
           const rawRate = this.audioCtx?.sampleRate;
-          if (typeof rawRate === "number" && Number.isFinite(rawRate) && rawRate > 0) {
+          if (
+            typeof rawRate === "number" &&
+            Number.isFinite(rawRate) &&
+            rawRate > 0 &&
+            rawRate <= MAX_MIC_SAMPLE_RATE
+          ) {
             fromRate = rawRate;
           }
         } catch {
@@ -321,7 +364,11 @@ export class LiveMicStream {
     } catch (err) {
       for (const cleanup of trackCleanups) cleanup();
       if (processor) {
-        processor.onaudioprocess = null;
+        try {
+          processor.onaudioprocess = null;
+        } catch {
+          /* ignore */
+        }
         try {
           processor.disconnect();
         } catch {
@@ -366,13 +413,18 @@ export class LiveMicStream {
     for (const cleanup of cleanups) cleanup();
 
     if (this.processor) {
-      this.processor.onaudioprocess = null;
+      const proc = this.processor;
+      this.processor = null;
       try {
-        this.processor.disconnect();
+        proc.onaudioprocess = null;
       } catch {
         /* ignore */
       }
-      this.processor = null;
+      try {
+        proc.disconnect();
+      } catch {
+        /* ignore */
+      }
     }
     if (this.source) {
       try {
@@ -405,11 +457,15 @@ export class LiveMicStream {
 
 export function bufferToBase64(buffer: ArrayBuffer): string {
   let bytes: Uint8Array;
-  if (buffer instanceof ArrayBuffer) {
-    bytes = new Uint8Array(buffer);
-  } else if (ArrayBuffer.isView(buffer)) {
-    bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  } else {
+  try {
+    if (buffer instanceof ArrayBuffer) {
+      bytes = new Uint8Array(buffer);
+    } else if (ArrayBuffer.isView(buffer)) {
+      bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    } else {
+      return "";
+    }
+  } catch {
     return "";
   }
   if (bytes.length === 0) return "";

@@ -150,8 +150,8 @@ function stopStreamTracks(stream: MediaStream | null | undefined): void {
   try {
     if (typeof stream.getTracks !== "function") return;
     const raw = stream.getTracks();
-    if (!Array.isArray(raw)) return;
-    tracks = raw;
+    if (!raw || typeof raw[Symbol.iterator] !== "function") return;
+    tracks = Array.from(raw);
   } catch {
     return;
   }
@@ -169,12 +169,28 @@ export async function probeMicrophone(options?: {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   signal?: AbortSignal;
 }): Promise<MicPreflightResult> {
-  const signal = options?.signal;
+  const safeOptions = options && typeof options === "object" ? options : undefined;
+  let signal: AbortSignal | undefined;
+  try {
+    signal = safeOptions?.signal;
+  } catch {
+    signal = undefined;
+  }
   if (safeIsSignalAborted(signal)) {
     return { ok: false, code: "other", error: "Microphone check was canceled." };
   }
-  const customGetUserMedia =
-    typeof options?.getUserMedia === "function" ? options.getUserMedia : null;
+  let customGetUserMedia: ((constraints: MediaStreamConstraints) => Promise<MediaStream>) | null = null;
+  try {
+    customGetUserMedia = typeof safeOptions?.getUserMedia === "function" ? safeOptions.getUserMedia : null;
+  } catch {
+    customGetUserMedia = null;
+  }
+  let customEnumerateDevices: (() => Promise<MediaDeviceInfo[]>) | undefined;
+  try {
+    customEnumerateDevices = safeOptions?.enumerateDevices;
+  } catch {
+    customEnumerateDevices = undefined;
+  }
   let mediaDevices: MediaDevices | null = null;
   if (!customGetUserMedia) {
     mediaDevices = getNavigatorMediaDevices();
@@ -188,7 +204,7 @@ export async function probeMicrophone(options?: {
       return { ok: false, code: "unavailable", error: "Microphone access is not available in this browser." };
     }
   }
-  const hasInput = await hasAudioInputDevice(options?.enumerateDevices);
+  const hasInput = await hasAudioInputDevice(customEnumerateDevices);
   if (safeIsSignalAborted(signal)) {
     return { ok: false, code: "other", error: "Microphone check was canceled." };
   }

@@ -684,4 +684,145 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("survives throwing onaudioprocess setter during stop, closed AudioContext after resume, extreme sampleRate ratio, and detached ArrayBuffer (cycle 691)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let closeCalls = 0;
+    let sourceDisconnected = 0;
+    let silentDisconnected = 0;
+    let processorDisconnected = 0;
+    let capturedHandler: ((ev: unknown) => void) | null = null;
+
+    class ThrowingProcessorSetterCtx {
+      state: AudioContextState = "running";
+      sampleRate = 1e-308; // extreme tiny rate would overflow ratio=0 without guard
+      destination = {};
+      createMediaStreamSource() {
+        return {
+          connect() {},
+          disconnect() {
+            sourceDisconnected += 1;
+          },
+        };
+      }
+      createScriptProcessor() {
+        return {
+          get onaudioprocess() {
+            return capturedHandler;
+          },
+          set onaudioprocess(fn: ((ev: unknown) => void) | null) {
+            if (fn === null) {
+              throw new Error("teardown setter boom");
+            }
+            capturedHandler = fn;
+          },
+          connect() {},
+          disconnect() {
+            processorDisconnected += 1;
+          },
+        };
+      }
+      createGain() {
+        return {
+          gain: { value: 1 },
+          connect() {},
+          disconnect() {
+            silentDisconnected += 1;
+          },
+        };
+      }
+      async close() {
+        this.state = "closed";
+        closeCalls += 1;
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = ThrowingProcessorSetterCtx;
+    try {
+      const track = makeFakeTrack();
+      const pcmChunks: ArrayBuffer[] = [];
+      const mic = new LiveMicStream(
+        { onPcm16: (pcm) => pcmChunks.push(pcm) },
+        {
+          sampleRate: 24_000,
+          // Return an iterable Set from getTracks() to verify non-Array iterable support
+          getUserMediaImpl: async () =>
+            ({
+              getTracks: () => new Set([track]),
+            }) as unknown as MediaStream,
+        },
+      );
+
+      await mic.start();
+      assert.equal(mic.isRunning, true);
+      assert.ok(capturedHandler);
+
+      // Tiny fromRate must not explode into 262,144-sample allocation; falls back to input length (4 samples = 8 bytes)
+      capturedHandler!({
+        inputBuffer: { getChannelData: () => new Float32Array([0.1, -0.1, 0.2, -0.2]) },
+      });
+      assert.equal(pcmChunks.length, 1);
+      assert.equal(pcmChunks[0]!.byteLength, 8);
+
+      // stop() must not abort when processor.onaudioprocess = null throws; all resources still released
+      mic.stop();
+      assert.equal(mic.isRunning, false);
+      assert.equal(processorDisconnected, 1);
+      assert.equal(sourceDisconnected, 1);
+      assert.equal(silentDisconnected, 1);
+      assert.equal(track.stopped, true);
+      assert.equal(closeCalls, 1);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+
+    // AudioContext transitioning to "closed" during await resume() must abort cleanly & stop tracks
+    let closedCtxTrackStopped = false;
+    class ClosesDuringResumeCtx {
+      state: AudioContextState = "suspended";
+      sampleRate = 24_000;
+      destination = {};
+      async resume() {
+        this.state = "closed";
+      }
+      createMediaStreamSource() {
+        throw new Error("should not createMediaStreamSource on closed ctx");
+      }
+      createScriptProcessor() {
+        throw new Error("should not createScriptProcessor on closed ctx");
+      }
+      createGain() {
+        throw new Error("should not createGain on closed ctx");
+      }
+      async close() {}
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = ClosesDuringResumeCtx;
+    try {
+      const t = makeFakeTrack();
+      const origStop = t.stop.bind(t);
+      t.stop = () => {
+        closedCtxTrackStopped = true;
+        origStop();
+      };
+      const errors: unknown[] = [];
+      const mic = new LiveMicStream(
+        { onError: (e) => errors.push(e) },
+        { getUserMediaImpl: async () => makeFakeStream(t) },
+      );
+      await assert.rejects(() => mic.start(), /AudioContext closed/i);
+      assert.equal(mic.isRunning, false);
+      assert.equal(closedCtxTrackStopped, true);
+      assert.equal(errors.length, 1);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+
+    // Detached ArrayBuffer view passed to bufferToBase64 must return "" without throwing
+    const ab = new ArrayBuffer(4);
+    const view = new Uint8Array(ab);
+    if (typeof (ab as ArrayBuffer & { transfer?: () => ArrayBuffer }).transfer === "function") {
+      (ab as ArrayBuffer & { transfer: () => ArrayBuffer }).transfer();
+      assert.equal(bufferToBase64(view as unknown as ArrayBuffer), "");
+    }
+  });
 });

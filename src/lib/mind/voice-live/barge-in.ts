@@ -25,19 +25,43 @@ export function decideBargeInCutoff(input: {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { cut: false, sendCancel: false, reason: "idle" };
   }
-  if (input.assistantPlaying !== true) {
+  let assistantPlaying = false;
+  try {
+    assistantPlaying = input.assistantPlaying === true;
+  } catch {
+    assistantPlaying = false;
+  }
+  if (!assistantPlaying) {
     return { cut: false, sendCancel: false, reason: "idle" };
   }
+  let rawGuard: unknown;
+  try {
+    rawGuard = input.echoGuardMs;
+  } catch {
+    rawGuard = undefined;
+  }
   const guard =
-    typeof input.echoGuardMs === "number" && Number.isFinite(input.echoGuardMs)
-      ? Math.max(0, input.echoGuardMs)
+    typeof rawGuard === "number" && Number.isFinite(rawGuard)
+      ? Math.max(0, rawGuard)
       : BARGE_IN_ECHO_GUARD_MS;
+  let rawStarted: unknown;
+  try {
+    rawStarted = input.speakingStartedAtMs;
+  } catch {
+    rawStarted = 0;
+  }
   const started =
-    typeof input.speakingStartedAtMs === "number" && Number.isFinite(input.speakingStartedAtMs)
-      ? input.speakingStartedAtMs
+    typeof rawStarted === "number" && Number.isFinite(rawStarted)
+      ? rawStarted
       : 0;
   if (started > 0 && guard > 0) {
-    if (typeof input.nowMs !== "number" || !Number.isFinite(input.nowMs) || input.nowMs - started < guard) {
+    let rawNow: unknown;
+    try {
+      rawNow = input.nowMs;
+    } catch {
+      rawNow = Number.NaN;
+    }
+    if (typeof rawNow !== "number" || !Number.isFinite(rawNow) || rawNow - started < guard) {
       return { cut: false, sendCancel: false, reason: "echo_guard" };
     }
   }

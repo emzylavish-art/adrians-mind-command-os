@@ -182,4 +182,52 @@ describe("voice-live barge-in", () => {
       { cut: false, sendCancel: false, reason: "budget_exhausted" },
     );
   });
+
+  it("isolates hostile property getters on decideBargeInCutoff input (Cycle 691)", () => {
+    const hostilePlaying = {
+      get assistantPlaying(): boolean {
+        throw new Error("playing getter boom");
+      },
+      speakingStartedAtMs: 1000,
+      nowMs: 2000,
+      cancelAllowed: true,
+    };
+    assert.deepEqual(decideBargeInCutoff(hostilePlaying), {
+      cut: false,
+      sendCancel: false,
+      reason: "idle",
+    });
+
+    const hostileNow = {
+      assistantPlaying: true,
+      speakingStartedAtMs: 1000,
+      get nowMs(): number {
+        throw new Error("nowMs getter boom");
+      },
+      cancelAllowed: true,
+      echoGuardMs: 400,
+    };
+    assert.deepEqual(decideBargeInCutoff(hostileNow), {
+      cut: false,
+      sendCancel: false,
+      reason: "echo_guard",
+    });
+
+    const hostileGuardAndStarted = {
+      assistantPlaying: true,
+      get speakingStartedAtMs(): number | null {
+        throw new Error("started getter boom");
+      },
+      get echoGuardMs(): number {
+        throw new Error("guard getter boom");
+      },
+      nowMs: 2000,
+      cancelAllowed: true,
+    };
+    assert.deepEqual(decideBargeInCutoff(hostileGuardAndStarted), {
+      cut: true,
+      sendCancel: true,
+      reason: "speech_started",
+    });
+  });
 });
