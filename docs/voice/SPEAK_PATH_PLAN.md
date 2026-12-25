@@ -5195,3 +5195,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_echo_cancel.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_local_llm.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_bus_bargein.py`: **113 passed** (0 failures, 17.72 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 429.8 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 97.8 ms).
 - **Honest scope note**: Cycle 680 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.7% < 90%; not pushed).
+
+### Cycle 681 — Harden dry_construct_all Env Isolation & Probe _common Redaction/Header/Error-Snippet Guards (2026-12-25)
+- **Changes**:
+  - **Dry-construct gate (`scripts/voice/dry_construct_all.py`)**:
+    - Added `ISOLATED_ENV_KEYS` (`VS_WHISPER_STT`, `VS_WHISPER_LOOP_PROFILE`, `VS_WHISPER_PREFIX`, `VS_WHISPER_CHUNK`, `VS_LLM_STRIP_END`) isolation for `whisper_loop` and `whisper_loop_fast` modes in `run()`, clearing ambient overrides before applying mode-specific `ENV` and restoring the exact prior environment in `finally`. Prevents ambient `VS_WHISPER_PREFIX=0` / `VS_WHISPER_CHUNK=fixed` / `VS_WHISPER_LOOP_PROFILE=*` from breaking `whisper_loop_fast` or leaking into default `whisper_loop`.
+  - **Probe shared helpers (`scripts/voice/probes/_common.py`)**:
+    - Added `XAI_API_KEY` to `_SECRET_ENVS` so `redact_secret()` redacts it alongside `XAI_VOICE_API_KEY`, `OPENAI_API_KEY`, and `XAI_MANAGEMENT_API_KEY`.
+    - Updated `timed_http()` `HTTPError` handling to read 512 bytes before `redact_secret(...)[:200]` (matching the 200 OK path so secrets straddling byte 200 never leak a prefix) and capped generic exception snippets at 200 chars after redaction.
+    - Tightened `timed_http()` header validation to reject `:`, whitespace, and ASCII control characters in header names, and ASCII control characters (except `\t`) in header values.
+- **Tests & verification**:
+  - Added `test_cycle681_dry_construct_all_isolates_whisper_loop_env` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py` and `test_cycle681_common_redacts_xai_api_key_caps_errors_and_guards_headers` in `scripts/voice/probes/test_core_probes.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py server/whisper_loop/test_loop_profile.py`: **53 passed** (0 failures, 5.57 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 399.2 ms, `pipecat_ws`: 14.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.6 ms); also verified **exit 0, 5/5 modes ok** under dirty ambient `VS_WHISPER_PREFIX=0 VS_WHISPER_CHUNK=fixed VS_LLM_STRIP_END=0 VS_WHISPER_LOOP_PROFILE=bogus`.
+- **Honest scope note**: Cycle 681 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.9% < 90%; not pushed).

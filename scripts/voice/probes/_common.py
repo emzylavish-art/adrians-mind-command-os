@@ -57,7 +57,7 @@ def key_present() -> bool:
     return bool(os.environ.get(KEY_ENV, "").strip())
 
 
-_SECRET_ENVS = (KEY_ENV, "OPENAI_API_KEY", "XAI_MANAGEMENT_API_KEY")
+_SECRET_ENVS = (KEY_ENV, "XAI_API_KEY", "OPENAI_API_KEY", "XAI_MANAGEMENT_API_KEY")
 
 
 def redact_secret(text: Any) -> str:
@@ -267,7 +267,12 @@ def timed_http(
     for k, v in (headers or {}).items():
         if not isinstance(k, str) or not isinstance(v, str):
             raise ValueError(f"header names and values must be str, got {k!r}: {v!r}")
-        if not k.strip() or any(c in k for c in ("\r", "\n")) or any(c in v for c in ("\r", "\n")):
+        if (
+            not k.strip()
+            or ":" in k
+            or any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in k)
+            or any((ord(c) < 0x20 and c != "\t") or ord(c) == 0x7F for c in v)
+        ):
             raise ValueError(f"invalid header name or value: {k!r}")
         req.add_header(k, v)
     t0 = time.perf_counter()
@@ -279,7 +284,7 @@ def timed_http(
     except urllib.error.HTTPError as e:
         elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
         try:
-            snippet = e.read(200).decode("utf-8", errors="replace")
+            snippet = e.read(512).decode("utf-8", errors="replace")
         except Exception:
             snippet = str(e)
         finally:
@@ -287,10 +292,10 @@ def timed_http(
                 e.close()
             except Exception:
                 pass
-        return e.code, elapsed, redact_secret(snippet)
+        return e.code, elapsed, redact_secret(snippet)[:200]
     except Exception as e:
         elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
-        return -1, elapsed, redact_secret(str(e))
+        return -1, elapsed, redact_secret(str(e))[:200]
 
 
 def auth_headers() -> dict[str, str]:

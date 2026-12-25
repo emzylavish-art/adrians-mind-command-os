@@ -2170,3 +2170,48 @@ def test_cycle654_dry_construct_all_load_and_main_guards(monkeypatch, capsys):
     assert rc_fail == 1
     payload_fail = json.loads(capsys.readouterr().out)
     assert payload_fail["ok"] is False
+
+
+def test_cycle681_dry_construct_all_isolates_whisper_loop_env(monkeypatch):
+    """Cycle 681: dry_construct_all isolates ambient VS_WHISPER_* / VS_LLM_STRIP_END env vars and restores them."""
+    dca = _load_mod("test_dca_cycle681", "scripts/voice/dry_construct_all.py")
+    monkeypatch.setenv("VS_WHISPER_PREFIX", "0")
+    monkeypatch.setenv("VS_WHISPER_CHUNK", "fixed")
+    monkeypatch.setenv("VS_LLM_STRIP_END", "0")
+    monkeypatch.setenv("VS_WHISPER_LOOP_PROFILE", "invalid_ambient")
+    monkeypatch.setenv("VS_WHISPER_STT", "ambient_override")
+
+    seen: dict[str, dict[str, str | None]] = {}
+
+    def _fake_load(mode, _path):
+        seen[mode] = {k: os.environ.get(k) for k in dca.ISOLATED_ENV_KEYS}
+        if mode == "whisper_loop_fast":
+            return types.SimpleNamespace(
+                dry_construct=lambda: {
+                    "ok": True,
+                    "mode": "whisper_loop",
+                    "processor_types": ["FasterWhisperSTT"],
+                    "stt_settings": {"prefix": True, "chunk_auto": True},
+                }
+            )
+        return types.SimpleNamespace(dry_construct=lambda: {"ok": True, "mode": "whisper_loop"})
+
+    monkeypatch.setattr(dca, "_load", _fake_load)
+    res = dca.run(["whisper_loop", "whisper_loop_fast"])
+    assert res["ok"] is True
+    # Default whisper_loop sees all isolated keys cleared
+    assert seen["whisper_loop"] == {k: None for k in dca.ISOLATED_ENV_KEYS}
+    # whisper_loop_fast sees only its explicit profile/STT overrides, not ambient prefix=0/chunk=fixed
+    assert seen["whisper_loop_fast"] == {
+        "VS_WHISPER_STT": "faster",
+        "VS_WHISPER_LOOP_PROFILE": "fast",
+        "VS_WHISPER_PREFIX": None,
+        "VS_WHISPER_CHUNK": None,
+        "VS_LLM_STRIP_END": None,
+    }
+    # Original ambient environment restored verbatim after run()
+    assert os.environ["VS_WHISPER_PREFIX"] == "0"
+    assert os.environ["VS_WHISPER_CHUNK"] == "fixed"
+    assert os.environ["VS_LLM_STRIP_END"] == "0"
+    assert os.environ["VS_WHISPER_LOOP_PROFILE"] == "invalid_ambient"
+    assert os.environ["VS_WHISPER_STT"] == "ambient_override"

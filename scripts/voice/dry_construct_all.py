@@ -31,6 +31,14 @@ MODES = {
     "whisper_loop_fast": SERVER / "whisper_loop" / "loop.py",
 }
 ENV = {"whisper_loop_fast": {"VS_WHISPER_STT": "faster", "VS_WHISPER_LOOP_PROFILE": "fast"}}
+ISOLATED_ENV_KEYS = (
+    "VS_WHISPER_STT",
+    "VS_WHISPER_LOOP_PROFILE",
+    "VS_WHISPER_PREFIX",
+    "VS_WHISPER_CHUNK",
+    "VS_LLM_STRIP_END",
+)
+ISOLATED_MODES = frozenset({"whisper_loop", "whisper_loop_fast"})
 EXPECT_MODE = {"whisper_loop_fast": "whisper_loop", "pipecat_ws": "pipecat"}
 
 
@@ -81,7 +89,13 @@ def run(modes: list[str]) -> dict:
     results = {}
     for m in requested:
         t0 = time.perf_counter()
-        saved = {k: os.environ.get(k) for k in ENV.get(m, {})}
+        env_keys = set(ENV.get(m, {}))
+        if m in ISOLATED_MODES:
+            env_keys.update(ISOLATED_ENV_KEYS)
+        saved = {k: os.environ.get(k) for k in env_keys}
+        if m in ISOLATED_MODES:
+            for k in ISOLATED_ENV_KEYS:
+                os.environ.pop(k, None)
         os.environ.update(ENV.get(m, {}))
         try:
             with contextlib.redirect_stdout(io.StringIO()):

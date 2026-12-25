@@ -673,3 +673,55 @@ def test_cycle654_stt_and_tts_probe_reject_invalid_http_status(monkeypatch, caps
             out = json.loads(capsys.readouterr().out)
             assert out["status"] == "FAIL"
             assert "invalid HTTP status" in out["error"]
+
+
+def test_cycle681_common_redacts_xai_api_key_caps_errors_and_guards_headers(monkeypatch):
+    """Cycle 681: _common redacts XAI_API_KEY, redacts secrets across HTTPError 200-byte boundary, and rejects bad headers."""
+    import io
+    import urllib.error
+
+    secret = "xai-cycle681-secret-token-987654321"
+    monkeypatch.setenv("XAI_API_KEY", secret)
+    assert "[REDACTED]" in _common.redact_secret(f"leak={secret}")
+    assert secret not in _common.redact_secret(f"leak={secret}")
+
+    # Invalid header names (colon, whitespace, NUL/control) and header values (NUL/control) rejected
+    for bad_headers in (
+        {"Bad:Name": "v"},
+        {"Bad Name": "v"},
+        {"Bad\x00Name": "v"},
+        {"X-Test": "val\x00ue"},
+        {"X-Test": "val\x7fue"},
+    ):
+        with pytest.raises(ValueError, match="invalid header"):
+            _common.timed_http("GET", "https://api.x.ai/v1/models", headers=bad_headers)
+
+    # HTTPError with secret straddling byte 200 must redact cleanly and cap snippet at 200 chars
+    body_bytes = (b"A" * 190) + secret.encode("utf-8") + (b"B" * 100)
+
+    def _raise_http_err(*_a, **_kw):
+        raise urllib.error.HTTPError(
+            "https://api.x.ai/v1/models",
+            500,
+            "Server Error",
+            hdrs=None,
+            fp=io.BytesIO(body_bytes),
+        )
+
+    monkeypatch.setattr(_common.urllib.request, "urlopen", _raise_http_err)
+    code, elapsed, snippet = _common.timed_http("GET", "https://api.x.ai/v1/models")
+    assert code == 500
+    assert elapsed >= 0.0
+    assert len(snippet) <= 200
+    assert secret[:12] not in snippet
+    assert "[REDACTED]" in snippet
+
+    # Generic Exception snippet is also redacted and capped at 200 chars
+    def _raise_generic(*_a, **_kw):
+        raise RuntimeError(("X" * 250) + secret)
+
+    monkeypatch.setattr(_common.urllib.request, "urlopen", _raise_generic)
+    code2, _, snippet2 = _common.timed_http("GET", "https://api.x.ai/v1/models")
+    assert code2 == -1
+    assert len(snippet2) == 200
+    assert secret not in snippet2
