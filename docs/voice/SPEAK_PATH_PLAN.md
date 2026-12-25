@@ -4819,3 +4819,25 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.3 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.5 ms).
 - **Honest scope note**: Cycle 631 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.9% < 90%; not pushed).
 
+### Cycle 632 (20261225T082526Z) — Harden remaining acoustic barge-in & mid-utterance stress WS probes
+- **Scope**: Audited and hardened the remaining five acoustic barge-in and mid-utterance stress WebSocket probes under `scripts/voice/probes/`:
+  - `pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `build_reverb_rir()`, `StreamingEchoPath.__init__()`, and `run_case()`; validated `profile` and `name` (non-empty `str`) in `run_case()`.
+    - Wired `recv_done = asyncio.Event()` (set in `receiver()`'s `finally:` block) and raced `t2_done.wait()` against `recv_done.wait()` with `asyncio.FIRST_COMPLETED`, skipping the 0.3 s tail sleep on early disconnect to avoid a 12.3 s hang.
+  - `pipecat_ws_handoff_ambient_acoustic_bargein_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `build_reverb_rir()`, `StreamingEchoPath.__init__()`, `AmbientNoise.__init__()`, and `run_multiturn_net_case()`; validated `profile` (non-empty `str`) in `run_multiturn_net_case()`.
+  - `pipecat_ws_mid_utterance_stress_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `build_reverb_rir()`, `StreamingEchoPath.__init__()`, and `run_stress_case()`; validated `name` (non-empty `str`) in `run_stress_case()`.
+    - Wired `recv_done = asyncio.Event()` (set in `_recv()`'s `finally:` block) and raced `switch_ack_ev.wait()` against `recv_done.wait()` with `asyncio.FIRST_COMPLETED`, breaking immediately on early disconnect instead of hanging for 5.0 s.
+  - `pipecat_ws_multiturn_3g_acoustic_bargein_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `build_reverb_rir()`, `StreamingEchoPath.__init__()`, and `run_3g_case()`; validated `profile` in `run_multiturn_case()` and `run_3g_case()`, and `name` in `run_3g_case()`.
+    - Wired `recv_done = asyncio.Event()` in `run_3g_case()`'s `receiver()` and raced `t2_done.wait()` against `recv_done.wait()` with `asyncio.FIRST_COMPLETED`, skipping the 0.3 s tail sleep on early disconnect.
+  - `pipecat_ws_reverb_phone_acoustic_bargein_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `build_reverb_rir()` and `StreamingEchoPath.__init__()`; validated `profile` and `name` (non-empty `str`) in `run_case()`.
+    - Wired `recv_done = asyncio.Event()` in `receiver()` and raced `t2_done.wait()` against `recv_done.wait()` with `asyncio.FIRST_COMPLETED`, skipping the 0.3 s tail sleep on early disconnect.
+- **Tests & verification**:
+  - Added `test_cycle632_acoustic_and_stress_seed_name_profile_and_recv_done_guards` in `scripts/voice/probes/test_ws_acoustic_bargein_and_stress_probes.py` and `test_cycle632_reverb_phone_and_multiturn_3g_seed_name_profile_and_recv_done_guards` in `scripts/voice/probes/test_ws_remaining_bargein_and_resumption_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_ws_acoustic_bargein_and_stress_probes.py scripts/voice/probes/test_ws_remaining_bargein_and_resumption_probes.py scripts/voice/probes/test_ws_reconnect_mode_resumption_probes.py scripts/voice/probes/test_ws_wire_switch_and_rapid_bargein_probes.py`: **31 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **57 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 443.0 ms, `pipecat_ws`: 9.8 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 72.1 ms).
+- **Honest scope note**: Cycle 632 verification ran locally on pytest suites (in-process validation & source guardrails, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 38.1% < 90%; not pushed).

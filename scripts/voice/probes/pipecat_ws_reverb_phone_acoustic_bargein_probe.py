@@ -124,6 +124,8 @@ def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     """Synthetic exponential-decay room impulse response matching echo_doubletalk_reverb_probe.py."""
     _validate_pos_int(sr, "sr")
     _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -153,6 +155,8 @@ class StreamingEchoPath:
         _validate_finite(echo_db, "echo_db")
         _validate_finite(delay_ms, "delay_ms", min_val=0.0)
         _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         try:
             gain = 10.0 ** (echo_db / 20.0)
             delay_f = sr * delay_ms / 1000.0
@@ -202,6 +206,10 @@ async def run_case(
     rt60_ms: float = 0.0,
     bargein_after_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(profile, str) or not profile.strip():
+        raise ValueError(f"profile must be a non-empty string, got {profile!r}")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
     _validate_pos_int(wire_sr, "wire_sr")
     clip1 = _validate_clip(clip1, "clip1")
     if clip2 is not None:
@@ -274,6 +282,8 @@ async def run_case(
     try:
         await asyncio.wait_for(ready.wait(), timeout=10.0)
         async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
+            recv_done = asyncio.Event()
+
             async def receiver():
                 nonlocal t1_first_audio_t, acoustic_inter_t, acoustic_inter_count
                 nonlocal speaker_muted, turn1_audio_bytes, turn1_bleed_after_ack
@@ -329,6 +339,8 @@ async def run_case(
                                 t2_done.set()
                 except websockets.ConnectionClosed:
                     pass
+                finally:
+                    recv_done.set()
 
             recv_task = asyncio.create_task(receiver())
             try:
@@ -397,11 +409,22 @@ async def run_case(
                             break
                     else:
                         if c2_active and c2_pos >= len(clip2):
-                            try:
-                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                            except asyncio.TimeoutError:
-                                pass
-                            await asyncio.sleep(0.3)
+                            if not t2_done.is_set() and not recv_done.is_set():
+                                t2_wait = asyncio.create_task(t2_done.wait())
+                                rd_wait = asyncio.create_task(recv_done.wait())
+                                try:
+                                    await asyncio.wait(
+                                        {t2_wait, rd_wait},
+                                        timeout=12.0,
+                                        return_when=asyncio.FIRST_COMPLETED,
+                                    )
+                                finally:
+                                    for wt in (t2_wait, rd_wait):
+                                        if not wt.done():
+                                            wt.cancel()
+                                    await asyncio.gather(t2_wait, rd_wait, return_exceptions=True)
+                            if not recv_done.is_set():
+                                await asyncio.sleep(0.3)
                             break
                         if tick * chunk_ms >= 15000:
                             break

@@ -171,6 +171,8 @@ def _clip_for_wire_sr(clip_16k: np.ndarray, wire_sr: int) -> np.ndarray:
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     _validate_pos_int("sr", sr)
     _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -200,6 +202,8 @@ class StreamingEchoPath:
         _validate_finite("echo_db", echo_db)
         _validate_finite("delay_ms", delay_ms, min_val=0.0)
         _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         self.sr = sr
         try:
             gain = 10.0 ** (echo_db / 20.0)
@@ -302,6 +306,10 @@ async def run_stress_case(
     loss_pct: float = 0.0,
     seed: int = 474,
 ) -> dict[str, Any]:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     _validate_pos_int("start_sr", start_sr)
     for idx, (delay_s, target_sr) in enumerate(switch_schedule):
         _validate_finite(f"switch_schedule[{idx}].delay_s", delay_s, min_val=0.0)
@@ -425,6 +433,8 @@ async def run_stress_case(
                     finally:
                         uplink_q.task_done()
 
+            recv_done = asyncio.Event()
+
             async def _recv():
                 try:
                     async for msg in ws:
@@ -505,6 +515,8 @@ async def run_stress_case(
                                 st["t2_stt_text"] = str(ev.get("text", ""))
                 except websockets.ConnectionClosed:
                     pass
+                finally:
+                    recv_done.set()
 
             recv_task = asyncio.create_task(_recv())
             sender_task = asyncio.create_task(_uplink_sender())
@@ -548,7 +560,24 @@ async def run_stress_case(
                                 await ws.send(json.dumps({"type": "wire.config", "sample_rate": target_sr}))
                             except websockets.ConnectionClosed:
                                 break
-                            await asyncio.wait_for(switch_ack_ev.wait(), timeout=5.0)
+                            if not switch_ack_ev.is_set() and not recv_done.is_set():
+                                ack_wait = asyncio.create_task(switch_ack_ev.wait())
+                                rd_wait = asyncio.create_task(recv_done.wait())
+                                try:
+                                    await asyncio.wait(
+                                        {ack_wait, rd_wait},
+                                        timeout=5.0,
+                                        return_when=asyncio.FIRST_COMPLETED,
+                                    )
+                                finally:
+                                    for wt in (ack_wait, rd_wait):
+                                        if not wt.done():
+                                            wt.cancel()
+                                    await asyncio.gather(ack_wait, rd_wait, return_exceptions=True)
+                            if recv_done.is_set() and not switch_ack_ev.is_set():
+                                break
+                            if not switch_ack_ev.is_set():
+                                raise asyncio.TimeoutError("timed out waiting for wire.config ack")
                             continue
 
                     cur_sr = st["cur_sr"]

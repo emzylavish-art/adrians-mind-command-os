@@ -154,6 +154,8 @@ def _leading_silence_ms(clip: np.ndarray, wire_sr: int, chunk_samples: int) -> f
 def build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     _validate_pos_int("sr", sr)
     _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -181,6 +183,8 @@ class StreamingEchoPath:
         _validate_finite("echo_db", echo_db)
         _validate_finite("delay_ms", delay_ms, min_val=0.0)
         _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         try:
             gain = 10.0 ** (echo_db / 20.0)
             delay_f = sr * delay_ms / 1000.0
@@ -232,6 +236,8 @@ class AmbientNoise:
     def __init__(self, sr: int, seed: int = 156, floor_rms: float = 60.0,
                  burst_period_s: float = 0.45, burst_rms_lo: float = 300.0, burst_rms_hi: float = 600.0) -> None:
         _validate_pos_int("sr", sr)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         _validate_finite("floor_rms", floor_rms, min_val=0.0)
         _validate_finite("burst_period_s", burst_period_s, min_val=0.0, strict_min=True)
         _validate_finite("burst_rms_lo", burst_rms_lo, min_val=0.0)
@@ -331,6 +337,10 @@ async def run_multiturn_net_case(
 ) -> dict:
     """3-turn double acoustic barge-in flow (or echo-only Turn 1) with a simulated network profile
     that may hand off when the Turn-2 reply starts."""
+    if not isinstance(profile, str) or not profile.strip():
+        raise ValueError(f"profile must be a non-empty string, got {profile!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     _validate_pos_int("wire_sr", wire_sr)
     clip1 = _validate_clip("clip1", clip1)
     clip2 = _validate_clip("clip2", clip2)

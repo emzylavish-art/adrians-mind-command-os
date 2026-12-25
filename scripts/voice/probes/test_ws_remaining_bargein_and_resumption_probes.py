@@ -306,3 +306,39 @@ def test_cycle566_remaining_bargein_overflow_memoryview_and_clock_guards(tmp_pat
     assert "max(0.0, (t1_first_audio_t - t1_stt_t) * 1000.0)" in mb_src
     assert "max(0.0, (interrupted_recv_t - bargein_sent_t) * 1000.0)" in mb_src
     assert "max(0.0, (turn2_first_audio_t - turn2_stt_final_t) * 1000.0)" in rp_src
+def test_cycle632_reverb_phone_and_multiturn_3g_seed_name_profile_and_recv_done_guards():
+    m3 = _load("scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py", "pm3_c632")
+    rp = _load("scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py", "prp_c632")
+    arr = np.zeros(320, dtype=np.float32)
+
+    for mod in (m3, rp):
+        for bad_seed in (-1, True, False, 1.5, "77"):
+            with pytest.raises(ValueError, match="seed"):
+                mod.build_reverb_rir(16000, 200.0, seed=bad_seed)
+            with pytest.raises(ValueError, match="seed"):
+                mod.StreamingEchoPath(16000, -12.0, 40.0, 200.0, seed=bad_seed)
+
+    for bad_seed in (-1, True, False, 1.5, "148"):
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(m3.run_3g_case("3g", "case", 8000, arr, None, seed=bad_seed))
+
+    for bad_str in ("", "   ", None, 123):
+        with pytest.raises(ValueError, match="profile"):
+            asyncio.run(m3.run_multiturn_case(bad_str, 8000, arr, arr, arr))
+        with pytest.raises(ValueError, match="profile"):
+            asyncio.run(m3.run_3g_case(bad_str, "case", 8000, arr, None))
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(m3.run_3g_case("3g", bad_str, 8000, arr, None))
+        with pytest.raises(ValueError, match="profile"):
+            asyncio.run(rp.run_case(bad_str, "case", 8000, arr, None))
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(rp.run_case("phone", bad_str, 8000, arr, None))
+
+    for rel in (
+        "scripts/voice/probes/pipecat_ws_multiturn_3g_acoustic_bargein_probe.py",
+        "scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py",
+    ):
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert "recv_done = asyncio.Event()" in src
+        assert "recv_done.set()" in src
+        assert "asyncio.FIRST_COMPLETED" in src

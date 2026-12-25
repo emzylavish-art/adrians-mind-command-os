@@ -245,3 +245,42 @@ def test_cycle566_acoustic_and_stress_overflow_memoryview_and_clock_guards(tmp_p
     assert "max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0)" in ha_src
     assert 'max(0.0, (now - st["pending_switch_sent_t"]) * 1000.0)' in ms_src
     assert 'max(0.0, (st["turn2_first_audio_t"] - st["t2_stt_final_t"]) * 1000.0)' in ms_src
+def test_cycle632_acoustic_and_stress_seed_name_profile_and_recv_done_guards():
+    g4 = _load("scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py", "p4g_c632")
+    ha = _load("scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py", "pha_c632")
+    ms = _load("scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py", "pms_c632")
+    arr = np.zeros(320, dtype=np.float32)
+
+    for mod in (g4, ha, ms):
+        for bad_seed in (-1, True, False, 1.5, "77"):
+            with pytest.raises(ValueError, match="seed"):
+                mod.build_reverb_rir(16000, 200.0, seed=bad_seed)
+            with pytest.raises(ValueError, match="seed"):
+                mod.StreamingEchoPath(16000, -12.0, 40.0, 200.0, seed=bad_seed)
+
+    for bad_seed in (-1, True, False, 1.5, "156"):
+        with pytest.raises(ValueError, match="seed"):
+            ha.AmbientNoise(16000, seed=bad_seed)
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(g4.run_case("4g", "case", 8000, arr, None, seed=bad_seed))
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(ha.run_multiturn_net_case("wifi", 8000, arr, arr, arr, seed=bad_seed))
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(ms.run_stress_case("stress", 16000, [(0.25, 8000)], arr, arr, seed=bad_seed))
+
+    for bad_str in ("", "   ", None, 123):
+        with pytest.raises(ValueError, match="profile"):
+            asyncio.run(g4.run_case(bad_str, "case", 8000, arr, None))
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(g4.run_case("4g", bad_str, 8000, arr, None))
+        with pytest.raises(ValueError, match="profile"):
+            asyncio.run(ha.run_multiturn_net_case(bad_str, 8000, arr, arr, arr))
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(ms.run_stress_case(bad_str, 16000, [(0.25, 8000)], arr, arr))
+
+    g4_src = (ROOT / "scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py").read_text(encoding="utf-8")
+    ms_src = (ROOT / "scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py").read_text(encoding="utf-8")
+    for src in (g4_src, ms_src):
+        assert "recv_done = asyncio.Event()" in src
+        assert "recv_done.set()" in src
+        assert "asyncio.FIRST_COMPLETED" in src
