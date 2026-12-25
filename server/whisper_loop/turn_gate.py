@@ -107,7 +107,7 @@ class TurnGate(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, (EndFrame, CancelFrame)):
-            self._cancel_timer()
+            self.reset()
             await self.push_frame(frame, direction)
             return
         if isinstance(frame, InterruptionFrame):
@@ -158,5 +158,5 @@ class TurnGate(FrameProcessor):
         await self.push_frame(frame, direction)
 
     async def cleanup(self):
-        self._cancel_timer()
+        self.reset()
         await super().cleanup()

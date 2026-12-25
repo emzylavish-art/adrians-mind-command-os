@@ -72,6 +72,7 @@ class SpeakStateBusFeeder:
         self.dropped_on_reset = 0
         self.dropped_malformed = 0
         self.latencies_ms: list[float] = []
+        self._reset_gen = 0
 
     def publish(self, event: dict[str, Any]) -> bool:
         """Producer side (bus subscriber callback). Stamps the enqueue time.
@@ -83,6 +84,7 @@ class SpeakStateBusFeeder:
             self.dropped_malformed += 1
             return False
         ev = dict(event)
+        ev["_feeder_gen"] = self._reset_gen
         if "t_enq" not in ev:
             now = _safe_clock(self.clock)
             if now is not None:
@@ -99,6 +101,7 @@ class SpeakStateBusFeeder:
         Preserves any already-enqueued STOP sentinel so shutdown is never lost.
         Returns the number of non-STOP events dropped.
         """
+        self._reset_gen += 1
         dropped = 0
         saw_stop = False
         while self._requeued:
@@ -169,16 +172,22 @@ class SpeakStateBusFeeder:
                 continue
             if ev.get("type") == STOP["type"]:
                 return
+            ev_gen = ev.pop("_feeder_gen", None)
+            if ev_gen is not None and ev_gen != self._reset_gen:
+                self.dropped_on_reset += 1
+                continue
+            gen = self._reset_gen
             res = self.bridge.handle_speak_event(ev)
             if bool(await res) if inspect.isawaitable(res) else bool(res):
                 self.interrupts += 1
             self.handled += 1
-            t_enq = _to_finite_float(ev.get("t_enq"))
-            if t_enq is not None:
-                now = _safe_clock(self.clock)
-                if now is not None:
-                    latency_ms = (now - t_enq) * 1000.0
-                    if math.isfinite(latency_ms):
-                        self.latencies_ms.append(max(0.0, latency_ms))
-                        if len(self.latencies_ms) > self.max_latency_samples:
-                            del self.latencies_ms[:-self.max_latency_samples]
+            if self._reset_gen == gen:
+                t_enq = _to_finite_float(ev.get("t_enq"))
+                if t_enq is not None:
+                    now = _safe_clock(self.clock)
+                    if now is not None:
+                        latency_ms = (now - t_enq) * 1000.0
+                        if math.isfinite(latency_ms):
+                            self.latencies_ms.append(max(0.0, latency_ms))
+                            if len(self.latencies_ms) > self.max_latency_samples:
+                                del self.latencies_ms[:-self.max_latency_samples]

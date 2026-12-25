@@ -377,3 +377,35 @@ def test_cycle582_async_send_awaited_and_handle_serializes_with_set_mode():
         ]
 
     asyncio.run(go())
+
+
+def test_cycle613_reset_watermark_stops_stale_adapter_send_loop():
+    class MultiMsgAdapter:
+        def on_speak_event(self, ev):
+            return [{"type": "response.cancel"}, {"type": "input_audio_buffer.clear"}]
+
+        def reset(self):
+            pass
+
+    async def go():
+        sent = []
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def async_send(msg):
+            sent.append(msg)
+            if len(sent) == 1:
+                first_started.set()
+                await release_first.wait()
+
+        r = SpeakModeRouter({"xai_realtime": MultiMsgAdapter()}, "xai_realtime", send=async_send)
+        task = asyncio.create_task(r.handle({"type": "bargein"}))
+        await asyncio.wait_for(first_started.wait(), timeout=1.0)
+        # Client disconnects and resets router while first message is still in flight
+        r.reset()
+        release_first.set()
+        await asyncio.wait_for(task, timeout=1.0)
+        # Second pre-reset message must NOT be sent after reset()
+        assert sent == [{"type": "response.cancel"}]
+
+    asyncio.run(go())

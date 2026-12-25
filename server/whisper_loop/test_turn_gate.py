@@ -296,3 +296,47 @@ def test_cycle583_max_events_bound_speaking_guard_and_cancel_end_teardown(monkey
         assert any(isinstance(f, EndFrame) for f in out)
 
     asyncio.run(run())
+
+
+def test_cycle613_cancel_end_and_cleanup_reset_turn_gate_state(monkeypatch):
+    from pipecat.frames.frames import CancelFrame, EndFrame
+
+    async def run():
+        monkeypatch.setattr(FrameProcessorBase, "process_frame", _noop)
+        g = TurnGate(grace_ms=80, mode="cancel", revoke_ms=200)
+        out = []
+
+        async def push(frame, direction=D):
+            out.append(frame)
+
+        g.push_frame = push
+
+        # Release a turn in cancel mode (populates _sent), start speaking and hold a second fragment
+        await g.process_frame(TranscriptionFrame(text="stale sent", user_id="u1", timestamp=""), D)
+        assert g._sent == ["stale sent"]
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        assert g._speaking is True and g._held == ["stale sent"]
+
+        # CancelFrame must clear _held, _sent, _user_id, _speaking so the next session starts clean
+        await g.process_frame(CancelFrame(), D)
+        assert g._held == [] and g._sent == [] and g._speaking is False and g._user_id == ""
+
+        out.clear()
+        await g.process_frame(TranscriptionFrame(text="fresh turn", user_id="u2", timestamp=""), D)
+        texts = [f.text for f in out if isinstance(f, TranscriptionFrame)]
+        assert texts == ["fresh turn"]
+
+        # EndFrame and cleanup() also reset per-session state
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        await g.process_frame(_tf("before end"), D)
+        assert g._held
+        await g.process_frame(EndFrame(), D)
+        assert g._held == [] and g._sent == [] and g._speaking is False
+
+        await g.process_frame(VADUserStartedSpeakingFrame(), D)
+        await g.process_frame(_tf("before cleanup"), D)
+        assert g._held
+        await g.cleanup()
+        assert g._held == [] and g._sent == [] and g._speaking is False
+
+    asyncio.run(run())

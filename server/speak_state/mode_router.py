@@ -48,6 +48,7 @@ class SpeakModeRouter:
         self.routed: dict[str, int] = {m: 0 for m in self.targets}
         self.switches = 0
         self._switch_lock = asyncio.Lock()
+        self._reset_gen = 0
         self.emit(mode_event(mode))
 
     def announce_mode(self) -> None:
@@ -60,6 +61,7 @@ class SpeakModeRouter:
         Preserves the active mode and cumulative counters (routed, switches).
         Always attempts to reset every target even if one raises.
         """
+        self._reset_gen += 1
         first_err: Optional[BaseException] = None
         for target in self.targets.values():
             reset_fn = getattr(target, "reset", None)
@@ -86,10 +88,13 @@ class SpeakModeRouter:
             raise ValueError(
                 f"target for mode {mode!r} must provide handle_speak_event or on_speak_event"
             )
+        gen = self._reset_gen
         self.routed[mode] += 1
         out = on_ev(event)
         if inspect.isawaitable(out):
             out = await out
+        if self._reset_gen != gen:
+            return False
         if out is None:
             msgs: Any = ()
         elif isinstance(out, dict):
@@ -107,6 +112,8 @@ class SpeakModeRouter:
                 ) from exc
         cancelled = False
         for msg in msgs:
+            if self._reset_gen != gen:
+                break
             r = self.send(msg)
             if inspect.isawaitable(r):
                 await r

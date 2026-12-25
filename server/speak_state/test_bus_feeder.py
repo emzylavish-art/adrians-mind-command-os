@@ -329,3 +329,52 @@ def test_cycle582_requeued_event_preserves_fifo_order_and_reset_drains_it():
         assert sb2.events == []
 
     asyncio.run(main())
+
+
+def test_cycle613_reset_watermark_drops_escaped_stale_event_and_skips_stale_latency():
+    class SlowBridge:
+        def __init__(self):
+            self.events = []
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def handle_speak_event(self, ev):
+            self.events.append(dict(ev))
+            if ev.get("tag") == "slow":
+                self.started.set()
+                await self.release.wait()
+            return False
+
+        def reset(self):
+            pass
+
+    async def main():
+        sb = SlowBridge()
+        feeder = SpeakStateBusFeeder(sb)
+
+        # 1. Pre-reset event that escaped queue drain (e.g. already dequeued by get_task) is dropped
+        assert feeder.publish({"type": "bargein", "tag": "pre_reset"}) is True
+        escaped = feeder.queue.get_nowait()
+        feeder.reset(reset_bridge=False)
+        # Put the pre-reset event into _requeued to simulate an in-flight get_task handoff after reset()
+        feeder._requeued.appendleft(escaped)
+        assert feeder.publish({"type": "vad.speech_start", "tag": "fresh"}) is True
+        feeder.close()
+        await asyncio.wait_for(feeder.run(), timeout=1.0)
+        assert [e["tag"] for e in sb.events] == ["fresh"]
+        assert "_feeder_gen" not in sb.events[0]
+        assert feeder.dropped_on_reset == 1
+
+        # 2. If reset() fires mid-handler, stale pre-reset event does not pollute latencies_ms
+        sb2 = SlowBridge()
+        feeder2 = SpeakStateBusFeeder(sb2)
+        feeder2.publish({"type": "bargein", "tag": "slow"})
+        feeder2.close()
+        runner = asyncio.create_task(feeder2.run())
+        await asyncio.wait_for(sb2.started.wait(), timeout=1.0)
+        feeder2.reset(reset_bridge=False)
+        sb2.release.set()
+        await asyncio.wait_for(runner, timeout=1.0)
+        assert feeder2.latencies_ms == []
+
+    asyncio.run(main())
