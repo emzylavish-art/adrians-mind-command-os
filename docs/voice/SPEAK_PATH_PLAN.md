@@ -5095,3 +5095,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 410.6 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 52.3 ms).
 - **Honest scope note**: Cycle 648 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 42.3% < 90%; not pushed).
+
+### Cycle 649 (20261225T125903Z) — Harden Whisper-Loop Hands-Free WS & Local V2V Probes
+- **Scope**: Audited and hardened `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py` and `scripts/voice/probes/whisper_loop_local_v2v_probe.py`:
+  - `whisper_loop_ws_hands_free_probe.py`:
+    - Replaced `one_way_ms > 0 and idx == 1` in `_sender._send_chunk` with a `first_sent` flag so dropping chunk 1 under `loss_pct > 0` still applies the initial `one_way_ms` propagation delay on the first sent chunk.
+    - Gated Turn-1/Turn-2 `stt.final` timestamp latching on `acoustic_inject_t is None` / `acoustic_inject_t is not None and t2_stt_final_t is None` and captured `t2_stt_text` directly, preventing pre-inject second `stt.final` frames from flipping into Turn-2 early and misclassifying Turn-1 audio.
+    - Gated `acoustic_ack_t` latching in the `interrupted` handler on `acoustic_inject_t is not None` so pre-inject false acoustic `interrupted` frames cannot latch before injection and clamp a negative delta to `0.0` ms (while still recording all `interrupted_msgs` to fail the check).
+    - Simplified `tts.start` accounting to key on `t2_stt_final_t is None` so stale Turn-1 `tts.start` frames between `acoustic_ack_t` and `t2_stt_final_t` are not counted as `t2_tts_start_count`.
+  - `whisper_loop_local_v2v_probe.py`:
+    - Clamped `mark["chunks_after"] = max(0, tts.chunks_pushed - before)` in `scenario()`.
+- **Tests**:
+  - Added Cycle 649 unit test `test_cycle_649_whisper_loop_ws_hands_free_and_v2v_guards` in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_turn_gate.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_echo_cancel.py server/whisper_loop/test_local_llm.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_ws_server.py server/xai_realtime/test_adapter.py server/speak_state/ scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **386 passed** (0 failures, 0 skips, 82.02s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 409.7 ms, `pipecat_ws`: 11.9 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 50.2 ms).
+- **Honest scope note**: Cycle 649 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 42.6% < 90%; not pushed).

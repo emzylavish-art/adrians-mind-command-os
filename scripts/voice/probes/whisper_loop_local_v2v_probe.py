@@ -155,7 +155,7 @@ def main() -> int:
                                 break
                             await asyncio.sleep(0.0005)
                         await asyncio.sleep(0.05)
-                        mark["chunks_after"] = tts.chunks_pushed - before
+                        mark["chunks_after"] = max(0, tts.chunks_pushed - before)
             finally:
                 feeder.close()
 

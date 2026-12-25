@@ -460,3 +460,17 @@ def test_cycle633_ws_hands_free_probe_early_disconnect_guard():
     idx_stamp = hf_src.index("acoustic_inject_t = time.perf_counter()")
     between = hf_src[idx_wait:idx_stamp]
     assert "if recv_done.is_set():" in between
+def test_cycle_649_whisper_loop_ws_hands_free_and_v2v_guards():
+    """Cycle 649: whisper_loop_ws_hands_free_probe gates Turn-2 stt.final, acoustic
+    interrupted latching, tts.start phase accounting, and first_sent one_way_ms delay;
+    whisper_loop_local_v2v_probe clamps chunks_after >= 0."""
+    hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
+    assert "if one_way_ms > 0 and not first_sent:" in hf_src
+    assert "if one_way_ms > 0 and idx == 1:" not in hf_src
+    assert "if t1_stt_final_t is None and acoustic_inject_t is None:" in hf_src
+    assert "elif acoustic_inject_t is not None and t2_stt_final_t is None:" in hf_src
+    assert 'if acoustic_inject_t is not None and acoustic_ack_t is None and msg.get("source") == "acoustic":' in hf_src
+    assert "t2_text = t2_stt_text" in hf_src
+
+    v2v_src = (PROBES / "whisper_loop_local_v2v_probe.py").read_text(encoding="utf-8")
+    assert 'mark["chunks_after"] = max(0, tts.chunks_pushed - before)' in v2v_src

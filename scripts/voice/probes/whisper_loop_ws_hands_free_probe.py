@@ -289,6 +289,7 @@ async def run_whisper_loop_hf_profile(
     acoustic_ack_t: float | None = None
 
     t2_stt_final_t: float | None = None
+    t2_stt_text = ""
     t2_first_audio_t: float | None = None
     t2_last_audio_t: float | None = None
     t2_audio_bytes = 0
@@ -328,10 +329,11 @@ async def run_whisper_loop_hf_profile(
                 nonlocal chunks_dropped, acoustic_inject_t
                 t0 = time.perf_counter()
                 idx = 0
+                first_sent = False
                 zero_chunk = bytes(chunk_bytes)
 
                 async def _send_chunk(raw_chunk: bytes) -> bool:
-                    nonlocal idx, chunks_dropped
+                    nonlocal idx, first_sent, chunks_dropped
                     if recv_done.is_set():
                         return False
                     target = t0 + idx * 0.020
@@ -346,7 +348,8 @@ async def run_whisper_loop_hf_profile(
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         return True
-                    if one_way_ms > 0 and idx == 1:
+                    if one_way_ms > 0 and not first_sent:
+                        first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
                     try:
                         await ws.send(mixed_chunk)
@@ -393,7 +396,7 @@ async def run_whisper_loop_hf_profile(
                 nonlocal t1_stt_final_t, t1_first_audio_t, t1_audio_bytes, t1_audio_frames
                 nonlocal t1_tts_start_count, t1_post_interrupted_audio_frames
                 nonlocal acoustic_ack_t
-                nonlocal t2_stt_final_t, t2_first_audio_t, t2_last_audio_t
+                nonlocal t2_stt_final_t, t2_stt_text, t2_first_audio_t, t2_last_audio_t
                 nonlocal t2_audio_bytes, t2_audio_frames, t2_tts_start_count
                 nonlocal post_t2_interrupted_msgs
 
@@ -427,18 +430,19 @@ async def run_whisper_loop_hf_profile(
                             elif mtype == "stt.final":
                                 text = str(msg.get("text", "")).strip()
                                 stt_final_texts.append(text)
-                                if len(stt_final_texts) == 1:
+                                if t1_stt_final_t is None and acoustic_inject_t is None:
                                     t1_stt_final_t = now
-                                elif len(stt_final_texts) == 2:
+                                elif acoustic_inject_t is not None and t2_stt_final_t is None:
                                     t2_stt_final_t = now
+                                    t2_stt_text = text
                             elif mtype == "tts.start":
-                                if acoustic_ack_t is None and t2_stt_final_t is None:
+                                if t2_stt_final_t is None:
                                     t1_tts_start_count += 1
                                 else:
                                     t2_tts_start_count += 1
                             elif mtype == "interrupted":
                                 interrupted_msgs.append(msg)
-                                if acoustic_ack_t is None and msg.get("source") == "acoustic":
+                                if acoustic_inject_t is not None and acoustic_ack_t is None and msg.get("source") == "acoustic":
                                     acoustic_ack_t = now
                                 elif t2_stt_final_t is not None:
                                     post_t2_interrupted_msgs += 1
@@ -529,7 +533,7 @@ async def run_whisper_loop_hf_profile(
     llm_cancelled = int(getattr(llm_proc, "cancelled", 0)) if llm_proc is not None else 0
     tts_stale_dropped = int(getattr(tts_proc, "stale_dropped", 0)) if tts_proc is not None else 0
 
-    t2_text = stt_final_texts[1] if len(stt_final_texts) >= 2 else ""
+    t2_text = t2_stt_text
 
     passed = (
         first_ws_json == {"type": "pipeline.mode", "mode": "whisper_loop"}
