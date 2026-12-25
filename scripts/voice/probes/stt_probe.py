@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import _is_finite_number, auth_headers, fail, key_present, ok, skip, timed_http, voice_base  # noqa: E402
+from _common import _is_finite_number, auth_headers, fail, key_present, ok, redact_secret, skip, timed_http, voice_base  # noqa: E402
 
 
 PROBE = "stt"
@@ -38,10 +38,10 @@ def main() -> int:
     except Exception as e:
         return fail(PROBE, str(e))
     timings = {"auth_models_ms": round(float(t_models), 2)}
-    safe_snippet = str(snippet or "")
+    redacted_snippet = redact_secret(str(snippet or ""))
 
     if status != 200:
-        return fail(PROBE, f"auth/models HTTP {status}: {safe_snippet[:120]}", timings, {"http_status": status})
+        return fail(PROBE, f"auth/models HTTP {status}: {redacted_snippet[:120]}", timings, {"http_status": status})
 
     # Prefer a dedicated transcription probe when the live path exposes one.
     # Without a sample wav we only record the authenticated RTT (honest, not simulated).

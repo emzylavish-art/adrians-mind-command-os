@@ -413,3 +413,26 @@ def test_cycle655_stub_llm_and_tts_ignore_upstream_text_and_transcription_frames
         (TextFrame, FrameDirection.UPSTREAM),
     ]
     assert [(type(f), d) for f, d in tts_out] == [(TextFrame, FrameDirection.UPSTREAM)]
+def test_cycle683_build_pipeline_forwards_args_and_build_worker_validates_pipeline():
+    """Cycle 683: build_pipeline forwards emit/mode and build_worker rejects non-Pipeline inputs."""
+    import pytest
+    from pipeline import build_pipeline, build_worker
+    from speak_state_bridge import SpeakStateBridge
+
+    emitted = []
+    pipe = build_pipeline(emit=emitted.append, mode="whisper_loop")
+    bridges = [p for p in pipe.processors if isinstance(p, SpeakStateBridge)]
+    assert len(bridges) == 1
+    bridges[0].announce_mode()
+    assert emitted == [{"type": "pipeline.mode", "mode": "whisper_loop"}]
+
+    with pytest.raises(ValueError, match="unknown pipeline.mode"):
+        build_pipeline(mode="bogus_mode")
+    with pytest.raises(TypeError, match="emit must be callable"):
+        build_pipeline(emit="not-callable")
+
+    worker = build_worker(pipe)
+    assert worker is not None
+    for bad in ("not-a-pipeline", [], 123, object()):
+        with pytest.raises(TypeError, match="pipeline must be a Pipeline or None"):
+            build_worker(bad)

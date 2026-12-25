@@ -5224,3 +5224,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/xai_realtime/test_adapter.py scripts/voice/probes/test_live_xai_realtime_probe.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py`: **73 passed** (0 failures, 5.34 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 421.2 ms, `pipecat_ws`: 14.3 ms, `whisper_loop`: 3.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 78.9 ms).
 - **Honest scope note**: Cycle 682 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.1% < 90%; not pushed).
+### Cycle 683 — Harden Core Probes Pre-Slice Redaction, network_latency_probe Status Guard & Pipecat Pipeline Builders (2026-12-25)
+- **Changes**:
+  - **Core probes (`scripts/voice/probes/network_latency_probe.py`, `stt_probe.py`, `tts_probe.py`)**:
+    - Added strict HTTP status validation (`isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599`) to `network_latency_probe.py` matching `stt_probe.py` and `tts_probe.py`.
+    - Moved `redact_secret()` before snippet slicing in `network_latency_probe.py` (`[:80]` / `[:120]`), `stt_probe.py` (`[:120]`), and `tts_probe.py` (`[:120]`) so secrets straddling slice boundaries never leak a prefix into probe error JSON.
+  - **Pipecat pipeline builders (`server/pipecat/pipeline.py`)**:
+    - Updated `build_pipeline(emit=None, mode="pipecat")` to accept and forward `emit` and `mode` to `build_processors()` (backwards-compatible defaults).
+    - Added `Pipeline` type validation in `build_worker(pipeline)` so non-`Pipeline` inputs fail fast with `TypeError`.
+- **Tests & verification**:
+  - Added `test_cycle683_network_probe_status_and_preslice_redaction_in_core_probes` in `scripts/voice/probes/test_core_probes.py` and `test_cycle683_build_pipeline_forwards_args_and_build_worker_validates_pipeline` in `server/pipecat/test_pipecat_streaming.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_bus_bargein.py`: **41 passed** (0 failures, 1.43 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 457.5 ms, `pipecat_ws`: 13.1 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 74.1 ms).
+- **Honest scope note**: Cycle 683 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.3% < 90%; not pushed).
+

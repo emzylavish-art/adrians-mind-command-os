@@ -725,3 +725,35 @@ def test_cycle681_common_redacts_xai_api_key_caps_errors_and_guards_headers(monk
     assert code2 == -1
     assert len(snippet2) == 200
     assert secret not in snippet2
+def test_cycle683_network_probe_status_and_preslice_redaction_in_core_probes(monkeypatch, capsys):
+    """Cycle 683: network_latency_probe validates HTTP status; core probes redact secrets before slicing snippets."""
+    secret = "xai-cycle683-secret-token-abcdef123456"
+    monkeypatch.setenv(_common.KEY_ENV, secret)
+
+    # network_latency_probe rejects bool, non-int, and out-of-range HTTP status codes cleanly
+    monkeypatch.setattr(network_latency_probe, "tls_rtt_ms", lambda *a, **kw: 15.0)
+    for bad_status in (True, "200", None, 99, 600, object()):
+        monkeypatch.setattr(network_latency_probe, "timed_http", lambda *a, _s=bad_status, **kw: (_s, 11.2, "ok"))
+        assert network_latency_probe.main() == 1
+        out = json.loads(capsys.readouterr().out)
+        assert out["status"] == "FAIL"
+        assert "invalid HTTP status" in out["error"]
+
+    # Secrets straddling char 80 (auth_snippet) and char 120 (error reason) must not leak prefixes
+    straddle_80 = ("A" * 70) + secret + ("B" * 40)
+    monkeypatch.setattr(network_latency_probe, "timed_http", lambda *a, **kw: (502, 18.0, straddle_80))
+    assert network_latency_probe.main() == 1
+    net_out = json.loads(capsys.readouterr().out)
+    assert net_out["status"] == "FAIL"
+    assert secret[:10] not in net_out["auth_snippet"]
+    assert "[REDACTED]" in net_out["auth_snippet"]
+    assert secret[:10] not in net_out["error"]
+
+    straddle_120 = ("C" * 110) + secret + ("D" * 40)
+    for mod in (stt_probe, tts_probe, network_latency_probe):
+        monkeypatch.setattr(mod, "timed_http", lambda *a, **kw: (500, 14.0, straddle_120))
+        assert mod.main() == 1
+        err_out = json.loads(capsys.readouterr().out)
+        assert err_out["status"] == "FAIL"
+        assert secret[:10] not in err_out["error"]
+        assert "[REDACTED]" in err_out["error"]

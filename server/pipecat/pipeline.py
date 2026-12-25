@@ -214,12 +214,14 @@ def build_processors(emit=None, mode: str = "pipecat") -> List[FrameProcessor]:
     ]
 
 
-def build_pipeline() -> Pipeline:
+def build_pipeline(emit=None, mode: str = "pipecat") -> Pipeline:
     """Construct the speak-path Pipeline."""
-    return Pipeline(build_processors())
+    return Pipeline(build_processors(emit=emit, mode=mode))
 
 
 def build_worker(pipeline: Pipeline | None = None) -> PipelineWorker:
+    if pipeline is not None and not isinstance(pipeline, Pipeline):
+        raise TypeError(f"pipeline must be a Pipeline or None, got {type(pipeline).__name__}")
     pipeline = pipeline or build_pipeline()
     params = PipelineParams(
         enable_metrics=True,

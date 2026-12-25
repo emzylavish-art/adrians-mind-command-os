@@ -90,16 +90,18 @@ def main() -> int:
 
     try:
         status, t_auth, snippet = timed_http("GET", f"{base}/v1/models", headers=auth_headers())
+        if isinstance(status, bool) or not isinstance(status, int) or not (100 <= status <= 599):
+            raise ValueError(f"invalid HTTP status: {status!r}")
         if not _is_finite_number(t_auth) or t_auth < 0:
             raise ValueError(f"invalid auth RTT measurement: {t_auth!r}")
     except Exception as e:
         return fail(PROBE, str(e), timings, extra)
     timings["auth_models_ms"] = round(float(t_auth), 2)
     extra["http_status"] = status
-    safe_snippet = str(snippet or "")
+    redacted_snippet = redact_secret(str(snippet or ""))
     if status != 200:
-        extra["auth_snippet"] = redact_secret(safe_snippet[:80])
-        return fail(PROBE, f"auth/models HTTP {status}: {safe_snippet[:120]}", timings, extra)
+        extra["auth_snippet"] = redacted_snippet[:80]
+        return fail(PROBE, f"auth/models HTTP {status}: {redacted_snippet[:120]}", timings, extra)
     return ok(PROBE, timings, extra)
 
 
