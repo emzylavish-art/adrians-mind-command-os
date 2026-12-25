@@ -284,4 +284,77 @@ describe("dictation helpers", () => {
       (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
+
+  it("preserves audio on unexpected early onstop, settles post-cancel stop() immediately, and cleans up before resolving cancel", async () => {
+    const prevMR = globalThis.MediaRecorder;
+    const prevAC = globalThis.AudioContext;
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnConstruct = false;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
+
+    try {
+      // 1) Unexpected early onstop (e.g. mic unplugged) preserves recorded chunks for later stop()
+      const sEarly = makeFakeStream();
+      const recEarly = await createDictationRecorder({ getUserMedia: async () => sEarly.stream });
+      const mrEarly = FakeMediaRecorder.instances.at(-1)!;
+      await recEarly.start();
+      mrEarly.ondataavailable?.({ data: new Blob(["saved-before-unplug"], { type: "audio/webm" }) });
+      mrEarly.state = "inactive";
+      mrEarly.onstop?.();
+      assert.equal(sEarly.getStoppedCount(), 1);
+      const earlyRes = await recEarly.stop();
+      assert.equal(await earlyRes.blob.text(), "saved-before-unplug");
+      // Second stop() after draining finishedResult returns empty blob cleanly
+      const secondRes = await recEarly.stop();
+      assert.equal(secondRes.blob.size, 0);
+
+      // 2) Post-cancel stop() resolves immediately even if MediaRecorder stays non-inactive
+      const sCancel = makeFakeStream();
+      const recCancel = await createDictationRecorder({
+        getUserMedia: async () => sCancel.stream,
+        stopTimeoutMs: 5_000,
+      });
+      const mrCancel = FakeMediaRecorder.instances.at(-1)!;
+      mrCancel.autoFireStop = false;
+      let stopCalls = 0;
+      mrCancel.stop = () => {
+        stopCalls += 1;
+        // Simulate a stuck/async MediaRecorder that stays "recording"
+      };
+      await recCancel.start();
+      mrCancel.ondataavailable?.({ data: new Blob(["discard-me"], { type: "audio/webm" }) });
+      recCancel.cancel();
+      assert.equal(sCancel.getStoppedCount(), 1);
+      assert.equal(stopCalls, 1);
+      const t0 = Date.now();
+      const afterCancel = await recCancel.stop();
+      assert.ok(Date.now() - t0 < 500, "post-cancel stop() must not wait for stopTimeoutMs");
+      assert.equal(afterCancel.blob.size, 0);
+      assert.equal(stopCalls, 1, "post-cancel stop() must not re-invoke recorder.stop()");
+
+      // 3) cancel() while stop() is pending stops tracks BEFORE resolving the pending stop() promise
+      const sOrder = makeFakeStream();
+      const recOrder = await createDictationRecorder({
+        getUserMedia: async () => sOrder.stream,
+        stopTimeoutMs: 5_000,
+      });
+      const mrOrder = FakeMediaRecorder.instances.at(-1)!;
+      mrOrder.autoFireStop = false;
+      await recOrder.start();
+      const pendingStop = recOrder.stop();
+      let tracksStoppedWhenResolved = -1;
+      const observed = pendingStop.then((res) => {
+        tracksStoppedWhenResolved = sOrder.getStoppedCount();
+        return res;
+      });
+      recOrder.cancel();
+      const orderRes = await observed;
+      assert.equal(orderRes.blob.size, 0);
+      assert.equal(tracksStoppedWhenResolved, 1);
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
 });

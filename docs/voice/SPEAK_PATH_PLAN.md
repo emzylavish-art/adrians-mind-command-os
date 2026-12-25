@@ -4650,3 +4650,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 13.36 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 379.0 ms, `pipecat_ws`: 11.0 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.9 ms, `whisper_loop_fast`: 46.8 ms).
 - **Honest scope note**: Cycle 622 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35.9% < 90%; not pushed).
+
+### Cycle 623 — `createDictationRecorder` Unexpected Early `onstop` Preservation, Post-Cancel `stop()` Fast Path & `cancel()` Teardown Order (2026-12-25)
+- **Changes**:
+  - `src/lib/mind/voice/dictation.ts`:
+    - Preserved captured audio in `finishedResult` when `recorder.onstop` fires unexpectedly before `stop()` is called (e.g. mic unplugged or OS track end), so a subsequent `stop()` returns the recorded audio instead of a 0-byte empty `Blob`.
+    - Guarded `stop()` with `cancelled || cleanedUp || safeRecorderState() === "inactive"` so calling `stop()` after `cancel()` or `cleanup()` settles immediately without re-invoking `recorder.stop()` or waiting `stopTimeoutMs` (5 s) when a stuck/async `MediaRecorder` still reports non-inactive.
+    - Reordered `cancel()` to stop the recorder and run `cleanup()` (stopping mic tracks and closing `AudioContext`) before resolving any pending `stop()` promise, and cleared `finishedResult`.
+- **Tests & verification**:
+  - Added 1 regression test (covering all 3 scenarios) in `src/lib/mind/voice/dictation.test.ts` (cycle 623).
+  - `node --experimental-strip-types --test src/lib/mind/voice/dictation.test.ts`: **8/8 passed in 0.16 s** (1 suite, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **229/229 passed in 0.82 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts`: **53/53 passed in 13.25 s** (3 suites, including live WebSocket loopback against `server/pipecat/ws_server.py`, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 387.2 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.7 ms, `whisper_loop_fast`: 47.4 ms).
+- **Honest scope note**: Cycle 623 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.1% < 90%; not pushed).

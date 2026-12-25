@@ -153,6 +153,7 @@ export async function createDictationRecorder(options?: {
   let cleanedUp = false;
   let cancelled = false;
   let recorderError: Error | null = null;
+  let finishedResult: { blob: Blob; mime: string } | null = null;
   let stopTimer: ReturnType<typeof setTimeout> | null = null;
   let stopResolve: ((value: { blob: Blob; mime: string }) => void) | null = null;
   let stopReject: ((reason?: unknown) => void) | null = null;
@@ -218,7 +219,11 @@ export async function createDictationRecorder(options?: {
     const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
     chunks.length = 0;
     cleanup();
-    resolve?.({ blob, mime });
+    if (resolve) {
+      resolve({ blob, mime });
+    } else if (!cancelled) {
+      finishedResult = { blob, mime };
+    }
   };
 
   recorder.onerror = (event) => {
@@ -256,17 +261,27 @@ export async function createDictationRecorder(options?: {
     },
     stop: () => {
       if (stopPromise) return stopPromise;
-      if (safeRecorderState() === "inactive") {
+      if (cancelled || cleanedUp || safeRecorderState() === "inactive") {
         if (recorderError && !cancelled) {
           const err = recorderError;
           recorderError = null;
+          finishedResult = null;
           chunks.length = 0;
           detachRecorderHandlers();
           cleanup();
           return Promise.reject(err);
         }
+        if (!cancelled && finishedResult) {
+          const res = finishedResult;
+          finishedResult = null;
+          chunks.length = 0;
+          detachRecorderHandlers();
+          cleanup();
+          return Promise.resolve(res);
+        }
         const mime = resolveMime();
         const blob = cancelled ? new Blob([], { type: mime }) : new Blob(chunks, { type: mime });
+        finishedResult = null;
         chunks.length = 0;
         detachRecorderHandlers();
         cleanup();
@@ -314,20 +329,21 @@ export async function createDictationRecorder(options?: {
     cancel: () => {
       cancelled = true;
       recorderError = null;
+      finishedResult = null;
       chunks.length = 0;
       const resolve = stopResolve;
       clearStopWaiter();
       detachRecorderHandlers();
-      if (resolve) {
-        const mime = resolveMime();
-        resolve({ blob: new Blob([], { type: mime }), mime });
-      }
       try {
         if (safeRecorderState() !== "inactive") recorder.stop();
       } catch {
         /* ignore */
       }
       cleanup();
+      if (resolve) {
+        const mime = resolveMime();
+        resolve({ blob: new Blob([], { type: mime }), mime });
+      }
     },
     getLevel: () => {
       if (!analyser || cleanedUp) return 0;
