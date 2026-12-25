@@ -142,4 +142,71 @@ describe("stt", () => {
     assert.equal(res.ok, false);
     assert.equal(cancelled, true);
   });
+
+  it("rejects non-ASCII/space apiKeys, oversized bytes, non-function fetchImpl, and nullish/sync-throwing cancel responses", async () => {
+    let called = false;
+    const badKey = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "xai-key-\u2014-unicode",
+      fetchImpl: async () => {
+        called = true;
+        return new Response();
+      },
+    });
+    assert.equal(badKey.ok, false);
+    assert.equal(called, false);
+
+    const spaceKey = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "xai key with space",
+      fetchImpl: async () => {
+        called = true;
+        return new Response();
+      },
+    });
+    assert.equal(spaceKey.ok, false);
+    assert.equal(called, false);
+
+    const oversized = await transcribeWavBytes({
+      bytes: new Uint8Array(4_000_001),
+      apiKey: "xai-test-key",
+      fetchImpl: async () => {
+        called = true;
+        return new Response();
+      },
+    });
+    assert.equal(oversized.ok, false);
+    assert.equal(called, false);
+    if (!oversized.ok) assert.match(oversized.error, /too large/i);
+
+    const badFetch = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "xai-test-key",
+      fetchImpl: "not-a-fn" as unknown as typeof fetch,
+    });
+    assert.equal(badFetch.ok, false);
+
+    const nullResp = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "xai-test-key",
+      fetchImpl: (async () => null) as unknown as typeof fetch,
+    });
+    assert.equal(nullResp.ok, false);
+
+    const syncThrowCancel = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2]),
+      apiKey: "xai-test-key",
+      fetchImpl: (async () => ({
+        ok: false,
+        status: 502,
+        body: {
+          cancel() {
+            throw new Error("sync cancel boom");
+          },
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(syncThrowCancel.ok, false);
+    if (!syncThrowCancel.ok) assert.match(syncThrowCancel.error, /502/);
+  });
 });

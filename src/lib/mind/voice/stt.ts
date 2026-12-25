@@ -2,13 +2,13 @@
 
 import { stripControlChars } from "./limits.ts";
 import { createRequestSignal } from "./request-signal.ts";
-import { audioMimeBase, isAllowedAudioMime, sanitizeAudioFilename } from "./voice-input.ts";
+import { audioMimeBase, isAllowedAudioMime, MAX_AUDIO_DECODED_BYTES, sanitizeAudioFilename } from "./voice-input.ts";
 
 export const STT_URL = "https://api.x.ai/v1/stt";
 export const STT_MODEL = "grok-voice-transcribe-2.0";
 const DEFAULT_STT_TIMEOUT_MS = 30_000;
 const MAX_STT_TIMEOUT_MS = 120_000;
-const HEADER_CONTROL_RE = /[\u0000-\u001F\u007F]/;
+const INVALID_HEADER_KEY_RE = /[\u0000-\u0020\u007F-\uFFFF]/;
 
 export type SttResult =
   | { ok: true; text: string; duration: number | null }
@@ -27,6 +27,17 @@ function formatHttpStatus(status: number): string {
     : "an unexpected status";
 }
 
+function safeCancelBody(response: Response | null | undefined): void {
+  try {
+    const cancel = response?.body?.cancel;
+    if (typeof cancel === "function") {
+      void Promise.resolve(cancel.call(response.body)).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export async function transcribeWavBytes(input: {
   bytes: Uint8Array;
   apiKey: string;
@@ -36,17 +47,26 @@ export async function transcribeWavBytes(input: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<SttResult> {
+  if (!input || typeof input !== "object") {
+    return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
+  }
   if (input.signal?.aborted) {
     return { ok: false, error: "Speech-to-text was canceled. Nothing was transcribed." };
   }
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
-  if (!apiKey || HEADER_CONTROL_RE.test(apiKey)) {
+  if (!apiKey || INVALID_HEADER_KEY_RE.test(apiKey)) {
     return { ok: false, error: "No speech key is configured. Nothing was transcribed." };
   }
   if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength === 0) {
     return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
   }
-  const fetchImpl = input.fetchImpl ?? fetch;
+  if (input.bytes.byteLength > MAX_AUDIO_DECODED_BYTES) {
+    return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
+  }
+  const fetchImpl = input.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
+  if (typeof fetchImpl !== "function") {
+    return { ok: false, error: "Speech-to-text is unavailable in this environment. Nothing was transcribed." };
+  }
   const form = new FormData();
   const rawMime = typeof input.mime === "string" && input.mime ? input.mime : "audio/wav";
   const mime = isAllowedAudioMime(rawMime) ? audioMimeBase(rawMime) : "audio/wav";
@@ -71,12 +91,18 @@ export async function transcribeWavBytes(input: {
       }
       return { ok: false, error: "Speech-to-text did not answer in time. Nothing was transcribed." };
     }
+    if (!response || typeof response !== "object") {
+      if (input.signal?.aborted) {
+        return { ok: false, error: "Speech-to-text was canceled. Nothing was transcribed." };
+      }
+      return { ok: false, error: "Speech-to-text returned a response that could not be read." };
+    }
     if (input.signal?.aborted) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return { ok: false, error: "Speech-to-text was canceled. Nothing was transcribed." };
     }
     if (!response.ok) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return { ok: false, error: `Speech-to-text returned ${formatHttpStatus(response.status)}. Nothing was transcribed.` };
     }
     let payload: unknown;
@@ -84,7 +110,7 @@ export async function transcribeWavBytes(input: {
       payload = await response.json();
     } catch {
       if (input.signal?.aborted) {
-        void response.body?.cancel?.().catch(() => undefined);
+        safeCancelBody(response);
         return { ok: false, error: "Speech-to-text was canceled. Nothing was transcribed." };
       }
       return { ok: false, error: "Speech-to-text returned a response that could not be read." };

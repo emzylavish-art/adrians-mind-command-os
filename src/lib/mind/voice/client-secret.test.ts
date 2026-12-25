@@ -139,4 +139,56 @@ describe("mintRealtimeClientSecret", () => {
     assert.equal(res.ok, false);
     assert.equal(cancelled, true);
   });
+
+  it("rejects non-ASCII/space apiKeys, non-ASCII ephemeral tokens, non-function fetchImpl, and nullish/sync-throwing cancel responses", async () => {
+    let called = false;
+    for (const badKey of ["xai-key-\u2014-unicode", "xai key with space"]) {
+      const res = await mintRealtimeClientSecret({
+        env: { XAI_VOICE_API_KEY: badKey },
+        fetchImpl: async () => {
+          called = true;
+          return new Response();
+        },
+      });
+      assert.equal(res.ok, false);
+      assert.equal(called, false);
+    }
+
+    const nonAsciiToken = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ value: "tok-\u00e9-nonascii", expires_at: 999 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    assert.equal(nonAsciiToken.ok, false);
+
+    const badFetch = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: "not-a-fn" as unknown as typeof fetch,
+    });
+    assert.equal(badFetch.ok, false);
+
+    const nullResp = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () => null) as unknown as typeof fetch,
+    });
+    assert.equal(nullResp.ok, false);
+
+    const syncThrowCancel = await mintRealtimeClientSecret({
+      env: { XAI_VOICE_API_KEY: "xai-test-key-not-real" },
+      fetchImpl: (async () => ({
+        ok: false,
+        status: 503,
+        body: {
+          cancel() {
+            throw new Error("sync cancel boom");
+          },
+        },
+      })) as unknown as typeof fetch,
+    });
+    assert.equal(syncThrowCancel.ok, false);
+    if (!syncThrowCancel.ok) assert.match(syncThrowCancel.error, /503/);
+  });
 });

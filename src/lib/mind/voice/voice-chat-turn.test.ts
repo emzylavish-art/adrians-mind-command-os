@@ -81,4 +81,30 @@ describe("voice chat turn", () => {
     assert.equal(pcm16MonoDurationMs(-100, 24000), 0);
     assert.equal(pcm16MonoDurationMs(38400, -1), 0);
   });
+
+  it("falls back to generated UUIDs when idFactory throws or returns blank/control-only IDs", () => {
+    const throwingTurn = buildVoiceChatTurn({
+      userText: "hello",
+      assistantText: "hi there",
+      idFactory: () => {
+        throw new Error("id factory boom");
+      },
+    });
+    assert.ok(throwingTurn);
+    assert.ok(throwingTurn!.user.id.length > 0);
+    assert.ok(throwingTurn!.assistant.id.length > 0);
+    assert.notEqual(throwingTurn!.user.id, throwingTurn!.assistant.id);
+
+    const blankIds = ["   ", "\u0000\u202E\u0007"];
+    let i = 0;
+    const blankTurn = buildVoiceChatTurn({
+      userText: "hello",
+      assistantText: "hi there",
+      idFactory: () => blankIds[i++] ?? "",
+    });
+    assert.ok(blankTurn);
+    assert.ok(blankTurn!.user.id.length > 0);
+    assert.ok(blankTurn!.assistant.id.length > 0);
+    assert.notEqual(blankTurn!.user.id, blankTurn!.assistant.id);
+  });
 });

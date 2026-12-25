@@ -8,7 +8,8 @@ const MIN_EXPIRES_SECONDS = 10;
 const MAX_EXPIRES_SECONDS = 3600;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 120_000;
-const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F\s,]/;
+const INVALID_HEADER_KEY_RE = /[\u0000-\u0020\u007F-\uFFFF]/;
+const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F-\uFFFF\s,]/;
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
@@ -45,6 +46,17 @@ function normalizeTimeoutMs(raw: number | undefined): number {
   return Math.max(1, Math.min(MAX_TIMEOUT_MS, Math.trunc(raw)));
 }
 
+function safeCancelBody(response: Response | null | undefined): void {
+  try {
+    const cancel = response?.body?.cancel;
+    if (typeof cancel === "function") {
+      void Promise.resolve(cancel.call(response.body)).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
  * Mint an ephemeral realtime client secret using the server voice key.
  * The returned value is short-lived and safe to hand to the browser.
@@ -58,20 +70,24 @@ export async function mintRealtimeClientSecret(input: {
   secretsPath?: string;
   signal?: AbortSignal;
 }): Promise<ClientSecretResult> {
-  if (input.signal?.aborted) {
+  const opts = input && typeof input === "object" ? input : {};
+  if (opts.signal?.aborted) {
     return { ok: false, error: "Voice start canceled." };
   }
-  const apiKey = resolveVoiceApiKey(input.env ?? process.env, input.secretsPath);
-  if (!apiKey) {
+  const apiKey = resolveVoiceApiKey(opts.env ?? process.env, opts.secretsPath);
+  if (!apiKey || INVALID_HEADER_KEY_RE.test(apiKey)) {
     return {
       ok: false,
       error: "No speech key is configured. The chat key is not used for voice. Nothing was started.",
     };
   }
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const expiresSeconds = normalizeExpiresSeconds(input.expiresSeconds);
-  const timeoutMs = normalizeTimeoutMs(input.timeoutMs);
-  const reqSignal = createRequestSignal(timeoutMs, input.signal);
+  const fetchImpl = opts.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
+  if (typeof fetchImpl !== "function") {
+    return { ok: false, error: "Voice secret service is unavailable in this environment." };
+  }
+  const expiresSeconds = normalizeExpiresSeconds(opts.expiresSeconds);
+  const timeoutMs = normalizeTimeoutMs(opts.timeoutMs);
+  const reqSignal = createRequestSignal(timeoutMs, opts.signal);
   try {
     let response: Response;
     try {
@@ -87,30 +103,36 @@ export async function mintRealtimeClientSecret(input: {
         }),
       });
     } catch {
-      if (input.signal?.aborted) {
+      if (opts.signal?.aborted) {
         return { ok: false, error: "Voice start canceled." };
       }
       return { ok: false, error: "Voice secret service did not answer in time." };
     }
-    if (input.signal?.aborted) {
-      void response.body?.cancel?.().catch(() => undefined);
+    if (!response || typeof response !== "object") {
+      if (opts.signal?.aborted) {
+        return { ok: false, error: "Voice start canceled." };
+      }
+      return { ok: false, error: "Voice secret service returned a response that could not be read." };
+    }
+    if (opts.signal?.aborted) {
+      safeCancelBody(response);
       return { ok: false, error: "Voice start canceled." };
     }
     if (!response.ok) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return { ok: false, error: formatClientSecretHttpError(response.status) };
     }
     let payload: unknown;
     try {
       payload = await response.json();
     } catch {
-      if (input.signal?.aborted) {
-        void response.body?.cancel?.().catch(() => undefined);
+      if (opts.signal?.aborted) {
+        safeCancelBody(response);
         return { ok: false, error: "Voice start canceled." };
       }
       return { ok: false, error: "Voice secret service returned a response that could not be read." };
     }
-    if (input.signal?.aborted) {
+    if (opts.signal?.aborted) {
       return { ok: false, error: "Voice start canceled." };
     }
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {

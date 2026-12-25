@@ -6,9 +6,11 @@ export function interruptMessageSpeak(input: {
   abortSpeak?: AbortController | null;
   speechSynthesis?: { cancel: () => void } | null;
 }): void {
-  if (!input) return;
+  if (!input || typeof input !== "object") return;
   try {
-    input.abortSpeak?.abort();
+    if (typeof input.abortSpeak?.abort === "function") {
+      input.abortSpeak.abort();
+    }
   } catch {
     /* ignore */
   }
