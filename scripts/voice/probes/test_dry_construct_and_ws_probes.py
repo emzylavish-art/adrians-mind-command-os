@@ -1149,3 +1149,142 @@ def test_cycle629_multiturn_hybrid_and_phone_main_hardening(tmp_path, monkeypatc
                 "hy-err", clip, clip, 8000, 0.0, 0.0, 0.0, bargein_after_ms=0.0, overlap_delay_ms=0.0
             )
         )
+
+
+def test_cycle644_ws_loopback_and_phone_probe_bargein_and_oneway_guards(monkeypatch, tmp_path):
+    """Cycle 644: ignore pre-bargein interrupted frames, set bargein_sent_t before ws.send yield, and apply one_way_ms when chunk 0 drops."""
+    import asyncio
+    import json
+    import time
+    lp = _load_mod("pipecat_ws_loopback_probe_c644", "scripts/voice/probes/pipecat_ws_loopback_probe.py")
+    ph = _load_mod("pipecat_ws_phone_probe_c644", "scripts/voice/probes/pipecat_ws_phone_probe.py")
+
+    clip = tmp_path / "c644.pcm"
+    clip.write_bytes(b"\x00\x01" * 2400)  # 100 ms at 24 kHz
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, name):
+            def _dec(fn):
+                if name == "on_websocket_ready":
+                    self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, end_ev):
+            self._end_ev = end_ev
+
+        async def queue_frame(self, _frame):
+            self._end_ev.set()
+
+    class _FakeRunner:
+        def __init__(self, transport, end_ev):
+            self._transport = transport
+            self._end_ev = end_ev
+
+        async def add_workers(self, _worker):
+            return None
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            await self._end_ev.wait()
+
+    class _FakeWS:
+        def __init__(self, frames, *, delay_bargein_send=0.0):
+            self._frames = list(frames)
+            self._delay_bargein_send = delay_bargein_send
+            self.sent_audio_times = []
+            self.sent_bargein = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            if isinstance(payload, str):
+                self.sent_bargein = True
+                if self._delay_bargein_send > 0:
+                    await asyncio.sleep(self._delay_bargein_send)
+            else:
+                self.sent_audio_times.append(time.perf_counter())
+
+        async def recv(self):
+            if self._frames:
+                item = self._frames.pop(0)
+                if isinstance(item, tuple):
+                    delay, val = item
+                    await asyncio.sleep(delay)
+                    return val
+                return item
+            await asyncio.sleep(0.05)
+            raise lp.websockets.exceptions.ConnectionClosed(None, None)
+
+    def _patch(mod, ws_inst):
+        end_ev = asyncio.Event()
+        tr = _FakeTransport()
+        wk = _FakeWorker(end_ev)
+        rn = _FakeRunner(tr, end_ev)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, None, wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_inst)
+
+    # 1) Loopback probe: pre-bargein unsolicited interrupted is ignored; audio arriving during ws.send yield counts as after_bargein
+    ws_lp = _FakeWS(
+        [
+            json.dumps({"type": "interrupted"}),  # unsolicited before bargein_sent_t -> must be ignored
+            b"\x00\x01" * 160,                    # triggers _fire_bargein (bargein_after_ms=20)
+            (0.03, b"\x00\x02" * 160),           # arrives while ws.send is yielding -> must count as after_bargein
+            (0.03, json.dumps({"type": "interrupted", "id": "bi-loopback"})),
+        ],
+        delay_bargein_send=0.04,
+    )
+    _patch(lp, ws_lp)
+    res_lp = asyncio.run(lp.run_one_ws_trial(b"\x00\x01" * 320, bargein_after_ms=20.0, sim_one_way_ms=0.0))
+    assert res_lp["ok"] is True
+    assert res_lp["audio_frames_before_bargein"] == 1
+    assert res_lp["audio_frames_after_bargein"] == 1
+    assert res_lp["bargein_ack_ms"] is not None and res_lp["bargein_ack_ms"] >= 20.0
+
+    # 2) Phone probe: pre-bargein unsolicited interrupted is ignored, and one_way_ms still applies when chunk 0 is dropped
+    class _DropFirstRng:
+        def __init__(self, _seed):
+            self._calls = 0
+
+        def random(self):
+            self._calls += 1
+            return 0.0 if self._calls == 1 else 0.99  # drop chunk 0, keep all others
+
+        def uniform(self, a, b):
+            return 0.0
+
+    monkeypatch.setattr(ph.random, "Random", _DropFirstRng)
+    ws_ph = _FakeWS(
+        [
+            json.dumps({"type": "interrupted"}),  # unsolicited before bargein -> ignored
+            b"\x00\x01" * 160,
+            (0.04, json.dumps({"type": "interrupted", "id": "bi-ph-c644"})),
+        ]
+    )
+    _patch(ph, ws_ph)
+    t_start = time.perf_counter()
+    res_ph = asyncio.run(
+        ph.run_profile(
+            "ph-c644",
+            clip,
+            wire_sr=8000,
+            one_way_ms=35.0,
+            jitter_ms=0.0,
+            loss_pct=50.0,
+            bargein_after_ms=10.0,
+        )
+    )
+    assert ws_ph.sent_audio_times, "expected at least one non-dropped audio chunk"
+    # Chunk 0 was dropped, so chunk 1 at t=20ms + one_way_ms=35ms >= 50ms from start
+    assert (ws_ph.sent_audio_times[0] - t_start) * 1000.0 >= 45.0
+    assert res_ph["bargein_ack_ms"] is not None and res_ph["bargein_ack_ms"] >= 35.0

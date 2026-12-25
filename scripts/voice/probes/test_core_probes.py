@@ -584,3 +584,40 @@ def test_cycle627_core_probes_honesty_validation_and_redaction(monkeypatch, caps
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "FAIL"
     assert "self-check failed" in payload["error"]
+
+
+def test_cycle644_common_redacts_dict_keys_and_preslice_body(monkeypatch, capsys):
+    """Cycle 644: _redact_value redacts string dict keys; timed_http redacts before slicing [:200]."""
+    secret = "xai-cycle644-secret-token-9876543210"
+    monkeypatch.setenv(_common.KEY_ENV, secret)
+
+    # 1. Dict keys containing secrets are redacted in ok()/extra output
+    assert _common.ok("p_redact", {"a": 1.0}, extra={f"key-{secret}": f"val-{secret}"}) == 0
+    out = capsys.readouterr().out
+    assert secret not in out
+    payload = json.loads(out)
+    assert "key-[REDACTED]" in payload
+    assert payload["key-[REDACTED]"] == "val-[REDACTED]"
+
+    # 2. Secret straddling byte 200 in timed_http success body is redacted before [:200] slice
+    body_bytes = ("A" * 190 + secret + "Z" * 50).encode("utf-8")
+
+    class _FakeResp:
+        status = 200
+
+        def read(self, n=-1):
+            return body_bytes[:n] if n >= 0 else body_bytes
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(_common.urllib.request, "urlopen", lambda req, timeout=15.0: _FakeResp())
+    status, elapsed, snippet = _common.timed_http("GET", "https://api.x.ai/v1/models")
+    assert status == 200
+    assert elapsed >= 0.0
+    assert secret not in snippet
+    assert "xai-cycle644" not in snippet
+    assert snippet.endswith("[REDACTED]")

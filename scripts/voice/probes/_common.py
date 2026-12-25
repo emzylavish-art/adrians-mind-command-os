@@ -66,7 +66,7 @@ def _redact_value(value: Any) -> Any:
     if isinstance(value, str):
         return redact_secret(value)
     if isinstance(value, dict):
-        return {k: _redact_value(v) for k, v in value.items()}
+        return {(redact_secret(k) if isinstance(k, str) else k): _redact_value(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_redact_value(v) for v in value]
     if isinstance(value, tuple):
@@ -265,7 +265,7 @@ def timed_http(
         with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
             raw = resp.read(512)
             elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
-            return resp.status, elapsed, redact_secret(raw.decode("utf-8", errors="replace")[:200])
+            return resp.status, elapsed, redact_secret(raw.decode("utf-8", errors="replace"))[:200]
     except urllib.error.HTTPError as e:
         elapsed = max(0.0, (time.perf_counter() - t0) * 1000.0)
         try:

@@ -183,6 +183,7 @@ async def run_profile(
             async def _sender():
                 nonlocal chunks_total, chunks_dropped, bytes_sent
                 t0 = time.perf_counter()
+                first_sent = False
                 try:
                     for idx, off in enumerate(range(0, len(pcm_wire), chunk_bytes)):
                         chunk = pcm_wire[off : off + chunk_bytes]
@@ -196,7 +197,8 @@ async def run_profile(
                         if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                             chunks_dropped += 1
                             continue
-                        if one_way_ms > 0 and idx == 0:
+                        if one_way_ms > 0 and not first_sent:
+                            first_sent = True
                             await asyncio.sleep(one_way_ms / 1000.0)
                         try:
                             await ws.send(chunk)
@@ -277,7 +279,8 @@ async def run_profile(
                                 continue
                             ws_json_msgs.append(msg)
                             if msg.get("type") == "interrupted" and interrupted_recv_t is None:
-                                if msg.get("id") in (None, bargein_id):
+                                msg_id = msg.get("id")
+                                if msg_id == bargein_id or (msg_id is None and bargein_sent_t is not None):
                                     if one_way_ms > 0:
                                         sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
                                         await asyncio.sleep(sim_d / 1000.0)

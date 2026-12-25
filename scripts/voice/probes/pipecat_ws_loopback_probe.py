@@ -173,9 +173,12 @@ async def run_one_ws_trial(
                     nonlocal bargein_sent_t
                     assert bargein_after_ms is not None
                     await asyncio.sleep(bargein_after_ms / 1000.0)
-                    t_before = time.perf_counter()
-                    await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
-                    bargein_sent_t = t_before
+                    bargein_sent_t = time.perf_counter()
+                    try:
+                        await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
+                    except BaseException:
+                        bargein_sent_t = None
+                        raise
 
                 bargein_task: asyncio.Task | None = None
                 deadline = time.perf_counter() + 15.0
@@ -187,7 +190,7 @@ async def run_one_ws_trial(
                         except asyncio.TimeoutError:
                             if bargein_sent_t is not None and (time.perf_counter() - bargein_sent_t) > 0.6:
                                 break
-                            if bargein_after_ms is None and first_audio_t is not None and (time.perf_counter() - (last_audio_t or first_audio_t)) > 0.8:
+                            if bargein_after_ms is None and send_done.is_set() and first_audio_t is not None and (time.perf_counter() - (last_audio_t or first_audio_t)) > 0.8:
                                 break
                             continue
                         except websockets.exceptions.ConnectionClosed:
@@ -216,7 +219,8 @@ async def run_one_ws_trial(
                                 continue
                             ws_json_msgs.append(parsed)
                             if parsed.get("type") == "interrupted" and interrupted_recv_t is None:
-                                if parsed.get("id") in (None, bargein_id):
+                                msg_id = parsed.get("id")
+                                if msg_id == bargein_id or (msg_id is None and bargein_sent_t is not None):
                                     interrupted_recv_t = now
                 except BaseException:
                     recv_exc = True
