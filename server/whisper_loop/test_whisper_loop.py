@@ -431,3 +431,29 @@ if __name__ == "__main__":
         print("PASS", t.__name__)
     print(f"{len(tests)} passed")
     sys.exit(0)
+
+
+def test_cycle639_valid_cut_id_negative_audio_byte_len_and_strict_json(capsys):
+    """Cycle 639: _valid_cut_id rejects negative values, _audio_byte_len handles empty/released buffers, and main uses strict JSON."""
+    import json
+    import loop as wl
+
+    assert wl._valid_cut_id(-1) is None
+    assert wl._valid_cut_id(-3.5) is None
+    assert wl._valid_cut_id(0) == 0
+    assert wl._valid_cut_id(42) == 42
+
+    assert wl._audio_byte_len(b"") == 0
+    assert wl._audio_byte_len(b"1234") == 4
+    assert wl._audio_byte_len(bytearray(6)) == 6
+    mv = memoryview(bytearray(8))
+    assert wl._audio_byte_len(mv) == 8
+    mv.release()
+    assert wl._audio_byte_len(mv) == 0
+    assert wl._audio_byte_len(None) == 0
+
+    rc = wl.main(["--dry-construct"])
+    assert rc == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["ok"] is True
+    assert parsed["mode"] == "whisper_loop"

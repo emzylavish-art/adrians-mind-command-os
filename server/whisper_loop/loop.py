@@ -115,10 +115,21 @@ def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool):
         return None
     if isinstance(val, int):
-        return val
-    if isinstance(val, float) and math.isfinite(val):
+        return val if val >= 0 else None
+    if isinstance(val, float) and math.isfinite(val) and val >= 0:
         return int(val)
     return None
+
+
+def _audio_byte_len(audio: object) -> int:
+    if isinstance(audio, (bytes, bytearray)):
+        return len(audio)
+    if isinstance(audio, memoryview):
+        try:
+            return audio.nbytes
+        except ValueError:
+            return 0
+    return 0
 
 
 def _finite_float(val: object) -> float | None:
@@ -709,9 +720,11 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
 
     sim_own = sim_ref is not None
     def on_out(frame):
+        audio_bytes = _audio_byte_len(frame.audio) if isinstance(frame, TTSAudioRawFrame) else 0
         if sim_ref is not None and sim_own:
             if isinstance(frame, TTSAudioRawFrame):
-                sim_ref.write(frame.audio, frame.sample_rate)
+                if audio_bytes > 0:
+                    sim_ref.write(frame.audio, frame.sample_rate)
             elif isinstance(frame, CancelFrame):
                 sim_ref.reset()
             elif isinstance(frame, InterruptionFrame):
@@ -723,24 +736,17 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         elif isinstance(frame, TTSStoppedFrame):
             burst.stop()
         elif isinstance(frame, TTSAudioRawFrame):
+            if audio_bytes == 0:
+                return
             now = time.perf_counter()
             if now - seen.get("prev_audio_t", -1e9) > 0.2:
                 seen.setdefault("audio_starts", []).append(now)
             seen["prev_audio_t"] = now
             if seen["first_audio_t"] is None:
-                seen["first_audio_t"] = time.perf_counter()
+                seen["first_audio_t"] = now
                 first_audio_ev.set()
             if seen.get("bargein_t") is not None:
                 seen["frames_after_bargein"] = seen.get("frames_after_bargein", 0) + 1
-            if isinstance(frame.audio, (bytes, bytearray)):
-                audio_bytes = len(frame.audio)
-            elif isinstance(frame.audio, memoryview):
-                try:
-                    audio_bytes = frame.audio.nbytes
-                except ValueError:
-                    audio_bytes = 0
-            else:
-                audio_bytes = 0
             seen["audio_bytes"] += audio_bytes
             sr = getattr(frame, "sample_rate", None)
             ch = getattr(frame, "num_channels", None)
@@ -898,12 +904,18 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
     await runner.add_workers(worker)
     await asyncio.gather(runner.run(), feed(), feeder.run(), barge())
     first = seen["first_audio_t"]
+    stop_t = seen.get("stop_t")
     if off:  # first reply audio that starts after the real end of speech
         # (a reply to an earlier mid-utterance turn can still be starting after the real end,
         # so count only audio that starts after the final VAD stop)
-        ref = max(seen["stop_t"], seen.get("last_vad_stop_t", seen["stop_t"]))
-        after = [t for t in seen.get("audio_starts", []) if t >= ref]
-        first = after[0] if after else None
+        last_vad_stop_t = seen.get("last_vad_stop_t")
+        refs = [t for t in (stop_t, last_vad_stop_t) if t is not None]
+        if refs:
+            ref = max(refs)
+            after = [t for t in seen.get("audio_starts", []) if t >= ref]
+            first = after[0] if after else None
+        else:
+            first = None
     return {
         "ok": first is not None,
         "mode": MODE,
@@ -912,9 +924,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         "fallbacks": dict(FALLBACKS),
         "paced": paced,
         "feed_max_late_ms": seen.get("feed_max_late_ms"),
-        "end_of_speech_to_first_audio_out_ms": round((first - seen["stop_t"]) * 1000.0, 1) if first else None,
+        "end_of_speech_to_first_audio_out_ms": round((first - stop_t) * 1000.0, 1) if (first is not None and stop_t is not None) else None,
         # timeline (ms from run start) so a null v2v can be explained from the report (cycle 076)
-        "v2v_timeline_ms": {"real_end_of_speech": round((seen["stop_t"] - t0) * 1000.0, 1),
+        "v2v_timeline_ms": {"real_end_of_speech": None if stop_t is None else round((stop_t - t0) * 1000.0, 1),
                             "last_vad_stop": None if seen.get("last_vad_stop_t") is None else round((seen["last_vad_stop_t"] - t0) * 1000.0, 1),
                             "reply_audio_starts": [round((t - t0) * 1000.0, 1) for t in seen.get("audio_starts", [])]},
         "audio_out_ms": round(seen.get("audio_s", 0.0) * 1000.0, 1),
@@ -1036,18 +1048,18 @@ def main(argv: list[str] | None = None) -> int:
         import json
 
         result = asyncio.run(run_file(args.run_file, paced=not args.unpaced, bargein_after_s=args.bargein_after))
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, allow_nan=False))
         return 0 if result.get("ok") else 1
     if args.preload:
         import json
 
-        print(json.dumps(preload_models(parallel=not args.sequential), indent=2))
+        print(json.dumps(preload_models(parallel=not args.sequential), indent=2, allow_nan=False))
         return 0
     if args.dry_construct:
         import json
 
         result = dry_construct()
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2, allow_nan=False))
         return 0 if result.get("ok") else 1
     print(
         "Live run not wired yet. Use: python -m loop --dry-construct",

@@ -4939,3 +4939,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 385.6 ms, `pipecat_ws`: 20.3 ms, `whisper_loop`: 1.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.4 ms).
 - **Honest scope note**: Cycle 638 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.4% < 90%; not pushed).
 
+### Cycle 639 (20261225T101249Z) — Harden `server/pipecat/pipeline.py` & `server/whisper_loop/loop.py`
+- **Scope**: Audited and hardened `server/pipecat/pipeline.py` and `server/whisper_loop/loop.py` and added 2 unit tests:
+  - `server/pipecat/pipeline.py`:
+    - Hardened `StubLLM.process_frame()` for `TranscriptionFrame` to drop id-less/invalid-id frames when an interruption watermark is active (`fid is None and self.cut_below_id > 0`), matching the `TextFrame` guard directly below it.
+    - Updated `dry_construct()` to collect and verify `SpeakStateBridge.announce_mode()` (returning `bridge_mode_announce`), matching `server/whisper_loop/loop.py`.
+  - `server/whisper_loop/loop.py`:
+    - Hardened `_valid_cut_id()` to reject negative values (`< 0`), preventing corrupted negative frame IDs from being treated as valid turn watermarks or dropping frames when `cut_below_id == 0`.
+    - Added `_audio_byte_len()` and guarded `run_file()`'s `on_out()` callback so zero-byte or released-`memoryview` `TTSAudioRawFrame` payloads skip `sim_ref.write()`, `audio_starts`, `first_audio_t`/`first_audio_ev`, and `frames_after_bargein`.
+    - Guarded `seen.get("stop_t")` in `run_file()` return/timeline calculations so early `feed()` exit cannot raise `KeyError`.
+    - Passed `allow_nan=False` to all three `json.dumps()` calls in `main()` for strict RFC 8259 JSON output.
+- **Tests & verification**:
+  - Added 2 Cycle 639 unit tests in `server/pipecat/test_pipecat_streaming.py` and `server/whisper_loop/test_whisper_loop.py`.
+  - `server/pipecat/.venv/bin/pytest -q server/pipecat/test_pipecat_streaming.py server/pipecat/test_ws_server.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/xai_realtime/test_adapter.py server/speak_state/ scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **229 passed** (0 failures, 0 skips, 54.33s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 392.8 ms, `pipecat_ws`: 10.5 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.6 ms).
+- **Honest scope note**: Cycle 639 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.7% < 90%; not pushed).

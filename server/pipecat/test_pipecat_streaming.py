@@ -344,3 +344,32 @@ if __name__ == "__main__":
         t()
         print("PASS", t.__name__)
     print(f"{len(tests)} passed")
+
+
+def test_cycle639_stub_llm_idless_transcript_after_cut_and_dry_construct_mode_announce():
+    """Cycle 639: id-less TranscriptionFrame is dropped after an active cut watermark and dry_construct verifies mode announce."""
+    from pipecat.processors.frame_processor import FrameDirection
+    from pipeline import dry_construct
+
+    llm = StubLLM()
+    llm.reset(cut_below_id=100)
+    bad_tf = TranscriptionFrame(text="stale idless", user_id="u", timestamp=TS)
+    bad_tf.id = None  # type: ignore[assignment]
+
+    async def _run_idless():
+        out = []
+
+        async def _cap(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _cap
+        await llm.process_frame(bad_tf, FrameDirection.DOWNSTREAM)
+        return out
+
+    out = asyncio.run(_run_idless())
+    assert llm.dropped_turns == 1
+    assert [type(f) for f in out] == [TranscriptionFrame]
+
+    res = dry_construct()
+    assert res["ok"] is True
+    assert res["bridge_mode_announce"] == {"type": "pipeline.mode", "mode": "pipecat"}

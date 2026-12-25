@@ -94,7 +94,9 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)  # pass through for stt.final
-            if fid is not None and fid < self.cut_below_id:
+            if (fid is not None and fid < self.cut_below_id) or (
+                fid is None and self.cut_below_id > 0
+            ):
                 self.dropped_turns += 1
                 return
             text = frame.text if isinstance(frame.text, str) else ""
@@ -224,9 +226,12 @@ def build_worker(pipeline: Pipeline | None = None) -> PipelineWorker:
 
 def dry_construct() -> dict[str, Any]:
     """Import + construct check. No network, no secrets."""
-    processors = build_processors()
+    emitted: list[dict[str, Any]] = []
+    processors = build_processors(emit=emitted.append)
     pipeline = Pipeline(processors)
     worker = build_worker(pipeline)
+    bridge = next(p for p in processors if isinstance(p, SpeakStateBridge))
+    bridge.announce_mode()
     return {
         "ok": True,
         "pipecat_pipeline": type(pipeline).__name__,
@@ -237,6 +242,7 @@ def dry_construct() -> dict[str, Any]:
         "worker_type": type(worker).__name__,
         "mode": "pipecat",
         "speak_state_bridge": "SpeakStateBridge (PipelineInbound per events.ts @ 2f2339e)",
+        "bridge_mode_announce": emitted[0] if emitted else None,
         "pipeline_modes": list(PIPELINE_MODES),
         "pipecat_ai": "1.15.0",
     }
