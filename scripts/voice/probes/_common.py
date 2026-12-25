@@ -49,13 +49,29 @@ def key_present() -> bool:
     return bool(os.environ.get(KEY_ENV, "").strip())
 
 
+_SECRET_ENVS = (KEY_ENV, "OPENAI_API_KEY", "XAI_MANAGEMENT_API_KEY")
+
+
 def redact_secret(text: Any) -> str:
-    """Ensure the configured API key never appears in probe output."""
+    """Ensure configured API keys never appear in probe output."""
     s = text if isinstance(text, str) else str(text)
-    key = os.environ.get(KEY_ENV, "").strip()
-    if key and key in s:
-        return s.replace(key, "[REDACTED]")
+    for env_name in _SECRET_ENVS:
+        key = os.environ.get(env_name, "").strip()
+        if key and key in s:
+            s = s.replace(key, "[REDACTED]")
     return s
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_secret(value)
+    if isinstance(value, dict):
+        return {k: _redact_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(v) for v in value)
+    return value
 
 
 def _is_finite_number(v: Any) -> bool:
@@ -119,11 +135,12 @@ def _merge_extra(
     overlap = reserved.intersection(extra.keys())
     if overlap:
         raise ValueError(f"extra cannot overwrite reserved keys: {sorted(overlap)}")
-    payload.update(extra)
+    payload.update(_redact_value(extra))
 
 
 _SKIP_RESERVED = frozenset({"probe", "status", "reason", "ts_unix_ms"})
 _OK_RESERVED = frozenset({"probe", "status", "timings_ms", "ts_unix_ms"})
+_PARTIAL_RESERVED = frozenset({"probe", "status", "reason", "timings_ms", "ts_unix_ms"})
 _FAIL_RESERVED = frozenset({"probe", "status", "error", "timings_ms", "ts_unix_ms"})
 
 
@@ -155,6 +172,25 @@ def ok(probe: str, timings_ms: dict[str, float], extra: dict[str, Any] | None = 
         "ts_unix_ms": int(time.time() * 1000),
     }
     _merge_extra(payload, extra, _OK_RESERVED)
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    return 0
+
+
+def partial(
+    probe: str,
+    reason: str,
+    timings_ms: dict[str, float],
+    extra: dict[str, Any] | None = None,
+) -> int:
+    probe = _validate_probe_name(probe)
+    payload: dict[str, Any] = {
+        "probe": probe,
+        "status": "PARTIAL",
+        "reason": redact_secret(reason),
+        "timings_ms": _validate_timings(timings_ms),
+        "ts_unix_ms": int(time.time() * 1000),
+    }
+    _merge_extra(payload, extra, _PARTIAL_RESERVED)
     print(json.dumps(payload, indent=2, allow_nan=False))
     return 0
 

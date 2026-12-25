@@ -4714,3 +4714,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 477.1 ms, `pipecat_ws`: 12.5 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 62.3 ms).
 - **Honest scope note**: Cycle 626 verification ran locally on pytest suites (fake in-process WebSocket harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.7% < 90%; not pushed).
 
+### Cycle 627 (20261225T071737Z) — Core Probes (`_common`, `barge_in`, `network_latency`, `stt`, `tts`, `v2v_budget`) Secret Redaction, Timing Validation, Timeout & Honesty Guards
+- **Root-cause fixes**:
+  - `scripts/voice/probes/_common.py`:
+    - Expanded `redact_secret()` to cover `XAI_VOICE_API_KEY`, `OPENAI_API_KEY`, and `XAI_MANAGEMENT_API_KEY`, and added recursive `_redact_value()` in `_merge_extra()` so nested strings inside `extra` dicts/lists/tuples can never leak secrets.
+    - Added `partial(probe, reason, timings_ms, extra)` so `PARTIAL` payloads go through `_validate_timings`, reserved-key checks, and secret redaction just like `ok()` / `skip()` / `fail()`.
+  - `scripts/voice/probes/network_latency_probe.py`:
+    - Validated `tls_rtt_ms()` and `timed_http()` timings with `_is_finite_number(v) and v >= 0` before rounding/emitting, routed unkeyed `PARTIAL` output through `_common.partial()`, and caught `Exception` around `timed_http()` so non-finite/negative timings or unexpected errors return clean `FAIL` JSON instead of an uncaught traceback.
+  - `scripts/voice/probes/stt_probe.py` & `scripts/voice/probes/tts_probe.py`:
+    - Validated `t_models` (`_is_finite_number(t_models) and t_models >= 0`), caught `Exception` around `timed_http()`, safely coerced `snippet` to `str`, and included `{"http_status": status}` on failure payloads.
+  - `scripts/voice/probes/barge_in_probe.py`:
+    - Added a 10 s `asyncio.wait_for` timeout on `asyncio.gather(*tasks)` in `bus_feeder_pipeline_timing()` and `mode_switch_router_timing()` so a wedged stub pipeline/feeder cannot hang indefinitely, and updated `main()` to `fail()` (exit 1) if `scripted_adapter_timeline()["guard_correct"]` or `bus_xai_realtime_timing()["cancel_returned"]` fails its invariant.
+  - `scripts/voice/probes/v2v_budget_probe.py`:
+    - Updated `main()` to `fail()` (exit 1) when `scripted_self_check()` invariants (`adapter_measured_equals_fixture`, `verdict_logic_expected_fail`) fail instead of silently exiting 0 (`SKIPPED`).
+- **Tests & verification**:
+  - Added `test_cycle627_core_probes_honesty_validation_and_redaction` in `scripts/voice/probes/test_core_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_core_probes.py`: **18 passed**.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_live_xai_realtime_probe.py`: **7 passed**.
+  - `server/pipecat/.venv/bin/pytest -q server/xai_realtime/test_adapter.py`: **16 passed**.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 474.6 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 90.0 ms).
+- **Honest scope note**: Cycle 627 verification ran locally on pytest suites (in-process/mocked HTTP & stub pipelines, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.9% < 90%; not pushed).

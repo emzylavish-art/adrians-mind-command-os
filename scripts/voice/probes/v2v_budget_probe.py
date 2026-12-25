@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..", "server", "xai_realtime")))
 
-from _common import _is_finite_number, key_present, skip  # noqa: E402
+from _common import _is_finite_number, fail, key_present, skip  # noqa: E402
 
 PROBE = "v2v_budget"
 TARGET_MS = 1000
@@ -80,7 +80,13 @@ def last_network() -> dict | None:
 
 
 def main() -> int:
-    extra = {"target_ms": TARGET_MS, "scripted": scripted_self_check(), "last_network_probe": last_network()}
+    scripted = scripted_self_check()
+    extra = {"target_ms": TARGET_MS, "scripted": scripted, "last_network_probe": last_network()}
+    if (
+        scripted.get("adapter_measured_equals_fixture") is not True
+        or scripted.get("verdict_logic_expected_fail") is not True
+    ):
+        return fail(PROBE, "scripted XaiRealtimeAdapter v2v_ms self-check failed", extra=extra)
     reason = (
         "XAI_VOICE_API_KEY absent on box; live v2v not measured"
         if not key_present()

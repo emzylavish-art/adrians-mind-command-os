@@ -16,7 +16,7 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import _is_finite_number, auth_headers, fail, key_present, ok, redact_secret, timed_http, voice_base  # noqa: E402
+from _common import _is_finite_number, auth_headers, fail, key_present, ok, partial, redact_secret, timed_http, voice_base  # noqa: E402
 
 
 PROBE = "network_latency"
@@ -57,7 +57,10 @@ def main() -> int:
 
     extra = {"target": base, "phone": "not_wired"}
     try:
-        t_tls = round(tls_rtt_ms(base), 2)
+        raw_tls = tls_rtt_ms(base)
+        if not _is_finite_number(raw_tls) or raw_tls < 0:
+            raise ValueError(f"invalid TLS RTT measurement: {raw_tls!r}")
+        t_tls = round(float(raw_tls), 2)
     except Exception as e:
         return fail(PROBE, f"TLS RTT failed: {e}", extra=extra)
 
@@ -65,26 +68,25 @@ def main() -> int:
 
     if not key_present():
         # Honest: we measured public TLS RTT; authenticated path skipped.
-        print_payload = {
-            "probe": PROBE,
-            "status": "PARTIAL",
-            "reason": "XAI_VOICE_API_KEY absent — authenticated API RTT SKIPPED; TLS handshake measured",
-            "timings_ms": timings,
-            **extra,
-            "ts_unix_ms": int(time.time() * 1000),
-        }
-        print(json.dumps(print_payload, indent=2, allow_nan=False))
-        return 0
+        return partial(
+            PROBE,
+            "XAI_VOICE_API_KEY absent — authenticated API RTT SKIPPED; TLS handshake measured",
+            timings,
+            extra,
+        )
 
     try:
         status, t_auth, snippet = timed_http("GET", f"{base}/v1/models", headers=auth_headers())
-    except ValueError as e:
+        if not _is_finite_number(t_auth) or t_auth < 0:
+            raise ValueError(f"invalid auth RTT measurement: {t_auth!r}")
+    except Exception as e:
         return fail(PROBE, str(e), timings, extra)
-    timings["auth_models_ms"] = round(t_auth, 2)
+    timings["auth_models_ms"] = round(float(t_auth), 2)
     extra["http_status"] = status
+    safe_snippet = str(snippet or "")
     if status != 200:
-        extra["auth_snippet"] = redact_secret(snippet[:80])
-        return fail(PROBE, f"auth/models HTTP {status}: {snippet[:120]}", timings, extra)
+        extra["auth_snippet"] = redact_secret(safe_snippet[:80])
+        return fail(PROBE, f"auth/models HTTP {status}: {safe_snippet[:120]}", timings, extra)
     return ok(PROBE, timings, extra)
 
 

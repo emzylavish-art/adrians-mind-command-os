@@ -486,3 +486,101 @@ def test_cycle592_barge_in_probe_closes_feeder_and_cancels_tasks_on_failure(monk
     with pytest.raises(RuntimeError, match="injected pipeline crash"):
         barge_in_probe.mode_switch_router_timing(runs=1)
     assert closed_count > before
+
+
+def test_cycle627_core_probes_honesty_validation_and_redaction(monkeypatch, capsys):
+    # 1. _common recursively redacts secrets inside extra dicts/lists and covers OPENAI_API_KEY too
+    monkeypatch.setenv(_common.KEY_ENV, "xai-secret-value-627")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-secret-value-627")
+    assert _common.ok(
+        "p",
+        {"t": 1.0},
+        {"nested": {"msg": "saw xai-secret-value-627", "items": ["ok", "openai-secret-value-627"]}},
+    ) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert "xai-secret-value-627" not in json.dumps(payload)
+    assert "openai-secret-value-627" not in json.dumps(payload)
+    assert payload["nested"]["msg"] == "saw [REDACTED]"
+    assert payload["nested"]["items"][1] == "[REDACTED]"
+
+    # _common.partial validates timings and rejects reserved extra keys
+    with pytest.raises(ValueError):
+        _common.partial("p", "r", {"t": float("nan")})
+    with pytest.raises(ValueError, match="reserved"):
+        _common.partial("p", "r", {"t": 1.0}, {"status": "OK"})
+    assert _common.partial("p", "leaked xai-secret-value-627", {"t": 2.5}, {"note": "xai-secret-value-627"}) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "PARTIAL"
+    assert "[REDACTED]" in payload["reason"]
+    assert payload["note"] == "[REDACTED]"
+
+    # 2. network_latency_probe fails cleanly on non-finite / negative t_tls or t_auth instead of crashing
+    monkeypatch.setenv("XAI_VOICE_BASE", "https://api.x.ai")
+    monkeypatch.delenv(_common.KEY_ENV, raising=False)
+    for bad_tls in (float("nan"), float("inf"), -3.0, True):
+        monkeypatch.setattr(network_latency_probe, "tls_rtt_ms", lambda *a, _v=bad_tls, **k: _v)
+        assert network_latency_probe.main() == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "FAIL"
+        assert "TLS RTT failed" in payload["error"]
+
+    monkeypatch.setenv(_common.KEY_ENV, "dummy-key")
+    monkeypatch.setattr(network_latency_probe, "tls_rtt_ms", lambda *a, **k: 12.0)
+    for bad_auth in (float("nan"), -1.0, True):
+        monkeypatch.setattr(network_latency_probe, "timed_http", lambda *a, _v=bad_auth, **k: (200, _v, "{}"))
+        assert network_latency_probe.main() == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "FAIL"
+        assert payload["timings_ms"]["tls_handshake_ms"] == 12.0
+
+    # 3. stt_probe and tts_probe handle non-finite t_models, unexpected exceptions, None snippet, and emit http_status on fail
+    for mod in (stt_probe, tts_probe):
+        monkeypatch.setattr(mod, "timed_http", lambda *a, **k: (200, float("nan"), "{}"))
+        assert mod.main() == 1
+        assert json.loads(capsys.readouterr().out)["status"] == "FAIL"
+
+        monkeypatch.setattr(mod, "timed_http", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+        assert mod.main() == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "FAIL" and "boom" in payload["error"]
+
+        monkeypatch.setattr(mod, "timed_http", lambda *a, **k: (503, 9.5, None))
+        assert mod.main() == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "FAIL"
+        assert payload["http_status"] == 503
+
+    # 4. barge_in_probe fails honestly if scripted self-checks fail
+    monkeypatch.setattr(barge_in_probe, "local_cancel_loop_ms", lambda: 0.01)
+    monkeypatch.setattr(barge_in_probe, "bus_feeder_pipeline_timing", lambda mode="pipecat": {"kind": "STUB", "mode": mode})
+    monkeypatch.setattr(barge_in_probe, "mode_switch_router_timing", lambda: {"kind": "STUB"})
+    monkeypatch.setattr(barge_in_probe, "scripted_adapter_timeline", lambda: {"guard_correct": True})
+    monkeypatch.setattr(barge_in_probe, "bus_xai_realtime_timing", lambda: {"runs": 5, "cancel_returned": 5})
+    assert barge_in_probe.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "SKIPPED"
+    assert payload["bus_xai_realtime"] == {"runs": 5, "cancel_returned": 5}
+
+    monkeypatch.setattr(barge_in_probe, "scripted_adapter_timeline", lambda: {"guard_correct": False})
+    assert barge_in_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+    assert "echo-guard" in payload["error"]
+
+    monkeypatch.setattr(barge_in_probe, "scripted_adapter_timeline", lambda: {"guard_correct": True})
+    monkeypatch.setattr(barge_in_probe, "bus_xai_realtime_timing", lambda: {"runs": 5, "cancel_returned": 4})
+    assert barge_in_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+    assert "cancel_returned" in payload["error"]
+
+    # 5. v2v_budget_probe fails honestly if scripted_self_check fails
+    monkeypatch.setattr(
+        v2v_budget_probe,
+        "scripted_self_check",
+        lambda: {"adapter_measured_equals_fixture": False, "verdict_logic_expected_fail": True},
+    )
+    assert v2v_budget_probe.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "FAIL"
+    assert "self-check failed" in payload["error"]

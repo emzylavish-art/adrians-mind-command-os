@@ -14,7 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import key_present, ok, skip  # noqa: E402
+from _common import fail, key_present, ok, skip  # noqa: E402
 
 
 PROBE = "barge_in"
@@ -199,7 +199,7 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
             asyncio.create_task(scenario()),
         ]
         try:
-            await asyncio.gather(*tasks)
+            await asyncio.wait_for(asyncio.gather(*tasks), timeout=10.0)
         finally:
             feeder.close()
             pending = [t for t in tasks if not t.done()]
@@ -303,7 +303,7 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
             asyncio.create_task(scenario()),
         ]
         try:
-            await asyncio.gather(*tasks)
+            await asyncio.wait_for(asyncio.gather(*tasks), timeout=10.0)
         finally:
             feeder.close()
             pending = [t for t in tasks if not t.done()]
@@ -344,18 +344,25 @@ def main() -> int:
     bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")
     bus_xai = bus_xai_realtime_timing()
     router_switch = mode_switch_router_timing()
+    common_extra = {
+        "target_ms": TARGET_MS,
+        "local_cancel_flag_ms": local_ms,
+        "scripted_xai_realtime": scripted,
+        "bus_feeder_pipecat": bus,
+        "bus_feeder_whisper_loop": bus_wl,
+        "bus_xai_realtime": bus_xai,
+        "mode_switch_router": router_switch,
+    }
+    if scripted.get("guard_correct") is not True:
+        return fail(PROBE, "scripted XaiRealtimeAdapter echo-guard self-check failed", extra=common_extra)
+    if bus_xai.get("cancel_returned") != bus_xai.get("runs"):
+        return fail(PROBE, "bus_xai_realtime_timing cancel_returned mismatch", extra=common_extra)
     if not key_present():
         return skip(
             PROBE,
             "XAI_VOICE_API_KEY absent on box — cannot measure end-to-end barge-in against live duplex",
             {
-                "target_ms": TARGET_MS,
-                "local_cancel_flag_ms": local_ms,
-                "scripted_xai_realtime": scripted,
-                "bus_feeder_pipecat": bus,
-                "bus_feeder_whisper_loop": bus_wl,
-                "bus_xai_realtime": bus_xai,
-                "mode_switch_router": router_switch,
+                **common_extra,
                 "note": "local_cancel_flag_ms, scripted_xai_realtime, bus_feeder_pipecat, bus_feeder_whisper_loop, bus_xai_realtime and mode_switch_router are in-process only; NOT voice-to-mute latency",
             },
         )
@@ -365,13 +372,7 @@ def main() -> int:
         PROBE,
         "Key present but no live duplex session fixture on box — end-to-end barge-in not measured",
         {
-            "target_ms": TARGET_MS,
-            "local_cancel_flag_ms": local_ms,
-            "scripted_xai_realtime": scripted,
-            "bus_feeder_pipecat": bus,
-            "bus_feeder_whisper_loop": bus_wl,
-            "bus_xai_realtime": bus_xai,
-            "mode_switch_router": router_switch,
+            **common_extra,
             "note": "Wire Speak State session + TTS playing before claiming <150ms",
         },
     )
