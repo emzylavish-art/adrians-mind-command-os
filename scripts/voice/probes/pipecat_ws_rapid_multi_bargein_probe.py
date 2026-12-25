@@ -368,10 +368,11 @@ async def run_rapid_multi_bargein_profile(
                 nonlocal chunks_dropped, bargein1_inject_t, bargein2_inject_t
                 t0 = time.perf_counter()
                 idx = 0
+                first_sent = False
                 zero_chunk = bytes(chunk_bytes)
 
                 async def _send_chunk(raw_chunk: bytes) -> bool:
-                    nonlocal idx, chunks_dropped
+                    nonlocal idx, first_sent, chunks_dropped
                     target = t0 + idx * 0.020
                     idx += 1
                     if jitter_ms > 0:
@@ -384,7 +385,8 @@ async def run_rapid_multi_bargein_profile(
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         return True
-                    if one_way_ms > 0 and idx == 1:
+                    if one_way_ms > 0 and not first_sent:
+                        first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
                     try:
                         await ws.send(mixed_chunk)
@@ -491,10 +493,15 @@ async def run_rapid_multi_bargein_profile(
                                 else:
                                     t3_tts_start_count += 1
                             elif mtype == "interrupted":
-                                if t2_stt_final_t is None and t1_interrupted_t is None:
+                                if bargein1_inject_t is not None and t2_stt_final_t is None and t1_interrupted_t is None:
                                     t1_interrupted_t = now
                                     t1_interrupted_msgs += 1
-                                elif t2_stt_final_t is not None and t3_stt_final_t is None and t2_interrupted_t is None:
+                                elif (
+                                    bargein2_inject_t is not None
+                                    and t2_stt_final_t is not None
+                                    and t3_stt_final_t is None
+                                    and t2_interrupted_t is None
+                                ):
                                     t2_interrupted_t = now
                                     t2_interrupted_msgs += 1
                                 else:

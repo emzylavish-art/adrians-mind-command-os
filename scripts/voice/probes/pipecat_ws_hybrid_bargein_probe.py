@@ -380,10 +380,11 @@ async def run_hybrid_bargein_profile(
                 nonlocal chunks_dropped, explicit1_send_t, acoustic2_inject_t
                 t0 = time.perf_counter()
                 idx = 0
+                first_sent = False
                 zero_chunk = bytes(chunk_bytes)
 
                 async def _send_chunk(raw_chunk: bytes) -> bool:
-                    nonlocal idx, chunks_dropped
+                    nonlocal idx, first_sent, chunks_dropped
                     target = t0 + idx * 0.020
                     idx += 1
                     if jitter_ms > 0:
@@ -396,7 +397,8 @@ async def run_hybrid_bargein_profile(
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         return True
-                    if one_way_ms > 0 and idx == 1:
+                    if one_way_ms > 0 and not first_sent:
+                        first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
                     try:
                         await ws.send(mixed_chunk)
@@ -406,6 +408,8 @@ async def run_hybrid_bargein_profile(
 
                 async def _stream_pcm(pcm: bytes) -> bool:
                     for off in range(0, len(pcm), chunk_bytes):
+                        if recv_done.is_set():
+                            return False
                         chunk = pcm[off : off + chunk_bytes]
                         if len(chunk) < chunk_bytes:
                             chunk = chunk + bytes(chunk_bytes - len(chunk))
@@ -423,6 +427,8 @@ async def run_hybrid_bargein_profile(
                     while not bargein1_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait1_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     # Phase 2: Explicit JSON bargein first, then immediately speak Turn 2
                     explicit1_send_t = time.perf_counter()
@@ -436,9 +442,11 @@ async def run_hybrid_bargein_profile(
                         raise
                     # Wait briefly (up to 500 ms) for explicit-t1 ack while keeping mic cadence
                     ack_deadline = time.perf_counter() + 0.5
-                    while not explicit1_acked.is_set() and time.perf_counter() < ack_deadline:
+                    while not explicit1_acked.is_set() and not recv_done.is_set() and time.perf_counter() < ack_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     if not await _stream_pcm(t2_pcm):
                         return
@@ -448,6 +456,8 @@ async def run_hybrid_bargein_profile(
                     while not bargein2_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait2_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     # Phase 3: Acoustic barge-in first (Turn 3 speech during Turn-2 TTS),
                     # with redundant explicit JSON bargein fired 40 ms after acoustic interrupted
@@ -514,15 +524,20 @@ async def run_hybrid_bargein_profile(
                                     t3_tts_start_count += 1
                             elif mtype == "interrupted":
                                 interrupted_msgs.append(msg)
-                                if msg.get("id") == "explicit-t1" and explicit1_ack_t is None:
+                                if msg.get("id") == "explicit-t1" and explicit1_send_t is not None and explicit1_ack_t is None:
                                     explicit1_ack_t = now
                                     explicit1_acked.set()
-                                elif msg.get("source") == "acoustic" and acoustic2_ack_t is None and t2_stt_final_t is not None:
+                                elif (
+                                    msg.get("source") == "acoustic"
+                                    and acoustic2_inject_t is not None
+                                    and acoustic2_ack_t is None
+                                    and t2_stt_final_t is not None
+                                ):
                                     acoustic2_ack_t = now
                                     acoustic2_acked.set()
                                     # Schedule redundant explicit JSON bargein while user is still speaking Turn 3
                                     overlap_task = asyncio.create_task(_send_overlap_once())
-                                elif msg.get("id") == "explicit-t2-overlap" and overlap_ack_t is None:
+                                elif msg.get("id") == "explicit-t2-overlap" and overlap_send_t is not None and overlap_ack_t is None:
                                     overlap_ack_t = now
                                 elif t3_stt_final_t is not None:
                                     post_t3_interrupted_msgs += 1

@@ -308,6 +308,7 @@ async def run_mode_switch_profile(
 
     switch1_ready = asyncio.Event()
     switch1_done = asyncio.Event()
+    t2_send_done = asyncio.Event()
     t2_complete = asyncio.Event()
     switch2_done = asyncio.Event()
     recv_done = asyncio.Event()
@@ -342,10 +343,11 @@ async def run_mode_switch_profile(
                 nonlocal chunks_dropped, switch1_sent_t, switch2_sent_t, phase
                 t0 = time.perf_counter()
                 idx = 0
+                first_sent = False
                 zero_chunk = bytes(chunk_bytes)
 
                 async def _send_chunk(raw_chunk: bytes) -> bool:
-                    nonlocal idx, chunks_dropped
+                    nonlocal idx, first_sent, chunks_dropped
                     target = t0 + idx * 0.020
                     idx += 1
                     if jitter_ms > 0:
@@ -358,7 +360,8 @@ async def run_mode_switch_profile(
                     if loss_pct > 0.0 and rng.random() < (loss_pct / 100.0):
                         chunks_dropped += 1
                         return True
-                    if one_way_ms > 0 and idx == 1:
+                    if one_way_ms > 0 and not first_sent:
+                        first_sent = True
                         await asyncio.sleep(one_way_ms / 1000.0)
                     try:
                         await ws.send(mixed_chunk)
@@ -423,6 +426,7 @@ async def run_mode_switch_profile(
                 phase = "turn2"
                 if not await _stream_pcm(t2_pcm):
                     return
+                t2_send_done.set()
 
                 # Keep streaming echo-coupled silence until Turn 2 TTS finishes
                 t2_deadline = time.perf_counter() + 18.0
@@ -459,7 +463,7 @@ async def run_mode_switch_profile(
                     while time.perf_counter() < deadline:
                         if switch2_done.is_set():
                             break
-                        if t2_last_audio_t is not None and not t2_complete.is_set() and (time.perf_counter() - t2_last_audio_t) >= 0.8:
+                        if t2_send_done.is_set() and t2_last_audio_t is not None and not t2_complete.is_set() and (time.perf_counter() - t2_last_audio_t) >= 0.8:
                             t2_complete.set()
                         try:
                             msg = await asyncio.wait_for(ws.recv(), timeout=0.1)
@@ -517,19 +521,19 @@ async def run_mode_switch_profile(
                                     t1_tts_start_count += 1
                             elif etype == "interrupted":
                                 speaker_q.clear()
-                                if phase == "switching1" and switch1_interrupted_t is None:
+                                if phase == "switching1" and switch1_sent_t is not None and switch1_interrupted_t is None:
                                     switch1_interrupted_t = now
                                     switch1_interrupted_msg = ev
                                 elif phase == "turn2":
                                     post_t2_false_bargeins += 1
-                                elif phase == "switching2" and switch2_interrupted_t is None:
+                                elif phase == "switching2" and switch2_sent_t is not None and switch2_interrupted_t is None:
                                     switch2_interrupted_t = now
                             elif etype == "pipeline.mode":
-                                if phase == "switching1" and ev.get("mode") == "whisper_loop":
+                                if phase == "switching1" and switch1_sent_t is not None and ev.get("mode") == "whisper_loop":
                                     switch1_mode_t = now
                                     switch1_mode_msg = ev
                                     switch1_done.set()
-                                elif phase == "switching2" and ev.get("mode") == "pipecat":
+                                elif phase == "switching2" and switch2_sent_t is not None and ev.get("mode") == "pipecat":
                                     switch2_mode_t = now
                                     switch2_done.set()
                 finally:

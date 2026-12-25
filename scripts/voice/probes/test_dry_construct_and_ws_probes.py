@@ -1132,14 +1132,33 @@ def test_cycle629_multiturn_hybrid_and_phone_main_hardening(tmp_path, monkeypatc
         )
 
     # 4) Hybrid: unexpected error in _send_overlap_once ws.send() propagates instead of being swallowed
-    ws_hy_err = _FakeWS(
+    class _HybridOverlapErrWS(_FakeWS):
+        async def send(self, payload):
+            self.sent.append(payload)
+            if isinstance(payload, str) and '"explicit-t2-overlap"' in payload:
+                raise RuntimeError("hybrid overlap boom")
+
+        async def recv(self):
+            if self._frames:
+                item = self._frames.pop(0)
+                if isinstance(item, tuple):
+                    await asyncio.sleep(item[0])
+                    return item[1]
+                return item
+            await asyncio.sleep(0.05)
+            raise hy.websockets.exceptions.ConnectionClosed(None, None)
+
+    monkeypatch.setattr(hy, "_load_slice_at_sr", lambda *_a, **_kw: b"\x00\x01" * 160)
+    monkeypatch.setattr(hy, "_silence", lambda *_a, **_kw: b"")
+    ws_hy_err = _HybridOverlapErrWS(
         [
             json.dumps({"type": "stt.final", "text": "turn one"}),
+            b"\x00\x01" * 160,
+            (0.04, json.dumps({"type": "interrupted", "id": "explicit-t1"})),
             json.dumps({"type": "stt.final", "text": "turn two"}),
-            json.dumps({"type": "interrupted", "source": "acoustic"}),
+            b"\x00\x01" * 160,
+            (0.06, json.dumps({"type": "interrupted", "source": "acoustic"})),
         ],
-        bargein_send_exc=RuntimeError("hybrid overlap boom"),
-        audio_send_exc=hy.websockets.exceptions.ConnectionClosed(None, None),
         close_after=True,
     )
     _patch(hy, ws_hy_err)
@@ -1288,3 +1307,223 @@ def test_cycle644_ws_loopback_and_phone_probe_bargein_and_oneway_guards(monkeypa
     # Chunk 0 was dropped, so chunk 1 at t=20ms + one_way_ms=35ms >= 50ms from start
     assert (ws_ph.sent_audio_times[0] - t_start) * 1000.0 >= 45.0
     assert res_ph["bargein_ack_ms"] is not None and res_ph["bargein_ack_ms"] >= 35.0
+
+
+def test_cycle_645_multiturn_hybrid_rapid_mode_switch_probe_guards(monkeypatch, tmp_path):
+    """Cycle 645: verify first_sent one_way_ms & pre-bargein/pre-inject interrupted guards across multi-turn/hybrid/rapid/mode-switch probes."""
+    import asyncio
+    import json
+    import time
+
+    mt = _load_mod("pipecat_ws_multiturn_bargein_probe_c645", "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py")
+    hy = _load_mod("pipecat_ws_hybrid_bargein_probe_c645", "scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py")
+    rp = _load_mod("pipecat_ws_rapid_multi_bargein_probe_c645", "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py")
+    ms = _load_mod("pipecat_ws_mode_switch_probe_c645", "scripts/voice/probes/pipecat_ws_mode_switch_probe.py")
+
+    clip1 = tmp_path / "clip1_24k.pcm"
+    clip2 = tmp_path / "clip2_24k.pcm"
+    # 120 ms of 24 kHz mono PCM16 (6 chunks of 20 ms)
+    clip1.write_bytes(b"\x00\x01" * 12000)
+    clip2.write_bytes(b"\x00\x02" * 12000)
+
+    class _FakeTransport:
+        def __init__(self):
+            self._handlers = {}
+
+        def event_handler(self, name):
+            def _dec(fn):
+                self._handlers[name] = fn
+                return fn
+
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, end_ev):
+            self._end_ev = end_ev
+
+        async def queue_frame(self, _frame):
+            self._end_ev.set()
+
+    class _FakeRunner:
+        def __init__(self, transport, end_ev):
+            self._transport = transport
+            self._end_ev = end_ev
+
+        async def add_workers(self, _worker):
+            return None
+
+        async def run(self):
+            cb = self._transport._handlers.get("on_websocket_ready")
+            if cb is not None:
+                await cb(self._transport)
+            await self._end_ev.wait()
+
+    class _FakePipeline:
+        _processors = []
+
+    class _FakeWS:
+        def __init__(self, frames, closed_exc):
+            self._frames = list(frames)
+            self._closed_exc = closed_exc
+            self.sent_audio_times = []
+            self.sent_json = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def send(self, data):
+            if isinstance(data, str):
+                self.sent_json.append(json.loads(data))
+            else:
+                self.sent_audio_times.append(time.perf_counter())
+
+        async def recv(self):
+            if self._frames:
+                item = self._frames.pop(0)
+                if isinstance(item, tuple):
+                    delay, val = item
+                    await asyncio.sleep(delay)
+                    return val
+                return item
+            await asyncio.sleep(0.05)
+            raise self._closed_exc(None, None)
+
+    class _DropFirstRng:
+        def __init__(self, _seed):
+            self._calls = 0
+
+        def random(self):
+            self._calls += 1
+            return 0.0 if self._calls == 1 else 0.99  # drop chunk 0, keep all others
+
+        def uniform(self, a, b):
+            return 0.0
+
+    def _patch(mod, ws_list):
+        end_ev = asyncio.Event()
+        tr = _FakeTransport()
+        wk = _FakeWorker(end_ev)
+        rn = _FakeRunner(tr, end_ev)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, _FakePipeline(), wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        it = iter(ws_list)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: next(it))
+        monkeypatch.setattr(mod.random, "Random", _DropFirstRng)
+
+    # 1) Multiturn probe: drop chunk 0 -> one_way_ms still applies; pre-bargein unsolicited interrupted is ignored
+    ws_mt = _FakeWS(
+        [
+            json.dumps({"type": "interrupted"}),  # pre-bargein unsolicited -> ignored
+            b"\x00\x01" * 160,
+            (0.04, json.dumps({"type": "interrupted", "id": "bi-mt-c645-t1"})),
+        ],
+        mt.websockets.exceptions.ConnectionClosed,
+    )
+    _patch(mt, [ws_mt])
+    t0 = time.perf_counter()
+    res_mt = asyncio.run(
+        mt.run_multiturn_profile(
+            "mt-c645",
+            clip1,
+            clip2,
+            wire_sr=8000,
+            one_way_ms=35.0,
+            jitter_ms=0.0,
+            loss_pct=50.0,
+            bargein_after_ms=10.0,
+            turn2_delay_after_bargein_ms=5.0,
+        )
+    )
+    assert ws_mt.sent_audio_times, "multiturn: expected non-dropped audio chunk"
+    assert (ws_mt.sent_audio_times[0] - t0) * 1000.0 >= 45.0
+    assert res_mt["bargein"]["ack_id"] == "bi-mt-c645-t1"
+    assert res_mt["bargein"]["bargein_ack_ms"] is not None and res_mt["bargein"]["bargein_ack_ms"] >= 35.0
+
+    # 2) Hybrid probe: drop chunk 0 -> one_way_ms still applies; pre-inject acoustic interrupted does not latch or fire overlap
+    ws_hy = _FakeWS(
+        [
+            json.dumps({"type": "stt.final", "text": "one"}),
+            json.dumps({"type": "stt.final", "text": "two"}),
+            json.dumps({"type": "interrupted", "source": "acoustic"}),  # arrives before acoustic2_inject_t
+        ],
+        hy.websockets.exceptions.ConnectionClosed,
+    )
+    _patch(hy, [ws_hy])
+    t0 = time.perf_counter()
+    res_hy = asyncio.run(
+        hy.run_hybrid_bargein_profile(
+            "hy-c645",
+            clip1,
+            clip2,
+            wire_sr=8000,
+            one_way_ms=35.0,
+            jitter_ms=0.0,
+            loss_pct=50.0,
+            bargein_after_ms=100.0,
+            overlap_delay_ms=10.0,
+        )
+    )
+    assert ws_hy.sent_audio_times, "hybrid: expected non-dropped audio chunk"
+    assert (ws_hy.sent_audio_times[0] - t0) * 1000.0 >= 45.0
+    assert res_hy["turn2_acoustic_plus_overlap_explicit"]["acoustic_inject_to_interrupted_ms"] is None
+    assert not any(m.get("id") == "explicit-t2-overlap" for m in ws_hy.sent_json)
+
+    # 3) Rapid multi-bargein probe: drop chunk 0 -> one_way_ms still applies; pre-inject interrupted does not latch t1_interrupted_t
+    ws_rp = _FakeWS(
+        [
+            json.dumps({"type": "stt.final", "text": "one"}),
+            json.dumps({"type": "interrupted", "source": "acoustic"}),  # arrives before bargein1_inject_t
+        ],
+        rp.websockets.exceptions.ConnectionClosed,
+    )
+    _patch(rp, [ws_rp])
+    t0 = time.perf_counter()
+    res_rp = asyncio.run(
+        rp.run_rapid_multi_bargein_profile(
+            "rp-c645",
+            clip1,
+            clip2,
+            wire_sr=8000,
+            one_way_ms=35.0,
+            jitter_ms=0.0,
+            loss_pct=50.0,
+            bargein_after_ms=100.0,
+        )
+    )
+    assert ws_rp.sent_audio_times, "rapid: expected non-dropped audio chunk"
+    assert (ws_rp.sent_audio_times[0] - t0) * 1000.0 >= 45.0
+    assert res_rp["turn1"]["interrupted_ws_msgs"] == 0
+    assert res_rp["turn1"]["bargein1_inject_to_interrupted_ms"] is None
+    assert res_rp["turn3"]["post_bargein2_interrupted_ws_msgs"] == 1
+
+    # 4) Mode-switch probe: drop chunk 0 -> one_way_ms still applies; pre-switch interrupted does not latch switch1
+    ws_ms1 = _FakeWS(
+        [
+            json.dumps({"type": "pipeline.mode", "mode": "pipecat"}),
+            json.dumps({"type": "interrupted"}),  # during turn1 before switch1
+        ],
+        ms.websockets.exceptions.ConnectionClosed,
+    )
+    ws_ms2 = _FakeWS(
+        [json.dumps({"type": "pipeline.mode", "mode": "pipecat"})],
+        ms.websockets.exceptions.ConnectionClosed,
+    )
+    _patch(ms, [ws_ms1, ws_ms2])
+    t0 = time.perf_counter()
+    res_ms = asyncio.run(
+        ms.run_mode_switch_profile(
+            "ms-c645",
+            clip1,
+            clip2,
+            wire_sr=8000,
+            one_way_ms=35.0,
+            jitter_ms=0.0,
+            loss_pct=50.0,
+        )
+    )
+    assert ws_ms1.sent_audio_times, "mode_switch: expected non-dropped audio chunk"
+    assert (ws_ms1.sent_audio_times[0] - t0) * 1000.0 >= 45.0
+    assert res_ms["mode_switch_to_whisper_loop"]["send_to_interrupted_ms"] is None
