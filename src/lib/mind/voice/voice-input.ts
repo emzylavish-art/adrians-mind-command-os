@@ -7,7 +7,8 @@ export const SPEAK_TEXT_HARD_MAX = 8_000; // reject before trim
 export const SPEAK_TEXT_SEND_MAX = 500;
 export const MAX_FILENAME_CHARS = 64;
 
-const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
+const CONTROL_CHARS_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** Base types only; parameters (e.g. codecs=) are stripped before matching. */
@@ -29,6 +30,7 @@ export type VoiceInputErr = { ok: false; error: string };
 export type VoiceInputResult<T> = VoiceInputOk<T> | VoiceInputErr;
 
 function sliceWithoutSplitSurrogate(text: string, max: number): string {
+  if (max <= 0) return "";
   if (text.length <= max) return text;
   let end = max;
   const code = text.charCodeAt(end - 1);
@@ -58,8 +60,10 @@ export function sanitizeAudioFilename(filename: unknown, mimeFallback: string): 
     return "wav";
   })();
   const fallback = `dictation.${extFromMime}`;
-  if (typeof filename !== "string" || !filename.trim()) return fallback;
-  const base = filename.replace(/\\/g, "/").split("/").pop() || fallback;
+  if (typeof filename !== "string") return fallback;
+  const stripped = filename.replace(CONTROL_CHARS_RE, "").trim();
+  if (!stripped) return fallback;
+  const base = stripped.replace(/\\/g, "/").split("/").pop() || fallback;
   const cleaned = base
     .replace(/[^\w.\-]+/g, "_")
     .replace(/\.{2,}/g, ".")
@@ -96,32 +100,42 @@ export function validateTranscribeAudioInput(input: unknown): VoiceInputResult<{
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
   }
-  const data = input as { audioBase64?: unknown; mime?: unknown; filename?: unknown };
-  if (typeof data.audioBase64 !== "string") {
+  let audioBase64Val: unknown;
+  let mimeVal: unknown;
+  let filenameVal: unknown;
+  try {
+    const data = input as { audioBase64?: unknown; mime?: unknown; filename?: unknown };
+    audioBase64Val = data.audioBase64;
+    mimeVal = data.mime;
+    filenameVal = data.filename;
+  } catch {
+    return { ok: false, error: "Recorded audio could not be read." };
+  }
+  if (typeof audioBase64Val !== "string") {
     return { ok: false, error: "Recorded audio was not a string. Nothing was transcribed." };
   }
   // Cap encoded length BEFORE any trim/decode so huge payloads never hit Buffer.from.
-  if (data.audioBase64.length > MAX_AUDIO_BASE64_CHARS) {
+  if (audioBase64Val.length > MAX_AUDIO_BASE64_CHARS) {
     return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
   }
-  const raw = data.audioBase64.trim();
+  const raw = audioBase64Val.trim();
   if (!raw) return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
   if (raw.length > MAX_AUDIO_BASE64_CHARS) {
     return { ok: false, error: "Recorded audio was too large. Nothing was transcribed." };
   }
 
   let mime = "audio/webm";
-  if (data.mime !== undefined && data.mime !== null && data.mime !== "") {
-    if (!isAllowedAudioMime(data.mime)) {
+  if (mimeVal !== undefined && mimeVal !== null && mimeVal !== "") {
+    if (!isAllowedAudioMime(mimeVal)) {
       return {
         ok: false,
         error: "That audio type is not supported. Use webm, wav, ogg, mpeg, or mp4. Nothing was transcribed.",
       };
     }
-    mime = audioMimeBase(data.mime);
+    mime = audioMimeBase(mimeVal);
   }
 
-  const filename = sanitizeAudioFilename(data.filename, mime);
+  const filename = sanitizeAudioFilename(filenameVal, mime);
   return { ok: true, audioBase64: raw, mime, filename };
 }
 

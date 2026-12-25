@@ -8,13 +8,16 @@ const MAX_TONE_SECONDS = 60;
 const MAX_SAMPLE_RATE = 384000;
 const MAX_WAV_CHANNELS = 16;
 const MAX_RESAMPLED_SAMPLES = MAX_SAMPLE_RATE * MAX_TONE_SECONDS;
+const MAX_TEST_AUDIO_BYTES = 16 * 1024 * 1024;
 const URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+const URL_CONTROL_GLOBAL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
 export function readVoiceTestAudioParam(
   search: string | null | undefined,
   isDev: boolean,
 ): string | null {
-  if (!isDev) return null;
+  if (isDev !== true) return null;
   if (typeof search !== "string" || !search) return null;
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const raw = params.get("voiceTestAudio");
@@ -35,6 +38,7 @@ export function resolveVoiceTestAudioUrl(raw: string): string {
     lower.startsWith("data:") ||
     trimmed.startsWith("//") ||
     trimmed.includes("..") ||
+    lower.includes("%2e%2e") ||
     trimmed.includes("\\") ||
     URL_CONTROL_RE.test(trimmed)
   ) {
@@ -42,6 +46,9 @@ export function resolveVoiceTestAudioUrl(raw: string): string {
   }
   if (trimmed.startsWith("/") || lower.startsWith("http://") || lower.startsWith("https://")) {
     return trimmed;
+  }
+  if (URI_SCHEME_RE.test(trimmed)) {
+    return "";
   }
   return `/voice-test/${trimmed.replace(/^\.?\/?/, "")}`;
 }
@@ -98,6 +105,7 @@ export function decodeWavPcm(buffer: ArrayBuffer): { samples: Float32Array; samp
   const frameCount = Math.floor(dataBytes / bytesPerFrame);
   const maxFrames = Math.floor((view.byteLength - dataOffset) / bytesPerFrame);
   const n = Math.min(frameCount, maxFrames);
+  if (n > MAX_RESAMPLED_SAMPLES) throw new Error("WAV too long");
   const samples = new Float32Array(n);
   if (bits === 16) {
     for (let i = 0; i < n; i++) {
@@ -137,7 +145,22 @@ export function resampleLinear(input: Float32Array, fromRate: number, toRate: nu
   if (!Number.isFinite(fromRate) || !Number.isFinite(toRate) || fromRate <= 0 || toRate <= 0) {
     return new Float32Array(0);
   }
-  if (fromRate === toRate) return input;
+  if (fromRate === toRate) {
+    if (input.length > MAX_RESAMPLED_SAMPLES) return new Float32Array(0);
+    let hasNonFinite = false;
+    for (let i = 0; i < input.length; i++) {
+      if (!Number.isFinite(input[i])) {
+        hasNonFinite = true;
+        break;
+      }
+    }
+    if (!hasNonFinite) return input;
+    const clean = new Float32Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      clean[i] = Number.isFinite(input[i]) ? input[i]! : 0;
+    }
+    return clean;
+  }
   const ratio = fromRate / toRate;
   const outLen = Math.floor(input.length / ratio);
   if (!Number.isFinite(outLen) || outLen <= 0 || outLen > MAX_RESAMPLED_SAMPLES) return new Float32Array(0);
@@ -161,12 +184,13 @@ export function resampleLinear(input: Float32Array, fromRate: number, toRate: nu
 /** Honest named-clip transcripts shared by dictation + realtime testAudio. */
 export function expectedTranscriptForTestAudio(raw: string | null | undefined): string | null {
   if (typeof raw !== "string" || !raw) return null;
-  const key = raw.trim().toLowerCase();
+  const key = raw.replace(URL_CONTROL_GLOBAL_RE, "").trim().toLowerCase();
   if (!key) return null;
   if (key === "hello") return "hello";
   if (key === "question") return "What time is it?";
   if (key === "tone") return "tone";
-  const base = key.split("/").pop() || key;
+  const normalized = key.replace(/\\/g, "/");
+  const base = normalized.split("/").pop() || normalized;
   const stem = base.replace(/\.wav$/i, "").trim();
   return stem || null;
 }
@@ -183,15 +207,22 @@ export async function fetchVoiceTestAudioBlob(
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<{ blob: Blob; mime: string } | null> {
   if (typeof raw !== "string" || !raw.trim() || typeof fetchImpl !== "function") return null;
-  if (options?.signal?.aborted) return null;
+  let parentSignal: AbortSignal | undefined;
+  let rawTimeout: unknown;
+  try {
+    parentSignal = options?.signal;
+    if (parentSignal?.aborted) return null;
+    rawTimeout = options?.timeoutMs;
+  } catch {
+    return null;
+  }
   const url = resolveVoiceTestAudioUrl(raw);
   if (!url || url.startsWith("tone:")) return null;
-  const rawTimeout = options?.timeoutMs;
   const timeoutMs =
     typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
       ? rawTimeout
       : 10_000;
-  const req = createRequestSignal(timeoutMs, options?.signal);
+  const req = createRequestSignal(timeoutMs, parentSignal);
   try {
     const res = await fetchImpl(url, { signal: req.signal });
     if (req.signal.aborted) {
@@ -207,7 +238,9 @@ export async function fetchVoiceTestAudioBlob(
       void res?.body?.cancel?.().catch(() => undefined);
       return null;
     }
-    if (buf.byteLength < 64) return null;
+    if (!(buf instanceof ArrayBuffer) || buf.byteLength < 64 || buf.byteLength > MAX_TEST_AUDIO_BYTES) {
+      return null;
+    }
     return { blob: new Blob([buf], { type: "audio/wav" }), mime: "audio/wav" };
   } catch {
     return null;

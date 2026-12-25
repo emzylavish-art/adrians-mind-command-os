@@ -111,4 +111,18 @@ describe("voice-input H11", () => {
     assert.equal(decodeAudioBase64("A".repeat(44) + "==").ok, false);
     assert.equal(decodeAudioBase64("A".repeat(45) + "=").ok, false);
   });
+
+  it("handles hostile getters on transcribe input and strips bidi marks in filenames/speak text (cycle 671)", () => {
+    const hostileInput = Object.defineProperty({}, "audioBase64", {
+      get() {
+        throw new Error("hostile getter");
+      },
+    });
+    const res = validateTranscribeAudioInput(hostileInput);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.match(res.error, /could not be read/i);
+
+    assert.equal(sanitizeAudioFilename("\u202e\u061cdir/clip.wav", "audio/wav"), "clip.wav");
+    assert.equal(validateSpeakTextInput("\u061C\u200E\u200F   ").ok, false);
+  });
 });

@@ -36,4 +36,17 @@ describe("routeVoiceModeTranscript", () => {
       assert.equal(r.sendAsChatTurn, false);
     }
   });
+
+  it("caps runaway transcripts without splitting surrogate pairs and strips LRM/RLM/ALM marks (cycle 671)", () => {
+    const withBidi = routeVoiceModeTranscript("\u061C\u200E\u200F  hi  ");
+    assert.equal(withBidi.overlayTranscript, "hi");
+    assert.equal(withBidi.sendAsChatTurn, true);
+
+    const huge = "a".repeat(3999) + "😀tail";
+    const capped = routeVoiceModeTranscript(huge);
+    assert.equal(capped.overlayTranscript.length, 3999);
+    assert.equal(capped.overlayTranscript.charCodeAt(3998), "a".charCodeAt(0));
+    assert.equal(capped.composerDraft, "");
+    assert.equal(capped.sendAsChatTurn, true);
+  });
 });

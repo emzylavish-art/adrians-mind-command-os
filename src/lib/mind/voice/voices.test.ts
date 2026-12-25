@@ -77,4 +77,28 @@ describe("xAI voice picker allowlist", () => {
     assert.equal(voiceDisplayName("" as unknown as XaiBuiltinVoice), "Eve");
     assert.equal(voiceDisplayName("not-a-voice" as unknown as XaiBuiltinVoice), "Eve");
   });
+
+  it("fails safe on hostile storage property getters without throwing (cycle 671)", () => {
+    const hostileRead = Object.defineProperty({}, "getItem", {
+      get() {
+        throw new Error("SecurityError");
+      },
+    });
+    assert.equal(readStoredVoiceChoice(hostileRead as unknown as Storage), DEFAULT_XAI_VOICE);
+
+    const hostileWrite = Object.defineProperty({}, "setItem", {
+      get() {
+        throw new Error("SecurityError");
+      },
+    });
+    assert.equal(writeStoredVoiceChoice("ara", hostileWrite as unknown as Storage), "ara");
+
+    const hostileRewrite = {
+      getItem: () => "CORRUPT",
+      get setItem() {
+        throw new Error("SecurityError");
+      },
+    };
+    assert.equal(readStoredVoiceChoice(hostileRewrite as unknown as Storage), DEFAULT_XAI_VOICE);
+  });
 });

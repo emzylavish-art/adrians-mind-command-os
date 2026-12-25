@@ -2,13 +2,17 @@
 
 export type FlightGate = { inflight: boolean; generation: number };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export function createFlightGate(): FlightGate {
   return { inflight: false, generation: 0 };
 }
 
 /** Begin a single-flight operation. Returns null if already inflight. */
 export function beginFlight(gate: FlightGate): { generation: number } | null {
-  if (!gate || typeof gate !== "object") return null;
+  if (!isPlainRecord(gate)) return null;
   if (gate.inflight) return null;
   if (
     !Number.isSafeInteger(gate.generation) ||
@@ -23,14 +27,14 @@ export function beginFlight(gate: FlightGate): { generation: number } | null {
 }
 
 export function endFlight(gate: FlightGate, generation: number): void {
-  if (!gate || typeof gate !== "object") return;
-  if (!Number.isFinite(generation) || generation <= 0) return;
+  if (!isPlainRecord(gate)) return;
+  if (!Number.isSafeInteger(generation) || generation <= 0) return;
   if (gate.generation === generation) gate.inflight = false;
 }
 
 export function isCurrentFlight(gate: FlightGate, generation: number): boolean {
-  if (!gate || typeof gate !== "object") return false;
-  if (!Number.isFinite(generation) || generation <= 0) return false;
+  if (!isPlainRecord(gate)) return false;
+  if (!Number.isSafeInteger(generation) || generation <= 0) return false;
   return gate.generation === generation;
 }
 
@@ -58,11 +62,11 @@ export function createCancelBudget(now = Date.now()): CancelBudget {
 
 /** Returns whether another cancel/barge-in is allowed in the window. */
 export function allowCancel(budget: CancelBudget, now = Date.now()): boolean {
-  if (!budget || typeof budget !== "object") return false;
+  if (!isPlainRecord(budget)) return false;
   const safeNow = Number.isFinite(now) ? now : Date.now();
   if (
     !Number.isFinite(budget.windowStartMs) ||
-    !Number.isFinite(budget.count) ||
+    !Number.isSafeInteger(budget.count) ||
     budget.count < 0 ||
     safeNow < budget.windowStartMs ||
     safeNow - budget.windowStartMs > CANCEL_BUDGET_WINDOW_MS
@@ -89,7 +93,7 @@ export function shouldAcceptTranscript(
   now = Date.now(),
   ttlMs = TRANSCRIPT_DEDUPE_TTL_MS,
 ): boolean {
-  if (!dedupe || typeof dedupe !== "object" || typeof text !== "string") return false;
+  if (!isPlainRecord(dedupe) || typeof text !== "string") return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
   const safeNow = Number.isFinite(now) ? now : Date.now();
@@ -115,20 +119,22 @@ export function createSpeakQueue(): SpeakQueue {
 }
 
 export function enqueueSpeak(queue: SpeakQueue, text: string): "start" | "replace_pending" | "ignore" {
-  if (!queue || typeof queue !== "object" || typeof text !== "string") return "ignore";
+  if (!isPlainRecord(queue) || typeof text !== "string") return "ignore";
   const trimmed = text.trim();
   if (!trimmed) return "ignore";
-  if (!queue.active) {
+  const active = typeof queue.active === "string" ? queue.active.trim() : "";
+  const pending = typeof queue.pending === "string" ? queue.pending.trim() : "";
+  if (!active) {
     queue.active = trimmed;
     return "start";
   }
-  if (trimmed === queue.active || trimmed === queue.pending) return "ignore";
+  if (trimmed === active || trimmed === pending) return "ignore";
   queue.pending = trimmed;
   return "replace_pending";
 }
 
 export function completeSpeak(queue: SpeakQueue): string | null {
-  if (!queue || typeof queue !== "object") return null;
+  if (!isPlainRecord(queue)) return null;
   queue.active = null;
   const rawNext = queue.pending;
   queue.pending = null;
@@ -153,11 +159,11 @@ export function secretNeedsRemint(expiresAtMs: number, now = Date.now(), skewMs 
 /** Assert media tracks ended after cleanup. */
 export function allTracksEnded(stream: { getTracks(): { readyState: string }[] } | null | undefined): boolean {
   if (!stream) return true;
-  if (typeof stream.getTracks !== "function") return false;
   try {
+    if (typeof stream !== "object" || typeof stream.getTracks !== "function") return false;
     const tracks = stream.getTracks();
     if (!Array.isArray(tracks)) return false;
-    return tracks.every((t) => t?.readyState === "ended");
+    return tracks.every((t) => t != null && typeof t === "object" && t.readyState === "ended");
   } catch {
     return false;
   }

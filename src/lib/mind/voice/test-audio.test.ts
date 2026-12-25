@@ -162,4 +162,37 @@ describe("voice test audio", () => {
     assert.equal(timeoutRes, null);
     assert.equal(sawTimeoutAbort, true);
   });
+
+  it("hardens strict isDev, arbitrary URI schemes, same-rate NaN sanitize, bidi transcript stems, and hostile signal/buffer (cycle 671)", async () => {
+    assert.equal(readVoiceTestAudioParam("?voiceTestAudio=hello", "false" as unknown as boolean), null);
+    assert.equal(resolveVoiceTestAudioUrl("vbscript:alert(1)"), "");
+    assert.equal(resolveVoiceTestAudioUrl("file:///etc/passwd"), "");
+    assert.equal(resolveVoiceTestAudioUrl("foo/%2e%2e/secret.wav"), "");
+
+    const sameRate = resampleLinear(new Float32Array([Number.NaN, 0.25, Number.POSITIVE_INFINITY]), 24000, 24000);
+    assert.deepEqual(Array.from(sameRate), [0, 0.25, 0]);
+
+    assert.equal(expectedTranscriptForTestAudio("dir\\clip\u202e.wav"), "clip");
+
+    const hostileSignal = Object.defineProperty({}, "aborted", {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    assert.equal(
+      await fetchVoiceTestAudioBlob("hello", async () => {
+        throw new Error("should not call fetch");
+      }, { signal: hostileSignal as unknown as AbortSignal }),
+      null,
+    );
+
+    const badBufRes = await fetchVoiceTestAudioBlob("hello", async () =>
+      ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => "not-an-arraybuffer" as unknown as ArrayBuffer,
+      }) as unknown as Response,
+    );
+    assert.equal(badBufRes, null);
+  });
 });

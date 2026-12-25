@@ -147,4 +147,32 @@ describe("spam-guard transcript/speak/secret", () => {
     assert.deepEqual(nextMuteState(undefined as never, 0 as never), { changed: false, muted: false });
     assert.equal(allTracksEnded({} as never), false);
   });
+
+  it("guards arrays, fractional flight/cancel counts, whitespace-corrupted queue active, and hostile stream getters (cycle 671)", () => {
+    assert.equal(beginFlight([] as unknown as ReturnType<typeof createFlightGate>), null);
+    const g = createFlightGate();
+    const f = beginFlight(g)!;
+    assert.equal(isCurrentFlight(g, 1.5), false);
+    endFlight(g, 1.5);
+    assert.equal(g.inflight, true);
+    endFlight(g, f.generation);
+    assert.equal(g.inflight, false);
+
+    const b = createCancelBudget(1000);
+    b.count = 3.5;
+    assert.equal(allowCancel(b, 1001), true);
+    assert.equal(b.count, 1);
+
+    const q = createSpeakQueue();
+    q.active = "   ";
+    assert.equal(enqueueSpeak(q, "hello"), "start");
+    assert.equal(q.active, "hello");
+
+    const hostileStream = Object.defineProperty({}, "getTracks", {
+      get() {
+        throw new Error("denied");
+      },
+    });
+    assert.equal(allTracksEnded(hostileStream as unknown as Parameters<typeof allTracksEnded>[0]), false);
+  });
 });
