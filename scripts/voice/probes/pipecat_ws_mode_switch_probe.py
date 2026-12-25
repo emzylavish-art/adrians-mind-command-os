@@ -147,6 +147,8 @@ class _StreamingEchoPath:
         echo_db = _validate_finite("echo_db", echo_db)
         delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
         rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         self.sr = sr
         try:
             self.gain = 10.0 ** (echo_db / 20.0)
@@ -212,6 +214,10 @@ async def run_mode_switch_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if switch_trigger not in ("tts", "pre_tts_llm"):
         raise ValueError(f"switch_trigger must be 'tts' or 'pre_tts_llm', got {switch_trigger!r}")
     wire_sr = _validate_pos_int("wire_sr", wire_sr)
@@ -362,6 +368,8 @@ async def run_mode_switch_profile(
 
                 async def _stream_pcm(pcm: bytes, stop_on: asyncio.Event | None = None) -> bool:
                     for off in range(0, len(pcm), chunk_bytes):
+                        if recv_done.is_set():
+                            return False
                         if stop_on is not None and stop_on.is_set():
                             return True
                         chunk = pcm[off : off + chunk_bytes]
@@ -387,7 +395,14 @@ async def run_mode_switch_profile(
                 # 3. Mid-Turn-1 TTS: switch mode to whisper_loop
                 phase = "switching1"
                 switch1_sent_t = time.perf_counter()
-                await ws.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                try:
+                    await ws.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                except websockets.exceptions.ConnectionClosed:
+                    switch1_sent_t = None
+                    return
+                except BaseException:
+                    switch1_sent_t = None
+                    raise
 
                 # Wait for interrupted + pipeline.mode("whisper_loop") while streaming mic
                 sw_deadline = time.perf_counter() + 4.0
@@ -396,7 +411,10 @@ async def run_mode_switch_profile(
                         return
 
                 # 4. Verify 150 ms drain + redundant same-mode switch is a no-op
-                await ws.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                try:
+                    await ws.send(json.dumps({"type": "pipeline.mode", "mode": "whisper_loop"}))
+                except websockets.exceptions.ConnectionClosed:
+                    return
                 for _ in range(8):
                     if not await _send_chunk(zero_chunk):
                         return
@@ -415,7 +433,14 @@ async def run_mode_switch_profile(
                 # 6. Switch back to pipecat before disconnecting to verify reconnect persistence
                 phase = "switching2"
                 switch2_sent_t = time.perf_counter()
-                await ws.send(json.dumps({"type": "pipeline.mode", "mode": "pipecat"}))
+                try:
+                    await ws.send(json.dumps({"type": "pipeline.mode", "mode": "pipecat"}))
+                except websockets.exceptions.ConnectionClosed:
+                    switch2_sent_t = None
+                    return
+                except BaseException:
+                    switch2_sent_t = None
+                    raise
                 sw2_deadline = time.perf_counter() + 4.0
                 while not switch2_done.is_set() and not recv_done.is_set() and time.perf_counter() < sw2_deadline:
                     await asyncio.sleep(0.02)
@@ -526,7 +551,7 @@ async def run_mode_switch_profile(
             for _ in range(5):
                 try:
                     m = await asyncio.wait_for(ws2.recv(), timeout=3.0)
-                except websockets.exceptions.ConnectionClosed:
+                except (websockets.exceptions.ConnectionClosed, asyncio.TimeoutError):
                     break
                 if isinstance(m, (bytes, bytearray, memoryview)):
                     reconnect_stale_audio_bytes += len(memoryview(m).cast("B"))

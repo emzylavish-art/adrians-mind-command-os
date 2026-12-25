@@ -4771,3 +4771,28 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **41 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 386.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 65.4 ms).
 - **Honest scope note**: Cycle 629 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.4% < 90%; not pushed).
+
+
+### Cycle 630 (20261225T080323Z) — Harden Reconnect, Mode-Switch, and Wire-Switch WS Probes (Input Validation, Rollback & Early Disconnect Wake)
+- **Root-cause fixes**:
+  - `scripts/voice/probes/pipecat_ws_reconnect_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `_StreamingEchoPath.__init__()` and `_run_profile()`, and validated `name` (non-empty `str`) in `_run_profile()`.
+    - Set `c1_trigger_disconnect` on unexpected `_c1_send()` exceptions so the 20 s disconnect wait fails fast instead of hanging, and checked `c2_recv_done.is_set()` in `_c2_send()` silence/speech loops for clean early exit.
+  - `scripts/voice/probes/pipecat_ws_mode_switch_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `_StreamingEchoPath.__init__()` and `run_mode_switch_profile()`, and validated `name` (non-empty `str`) in `run_mode_switch_profile()`.
+    - Checked `recv_done.is_set()` in `_stream_pcm()`; caught `websockets.exceptions.ConnectionClosed` on all three `pipeline.mode` `ws.send()` calls in `_sender()` and rolled back `switch1_sent_t` / `switch2_sent_t` on send failure.
+    - Caught `asyncio.TimeoutError` alongside `websockets.exceptions.ConnectionClosed` on Client 2's `ws2.recv()` reconnect check so missing initial `pipeline.mode` reports `pass: false` cleanly instead of raising.
+  - `scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py`:
+    - Validated `name` (non-empty `str`) in `run_mid_utterance_case()`.
+    - Rolled back `st["wire_config_pending"]`, `st["switch_sent_t"]`, and `st["cur_sr"]` when `wire.config` `ws.send()` fails or closes.
+    - Wired `recv_done` in `receiver()`'s `finally:` block and waited on `t2_done` or `recv_done` so early socket closure exits promptly instead of hanging 12 s.
+  - `scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py`:
+    - Validated `name` (non-empty `str`) in `run_case()`.
+    - Wired `recv_done` in `receiver()`'s `finally:` block into `_switch_wire_sr()` (waking promptly on early disconnect and handling `asyncio.TimeoutError` cleanly at the call site) and into the Turn-2 wait / idle loops (avoiding up to 27 s hangs on early disconnect).
+- **Tests & verification**:
+  - Added `test_cycle630_reconnect_and_mode_switch_seed_name_and_disconnect_guards` in `scripts/voice/probes/test_ws_reconnect_mode_resumption_probes.py` and `test_cycle630_wire_switch_name_rollback_and_recv_done_guards` in `scripts/voice/probes/test_ws_wire_switch_and_rapid_bargein_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_ws_reconnect_mode_resumption_probes.py scripts/voice/probes/test_ws_wire_switch_and_rapid_bargein_probes.py`: **14 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **57 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 427.1 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 71.9 ms).
+- **Honest scope note**: Cycle 630 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.7% < 90%; not pushed).
+

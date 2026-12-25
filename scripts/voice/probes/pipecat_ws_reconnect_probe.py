@@ -112,6 +112,8 @@ class _StreamingEchoPath:
         echo_db = _validate_finite("echo_db", echo_db)
         delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
         rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         self.sr = sr
         try:
             delay_f = sr * delay_ms / 1000.0
@@ -212,6 +214,10 @@ async def _run_profile(
     rt60_ms: float,
     seed: int,
 ) -> dict[str, Any]:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if disconnect_phase not in ("mid_tts", "mid_pre_tts_llm"):
         raise ValueError(f"disconnect_phase must be 'mid_tts' or 'mid_pre_tts_llm', got {disconnect_phase!r}")
     norm_clips: list[bytes] = []
@@ -371,23 +377,27 @@ async def _run_profile(
                     c1_trigger_disconnect.set()
 
             async def _c1_send() -> None:
-                for _ in range(8):
-                    if c1_trigger_disconnect.is_set():
-                        return
-                    if not await pacer1.send(zero_chunk):
-                        return
-                for off in range(0, len(clip1_wire), chunk_bytes):
-                    if c1_trigger_disconnect.is_set():
-                        return
-                    chunk = clip1_wire[off : off + chunk_bytes]
-                    if len(chunk) < chunk_bytes:
-                        chunk = chunk + bytes(chunk_bytes - len(chunk))
-                    if not await pacer1.send(chunk):
-                        return
-                deadline = time.perf_counter() + 15.0
-                while not c1_trigger_disconnect.is_set() and time.perf_counter() < deadline:
-                    if not await pacer1.send(zero_chunk):
-                        return
+                try:
+                    for _ in range(8):
+                        if c1_trigger_disconnect.is_set():
+                            return
+                        if not await pacer1.send(zero_chunk):
+                            return
+                    for off in range(0, len(clip1_wire), chunk_bytes):
+                        if c1_trigger_disconnect.is_set():
+                            return
+                        chunk = clip1_wire[off : off + chunk_bytes]
+                        if len(chunk) < chunk_bytes:
+                            chunk = chunk + bytes(chunk_bytes - len(chunk))
+                        if not await pacer1.send(chunk):
+                            return
+                    deadline = time.perf_counter() + 15.0
+                    while not c1_trigger_disconnect.is_set() and time.perf_counter() < deadline:
+                        if not await pacer1.send(zero_chunk):
+                            return
+                except BaseException:
+                    c1_trigger_disconnect.set()
+                    raise
 
             r1 = asyncio.create_task(_c1_recv())
             s1 = asyncio.create_task(_c1_send())
@@ -500,12 +510,16 @@ async def _run_profile(
                 # 1. Hold 360 ms of silence (18 x 20 ms) BEFORE speaking to catch any leaked
                 #    Client-1 audio or stale Speak State events.
                 for _ in range(18):
+                    if c2_recv_done.is_set():
+                        return
                     if not await pacer2.send(zero_chunk):
                         return
 
                 # 2. Stream Client 2's speech (Lagos weather clip) + trailing silence with echo.
                 c2_speech_started = True
                 for off in range(0, len(clip2_wire), chunk_bytes):
+                    if c2_recv_done.is_set():
+                        return
                     chunk = clip2_wire[off : off + chunk_bytes]
                     if len(chunk) < chunk_bytes:
                         chunk = chunk + bytes(chunk_bytes - len(chunk))

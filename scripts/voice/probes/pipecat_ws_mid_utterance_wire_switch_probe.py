@@ -206,6 +206,8 @@ async def run_mid_utterance_case(
     echo_db: float = -12.0,
     echo_delay_ms: int = 40,
 ) -> dict[str, Any]:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
     _validate_pos_int(start_sr, "start_sr")
     _validate_pos_int(target_sr, "target_sr")
     if len(clip1_16k) == 0 or not np.all(np.isfinite(clip1_16k)):
@@ -289,6 +291,7 @@ async def run_mid_utterance_case(
         "post_switch_erle_db": None,
     }
     t2_done = asyncio.Event()
+    recv_done = asyncio.Event()
 
     try:
         await asyncio.wait_for(ready.wait(), timeout=10.0)
@@ -365,6 +368,8 @@ async def run_mid_utterance_case(
                                         st["in_turn2_phase"] = True
                 except websockets.ConnectionClosed:
                     pass
+                finally:
+                    recv_done.set()
 
             recv_task = asyncio.create_task(receiver())
 
@@ -403,7 +408,15 @@ async def run_mid_utterance_case(
                         try:
                             await ws.send(json.dumps({"type": "wire.config", "sample_rate": target_sr}))
                         except websockets.ConnectionClosed:
+                            st["wire_config_pending"] = False
+                            st["switch_sent_t"] = None
+                            st["cur_sr"] = start_sr
                             break
+                        except BaseException:
+                            st["wire_config_pending"] = False
+                            st["switch_sent_t"] = None
+                            st["cur_sr"] = start_sr
+                            raise
 
                     cur_sr = st["cur_sr"]
                     chunk_samples = cur_sr * chunk_ms // 1000
@@ -457,11 +470,22 @@ async def run_mid_utterance_case(
                             break
                     else:
                         if c2_active and c2_pos >= len(clip2):
-                            try:
-                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                            except asyncio.TimeoutError:
-                                pass
-                            await asyncio.sleep(0.3)
+                            if not t2_done.is_set() and not recv_done.is_set():
+                                t2_wait = asyncio.create_task(t2_done.wait())
+                                rd_wait = asyncio.create_task(recv_done.wait())
+                                try:
+                                    await asyncio.wait(
+                                        {t2_wait, rd_wait},
+                                        timeout=12.0,
+                                        return_when=asyncio.FIRST_COMPLETED,
+                                    )
+                                finally:
+                                    for wt in (t2_wait, rd_wait):
+                                        if not wt.done():
+                                            wt.cancel()
+                                    await asyncio.gather(t2_wait, rd_wait, return_exceptions=True)
+                            if not recv_done.is_set():
+                                await asyncio.sleep(0.3)
                             break
                         if tick * chunk_ms >= 18000:
                             break

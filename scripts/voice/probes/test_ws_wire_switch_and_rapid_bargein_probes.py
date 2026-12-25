@@ -234,3 +234,44 @@ def test_cycle566_rapid_multi_bargein_overflow_memoryview_and_clock_guards(tmp_p
     assert ".exists()" not in src
     assert "max(0.0, (t1_interrupted_t - bargein1_inject_t) * 1000.0)" in src
     assert "max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0)" in src
+def test_cycle630_wire_switch_name_rollback_and_recv_done_guards():
+    hf = _load_mod(
+        "probe_wire_switch_hf_630",
+        "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py",
+    )
+    mu = _load_mod(
+        "probe_mid_utterance_ws_630",
+        "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py",
+    )
+    clip = np.zeros(1600, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(hf.run_case("   ", clip, None, [16000]))
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(mu.run_mid_utterance_case("", 16000, 8000, clip, None))
+
+    class _FakeWs:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, payload):
+            self.sent.append(payload)
+
+    async def _check_early_recv_done():
+        ws = _FakeWs()
+        q: asyncio.Queue[int] = asyncio.Queue()
+        rd = asyncio.Event()
+        rd.set()
+        with pytest.raises(asyncio.TimeoutError, match="receiver exited"):
+            await hf._switch_wire_sr(ws, 8000, q, None, recv_done=rd)
+        assert len(ws.sent) == 1
+
+    asyncio.run(_check_early_recv_done())
+
+    hf_src = (ROOT / "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py").read_text(encoding="utf-8")
+    mu_src = (ROOT / "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py").read_text(encoding="utf-8")
+    assert "recv_done.set()" in hf_src
+    assert "(websockets.ConnectionClosed, asyncio.TimeoutError)" in hf_src
+    assert "recv_done.set()" in mu_src
+    assert 'st["switch_sent_t"] = None' in mu_src
+    assert 'st["wire_config_pending"] = False' in mu_src

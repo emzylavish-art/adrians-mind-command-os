@@ -264,3 +264,71 @@ def test_cycle565_bargein_to_resumption_overflow_memoryview_and_clock_guards(tmp
     assert "max(0.0, (t1_first_audio_t - t1_stt_final_t) * 1000.0)" in src
     assert "max(0.0, (t1_interrupted_t - bargein_inject_t) * 1000.0)" in src
     assert "max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0)" in src
+def test_cycle630_reconnect_and_mode_switch_seed_name_and_disconnect_guards(tmp_path):
+    rc = _load_mod(
+        "test_ws_reconnect_630",
+        "scripts/voice/probes/pipecat_ws_reconnect_probe.py",
+    )
+    ms = _load_mod(
+        "test_ws_mode_switch_630",
+        "scripts/voice/probes/pipecat_ws_mode_switch_probe.py",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    pcm = np.zeros(480, dtype=np.int16).tobytes()
+
+    with pytest.raises(ValueError, match="seed"):
+        rc._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=True)
+    with pytest.raises(ValueError, match="seed"):
+        rc._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=-1)
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(
+            rc._run_profile(
+                name="   ",
+                disconnect_phase="mid_tts",
+                clip1_24k=pcm,
+                clip2_24k=pcm,
+                wire_sr=16000,
+                one_way_ms=0.0,
+                jitter_ms=0.0,
+                loss_pct=0.0,
+                echo_db=-12.0,
+                echo_delay_ms=40.0,
+                rt60_ms=400.0,
+                seed=1,
+            )
+        )
+    with pytest.raises(ValueError, match="seed"):
+        asyncio.run(
+            rc._run_profile(
+                name="bad_seed",
+                disconnect_phase="mid_tts",
+                clip1_24k=pcm,
+                clip2_24k=pcm,
+                wire_sr=16000,
+                one_way_ms=0.0,
+                jitter_ms=0.0,
+                loss_pct=0.0,
+                echo_db=-12.0,
+                echo_delay_ms=40.0,
+                rt60_ms=400.0,
+                seed=False,
+            )
+        )
+
+    with pytest.raises(ValueError, match="seed"):
+        ms._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=True)
+    with pytest.raises(ValueError, match="seed"):
+        ms._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=-5)
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(ms.run_mode_switch_profile("", clip, clip, 16000, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="seed"):
+        asyncio.run(ms.run_mode_switch_profile("bad_seed", clip, clip, 16000, 0.0, 0.0, 0.0, seed=True))
+
+    rc_src = (ROOT / "scripts/voice/probes/pipecat_ws_reconnect_probe.py").read_text(encoding="utf-8")
+    ms_src = (ROOT / "scripts/voice/probes/pipecat_ws_mode_switch_probe.py").read_text(encoding="utf-8")
+    assert "c2_recv_done.is_set()" in rc_src
+    assert "c1_trigger_disconnect.set()" in rc_src
+    assert "switch1_sent_t = None" in ms_src
+    assert "switch2_sent_t = None" in ms_src
+    assert "(websockets.exceptions.ConnectionClosed, asyncio.TimeoutError)" in ms_src

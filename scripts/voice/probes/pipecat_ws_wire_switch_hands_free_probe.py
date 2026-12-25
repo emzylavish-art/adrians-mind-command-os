@@ -200,10 +200,32 @@ async def _switch_wire_sr(
     wire_sr: int,
     wire_ack_q: asyncio.Queue[int],
     ec_proc: Any,
+    recv_done: asyncio.Event | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     await ws.send(json.dumps({"type": "wire.config", "sample_rate": wire_sr}))
-    acked = await asyncio.wait_for(wire_ack_q.get(), timeout=5.0)
+    if recv_done is None:
+        acked = await asyncio.wait_for(wire_ack_q.get(), timeout=5.0)
+    else:
+        get_task = asyncio.create_task(wire_ack_q.get())
+        rd_task = asyncio.create_task(recv_done.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {get_task, rd_task},
+                timeout=5.0,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if get_task in done:
+                acked = get_task.result()
+            elif rd_task in done:
+                raise asyncio.TimeoutError("receiver exited before wire.config ack")
+            else:
+                raise asyncio.TimeoutError("timed out waiting for wire.config ack")
+        finally:
+            for wt in (get_task, rd_task):
+                if not wt.done():
+                    wt.cancel()
+            await asyncio.gather(get_task, rd_task, return_exceptions=True)
     rtt_ms = round(max(0.0, (time.perf_counter() - t0) * 1000.0), 2)
     return {
         "requested_sr": wire_sr,
@@ -223,6 +245,8 @@ async def run_case(
     echo_delay_ms: int = 40,
     bargein_after_tts_s: float = 0.50,
 ) -> dict[str, Any]:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
     if not phases:
         raise ValueError("phases must not be empty")
     for sr in phases:
@@ -278,6 +302,7 @@ async def run_case(
     phase_state: dict[str, Any] = {}
     wire_ack_q: asyncio.Queue[int] = asyncio.Queue()
     t2_done = asyncio.Event()
+    recv_done = asyncio.Event()
     phase_results: list[dict[str, Any]] = []
     switches: list[dict[str, Any]] = []
 
@@ -374,6 +399,8 @@ async def run_case(
                                         phase_state["in_turn2_phase"] = True
                 except websockets.ConnectionClosed:
                     pass
+                finally:
+                    recv_done.set()
 
             recv_task = asyncio.create_task(receiver())
 
@@ -388,8 +415,8 @@ async def run_case(
                         if recv_task.done():
                             break
                         try:
-                            sw = await _switch_wire_sr(ws, sr, wire_ack_q, ec_proc)
-                        except websockets.ConnectionClosed:
+                            sw = await _switch_wire_sr(ws, sr, wire_ack_q, ec_proc, recv_done=recv_done)
+                        except (websockets.ConnectionClosed, asyncio.TimeoutError):
                             break
                         switches.append(sw)
 
@@ -466,13 +493,23 @@ async def run_case(
                                 break
                         else:
                             if c2_active and c2_pos >= len(clip2):
-                                try:
-                                    await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                                except asyncio.TimeoutError:
-                                    pass
+                                if not t2_done.is_set() and not recv_done.is_set():
+                                    t2_wait = asyncio.create_task(t2_done.wait())
+                                    rd_wait = asyncio.create_task(recv_done.wait())
+                                    try:
+                                        await asyncio.wait(
+                                            {t2_wait, rd_wait},
+                                            timeout=12.0,
+                                            return_when=asyncio.FIRST_COMPLETED,
+                                        )
+                                    finally:
+                                        for wt in (t2_wait, rd_wait):
+                                            if not wt.done():
+                                                wt.cancel()
+                                        await asyncio.gather(t2_wait, rd_wait, return_exceptions=True)
                                 # Wait for Turn 2 TTS playback to finish before switching wire rate
                                 idle_deadline = time.perf_counter() + 15.0
-                                while time.perf_counter() < idle_deadline:
+                                while not recv_done.is_set() and time.perf_counter() < idle_deadline:
                                     last_t2 = phase_state["last_t2_audio_t"]
                                     if last_t2 is not None and (time.perf_counter() - last_t2) >= 0.65:
                                         break
