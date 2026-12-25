@@ -152,6 +152,8 @@ def _find_processor(pipeline, cls_name: str):
 def _build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     sr = _validate_pos_int("sr", sr)
     rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -179,6 +181,8 @@ class _StreamingEchoPath:
         echo_db = _validate_finite("echo_db", echo_db)
         delay_ms = _validate_finite("delay_ms", delay_ms, min_val=0.0)
         rt60_ms = _validate_finite("rt60_ms", rt60_ms, min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         try:
             gain = 10.0 ** (echo_db / 20.0)
             delay_f = sr * delay_ms / 1000.0
@@ -231,6 +235,10 @@ async def run_bargein_to_resumption_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     wire_sr = _validate_pos_int("wire_sr", wire_sr)
     one_way_ms = _validate_finite("one_way_ms", one_way_ms, min_val=0.0)
     jitter_ms = _validate_finite("jitter_ms", jitter_ms, min_val=0.0)
@@ -384,6 +392,8 @@ async def run_bargein_to_resumption_profile(
                 try:
                     # Phase 1: stream Turn 1
                     for off in range(0, len(t1_pcm), chunk_bytes):
+                        if recv_done.is_set():
+                            return
                         chunk = t1_pcm[off : off + chunk_bytes]
                         if len(chunk) < chunk_bytes:
                             chunk = chunk + bytes(chunk_bytes - len(chunk))
@@ -395,10 +405,14 @@ async def run_bargein_to_resumption_profile(
                     while not bargein_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     # Phase 2: inject Turn-2 acoustic barge-in + 420 ms pause + Turn-3 resumption
                     bargein_inject_t = time.perf_counter()
                     for off in range(0, len(phase2_pcm), chunk_bytes):
+                        if recv_done.is_set():
+                            return
                         chunk = phase2_pcm[off : off + chunk_bytes]
                         if len(chunk) < chunk_bytes:
                             chunk = chunk + bytes(chunk_bytes - len(chunk))

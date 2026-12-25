@@ -4796,3 +4796,26 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 427.1 ms, `pipecat_ws`: 12.1 ms, `whisper_loop`: 2.2 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 71.9 ms).
 - **Honest scope note**: Cycle 630 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.7% < 90%; not pushed).
 
+
+
+### Cycle 631 (20261225T080759Z) — Harden Barge-In & Resumption WS Probes (Seed/Name Validation & Early-Disconnect Guards)
+- **Root-cause fixes**:
+  - `scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `_build_reverb_rir()`, `_StreamingEchoPath.__init__()`, and `run_bargein_to_resumption_profile()`, and validated `name` (non-empty `str`) in `run_bargein_to_resumption_profile()`.
+    - Checked `recv_done.is_set()` in `_sender()` across Phase-1 speech, post-bargein-wait handoff (avoiding stale `bargein_inject_t` on early disconnect), and Phase-2 speech loops.
+  - `scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `_build_reverb_rir()`, `_StreamingEchoPath.__init__()`, and `run_pre_tts_resumption_profile()`, and validated `name` (non-empty `str`) in `run_pre_tts_resumption_profile()`.
+    - Checked `recv_done.is_set()` in `_sender()`'s main `full_pcm` streaming loop for immediate exit on early receiver teardown.
+  - `scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py`:
+    - Validated `seed` (non-negative `int`, rejecting `bool`) in `_build_reverb_rir()`, `_StreamingEchoPath.__init__()`, and `run_rapid_multi_bargein_profile()`, and validated `name` (non-empty `str`) in `run_rapid_multi_bargein_profile()`.
+    - Checked `recv_done.is_set()` in `_stream_pcm()` and after both barge-in readiness waits so early disconnect exits cleanly without stamping stale `bargein1_inject_t` / `bargein2_inject_t`.
+  - `scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py`:
+    - Validated `name` (non-empty `str`) in `run_case()`.
+    - Wired `recv_done = asyncio.Event()` (set in `receiver()`'s `finally:` block) and raced `t2_done.wait()` against `recv_done.wait()` with `asyncio.FIRST_COMPLETED`, skipping the 0.3 s tail sleep on early disconnect to avoid a 12.3 s hang.
+- **Tests & verification**:
+  - Added `test_cycle631_resumption_probes_seed_name_and_recv_done_guards` in `scripts/voice/probes/test_ws_reconnect_mode_resumption_probes.py` and `test_cycle631_rapid_and_acoustic_bargein_seed_name_and_recv_done_guards` in `scripts/voice/probes/test_ws_wire_switch_and_rapid_bargein_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_ws_reconnect_mode_resumption_probes.py scripts/voice/probes/test_ws_wire_switch_and_rapid_bargein_probes.py`: **16 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **57 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.3 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.5 ms).
+- **Honest scope note**: Cycle 631 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.9% < 90%; not pushed).
+

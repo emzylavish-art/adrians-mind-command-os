@@ -153,6 +153,8 @@ def _find_processor(pipeline, cls_name: str):
 def _build_reverb_rir(sr: int, rt60_ms: float, seed: int = 77) -> np.ndarray:
     _validate_pos_int(sr, "sr")
     _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     if rt60_ms <= 0.0:
         return np.array([1.0], dtype=np.float32)
     rt60 = rt60_ms / 1000.0
@@ -180,6 +182,8 @@ class _StreamingEchoPath:
         _validate_finite(echo_db, "echo_db")
         _validate_finite(delay_ms, "delay_ms", min_val=0.0)
         _validate_finite(rt60_ms, "rt60_ms", min_val=0.0)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise ValueError(f"seed must be a non-negative int, got {seed!r}")
         try:
             gain = 10.0 ** (echo_db / 20.0)
             delay_f = sr * delay_ms / 1000.0
@@ -229,6 +233,10 @@ async def run_rapid_multi_bargein_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int, got {seed!r}")
     _validate_pos_int(wire_sr, "wire_sr")
     _validate_finite(one_way_ms, "one_way_ms", min_val=0.0)
     _validate_finite(jitter_ms, "jitter_ms", min_val=0.0)
@@ -386,6 +394,8 @@ async def run_rapid_multi_bargein_profile(
 
                 async def _stream_pcm(pcm: bytes) -> bool:
                     for off in range(0, len(pcm), chunk_bytes):
+                        if recv_done.is_set():
+                            return False
                         chunk = pcm[off : off + chunk_bytes]
                         if len(chunk) < chunk_bytes:
                             chunk = chunk + bytes(chunk_bytes - len(chunk))
@@ -403,6 +413,8 @@ async def run_rapid_multi_bargein_profile(
                     while not bargein1_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait1_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     # Phase 2: Barge-in #1 (Turn 2 speech during Turn-1 TTS)
                     bargein1_inject_t = time.perf_counter()
@@ -414,6 +426,8 @@ async def run_rapid_multi_bargein_profile(
                     while not bargein2_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait2_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     # Phase 3: Barge-in #2 (Turn 3 speech during Turn-2 TTS)
                     bargein2_inject_t = time.perf_counter()

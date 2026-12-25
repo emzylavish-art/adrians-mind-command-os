@@ -275,3 +275,41 @@ def test_cycle630_wire_switch_name_rollback_and_recv_done_guards():
     assert "recv_done.set()" in mu_src
     assert 'st["switch_sent_t"] = None' in mu_src
     assert 'st["wire_config_pending"] = False' in mu_src
+
+def test_cycle631_rapid_and_acoustic_bargein_seed_name_and_recv_done_guards(tmp_path):
+    rm = _load_mod(
+        "probe_rapid_multi_bargein_631",
+        "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py",
+    )
+    ab = _load_mod(
+        "probe_acoustic_bargein_631",
+        "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py",
+    )
+    clip_path = tmp_path / "clip.pcm"
+    clip_path.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+    clip_arr = np.zeros(1600, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="seed"):
+        rm._build_reverb_rir(16000, 400.0, seed=True)
+    with pytest.raises(ValueError, match="seed"):
+        rm._build_reverb_rir(16000, 400.0, seed=-1)
+    with pytest.raises(ValueError, match="seed"):
+        rm._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=False)
+    with pytest.raises(ValueError, match="seed"):
+        rm._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=-4)
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(rm.run_rapid_multi_bargein_profile("", clip_path, clip_path, 16000, 0.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="seed"):
+        asyncio.run(rm.run_rapid_multi_bargein_profile("bad_seed", clip_path, clip_path, 16000, 0.0, 0.0, 0.0, seed=True))
+    with pytest.raises(ValueError, match="seed"):
+        asyncio.run(rm.run_rapid_multi_bargein_profile("bad_seed", clip_path, clip_path, 16000, 0.0, 0.0, 0.0, seed=-7))
+
+    with pytest.raises(ValueError, match="name"):
+        asyncio.run(ab.run_case("   ", clip_arr, None))
+
+    rm_src = (ROOT / "scripts/voice/probes/pipecat_ws_rapid_multi_bargein_probe.py").read_text(encoding="utf-8")
+    ab_src = (ROOT / "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py").read_text(encoding="utf-8")
+    assert rm_src.count("if recv_done.is_set():") >= 3
+    assert "recv_done = asyncio.Event()" in ab_src
+    assert "recv_done.set()" in ab_src
+    assert "asyncio.FIRST_COMPLETED" in ab_src

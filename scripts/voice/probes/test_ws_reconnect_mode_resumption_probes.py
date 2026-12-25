@@ -332,3 +332,40 @@ def test_cycle630_reconnect_and_mode_switch_seed_name_and_disconnect_guards(tmp_
     assert "switch1_sent_t = None" in ms_src
     assert "switch2_sent_t = None" in ms_src
     assert "(websockets.exceptions.ConnectionClosed, asyncio.TimeoutError)" in ms_src
+
+def test_cycle631_resumption_probes_seed_name_and_recv_done_guards(tmp_path):
+    br = _load_mod(
+        "test_ws_bargein_resumption_631",
+        "scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py",
+    )
+    pt = _load_mod(
+        "test_ws_pre_tts_resumption_631",
+        "scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py",
+    )
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+
+    for mod, fn_name in (
+        (br, "run_bargein_to_resumption_profile"),
+        (pt, "run_pre_tts_resumption_profile"),
+    ):
+        with pytest.raises(ValueError, match="seed"):
+            mod._build_reverb_rir(16000, 400.0, seed=True)
+        with pytest.raises(ValueError, match="seed"):
+            mod._build_reverb_rir(16000, 400.0, seed=-1)
+        with pytest.raises(ValueError, match="seed"):
+            mod._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=False)
+        with pytest.raises(ValueError, match="seed"):
+            mod._StreamingEchoPath(16000, -12.0, 40.0, 400.0, seed=-3)
+        fn = getattr(mod, fn_name)
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(fn("   ", clip, clip, 16000, 0.0, 0.0, 0.0))
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(fn("bad_seed", clip, clip, 16000, 0.0, 0.0, 0.0, seed=True))
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(fn("bad_seed", clip, clip, 16000, 0.0, 0.0, 0.0, seed=-2))
+
+    br_src = (ROOT / "scripts/voice/probes/pipecat_ws_bargein_to_resumption_probe.py").read_text(encoding="utf-8")
+    pt_src = (ROOT / "scripts/voice/probes/pipecat_ws_pre_tts_resumption_probe.py").read_text(encoding="utf-8")
+    assert br_src.count("if recv_done.is_set():") >= 3
+    assert "if recv_done.is_set():" in pt_src

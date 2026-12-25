@@ -112,6 +112,8 @@ async def run_case(
     echo_delay_ms: float = 40.0,
     bargein_after_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty string, got {name!r}")
     if len(clip1) == 0 or not np.all(np.isfinite(clip1)):
         raise ValueError("clip1 must be a non-empty finite numpy array")
     if clip2 is not None and (len(clip2) == 0 or not np.all(np.isfinite(clip2))):
@@ -178,6 +180,7 @@ async def run_case(
 
     echo_buf = collections.deque([0.0] * delay_samples)
     echo_pending = collections.deque()
+    recv_done = asyncio.Event()
 
     try:
         await asyncio.wait_for(ready.wait(), timeout=10.0)
@@ -237,6 +240,8 @@ async def run_case(
                                 t2_done.set()
                 except websockets.ConnectionClosed:
                     pass
+                finally:
+                    recv_done.set()
 
             recv_task = asyncio.create_task(receiver())
             try:
@@ -306,12 +311,23 @@ async def run_case(
                             break
                     else:
                         if c2_active and c2_pos >= len(clip2):
-                            # Finish waiting for Turn 2 TTS audio
-                            try:
-                                await asyncio.wait_for(t2_done.wait(), timeout=12.0)
-                            except asyncio.TimeoutError:
-                                pass
-                            await asyncio.sleep(0.3)
+                            # Finish waiting for Turn 2 TTS audio (wake immediately if receiver exits)
+                            if not t2_done.is_set() and not recv_done.is_set():
+                                t2_wait = asyncio.create_task(t2_done.wait())
+                                rd_wait = asyncio.create_task(recv_done.wait())
+                                try:
+                                    await asyncio.wait(
+                                        {t2_wait, rd_wait},
+                                        timeout=12.0,
+                                        return_when=asyncio.FIRST_COMPLETED,
+                                    )
+                                finally:
+                                    for wt in (t2_wait, rd_wait):
+                                        if not wt.done():
+                                            wt.cancel()
+                                    await asyncio.gather(t2_wait, rd_wait, return_exceptions=True)
+                            if not recv_done.is_set():
+                                await asyncio.sleep(0.3)
                             break
                         if tick * chunk_ms >= 15000:
                             break
