@@ -1527,3 +1527,182 @@ def test_cycle_645_multiturn_hybrid_rapid_mode_switch_probe_guards(monkeypatch, 
     assert ws_ms1.sent_audio_times, "mode_switch: expected non-dropped audio chunk"
     assert (ws_ms1.sent_audio_times[0] - t0) * 1000.0 >= 45.0
     assert res_ms["mode_switch_to_whisper_loop"]["send_to_interrupted_ms"] is None
+
+
+def test_cycle_646_acoustic_bargein_probe_guards(monkeypatch):
+    """Cycle 646: pre-inject acoustic interrupted and duplicate stt.final guards across acoustic barge-in probes."""
+    import json
+    import numpy as np
+
+    ab = _load_mod("pipecat_ws_acoustic_bargein_probe_c646", "scripts/voice/probes/pipecat_ws_acoustic_bargein_probe.py")
+    rv = _load_mod(
+        "pipecat_ws_reverb_phone_acoustic_bargein_probe_c646",
+        "scripts/voice/probes/pipecat_ws_reverb_phone_acoustic_bargein_probe.py",
+    )
+    fg = _load_mod(
+        "pipecat_ws_4g_louder_reverb_acoustic_bargein_probe_c646",
+        "scripts/voice/probes/pipecat_ws_4g_louder_reverb_acoustic_bargein_probe.py",
+    )
+    ha = _load_mod(
+        "pipecat_ws_handoff_ambient_acoustic_bargein_probe_c646",
+        "scripts/voice/probes/pipecat_ws_handoff_ambient_acoustic_bargein_probe.py",
+    )
+
+    clip1 = np.zeros(320, dtype=np.float32)
+    clip2 = np.full(320, 1000.0, dtype=np.float32)
+    clip3 = np.full(320, 1000.0, dtype=np.float32)
+
+    class _FakeTransport:
+        def __init__(self):
+            self._cb = None
+
+        def event_handler(self, name):
+            def _dec(fn):
+                if name == "on_websocket_ready":
+                    self._cb = fn
+                return fn
+
+            return _dec
+
+    class _FakePipeline:
+        _processors: list = []
+
+    class _FakeWorker:
+        def __init__(self, end_ev):
+            self._end_ev = end_ev
+
+        async def queue_frame(self, _frame):
+            self._end_ev.set()
+
+    class _FakeRunner:
+        def __init__(self, tr, end_ev):
+            self._tr = tr
+            self._end_ev = end_ev
+
+        async def add_workers(self, _w):
+            pass
+
+        async def run(self):
+            if self._tr._cb:
+                await self._tr._cb(self._tr)
+            await self._end_ev.wait()
+
+    class _FakeWS:
+        def __init__(self, frames, closed_exc):
+            self._frames = list(frames)
+            self._closed_exc = closed_exc
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def send(self, _data):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self._frames:
+                item = self._frames.pop(0)
+                if isinstance(item, tuple):
+                    delay, val = item
+                    await asyncio.sleep(delay)
+                    return val
+                return item
+            await asyncio.sleep(0.05)
+            raise StopAsyncIteration
+
+    def _patch(mod, ws_obj):
+        end_ev = asyncio.Event()
+        tr = _FakeTransport()
+        wk = _FakeWorker(end_ev)
+        rn = _FakeRunner(tr, end_ev)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, _FakePipeline(), wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_obj)
+
+    pre_inject_frames = [
+        json.dumps({"type": "stt.final", "text": "turn one"}),
+        json.dumps({"type": "stt.final", "text": "spurious split before t2"}),
+        json.dumps({"type": "interrupted", "source": "acoustic"}),  # before t2_speech_start_t
+        b"\x01\x00" * 160,  # Turn-1 audio (must NOT be counted as bleed or Turn-2 audio)
+    ]
+
+    # 1) pipecat_ws_acoustic_bargein_probe: pre-inject interrupted & split stt.final do not latch Turn 2
+    _patch(ab, _FakeWS(pre_inject_frames, ab.websockets.exceptions.ConnectionClosed))
+    res_ab = asyncio.run(ab.run_case("ab-c646", clip1, clip2, bargein_after_ms=500.0))
+    assert res_ab["acoustic_interrupted_count"] == 1
+    assert res_ab["acoustic_bargein_detect_ms"] is None
+    assert res_ab["turn2_stt_text"] is None
+    assert res_ab["turn1_audio_bytes"] == 320
+    assert res_ab["turn1_bleed_after_ack_bytes"] == 0
+    assert res_ab["turn2_audio_bytes"] == 0
+
+    # echo_only mode still fails on unexpected second stt.final without flipping in_turn2_phase
+    _patch(
+        ab,
+        _FakeWS(
+            [
+                json.dumps({"type": "stt.final", "text": "turn one"}),
+                json.dumps({"type": "stt.final", "text": "leaked echo"}),
+                b"\x01\x00" * 160,
+            ],
+            ab.websockets.exceptions.ConnectionClosed,
+        ),
+    )
+    res_ab_eo = asyncio.run(ab.run_case("ab-eo-c646", clip1, None))
+    assert res_ab_eo["turn2_stt_text"] == "leaked echo"
+    assert res_ab_eo["turn1_audio_bytes"] == 320
+    assert res_ab_eo["ok"] is False
+
+    # 2) pipecat_ws_reverb_phone_acoustic_bargein_probe: same pre-inject guards
+    _patch(rv, _FakeWS(pre_inject_frames, rv.websockets.exceptions.ConnectionClosed))
+    res_rv = asyncio.run(
+        rv.run_case("rv-prof", "rv-c646", 8000, clip1, clip2, bargein_after_ms=500.0, rt60_ms=0.0)
+    )
+    assert res_rv["acoustic_interrupted_count"] == 1
+    assert res_rv["acoustic_bargein_detect_ms"] is None
+    assert res_rv["turn2_stt_text"] is None
+    assert res_rv["turn1_audio_bytes"] == 320
+    assert res_rv["turn1_bleed_after_ack_bytes"] == 0
+
+    # 3) pipecat_ws_4g_louder_reverb_acoustic_bargein_probe: same pre-inject guards
+    _patch(fg, _FakeWS(pre_inject_frames, fg.websockets.exceptions.ConnectionClosed))
+    res_fg = asyncio.run(
+        fg.run_case("fg-prof", "fg-c646", 8000, clip1, clip2, bargein_after_ms=500.0, rt60_ms=0.0)
+    )
+    assert res_fg["acoustic_interrupted_count"] == 1
+    assert res_fg["acoustic_bargein_detect_ms"] is None
+    assert res_fg["turn2_stt_text"] is None
+    assert res_fg["turn1_audio_bytes"] == 320
+    assert res_fg["turn1_bleed_after_ack_bytes"] == 0
+
+    # 4) pipecat_ws_handoff_ambient_acoustic_bargein_probe: pre-inject interrupted & split stt.final do not latch phase 2 or handoff
+    _patch(ha, _FakeWS(pre_inject_frames, ha.websockets.exceptions.ConnectionClosed))
+    res_ha = asyncio.run(
+        ha.run_multiturn_net_case(
+            profile="ha-c646",
+            wire_sr=8000,
+            rt60_ms=0.0,
+            echo_db=-10.0,
+            echo_delay_ms=20.0,
+            start_net="wifi",
+            handoff_net="3g",
+            ambient=False,
+            bargein=True,
+            clip1=clip1,
+            clip2=clip2,
+            clip3=clip3,
+            bargein_after_ms=500.0,
+        )
+    )
+    assert res_ha["acoustic_interrupted_count"] == 1
+    assert res_ha["bargein1_from_speech_onset_ms"] is None
+    assert res_ha["turn2_stt_text"] is None
+    assert res_ha["final_net"] == "wifi"
+    assert res_ha["lag_tracks_handoff"] is False
+    assert res_ha["turn1_audio_bytes"] == 320
+    assert res_ha["turn1_bleed_after_ack_bytes"] == 0

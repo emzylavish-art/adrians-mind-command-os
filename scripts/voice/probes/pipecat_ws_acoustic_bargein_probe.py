@@ -225,14 +225,17 @@ async def run_case(
                             mtype = data.get("type")
                             if mtype == "interrupted" and data.get("source") == "acoustic":
                                 acoustic_inter_count += 1
-                                if acoustic_inter_t is None:
+                                if acoustic_inter_t is None and t2_speech_start_t is not None:
                                     acoustic_inter_t = now
                                     speaker_muted = True
                                     echo_pending.clear()
                             elif mtype == "stt.final":
                                 if turn1_stt_text is None:
                                     turn1_stt_text = data.get("text")
-                                elif turn2_stt_final_t is None:
+                                elif clip2 is None:
+                                    if turn2_stt_text is None:
+                                        turn2_stt_text = data.get("text")
+                                elif turn2_stt_final_t is None and t2_speech_start_t is not None:
                                     turn2_stt_final_t = now
                                     turn2_stt_text = data.get("text")
                                     in_turn2_phase = True

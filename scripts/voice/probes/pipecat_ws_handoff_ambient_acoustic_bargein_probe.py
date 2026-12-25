@@ -513,12 +513,12 @@ async def run_multiturn_net_case(
                                 acoustic_inter_count += 1
                                 if not bargein or phase >= 3:
                                     post_t3_false_bargeins += 1
-                                elif phase == 1 and bargein1_inter_t is None:
+                                elif phase == 1 and bargein1_inter_t is None and t2_speech_start_t is not None:
                                     bargein1_inter_t = now
                                     speaker_muted = True
                                     echo_pending.clear()
                                     dl_heap.clear()
-                                elif phase == 2 and bargein2_inter_t is None:
+                                elif phase == 2 and bargein2_inter_t is None and t3_speech_start_t is not None:
                                     bargein2_inter_t = now
                                     speaker_muted = True
                                     echo_pending.clear()
@@ -533,19 +533,21 @@ async def run_multiturn_net_case(
                                 elif t1_stt_text is None:
                                     t1_stt_text = text
                                 elif t2_stt_final_t is None:
-                                    t2_stt_final_t = now
-                                    t2_stt_text = text
-                                    phase = 2
-                                    speaker_muted = False
-                                    if handoff_net is not None and handoff_t is None:
-                                        # mid-call handoff after barge-in #1, before the Turn-2 reply audio
-                                        net = handoff_net
-                                        handoff_t = now
+                                    if t2_speech_start_t is not None:
+                                        t2_stt_final_t = now
+                                        t2_stt_text = text
+                                        phase = 2
+                                        speaker_muted = False
+                                        if handoff_net is not None and handoff_t is None:
+                                            # mid-call handoff after barge-in #1, before the Turn-2 reply audio
+                                            net = handoff_net
+                                            handoff_t = now
                                 elif t3_stt_final_t is None:
-                                    t3_stt_final_t = now
-                                    t3_stt_text = text
-                                    phase = 3
-                                    speaker_muted = False
+                                    if t3_speech_start_t is not None:
+                                        t3_stt_final_t = now
+                                        t3_stt_text = text
+                                        phase = 3
+                                        speaker_muted = False
                                 else:
                                     if c3_done_t is not None and (now - c3_done_t) > 1.5:
                                         post_t3_echo_stt_texts.append(str(text))
@@ -655,7 +657,7 @@ async def run_multiturn_net_case(
                         if (
                             c3_active and c3_pos >= len(clip3)
                             and t3_first_audio_t is not None and t3_last_audio_t is not None
-                            and t3_tts_end and not echo_pending and not dl_heap
+                            and t3_tts_end and not echo_pending and not dl_heap and not ul_heap
                             and (time.perf_counter() - t3_last_audio_t) >= quiet_margin
                         ):
                             break
@@ -726,12 +728,12 @@ async def run_multiturn_net_case(
 
     c2_lead = _leading_silence_ms(clip2, wire_sr, chunk_samples)
     c3_lead = _leading_silence_ms(clip3, wire_sr, chunk_samples)
-    b1_ms = round(max(0.0, (bargein1_inter_t - t2_speech_start_t) * 1000.0), 2) if (bargein1_inter_t and t2_speech_start_t) else None
+    b1_ms = round(max(0.0, (bargein1_inter_t - t2_speech_start_t) * 1000.0), 2) if (bargein1_inter_t is not None and t2_speech_start_t is not None) else None
     b1_onset = round(b1_ms - c2_lead, 2) if b1_ms is not None else None
-    b2_ms = round(max(0.0, (bargein2_inter_t - t3_speech_start_t) * 1000.0), 2) if (bargein2_inter_t and t3_speech_start_t) else None
+    b2_ms = round(max(0.0, (bargein2_inter_t - t3_speech_start_t) * 1000.0), 2) if (bargein2_inter_t is not None and t3_speech_start_t is not None) else None
     b2_onset = round(b2_ms - c3_lead, 2) if b2_ms is not None else None
-    t2_v2v = round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2) if (t2_first_audio_t and t2_stt_final_t) else None
-    t3_v2v = round(max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0), 2) if (t3_first_audio_t and t3_stt_final_t) else None
+    t2_v2v = round(max(0.0, (t2_first_audio_t - t2_stt_final_t) * 1000.0), 2) if (t2_first_audio_t is not None and t2_stt_final_t is not None) else None
+    t3_v2v = round(max(0.0, (t3_first_audio_t - t3_stt_final_t) * 1000.0), 2) if (t3_first_audio_t is not None and t3_stt_final_t is not None) else None
 
     lag_ok = True
     if handoff_net is not None:
