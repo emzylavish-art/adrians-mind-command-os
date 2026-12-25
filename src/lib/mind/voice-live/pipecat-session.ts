@@ -155,6 +155,7 @@ export class PipecatVoiceSession {
   private assistantSpeakingStartedAt: number | null = null;
   private activeUtteranceId: string | null = null;
   private dropAudioUntilNextTurn = false;
+  private audioEpoch = 0;
   private pendingBargeIns = new Map<string, number>();
   private bargeInSeq = 0;
   private stopped = false;
@@ -253,6 +254,8 @@ export class PipecatVoiceSession {
     this.connectAbort = abortController;
     let localWs: PipecatSocketLike | null = null;
     let localMic: LiveMicStream | null = null;
+    let closedDuringSetup = false;
+    let closedDuringSetupCode: number | null = null;
 
     try {
       const ws = this.createSocket(url);
@@ -267,9 +270,11 @@ export class PipecatVoiceSession {
       await withTimeout(
         new Promise<void>((resolve, reject) => {
           let settled = false;
+          let opened = false;
           ws.addEventListener("open", () => {
             if (settled) return;
             settled = true;
+            opened = true;
             resolve();
           });
           ws.addEventListener("error", () => {
@@ -289,7 +294,7 @@ export class PipecatVoiceSession {
               };
               err.closeCode = closeCode;
               reject(err);
-            } else if (!this.stopped && this.ws === ws) {
+            } else if (opened && !this.stopped && this.ws === ws) {
               this.ws = null;
               const mic = this.mic;
               this.mic = null;
@@ -301,6 +306,14 @@ export class PipecatVoiceSession {
                 }
               }
               this.playback?.interrupt();
+              if (this.connectAbort === abortController) {
+                // Socket closed after open while start() is still awaiting post-open setup (e.g. mic.start()).
+                // Defer 1013 retry / teardown to start()'s catch/post-setup path so endFlight() runs before any retry fires.
+                closedDuringSetup = true;
+                closedDuringSetupCode = closeCode;
+                abortController.abort();
+                return;
+              }
               const is1013BeforeNegotiation =
                 closeCode === WS_CLOSE_TRY_AGAIN_LATER &&
                 this.negotiatedWireSampleRate === null;
@@ -350,6 +363,15 @@ export class PipecatVoiceSession {
         return false;
       }
 
+      if (this.deps.playback) {
+        this.disposeOwnedPlayback();
+        this.playback = this.deps.playback;
+        this.ownsPlayback = false;
+      } else if (typeof AudioContext !== "undefined" && !this.playback) {
+        this.playback = createLivePlayback();
+        this.ownsPlayback = true;
+      }
+
       this.sendWireConfig(this.wireSampleRate);
       if (this.desiredPipelineMode !== null) {
         if (this.safeSend(JSON.stringify({ type: "pipeline.mode", mode: this.desiredPipelineMode }))) {
@@ -383,6 +405,10 @@ export class PipecatVoiceSession {
         }
       }
 
+      if (closedDuringSetup && isCurrentFlight(this.flight, generation) && !this.stopped) {
+        throw new Error("Pipecat WebSocket closed during setup");
+      }
+
       if (!isCurrentFlight(this.flight, generation) || this.stopped || this.ws !== ws) {
         if (localMic) {
           try {
@@ -399,19 +425,16 @@ export class PipecatVoiceSession {
         return false;
       }
 
-      if (this.deps.playback) {
-        this.disposeOwnedPlayback();
-        this.playback = this.deps.playback;
-        this.ownsPlayback = false;
-      } else if (typeof AudioContext !== "undefined" && !this.playback) {
-        this.playback = createLivePlayback();
-        this.ownsPlayback = true;
+      if (this.phase === "connecting") {
+        this.setPhase(this.muted ? "muted" : "listening");
       }
-
-      this.setPhase(this.muted ? "muted" : "listening");
       return true;
     } catch (err) {
-      if (!isCurrentFlight(this.flight, generation) || this.stopped || isAbortError(err)) {
+      if (
+        !isCurrentFlight(this.flight, generation) ||
+        this.stopped ||
+        (isAbortError(err) && !closedDuringSetup)
+      ) {
         if (localMic) {
           try {
             localMic.stop();
@@ -427,6 +450,43 @@ export class PipecatVoiceSession {
             /* ignore */
           }
           if (this.ws === localWs) this.ws = null;
+        }
+        return false;
+      }
+      if (closedDuringSetup) {
+        if (localMic) {
+          try {
+            localMic.stop();
+          } catch {
+            /* ignore */
+          }
+          if (this.mic === localMic) this.mic = null;
+        }
+        this.cleanupTransport();
+        const is1013BeforeNegotiation =
+          closedDuringSetupCode === WS_CLOSE_TRY_AGAIN_LATER &&
+          this.negotiatedWireSampleRate === null;
+        this.resetTransientState();
+        if (is1013BeforeNegotiation && this.tryAgainRetries < MAX_TRY_AGAIN_RETRIES) {
+          this.tryAgainRetries += 1;
+          this.setPhase("connecting");
+          this.clearTryAgainTimer();
+          this.tryAgainTimer = setTimeout(() => {
+            this.tryAgainTimer = null;
+            if (!this.stopped && !this.ws) {
+              void this.start();
+            }
+          }, TRY_AGAIN_RETRY_DELAY_MS);
+          return true;
+        }
+        this.tryAgainRetries = 0;
+        this.desiredPipelineMode = null;
+        this.muted = false;
+        this.setPhase("off");
+        if (is1013BeforeNegotiation) {
+          this.handlers.onTryAgainExhausted?.(
+            `Pipecat server busy (1013 Try Again Later) after ${MAX_TRY_AGAIN_RETRIES} retries`,
+          );
         }
         return false;
       }
@@ -465,6 +525,7 @@ export class PipecatVoiceSession {
             ? err.message
             : String(err);
       const wasTryAgainRetry = this.tryAgainRetries > 0;
+      this.clearTryAgainTimer();
       this.tryAgainRetries = 0;
       this.desiredPipelineMode = null;
       this.muted = false;
@@ -487,6 +548,7 @@ export class PipecatVoiceSession {
   private resetTransientState() {
     this.pendingBargeIns.clear();
     this.dropAudioUntilNextTurn = false;
+    this.audioEpoch += 1;
     this.assistantSpeakingStartedAt = null;
     this.activeUtteranceId = null;
     this.requestedPipelineMode = null;
@@ -633,6 +695,7 @@ export class PipecatVoiceSession {
       this.wireConfigPending = prevPending;
       return false;
     }
+    this.audioEpoch += 1;
     this.mic?.setSampleRate(sampleRate);
     this.playback?.interrupt();
     return true;
@@ -661,6 +724,7 @@ export class PipecatVoiceSession {
       return null;
     }
     this.dropAudioUntilNextTurn = true;
+    this.audioEpoch += 1;
     if (this.pendingBargeIns.size >= MAX_PENDING_BARGE_INS && !this.pendingBargeIns.has(bargeId)) {
       const oldest = this.pendingBargeIns.keys().next().value;
       if (oldest !== undefined) this.pendingBargeIns.delete(oldest);
@@ -765,12 +829,20 @@ export class PipecatVoiceSession {
 
     let pcm = toArrayBuffer(raw);
     if (!pcm && typeof Blob !== "undefined" && raw instanceof Blob) {
+      const audioEpoch = this.audioEpoch;
       try {
         pcm = await raw.arrayBuffer();
       } catch {
         return;
       }
-      if (this.stopped || this.ws !== ws || ws.readyState !== 1) return;
+      if (
+        this.stopped ||
+        this.ws !== ws ||
+        ws.readyState !== 1 ||
+        this.audioEpoch !== audioEpoch
+      ) {
+        return;
+      }
     }
     if (!pcm || pcm.byteLength === 0) return;
 
@@ -889,6 +961,7 @@ export class PipecatVoiceSession {
           ackMs = Number.isFinite(rawAck) ? Math.max(0, rawAck) : null;
           this.pendingBargeIns.delete(firstKey);
         }
+        this.audioEpoch += 1;
         this.playback?.interrupt();
         if (this.pendingBargeIns.size === 0) {
           this.dropAudioUntilNextTurn = false;

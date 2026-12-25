@@ -2271,4 +2271,242 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     session.stop();
     setLiveVoiceOccupied(false);
   });
+
+  it("ignores follow-up close(1013) after pre-open error without spurious off transition or stray retry", async () => {
+    setLiveVoiceOccupied(false);
+    const sockets: FakePipecatSocket[] = [];
+    const phases: string[] = [];
+    const errors: string[] = [];
+
+    const session = new PipecatVoiceSession(
+      {
+        onState: (s) => phases.push(s.phase),
+        onError: (m) => errors.push(m),
+      },
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        socketFactory: () => {
+          const s = new FakePipecatSocket();
+          sockets.push(s);
+          queueMicrotask(() => {
+            // Standard browser/Node WebSocket sequence on handshake failure: error followed by close
+            const listeners = (s as unknown as { listeners: Map<string, Array<(e: Event) => void>> }).listeners;
+            for (const fn of listeners.get("error") ?? []) fn(new Event("error"));
+            s.close(1013);
+          });
+          return s;
+        },
+      },
+    );
+
+    const ok = await session.start();
+    assert.equal(ok, false);
+    assert.equal(session.currentPhase, "error");
+    assert.equal(errors.length, 1);
+    assert.deepEqual(phases, ["connecting", "error"]);
+
+    // Wait past TRY_AGAIN_RETRY_DELAY_MS (60 ms) to prove no stray 1013 retry timer resurrected the session.
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(sockets.length, 1);
+    assert.equal(session.currentPhase, "error");
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("aborts pending mic.start() and cleanly executes 1013 retry when socket closes mid-mic-setup", async () => {
+    setLiveVoiceOccupied(false);
+    const origNavDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const origAudioCtxDescriptor = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+
+    let gumCallCount = 0;
+    let resolveSlowGum!: (stream: MediaStream) => void;
+    let stoppedTracks = 0;
+
+    const fakeStream = () =>
+      ({
+        getTracks: () => [
+          {
+            stop: () => {
+              stoppedTracks += 1;
+            },
+            addEventListener() {},
+            removeEventListener() {},
+          },
+        ],
+      }) as unknown as MediaStream;
+
+    class FakeAudioContext {
+      sampleRate = 16_000;
+      state = "running";
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        return { onaudioprocess: null, connect() {}, disconnect() {} };
+      }
+      createGain() {
+        return { gain: { value: 0 }, connect() {}, disconnect() {} };
+      }
+      destination = {};
+      resume() {
+        return Promise.resolve();
+      }
+      close() {
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    }
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: () => {
+            gumCallCount += 1;
+            if (gumCallCount === 1) {
+              return new Promise<MediaStream>((resolve) => {
+                resolveSlowGum = resolve;
+              });
+            }
+            return Promise.resolve(fakeStream());
+          },
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: FakeAudioContext,
+    });
+
+    try {
+      const sockets: FakePipecatSocket[] = [];
+      const pb = makeFakePlayback();
+      const session = new PipecatVoiceSession(
+        {},
+        {
+          url: "ws://127.0.0.1:1/ws",
+          skipMic: false,
+          playback: pb.playback,
+          socketFactory: () => {
+            const s = new FakePipecatSocket();
+            sockets.push(s);
+            queueMicrotask(() => {
+              s.openNow();
+              if (sockets.length === 1) {
+                // Close with 1013 after open while mic.start() is still awaiting getUserMedia
+                setTimeout(() => s.close(1013), 10);
+              }
+            });
+            return s;
+          },
+        },
+      );
+
+      const started = await session.start();
+      assert.equal(started, true, "1013 close during mic setup should schedule retry and return true");
+      assert.equal(session.currentPhase, "connecting");
+      assert.equal(sockets.length, 1);
+
+      // Wait for retry timer (60 ms) to open socket 2 while first getUserMedia is still unresolved!
+      await new Promise((r) => setTimeout(r, 130));
+      assert.equal(sockets.length, 2, "1013 retry must not be dropped by in-flight gate");
+      assert.equal(session.currentPhase, "listening");
+
+      // Resolving the orphaned first getUserMedia later must stop its track cleanly and not disrupt socket 2.
+      resolveSlowGum(fakeStream());
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(stoppedTracks >= 1, true);
+      assert.equal(session.currentPhase, "listening");
+
+      session.stop();
+    } finally {
+      if (origNavDescriptor) {
+        Object.defineProperty(globalThis, "navigator", origNavDescriptor);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
+      }
+      if (origAudioCtxDescriptor) {
+        Object.defineProperty(globalThis, "AudioContext", origAudioCtxDescriptor);
+      } else {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      }
+      setLiveVoiceOccupied(false);
+    }
+  });
+
+  it("drops stale async Blob audio whose decode finishes after barge-in+interrupted or setWireSampleRate+wire.config", async () => {
+    setLiveVoiceOccupied(false);
+    let wsRef: FakePipecatSocket | null = null;
+    const chunks: ArrayBuffer[] = [];
+    const pb = makeFakePlayback();
+
+    const session = new PipecatVoiceSession(
+      {
+        onAudioChunk: (pcm) => chunks.push(pcm),
+      },
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.ok(wsRef);
+    wsRef!.emitJson({ type: "wire.config", sample_rate: 16_000 });
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "utt-a" });
+
+    // 1. Queue a slow Blob, then barge-in AND receive interrupted ack (which clears dropAudioUntilNextTurn).
+    let resolveStaleBargeBlob!: (buf: ArrayBuffer) => void;
+    const staleBargeBlob = new Blob([new Uint8Array([1, 2, 3, 4])]);
+    staleBargeBlob.arrayBuffer = () =>
+      new Promise<ArrayBuffer>((r) => {
+        resolveStaleBargeBlob = r;
+      });
+    wsRef!.emitBinary(staleBargeBlob as unknown as ArrayBuffer);
+
+    const biId = session.sendBargeIn("bi-epoch-1");
+    assert.equal(biId, "bi-epoch-1");
+    wsRef!.emitJson({ type: "interrupted", id: "bi-epoch-1" });
+    assert.equal(session.currentPhase, "listening");
+
+    resolveStaleBargeBlob(new Uint8Array([1, 2, 3, 4]).buffer);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(chunks.length, 0, "stale pre-barge-in Blob must be dropped even after interrupted ack");
+    assert.equal(pb.deltas.length, 0);
+
+    // 2. Queue a slow Blob at 16 kHz, then switch wire sample rate to 8 kHz AND receive wire.config ack.
+    let resolveStaleRateBlob!: (buf: ArrayBuffer) => void;
+    const staleRateBlob = new Blob([new Uint8Array([5, 6, 7, 8])]);
+    staleRateBlob.arrayBuffer = () =>
+      new Promise<ArrayBuffer>((r) => {
+        resolveStaleRateBlob = r;
+      });
+    wsRef!.emitBinary(staleRateBlob as unknown as ArrayBuffer);
+
+    assert.equal(session.setWireSampleRate(8_000), true);
+    wsRef!.emitJson({ type: "wire.config", sample_rate: 8_000 });
+    assert.equal(session.negotiatedSampleRate, 8_000);
+
+    resolveStaleRateBlob(new Uint8Array([5, 6, 7, 8]).buffer);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(chunks.length, 0, "stale pre-rate-switch Blob must be dropped even after wire.config ack");
+    assert.equal(pb.deltas.length, 0);
+
+    // Fresh binary frame at 8 kHz still plays normally.
+    wsRef!.emitBinary(new Uint8Array([9, 10, 11, 12]).buffer);
+    assert.equal(chunks.length, 1);
+    assert.equal(pb.deltas.length, 1);
+    assert.equal(pb.rates[0], 8_000);
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
 });
