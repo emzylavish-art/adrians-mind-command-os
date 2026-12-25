@@ -1,9 +1,19 @@
 /** Bounded request AbortSignal combiner with immediate timer & listener cleanup. */
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_TIMER_MS = 2_147_483_647;
+
 export type RequestSignalHandle = {
   signal: AbortSignal;
   cleanup: () => void;
 };
+
+function normalizeTimerMs(raw: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_TIMEOUT_MS;
+  }
+  return Math.max(1, Math.min(MAX_TIMER_MS, Math.trunc(raw)));
+}
 
 /**
  * Combine a bounded timeout with an optional caller AbortSignal.
@@ -24,8 +34,15 @@ export function createRequestSignal(
       timer = null;
     }
     if (callerSignal && onCallerAbort) {
-      callerSignal.removeEventListener("abort", onCallerAbort);
+      const listener = onCallerAbort;
       onCallerAbort = null;
+      if (typeof callerSignal.removeEventListener === "function") {
+        try {
+          callerSignal.removeEventListener("abort", listener);
+        } catch {
+          /* ignore */
+        }
+      }
     }
   };
 
@@ -43,17 +60,21 @@ export function createRequestSignal(
           : new Error("The operation was aborted due to timeout"),
       );
     }
-  }, timeoutMs);
+  }, normalizeTimerMs(timeoutMs));
   (timer as { unref?: () => void }).unref?.();
 
-  if (callerSignal) {
+  if (callerSignal && typeof callerSignal.addEventListener === "function") {
     onCallerAbort = () => {
       cleanup();
       if (!controller.signal.aborted) {
         controller.abort(callerSignal.reason);
       }
     };
-    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    try {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    } catch {
+      onCallerAbort = null;
+    }
   }
 
   return { signal: controller.signal, cleanup };

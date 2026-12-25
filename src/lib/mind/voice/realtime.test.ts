@@ -187,4 +187,74 @@ describe("realtime voice helpers", () => {
     assert.equal(sttRes.ok, false);
     assert.equal(sttCancelled, true);
   });
+
+  it("guards nullish input, non-ASCII keys/tokens, oversized STT buffers, non-function fetch, nullish responses, and throwing body.cancel", async () => {
+    const nullMint = await mintRealtimeClientSecret(null as unknown as Parameters<typeof mintRealtimeClientSecret>[0]);
+    assert.equal(nullMint.ok, false);
+
+    const nullStt = await transcribeWithXai(null as unknown as Parameters<typeof transcribeWithXai>[0]);
+    assert.equal(nullStt.ok, false);
+
+    let fetchCalls = 0;
+    const countingFetch = (async () => {
+      fetchCalls += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+
+    for (const badKey of ["sk-bad key", "sk-em—dash", "sk-bad\nkey"]) {
+      const m = await mintRealtimeClientSecret({ apiKey: badKey, fetch: countingFetch });
+      assert.equal(m.ok, false);
+      const s = await transcribeWithXai({ apiKey: badKey, fetch: countingFetch, bytes: new Uint8Array([1]).buffer });
+      assert.equal(s.ok, false);
+    }
+    assert.equal(fetchCalls, 0);
+
+    assert.deepEqual(browserWsProtocols("tok—bad"), []);
+    const nonAsciiToken = await mintRealtimeClientSecret({
+      apiKey: "test-key",
+      fetch: (async () => new Response(JSON.stringify({ value: "tok—bad", expires_at: 9999999999 }), { status: 200 })) as typeof fetch,
+    });
+    assert.equal(nonAsciiToken.ok, false);
+
+    const oversized = await transcribeWithXai({
+      apiKey: "test-key",
+      fetch: countingFetch,
+      bytes: new ArrayBuffer(25 * 1024 * 1024 + 1),
+    });
+    assert.equal(oversized.ok, false);
+    assert.equal(fetchCalls, 0);
+
+    const badFetchMint = await mintRealtimeClientSecret({ apiKey: "test-key", fetch: null as unknown as typeof fetch });
+    assert.equal(badFetchMint.ok, false);
+
+    const badFetchStt = await transcribeWithXai({
+      apiKey: "test-key",
+      fetch: null as unknown as typeof fetch,
+      bytes: new Uint8Array([1, 2]).buffer,
+    });
+    assert.equal(badFetchStt.ok, false);
+
+    const nullRespMint = await mintRealtimeClientSecret({
+      apiKey: "test-key",
+      fetch: (async () => null as unknown as Response) as typeof fetch,
+    });
+    assert.equal(nullRespMint.ok, false);
+
+    const throwingCancelStt = await transcribeWithXai({
+      apiKey: "test-key",
+      bytes: new Uint8Array([1, 2]).buffer,
+      fetch: (async () =>
+        ({
+          ok: false,
+          status: 500,
+          body: {
+            cancel: () => {
+              throw new Error("sync cancel boom");
+            },
+          },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(throwingCancelStt.ok, false);
+    if (!throwingCancelStt.ok) assert.match(throwingCancelStt.error, /500/);
+  });
 });

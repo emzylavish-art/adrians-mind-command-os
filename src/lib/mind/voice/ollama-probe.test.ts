@@ -102,4 +102,30 @@ describe("probeOllama", () => {
     assert.equal(errRes.ok, false);
     assert.equal(errCancelled, true);
   });
+
+  it("guards non-object options, non-function fetchImpl, nullish response, and throwing body.cancel", async () => {
+    const badFetch = await probeOllama({ fetchImpl: "nope" as unknown as typeof fetch });
+    assert.equal(badFetch.ok, false);
+    if (!badFetch.ok) assert.equal(badFetch.hint, "Fetch unavailable");
+
+    const nullResp = await probeOllama({
+      fetchImpl: (async () => null as unknown as Response) as typeof fetch,
+    });
+    assert.equal(nullResp.ok, false);
+    if (!nullResp.ok) assert.equal(nullResp.hint, "Ollama not reachable");
+
+    const throwingCancelOk = await probeOllama({
+      fetchImpl: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: {
+            cancel: () => {
+              throw new Error("sync cancel boom");
+            },
+          },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(throwingCancelOk.ok, true);
+  });
 });

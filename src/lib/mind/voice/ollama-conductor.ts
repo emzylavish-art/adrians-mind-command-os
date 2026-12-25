@@ -32,7 +32,18 @@ export function ollamaUnreachableMessage(baseUrl: string = DEFAULT_OLLAMA_BASE):
     typeof baseUrl === "string"
       ? stripControlChars(baseUrl).replace(/[\r\n\t]+/g, "").trim().replace(/\/+$/, "")
       : "";
-  const base = cleaned || DEFAULT_OLLAMA_BASE;
+  let base = cleaned || DEFAULT_OLLAMA_BASE;
+  if (cleaned) {
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.username || parsed.password) {
+        const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+        base = `${parsed.protocol}//${parsed.host}${path}`;
+      }
+    } catch {
+      /* keep control-stripped display string */
+    }
+  }
   return `Orchestrator needs Ollama running locally; not reachable at ${base}. Switch Voice mode to Direct, or start Ollama and try again.`;
 }
 
@@ -47,6 +58,17 @@ function normalizeTimeoutMs(raw: unknown, fallback: number): number {
   return Math.max(1, Math.min(MAX_TIMEOUT_MS, Math.trunc(raw)));
 }
 
+function safeCancelBody(response: Response | null | undefined): void {
+  try {
+    const cancel = response?.body?.cancel;
+    if (typeof cancel === "function") {
+      void Promise.resolve(cancel.call(response.body)).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 function resolveBase(config: OllamaConductorConfig) {
   const env = config.env ?? (typeof process !== "undefined" ? process.env : undefined);
   const allowRemote = config.allowRemote ?? ollamaAllowRemoteFromEnv(env);
@@ -57,18 +79,22 @@ export async function runOllamaConductor(
   transcript: string,
   config: OllamaConductorConfig = {},
 ): Promise<OllamaConductorResult> {
-  if (config.signal?.aborted) {
+  const cfg: OllamaConductorConfig = config && typeof config === "object" ? config : {};
+  if (cfg.signal?.aborted) {
     return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
   }
   const text = clampOllamaTranscript(transcript);
   if (!text) return { ok: false, error: "Nothing to conduct.", unreachable: false };
-  const resolved = resolveBase(config);
+  const resolved = resolveBase(cfg);
   if (!resolved.ok) return { ok: false, error: resolved.error, unreachable: false };
-  const model = normalizeModel(config.model);
-  const fetchImpl = config.fetchImpl ?? fetch;
-  const timeoutMs = normalizeTimeoutMs(config.timeoutMs, 20_000);
+  const model = normalizeModel(cfg.model);
+  const fetchImpl = cfg.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
+  if (typeof fetchImpl !== "function") {
+    return { ok: false, error: "Orchestrator request could not be sent (fetch is unavailable).", unreachable: false };
+  }
+  const timeoutMs = normalizeTimeoutMs(cfg.timeoutMs, 20_000);
   const base = resolved.base;
-  const reqSignal = createRequestSignal(timeoutMs, config.signal);
+  const reqSignal = createRequestSignal(timeoutMs, cfg.signal);
   try {
     let response: Response;
     try {
@@ -89,17 +115,20 @@ export async function runOllamaConductor(
         }),
       });
     } catch {
-      if (config.signal?.aborted) {
+      if (cfg.signal?.aborted) {
         return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
       }
       return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
     }
-    if (config.signal?.aborted) {
-      void response.body?.cancel?.().catch(() => undefined);
+    if (cfg.signal?.aborted) {
+      safeCancelBody(response);
       return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
     }
+    if (!response || typeof response !== "object") {
+      return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
+    }
     if (!response.ok) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       const status = typeof response.status === "number" && Number.isFinite(response.status) ? response.status : 0;
       return {
         ok: false,
@@ -111,13 +140,13 @@ export async function runOllamaConductor(
     try {
       payload = await response.json();
     } catch {
-      if (config.signal?.aborted) {
-        void response.body?.cancel?.().catch(() => undefined);
+      if (cfg.signal?.aborted) {
+        safeCancelBody(response);
         return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
       }
       return { ok: false, error: "Ollama returned a response that could not be read.", unreachable: false };
     }
-    if (config.signal?.aborted) {
+    if (cfg.signal?.aborted) {
       return { ok: false, error: "Orchestrator request was canceled.", unreachable: false };
     }
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -145,30 +174,34 @@ export async function runOllamaConductor(
 export async function probeOllamaConductor(
   config: OllamaConductorConfig = {},
 ): Promise<OllamaConductorResult> {
-  if (config.signal?.aborted) {
+  const cfg: OllamaConductorConfig = config && typeof config === "object" ? config : {};
+  if (cfg.signal?.aborted) {
     return { ok: false, error: "Orchestrator probe was canceled.", unreachable: false };
   }
-  const resolved = resolveBase(config);
+  const resolved = resolveBase(cfg);
   if (!resolved.ok) return { ok: false, error: resolved.error, unreachable: false };
-  const fetchImpl = config.fetchImpl ?? fetch;
-  const timeoutMs = normalizeTimeoutMs(config.timeoutMs, 3_000);
+  const fetchImpl = cfg.fetchImpl ?? (typeof fetch === "function" ? fetch : undefined);
+  if (typeof fetchImpl !== "function") {
+    return { ok: false, error: "Orchestrator probe could not be sent (fetch is unavailable).", unreachable: false };
+  }
+  const timeoutMs = normalizeTimeoutMs(cfg.timeoutMs, 3_000);
   const base = resolved.base;
-  const reqSignal = createRequestSignal(timeoutMs, config.signal);
+  const reqSignal = createRequestSignal(timeoutMs, cfg.signal);
   try {
     const response = await fetchImpl(`${base}/api/tags`, {
       method: "GET",
       signal: reqSignal.signal,
     });
-    void response.body?.cancel?.().catch(() => undefined);
-    if (config.signal?.aborted) {
+    safeCancelBody(response);
+    if (cfg.signal?.aborted) {
       return { ok: false, error: "Orchestrator probe was canceled.", unreachable: false };
     }
-    if (!response.ok) {
+    if (!response || typeof response !== "object" || !response.ok) {
       return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
     }
-    return { ok: true, text: "ok", model: normalizeModel(config.model) };
+    return { ok: true, text: "ok", model: normalizeModel(cfg.model) };
   } catch {
-    if (config.signal?.aborted) {
+    if (cfg.signal?.aborted) {
       return { ok: false, error: "Orchestrator probe was canceled.", unreachable: false };
     }
     return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };

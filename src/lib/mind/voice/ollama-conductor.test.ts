@@ -169,4 +169,42 @@ describe("ollama conductor", () => {
     assert.equal(errProbe.ok, false);
     assert.equal(errProbeCancelled, true);
   });
+
+  it("guards nullish config, non-function fetchImpl, nullish responses, throwing body.cancel, and strips credentials in unreachable message", async () => {
+    const msg = ollamaUnreachableMessage("http://user:s3cr3t@127.0.0.1:11434/");
+    assert.equal(msg.includes("s3cr3t"), false);
+    assert.equal(msg.includes("http://127.0.0.1:11434"), true);
+
+    const nullCfgRun = await runOllamaConductor("", null as unknown as Parameters<typeof runOllamaConductor>[1]);
+    assert.equal(nullCfgRun.ok, false);
+    if (!nullCfgRun.ok) assert.equal(nullCfgRun.unreachable, false);
+
+    const badFetchRun = await runOllamaConductor("hi", { fetchImpl: "nope" as unknown as typeof fetch });
+    assert.equal(badFetchRun.ok, false);
+    if (!badFetchRun.ok) assert.equal(badFetchRun.unreachable, false);
+
+    const badFetchProbe = await probeOllamaConductor({ fetchImpl: "nope" as unknown as typeof fetch });
+    assert.equal(badFetchProbe.ok, false);
+    if (!badFetchProbe.ok) assert.equal(badFetchProbe.unreachable, false);
+
+    const nullRespRun = await runOllamaConductor("hi", {
+      fetchImpl: (async () => null as unknown as Response) as typeof fetch,
+    });
+    assert.equal(nullRespRun.ok, false);
+    if (!nullRespRun.ok) assert.equal(nullRespRun.unreachable, true);
+
+    const throwingCancelProbe = await probeOllamaConductor({
+      fetchImpl: (async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: {
+            cancel: () => {
+              throw new Error("sync cancel boom");
+            },
+          },
+        }) as unknown as Response) as typeof fetch,
+    });
+    assert.equal(throwingCancelProbe.ok, true);
+  });
 });

@@ -191,4 +191,30 @@ describe("createRequestSignal and caller AbortSignal hygiene across voice HTTP h
       assert.match(cMid.error, /canceled/i);
     }
   });
+
+  it("createRequestSignal clamps non-finite/overflowing timeoutMs and survives malformed callerSignal", async () => {
+    const hInf = createRequestSignal(Number.POSITIVE_INFINITY);
+    const hNaN = createRequestSignal(Number.NaN);
+    const hHuge = createRequestSignal(Number.MAX_SAFE_INTEGER);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(hInf.signal.aborted, false, "Infinity must not overflow setTimeout to 1ms");
+    assert.equal(hNaN.signal.aborted, false, "NaN must not coerce to 0ms");
+    assert.equal(hHuge.signal.aborted, false, "MAX_SAFE_INTEGER must clamp below 32-bit timer overflow");
+    hInf.cleanup();
+    hNaN.cleanup();
+    hHuge.cleanup();
+
+    const fakeSignal = {
+      aborted: false,
+      addEventListener: () => {
+        throw new Error("listener boom");
+      },
+      removeEventListener: () => {
+        throw new Error("remove boom");
+      },
+    } as unknown as AbortSignal;
+    const hFake = createRequestSignal(5_000, fakeSignal);
+    assert.equal(hFake.signal.aborted, false);
+    hFake.cleanup();
+  });
 });

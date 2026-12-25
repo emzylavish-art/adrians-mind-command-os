@@ -2,7 +2,7 @@
 
 import { stripControlChars } from "./limits.ts";
 import { createRequestSignal } from "./request-signal.ts";
-import { sanitizeAudioFilename } from "./voice-input.ts";
+import { MAX_AUDIO_DECODED_BYTES, sanitizeAudioFilename } from "./voice-input.ts";
 
 const DEFAULT_REALTIME_MODEL = "grok-voice-latest";
 const DEFAULT_EXPIRES_SECONDS = 300;
@@ -11,8 +11,8 @@ const MAX_EXPIRES_SECONDS = 3600;
 const DEFAULT_SECRET_TIMEOUT_MS = 15_000;
 const DEFAULT_STT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 120_000;
-const HEADER_CONTROL_RE = /[\u0000-\u001F\u007F]/;
-const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F\s,]/;
+const INVALID_HEADER_KEY_RE = /[\u0000-\u0020\u007F-\uFFFF]/;
+const INVALID_WS_TOKEN_RE = /[\u0000-\u001F\u007F-\uFFFF\s,]/;
 
 export type ClientSecretResult =
   | { ok: true; value: string; expiresAt: number }
@@ -21,7 +21,7 @@ export type ClientSecretResult =
 function normalizeApiKey(raw: string | undefined): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
-  if (!trimmed || HEADER_CONTROL_RE.test(trimmed)) return "";
+  if (!trimmed || INVALID_HEADER_KEY_RE.test(trimmed)) return "";
   return trimmed;
 }
 
@@ -39,6 +39,17 @@ function formatHttpStatus(status: number): string {
   return typeof status === "number" && Number.isFinite(status) && status >= 100 && status <= 599
     ? String(Math.floor(status))
     : "an unexpected status";
+}
+
+function safeCancelBody(response: Response | null | undefined): void {
+  try {
+    const cancel = response?.body?.cancel;
+    if (typeof cancel === "function") {
+      void Promise.resolve(cancel.call(response.body)).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 export function realtimeWsUrl(model = DEFAULT_REALTIME_MODEL): string {
@@ -59,6 +70,12 @@ export async function mintRealtimeClientSecret(input: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<ClientSecretResult> {
+  if (!input || typeof input !== "object") {
+    return {
+      ok: false,
+      error: "No XAI_API_KEY is configured on the server. An ephemeral realtime client secret was not minted. Live voice is not connected.",
+    };
+  }
   if (input.signal?.aborted) {
     return { ok: false, error: "Voice start canceled." };
   }
@@ -68,6 +85,9 @@ export async function mintRealtimeClientSecret(input: {
       ok: false,
       error: "No XAI_API_KEY is configured on the server. An ephemeral realtime client secret was not minted. Live voice is not connected.",
     };
+  }
+  if (typeof input.fetch !== "function") {
+    return { ok: false, error: "The realtime client-secret endpoint could not be reached. Live voice is not connected." };
   }
   const reqSignal = createRequestSignal(
     normalizeTimeoutMs(input.timeoutMs, DEFAULT_SECRET_TIMEOUT_MS),
@@ -84,11 +104,14 @@ export async function mintRealtimeClientSecret(input: {
       body: JSON.stringify({ expires_after: { seconds: normalizeExpiresSeconds(input.expiresSeconds) } }),
     });
     if (input.signal?.aborted) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return { ok: false, error: "Voice start canceled." };
     }
+    if (!response || typeof response !== "object") {
+      return { ok: false, error: "The realtime client-secret endpoint could not be reached. Live voice is not connected." };
+    }
     if (!response.ok) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return {
         ok: false,
         error: `The realtime client-secret endpoint returned ${formatHttpStatus(response.status)}. Live voice is not connected. Nothing was invented.`,
@@ -129,6 +152,12 @@ export async function transcribeWithXai(input: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  if (!input || typeof input !== "object") {
+    return {
+      ok: false,
+      error: "No XAI_API_KEY is configured on the server. Provider STT was not called. Use browser speech recognition as a labeled fallback.",
+    };
+  }
   if (input.signal?.aborted) {
     return { ok: false, error: "Provider STT was canceled. Nothing was transcribed." };
   }
@@ -141,6 +170,12 @@ export async function transcribeWithXai(input: {
   }
   if (!(input.bytes instanceof ArrayBuffer) || input.bytes.byteLength === 0) {
     return { ok: false, error: "No audio was recorded. Nothing was transcribed." };
+  }
+  if (input.bytes.byteLength > MAX_AUDIO_DECODED_BYTES) {
+    return { ok: false, error: "Audio recording is too large to transcribe. Nothing was transcribed." };
+  }
+  if (typeof input.fetch !== "function") {
+    return { ok: false, error: "Provider STT could not be reached. Nothing was transcribed." };
   }
   const reqSignal = createRequestSignal(
     normalizeTimeoutMs(input.timeoutMs, DEFAULT_STT_TIMEOUT_MS),
@@ -158,11 +193,14 @@ export async function transcribeWithXai(input: {
       body: form,
     });
     if (input.signal?.aborted) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return { ok: false, error: "Provider STT was canceled. Nothing was transcribed." };
     }
+    if (!response || typeof response !== "object") {
+      return { ok: false, error: "Provider STT could not be reached. Nothing was transcribed." };
+    }
     if (!response.ok) {
-      void response.body?.cancel?.().catch(() => undefined);
+      safeCancelBody(response);
       return { ok: false, error: `Provider STT returned ${formatHttpStatus(response.status)}. Nothing was transcribed.` };
     }
     const payload: unknown = await response.json();
