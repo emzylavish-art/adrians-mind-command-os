@@ -8237,4 +8237,233 @@ describe("VoiceTransportController hardening (cycle 508)", () => {
     assert.equal(extDisposes, 0, "VoiceTransportController.dispose() must not dispose an externally-owned speaker");
     assert.ok(extInterrupts >= 1, "VoiceTransportController.dispose() must interrupt an externally-owned speaker");
   });
+
+  it("probePipecatWsHealth rejects embedded credentials & control/bidi chars and closes socket on error (cycle 607)", async () => {
+    let constructed = 0;
+    let closeCalls = 0;
+    class FakeErrorWs {
+      private listeners = new Map<string, Array<(ev: unknown) => void>>();
+      constructor(_url: string) {
+        constructed += 1;
+        queueMicrotask(() => {
+          for (const fn of this.listeners.get("error") ?? []) fn({});
+        });
+      }
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      close() {
+        closeCalls += 1;
+      }
+    }
+
+    const credRes = await probePipecatWsHealth("ws://user:secret@127.0.0.1:8765/ws", {
+      WebSocketImpl: FakeErrorWs as unknown as typeof WebSocket,
+    });
+    assert.equal(credRes.ok, false);
+    assert.match(credRes.error, /credentials/i);
+    assert.equal(constructed, 0, "must not open WebSocket when URL embeds credentials");
+
+    const bidiRes = await probePipecatWsHealth("ws://127.0.0.1:8765/ws\u202e", {
+      WebSocketImpl: FakeErrorWs as unknown as typeof WebSocket,
+    });
+    assert.equal(bidiRes.ok, false);
+    assert.match(bidiRes.error, /control|bidirectional/i);
+    assert.equal(constructed, 0, "must not open WebSocket when URL contains bidi/control chars");
+
+    const errRes = await probePipecatWsHealth("ws://127.0.0.1:8765/ws", {
+      WebSocketImpl: FakeErrorWs as unknown as typeof WebSocket,
+    });
+    assert.equal(errRes.ok, false);
+    assert.equal(constructed, 1);
+    assert.equal(closeCalls, 1, "must close WebSocket handle on error event");
+  });
+
+  it("setPipelineMode cancels an in-flight start() handshake when switching transports before isActive flips (cycle 607)", async () => {
+    let resolvePipecatStart!: (ok: boolean) => void;
+    let pipecatStops = 0;
+    let pipecatActive = false;
+    let xaiStarts = 0;
+    let xaiActive = false;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: () => ({
+          get isActive() { return pipecatActive; },
+          mode: "pipecat",
+          currentPhase: "idle",
+          start() {
+            return new Promise<boolean>((resolve) => {
+              resolvePipecatStart = (ok) => {
+                pipecatActive = ok;
+                resolve(ok);
+              };
+            });
+          },
+          stop() {
+            pipecatStops += 1;
+            pipecatActive = false;
+          },
+          setMuted() {},
+          sendText() { return false; },
+          setPipelineMode() { return false; },
+          sendBargeIn() { return null; },
+        }),
+        createXaiSession: () => ({
+          speaker: {} as never,
+          get isActive() { return xaiActive; },
+          lastTranscript: "",
+          async pressMic() {},
+          async start() {
+            xaiStarts += 1;
+            xaiActive = true;
+          },
+          end() {
+            xaiActive = false;
+          },
+          toggleMute() {},
+          sendText() { return false; },
+          attachImageContext() { return { native: false, note: "" }; },
+        }),
+      },
+    );
+
+    const startPromise = ctrl.start();
+    assert.equal(ctrl.isActive, false, "handshake still in-flight");
+
+    // Switch transport while Pipecat handshake is still pending
+    const res = await ctrl.setPipelineMode("xai_realtime");
+    assert.equal(res.transport, "xai_realtime");
+    assert.equal(xaiStarts, 1);
+    assert.equal(ctrl.isActive, true);
+
+    // Late resolution of stale Pipecat handshake must be stopped and must not hijack session
+    resolvePipecatStart(true);
+    await startPromise;
+    assert.ok(pipecatStops >= 2, "stale Pipecat session must be stopped when late start resolves");
+    assert.equal(pipecatActive, false);
+    assert.equal(ctrl.transport, "xai_realtime");
+    assert.equal(ctrl.isActive, true);
+  });
+
+  it("setPipecatWsUrl and setWireSampleRate reconnect when start() is in-flight before isActive flips (cycle 607)", async () => {
+    const startedUrls: string[] = [];
+    const startedRates: number[] = [];
+    let resolveFirst!: (ok: boolean) => void;
+    let firstStopped = 0;
+
+    const ctrl = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        pipecatWsUrl: "ws://127.0.0.1:8765/ws",
+        wireSampleRate: 16_000,
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (_h, d) => {
+          const idx = startedUrls.length;
+          startedUrls.push(d.url);
+          startedRates.push(d.wireSampleRate ?? 16_000);
+          let active = false;
+          return {
+            get isActive() { return active; },
+            mode: "pipecat",
+            currentPhase: "idle",
+            start() {
+              if (idx === 0) {
+                return new Promise<boolean>((resolve) => {
+                  resolveFirst = (ok) => {
+                    active = ok;
+                    resolve(ok);
+                  };
+                });
+              }
+              active = true;
+              return Promise.resolve(true);
+            },
+            stop() {
+              if (idx === 0) firstStopped += 1;
+              active = false;
+            },
+            setMuted() {},
+            sendText() { return false; },
+            setPipelineMode() { return false; },
+            sendBargeIn() { return null; },
+          };
+        },
+      },
+    );
+
+    const firstStart = ctrl.start();
+    assert.equal(ctrl.isActive, false);
+    assert.deepEqual(startedUrls, ["ws://127.0.0.1:8765/ws"]);
+
+    // Updating WS URL while handshake is in-flight must cancel first and connect to new URL
+    await ctrl.setPipecatWsUrl("ws://127.0.0.1:9876/ws");
+    assert.deepEqual(startedUrls, ["ws://127.0.0.1:8765/ws", "ws://127.0.0.1:9876/ws"]);
+    assert.equal(ctrl.isActive, true);
+
+    resolveFirst(true);
+    await firstStart;
+    assert.ok(firstStopped >= 2, "stale first Pipecat session must be stopped after late resolution");
+
+    // Now test setWireSampleRate while a start() is in-flight
+    let resolveThird!: (ok: boolean) => void;
+    let thirdStopped = 0;
+    const rateUrls: number[] = [];
+    const ctrlRate = new VoiceTransportController(
+      {},
+      {
+        pipelineMode: "pipecat",
+        wireSampleRate: 16_000,
+        allowFallback: false,
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        createPipecatSession: (_h, d) => {
+          const idx = rateUrls.length;
+          rateUrls.push(d.wireSampleRate ?? 16_000);
+          let active = false;
+          return {
+            get isActive() { return active; },
+            mode: "pipecat",
+            currentPhase: "idle",
+            start() {
+              if (idx === 0) {
+                return new Promise<boolean>((resolve) => {
+                  resolveThird = (ok) => {
+                    active = ok;
+                    resolve(ok);
+                  };
+                });
+              }
+              active = true;
+              return Promise.resolve(true);
+            },
+            stop() {
+              if (idx === 0) thirdStopped += 1;
+              active = false;
+            },
+            setMuted() {},
+            sendText() { return false; },
+            setPipelineMode() { return false; },
+            sendBargeIn() { return null; },
+          };
+        },
+      },
+    );
+
+    const thirdStart = ctrlRate.start();
+    assert.equal(ctrlRate.isActive, false);
+    await ctrlRate.setWireSampleRate(8_000);
+    assert.deepEqual(rateUrls, [16_000, 8_000]);
+    assert.equal(ctrlRate.isActive, true);
+    resolveThird(true);
+    await thirdStart;
+    assert.ok(thirdStopped >= 2);
+  });
 });

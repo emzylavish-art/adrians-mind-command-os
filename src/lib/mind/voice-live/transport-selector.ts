@@ -183,6 +183,14 @@ export async function probePipecatWsHealth(
   options: { timeoutMs?: number; WebSocketImpl?: typeof WebSocket } = {},
 ): Promise<PipecatWsHealthResult> {
   const trimmed = url.trim();
+  if (!trimmed || CONTROL_AND_BIDI_RE.test(trimmed)) {
+    return {
+      ok: false,
+      url: trimmed,
+      latencyMs: 0,
+      error: "URL contains invalid control or bidirectional characters.",
+    };
+  }
   if (!/^wss?:\/\//i.test(trimmed)) {
     return {
       ok: false,
@@ -195,6 +203,14 @@ export async function probePipecatWsHealth(
     const parsed = new URL(trimmed);
     if (!parsed.hostname) {
       return { ok: false, url: trimmed, latencyMs: 0, error: "URL is missing a hostname." };
+    }
+    if (parsed.username || parsed.password) {
+      return {
+        ok: false,
+        url: trimmed,
+        latencyMs: 0,
+        error: "WebSocket URL must not include embedded credentials.",
+      };
     }
   } catch {
     return { ok: false, url: trimmed, latencyMs: 0, error: "Invalid WebSocket URL." };
@@ -270,6 +286,11 @@ export async function probePipecatWsHealth(
     });
 
     ws.addEventListener("error", () => {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
       finish({
         ok: false,
         url: trimmed,
@@ -372,8 +393,13 @@ export class VoiceTransportController {
   private currentWireSampleRate: PipecatWireSampleRate;
   private currentNegotiatedWireSampleRate: number | null = null;
   private startGeneration = 0;
+  private startInFlightGen: number | null = null;
   private wantActive = false;
   private modeUpdatedDuringStart = false;
+
+  private get isStarting(): boolean {
+    return this.startInFlightGen !== null && this.startInFlightGen === this.startGeneration;
+  }
   private readonly occupancyOwner = `voice-transport-${++transportOccupancyOwnerSeq}`;
 
   constructor(handlers: VoiceTransportHandlers = {}, deps: VoiceTransportDeps) {
@@ -609,84 +635,96 @@ export class VoiceTransportController {
   async start(): Promise<void> {
     if (this.disposed) return;
     const gen = ++this.startGeneration;
+    this.startInFlightGen = gen;
     this.wantActive = true;
     this.fallbackReason = null;
     this.lastPipecatError = null;
     const targetTransport = transportForPipelineMode(this.requestedMode);
 
-    if (targetTransport === "pipecat") {
-      this.modeUpdatedDuringStart = false;
-      this.xaiSession?.end();
-      this.activeTransport = "pipecat";
-      this.activeMode = this.requestedMode;
-      this.emitResolution();
-
-      const pipecat = this.ensurePipecatSession();
-      const ok = await pipecat.start();
-      if (gen !== this.startGeneration) {
-        if (
-          ok &&
-          (!this.wantActive ||
-            this.pipecatSession !== pipecat ||
-            this.activeTransport !== "pipecat")
-        ) {
-          pipecat.stop();
-        }
-        return;
-      }
-      if (ok) {
-        if (this.requestedMode === "whisper_loop" && !this.modeUpdatedDuringStart) {
-          pipecat.setPipelineMode("whisper_loop");
-        }
-        return;
-      }
-
-      const reason =
-        this.lastPipecatError ??
-        `Pipecat WebSocket unavailable (${this.currentPipecatWsUrl})`;
-
-      if (this.deps.allowFallback) {
-        this.fallbackReason = reason;
-        this.activeTransport = "xai_realtime";
-        this.activeMode = "xai_realtime";
+    try {
+      if (targetTransport === "pipecat") {
+        this.modeUpdatedDuringStart = false;
+        this.xaiSession?.end();
+        this.activeTransport = "pipecat";
+        this.activeMode = this.requestedMode;
         this.emitResolution();
-        this.handlers.onNotice?.(`Pipecat unavailable (${reason}); falling back to xAI Realtime.`);
-        const xai = this.ensureXaiSession();
-        await xai.start();
-        if (
-          gen !== this.startGeneration &&
-          xai.isActive &&
-          (!this.wantActive ||
-            this.xaiSession !== xai ||
-            this.activeTransport !== "xai_realtime")
-        ) {
-          xai.end();
+
+        const pipecat = this.ensurePipecatSession();
+        const ok = await pipecat.start();
+        if (gen !== this.startGeneration) {
+          if (
+            ok &&
+            (!this.wantActive ||
+              this.pipecatSession !== pipecat ||
+              this.activeTransport !== "pipecat")
+          ) {
+            pipecat.stop();
+          }
+          return;
+        }
+        if (ok) {
+          if (this.requestedMode === "whisper_loop" && !this.modeUpdatedDuringStart) {
+            pipecat.setPipelineMode("whisper_loop");
+          }
+          return;
+        }
+
+        const reason =
+          this.lastPipecatError ??
+          `Pipecat WebSocket unavailable (${this.currentPipecatWsUrl})`;
+
+        if (this.deps.allowFallback) {
+          this.fallbackReason = reason;
+          this.activeTransport = "xai_realtime";
+          this.activeMode = "xai_realtime";
+          this.emitResolution();
+          this.handlers.onNotice?.(`Pipecat unavailable (${reason}); falling back to xAI Realtime.`);
+          const xai = this.ensureXaiSession();
+          await xai.start();
+          if (
+            gen !== this.startGeneration &&
+            xai.isActive &&
+            (!this.wantActive ||
+              this.xaiSession !== xai ||
+              this.activeTransport !== "xai_realtime")
+          ) {
+            xai.end();
+          } else if (gen === this.startGeneration && !xai.isActive) {
+            this.wantActive = false;
+          }
+          return;
+        }
+
+        // No fallback: clear wantActive and ensure error was surfaced even if transport failed silently
+        this.wantActive = false;
+        if (!this.lastPipecatError) {
+          this.handlers.onError?.(reason);
         }
         return;
       }
 
-      // No fallback: ensure error was surfaced even if transport failed silently
-      if (!this.lastPipecatError) {
-        this.handlers.onError?.(reason);
+      // xai_realtime requested
+      this.pipecatSession?.stop();
+      this.activeTransport = "xai_realtime";
+      this.activeMode = "xai_realtime";
+      this.emitResolution();
+      const xai = this.ensureXaiSession();
+      await xai.start();
+      if (
+        gen !== this.startGeneration &&
+        xai.isActive &&
+        (!this.wantActive ||
+          this.xaiSession !== xai ||
+          this.activeTransport !== "xai_realtime")
+      ) {
+        xai.end();
+      } else if (gen === this.startGeneration && !xai.isActive) {
+        this.wantActive = false;
       }
-      return;
-    }
-
-    // xai_realtime requested
-    this.pipecatSession?.stop();
-    this.activeTransport = "xai_realtime";
-    this.activeMode = "xai_realtime";
-    this.emitResolution();
-    const xai = this.ensureXaiSession();
-    await xai.start();
-    if (
-      gen !== this.startGeneration &&
-      xai.isActive &&
-      (!this.wantActive ||
-        this.xaiSession !== xai ||
-        this.activeTransport !== "xai_realtime")
-    ) {
-      xai.end();
+    } finally {
+      if (this.startInFlightGen === gen) {
+        this.startInFlightGen = null;
+      }
     }
   }
 
@@ -827,20 +865,23 @@ export class VoiceTransportController {
   async setPipelineMode(next: PipelineMode): Promise<VoiceTransportResolution> {
     if (this.disposed) return this.resolution;
     const wasActive = this.isActive;
+    const wasActiveOrStarting = wasActive || (this.wantActive && this.isStarting);
     const prevTransport = this.activeTransport;
     const nextTransport = transportForPipelineMode(next);
     this.requestedMode = next;
     this.fallbackReason = null;
 
-    if (wasActive && prevTransport === "pipecat" && nextTransport === "pipecat") {
-      this.modeUpdatedDuringStart = true;
+    if (wasActiveOrStarting && prevTransport === "pipecat" && nextTransport === "pipecat") {
       this.activeMode = next;
-      this.pipecatSession?.setPipelineMode(next);
+      if (wasActive) {
+        this.modeUpdatedDuringStart = true;
+        this.pipecatSession?.setPipelineMode(next);
+      }
       this.emitResolution();
       return this.resolution;
     }
 
-    if (wasActive && prevTransport !== nextTransport) {
+    if (wasActiveOrStarting && prevTransport !== nextTransport) {
       this.end();
       await this.start();
       return this.resolution;
@@ -855,7 +896,7 @@ export class VoiceTransportController {
   /**
    * Update the Pipecat WebSocket endpoint URL at runtime.
    * Resets any cached Pipecat session so the next start connects to the new URL,
-   * and reconnects immediately if a Pipecat session is currently active.
+   * and reconnects immediately if a Pipecat session is currently active or starting.
    */
   async setPipecatWsUrl(nextUrl: string): Promise<string> {
     if (this.disposed) return this.currentPipecatWsUrl;
@@ -864,7 +905,8 @@ export class VoiceTransportController {
       return this.currentPipecatWsUrl;
     }
     const wasActiveOnPipecat =
-      this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+      this.activeTransport === "pipecat" &&
+      (Boolean(this.pipecatSession?.isActive) || (this.wantActive && this.isStarting));
     this.startGeneration += 1;
     this.pipecatMuted = false;
     this.setNegotiatedWireSampleRate(null);
@@ -884,7 +926,7 @@ export class VoiceTransportController {
    * Update the Pipecat PCM16 wire sample rate (16 kHz wideband vs 8 kHz phone-width)
    * at runtime. When a Pipecat session is active and supports in-place wire.config
    * switching, renegotiates over the open WebSocket without dropping the call;
-   * otherwise resets any cached session and reconnects if active.
+   * otherwise resets any cached session and reconnects if active or starting.
    */
   async setWireSampleRate(nextRate: number): Promise<PipecatWireSampleRate> {
     if (this.disposed) return this.currentWireSampleRate;
@@ -894,11 +936,14 @@ export class VoiceTransportController {
     if (valid === this.currentWireSampleRate) {
       return this.currentWireSampleRate;
     }
-    const wasActiveOnPipecat =
+    const isLivePipecat =
       this.activeTransport === "pipecat" && Boolean(this.pipecatSession?.isActive);
+    const wasActiveOnPipecat =
+      this.activeTransport === "pipecat" &&
+      (isLivePipecat || (this.wantActive && this.isStarting));
     this.setNegotiatedWireSampleRate(null);
     this.currentWireSampleRate = valid;
-    if (wasActiveOnPipecat && this.pipecatSession?.setWireSampleRate?.(valid)) {
+    if (isLivePipecat && this.pipecatSession?.setWireSampleRate?.(valid)) {
       return this.currentWireSampleRate;
     }
     this.startGeneration += 1;
