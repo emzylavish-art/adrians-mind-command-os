@@ -371,6 +371,44 @@ def test_cycle611_cancel_frame_resets_bridge_state_without_announcing():
 
     asyncio.run(run())
 
+
+def test_cycle615_speak_state_bridge_end_frame_resets_without_announcing():
+    import asyncio
+    from pipecat.frames.frames import EndFrame, TTSStartedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    t = [200.0]
+    st = BridgeState(clock=lambda: t[0])
+    st.mark_speech_end()
+    assert st.frame_to_inbound(TTSStartedFrame(context_id="utt-end")) == {
+        "type": "tts.start",
+        "utterance_id": "utt-end",
+    }
+    assert st.utterance_id == "utt-end"
+    assert st.speech_end_t == 200.0
+    assert st.frame_to_inbound(EndFrame()) is None
+    assert st.utterance_id is None
+    assert st.speech_end_t is None
+
+    async def run():
+        emitted = []
+        pushed = []
+        b = SpeakStateBridge(emit=emitted.append, mode="pipecat", clock=lambda: t[0])
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        b.push_frame = fake_push
+        b.state.mark_speech_end()
+        b.state.utterance_id = "utt-active-end"
+        await b.process_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+        assert b.state.utterance_id is None
+        assert b.state.speech_end_t is None
+        assert emitted == []  # EndFrame must not spuriously announce pipeline.mode
+        assert any(isinstance(f, EndFrame) for f in pushed)
+
+    asyncio.run(run())
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

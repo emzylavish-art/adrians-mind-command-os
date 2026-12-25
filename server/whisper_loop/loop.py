@@ -22,6 +22,7 @@ for _d in (_SPEAK_STATE_DIR, Path(__file__).resolve().parent):  # bridge + loop_
 
 from pipecat.frames.frames import (  # noqa: E402
     CancelFrame,
+    EndFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -242,7 +243,7 @@ class StubLLM(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         fid = _valid_cut_id(getattr(frame, "id", None))
-        if isinstance(frame, CancelFrame):
+        if isinstance(frame, (CancelFrame, EndFrame)):
             self.reset(fid or 0)
             await self.push_frame(frame, direction)
             return
@@ -285,10 +286,19 @@ class StubLLM(FrameProcessor):
             self.early_src_id = None  # turn ends at final
             return
         if isinstance(frame, TextFrame):
-            if fid is not None and fid < self.cut_below_id:
+            meta = getattr(frame, "metadata", None)
+            src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
+            if (
+                (src is not None and src < self.cut_below_id)
+                or (src is None and fid is not None and fid < self.cut_below_id)
+                or (src is None and fid is None and self.cut_below_id > 0)
+            ):
                 self.dropped_turns += 1
                 return
-            await self.push_frame(_reply(frame), direction)
+            reply = _reply(frame)
+            if src is not None:
+                reply.metadata[TURN_SRC_KEY] = src
+            await self.push_frame(reply, direction)
             return
         await self.push_frame(frame, direction)
 
@@ -317,6 +327,11 @@ class StubTTS(FrameProcessor):
             self.reset(fid or 0)
             await self.push_frame(frame, direction)
             return
+        if isinstance(frame, EndFrame):
+            if fid is not None and fid > self.cut_below_id:
+                self.cut_below_id = fid
+            await self.push_frame(frame, direction)
+            return
         if isinstance(frame, InterruptionFrame):
             self.speaking = False
             # Cancel by turn (same rule as server/pipecat): drop replies answering a
@@ -341,8 +356,10 @@ class StubTTS(FrameProcessor):
         ):
             meta = getattr(frame, "metadata", None)
             src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (src is not None and src < self.cut_below_id) or (
-                src is None and fid is not None and fid < self.cut_below_id
+            if (
+                (src is not None and src < self.cut_below_id)
+                or (src is None and fid is not None and fid < self.cut_below_id)
+                or (src is None and fid is None and self.cut_below_id > 0)
             ):
                 self.dropped_replies += 1
                 return

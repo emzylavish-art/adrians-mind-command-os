@@ -14,6 +14,7 @@ from typing import Any, List
 
 from pipecat.frames.frames import (
     CancelFrame,
+    EndFrame,
     Frame,
     InterimTranscriptionFrame,
     InterruptionFrame,
@@ -76,9 +77,8 @@ class StubLLM(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         fid = _valid_frame_id(getattr(frame, "id", None))
-        if isinstance(frame, (InterruptionFrame, CancelFrame)):
-            if fid is not None and fid > self.cut_below_id:
-                self.cut_below_id = fid
+        if isinstance(frame, (InterruptionFrame, CancelFrame, EndFrame)):
+            self.reset(fid or 0)
             await self.push_frame(frame, direction)
             return
         if (
@@ -106,8 +106,10 @@ class StubLLM(FrameProcessor):
         if isinstance(frame, TextFrame):
             meta = getattr(frame, "metadata", None)
             src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (src is not None and src < self.cut_below_id) or (
-                fid is not None and fid < self.cut_below_id
+            if (
+                (src is not None and src < self.cut_below_id)
+                or (src is None and fid is not None and fid < self.cut_below_id)
+                or (src is None and fid is None and self.cut_below_id > 0)
             ):
                 self.dropped_turns += 1
                 return
@@ -142,10 +144,13 @@ class StubTTS(FrameProcessor):
         await super().process_frame(frame, direction)
         fid = _valid_frame_id(getattr(frame, "id", None))
         if isinstance(frame, (InterruptionFrame, CancelFrame)):
-            self.speaking = False
             # Cancel by turn, not arrival order: InterruptionFrame/CancelFrame can
             # overtake a queued reply. Any reply answering a transcript created before this
             # interruption (pipecat frame ids are globally increasing) is dropped.
+            self.reset(fid or 0)
+            await self.push_frame(frame, direction)
+            return
+        if isinstance(frame, EndFrame):
             if fid is not None and fid > self.cut_below_id:
                 self.cut_below_id = fid
             await self.push_frame(frame, direction)
@@ -166,8 +171,10 @@ class StubTTS(FrameProcessor):
         ):
             meta = getattr(frame, "metadata", None)
             src = _valid_frame_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
-            if (src is not None and src < self.cut_below_id) or (
-                fid is not None and fid < self.cut_below_id
+            if (
+                (src is not None and src < self.cut_below_id)
+                or (src is None and fid is not None and fid < self.cut_below_id)
+                or (src is None and fid is None and self.cut_below_id > 0)
             ):
                 self.dropped_replies += 1
                 return  # stale reply from an interrupted turn

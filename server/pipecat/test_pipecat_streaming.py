@@ -275,6 +275,69 @@ def test_cycle610_stub_tts_untagged_stale_textframe_and_cancel_frame():
     assert [type(f) for f in tts_out] == [CancelFrame]
 
 
+
+def test_cycle615_pipeline_stubs_end_frame_src_precedence_and_untagged_drop():
+    import asyncio
+    from pipecat.frames.frames import EndFrame, TextFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    import pipeline as pl
+
+    async def run():
+        llm = pl.StubLLM()
+        tts = pl.StubTTS()
+        llm_out, tts_out = [], []
+
+        async def push_llm(frame, direction=FrameDirection.DOWNSTREAM):
+            llm_out.append(frame)
+
+        async def push_tts(frame, direction=FrameDirection.DOWNSTREAM):
+            tts_out.append(frame)
+
+        llm.push_frame = push_llm
+        tts.push_frame = push_tts
+
+        t0 = TextFrame(text="before end")
+        t0.id = 10
+        await tts.process_frame(t0, FrameDirection.DOWNSTREAM)
+        assert tts.speaking is True
+
+        ef = EndFrame()
+        ef.id = 50
+        await llm.process_frame(ef, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(ef, FrameDirection.DOWNSTREAM)
+        assert llm.cut_below_id == 50
+        assert tts.cut_below_id == 50
+        assert tts.speaking is True  # graceful EndFrame preserves completed turn status
+        assert any(isinstance(f, EndFrame) for f in llm_out)
+        assert any(isinstance(f, EndFrame) for f in tts_out)
+
+        # Untagged id=None TextFrame dropped after EndFrame watermark
+        tts.speaking = False
+        untagged = TextFrame(text="untagged")
+        untagged.id = None
+        await llm.process_frame(untagged, FrameDirection.DOWNSTREAM)
+        await tts.process_frame(untagged, FrameDirection.DOWNSTREAM)
+        assert llm.dropped_turns == 1
+        assert tts.dropped_replies == 1
+        assert tts.speaking is False
+
+        # TURN_SRC_KEY >= cut_below_id takes precedence over older frame.id
+        fresh_src = TextFrame(text="fresh turn")
+        fresh_src.id = 20
+        fresh_src.metadata[pl.TURN_SRC_KEY] = 60
+        llm_out.clear()
+        tts_out.clear()
+        await llm.process_frame(fresh_src, FrameDirection.DOWNSTREAM)
+        replies = [f for f in llm_out if isinstance(f, TextFrame)]
+        assert len(replies) == 1
+        assert replies[0].metadata.get(pl.TURN_SRC_KEY) == 60
+        replies[0].id = 25
+        await tts.process_frame(replies[0], FrameDirection.DOWNSTREAM)
+        assert tts.speaking is True
+        assert any(isinstance(f, TextFrame) for f in tts_out)
+
+    asyncio.run(run())
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
