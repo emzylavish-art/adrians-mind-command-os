@@ -373,6 +373,8 @@ async def run_whisper_loop_hf_profile(
                     while not bargein_ready.is_set() and not recv_done.is_set() and time.perf_counter() < wait_deadline:
                         if not await _send_chunk(zero_chunk):
                             return
+                    if recv_done.is_set():
+                        return
 
                     # Phase 2: Hands-free acoustic barge-in (Turn 2 speech during Turn-1 TTS; NO explicit JSON bargein)
                     acoustic_inject_t = time.perf_counter()

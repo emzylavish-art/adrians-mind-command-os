@@ -4841,3 +4841,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **57 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 443.0 ms, `pipecat_ws`: 9.8 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 72.1 ms).
 - **Honest scope note**: Cycle 632 verification ran locally on pytest suites (in-process validation & source guardrails, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 38.1% < 90%; not pushed).
+
+### Cycle 633 (20261225T084137Z) — Harden `make_synth_pause_clip.py`, `whisper_loop_ws_hands_free_probe.py` & `echo_dump_erle_sweep.py`
+- **Scope**: Audited and hardened the synthetic pause-clip generator, hands-free whisper_loop WS probe, and ERLE sweep probe under `scripts/voice/`:
+  - `scripts/voice/make_synth_pause_clip.py`:
+    - Guarded CLI execution under `main()` / `if __name__ == "__main__":` so importing the module no longer loads Piper or overwrites `fixtures/audio/synth_pause_clip_24k.pcm`.
+    - Added `_validate_pos_int()`, `_validate_nonneg_finite()`, `silence()`, `speak()` validation (non-empty `str` text, positive `int` `target_sr`/`sample_rate` rejecting `bool`, non-empty chunks/PCM, consistent chunk sample rates, single-sample resampling edge case), and `build_synth_pause_clip()` using `mkdir(parents=True, exist_ok=True)` and a `with out.open("wb")` context manager.
+  - `scripts/voice/probes/whisper_loop_ws_hands_free_probe.py`:
+    - Added `if recv_done.is_set(): return` after the `bargein_ready` wait loop in `_sender()` so early disconnect during Turn 1 exits cleanly without stamping a stale `acoustic_inject_t`.
+  - `scripts/voice/probes/echo_dump_erle_sweep.py`:
+    - Rejected `bool`-dtype arrays in `_load_dump()` and `run()`, rejected `str`/`bytes` `frames`, and materialized iterable `frames` before indexing `frame_list[n - 3]` so generator inputs work cleanly.
+- **Tests & verification**:
+  - Added `test_cycle633_make_synth_pause_clip_import_safe_and_validated` in `scripts/voice/probes/test_standalone_probes.py`, `test_cycle633_ws_hands_free_probe_early_disconnect_guard` in `scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py`, and `test_cycle633_echo_dump_erle_sweep_bool_and_generator_guards` in `scripts/voice/probes/test_echo_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **87 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 408.7 ms, `pipecat_ws`: 11.7 ms, `whisper_loop`: 2.1 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 52.0 ms).
+- **Honest scope note**: Cycle 633 verification ran locally on pytest suites (in-process validation & source guardrails, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 38.3% < 90%; not pushed).

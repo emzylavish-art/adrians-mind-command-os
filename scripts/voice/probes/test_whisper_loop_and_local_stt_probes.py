@@ -454,3 +454,9 @@ def test_cycle591_whisper_prefix_and_pipeline_probes_teardown_pending_jobs(monke
         assert out["status"] == "FAIL"
         assert "run_test boom" in out["error"]
         assert sorted(cancelled) == ["job", "spec", "stale"], f"{mod_name} leaked tasks: {cancelled}"
+def test_cycle633_ws_hands_free_probe_early_disconnect_guard():
+    hf_src = (PROBES / "whisper_loop_ws_hands_free_probe.py").read_text(encoding="utf-8")
+    idx_wait = hf_src.index("while not bargein_ready.is_set() and not recv_done.is_set()")
+    idx_stamp = hf_src.index("acoustic_inject_t = time.perf_counter()")
+    between = hf_src[idx_wait:idx_stamp]
+    assert "if recv_done.is_set():" in between

@@ -282,3 +282,63 @@ def test_cycle567_standalone_probes_memoryview_and_trail_overflow():
     fs_mod = _load("vad_false_start_probe")
     with pytest.raises(ValueError):
         _asyncio.run(fs_mod.run_probe(start_secs_list=memoryview(b"\x01")))
+def test_cycle633_make_synth_pause_clip_import_safe_and_validated(tmp_path: Path):
+    import types
+
+    clip_script = ROOT / "scripts" / "voice" / "make_synth_pause_clip.py"
+    spec = importlib.util.spec_from_file_location("_test_make_synth_pause_clip", clip_script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # must be import-safe (no Piper load or file write)
+
+    # silence validation
+    assert len(mod.silence(0, 24000)) == 0
+    assert len(mod.silence(250, 16000)) == 4000
+    for bad_ms in (True, False, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="ms"):
+            mod.silence(bad_ms)
+    for bad_sr in (True, False, 0, -24000, 24000.5):
+        with pytest.raises(ValueError, match="target_sr"):
+            mod.silence(100, bad_sr)
+
+    class _FakeVoice:
+        def __init__(self, chunks):
+            self._chunks = chunks
+
+        def synthesize(self, text: str):
+            return list(self._chunks)
+
+    # speak validation
+    with pytest.raises(ValueError, match="synthesize"):
+        mod.speak(object(), "hello")
+    with pytest.raises(ValueError, match="text"):
+        mod.speak(_FakeVoice([]), "   ")
+    with pytest.raises(ValueError, match="no audio chunks"):
+        mod.speak(_FakeVoice([]), "hello")
+    with pytest.raises(ValueError, match="sample_rate"):
+        mod.speak(_FakeVoice([types.SimpleNamespace(sample_rate=0, audio_int16_bytes=b"\x00\x01")]), "hello")
+    with pytest.raises(ValueError, match="empty PCM"):
+        mod.speak(_FakeVoice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=b"\x01")]), "hello")
+
+    # Happy path with resampling + single-sample edge case + build_synth_pause_clip
+    pcm_chunk = np.array([1000, -1000, 500, -500], dtype=np.int16).tobytes()
+    voice = _FakeVoice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=pcm_chunk)])
+    resampled = mod.speak(voice, "hello", target_sr=24000)
+    assert resampled.dtype == np.float32 and len(resampled) == 6
+
+    single = _FakeVoice([types.SimpleNamespace(sample_rate=16000, audio_int16_bytes=np.array([42], dtype=np.int16).tobytes())])
+    one_out = mod.speak(single, "hi", target_sr=24000)
+    assert one_out.dtype == np.float32 and len(one_out) == 2 and float(one_out[0]) == 42.0
+
+    out_file = tmp_path / "nested" / "synth_pause.pcm"
+    written_path, secs = mod.build_synth_pause_clip(
+        out_file,
+        voice=voice,
+        target_sr=24000,
+        lead_ms=10.0,
+        gap_ms=20.0,
+        tail_ms=10.0,
+    )
+    assert written_path == out_file
+    assert out_file.is_file() and out_file.stat().st_size > 0
+    assert secs >= 0.04

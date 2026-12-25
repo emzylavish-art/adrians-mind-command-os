@@ -69,6 +69,8 @@ def _load_dump(path: str | Path = DEFAULT_DUMP) -> list[tuple[np.ndarray, np.nda
             raise ValueError(f"dump entry {idx} must have at least 2 elements (mic, ref)")
         m = np.asarray(entry[0])
         r = np.asarray(entry[1])
+        if m.dtype == np.bool_ or r.dtype == np.bool_:
+            raise ValueError(f"dump entry {idx} must be numeric, not bool")
         if m.size == 0 or r.size == 0 or m.size != r.size:
             raise ValueError(f"dump entry {idx} has invalid mic/ref lengths: {m.size}, {r.size}")
         if not np.all(np.isfinite(m.astype(np.float64))) or not np.all(np.isfinite(r.astype(np.float64))):
@@ -81,21 +83,31 @@ def run(g: Any, frames: Sequence[tuple[np.ndarray, np.ndarray]]) -> str:
     process = getattr(g, "process", None)
     if not callable(process):
         raise ValueError("echo guard must expose a callable process(mic, ref) method")
+    if isinstance(frames, (str, bytes, bytearray, memoryview)):
+        raise ValueError("frames must be a sequence of (mic, ref) tuples, not str/bytes")
+    try:
+        frame_list = list(frames)
+    except TypeError as exc:
+        raise ValueError(f"frames must be iterable, got {type(frames).__name__}") from exc
     ex: list[float] = []
     dt: list[float] = []
-    for n, entry in enumerate(frames):
+    for n, entry in enumerate(frame_list):
         if not isinstance(entry, (list, tuple)) or len(entry) < 2:
             raise ValueError(f"frame {n} must have at least 2 elements (mic, ref)")
         m, r = entry[0], entry[1]
-        mf = np.asarray(m, dtype=np.float64).ravel()
-        rf = np.asarray(r, dtype=np.float64).ravel()
+        m_raw = np.asarray(m)
+        r_raw = np.asarray(r)
+        if m_raw.dtype == np.bool_ or r_raw.dtype == np.bool_:
+            raise ValueError(f"frame {n} must be numeric, not bool")
+        mf = m_raw.astype(np.float64).ravel()
+        rf = r_raw.astype(np.float64).ravel()
         if mf.size == 0 or rf.size != mf.size or not np.all(np.isfinite(mf)) or not np.all(np.isfinite(rf)):
             raise ValueError(f"frame {n} has invalid or non-finite mic/ref samples")
         e = np.asarray(process(m, r), dtype=np.float64).ravel()
         if e.size != mf.size or not np.all(np.isfinite(e)):
             raise ValueError(f"echo guard returned invalid output at frame {n}")
         if n >= 3:
-            prev_r = np.asarray(frames[n - 3][1], dtype=np.float64).ravel()
+            prev_r = np.asarray(frame_list[n - 3][1], dtype=np.float64).ravel()
             if prev_r.size == mf.size and _safe_norm(prev_r) > 1e3:
                 st = _safe_residual_ratio(mf, prev_r)
                 erle = _safe_erle_db(mf, e)

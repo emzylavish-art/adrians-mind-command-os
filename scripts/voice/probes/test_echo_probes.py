@@ -324,3 +324,31 @@ def test_cycle591_echo_probes_corrupt_pickle_and_atomic_json_write(monkeypatch, 
         with pytest.raises(ValueError, match="not JSON compliant"):
             mod.run_probe(**kwargs)
         assert out_file.read_text(encoding="utf-8") == sentinel, f"{name} truncated {out_file}"
+def test_cycle633_echo_dump_erle_sweep_bool_and_generator_guards(tmp_path: Path):
+    erle_mod = _load("echo_dump_erle_sweep")
+
+    class _PassThroughGuard:
+        def process(self, m_in, r_in):
+            return np.asarray(m_in, dtype=np.float64) * 0.5
+
+    # Reject str/bytes frames
+    with pytest.raises(ValueError, match="frames"):
+        erle_mod.run(_PassThroughGuard(), "not-frames")
+    with pytest.raises(ValueError, match="frames"):
+        erle_mod.run(_PassThroughGuard(), b"not-frames")
+
+    # Reject bool arrays in run() and _load_dump()
+    bool_frames = [(np.array([True, False] * 160), np.zeros(320))]
+    with pytest.raises(ValueError, match="bool"):
+        erle_mod.run(_PassThroughGuard(), bool_frames)
+
+    bad_dump = tmp_path / "bool_dump.pkl"
+    with bad_dump.open("wb") as fh:
+        pickle.dump(bool_frames, fh)
+    with pytest.raises(ValueError, match="bool"):
+        erle_mod._load_dump(bad_dump)
+
+    # Generator input works cleanly when indexing frames[n - 3]
+    gen_frames = ((np.full(320, 500.0), np.full(320, 2000.0)) for _ in range(5))
+    summary = erle_mod.run(_PassThroughGuard(), gen_frames)
+    assert "echo" in summary
