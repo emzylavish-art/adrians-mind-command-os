@@ -6,13 +6,17 @@ import asyncio
 import importlib.util
 import math
 import os
+import sys
 import types
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[3]
+PROBES_DIR = Path(__file__).resolve().parent
+ROOT = PROBES_DIR.parents[2]
+if str(PROBES_DIR) not in sys.path:
+    sys.path.insert(0, str(PROBES_DIR))
 
 
 def _load_mod(name: str, rel_path: str):
@@ -871,3 +875,132 @@ def test_cycle589_stress_wire_switch_reconnect_probes_teardown_and_json_guards(m
     )
     assert isinstance(res4b, dict)
     assert rn4b.cancelled is True
+
+
+def test_cycle628_loopback_and_phone_probe_bargein_error_cadence_and_validation(tmp_path, monkeypatch):
+    """Verify loopback & phone probes propagate unexpected _fire_bargein send errors (instead of swallowing
+    them in finally), handle ConnectionClosed cleanly in _sender, keep 20 ms cadence under sim_one_way_ms,
+    and reject invalid name/seed in run_profile."""
+    lb = _load_mod("test_ws_loopback_628", "scripts/voice/probes/pipecat_ws_loopback_probe.py")
+    ph = _load_mod("test_ws_phone_628", "scripts/voice/probes/pipecat_ws_phone_probe.py")
+
+    clip = tmp_path / "clip.pcm"
+    clip.write_bytes(np.zeros(4800, dtype=np.int16).tobytes())
+
+    # 1) Phone probe validates name and seed
+    for bad_name in ("", "   ", 123):
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(ph.run_profile(bad_name, clip, 8000, 0.0, 0.0, 0.0, None))  # type: ignore[arg-type]
+    for bad_seed in (True, 1.5, "42"):
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(ph.run_profile("ok", clip, 8000, 0.0, 0.0, 0.0, None, seed=bad_seed))  # type: ignore[arg-type]
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, name):
+            def _dec(fn):
+                if name == "on_websocket_ready":
+                    self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, end_ev):
+            self._end_ev = end_ev
+
+        async def queue_frame(self, _frame):
+            self._end_ev.set()
+
+    class _FakeRunner:
+        def __init__(self, transport, end_ev):
+            self._transport = transport
+            self._end_ev = end_ev
+
+        async def add_workers(self, _w):
+            return None
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            await self._end_ev.wait()
+
+    class _FakeWS:
+        def __init__(self, frames, *, bargein_send_exc=None, audio_send_exc=None, close_after_audio=False):
+            self._frames = list(frames)
+            self._bargein_send_exc = bargein_send_exc
+            self._audio_send_exc = audio_send_exc
+            self._close_after_audio = close_after_audio
+            self.sent_times = []
+            self.sent = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            self.sent.append(payload)
+            self.sent_times.append(asyncio.get_running_loop().time())
+            if isinstance(payload, str) and self._bargein_send_exc is not None:
+                raise self._bargein_send_exc
+            if isinstance(payload, (bytes, bytearray, memoryview)) and self._audio_send_exc is not None:
+                raise self._audio_send_exc
+
+        async def recv(self):
+            if self._frames:
+                return self._frames.pop(0)
+            if self._close_after_audio:
+                await asyncio.sleep(0.03)
+                raise lb.websockets.exceptions.ConnectionClosed(None, None)
+            await asyncio.sleep(60.0)
+
+    def _patch(mod, ws_inst):
+        end_ev = asyncio.Event()
+        tr = _FakeTransport()
+        wk = _FakeWorker(end_ev)
+        rn = _FakeRunner(tr, end_ev)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, None, wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_inst)
+
+    # 2) Loopback: unexpected error in _fire_bargein ws.send() must propagate, not be swallowed
+    ws_lb_err = _FakeWS(
+        [b"\x00\x01" * 160],
+        bargein_send_exc=RuntimeError("bargein send boom"),
+        close_after_audio=True,
+    )
+    _patch(lb, ws_lb_err)
+    with pytest.raises(RuntimeError, match="bargein send boom"):
+        asyncio.run(lb.run_one_ws_trial(np.zeros(640, dtype=np.int16).tobytes(), bargein_after_ms=0.0))
+
+    # 3) Phone probe: unexpected error in _fire_bargein ws.send() must propagate, not be swallowed
+    ws_ph_err = _FakeWS(
+        [b"\x00\x01" * 160],
+        bargein_send_exc=RuntimeError("phone bargein send boom"),
+        close_after_audio=True,
+    )
+    _patch(ph, ws_ph_err)
+    with pytest.raises(RuntimeError, match="phone bargein send boom"):
+        asyncio.run(ph.run_profile("p1", clip, 8000, 0.0, 0.0, 0.0, 0.0))
+
+    # 4) Loopback: ConnectionClosed in _sender exits cleanly instead of crashing the trial
+    ws_lb_closed = _FakeWS(
+        [b"\x00\x01" * 160],
+        audio_send_exc=lb.websockets.exceptions.ConnectionClosed(None, None),
+        close_after_audio=True,
+    )
+    _patch(lb, ws_lb_closed)
+    res_closed = asyncio.run(lb.run_one_ws_trial(np.zeros(1280, dtype=np.int16).tobytes(), bargein_after_ms=None))
+    assert res_closed["ok"] is True
+
+    # 5) Loopback: sim_one_way_ms offsets start once instead of sleeping per 20 ms chunk
+    ws_lb_cadence = _FakeWS([b"\x00\x01" * 160], close_after_audio=True)
+    _patch(lb, ws_lb_cadence)
+    asyncio.run(lb.run_one_ws_trial(np.zeros(1280, dtype=np.int16).tobytes(), bargein_after_ms=None, sim_one_way_ms=60.0))
+    assert len(ws_lb_cadence.sent_times) == 4
+    # 4 chunks at 20 ms cadence -> span between 1st and 4th chunk is ~60 ms, NOT 60 + 3*80 = 240 ms
+    span_ms = (ws_lb_cadence.sent_times[-1] - ws_lb_cadence.sent_times[0]) * 1000.0
+    assert span_ms < 140.0, f"sim_one_way_ms stretched chunk cadence: span_ms={span_ms:.1f}"

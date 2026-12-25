@@ -108,6 +108,10 @@ async def run_profile(
     bargein_after_ms: float | None,
     seed: int = 142,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty str, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError(f"seed must be an int, got {seed!r}")
     _validate_pos_int("wire_sr", wire_sr)
     _validate_finite("one_way_ms", one_way_ms, allow_zero=True)
     _validate_finite("jitter_ms", jitter_ms, allow_zero=True)
@@ -194,7 +198,10 @@ async def run_profile(
                             continue
                         if one_way_ms > 0 and idx == 0:
                             await asyncio.sleep(one_way_ms / 1000.0)
-                        await ws.send(chunk)
+                        try:
+                            await ws.send(chunk)
+                        except websockets.exceptions.ConnectionClosed:
+                            break
                         bytes_sent += len(chunk)
                 finally:
                     send_done.set()
@@ -215,12 +222,18 @@ async def run_profile(
                     # Client-side instant playback flush: mute/drop in-flight wire frames
                     # until server acks {"type": "interrupted", "id": bargein_id}.
                     local_bargein_muted = True
-                    if one_way_ms > 0:
-                        sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
-                        await asyncio.sleep(sim_d / 1000.0)
-                    await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
+                    try:
+                        if one_way_ms > 0:
+                            sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                            await asyncio.sleep(sim_d / 1000.0)
+                        await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
+                    except BaseException:
+                        bargein_sent_t = None
+                        local_bargein_muted = False
+                        raise
 
                 deadline = time.perf_counter() + 18.0
+                recv_exc = False
                 try:
                     while time.perf_counter() < deadline:
                         try:
@@ -270,11 +283,20 @@ async def run_profile(
                                         await asyncio.sleep(sim_d / 1000.0)
                                     interrupted_recv_t = time.perf_counter()
                                     local_bargein_muted = False
+                except BaseException:
+                    recv_exc = True
+                    raise
                 finally:
                     if bargein_task is not None:
                         if not bargein_task.done():
                             bargein_task.cancel()
-                        await asyncio.gather(bargein_task, return_exceptions=True)
+                        results = await asyncio.gather(bargein_task, return_exceptions=True)
+                        if not recv_exc and results:
+                            err = results[0]
+                            if isinstance(err, BaseException) and not isinstance(
+                                err, (asyncio.CancelledError, websockets.exceptions.ConnectionClosed)
+                            ):
+                                raise err
 
             sender_task = asyncio.create_task(_sender())
             recv_task = asyncio.create_task(_receiver())
@@ -398,10 +420,3 @@ def main() -> int:
     out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle143.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(payload, indent=2, allow_nan=False)
-    out_path.write_text(rendered + "\n")
-    print(rendered)
-    return 0 if all(v["ok"] for v in results.values()) else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

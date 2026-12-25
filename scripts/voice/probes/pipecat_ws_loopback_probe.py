@@ -151,12 +151,15 @@ async def run_one_ws_trial(
                 try:
                     for i in range(0, len(pcm16), chunk_bytes):
                         target = t0 + (i // chunk_bytes) * 0.020
+                        if sim_one_way_ms > 0:
+                            target += sim_one_way_ms / 1000.0
                         dt = target - time.perf_counter()
                         if dt > 0:
                             await asyncio.sleep(dt)
-                        if sim_one_way_ms > 0:
-                            await asyncio.sleep(sim_one_way_ms / 1000.0)
-                        await ws.send(pcm16[i : i + chunk_bytes])
+                        try:
+                            await ws.send(pcm16[i : i + chunk_bytes])
+                        except websockets.exceptions.ConnectionClosed:
+                            break
                 finally:
                     send_done.set()
 
@@ -170,11 +173,13 @@ async def run_one_ws_trial(
                     nonlocal bargein_sent_t
                     assert bargein_after_ms is not None
                     await asyncio.sleep(bargein_after_ms / 1000.0)
-                    bargein_sent_t = time.perf_counter()
+                    t_before = time.perf_counter()
                     await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
+                    bargein_sent_t = t_before
 
                 bargein_task: asyncio.Task | None = None
                 deadline = time.perf_counter() + 15.0
+                recv_exc = False
                 try:
                     while time.perf_counter() < deadline:
                         try:
@@ -213,11 +218,20 @@ async def run_one_ws_trial(
                             if parsed.get("type") == "interrupted" and interrupted_recv_t is None:
                                 if parsed.get("id") in (None, bargein_id):
                                     interrupted_recv_t = now
+                except BaseException:
+                    recv_exc = True
+                    raise
                 finally:
                     if bargein_task is not None:
                         if not bargein_task.done():
                             bargein_task.cancel()
-                        await asyncio.gather(bargein_task, return_exceptions=True)
+                        results = await asyncio.gather(bargein_task, return_exceptions=True)
+                        if not recv_exc and results:
+                            err = results[0]
+                            if isinstance(err, BaseException) and not isinstance(
+                                err, (asyncio.CancelledError, websockets.exceptions.ConnectionClosed)
+                            ):
+                                raise err
 
             sender_task = asyncio.create_task(_sender())
             recv_task = asyncio.create_task(_receiver())

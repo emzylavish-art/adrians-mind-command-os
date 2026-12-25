@@ -4734,3 +4734,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q server/xai_realtime/test_adapter.py`: **16 passed**.
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 474.6 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 90.0 ms).
 - **Honest scope note**: Cycle 627 verification ran locally on pytest suites (in-process/mocked HTTP & stub pipelines, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 36.9% < 90%; not pushed).
+
+### Cycle 628 (20261225T073030Z) — Standalone `sys.path` Isolation & `pipecat_ws_loopback_probe` / `pipecat_ws_phone_probe` Hardening
+- **Root-cause fixes**:
+  - `scripts/voice/probes/test_dry_construct_and_ws_probes.py`:
+    - Added `PROBES_DIR = Path(__file__).resolve().parent` to `sys.path` at module load so `test_cycle587_...` and `test_cycle588_...` pass standalone without relying on `test_core_probes.py` having run first.
+  - `scripts/voice/probes/pipecat_ws_loopback_probe.py`:
+    - Fixed `sim_one_way_ms` in `_sender()` to offset the target schedule once instead of sleeping `sim_one_way_ms` on every 20 ms chunk (which stretched audio cadence into slow motion).
+    - Caught `websockets.exceptions.ConnectionClosed` cleanly in `_sender()` so early server close after barge-in does not crash the trial.
+    - Recorded `bargein_sent_t` only after `await ws.send(...)` succeeds in `_fire_bargein()` and propagated unexpected `bargein_task` exceptions in `_receiver()`'s `finally` block (instead of silently swallowing them via `gather(..., return_exceptions=True)`).
+  - `scripts/voice/probes/pipecat_ws_phone_probe.py`:
+    - Validated `name` (non-empty `str`) and `seed` (`int`, not `bool`) in `run_profile()`.
+    - Caught `websockets.exceptions.ConnectionClosed` cleanly in `_sender()`.
+    - Rolled back `bargein_sent_t` / `local_bargein_muted` on `_fire_bargein()` failure and propagated unexpected `bargein_task` exceptions in `_receiver()`'s `finally` block.
+- **Tests & verification**:
+  - Added `test_cycle628_loopback_and_phone_probe_bargein_error_cadence_and_validation` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py`: **15 passed** (standalone, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **41 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 411.8 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 68.3 ms).
+- **Honest scope note**: Cycle 628 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.3% < 90%; not pushed).
