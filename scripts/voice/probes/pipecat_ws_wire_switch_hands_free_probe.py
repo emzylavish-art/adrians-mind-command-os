@@ -376,16 +376,17 @@ async def run_case(
                             et = ev.get("type")
                             if et == "wire.config":
                                 sr_ack = ev.get("sample_rate")
-                                if isinstance(sr_ack, int):
+                                if isinstance(sr_ack, int) and not isinstance(sr_ack, bool) and sr_ack > 0:
                                     await wire_ack_q.put(sr_ack)
                             elif et == "stt.final" and phase_state.get("active"):
                                 txt = ev.get("text")
-                                if not phase_state["in_turn2_phase"] and phase_state["turn1_stt_text"] is None:
+                                if not phase_state["in_turn2_phase"] and phase_state["turn1_stt_text"] is None and phase_state["t2_speech_start_t"] is None:
                                     phase_state["turn1_stt_text"] = txt
-                                else:
+                                elif phase_state["t2_speech_start_t"] is not None:
                                     phase_state["in_turn2_phase"] = True
                                     phase_state["turn2_stt_text"] = txt
-                                    phase_state["turn2_stt_final_t"] = now
+                                    if phase_state["turn2_stt_final_t"] is None:
+                                        phase_state["turn2_stt_final_t"] = now
                             elif et == "interrupted" and phase_state.get("active"):
                                 if ev.get("source") == "acoustic":
                                     if phase_state["t2_speech_start_t"] is None:
@@ -396,7 +397,6 @@ async def run_case(
                                             phase_state["acoustic_inter_t"] = now
                                         phase_state["speaker_muted"] = True
                                         phase_state["echo_pending"].clear()
-                                        phase_state["in_turn2_phase"] = True
                 except websockets.ConnectionClosed:
                     pass
                 finally:

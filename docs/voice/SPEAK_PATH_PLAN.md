@@ -5076,3 +5076,22 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 418.5 ms, `pipecat_ws`: 10.7 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 54.2 ms).
 - **Honest scope note**: Cycle 647 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 42% < 90%; not pushed).
+
+### Cycle 648 (20261225T124339Z) — Harden Mid-Utterance Stress, Mid-Utterance Wire-Switch & Hands-Free Wire-Switch WS Probes
+- **Scope**: Audited and hardened the remaining 3 `pipecat_ws_*.py` probes (`scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py`, `scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py`, and `scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py`):
+  - `pipecat_ws_mid_utterance_stress_probe.py`:
+    - Validated `wire.config` `sample_rate` with `isinstance(sr_ack, int) and not isinstance(sr_ack, bool) and sr_ack > 0` so malformed/boolean values are ignored rather than corrupting `cur_sr` or crashing `StreamingEchoPath`.
+    - Removed premature `st["in_turn2_phase"] = True` from the `interrupted` handler and gated Turn-2 `stt.final` phase transition on `st["t2_speech_start_t"] is not None and st["t2_stt_final_t"] is None`, unblocking dead `turn1_bleed_after_ack` accounting between `interrupted` and Turn-2 `stt.final` and preventing Turn-1 bleed audio from latching `turn2_first_audio_t` early.
+  - `pipecat_ws_mid_utterance_wire_switch_probe.py`:
+    - Tightened `wire.config` `sample_rate` check to reject `bool` and `<= 0`.
+    - Removed premature `st["in_turn2_phase"] = True` from the `interrupted` handler and guarded Turn-2 `stt.final` transition behind `st["t2_speech_start_t"] is not None` so pre-inject second `stt.final` frames cannot flip `in_turn2_phase` and Turn-1 bleed after `interrupted` is accurately counted in `turn1_bleed_after_ack`.
+  - `pipecat_ws_wire_switch_hands_free_probe.py`:
+    - Tightened `wire.config` `sample_rate` check to reject `bool` and `<= 0`.
+    - Removed premature `phase_state["in_turn2_phase"] = True` from the `interrupted` handler and guarded Turn-2 `stt.final` transition behind `phase_state["t2_speech_start_t"] is not None` so Turn-1 bleed after `interrupted` is counted in `turn1_bleed_after_ack` instead of being misclassified as Turn-2 audio.
+- **Tests**:
+  - Added Cycle 648 unit test `test_cycle_648_mid_utterance_and_wire_switch_probe_guards` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+- **Verification**:
+  - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_turn_gate.py server/whisper_loop/test_echo_guard.py server/whisper_loop/test_echo_cancel.py server/whisper_loop/test_local_llm.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_ws_server.py server/xai_realtime/test_adapter.py server/speak_state/ scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **385 passed** (0 failures, 0 skips, 79.41s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 410.6 ms, `pipecat_ws`: 11.1 ms, `whisper_loop`: 2.0 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 52.3 ms).
+- **Honest scope note**: Cycle 648 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 42.3% < 90%; not pushed).

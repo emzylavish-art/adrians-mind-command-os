@@ -341,7 +341,7 @@ async def run_mid_utterance_case(
                             et = ev.get("type")
                             if et == "wire.config":
                                 sr_ack = ev.get("sample_rate")
-                                if isinstance(sr_ack, int):
+                                if isinstance(sr_ack, int) and not isinstance(sr_ack, bool) and sr_ack > 0:
                                     st["switch_ack_t"] = now
                                     st["switch_ack_sr"] = sr_ack
                                     st["wire_config_pending"] = False
@@ -349,12 +349,13 @@ async def run_mid_utterance_case(
                                     _reset_bucket(erle_bucket)
                             elif et == "stt.final":
                                 txt = ev.get("text")
-                                if not st["in_turn2_phase"] and st["turn1_stt_text"] is None:
+                                if not st["in_turn2_phase"] and st["turn1_stt_text"] is None and st["t2_speech_start_t"] is None:
                                     st["turn1_stt_text"] = txt
-                                else:
+                                elif st["t2_speech_start_t"] is not None:
                                     st["in_turn2_phase"] = True
                                     st["turn2_stt_text"] = txt
-                                    st["turn2_stt_final_t"] = now
+                                    if st["turn2_stt_final_t"] is None:
+                                        st["turn2_stt_final_t"] = now
                             elif et == "interrupted":
                                 if ev.get("source") == "acoustic":
                                     if st["t2_speech_start_t"] is None:
@@ -365,7 +366,6 @@ async def run_mid_utterance_case(
                                             st["acoustic_inter_t"] = now
                                         st["speaker_muted"] = True
                                         st["echo_pending"].clear()
-                                        st["in_turn2_phase"] = True
                 except websockets.ConnectionClosed:
                     pass
                 finally:

@@ -1929,3 +1929,220 @@ def test_cycle_647_resumption_reconnect_and_3g_probe_guards(monkeypatch, tmp_pat
     assert len(fake_ws.sent) == 1
     assert any(abs(s - 0.15) < 1e-6 for s in sleeps)
     monkeypatch.setattr(reconn.asyncio, "sleep", real_sleep)
+
+
+def test_cycle_648_mid_utterance_and_wire_switch_probe_guards(monkeypatch):
+    """Cycle 648: mid-utterance stress/wire-switch and hands-free wire-switch probes reject
+    bool/non-positive wire.config sample rates, guard Turn-2 stt.final behind t2_speech_start_t,
+    and count Turn-1 bleed audio between acoustic interrupted and Turn-2 stt.final instead of
+    prematurely flipping in_turn2_phase on interrupted."""
+    import json
+    import numpy as np
+
+    st_mod = _load_mod("c648_stress", "scripts/voice/probes/pipecat_ws_mid_utterance_stress_probe.py")
+    mw_mod = _load_mod("c648_mw", "scripts/voice/probes/pipecat_ws_mid_utterance_wire_switch_probe.py")
+    hf_mod = _load_mod("c648_hf", "scripts/voice/probes/pipecat_ws_wire_switch_hands_free_probe.py")
+
+    class _FakeTransport:
+        def event_handler(self, _name):
+            def _dec(fn):
+                self._ready = fn
+                return fn
+            return _dec
+
+    class _FakeGuard:
+        copies = 0
+
+    class EchoCancelIn:
+        def __init__(self):
+            self.frames = 0
+            self.level_gated = 0
+            self.level_unlocked_frames = 0
+            self.suppressed = 0
+            self.guard = _FakeGuard()
+            self._aec_converged = False
+            self.last_lag = None
+
+    class _FakePipeline:
+        def __init__(self):
+            self._processors = [EchoCancelIn()]
+
+    class _FakeWorker:
+        def __init__(self, transport):
+            self._transport = transport
+            self._end = asyncio.Event()
+
+        async def queue_frame(self, _frame):
+            self._end.set()
+
+    class _FakeRunner:
+        def __init__(self, **_kw):
+            self._worker = None
+
+        async def add_workers(self, w):
+            self._worker = w
+
+        async def run(self):
+            await self._worker._transport._ready(self._worker._transport)
+            await self._worker._end.wait()
+
+    class _FakeWS:
+        def __init__(self, frames, cc_cls):
+            self._frames = list(frames)
+            self._cc = cc_cls
+            self.sent = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def send(self, data):
+            self.sent.append(data)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._frames:
+                raise self._cc(None, None)
+            item = self._frames.pop(0)
+            if isinstance(item, float):
+                await asyncio.sleep(item)
+                return await self.__anext__()
+            return item
+
+    def _patch(mod, ws_obj):
+        def _fake_build(**_kw):
+            tr = _FakeTransport()
+            return tr, _FakePipeline(), _FakeWorker(tr)
+
+        monkeypatch.setattr(mod, "build_ws_worker", _fake_build)
+        monkeypatch.setattr(mod, "WorkerRunner", _FakeRunner)
+        monkeypatch.setattr(mod, "_attach_erle_taps", lambda *_a, **_kw: {"pre": 0.0, "post": 0.0})
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_obj)
+
+    clip1 = np.zeros(160, dtype=np.float32)  # 10 ms -> finishes in 1 tick
+    clip2 = np.ones(160, dtype=np.float32) * 500.0
+
+    # 1) pipecat_ws_mid_utterance_stress_probe:
+    #    - bool/non-positive wire.config ignored
+    #    - pre-inject stt.final ignored
+    #    - bleed after acoustic interrupted (before Turn-2 stt.final) counted in turn1_bleed_after_ack_bytes
+    stress_frames = [
+        json.dumps({"type": "wire.config", "sample_rate": True}),
+        json.dumps({"type": "wire.config", "sample_rate": 0}),
+        json.dumps({"type": "stt.final", "text": "pre-inject"}),
+        b"\x01\x00" * 640,
+        b"\x01\x00" * 640,
+        b"\x01\x00" * 640,
+        b"\x01\x00" * 640,
+        b"\x01\x00" * 640,
+        0.04,  # let switch fire and wait for real wire.config ack
+        json.dumps({"type": "wire.config", "sample_rate": 8000}),
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        0.06,  # let t2_speech_start_t latch (bargein_after_last_switch_s=0.0)
+        json.dumps({"type": "interrupted", "source": "acoustic"}),
+        b"\x03\x00" * 320,  # 640 B of Turn-1 bleed AFTER interrupted and BEFORE Turn-2 stt.final
+        json.dumps({"type": "stt.final", "text": "turn two"}),
+        b"\x04\x00" * 320,  # real Turn-2 audio
+    ]
+    _patch(st_mod, _FakeWS(stress_frames, st_mod.websockets.ConnectionClosed))
+    res_st = asyncio.run(
+        st_mod.run_stress_case(
+            name="stress-c648",
+            start_sr=16000,
+            switch_schedule=[(0.0, 8000)],
+            clip1_16k=clip1,
+            clip2_16k=clip2,
+            bargein_after_last_switch_s=0.0,
+            rt60_ms=0.0,
+        )
+    )
+    assert len(res_st["switches"]) == 1
+    assert res_st["switches"][0]["to_sr"] == 8000
+    assert res_st["false_bargeins"] == 0
+    assert res_st["turn1_bleed_after_ack_bytes"] == 640
+    assert res_st["turn2_stt"] == "turn two"
+    assert res_st["turn2_audio_frames"] == 1
+    assert res_st["ok"] is False  # failed because turn1_bleed_after_ack_bytes > 0
+
+    # 2) pipecat_ws_mid_utterance_wire_switch_probe:
+    #    - bool/0 wire.config ignored
+    #    - pre-inject second stt.final does not flip in_turn2_phase or latch turn2_stt_text
+    #    - Turn-1 bleed after interrupted (before Turn-2 stt.final) counted in turn1_bleed_after_ack_bytes
+    mw_frames = [
+        json.dumps({"type": "wire.config", "sample_rate": True}),
+        json.dumps({"type": "wire.config", "sample_rate": 0}),
+        json.dumps({"type": "stt.final", "text": "turn one"}),
+        json.dumps({"type": "stt.final", "text": "pre-inject spurious"}),
+        b"\x01\x00" * 640,
+        0.04,  # let switch fire
+        json.dumps({"type": "wire.config", "sample_rate": 8000}),
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        b"\x02\x00" * 320,
+        0.06,  # let t2_speech_start_t latch
+        json.dumps({"type": "interrupted", "source": "acoustic"}),
+        b"\x03\x00" * 320,  # 640 B Turn-1 bleed
+        json.dumps({"type": "stt.final", "text": "real turn two"}),
+        b"\x04\x00" * 320,  # 640 B Turn-2 audio
+    ]
+    _patch(mw_mod, _FakeWS(mw_frames, mw_mod.websockets.ConnectionClosed))
+    res_mw = asyncio.run(
+        mw_mod.run_mid_utterance_case(
+            name="mw-c648",
+            start_sr=16000,
+            target_sr=8000,
+            clip1_16k=clip1,
+            clip2_16k=clip2,
+            switch_after_tts_s=0.0,
+            bargein_after_switch_s=0.0,
+        )
+    )
+    assert res_mw["switch_ack_sr"] == 8000
+    assert res_mw["turn1_stt_text"] == "turn one"
+    assert res_mw["turn2_stt_text"] == "real turn two"
+    assert res_mw["turn1_bleed_after_ack_bytes"] == 640
+    assert res_mw["turn2_audio_bytes"] == 640
+    assert res_mw["ok"] is False
+
+    # 3) pipecat_ws_wire_switch_hands_free_probe:
+    #    - bool/0 wire.config ignored
+    #    - pre-inject second stt.final does not flip in_turn2_phase
+    #    - Turn-1 bleed after interrupted (before Turn-2 stt.final) counted in turn1_bleed_after_ack_bytes
+    hf_frames = [
+        json.dumps({"type": "wire.config", "sample_rate": True}),
+        json.dumps({"type": "wire.config", "sample_rate": 0}),
+        json.dumps({"type": "stt.final", "text": "turn one"}),
+        json.dumps({"type": "stt.final", "text": "pre-inject spurious"}),
+        b"\x01\x00" * 640,
+        0.06,  # let t2_speech_start_t latch (bargein_after_tts_s=0.0)
+        json.dumps({"type": "interrupted", "source": "acoustic"}),
+        b"\x03\x00" * 320,  # 640 B Turn-1 bleed
+        json.dumps({"type": "stt.final", "text": "real turn two"}),
+        b"\x04\x00" * 320,  # 640 B Turn-2 audio
+    ]
+    _patch(hf_mod, _FakeWS(hf_frames, hf_mod.websockets.ConnectionClosed))
+    res_hf = asyncio.run(
+        hf_mod.run_case(
+            name="hf-c648",
+            clip1_16k=clip1,
+            clip2_16k=clip2,
+            phases=[16000],
+            bargein_after_tts_s=0.0,
+        )
+    )
+    ph = res_hf["phases"][0]
+    assert ph["turn1_stt_text"] == "turn one"
+    assert ph["turn2_stt_text"] == "real turn two"
+    assert ph["turn1_bleed_after_ack_bytes"] == 640
+    assert ph["turn2_audio_bytes"] == 640
+    assert ph["ok"] is False

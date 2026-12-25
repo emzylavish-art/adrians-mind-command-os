@@ -475,7 +475,10 @@ async def run_stress_case(
                                 continue
                             etype = ev.get("type")
                             if etype == "wire.config":
-                                new_sr = int(ev.get("sample_rate", st["cur_sr"]))
+                                sr_ack = ev.get("sample_rate")
+                                if not (isinstance(sr_ack, int) and not isinstance(sr_ack, bool) and sr_ack > 0):
+                                    continue
+                                new_sr = sr_ack
                                 ack_ms = (
                                     round(max(0.0, (now - st["pending_switch_sent_t"]) * 1000.0), 2)
                                     if st["pending_switch_sent_t"] is not None
@@ -509,10 +512,11 @@ async def run_stress_case(
                                     st["acoustic_inter_t"] = now
                                     st["speaker_muted"] = True
                                     st["echo_pending"].clear()
+                            elif etype == "stt.final":
+                                if st["t2_speech_start_t"] is not None and st["t2_stt_final_t"] is None:
                                     st["in_turn2_phase"] = True
-                            elif etype == "stt.final" and st["in_turn2_phase"]:
-                                st["t2_stt_final_t"] = now
-                                st["t2_stt_text"] = str(ev.get("text", ""))
+                                    st["t2_stt_final_t"] = now
+                                    st["t2_stt_text"] = str(ev.get("text", ""))
                 except websockets.ConnectionClosed:
                     pass
                 finally:
