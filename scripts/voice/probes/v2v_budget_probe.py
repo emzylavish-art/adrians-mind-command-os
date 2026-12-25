@@ -80,8 +80,16 @@ def last_network() -> dict | None:
 
 
 def main() -> int:
-    scripted = scripted_self_check()
-    extra = {"target_ms": TARGET_MS, "scripted": scripted, "last_network_probe": last_network()}
+    net = last_network()
+    try:
+        scripted = scripted_self_check()
+    except Exception as e:
+        return fail(
+            PROBE,
+            f"scripted XaiRealtimeAdapter v2v_ms self-check raised: {type(e).__name__}: {e}",
+            extra={"target_ms": TARGET_MS, "last_network_probe": net},
+        )
+    extra = {"target_ms": TARGET_MS, "scripted": scripted, "last_network_probe": net}
     if (
         scripted.get("adapter_measured_equals_fixture") is not True
         or scripted.get("verdict_logic_expected_fail") is not True

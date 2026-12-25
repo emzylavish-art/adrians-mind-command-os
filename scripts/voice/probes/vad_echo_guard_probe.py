@@ -116,7 +116,7 @@ async def run_probe(
     else:
         if not isinstance(mode, str):
             raise ValueError(f"unsupported VS_GUARD mode {mode!r}; expected one of {VALID_MODES}")
-        guard_mode = mode
+        guard_mode = mode.strip()
     if guard_mode not in VALID_MODES:
         raise ValueError(f"unsupported VS_GUARD mode {guard_mode!r}; expected one of {VALID_MODES}")
 
@@ -175,7 +175,7 @@ async def run_probe(
             continue
         g = EchoGuard(ref_ms=len(bot) / SR * 1000 + 50, max_lag_ms=300, lag_step_ms=1.0)
         for s in await onsets(np.clip(mic, -32768, 32767)):
-            g.ref[:] = 0
+            g.reset()
             seg = bot[:s]
             g.push_playback(np.clip(seg, -32768, 32767).astype(np.int16))
             r_raw = float(g.residual_ratio(mic[max(0, s - w):s])) if s >= w else 1.0

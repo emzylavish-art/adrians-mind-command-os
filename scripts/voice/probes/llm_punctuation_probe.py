@@ -55,7 +55,10 @@ def run_variants(
         raise ValueError(f"max_tokens must be a positive int, got {max_tokens!r}")
     if isinstance(variants, (str, bytes, bytearray, memoryview)):
         raise ValueError("variants must be a sequence of non-empty strings, not str/bytes")
-    variant_list = tuple(variants)
+    try:
+        variant_list = tuple(variants)
+    except TypeError as e:
+        raise ValueError(f"variants must be an iterable of non-empty strings, got {variants!r}") from e
     if not variant_list:
         raise ValueError("variants must not be empty")
     for v in variant_list:

@@ -122,8 +122,12 @@ async def run_probe(
 ) -> dict:
     if isinstance(start_secs_list, (str, bytes, bytearray, memoryview)):
         raise ValueError("start_secs_list must be a sequence of positive finite numbers, not str/bytes")
+    try:
+        start_iter = iter(start_secs_list)
+    except TypeError as e:
+        raise ValueError(f"start_secs_list must be an iterable of positive finite numbers, got {start_secs_list!r}") from e
     validated_starts = tuple(
-        (s, _validate_finite(s, "start_secs", positive=True)) for s in start_secs_list
+        (s, _validate_finite(s, "start_secs", positive=True)) for s in start_iter
     )
     if not validated_starts:
         raise ValueError("start_secs_list must not be empty")

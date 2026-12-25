@@ -19,6 +19,7 @@ from pipecat.audio.vad.vad_analyzer import VADParams, VADState
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CLIP = ROOT / "fixtures" / "audio" / "probe_clip_24k.pcm"
 DEFAULT_STOP_SECS = (0.2, 0.3, 0.5, 0.8)
+MAX_TRAIL_MS = 600_000.0
 
 
 def _validate_finite(val: object, name: str, *, min_val: float | None = None, positive: bool = False) -> float:
@@ -94,12 +95,16 @@ async def run_probe(
     stop_secs_list: Sequence[float] | Iterable[float] = DEFAULT_STOP_SECS,
 ) -> dict:
     trail_val = _validate_finite(trail_ms, "trail_ms", min_val=0.0)
-    if not math.isfinite(16.0 * trail_val):
-        raise ValueError(f"trail_ms out of range: {trail_ms!r}")
+    if trail_val > MAX_TRAIL_MS or not math.isfinite(16.0 * trail_val):
+        raise ValueError(f"trail_ms out of range (max {MAX_TRAIL_MS} ms): {trail_ms!r}")
     if isinstance(stop_secs_list, (str, bytes, bytearray, memoryview)):
         raise ValueError("stop_secs_list must be a sequence of positive finite numbers, not str/bytes")
+    try:
+        stop_iter = iter(stop_secs_list)
+    except TypeError as e:
+        raise ValueError(f"stop_secs_list must be an iterable of positive finite numbers, got {stop_secs_list!r}") from e
     validated_stops = tuple(
-        (s, _validate_finite(s, "stop_secs", positive=True)) for s in stop_secs_list
+        (s, _validate_finite(s, "stop_secs", positive=True)) for s in stop_iter
     )
     if not validated_stops:
         raise ValueError("stop_secs_list must not be empty")

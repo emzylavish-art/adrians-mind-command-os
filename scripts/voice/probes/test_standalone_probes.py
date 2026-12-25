@@ -342,3 +342,51 @@ def test_cycle633_make_synth_pause_clip_import_safe_and_validated(tmp_path: Path
     assert written_path == out_file
     assert out_file.is_file() and out_file.stat().st_size > 0
     assert secs >= 0.04
+
+def test_cycle_651_standalone_vad_and_v2v_probe_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    import json
+
+    sv = _load("silero_vad_stop_probe")
+    eg = _load("vad_echo_guard_probe")
+    fs = _load("vad_false_start_probe")
+    lp = _load("llm_punctuation_probe")
+    v2v = _load("v2v_budget_probe")
+
+    # 1. silero_vad_stop_probe: huge finite trail_ms capped by MAX_TRAIL_MS & non-iterable stop_secs_list
+    with pytest.raises(ValueError, match="out of range"):
+        asyncio.run(sv.run_probe(trail_ms=1e12))
+    with pytest.raises(ValueError, match="iterable"):
+        asyncio.run(sv.run_probe(stop_secs_list=123))  # type: ignore[arg-type]
+
+    # 2. vad_echo_guard_probe: explicit mode whitespace stripping + whitespace-only rejection
+    with pytest.raises(ValueError, match="unsupported VS_GUARD mode"):
+        asyncio.run(eg.run_probe(mode="   "))
+    with pytest.raises(FileNotFoundError):
+        asyncio.run(eg.run_probe(mode="  onetap  ", bot_clip=tmp_path / "missing.pcm"))
+
+    # 3. vad_false_start_probe: non-iterable start_secs_list raises ValueError
+    with pytest.raises(ValueError, match="iterable"):
+        asyncio.run(fs.run_probe(start_secs_list=None))  # type: ignore[arg-type]
+
+    # 4. llm_punctuation_probe: non-iterable variants raises ValueError
+    class _StubLLM:
+        def create_chat_completion(self, **kwargs):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    with pytest.raises(ValueError, match="iterable"):
+        lp.run_variants(_StubLLM(), "Be concise.", 123)  # type: ignore[arg-type]
+
+    # 5. v2v_budget_probe: main() catches scripted_self_check() exceptions and emits structured FAIL JSON
+    def _boom():
+        raise RuntimeError("adapter exploded")
+
+    monkeypatch.setattr(v2v, "scripted_self_check", _boom)
+    monkeypatch.setattr(v2v, "last_network", lambda: None)
+    rc = v2v.main()
+    assert rc == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["probe"] == "v2v_budget"
+    assert payload["status"] == "FAIL"
+    assert "RuntimeError: adapter exploded" in payload["error"]
