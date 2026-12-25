@@ -490,6 +490,62 @@ def test_cycle642_bridge_ignores_upstream_media_frames_but_handles_upstream_inte
     asyncio.run(_run())
 
 
+def test_cycle678_reset_watermark_on_set_mode_teardown_and_emit_guard():
+    import asyncio
+    from pipecat.frames.frames import CancelFrame, EndFrame, InterruptionFrame, TTSStartedFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def _run():
+        emitted: list[dict] = []
+        b = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+
+        async def fake_push(frame, direction=FrameDirection.DOWNSTREAM):
+            pass
+
+        b.push_frame = fake_push
+
+        # 1. set_mode() during an in-flight broadcast_interruption() invalidates stale barge-in return
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_broadcast():
+            started.set()
+            await release.wait()
+
+        b.broadcast_interruption = slow_broadcast
+        task = asyncio.create_task(b.handle_speak_event({"type": "bargein"}))
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        assert b.set_mode("whisper_loop") is True
+        release.set()
+        assert await asyncio.wait_for(task, timeout=1.0) is False
+
+        # 2. EndFrame / CancelFrame / disconnect / same-mode mode_switch all advance _reset_gen
+        f_disc = InterruptionFrame()
+        f_disc.metadata["source"] = "disconnect"
+        f_same = InterruptionFrame()
+        f_same.metadata.update({"source": "mode_switch", "mode": "whisper_loop"})
+        f_bad = InterruptionFrame()
+        f_bad.metadata.update({"source": "mode_switch", "mode": "invalid"})
+        for frame in (EndFrame(), CancelFrame(), f_disc, f_same, f_bad):
+            started.clear()
+            release.clear()
+            task = asyncio.create_task(b.handle_speak_event({"type": "bargein"}))
+            await asyncio.wait_for(started.wait(), timeout=1.0)
+            await b.process_frame(frame, FrameDirection.DOWNSTREAM)
+            release.set()
+            assert await asyncio.wait_for(task, timeout=1.0) is False
+
+        # 3. Mutated non-callable emit must not crash announce_mode() or process_frame()
+        b2 = SpeakStateBridge(emit=emitted.append, mode="pipecat")
+        b2.push_frame = fake_push
+        b2.emit = None  # type: ignore[assignment]
+        b2.announce_mode()
+        assert b2._announced is False
+        await b2.process_frame(TTSStartedFrame(context_id="utt-no-emit"), FrameDirection.DOWNSTREAM)
+        assert b2.state.utterance_id == "utt-no-emit"
+
+    asyncio.run(_run())
+
 if __name__ == "__main__":
     import sys
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

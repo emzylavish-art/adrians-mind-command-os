@@ -192,8 +192,9 @@ class SpeakStateBridge(FrameProcessor):
         self._reset_gen = 0
 
     def announce_mode(self) -> None:
-        self.emit(mode_event(self.mode))
-        self._announced = True
+        if callable(self.emit):
+            self.emit(mode_event(self.mode))
+            self._announced = True
 
     def set_mode(self, mode: str) -> bool:
         """Switch announced pipeline.mode at runtime; resets utterance state and re-announces."""
@@ -201,6 +202,7 @@ class SpeakStateBridge(FrameProcessor):
             raise ValueError(f"pipeline.mode must be one of {PIPELINE_MODES}, got {mode!r}")
         if mode == self.mode:
             return False
+        self._reset_gen += 1
         self.state.reset()
         self.mode = mode
         self._announced = False
@@ -233,6 +235,7 @@ class SpeakStateBridge(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, (CancelFrame, EndFrame)):
+            self._reset_gen += 1
             self.state.reset()
             await self.push_frame(frame, direction)
             return
@@ -240,17 +243,22 @@ class SpeakStateBridge(FrameProcessor):
             self.announce_mode()
         if isinstance(frame, InterruptionFrame):
             meta = _frame_metadata(frame)
-            if meta.get("source") == "mode_switch":
+            source = meta.get("source")
+            if source == "mode_switch":
                 target_mode = meta.get("mode")
                 if isinstance(target_mode, str) and target_mode in PIPELINE_MODES:
                     if not self.set_mode(target_mode):
+                        self._reset_gen += 1
                         self.state.reset()
                 else:
+                    self._reset_gen += 1
                     self.state.reset()
                 await self.push_frame(frame, direction)
                 return
+            if source == "disconnect":
+                self._reset_gen += 1
         if direction == FrameDirection.DOWNSTREAM or isinstance(frame, InterruptionFrame):
             ev = self.state.frame_to_inbound(frame)
-            if ev is not None:
+            if ev is not None and callable(self.emit):
                 self.emit(ev)
         await self.push_frame(frame, direction)

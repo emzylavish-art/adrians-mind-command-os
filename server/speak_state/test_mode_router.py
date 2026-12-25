@@ -497,3 +497,39 @@ def test_cycle643_reset_deduplicates_shared_target_instances():
     r.reset()
     assert shared.resets == 1
     assert other.resets == 1
+def test_cycle678_async_on_speak_event_closes_generator_on_concurrent_reset():
+    primed_closed = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class PrimedAsyncGenAdapter:
+        async def on_speak_event(self, ev):
+            def gen():
+                try:
+                    yield {"type": "noop"}
+                    yield {"type": "response.cancel"}
+                finally:
+                    primed_closed.append(True)
+
+            g = gen()
+            next(g)  # advance into try block so close() triggers finally
+            started.set()
+            await release.wait()
+            return g
+
+        def reset(self):
+            pass
+
+    async def go():
+        sent = []
+        r = SpeakModeRouter({"xai_realtime": PrimedAsyncGenAdapter()}, "xai_realtime", send=sent.append)
+        task = asyncio.create_task(r.handle({"type": "bargein"}))
+        await asyncio.wait_for(started.wait(), timeout=1.0)
+        r.reset()
+        release.set()
+        res = await asyncio.wait_for(task, timeout=1.0)
+        assert res is False
+        assert sent == []
+        assert primed_closed == [True]
+
+    asyncio.run(go())

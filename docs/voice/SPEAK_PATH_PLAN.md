@@ -5151,3 +5151,16 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_loop_profile.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/whisper_loop/test_preload.py server/whisper_loop/test_fallback_reason.py server/whisper_loop/test_bus_bargein.py`: **39 passed** (0 failures, 2.40 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 442.1 ms, `pipecat_ws`: 12.2 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 62.2 ms).
 - **Honest scope note**: Cycle 677 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48% < 90%; not pushed).
+
+### Cycle 678 — Harden Speak State Bridge Reset Watermarks, Emit Guard & Mode Router Generator Cleanup (2026-12-25)
+- **Changes**:
+  - **Speak State bridge (`server/speak_state/speak_state_bridge.py`)**:
+    - Advanced `self._reset_gen` inside `SpeakStateBridge.set_mode()` and across all session/mode reset paths in `process_frame()` (`CancelFrame`, `EndFrame`, `InterruptionFrame` with `source="disconnect"`, and `InterruptionFrame` with `source="mode_switch"` when mode is unchanged or invalid) so any concurrent in-flight `handle_speak_event()` awaiting `broadcast_interruption()` returns `False` instead of reporting a stale interruption after teardown or mode switch.
+    - Guarded `self.emit` with `callable(self.emit)` in `announce_mode()` and `process_frame()` so a mutated non-callable sink cannot raise `TypeError` mid-frame (leaving `_announced` `False` until a callable sink is restored).
+  - **Mode router (`server/speak_state/mode_router.py`)**:
+    - Closed generator/iterable results returned by an async `on_speak_event()` when a concurrent `reset()` bumps `self._reset_gen` before iteration begins, preventing leaked open generators on disconnect/reconnect.
+- **Tests & verification**:
+  - Added `test_cycle678_reset_watermark_on_set_mode_teardown_and_emit_guard` in `server/speak_state/test_speak_state_bridge.py` and `test_cycle678_async_on_speak_event_closes_generator_on_concurrent_reset` in `server/speak_state/test_mode_router.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/speak_state/`: **48 passed** (0 failures, 0.92 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 447.1 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 57.2 ms).
+- **Honest scope note**: Cycle 678 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 48.2% < 90%; not pushed).

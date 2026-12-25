@@ -101,6 +101,9 @@ class SpeakModeRouter:
         if inspect.isawaitable(out):
             out = await out
         if self._reset_gen != gen:
+            close_fn = getattr(out, "close", None)
+            if callable(close_fn):
+                close_fn()
             return False
         if out is None:
             msgs: Any = ()
