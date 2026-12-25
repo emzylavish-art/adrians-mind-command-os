@@ -4316,3 +4316,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 594.1 ms, `pipecat_ws`: 15.2 ms, `whisper_loop`: 2.5 ms, `xai_realtime`: 0.6 ms, `whisper_loop_fast`: 157.7 ms).
 - **Honest scope note**: Cycle 600 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.3% < 90%; not pushed).
+
+### Cycle 601 (20261225T003930Z) — Complete HTTP Response-Body Cleanup Across `ollama-conductor`, `ollama-probe`, and `test-audio`
+- **Gaps fixed**:
+  1. `runOllamaConductor()` in `src/lib/mind/voice/ollama-conductor.ts` left non-OK HTTP response bodies uncancelled, and `probeOllamaConductor()` left `GET /api/tags` response bodies uncancelled on both OK and non-OK responses, risking Node/undici socket leaks.
+  2. `probeOllama()` in `src/lib/mind/voice/ollama-probe.ts` left `GET /api/tags` response bodies uncancelled on both OK and non-OK responses.
+  3. `fetchVoiceTestAudioBlob()` in `src/lib/mind/voice/test-audio.ts` left non-OK HTTP response bodies uncancelled (and now also guards a null/undefined response before reading `.ok`).
+- **Files changed**:
+  1. **`src/lib/mind/voice/ollama-conductor.ts`**: cancelled `response.body` on non-OK `/api/chat` responses and on all `/api/tags` probe responses.
+  2. **`src/lib/mind/voice/ollama-probe.ts`**: cancelled `response.body` on all `/api/tags` probe responses.
+  3. **`src/lib/mind/voice/test-audio.ts`**: guarded `!res || !res.ok` and cancelled `res?.body` before returning `null`.
+- **Tests**:
+  - Added 3 regression tests across `src/lib/mind/voice/ollama-conductor.test.ts`, `src/lib/mind/voice/ollama-probe.test.ts`, and `src/lib/mind/voice/test-audio.test.ts`.
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.88 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts src/components/mind/live-voice-bar/*.test.ts`: **172/172 passed in 89.10 s** (23 suites including local `ws_server.py` loopback; 0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 381.9 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 48.0 ms).
+- **Honest scope note**: Cycle 601 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.5% < 90%; not pushed).

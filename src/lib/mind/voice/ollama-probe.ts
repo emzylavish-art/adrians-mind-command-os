@@ -55,6 +55,7 @@ export async function probeOllama(options?: {
       method: "GET",
       signal: AbortSignal.timeout(timeoutMs),
     });
+    void response.body?.cancel?.().catch(() => undefined);
     if (!response.ok) {
       return {
         ok: false,

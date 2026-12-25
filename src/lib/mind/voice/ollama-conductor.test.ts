@@ -119,4 +119,54 @@ describe("ollama conductor", () => {
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.error, /not allowed|localhost/i);
   });
+
+  it("cancels unconsumed HTTP response bodies on non-OK chat and all /api/tags probes", async () => {
+    let chatCancelled = false;
+    const chatRes = await runOllamaConductor("hello", {
+      fetchImpl: async () =>
+        ({
+          ok: false,
+          status: 502,
+          body: {
+            cancel: async () => {
+              chatCancelled = true;
+            },
+          },
+        }) as unknown as Response,
+    });
+    assert.equal(chatRes.ok, false);
+    assert.equal(chatCancelled, true);
+
+    let okProbeCancelled = false;
+    const okProbe = await probeOllamaConductor({
+      fetchImpl: async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: {
+            cancel: async () => {
+              okProbeCancelled = true;
+            },
+          },
+        }) as unknown as Response,
+    });
+    assert.equal(okProbe.ok, true);
+    assert.equal(okProbeCancelled, true);
+
+    let errProbeCancelled = false;
+    const errProbe = await probeOllamaConductor({
+      fetchImpl: async () =>
+        ({
+          ok: false,
+          status: 503,
+          body: {
+            cancel: async () => {
+              errProbeCancelled = true;
+            },
+          },
+        }) as unknown as Response,
+    });
+    assert.equal(errProbe.ok, false);
+    assert.equal(errProbeCancelled, true);
+  });
 });

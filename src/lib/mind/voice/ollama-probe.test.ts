@@ -68,4 +68,38 @@ describe("probeOllama", () => {
       assert.equal(withCtrl.baseUrl, "http://127.0.0.1:11434");
     }
   });
+
+  it("cancels unconsumed /api/tags response bodies on both OK and non-OK responses", async () => {
+    let okCancelled = false;
+    const okRes = await probeOllama({
+      fetchImpl: async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: {
+            cancel: async () => {
+              okCancelled = true;
+            },
+          },
+        }) as unknown as Response,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okCancelled, true);
+
+    let errCancelled = false;
+    const errRes = await probeOllama({
+      fetchImpl: async () =>
+        ({
+          ok: false,
+          status: 500,
+          body: {
+            cancel: async () => {
+              errCancelled = true;
+            },
+          },
+        }) as unknown as Response,
+    });
+    assert.equal(errRes.ok, false);
+    assert.equal(errCancelled, true);
+  });
 });

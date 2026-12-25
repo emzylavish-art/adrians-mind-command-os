@@ -84,6 +84,7 @@ export async function runOllamaConductor(
     return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
   }
   if (!response.ok) {
+    void response.body?.cancel?.().catch(() => undefined);
     const status = typeof response.status === "number" && Number.isFinite(response.status) ? response.status : 0;
     return {
       ok: false,
@@ -129,6 +130,7 @@ export async function probeOllamaConductor(
       method: "GET",
       signal: AbortSignal.timeout(timeoutMs),
     });
+    void response.body?.cancel?.().catch(() => undefined);
     if (!response.ok) {
       return { ok: false, error: ollamaUnreachableMessage(base), unreachable: true };
     }

@@ -88,4 +88,21 @@ describe("voice test audio", () => {
     // Extreme resample expansion capped against OOM
     assert.equal(resampleLinear(new Float32Array([0.1, 0.2]), 1, 1e9).length, 0);
   });
+
+  it("cancels response body on non-OK test audio fetch", async () => {
+    let cancelled = false;
+    const result = await fetchVoiceTestAudioBlob("hello", async () =>
+      ({
+        ok: false,
+        status: 404,
+        body: {
+          cancel: async () => {
+            cancelled = true;
+          },
+        },
+      }) as unknown as Response,
+    );
+    assert.equal(result, null);
+    assert.equal(cancelled, true);
+  });
 });

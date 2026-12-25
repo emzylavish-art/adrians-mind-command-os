@@ -184,7 +184,10 @@ export async function fetchVoiceTestAudioBlob(
   if (!url || url.startsWith("tone:")) return null;
   try {
     const res = await fetchImpl(url);
-    if (!res.ok) return null;
+    if (!res || !res.ok) {
+      void res?.body?.cancel?.().catch(() => undefined);
+      return null;
+    }
     const buf = await res.arrayBuffer();
     if (buf.byteLength < 64) return null;
     return { blob: new Blob([buf], { type: "audio/wav" }), mime: "audio/wav" };
