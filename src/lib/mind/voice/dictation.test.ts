@@ -230,4 +230,58 @@ describe("dictation helpers", () => {
       (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
+
+  it("defers track cleanup until async onstop, propagates mid-recording onerror, and times out hung stop()", async () => {
+    const prevMR = globalThis.MediaRecorder;
+    const prevAC = globalThis.AudioContext;
+    FakeMediaRecorder.instances = [];
+    FakeMediaRecorder.throwOnConstruct = false;
+    (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = undefined;
+
+    try {
+      // 1) Async stop keeps tracks alive until onstop so final dataavailable chunk is flushed
+      const sAsync = makeFakeStream();
+      const recAsync = await createDictationRecorder({ getUserMedia: async () => sAsync.stream });
+      const mrAsync = FakeMediaRecorder.instances.at(-1)!;
+      mrAsync.autoFireStop = false;
+      await recAsync.start();
+      mrAsync.ondataavailable?.({ data: new Blob(["part1-"], { type: "audio/webm" }) });
+      const stopP = recAsync.stop();
+      assert.equal(sAsync.getStoppedCount(), 0, "tracks must stay live until onstop fires");
+      mrAsync.ondataavailable?.({ data: new Blob(["part2"], { type: "audio/webm" }) });
+      mrAsync.onstop?.();
+      const resAsync = await stopP;
+      assert.equal(await resAsync.blob.text(), "part1-part2");
+      assert.equal(sAsync.getStoppedCount(), 1);
+
+      // 2) Mid-recording onerror before stop() rejects subsequent stop() instead of returning empty blob
+      const sErr = makeFakeStream();
+      const recErr = await createDictationRecorder({ getUserMedia: async () => sErr.stream });
+      const mrErr = FakeMediaRecorder.instances.at(-1)!;
+      await recErr.start();
+      mrErr.state = "inactive";
+      mrErr.onerror?.({ error: new Error("mic disconnected") });
+      assert.equal(sErr.getStoppedCount(), 1);
+      await assert.rejects(() => recErr.stop(), /mic disconnected/);
+
+      // 3) Hung async recorder.stop() settles via stopTimeoutMs and cleans up tracks
+      const sHang = makeFakeStream();
+      const recHang = await createDictationRecorder({
+        getUserMedia: async () => sHang.stream,
+        stopTimeoutMs: 25,
+      });
+      const mrHang = FakeMediaRecorder.instances.at(-1)!;
+      mrHang.autoFireStop = false;
+      await recHang.start();
+      mrHang.ondataavailable?.({ data: new Blob(["tail"], { type: "audio/webm" }) });
+      const hangRes = await recHang.stop();
+      assert.equal(await hangRes.blob.text(), "tail");
+      assert.equal(sHang.getStoppedCount(), 1);
+      assert.equal(mrHang.onstop, null);
+    } finally {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = prevMR;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
 });

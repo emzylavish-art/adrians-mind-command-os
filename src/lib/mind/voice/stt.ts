@@ -56,6 +56,7 @@ export async function transcribeWavBytes(input: {
     return { ok: false, error: "Speech-to-text did not answer in time. Nothing was transcribed." };
   }
   if (!response.ok) {
+    void response.body?.cancel?.().catch(() => undefined);
     return { ok: false, error: `Speech-to-text returned ${response.status}. Nothing was transcribed.` };
   }
   let payload: unknown;

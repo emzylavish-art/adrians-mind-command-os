@@ -121,4 +121,25 @@ describe("stt", () => {
       assert.equal(ok.ok, true);
     }
   });
+
+  it("cancels unread response body on non-OK HTTP status", async () => {
+    let cancelled = false;
+    const fakeResponse = {
+      ok: false,
+      status: 503,
+      body: {
+        cancel() {
+          cancelled = true;
+          return Promise.resolve();
+        },
+      },
+    } as unknown as Response;
+    const res = await transcribeWavBytes({
+      bytes: new Uint8Array([1, 2, 3, 4]),
+      apiKey: "xai-test-key",
+      fetchImpl: (async () => fakeResponse) as unknown as typeof fetch,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(cancelled, true);
+  });
 });

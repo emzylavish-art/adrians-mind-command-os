@@ -62,7 +62,7 @@ export function reduceDictation(
       return { ...state, phase: "transcribing", status: "Transcribing dictation…" };
     case "stop_inserted": {
       if (state.phase === "idle") return state;
-      const text = typeof action.text === "string" ? action.text.trim() : "";
+      const text = typeof action.text === "string" ? stripControlChars(action.text).trim() : "";
       if (!text) return reduceDictation(state, { type: "stop_empty" });
       const base = typeof state.draft === "string" ? state.draft.trimEnd() : "";
       const nextDraft = !base ? text : `${base} ${text}`;

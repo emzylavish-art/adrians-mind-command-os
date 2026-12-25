@@ -110,4 +110,19 @@ describe("dictation state machine", () => {
     ctlRec = reduceDictation(ctlRec, { type: "stop_error", message: "bad\x07\u202E msg" });
     assert.equal(ctlRec.status, "bad msg");
   });
+
+  it("strips control characters in stop_inserted and falls back to stop_empty when empty after stripping", () => {
+    let state = reduceDictation(createDictationMachine("Hi"), { type: "start" });
+    state = reduceDictation(state, { type: "stop_begin" });
+    state = reduceDictation(state, { type: "stop_inserted", text: "\u0000\u001bthere\u0007" });
+    assert.equal(state.phase, "idle");
+    assert.equal(state.draft, "Hi there");
+
+    let empty = reduceDictation(createDictationMachine("Keep"), { type: "start" });
+    empty = reduceDictation(empty, { type: "stop_begin" });
+    empty = reduceDictation(empty, { type: "stop_inserted", text: "\u0000\u0007\u001f" });
+    assert.equal(empty.phase, "idle");
+    assert.equal(empty.draft, "Keep");
+    assert.match(empty.status ?? "", /No speech detected/);
+  });
 });
