@@ -326,7 +326,7 @@ class EchoCancelIn(FrameProcessor):
         self._aec_converged = False
         self._conv_streak = 0
         self._last_resets = getattr(self.guard, "resets", 0)
-        self._reset_copies = 0
+        self._reset_copies = getattr(self.guard, "copies", 0)
 
     def _echo_dominated(self, mic: np.ndarray, t_end: float, dt_active: bool = False) -> bool:
         self._last_rho = None

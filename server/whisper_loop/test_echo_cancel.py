@@ -2326,3 +2326,38 @@ def test_cycle584_echo_cancel_and_playback_tap_disconnect_cancel_reset():
         assert any(isinstance(f, CancelFrame) for f in pushed)
 
     asyncio.run(_run())
+
+def test_cycle612_echo_cancel_reset_syncs_reset_copies_from_guard():
+    import asyncio
+    from pipecat.frames.frames import CancelFrame, InputAudioRawFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    ref = PlaybackRef()
+    ec = EchoCancelIn(ref, level_cold_erle_db=6.0, level_cold_frames=1)
+
+    async def _run():
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        ec.push_frame = capture
+
+        # Simulate prior session where the guard accumulated foreground copies
+        ec.guard.copies = 5
+        ec.guard.resets = 2
+        await ec.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert ec._last_resets == 2
+        assert ec._reset_copies == 5
+        assert ec._aec_converged is False
+
+        # On a fresh playback frame after reset (with no new foreground copy yet),
+        # _aec_converged must NOT prematurely unlock just because guard.copies > 0.
+        ref.write((np.ones(320, dtype=np.int16) * 4000).tobytes(), SR)
+        await ec.process_frame(
+            InputAudioRawFrame(audio=b"\x00\x00" * 320, sample_rate=SR, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        assert ec._aec_converged is False
+
+    asyncio.run(_run())

@@ -357,3 +357,45 @@ def test_cycle582_v2v_cap_response_cancelled_and_stale_speech_end_clear():
     t[0] = 11100.0
     assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == []
     assert a.speech_end_ms is None and a._await_first_audio is False
+
+def test_cycle612_cancelled_response_drops_trailing_audio_and_clears_speech_end():
+    ev: list[dict] = []
+    t = [1000.0]
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: t[0])
+
+    # Turn 1: server starts speaking resp-1
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    t[0] = 1200.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "resp-1"})
+    assert a.utterance_id == "resp-1"
+
+    # Speak State bus barge-in cancels resp-1 and clears speech_end_ms
+    t[0] = 1500.0
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "resp-1"}) == [{"type": "response.cancel"}]
+    assert a.utterance_id is None
+    assert a.speech_end_ms is None
+    ev.clear()
+
+    # Trailing in-flight audio delta for cancelled resp-1 must NOT resurrect tts.start/tts.chunk_played
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "resp-1"})
+    assert ev == []
+    assert a.utterance_id is None
+    assert a.cancelled_audio_drops == 1
+
+    # New response resp-2 clears cancellation guard and plays normally
+    t[0] = 1800.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "CCC=", "response_id": "resp-2"})
+    assert ev == [
+        {"type": "tts.start", "utterance_id": "resp-2"},
+        {"type": "tts.chunk_played", "utterance_id": "resp-2"},
+    ]
+    assert a.utterance_id == "resp-2"
+
+    # Server-VAD speech_started barge-in also drops trailing audio for cancelled resp-2
+    t[0] = 2500.0
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == [{"type": "response.cancel"}]
+    ev.clear()
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "DDD=", "response_id": "resp-2"})
+    assert ev == []
+    assert a.utterance_id is None
+    assert a.cancelled_audio_drops == 2

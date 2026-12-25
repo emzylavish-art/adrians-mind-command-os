@@ -97,6 +97,8 @@ class XaiRealtimeAdapter:
         self._await_first_audio = False
         self.stale_bargeins = 0
         self.bus_cancels = 0
+        self._cancelled_response_id: Optional[str] = None
+        self.cancelled_audio_drops = 0
 
     def _now_ms(self) -> Optional[float]:
         try:
@@ -128,6 +130,7 @@ class XaiRealtimeAdapter:
             self.speaking_started_at_ms = None
         self.speech_end_ms = None
         self._await_first_audio = False
+        self._cancelled_response_id = None
         self.announced = False
 
     def _stt_latency(self) -> int:
@@ -166,6 +169,7 @@ class XaiRealtimeAdapter:
                 cancel_allowed,
             )
             if d["cut"]:
+                self._cancelled_response_id = self.utterance_id
                 self._end_utterance()
                 self.speech_end_ms = None
                 self._await_first_audio = False
@@ -175,6 +179,7 @@ class XaiRealtimeAdapter:
                 self.speech_end_ms = None
                 self._await_first_audio = False
         elif t == "input_audio_buffer.speech_stopped":
+            self._cancelled_response_id = None
             self._mark_speech_end()
         elif t in STT_PARTIAL:
             raw_delta = msg.get("delta")
@@ -193,6 +198,12 @@ class XaiRealtimeAdapter:
             if isinstance(delta, str) and delta.strip():
                 raw_rid = msg.get("response_id")
                 rid = raw_rid.strip() if isinstance(raw_rid, str) and raw_rid.strip() else None
+                if self._cancelled_response_id is not None:
+                    if rid is not None and rid == self._cancelled_response_id:
+                        self.cancelled_audio_drops += 1
+                        return out
+                    if rid is not None:
+                        self._cancelled_response_id = None
                 if self.utterance_id is not None and rid is not None and rid != self.utterance_id:
                     self._end_utterance()
                 if self.utterance_id is None:
@@ -214,6 +225,7 @@ class XaiRealtimeAdapter:
             self._end_utterance()
             self.speech_end_ms = None
             self._await_first_audio = False
+            self._cancelled_response_id = None
         return out
 
     def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -228,6 +240,7 @@ class XaiRealtimeAdapter:
             return []
         t = event.get("type")
         if t == "vad.speech_end":
+            self._cancelled_response_id = None
             self._mark_speech_end()
             return []
         if t != "bargein" or self.utterance_id is None:
@@ -237,7 +250,9 @@ class XaiRealtimeAdapter:
             if not isinstance(target, str) or target.strip() != self.utterance_id:
                 self.stale_bargeins += 1
                 return []
+        self._cancelled_response_id = self.utterance_id
         self._end_utterance()
+        self.speech_end_ms = None
         self._await_first_audio = False
         self.bus_cancels += 1
         return [{"type": "response.cancel"}]

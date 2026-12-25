@@ -561,6 +561,20 @@ class FasterWhisperSTT(FrameProcessor):
             self._vad_seen = True
             self._in_speech = True
             self._turn_gen += 1
+            if self._spec is not None or self._jobs or self._commit > 0:
+                if self._spec is not None:
+                    self._retire(self._spec[2])
+                    self._spec = None
+                for job in self._jobs:
+                    self._retire(job)
+                self._jobs = []
+                if self._commit > 0:
+                    del self._buf[:self._commit]
+                    self._commit = 0
+                self._silent_ms = 0.0
+                self._voiced = False
+                self._voiced_ms = 0.0
+                self._skip_noted = False
             if self.trim_lead_silence and self._commit == 0 and not self._jobs and self._buf:
                 raw = bytes(self._buf)
                 trimmed = self._trim_lead_silence(raw, preroll_ms=500.0)
@@ -572,6 +586,19 @@ class FasterWhisperSTT(FrameProcessor):
         if isinstance(frame, InputAudioRawFrame):
             rate_i = _valid_sample_rate(getattr(frame, "sample_rate", None))
             if rate_i is not None:
+                if rate_i != self._rate and (self._buf or self._jobs or self._spec is not None):
+                    if self._spec is not None:
+                        self._retire(self._spec[2])
+                        self._spec = None
+                    for job in self._jobs:
+                        self._retire(job)
+                    self._jobs = []
+                    self._buf.clear()
+                    self._commit = 0
+                    self._silent_ms = 0.0
+                    self._voiced = False
+                    self._voiced_ms = 0.0
+                    self._skip_noted = False
                 self._rate = rate_i
             audio_bytes = _pcm16_bytes(getattr(frame, "audio", None))
             if not audio_bytes:

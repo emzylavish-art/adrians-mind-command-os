@@ -757,3 +757,58 @@ def test_cycle584_whisper_stt_cancel_buffer_cap_and_stale_prune():
         assert any(isinstance(f, CancelFrame) for f in pushed)
 
     asyncio.run(_run())
+
+def test_cycle612_whisper_stt_retires_stale_jobs_on_turn_start_rate_switch_and_reset():
+    import asyncio
+    from pipecat.frames.frames import (
+        CancelFrame,
+        InputAudioRawFrame,
+        VADUserStartedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from whisper_stt import FasterWhisperSTT
+
+    async def _run():
+        stt = FasterWhisperSTT(trim_lead_silence=False)
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = capture
+
+        # Seed stale prefix/spec jobs and committed offset from an aborted prior turn
+        stt._buf.extend(b"\x01\x00" * 1600)  # 3200 bytes
+        stt._commit = 1600
+        j1 = asyncio.create_task(asyncio.sleep(0, result="stale prefix"))
+        j2 = asyncio.create_task(asyncio.sleep(0, result="stale spec"))
+        stt._jobs.append(j1)
+        stt._spec = (1600, 3200, j2)
+
+        await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert stt._jobs == []
+        assert stt._spec is None
+        assert stt._commit == 0
+        assert len(stt._buf) == 1600  # committed prefix dropped, uncommitted preroll kept
+        assert stt._vad_seen is True
+
+        # Sample-rate switch mid-buffer drops incompatible prior-rate audio and jobs
+        j3 = asyncio.create_task(asyncio.sleep(0, result="old rate"))
+        stt._jobs.append(j3)
+        await stt.process_frame(
+            InputAudioRawFrame(audio=b"\x02\x00" * 160, sample_rate=8000, num_channels=1),
+            FrameDirection.DOWNSTREAM,
+        )
+        assert stt._rate == 8000
+        assert stt._jobs == []
+        assert len(stt._buf) == 320  # only the new 8 kHz frame
+
+        # CancelFrame / reset clears buffer & speech state while preserving _vad_seen topology flag
+        await stt.process_frame(CancelFrame(), FrameDirection.DOWNSTREAM)
+        assert stt._in_speech is False
+        assert stt._vad_seen is True
+        assert len(stt._buf) == 0
+
+        await asyncio.gather(j1, j2, j3)
+
+    asyncio.run(_run())
