@@ -16,7 +16,10 @@ export type LivePlayback = {
 
 function getSafeLocalStorage(): Pick<Storage, "getItem"> | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage;
+    if (typeof localStorage === "undefined" || !localStorage || typeof localStorage.getItem !== "function") {
+      return null;
+    }
+    return localStorage;
   } catch {
     /* Sandboxed iframes / strict privacy browsers can throw SecurityError on getter access */
     return null;
@@ -29,13 +32,17 @@ export function createLivePlayback(speaker?: LiveSpeakerGain): LivePlayback {
     speaker: sp,
     async playDeltaBase64(b64: string, sampleRate?: number) {
       if (typeof b64 !== "string" || !b64.trim()) return;
-      await sp.playPcm16Base64(b64, sampleRate);
+      const safeRate =
+        typeof sampleRate === "number" && Number.isFinite(sampleRate) && sampleRate > 0
+          ? sampleRate
+          : undefined;
+      await sp.playPcm16Base64(b64, safeRate);
     },
     interrupt() {
       sp.interrupt();
     },
     get isPlaying() {
-      return sp.isPlaying;
+      return Boolean(sp.isPlaying);
     },
     reset() {
       sp.interrupt();

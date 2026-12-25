@@ -6,6 +6,8 @@ import net from "node:net";
 import path from "node:path";
 import {
   VoiceTransportController,
+  createSafeVoiceSecretMinter,
+  resolveInitialLiveVoiceConfig,
   createSessionConfigCoordinator,
   isValidPipecatWireSampleRate,
   pipelineModeBadge,
@@ -8884,5 +8886,79 @@ describe("VoiceTransportController fallback & occupancy hygiene (cycle 620)", ()
     assert.equal(pipecatStartCount, 0, "wantActive must have been cleared when xai start finished inactive");
 
     ctrl.dispose();
+  });
+
+  it("hardens resolveInitialLiveVoiceConfig(null), hostile AbortSignal in minter & probe, and throwing WebSocket listeners (cycle 674)", async () => {
+    // resolveInitialLiveVoiceConfig tolerates null options
+    const cfg = resolveInitialLiveVoiceConfig(null as unknown as Record<string, never>, null);
+    assert.equal(cfg.pipelineMode, "xai_realtime");
+    assert.equal(cfg.wireSampleRate, 16_000);
+
+    // createSafeVoiceSecretMinter survives hostile AbortSignal getter even when fetchSecret rejects
+    const hostileSignal = {
+      get aborted() {
+        throw new Error("hostile aborted getter");
+      },
+      addEventListener() {
+        throw new Error("hostile addEventListener");
+      },
+      removeEventListener() {
+        throw new Error("hostile removeEventListener");
+      },
+    } as unknown as AbortSignal;
+    const minter = createSafeVoiceSecretMinter(async () => {
+      throw new Error("network down");
+    });
+    const mintRes = await minter(hostileSignal);
+    assert.equal(mintRes.ok, false);
+
+    // probePipecatWsHealth tolerates null options and non-function WebSocketImpl
+    const nonFnRes = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+      WebSocketImpl: {} as unknown as typeof WebSocket,
+    });
+    assert.equal(nonFnRes.ok, false);
+    assert.match(nonFnRes.error, /unavailable/i);
+
+    // probePipecatWsHealth resolves cleanly when addEventListener throws and cleans up
+    let closedCount = 0;
+    class BrokenListenerWs {
+      constructor(_url: string) {}
+      addEventListener() {
+        throw new Error("listener boom");
+      }
+      removeEventListener() {
+        throw new Error("remove boom");
+      }
+      close() {
+        closedCount += 1;
+      }
+    }
+    const listenerErr = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+      WebSocketImpl: BrokenListenerWs as unknown as typeof WebSocket,
+      signal: hostileSignal,
+    });
+    assert.equal(listenerErr.ok, false);
+    assert.match(listenerErr.error, /listener boom/);
+    assert.equal(closedCount, 1);
+
+    // probePipecatWsHealth resolves cleanly when removeEventListener throws on open
+    class HostileRemoveWs {
+      private openCb: (() => void) | null = null;
+      constructor(_url: string) {
+        queueMicrotask(() => this.openCb?.());
+      }
+      addEventListener(ev: string, cb: () => void) {
+        if (ev === "open") this.openCb = cb;
+      }
+      removeEventListener() {
+        throw new Error("removeEventListener boom");
+      }
+      close() {}
+    }
+    const okRes = await probePipecatWsHealth("ws://127.0.0.1:9999/ws", {
+      WebSocketImpl: HostileRemoveWs as unknown as typeof WebSocket,
+      signal: hostileSignal,
+    });
+    assert.equal(okRes.ok, true);
   });
 });

@@ -592,4 +592,96 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("hardens hostile navigator.mediaDevices, non-Promise AudioContext.close(), null options/handlers, bad audio buffers, and bufferToBase64 views (cycle 674)", async () => {
+    // bufferToBase64 handles null/invalid inputs and ArrayBufferView slices cleanly
+    assert.equal(bufferToBase64(null as unknown as ArrayBuffer), "");
+    assert.equal(bufferToBase64(new ArrayBuffer(0)), "");
+    const view = new Uint8Array([0, 65, 66, 67, 0]).subarray(1, 4);
+    assert.equal(bufferToBase64(view as unknown as ArrayBuffer), btoa("ABC"));
+
+    // Constructor tolerates null handlers/options and non-function getUserMediaImpl
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      get() {
+        return {
+          get mediaDevices() {
+            throw new Error("SecurityError: mediaDevices blocked");
+          },
+        };
+      },
+    });
+    try {
+      const micHostile = new LiveMicStream(
+        null as unknown as Record<string, never>,
+        { getUserMediaImpl: "not-a-fn" as unknown as typeof navigator.mediaDevices.getUserMedia },
+      );
+      await assert.rejects(() => micHostile.start(), /No microphone API/);
+    } finally {
+      if (origNavDesc) {
+        Object.defineProperty(globalThis, "navigator", origNavDesc);
+      } else {
+        delete (globalThis as Record<string, unknown>).navigator;
+      }
+    }
+
+    // Survives non-Promise AudioContext.close(), hostile sampleRate getter, and throwing getChannelData(0)
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let capturedProc: { onaudioprocess: ((ev: unknown) => void) | null } | null = null;
+    let closeCalls = 0;
+    class SyncCloseCtx {
+      state = "running";
+      destination = {};
+      get sampleRate() {
+        throw new Error("hostile sampleRate");
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        capturedProc = { onaudioprocess: null };
+        return Object.assign(capturedProc, { connect() {}, disconnect() {} });
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      close() {
+        closeCalls += 1;
+        return undefined; // non-Promise mock
+      }
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = SyncCloseCtx;
+    try {
+      const pcmChunks: ArrayBuffer[] = [];
+      const mic = new LiveMicStream(
+        { onPcm16: (pcm) => pcmChunks.push(pcm) },
+        { getUserMediaImpl: async () => makeFakeStream(makeFakeTrack()) },
+      );
+      await mic.start();
+      assert.ok(capturedProc?.onaudioprocess);
+      // Hostile/empty audio buffer event should not throw
+      capturedProc!.onaudioprocess!({
+        inputBuffer: {
+          getChannelData() {
+            throw new Error("bad buffer");
+          },
+        },
+      });
+      // Valid audio buffer with hostile ctx.sampleRate falls back cleanly to targetSampleRate
+      capturedProc!.onaudioprocess!({
+        inputBuffer: {
+          getChannelData() {
+            return new Float32Array([0.25, -0.25, 0.5, -0.5]);
+          },
+        },
+      });
+      assert.equal(pcmChunks.length, 1);
+      assert.equal(pcmChunks[0]!.byteLength, 8);
+      mic.stop();
+      assert.equal(closeCalls, 1);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

@@ -84,4 +84,43 @@ describe("voice-live playback", () => {
       }
     }
   });
+
+  it("sanitizes invalid sampleRate, coerces isPlaying to boolean, and ignores malformed localStorage (cycle 674)", async () => {
+    const receivedRates: Array<number | undefined> = [];
+    const fakeSpeaker = {
+      isPlaying: 1 as unknown as boolean,
+      async playPcm16Base64(_b64: string, sampleRate?: number) {
+        receivedRates.push(sampleRate);
+      },
+      interrupt() {},
+      dispose() {},
+    } as unknown as LiveSpeakerGain;
+
+    const pb = createLivePlayback(fakeSpeaker);
+    assert.strictEqual(pb.isPlaying, true);
+
+    await pb.playDeltaBase64("AAAA", Number.NaN);
+    await pb.playDeltaBase64("BBBB", -16000);
+    await pb.playDeltaBase64("CCCC", Number.POSITIVE_INFINITY);
+    await pb.playDeltaBase64("DDDD", "16000" as unknown as number);
+    await pb.playDeltaBase64("EEEE", 24000);
+    assert.deepEqual(receivedRates, [undefined, undefined, undefined, undefined, 24000]);
+
+    const desc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: "not-a-function" },
+    });
+    try {
+      const pb2 = createLivePlayback();
+      assert.strictEqual(pb2.isPlaying, false);
+      pb2.dispose?.();
+    } finally {
+      if (desc) {
+        Object.defineProperty(globalThis, "localStorage", desc);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
+  });
 });

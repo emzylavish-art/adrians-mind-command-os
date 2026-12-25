@@ -33,10 +33,32 @@ let transportOccupancyOwnerSeq = 0;
 
 function getSafeLocalStorage(): Storage | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage;
+    if (typeof localStorage === "undefined" || !localStorage || typeof localStorage.getItem !== "function") {
+      return null;
+    }
+    return localStorage;
   } catch {
     return null;
   }
+}
+
+function safeIsSignalAborted(signal?: AbortSignal | null): boolean {
+  try {
+    return Boolean(signal?.aborted);
+  } catch {
+    return false;
+  }
+}
+
+function safeErrorMessage(caught: unknown, fallback: string): string {
+  try {
+    if (caught instanceof Error && typeof caught.message === "string" && caught.message.trim()) {
+      return caught.message;
+    }
+  } catch {
+    /* ignore hostile Error getters */
+  }
+  return fallback;
 }
 
 export const PIPELINE_MODE_STORAGE_KEY = "amcos.voice.pipeline.mode.v1";
@@ -181,14 +203,15 @@ export function resolveInitialLiveVoiceConfig(
   pipecatWsUrl: string;
   wireSampleRate: PipecatWireSampleRate;
 } {
+  const opts = options && typeof options === "object" ? options : {};
   const storedMode = readStoredPipelineMode(storage);
   const storedWsUrl = readStoredPipecatWsUrl(storage);
   const storedRate = readStoredPipecatWireSampleRate(storage);
   return {
-    pipelineMode: isValidPipelineMode(options.pipelineMode) ? options.pipelineMode : storedMode,
-    pipecatWsUrl: sanitizePipecatWsUrl(options.pipecatWsUrl, storedWsUrl),
-    wireSampleRate: isValidPipecatWireSampleRate(options.wireSampleRate)
-      ? options.wireSampleRate
+    pipelineMode: isValidPipelineMode(opts.pipelineMode) ? opts.pipelineMode : storedMode,
+    pipecatWsUrl: sanitizePipecatWsUrl(opts.pipecatWsUrl, storedWsUrl),
+    wireSampleRate: isValidPipecatWireSampleRate(opts.wireSampleRate)
+      ? opts.wireSampleRate
       : storedRate,
   };
 }
@@ -198,9 +221,9 @@ export function createSafeVoiceSecretMinter(
 ): LiveSessionDeps["mintSecret"] {
   return async (signal?: AbortSignal): Promise<MintSecretResult> => {
     try {
-      if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
+      if (safeIsSignalAborted(signal)) return { ok: false, error: "Voice start canceled." };
       const secret = await fetchSecret();
-      if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
+      if (safeIsSignalAborted(signal)) return { ok: false, error: "Voice start canceled." };
       if (!secret || typeof secret !== "object" || Array.isArray(secret) || !("ok" in secret)) {
         return { ok: false, error: formatVoiceClientError(secret) };
       }
@@ -220,7 +243,7 @@ export function createSafeVoiceSecretMinter(
           : 0;
       return { ok: true, value, expiresAt };
     } catch (caught) {
-      if (signal?.aborted) return { ok: false, error: "Voice start canceled." };
+      if (safeIsSignalAborted(signal)) return { ok: false, error: "Voice start canceled." };
       return { ok: false, error: formatVoiceClientError(caught) };
     }
   };
@@ -295,10 +318,11 @@ export async function probePipecatWsHealth(
     return { ok: false, url: trimmed, latencyMs: 0, error: "Invalid WebSocket URL." };
   }
 
+  const opts = options && typeof options === "object" ? options : {};
   const WsCtor =
-    options.WebSocketImpl ??
+    opts.WebSocketImpl ??
     (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
-  if (!WsCtor) {
+  if (typeof WsCtor !== "function") {
     return {
       ok: false,
       url: trimmed,
@@ -307,8 +331,8 @@ export async function probePipecatWsHealth(
     };
   }
 
-  const callerSignal = options.signal;
-  if (callerSignal?.aborted) {
+  const callerSignal = opts.signal;
+  if (safeIsSignalAborted(callerSignal)) {
     return {
       ok: false,
       url: trimmed,
@@ -317,10 +341,10 @@ export async function probePipecatWsHealth(
     };
   }
 
-  const rawTimeout = options.timeoutMs;
+  const rawTimeout = opts.timeoutMs;
   const timeoutMs =
     typeof rawTimeout === "number" && Number.isFinite(rawTimeout)
-      ? Math.max(200, rawTimeout)
+      ? Math.min(2_147_483_647, Math.max(200, rawTimeout))
       : 3_000;
   const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   const elapsed = () =>
@@ -342,13 +366,21 @@ export async function probePipecatWsHealth(
       settled = true;
       clearTimeout(timer);
       if (callerSignal && onAbort) {
-        callerSignal.removeEventListener("abort", onAbort);
+        try {
+          callerSignal.removeEventListener?.("abort", onAbort);
+        } catch {
+          /* ignore */
+        }
         onAbort = null;
       }
       if (ws && typeof ws.removeEventListener === "function") {
-        if (onOpen) ws.removeEventListener("open", onOpen);
-        if (onError) ws.removeEventListener("error", onError);
-        if (onClose) ws.removeEventListener("close", onClose);
+        try {
+          if (onOpen) ws.removeEventListener("open", onOpen);
+          if (onError) ws.removeEventListener("error", onError);
+          if (onClose) ws.removeEventListener("close", onClose);
+        } catch {
+          /* ignore */
+        }
       }
       onOpen = null;
       onError = null;
@@ -377,7 +409,7 @@ export async function probePipecatWsHealth(
         ok: false,
         url: trimmed,
         latencyMs: elapsed(),
-        error: caught instanceof Error ? caught.message : "Failed to construct WebSocket.",
+        error: safeErrorMessage(caught, "Failed to construct WebSocket."),
       });
       return;
     }
@@ -407,17 +439,41 @@ export async function probePipecatWsHealth(
     };
 
     onClose = (ev) => {
+      let code = 1006;
+      try {
+        const rawCode = ev?.code;
+        if (typeof rawCode === "number" && Number.isFinite(rawCode) && rawCode > 0) {
+          code = rawCode;
+        }
+      } catch {
+        code = 1006;
+      }
       finish({
         ok: false,
         url: trimmed,
         latencyMs: elapsed(),
-        error: `Closed before open (code ${ev.code || 1006})`,
+        error: `Closed before open (code ${code})`,
       });
     };
 
-    ws.addEventListener("open", onOpen);
-    ws.addEventListener("error", onError);
-    ws.addEventListener("close", onClose);
+    try {
+      ws.addEventListener("open", onOpen);
+      ws.addEventListener("error", onError);
+      ws.addEventListener("close", onClose);
+    } catch (caught) {
+      try {
+        ws?.close();
+      } catch {
+        /* ignore */
+      }
+      finish({
+        ok: false,
+        url: trimmed,
+        latencyMs: elapsed(),
+        error: safeErrorMessage(caught, "Failed to attach WebSocket listeners."),
+      });
+      return;
+    }
 
     if (callerSignal) {
       onAbort = () => {
@@ -433,7 +489,11 @@ export async function probePipecatWsHealth(
           error: "Health check canceled.",
         });
       };
-      callerSignal.addEventListener("abort", onAbort, { once: true });
+      try {
+        callerSignal.addEventListener?.("abort", onAbort, { once: true });
+      } catch {
+        onAbort = null;
+      }
     }
   });
 }

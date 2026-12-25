@@ -55,12 +55,39 @@ function downsample(input: Float32Array, fromRate: number, toRate: number): Floa
   return out;
 }
 
-function stopMediaTracks(media: MediaStream | null | undefined) {
-  if (!media) return;
+function safeGetDefaultGetUserMedia(): typeof navigator.mediaDevices.getUserMedia | undefined {
   try {
-    for (const track of media.getTracks()) {
+    if (typeof navigator === "undefined") return undefined;
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") return undefined;
+    return mediaDevices.getUserMedia.bind(mediaDevices);
+  } catch {
+    return undefined;
+  }
+}
+
+function safeCloseAudioContext(ctx: AudioContext | null | undefined): void {
+  if (!ctx) return;
+  try {
+    if (ctx.state === "closed") return;
+    const res = ctx.close();
+    if (res && typeof (res as Promise<unknown>).catch === "function") {
+      void (res as Promise<unknown>).catch(() => undefined);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function stopMediaTracks(media: MediaStream | null | undefined) {
+  if (!media || typeof media !== "object") return;
+  try {
+    if (typeof media.getTracks !== "function") return;
+    const tracks = media.getTracks();
+    if (!tracks || typeof tracks[Symbol.iterator] !== "function") return;
+    for (const track of tracks) {
       try {
-        track.stop();
+        track?.stop?.();
       } catch {
         /* ignore */
       }
@@ -89,9 +116,11 @@ export class LiveMicStream {
   static readonly MAX_APPENDED_BYTES_HINT = 24_000 * 2 * 60; // ~1 min of pcm16 — reset counter only
 
   constructor(handlers: MicStreamHandlers = {}, options: MicStreamOptions = {}) {
-    this.handlers = handlers;
-    this.sampleRate = normalizeMicSampleRate(options.sampleRate, 24_000);
-    this.getUserMediaImpl = options.getUserMediaImpl;
+    this.handlers = handlers && typeof handlers === "object" ? handlers : {};
+    const safeOptions = options && typeof options === "object" ? options : {};
+    this.sampleRate = normalizeMicSampleRate(safeOptions.sampleRate, 24_000);
+    this.getUserMediaImpl =
+      typeof safeOptions.getUserMediaImpl === "function" ? safeOptions.getUserMediaImpl : undefined;
   }
 
   get isRunning() {
@@ -131,9 +160,7 @@ export class LiveMicStream {
   }
 
   private async startInternal(myGen: number): Promise<void> {
-    const gum =
-      this.getUserMediaImpl ??
-      (typeof navigator !== "undefined" ? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices) : undefined);
+    const gum = this.getUserMediaImpl ?? safeGetDefaultGetUserMedia();
     if (!gum) {
       const err = Object.assign(new Error("No microphone API in this environment."), { name: "NotFoundError" });
       if (this.runGen === myGen) {
@@ -179,8 +206,12 @@ export class LiveMicStream {
     const trackCleanups: Array<() => void> = [];
 
     try {
-      const tracks = typeof media.getTracks === "function" ? media.getTracks() : [];
-      if (tracks.length > 0 && tracks.every((t) => t.readyState === "ended")) {
+      if (!media || typeof media !== "object") {
+        throw Object.assign(new Error("Microphone stream unavailable."), { name: "NotReadableError" });
+      }
+      const rawTracks = typeof media.getTracks === "function" ? media.getTracks() : [];
+      const tracks = Array.isArray(rawTracks) ? rawTracks : [];
+      if (tracks.length > 0 && tracks.every((t) => t?.readyState === "ended")) {
         throw Object.assign(new Error("Microphone track already ended."), { name: "NotReadableError" });
       }
 
@@ -200,11 +231,11 @@ export class LiveMicStream {
       // Cancelled via stop() while AudioContext.resume() was pending.
       if (this.runGen !== myGen) {
         stopMediaTracks(media);
-        if (ctx.state !== "closed") void ctx.close().catch(() => undefined);
+        safeCloseAudioContext(ctx);
         return;
       }
 
-      if (tracks.length > 0 && tracks.every((t) => t.readyState === "ended")) {
+      if (tracks.length > 0 && tracks.every((t) => t?.readyState === "ended")) {
         throw Object.assign(new Error("Microphone track ended before capture started."), { name: "NotReadableError" });
       }
 
@@ -213,7 +244,14 @@ export class LiveMicStream {
       processor = ctx.createScriptProcessor(4096, 1, 1);
       processor.onaudioprocess = (ev) => {
         if (!this.running || this.runGen !== myGen) return;
-        const input = ev.inputBuffer.getChannelData(0);
+        let input: Float32Array;
+        try {
+          const ch = ev?.inputBuffer?.getChannelData?.(0);
+          if (!ch || ch.length === 0) return;
+          input = ch;
+        } catch {
+          return;
+        }
         const level = rmsFromFloatSamples(input);
         try {
           this.handlers.onLevel?.(level);
@@ -221,7 +259,15 @@ export class LiveMicStream {
           /* ignore */
         }
         if (!this.running || this.runGen !== myGen || this.muted) return;
-        const fromRate = this.audioCtx?.sampleRate ?? this.sampleRate;
+        let fromRate = this.sampleRate;
+        try {
+          const rawRate = this.audioCtx?.sampleRate;
+          if (typeof rawRate === "number" && Number.isFinite(rawRate) && rawRate > 0) {
+            fromRate = rawRate;
+          }
+        } catch {
+          fromRate = this.sampleRate;
+        }
         const down = downsample(input, fromRate, this.sampleRate);
         if (down.length === 0) return;
         const pcm = floatTo16BitPCM(down);
@@ -253,7 +299,7 @@ export class LiveMicStream {
         }
       };
       for (const track of tracks) {
-        if (typeof track.addEventListener === "function") {
+        if (track && typeof track.addEventListener === "function") {
           track.addEventListener("ended", onTrackEnded);
           trackCleanups.push(() => {
             try {
@@ -297,9 +343,7 @@ export class LiveMicStream {
         }
       }
       stopMediaTracks(media);
-      if (ctx && ctx.state !== "closed") {
-        void ctx.close().catch(() => undefined);
-      }
+      safeCloseAudioContext(ctx);
       if (this.runGen === myGen) {
         try {
           this.handlers.onError?.(err);
@@ -350,9 +394,7 @@ export class LiveMicStream {
     this.media = null;
     const ctx = this.audioCtx;
     this.audioCtx = null;
-    if (ctx && ctx.state !== "closed") {
-      void ctx.close().catch(() => undefined);
-    }
+    safeCloseAudioContext(ctx);
     try {
       this.handlers.onLevel?.(0);
     } catch {
@@ -362,7 +404,15 @@ export class LiveMicStream {
 }
 
 export function bufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+  let bytes: Uint8Array;
+  if (buffer instanceof ArrayBuffer) {
+    bytes = new Uint8Array(buffer);
+  } else if (ArrayBuffer.isView(buffer)) {
+    bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  } else {
+    return "";
+  }
+  if (bytes.length === 0) return "";
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
