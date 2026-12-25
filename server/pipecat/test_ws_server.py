@@ -4383,3 +4383,102 @@ def test_cycle642_ws_server_resample_clock_and_forwarder_direction_guards():
         assert msgs == [{"type": "pipeline.mode", "mode": "pipecat"}]
 
     asyncio.run(_run())
+
+def test_cycle676_ws_server_lifecycle_callback_and_validation_guards(monkeypatch):
+    import ws_server
+    from pipecat.frames.frames import (
+        InterruptionFrame,
+        OutputAudioRawFrame,
+        TTSStartedFrame,
+        VADUserStartedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import (
+        AcousticBargeIn,
+        BotSpeechMonitor,
+        RawPcmSpeakSerializer,
+        SpeakStateForwarder,
+        apply_hands_free_echo_defaults,
+        build_ws_transport,
+    )
+
+    # 1. _safe_clock must survive arbitrary RuntimeError from a custom clock
+    def _boom_clock():
+        raise RuntimeError("clock broke")
+
+    mon = BotSpeechMonitor(clock=_boom_clock)
+    assert mon.on_frame(TTSStartedFrame()) is True
+    mon.on_wire_audio_out(640, 16000)
+    assert mon.speaking is True
+
+    # 2. build_ws_transport strips whitespace around host
+    transport = build_ws_transport(host="  127.0.0.1  ", port=0)
+    assert transport._host == "127.0.0.1"
+
+    # 3. apply_hands_free_echo_defaults rejects non-mapping env cleanly
+    for bad_env in ("not-a-dict", 123, ["a"]):
+        try:
+            apply_hands_free_echo_defaults(bad_env)  # type: ignore[arg-type]
+            raise AssertionError(f"expected TypeError for env={bad_env!r}")
+        except TypeError:
+            pass
+
+    # 4. RawPcmSpeakSerializer tolerates non-callable callback attributes without TypeError
+    async def _run_serializer_and_epoch_guards():
+        ser = RawPcmSpeakSerializer(input_sample_rate=16000, output_sample_rate=16000)
+        ser.on_audio_out = "not-callable"  # type: ignore[assignment]
+        ser.on_interruption = 123  # type: ignore[assignment]
+        ser.on_wire_config = []  # type: ignore[assignment]
+        ser.get_mode = {}  # type: ignore[assignment]
+
+        out = await ser.serialize(OutputAudioRawFrame(audio=b"\x01\x00" * 8, sample_rate=16000, num_channels=1))
+        assert out == b"\x01\x00" * 8
+        inter_json = await ser.serialize(InterruptionFrame())
+        assert isinstance(inter_json, str) and '"interrupted"' in inter_json
+        mode_frame = await ser.deserialize('{"type": "pipeline.mode", "mode": "whisper_loop"}')
+        assert isinstance(mode_frame, InterruptionFrame)
+        wire_frame = await ser.deserialize('{"type": "wire.config", "sample_rate": 8000}')
+        assert wire_frame is not None
+
+        # 5. Failing get_session_epoch must not crash SpeakStateForwarder or AcousticBargeIn
+        def _bad_epoch():
+            raise RuntimeError("epoch unavailable")
+
+        fwd = SpeakStateForwarder(get_session_epoch=_bad_epoch)
+        msg_frame = fwd._make_msg_frame({"type": "pipeline.mode", "mode": "pipecat"})
+        assert "session_epoch" not in msg_frame.metadata
+
+        mon2 = BotSpeechMonitor()
+        mon2.speaking = True
+        bi = AcousticBargeIn(mon2, get_session_epoch=_bad_epoch)
+        pushed = []
+
+        async def _cap(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        bi.push_frame = _cap  # type: ignore[method-assign]
+        await bi.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        assert bi.bargeins == 1
+        assert any(isinstance(f, InterruptionFrame) and "session_epoch" not in f.metadata for f in pushed)
+
+    asyncio.run(_run_serializer_and_epoch_guards())
+
+    # 6. run_ws_server validates host/port/mode/wire_sample_rate BEFORE preloading local models
+    preload_called = []
+    monkeypatch.setattr(ws_server, "preload_ws_local_models", lambda **kw: preload_called.append(kw))
+
+    for bad_kwargs in (
+        {"host": "   "},
+        {"port": -1},
+        {"port": 70000},
+        {"port": True},
+        {"mode": "bogus"},
+        {"wire_sample_rate": 0},
+        {"wire_sample_rate": False},
+    ):
+        try:
+            asyncio.run(ws_server.run_ws_server(use_real_local=True, preload=True, **bad_kwargs))
+            raise AssertionError(f"expected ValueError for {bad_kwargs!r}")
+        except ValueError:
+            pass
+    assert preload_called == []

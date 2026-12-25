@@ -32,6 +32,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from collections.abc import MutableMapping
 from typing import Any, Callable, List
 
 import numpy as np
@@ -154,7 +155,7 @@ def _parse_pos_finite_float_env(name: str, default: float) -> float:
 def _safe_clock(clock: Callable[[], float]) -> float:
     try:
         raw = clock()
-    except (TypeError, ValueError, OverflowError):
+    except Exception:
         return time.monotonic()
     val = _to_finite_float(raw)
     return val if val is not None else time.monotonic()
@@ -275,7 +276,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 wire_raw = resample_pcm16_mono(raw, frame_sr, self.output_sample_rate)
                 if not wire_raw:
                     return None
-            if self.on_audio_out is not None:
+            if callable(self.on_audio_out):
                 if wire_raw is not raw and self.output_sample_rate:
                     # Feed EchoCancelIn's PlaybackRef the bandlimited wire-equivalent waveform
                     # (matching deserialize's wire->pipeline resample) so narrowband 8 kHz echo
@@ -289,7 +290,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     self.on_audio_out(raw, frame_sr)
             return wire_raw
         if isinstance(frame, InterruptionFrame):
-            if self.on_interruption is not None:
+            if callable(self.on_interruption):
                 self.on_interruption()
             meta = getattr(frame, "metadata", None)
             src = meta.get("source") if isinstance(meta, dict) else None
@@ -373,16 +374,16 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 new_mode = msg.get("mode")
                 if not isinstance(new_mode, str) or new_mode not in PIPELINE_MODES:
                     return None
+                current_mode = self.get_mode() if callable(self.get_mode) else None
                 if (
                     self._pending_mode is not None
-                    and self.get_mode is not None
-                    and self.get_mode() == self._pending_mode
+                    and current_mode == self._pending_mode
                 ):
                     self._pending_mode = None
                 effective_mode = (
                     self._pending_mode
                     if self._pending_mode is not None
-                    else (self.get_mode() if self.get_mode is not None else None)
+                    else current_mode
                 )
                 if effective_mode is not None and new_mode == effective_mode:
                     return None
@@ -404,7 +405,7 @@ class RawPcmSpeakSerializer(FrameSerializer):
                 changed = (self.input_sample_rate != sr) or (effective_out_sr != sr)
                 self.input_sample_rate = sr
                 self.output_sample_rate = sr
-                if changed and self.on_wire_config is not None:
+                if changed and callable(self.on_wire_config):
                     self.on_wire_config(sr)
                 wire_frame = OutputTransportMessageUrgentFrame(
                     message={"type": "wire.config", "sample_rate": sr}
@@ -481,8 +482,11 @@ class SpeakStateForwarder(FrameProcessor):
 
     def _make_msg_frame(self, ev: dict[str, Any]) -> OutputTransportMessageUrgentFrame:
         frame = OutputTransportMessageUrgentFrame(message=ev)
-        if self._get_session_epoch is not None:
-            epoch = self._get_session_epoch()
+        if callable(self._get_session_epoch):
+            try:
+                epoch = self._get_session_epoch()
+            except Exception:
+                epoch = None
             if isinstance(epoch, int) and not isinstance(epoch, bool):
                 frame.metadata["session_epoch"] = epoch
         return frame
@@ -692,8 +696,11 @@ class AcousticBargeIn(FrameProcessor):
     def _make_acoustic_interruption(self) -> InterruptionFrame:
         inter = InterruptionFrame()
         inter.metadata["source"] = "acoustic"
-        if self._get_session_epoch is not None:
-            epoch = self._get_session_epoch()
+        if callable(self._get_session_epoch):
+            try:
+                epoch = self._get_session_epoch()
+            except Exception:
+                epoch = None
             if isinstance(epoch, int) and not isinstance(epoch, bool):
                 inter.metadata["session_epoch"] = epoch
         return inter
@@ -776,6 +783,7 @@ def build_ws_transport(
 ) -> SingleClientWebsocketServerTransport:
     if not isinstance(host, str) or not host.strip():
         raise ValueError(f"host must be a non-empty str, got {host!r}")
+    host = host.strip()
     if isinstance(port, bool) or not isinstance(port, int) or not (0 <= port <= 65535):
         raise ValueError(f"port must be an int in 0..65535, got {port!r}")
     serializer = RawPcmSpeakSerializer(
@@ -827,8 +835,10 @@ HANDS_FREE_ECHO_DEFAULTS: dict[str, str] = {
 }
 
 
-def apply_hands_free_echo_defaults(env: dict[str, str] | None = None) -> dict[str, str]:
+def apply_hands_free_echo_defaults(env: MutableMapping[str, str] | None = None) -> dict[str, str]:
     """Populate missing VS_ECHO_* keys with verified hands-free MDF defaults without overwriting overrides."""
+    if env is not None and not isinstance(env, MutableMapping):
+        raise TypeError(f"env must be a mutable mapping or None, got {type(env).__name__}")
     target = os.environ if env is None else env
     applied: dict[str, str] = {}
     for k, v in HANDS_FREE_ECHO_DEFAULTS.items():
@@ -1211,6 +1221,14 @@ async def run_ws_server(
     preload: bool = True,
     warmup: bool = True,
 ) -> None:
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError(f"host must be a non-empty str, got {host!r}")
+    if isinstance(port, bool) or not isinstance(port, int) or not (0 <= port <= 65535):
+        raise ValueError(f"port must be an int in 0..65535, got {port!r}")
+    if not isinstance(mode, str) or mode not in PIPELINE_MODES:
+        raise ValueError(f"unknown pipeline.mode {mode!r}")
+    if not _is_pos_int(wire_sample_rate):
+        raise ValueError(f"wire_sample_rate must be a positive int, got {wire_sample_rate!r}")
     if use_real_local and preload:
         await asyncio.to_thread(preload_ws_local_models, parallel=True, warmup=warmup)
     _transport, _pipeline, worker = build_ws_worker(

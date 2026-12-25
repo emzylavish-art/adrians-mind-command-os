@@ -5121,3 +5121,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts src/lib/mind/voice-live/pipecat-session.test.ts src/lib/mind/voice-live/use-live-voice-session.test.ts`: **65 passed** (0 failures, 0 skips, 12554.46 ms).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 405.0 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.0 ms).
 - **Honest scope note**: Cycle 675 verification ran locally on Node/TypeScript unit tests and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 47.3% < 90%; not pushed).
+### Cycle 676 — Harden Pipecat WebSocket Server Lifecycle, Callback & Validation Guards (2026-12-25)
+- **Changes**:
+  - **WebSocket server (`server/pipecat/ws_server.py`)**:
+    - Broadened `_safe_clock()` to catch any `Exception` (matching `speak_state_bridge.py`) so a custom clock raising `RuntimeError` or another exception falls back to `time.monotonic()` instead of crashing `BotSpeechMonitor`.
+    - Hardened `RawPcmSpeakSerializer.serialize()` and `deserialize()` to check `callable(...)` on `on_audio_out`, `on_interruption`, `on_wire_config`, and `get_mode` so misconfigured non-callable attributes cannot raise `TypeError` mid-frame.
+    - Guarded `self._get_session_epoch()` inside `try/except Exception` in both `SpeakStateForwarder._make_msg_frame()` and `AcousticBargeIn._make_acoustic_interruption()` so a failing epoch getter cannot crash outbound Speak State forwarding or hands-free acoustic barge-in.
+    - Stripped validated `host` (`host = host.strip()`) in `build_ws_transport()` so leading/trailing whitespace cannot cause socket bind failures.
+    - Validated `env` against `collections.abc.MutableMapping` (or `None`) in `apply_hands_free_echo_defaults()`.
+    - Added fail-fast validation of `host`, `port`, `mode`, and `wire_sample_rate` in `run_ws_server()` *before* calling `preload_ws_local_models()` so invalid server arguments fail immediately without wasting seconds loading local Whisper/LLM/Piper models.
+- **Tests & verification**:
+  - Added `test_cycle676_ws_server_lifecycle_callback_and_validation_guards` in `server/pipecat/test_ws_server.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/pipecat/test_ws_server.py`: **62 passed** (0 failures, 47.66 s).
+  - `server/pipecat/.venv/bin/python -m pytest -q server/pipecat/test_bus_bargein.py server/pipecat/test_pipecat_streaming.py`: **17 passed** (0 failures, 0.93 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 399.7 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.1 ms).
+- **Honest scope note**: Cycle 676 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 47.6% < 90%; not pushed).
