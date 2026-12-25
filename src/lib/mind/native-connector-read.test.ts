@@ -153,7 +153,7 @@ test("a caller abort during an admitted native read releases the half-open trial
 
 test("a local dispatch callback throw is not an upstream outage and sends nothing", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
-  let clock = 25_000_000;
+  const clock = 25_000_000;
   const circuits = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 5_000 });
   const key = "owner:" + owner + ":oauth:google_drive";
   const grant = fixture("google_drive", "https://www.googleapis.com/auth/drive.readonly");

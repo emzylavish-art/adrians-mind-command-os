@@ -465,7 +465,7 @@ describe("a non-retryable refusal never clears an open outage pause", () => {
   });
 
   it("a closed breaker still clears its failure streak on a non-retryable refusal", () => {
-    let now = 0;
+    const now = 0;
     const registry = new CircuitRegistry({ now: () => now, failureThreshold: 3, cooldownMs: 5_000 });
     registry.failure("dest-closed", { status: 503 });
     registry.failure("dest-closed", { status: 503 });
@@ -478,7 +478,7 @@ describe("a non-retryable refusal never clears an open outage pause", () => {
 
 describe("collectProcessWideIntegrationCircuits", () => {
   it("reports open ownerless integration breakers and skips owner, catalogue and named keys", () => {
-    let clock = 9_000_000;
+    const clock = 9_000_000;
     const registry = new CircuitRegistry({ now: () => clock, failureThreshold: 1, cooldownMs: 60_000 });
     registry.failure("oauth-exchange:gmail", { status: 503 });
     registry.failure("oauth-register:hyperbrowser", { status: 429 });

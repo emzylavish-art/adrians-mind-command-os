@@ -43,7 +43,7 @@ import { skillReceiptSummary } from "@/lib/mind/skill-activation";
 
 import { BrowserDictationControl, VoiceModeButton, ComposerEffortControl, ModelTierPicker, ProviderPicker } from "./chat-controls";
 
-import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
+import { stamp, LONG_TEXT_PASTE_THRESHOLD, toolActivityLabel, useChatReplyCopy, ChatMessageSearch, useChatSearchNavigation, ChatToolActivity, ToolArguments, ChatRetryReview, ChatTranscriptReview, type RetryReviewTarget } from "./chat-presentation";
 import { ConversationComparison, ConversationStyleSettings, StagedTextActions, NotionPreviewPanel, ChatRailStatusDetails, ChatConnectionsRail } from "./conversation-comparison";
 import { ConversationStylePicker } from "./conversation-style-picker";
 export { StagedTextActions, NotionPreviewPanel };
@@ -195,6 +195,8 @@ export function ChatPane({
   onDoctor,
   providerChoices: choices,
   providerChoice,
+  selectedTool,
+  toolRunning,
   activeModelLabel = "",
   onProvider,
   modelTier,
@@ -342,6 +344,8 @@ export function ChatPane({
   onDoctor: () => void;
   providerChoices: { id: string; label: string; enabled: boolean; reason: string }[];
   providerChoice: string;
+  selectedTool?: { inputSchema?: unknown; readOnly: boolean | null };
+  toolRunning?: boolean;
   activeModelLabel?: string;
   onProvider: (id: string) => void;
   modelTier: ModelTier;
@@ -871,6 +875,7 @@ export function ChatPane({
               <button type="button" className="chat-pill min-h-11 border border-line px-3 text-sm" data-testid="stop-reply" onClick={onStop}>Stop this reply</button>
             </div>
           )}
+          {selectedTool && <ToolArguments schema={selectedTool.inputSchema} running={toolRunning} draft={draft} onEmpty={() => setDraft("{}")} />}
           {notice && (cue.length > 0 || notice.startsWith("This draft is available in this tab only.") || notice.startsWith("The previous command is still being checked.")) && (
             <p className="mb-2 px-2 text-sm text-muted" role="status" data-testid="cue-notice">{notice}</p>
           )}
@@ -901,7 +906,7 @@ export function ChatPane({
               const pasted = event.clipboardData?.getData("text/plain") ?? "";
               if (pasted.length > LONG_TEXT_PASTE_THRESHOLD && onCaptureLongTextPaste(pasted)) event.preventDefault();
             }}
-            placeholder={`Message (${active?.botTier ?? modelTier})...`}
+            placeholder={selectedTool ? "Tool arguments in JSON" : `Message (${active?.botTier ?? modelTier})...`}
             aria-label="Message"
             rows={3}
             className="input-glow min-h-11 w-full resize-none rounded-xl bg-transparent px-1 text-sm outline-none"

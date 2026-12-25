@@ -565,7 +565,7 @@ for (const target of [1, 2] as const) {
 test("an open provider breaker refuses the agent round before any fetch and settles it as not_sent", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   const id = await owner();
-  let now = NOW;
+  const now = NOW;
   const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
   const circuitKey = `owner:${id}:grok`;
   circuits.failure(circuitKey, { status: 503 });
@@ -611,7 +611,7 @@ test("saved-BYOK agent rounds share the owner custom breaker with chat", () => {
 test("a local agent dispatch callback throw is not an upstream outage and sends nothing", async () => {
   const { CircuitRegistry } = await import("./integration-resilience.ts");
   const id = await owner();
-  let now = NOW;
+  const now = NOW;
   const circuits = new CircuitRegistry({ now: () => now, failureThreshold: 1, cooldownMs: 5_000 });
   const circuitKey = `owner:${id}:grok`;
   let fetches = 0;

@@ -284,7 +284,7 @@ export function serviceCapabilities(rows: { id: string; label: string; connected
 }
 
 export function mcpToolCallText(choice: string, text: string): { ok: true; text: string; serverId: string; tool: string } | { ok: false; error: string } {
-  const match = /^mcp:([0-9a-f-]{36}):([^:]{1,240})$/i.exec(choice);
+  const match = /^mcp:((?:oauth-(?:vercel|hyperbrowser)-)?[0-9a-f-]{36}):([^:]{1,240})$/i.exec(choice);
   if (!match) return { ok: false, error: "That is not a discovered MCP tool. Nothing was called." };
   let name = "";
   try { name = decodeURIComponent(match[2]); } catch { return { ok: false, error: "That tool name could not be read. Nothing was called." }; }

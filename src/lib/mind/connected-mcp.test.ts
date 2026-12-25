@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { connectedMcpPublic, listConnectedMcp, removeConnectedMcp, runConnectedMcpTurn, saveConnectedMcp } from "./connected-mcp.server.ts";
 import { listCustomConnections, type PublicConnection } from "./custom-connection.ts";
-import { discoveredCapabilities } from "./provider-catalog.ts";
+import { discoveredCapabilities, mcpToolCallText } from "./provider-catalog.ts";
+import { parseMcpIntent } from "./mcp.ts";
+import { normalizeBotModel } from "./bot-model.ts";
 import { decryptSecret } from "./connectors/crypto.ts";
 import { callRegistryTool, listRegistryServers } from "./mcp/registry.ts";
 import { loadRegistry, resetRegistryStoreForTests, saveRegistry, setConnectedLegacyDirectory, type RegistryDb } from "./mcp/registry-store.ts";
@@ -275,6 +277,16 @@ describe("Connected durable backend", { concurrency: false }, () => {
 });
 
 describe("C1 AA005/006 approval continuity", { concurrency: false }, () => {
+  it("retains the selected OAuth connection through chat routing and argument parsing", () => {
+    for (const connector of ["vercel", "hyperbrowser"]) {
+      const id = `oauth-${connector}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`;
+      const choice = discoveredCapabilities({ models: [], mcp: [{ id, label: connector, state: "connected", tools: [{ name: "list_models" }] }] })[0];
+      assert.equal(normalizeBotModel({ chatProvider: choice.id }).chatProvider, choice.id);
+      const call = mcpToolCallText(choice.id, "{}");
+      assert.ok(call.ok);
+      assert.deepEqual(parseMcpIntent(call.text), { action: "call", serverId: id, tool: "list_models", args: "{}" });
+    }
+  });
   const review = async (db: ReturnType<typeof memoryDb>, wire: ReturnType<typeof fakeMcp>) => {
     const saved = await saveConnectedMcp(db, "owner", input, wire);
     assert.equal(saved.ok, true);
@@ -364,6 +376,10 @@ describe("C1 AA005/006 approval continuity", { concurrency: false }, () => {
     const db = memoryDb();
     const wire = fakeMcp();
     const { text, pending } = await review(db, wire);
+    assert.equal(pending.approval?.tool, "lookup");
+    assert.deepEqual({ ...pending.approval?.args }, { id: "one" });
+    assert.equal(pending.approval?.connectionId, pending.approvalServerId);
+    assert.equal(wire.calls.filter((item) => item.method === "tools/call").length, 0);
     const result = await runConnectedMcpTurn({ db, userId: "owner", text, confirmed: true, approvalId: pending.approvalId, approvalServerId: pending.approvalServerId, ...wire });
     assert.equal(result.ok, true);
     assert.equal(wire.calls.filter((item) => item.method === "tools/call").length, 1);
