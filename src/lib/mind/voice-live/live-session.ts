@@ -100,6 +100,7 @@ function defaultSocketFactory(url: string, protocols: string[]): WsLike {
 
 const INTERRUPTED_FLASH_MS = 350;
 const MAX_PENDING_ASSISTANT_TEXT_CHARS = 65_536;
+const INVALID_WS_TOKEN_RE = /[\s,\x00-\x1f\x7f]/;
 
 function getSafeLocalStorage(): Storage | null {
   try {
@@ -318,9 +319,17 @@ export class LiveVoiceSession {
 
   /** Typed Ask Anything → realtime input_text + response.create when live. */
   sendText(text: string) {
+    if (typeof text !== "string") return false;
     const trimmed = text.trim().slice(0, 4000);
     if (!trimmed) return false;
     if (!this.open) return false;
+    if (this.assistantPlaying || this.playback.isPlaying) {
+      this.playback.interrupt();
+      this.assistantPlaying = false;
+      this.speakingStartedAtMs = null;
+    }
+    this.dropCancelledResponseOutput = false;
+    this.pendingAssistantText = "";
     this.send({
       type: "conversation.item.create",
       item: {
@@ -391,9 +400,15 @@ export class LiveVoiceSession {
   }
 
   setMuted(next: boolean) {
-    if (this.phase === "off") return;
-    this.muted = next;
-    this.mic?.setMuted(next);
+    if (this.phase === "off" || this.phase === "error") return;
+    const muted = Boolean(next);
+    this.muted = muted;
+    this.mic?.setMuted(muted);
+    if (muted && (this.phase === "listening" || this.phase === "user_speaking")) {
+      this.phase = "muted";
+    } else if (!muted && this.phase === "muted") {
+      this.phase = "listening";
+    }
     this.emit();
   }
 
@@ -441,13 +456,30 @@ export class LiveVoiceSession {
     }
   }
 
-  private async connectAndCapture(generation: number, outerSignal?: AbortSignal) {
+  private isStaleGeneration(generation: number): boolean {
+    return this.generation !== generation || !isCurrentFlight(this.flight, generation);
+  }
+
+  private handleConnectFailure(message: string, reconnecting: boolean) {
+    if (reconnecting && !this.intentionalClose && this.reconnectAttempt < MAX_RECONNECT_ATTEMPTS) {
+      this.teardownMedia(true);
+      this.onSocketClose();
+      return;
+    }
+    this.fail(message);
+  }
+
+  private async connectAndCapture(
+    generation: number,
+    outerSignal?: AbortSignal,
+    reconnecting = false,
+  ) {
     this.mintAbort?.abort();
     const mintAbort = new AbortController();
     this.mintAbort = mintAbort;
     const onOuter = () => mintAbort.abort();
     outerSignal?.addEventListener("abort", onOuter, { once: true });
-    if (outerSignal?.aborted || this.intentionalClose) {
+    if (outerSignal?.aborted || this.intentionalClose || this.isStaleGeneration(generation)) {
       outerSignal?.removeEventListener("abort", onOuter);
       return;
     }
@@ -462,25 +494,48 @@ export class LiveVoiceSession {
       );
     } catch (caught) {
       outerSignal?.removeEventListener("abort", onOuter);
-      if (mintAbort.signal.aborted || this.intentionalClose || isAbortError(caught)) {
+      if (
+        mintAbort.signal.aborted ||
+        this.intentionalClose ||
+        this.isStaleGeneration(generation) ||
+        isAbortError(caught)
+      ) {
         return;
       }
       if (caught instanceof ConnectTimeoutError) {
-        this.fail(caught.message);
+        this.handleConnectFailure(caught.message, reconnecting);
         return;
       }
-      this.fail(formatVoiceClientError(caught));
+      this.handleConnectFailure(formatVoiceClientError(caught), reconnecting);
       return;
     }
     outerSignal?.removeEventListener("abort", onOuter);
-    if (mintAbort.signal.aborted || this.intentionalClose || outerSignal?.aborted) return;
+    if (
+      mintAbort.signal.aborted ||
+      this.intentionalClose ||
+      outerSignal?.aborted ||
+      this.isStaleGeneration(generation)
+    ) {
+      return;
+    }
     if (!secret.ok) {
-      this.fail(secret.error || "Voice secret could not be minted.");
+      this.handleConnectFailure(secret.error || "Voice secret could not be minted.", reconnecting);
+      return;
+    }
+    const token = typeof secret.value === "string" ? secret.value.trim() : "";
+    if (!token || INVALID_WS_TOKEN_RE.test(token)) {
+      this.handleConnectFailure("Voice secret was empty or malformed.", reconnecting);
       return;
     }
 
     const factory = this.deps.socketFactory ?? defaultSocketFactory;
-    const ws = factory(REALTIME_ENDPOINT, [`xai-client-secret.${secret.value}`]);
+    let ws: WsLike;
+    try {
+      ws = factory(REALTIME_ENDPOINT, [`xai-client-secret.${token}`]);
+    } catch (caught) {
+      this.handleConnectFailure(formatVoiceClientError(caught), reconnecting);
+      return;
+    }
     this.ws = ws;
 
     let opened = false;
@@ -552,20 +607,31 @@ export class LiveVoiceSession {
         outerSignal ?? mintAbort.signal,
       );
     } catch (caught) {
-      if (this.intentionalClose || isAbortError(caught) || mintAbort.signal.aborted || outerSignal?.aborted) {
-        this.teardownMedia(true);
+      if (
+        this.intentionalClose ||
+        isAbortError(caught) ||
+        mintAbort.signal.aborted ||
+        outerSignal?.aborted ||
+        this.isStaleGeneration(generation)
+      ) {
+        if (this.ws === ws) this.teardownMedia(true);
         return;
       }
       if (caught instanceof ConnectTimeoutError) {
-        this.fail(caught.message);
+        this.handleConnectFailure(caught.message, reconnecting);
         return;
       }
-      this.fail(formatVoiceClientError(caught));
+      this.handleConnectFailure(formatVoiceClientError(caught), reconnecting);
       return;
     }
 
-    if (this.intentionalClose || mintAbort.signal.aborted || outerSignal?.aborted) {
-      this.teardownMedia(true);
+    if (
+      this.intentionalClose ||
+      mintAbort.signal.aborted ||
+      outerSignal?.aborted ||
+      this.isStaleGeneration(generation)
+    ) {
+      if (this.ws === ws) this.teardownMedia(true);
       return;
     }
 
@@ -662,8 +728,8 @@ export class LiveVoiceSession {
       }
     }
 
-    if (this.ws !== ws || !this.open || this.intentionalClose) {
-      this.teardownMedia(true);
+    if (this.ws !== ws || !this.open || this.intentionalClose || this.isStaleGeneration(generation)) {
+      if (this.ws === ws) this.teardownMedia(true);
       return;
     }
 
@@ -673,12 +739,15 @@ export class LiveVoiceSession {
 
   private onSocketClose() {
     this.open = false;
+    this.ws = null;
     if (this.intentionalClose) {
       this.teardownMedia(false);
       return;
     }
     // Unexpected drop — reconnect with backoff up to 3 times.
     this.playback.interrupt();
+    this.assistantPlaying = false;
+    this.speakingStartedAtMs = null;
     this.mic?.stop();
     this.mic = null;
     if (this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
@@ -702,11 +771,12 @@ export class LiveVoiceSession {
     const ticket = beginFlight(this.flight);
     if (!ticket) return;
     try {
+      this.generation = ticket.generation;
       this.connectAbort?.abort();
       const connectAbort = new AbortController();
       this.connectAbort = connectAbort;
       this.setPhase("connecting");
-      await this.connectAndCapture(ticket.generation, connectAbort.signal);
+      await this.connectAndCapture(ticket.generation, connectAbort.signal, true);
     } catch (caught) {
       if (this.intentionalClose || isAbortError(caught)) return;
       if (this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
@@ -892,10 +962,28 @@ export class LiveVoiceSession {
     } catch {
       /* ignore private/sandboxed storage errors */
     }
-    const result = await conduct(clean, {
-      baseUrl: storedBase,
-      model: storedModel,
-    });
+    let result: Awaited<ReturnType<typeof runOllamaConductor>>;
+    try {
+      result = await conduct(clean, {
+        baseUrl: storedBase,
+        model: storedModel,
+      });
+    } catch (caught) {
+      if (
+        this.intentionalClose ||
+        this.phase === "off" ||
+        this.phase === "error" ||
+        this.phase === "reconnecting" ||
+        !this.open ||
+        this.generation !== gen ||
+        this.conductorSeq !== seq
+      ) {
+        return;
+      }
+      this.handlers.onNotice?.(formatVoiceClientError(caught) || OLLAMA_UNREACHABLE);
+      this.setPhase(this.muted ? "muted" : "listening");
+      return;
+    }
     if (
       this.intentionalClose ||
       this.phase === "off" ||
@@ -919,9 +1007,14 @@ export class LiveVoiceSession {
 
   /** Speak orchestrator text over the same realtime output (force_message). */
   speakForce(text: string) {
+    if (typeof text !== "string") return;
     const trimmed = text.trim().slice(0, 500);
     if (!trimmed || !this.open) return;
     this.playback.interrupt();
+    this.assistantPlaying = false;
+    this.speakingStartedAtMs = null;
+    this.dropCancelledResponseOutput = false;
+    this.pendingAssistantText = "";
     this.send({ type: "response.cancel" });
     this.send({
       type: "conversation.item.create",

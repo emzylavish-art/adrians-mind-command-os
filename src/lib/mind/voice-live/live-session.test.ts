@@ -937,4 +937,182 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("syncs phase between muted and listening on setMuted/toggleMute after response.done (cycle 659)", async () => {
+    setLiveVoiceOccupied(false);
+    let created: FakeSocket | undefined;
+    const states: Array<{ phase: string; uiAttr: string; label: string; muted: boolean }> = [];
+
+    const session = new LiveVoiceSession(
+      {
+        onState: (s) => states.push({ phase: s.phase, uiAttr: s.uiAttr, label: s.label, muted: s.muted }),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "realtime",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        socketFactory: () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      },
+    );
+
+    await session.start();
+    assert.equal(session.state.phase, "listening");
+
+    session.setMuted(true);
+    assert.equal(session.state.phase, "muted");
+    assert.equal(session.state.uiAttr, "muted");
+    assert.equal(session.state.label, "Muted");
+
+    // Server emits response.done while muted; phase stays muted.
+    created!.emitMessage({ type: "response.done" });
+    assert.equal(session.state.phase, "muted");
+
+    // Unmuting must return phase/uiAttr/label to listening (never stuck at muted).
+    session.toggleMute();
+    assert.equal(session.state.muted, false);
+    assert.equal(session.state.phase, "listening");
+    assert.equal(session.state.uiAttr, "listening");
+    assert.equal(session.state.label, "Listening");
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("retries transient reconnect failures across backoff attempts and ignores duplicate close events (cycle 659)", async () => {
+    setLiveVoiceOccupied(false);
+    const notices: string[] = [];
+    const errors: string[] = [];
+    let mintCalls = 0;
+    let firstSocket: FakeSocket | undefined;
+
+    const session = new LiveVoiceSession(
+      {
+        onNotice: (n) => notices.push(n),
+        onError: (e) => errors.push(e),
+      },
+      {
+        mintSecret: async () => {
+          mintCalls += 1;
+          if (mintCalls === 2) {
+            return { ok: false, error: "transient network outage" };
+          }
+          return { ok: true, value: `ek_test_${mintCalls}`, expiresAt: Date.now() + 60_000 };
+        },
+        isOverlayMicOpen: () => false,
+        getMode: () => "realtime",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        socketFactory: () => {
+          const s = new FakeSocket();
+          if (!firstSocket) firstSocket = s;
+          queueMicrotask(() => s.openNow());
+          return s;
+        },
+      },
+    );
+
+    await session.start();
+    assert.equal(session.state.phase, "listening");
+    assert.equal(mintCalls, 1);
+
+    // Trigger unexpected close twice on the same socket; duplicate close must not double-increment reconnectAttempt.
+    firstSocket!.close();
+    firstSocket!.close();
+    assert.equal(session.state.phase, "reconnecting");
+    assert.equal(notices.filter((n) => n.includes("Reconnecting (1/3)")).length, 1);
+
+    // Drive reconnectNow directly (attempt 1 fails mintSecret -> must schedule attempt 2 instead of failing fatally).
+    await (session as unknown as { reconnectNow: () => Promise<void> }).reconnectNow();
+    assert.equal(mintCalls, 2);
+    assert.equal(errors.length, 0, "transient reconnect failure before max attempts must not fail fatally");
+    assert.equal(session.state.phase, "reconnecting");
+    assert.ok(notices.some((n) => n.includes("Reconnecting (2/3)")));
+
+    // Attempt 2 succeeds and restores listening.
+    await (session as unknown as { reconnectNow: () => Promise<void> }).reconnectNow();
+    assert.equal(mintCalls, 3);
+    assert.equal(session.state.phase, "listening");
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("rejects malformed ephemeral secrets and recovers cleanly from orchestrator conductor throws (cycle 659)", async () => {
+    setLiveVoiceOccupied(false);
+    const errors: string[] = [];
+    let factoryCalls = 0;
+
+    const badSecretSession = new LiveVoiceSession(
+      { onError: (e) => errors.push(e) },
+      {
+        mintSecret: async () => ({ ok: true, value: "bad token,with spaces", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        skipMic: true,
+        probeMic: okProbe,
+        socketFactory: () => {
+          factoryCalls += 1;
+          return new FakeSocket();
+        },
+      },
+    );
+
+    await badSecretSession.start();
+    assert.equal(factoryCalls, 0, "socketFactory must not be called with malformed WS subprotocol token");
+    assert.ok(errors.some((e) => /malformed|empty/i.test(e)));
+    badSecretSession.end();
+    setLiveVoiceOccupied(false);
+
+    // Orchestrator conductor rejection must not leave session stuck in thinking or cause unhandled rejection.
+    const notices: string[] = [];
+    let created: FakeSocket | undefined;
+    const orchSession = new LiveVoiceSession(
+      { onNotice: (n) => notices.push(n) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_orch", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "orchestrator",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        runConductor: async () => {
+          throw new Error("ollama socket reset");
+        },
+        socketFactory: () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      },
+    );
+
+    await orchSession.start();
+    created!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "turn on the desk lamp",
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(orchSession.state.phase, "listening");
+    assert.ok(notices.length >= 1, "expected notice on conductor rejection");
+
+    // Non-string runtime inputs to sendText / speakForce must be safely ignored.
+    assert.equal(orchSession.sendText(null as unknown as string), false);
+    assert.doesNotThrow(() => orchSession.speakForce(undefined as unknown as string));
+
+    // speakForce must clear prior barge-in dropCancelledResponseOutput so forced audio plays.
+    (orchSession as unknown as { dropCancelledResponseOutput: boolean }).dropCancelledResponseOutput = true;
+    orchSession.speakForce("Desk lamp toggled.");
+    assert.equal((orchSession as unknown as { dropCancelledResponseOutput: boolean }).dropCancelledResponseOutput, false);
+    assert.equal(orchSession.state.phase, "assistant_speaking");
+
+    orchSession.end();
+    setLiveVoiceOccupied(false);
+  });
 });
