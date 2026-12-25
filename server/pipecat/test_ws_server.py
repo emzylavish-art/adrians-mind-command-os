@@ -4322,3 +4322,24 @@ def test_cycle618_acoustic_bargein_stamps_session_epoch_and_audio_out_cuts_on_ca
         assert ec.ref.segs == [] and ec.ref.cut_active is True
 
     asyncio.run(_run())
+
+
+def test_speak_state_forwarder_overflow_preserves_mode_and_snapshots_events():
+    from ws_server import SpeakStateForwarder, _MAX_PENDING_SPEAK_EVENTS
+
+    fwd = SpeakStateForwarder()
+    mode_ev = {"type": "pipeline.mode", "mode": "pipecat"}
+    fwd.record(mode_ev)
+    # Mutating caller dict after record() must not corrupt queued event or _last_mode_event
+    mode_ev["mode"] = "corrupted"
+    assert fwd._pending[0]["mode"] == "pipecat"
+    assert fwd._last_mode_event is not None and fwd._last_mode_event["mode"] == "pipecat"
+
+    # Overflowing _MAX_PENDING_SPEAK_EVENTS must evict oldest non-mode events, keeping pipeline.mode
+    for i in range(_MAX_PENDING_SPEAK_EVENTS + 5):
+        fwd.record({"type": "tts.chunk_played", "seq": i})
+
+    assert len(fwd._pending) == _MAX_PENDING_SPEAK_EVENTS
+    assert fwd.dropped_overflow == 6
+    assert fwd._pending[0] == {"type": "pipeline.mode", "mode": "pipecat"}
+    assert fwd._pending[-1]["seq"] == _MAX_PENDING_SPEAK_EVENTS + 4

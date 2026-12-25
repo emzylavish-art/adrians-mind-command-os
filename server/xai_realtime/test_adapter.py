@@ -464,3 +464,54 @@ def test_cycle617_stale_response_done_and_untagged_cancelled_audio_guards():
     a.on_server_message({"type": "response.output_audio.delta", "delta": "EEE="})
     assert a.utterance_id is not None and a.utterance_id != untagged_id
     assert [e["type"] for e in ev] == ["tts.start", "tts.chunk_played"]
+
+
+def test_xai_adapter_out_of_order_cancelled_audio_and_emit_failure_reset():
+    # 1. Late out-of-order audio delta for cancelled resp-1 arriving AFTER resp-2 started
+    # must be dropped without killing active resp-2.
+    ev: list[dict] = []
+    t = [1000.0]
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: t[0])
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "resp-1"})
+    assert a.utterance_id == "resp-1"
+    t[0] = 1600.0
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == [{"type": "response.cancel"}]
+    t[0] = 1700.0
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    t[0] = 1850.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "resp-2"})
+    assert a.utterance_id == "resp-2"
+    ev.clear()
+    drops_before = a.cancelled_audio_drops
+
+    # Out-of-order late audio delta for cancelled resp-1 must NOT kill resp-2
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "STALE=", "response_id": "resp-1"})
+    assert ev == []
+    assert a.utterance_id == "resp-2"
+    assert a.cancelled_audio_drops == drops_before + 1
+
+    # 2. If emit() raises during reset(emit_tts_end=True), all session state is still cleared
+    fail_on_end = [False]
+
+    def flaky_emit(e: dict) -> None:
+        if fail_on_end[0] and e.get("type") == "tts.end":
+            raise RuntimeError("transient emit error")
+        ev.append(e)
+
+    b = XaiRealtimeAdapter(emit=flaky_emit, clock_ms=lambda: t[0])
+    b.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    b.on_server_message({"type": "response.output_audio.delta", "delta": "CCC=", "response_id": "resp-3"})
+    assert b.utterance_id == "resp-3" and b.announced is True
+    fail_on_end[0] = True
+    try:
+        b.reset(emit_tts_end=True)
+        assert False, "expected RuntimeError from flaky_emit"
+    except RuntimeError:
+        pass
+    assert b.utterance_id is None
+    assert b.speaking_started_at_ms is None
+    assert b.speech_end_ms is None
+    assert b._await_first_audio is False
+    assert b._cancelled_response_id is None
+    assert b._recent_cancelled_ids == []
+    assert b.announced is False

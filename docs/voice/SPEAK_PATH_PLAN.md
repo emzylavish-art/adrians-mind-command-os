@@ -4922,3 +4922,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 407.9 ms, `pipecat_ws`: 12.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 58.9 ms).
 - **Honest scope note**: Cycle 637 verification ran locally on pytest suites, Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.2% < 90%; not pushed).
+
+
+### Cycle 638 (20261225T095345Z) — Harden `server/xai_realtime/adapter.py` & `server/pipecat/ws_server.py`
+- **Scope**: Audited and hardened `server/xai_realtime/adapter.py` and `server/pipecat/ws_server.py` and added 2 unit tests:
+  - `server/xai_realtime/adapter.py`:
+    - Added bounded `_recent_cancelled_ids` tracking (`MAX_RECENT_CANCELLED_IDS = 16`, cleared on `reset()` and `response.done`/`response.cancelled`) so late/out-of-order `response.output_audio.delta` frames for a previously cancelled response arriving after a newer response has started are dropped (`cancelled_audio_drops += 1`) instead of killing the active response.
+    - Hardened `_end_utterance()`, `reset(emit_tts_end=True)`, and barge-in cut paths to clear internal session/utterance state before calling `self.emit({"type": "tts.end", ...})`, so a transient `emit()` failure never leaves stale `utterance_id`, `speaking_started_at_ms`, `speech_end_ms`, `_await_first_audio`, `_cancelled_response_id`, or `announced` state behind.
+  - `server/pipecat/ws_server.py`:
+    - Hardened `SpeakStateForwarder.record()` to snapshot `dict(event)` into `_pending` (preventing caller mutation from corrupting queued WS messages), preserve queued `pipeline.mode` events on overflow by evicting the oldest non-`pipeline.mode` event first, and track `dropped_overflow`.
+    - Guarded `RawPcmSpeakSerializer.serialize()` resampled `ref_raw` callback so empty resampled buffers are not forwarded to `on_audio_out`.
+- **Tests & verification**:
+  - Added 2 Cycle 638 unit tests in `server/xai_realtime/test_adapter.py` and `server/pipecat/test_ws_server.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py server/speak_state/ server/pipecat/test_ws_server.py`: **192 passed** (0 failures, 0 skips, 50.80s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 385.6 ms, `pipecat_ws`: 20.3 ms, `whisper_loop`: 1.4 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 47.4 ms).
+- **Honest scope note**: Cycle 638 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.4% < 90%; not pushed).
+

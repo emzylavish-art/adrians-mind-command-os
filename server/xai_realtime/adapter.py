@@ -24,6 +24,7 @@ from speak_state_bridge import INBOUND_TYPES, PIPELINE_MODES, mode_event  # noqa
 MODE = "xai_realtime"
 BARGE_IN_ECHO_GUARD_MS = 400  # barge-in.ts @ a53ed1b
 DEFAULT_MAX_V2V_SAMPLES = 4096
+MAX_RECENT_CANCELLED_IDS = 16
 
 AUDIO_DELTA = ("response.output_audio.delta", "response.audio.delta")
 STT_PARTIAL = (
@@ -110,6 +111,7 @@ class XaiRealtimeAdapter:
         self.stale_bargeins = 0
         self.bus_cancels = 0
         self._cancelled_response_id: Optional[str] = None
+        self._recent_cancelled_ids: list[str] = []
         self.cancelled_audio_drops = 0
 
     def _now_ms(self) -> Optional[float]:
@@ -128,6 +130,24 @@ class XaiRealtimeAdapter:
         self.emit(mode_event(MODE))
         self.announced = True
 
+    def _remember_cancelled(self, rid: Optional[str]) -> None:
+        self._cancelled_response_id = rid
+        if rid is not None:
+            if rid in self._recent_cancelled_ids:
+                self._recent_cancelled_ids.remove(rid)
+            self._recent_cancelled_ids.append(rid)
+            if len(self._recent_cancelled_ids) > MAX_RECENT_CANCELLED_IDS:
+                del self._recent_cancelled_ids[:-MAX_RECENT_CANCELLED_IDS]
+
+    def _forget_cancelled(self, rid: Optional[str]) -> None:
+        if rid is not None:
+            if self._cancelled_response_id == rid:
+                self._cancelled_response_id = None
+            try:
+                self._recent_cancelled_ids.remove(rid)
+            except ValueError:
+                pass
+
     def reset(self, emit_tts_end: bool = False) -> None:
         """Clear per-session state on WebSocket disconnect/reconnect.
 
@@ -135,15 +155,16 @@ class XaiRealtimeAdapter:
         stale_bargeins, bus_cancels). Clears announced so the reconnected session
         re-announces pipeline.mode on its next message or explicit announce_mode().
         """
+        self.speech_end_ms = None
+        self._await_first_audio = False
+        self._cancelled_response_id = None
+        self._recent_cancelled_ids.clear()
+        self.announced = False
         if emit_tts_end and self.utterance_id:
             self._end_utterance()
         else:
             self.utterance_id = None
             self.speaking_started_at_ms = None
-        self.speech_end_ms = None
-        self._await_first_audio = False
-        self._cancelled_response_id = None
-        self.announced = False
 
     def _stt_latency(self) -> int:
         start = _to_finite_float(self.speech_end_ms)
@@ -158,10 +179,11 @@ class XaiRealtimeAdapter:
         return int(delta)
 
     def _end_utterance(self) -> None:
-        if self.utterance_id:
-            self.emit({"type": "tts.end", "utterance_id": self.utterance_id})
+        uid = self.utterance_id
         self.utterance_id = None
         self.speaking_started_at_ms = None
+        if uid:
+            self.emit({"type": "tts.end", "utterance_id": uid})
 
     def on_server_message(self, msg: dict[str, Any], cancel_allowed: bool = True) -> list[dict[str, Any]]:
         if not isinstance(msg, dict):
@@ -181,10 +203,10 @@ class XaiRealtimeAdapter:
                 cancel_allowed,
             )
             if d["cut"]:
-                self._cancelled_response_id = self.utterance_id
-                self._end_utterance()
+                self._remember_cancelled(self.utterance_id)
                 self.speech_end_ms = None
                 self._await_first_audio = False
+                self._end_utterance()
                 if d["send_cancel"]:
                     out.append({"type": "response.cancel"})
             elif self.utterance_id is None:
@@ -209,6 +231,9 @@ class XaiRealtimeAdapter:
             delta = msg.get("delta")
             if isinstance(delta, str) and delta.strip():
                 rid = _extract_response_id(msg)
+                if rid is not None and rid in self._recent_cancelled_ids:
+                    self.cancelled_audio_drops += 1
+                    return out
                 if self._cancelled_response_id is not None:
                     if rid is None or rid == self._cancelled_response_id:
                         self.cancelled_audio_drops += 1
@@ -235,16 +260,15 @@ class XaiRealtimeAdapter:
             rid = _extract_response_id(msg)
             if rid is not None:
                 if self.utterance_id is not None and rid != self.utterance_id:
-                    if rid == self._cancelled_response_id:
-                        self._cancelled_response_id = None
+                    self._forget_cancelled(rid)
                 elif self.utterance_id is None:
-                    if rid == self._cancelled_response_id:
-                        self._cancelled_response_id = None
+                    self._forget_cancelled(rid)
                 else:
-                    self._end_utterance()
                     self.speech_end_ms = None
                     self._await_first_audio = False
+                    self._forget_cancelled(rid)
                     self._cancelled_response_id = None
+                    self._end_utterance()
             else:
                 self._end_utterance()
                 self.speech_end_ms = None
@@ -274,11 +298,11 @@ class XaiRealtimeAdapter:
             if not isinstance(target, str) or target.strip() != self.utterance_id:
                 self.stale_bargeins += 1
                 return []
-        self._cancelled_response_id = self.utterance_id
-        self._end_utterance()
+        self._remember_cancelled(self.utterance_id)
         self.speech_end_ms = None
         self._await_first_audio = False
         self.bus_cancels += 1
+        self._end_utterance()
         return [{"type": "response.cancel"}]
 
 

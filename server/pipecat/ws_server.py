@@ -277,7 +277,8 @@ class RawPcmSpeakSerializer(FrameSerializer):
                     ref_raw = resample_pcm16_mono(
                         wire_raw, self.output_sample_rate, self.pipeline_sample_rate
                     )
-                    self.on_audio_out(ref_raw, self.pipeline_sample_rate)
+                    if ref_raw:
+                        self.on_audio_out(ref_raw, self.pipeline_sample_rate)
                 else:
                     self.on_audio_out(raw, frame_sr)
             return wire_raw
@@ -450,17 +451,24 @@ class SpeakStateForwarder(FrameProcessor):
         self._get_session_epoch = get_session_epoch
         self._pending: list[dict[str, Any]] = []
         self._last_mode_event: dict[str, Any] | None = None
+        self.dropped_overflow: int = 0
 
     def record(self, event: dict[str, Any]) -> None:
         if not isinstance(event, dict):
             return
         if self._emit is not None:
             self._emit(event)
-        if event.get("type") == "pipeline.mode":
-            self._last_mode_event = dict(event)
+        ev_copy = dict(event)
+        if ev_copy.get("type") == "pipeline.mode":
+            self._last_mode_event = dict(ev_copy)
         if len(self._pending) >= _MAX_PENDING_SPEAK_EVENTS:
-            self._pending.pop(0)
-        self._pending.append(event)
+            drop_idx = next(
+                (i for i, e in enumerate(self._pending) if e.get("type") != "pipeline.mode"),
+                0,
+            )
+            self._pending.pop(drop_idx)
+            self.dropped_overflow += 1
+        self._pending.append(ev_copy)
 
     def drop_pending(self) -> None:
         self._pending.clear()
