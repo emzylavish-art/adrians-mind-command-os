@@ -4576,3 +4576,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 420.0 ms, `pipecat_ws`: 12.4 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 69.9 ms).
   - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.80 s** (38 suites, 0 failures, 0 skips).
 - **Honest scope note**: Cycle 617 verification ran locally on Python pytest suites, Node `--test` suites, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 34.8% < 90%; not pushed).
+
+### Cycle 618 — `ws_server.py` `SpeakStateForwarder` `EndFrame` Teardown, `AcousticBargeIn` `session_epoch` Stamping, & `AudioFrameOut` Cancel/End Ref Cut
+- **Changes**:
+  - `server/pipecat/ws_server.py`:
+    - Extended `SpeakStateForwarder.process_frame()` to clear `_pending` on `EndFrame` (matching `CancelFrame`) instead of flushing stale queued speak events during teardown, while preserving `_last_mode_event` for reconnects.
+    - Added optional `get_session_epoch` to `AcousticBargeIn` (validated callable-or-None) and stamped `metadata["session_epoch"]` via `_make_acoustic_interruption()` on both `VADUserStartedSpeakingFrame` and `fast_dt_frames` acoustic `InterruptionFrame`s, wired from `RawPcmSpeakSerializer._session_epoch` in `build_ws_processors()`, so stale pre-disconnect acoustic barge-ins drop in `RawPcmSpeakSerializer.serialize()` before invoking `on_interruption()` or emitting wire JSON to a reconnected client.
+    - Extended `AudioFrameOut._on_frame` in `build_ws_processors()` to cut `EchoCancelIn.ref` on `CancelFrame` and `EndFrame` in addition to `InterruptionFrame`.
+- **Tests & verification**:
+  - Added `test_cycle618_speak_state_forwarder_end_frame_clears_pending` and `test_cycle618_acoustic_bargein_stamps_session_epoch_and_audio_out_cuts_on_cancel_end` in `server/pipecat/test_ws_server.py`.
+  - `PYTHONPATH=server/pipecat:server/speak_state:server/whisper_loop:server/xai_realtime server/pipecat/.venv/bin/python -m pytest -q server/pipecat/test_ws_server.py`: **59 passed, 0 failed in 47.00 s**.
+  - `PYTHONPATH=server/pipecat:server/speak_state:server/whisper_loop:server/xai_realtime server/pipecat/.venv/bin/python -m pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **37 passed, 0 failed in 1.21 s**.
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 419.0 ms, `pipecat_ws`: 17.1 ms, `whisper_loop`: 5.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.6 ms).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.75 s** (38 suites, 0 failures, 0 skips).
+- **Honest scope note**: Cycle 618 verification ran locally on Python pytest suites, Node `--test` suites, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35% < 90%; not pushed).

@@ -4188,3 +4188,137 @@ def test_cycle614_end_frame_clears_bot_speech_monitor_and_acoustic_bargein():
         assert mon._is_stale(fresh) is False
 
     asyncio.run(_run())
+
+
+def test_cycle618_speak_state_forwarder_end_frame_clears_pending():
+    """EndFrame must clear SpeakStateForwarder._pending without flushing stale events."""
+    from pipecat.frames.frames import EndFrame, OutputTransportMessageUrgentFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import SpeakStateForwarder
+
+    async def _run():
+        fwd = SpeakStateForwarder()
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        fwd.push_frame = _capture  # type: ignore[method-assign]
+        fwd.record({"type": "pipeline.mode", "mode": "pipecat"})
+        fwd.record({"type": "stt.partial", "text": "stale-before-end", "latency_ms": 5})
+        assert len(fwd._pending) == 2
+
+        end = EndFrame()
+        await fwd.process_frame(end, FrameDirection.DOWNSTREAM)
+        assert fwd._pending == []
+        assert pushed == [end]
+        assert not any(isinstance(f, OutputTransportMessageUrgentFrame) for f in pushed)
+        # Latest pipeline.mode stays cached for future reconnects
+        assert fwd._last_mode_event == {"type": "pipeline.mode", "mode": "pipecat"}
+
+    asyncio.run(_run())
+
+
+def test_cycle618_acoustic_bargein_stamps_session_epoch_and_audio_out_cuts_on_cancel_end(monkeypatch):
+    """AcousticBargeIn must stamp session_epoch on both VAD and fast_dt InterruptionFrames
+    so stale pre-disconnect acoustic barge-ins drop in RawPcmSpeakSerializer.serialize(),
+    and AudioFrameOut._on_frame must cut PlaybackRef on CancelFrame and EndFrame."""
+    import pytest
+    from pipecat.frames.frames import (
+        CancelFrame,
+        EndFrame,
+        InputAudioRawFrame,
+        InterruptionFrame,
+        TTSStartedFrame,
+        VADUserStartedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from ws_server import (
+        AcousticBargeIn,
+        BotSpeechMonitor,
+        RawPcmSpeakSerializer,
+        build_ws_processors,
+        build_ws_transport,
+    )
+
+    with pytest.raises(TypeError, match="get_session_epoch"):
+        AcousticBargeIn(BotSpeechMonitor(), get_session_epoch="bad")  # type: ignore[arg-type]
+
+    async def _run():
+        ser = RawPcmSpeakSerializer()
+        mon = BotSpeechMonitor()
+        abi = AcousticBargeIn(
+            mon,
+            fast_dt_frames=2,
+            fast_dt_min_rms=1000.0,
+            get_session_epoch=lambda: ser._session_epoch,
+        )
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        abi.push_frame = _capture  # type: ignore[method-assign]
+
+        # Path 1: VADUserStartedSpeakingFrame during epoch 0
+        mon.on_frame(TTSStartedFrame())
+        await abi.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        vad_inter = next(f for f in pushed if isinstance(f, InterruptionFrame))
+        assert vad_inter.metadata.get("source") == "acoustic"
+        assert vad_inter.metadata.get("session_epoch") == 0
+
+        # Path 2: fast_dt_frames during epoch 0
+        pushed.clear()
+        mon.on_frame(TTSStartedFrame())
+        for _ in range(2):
+            fr = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
+            fr.metadata["vs_dt_rms"] = 2000.0
+            await abi.process_frame(fr, FrameDirection.DOWNSTREAM)
+        dt_inter = next(f for f in pushed if isinstance(f, InterruptionFrame))
+        assert dt_inter.metadata.get("source") == "acoustic"
+        assert dt_inter.metadata.get("trigger") == "dt_fast"
+        assert dt_inter.metadata.get("session_epoch") == 0
+
+        # Client disconnects -> epoch bumps to 1; both stale epoch-0 acoustic frames drop
+        # before invoking on_interruption() or emitting wire JSON.
+        inter_cb_calls = []
+        ser.on_interruption = lambda: inter_cb_calls.append(1)
+        ser.reset_session()
+        assert await ser.serialize(vad_inter) is None
+        assert await ser.serialize(dt_inter) is None
+        assert inter_cb_calls == []
+
+        # Fresh epoch-1 acoustic barge-in serializes cleanly and fires on_interruption()
+        pushed.clear()
+        mon.on_frame(TTSStartedFrame())
+        await abi.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        fresh_inter = next(f for f in pushed if isinstance(f, InterruptionFrame))
+        assert fresh_inter.metadata.get("session_epoch") == 1
+        wire = await ser.serialize(fresh_inter)
+        assert wire is not None and json.loads(wire) == {"type": "interrupted", "source": "acoustic"}
+        assert inter_cb_calls == [1]
+
+        # Wired build_ws_processors: AcousticBargeIn gets serializer epoch and AudioFrameOut cuts on Cancel/End
+        monkeypatch.setenv("VS_VAD", "silero")
+        monkeypatch.setenv("VS_WHISPER_STT", "stub")
+        monkeypatch.setenv("VS_WHISPER_LLM", "stub")
+        monkeypatch.setenv("VS_WHISPER_TTS", "stub")
+        transport = build_ws_transport(host="127.0.0.1", port=0)
+        procs = build_ws_processors(
+            transport=transport, mode="pipecat", use_real_local=True, hands_free=True
+        )
+        wired_abi = next(p for p in procs if isinstance(p, AcousticBargeIn))
+        assert wired_abi._get_session_epoch is not None
+        assert wired_abi._get_session_epoch() == 0
+        ec = next(p for p in procs if type(p).__name__ == "EchoCancelIn")
+        aout = next(p for p in procs if type(p).__name__ == "AudioFrameOut")
+        ec.ref.write(b"\x10\x00" * 320, 16000)
+        assert len(ec.ref.segs) == 1
+        aout._on_frame(CancelFrame())
+        assert ec.ref.segs == [] and ec.ref.cut_active is True
+        ec.ref.write(b"\x10\x00" * 320, 16000)
+        assert len(ec.ref.segs) == 1
+        aout._on_frame(EndFrame())
+        assert ec.ref.segs == [] and ec.ref.cut_active is True
+
+    asyncio.run(_run())

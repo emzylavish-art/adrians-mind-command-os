@@ -483,7 +483,7 @@ class SpeakStateForwarder(FrameProcessor):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        if isinstance(frame, CancelFrame):
+        if isinstance(frame, (CancelFrame, EndFrame)):
             self._pending.clear()
             await self.push_frame(frame, direction)
             return
@@ -638,10 +638,14 @@ class AcousticBargeIn(FrameProcessor):
         monitor: BotSpeechMonitor,
         fast_dt_frames: int | None = None,
         fast_dt_min_rms: float | None = None,
+        get_session_epoch: Callable[[], int] | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
+        if get_session_epoch is not None and not callable(get_session_epoch):
+            raise TypeError("get_session_epoch must be callable or None")
         self.monitor = monitor
+        self._get_session_epoch = get_session_epoch
         self.bargeins: int = 0
         self.fast_dt_bargeins: int = 0
         if fast_dt_frames is None:
@@ -668,6 +672,15 @@ class AcousticBargeIn(FrameProcessor):
         self._dt_consec_hits = 0
         self._dt_onset_grace_used = False
 
+    def _make_acoustic_interruption(self) -> InterruptionFrame:
+        inter = InterruptionFrame()
+        inter.metadata["source"] = "acoustic"
+        if self._get_session_epoch is not None:
+            epoch = self._get_session_epoch()
+            if isinstance(epoch, int) and not isinstance(epoch, bool):
+                inter.metadata["session_epoch"] = epoch
+        return inter
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, (InterruptionFrame, CancelFrame, EndFrame)):
@@ -682,8 +695,7 @@ class AcousticBargeIn(FrameProcessor):
                 self._dt_consec_hits = 0
                 self._dt_onset_grace_used = False
                 self.bargeins += 1
-                inter = InterruptionFrame()
-                inter.metadata["source"] = "acoustic"
+                inter = self._make_acoustic_interruption()
                 self.monitor.mark_interrupted(inter.id)
                 await self.push_frame(inter, direction)
             elif self.fast_dt_frames > 0 and isinstance(frame, InputAudioRawFrame):
@@ -701,8 +713,7 @@ class AcousticBargeIn(FrameProcessor):
                         self._dt_onset_grace_used = False
                         self.bargeins += 1
                         self.fast_dt_bargeins += 1
-                        inter = InterruptionFrame()
-                        inter.metadata["source"] = "acoustic"
+                        inter = self._make_acoustic_interruption()
                         inter.metadata["trigger"] = "dt_fast"
                         self.monitor.mark_interrupted(inter.id)
                         await self.push_frame(inter, direction)
@@ -991,7 +1002,7 @@ def build_ws_processors(
                 )
                 if vad_idx is not None:
                     monitor = BotSpeechMonitor()
-                    bargein_proc = AcousticBargeIn(monitor)
+                    bargein_proc = AcousticBargeIn(monitor, get_session_epoch=get_epoch)
                     middle.insert(vad_idx + 1, bargein_proc)
                     bridge_idx = next(
                         (i for i, p in enumerate(middle) if isinstance(p, SpeakStateBridge)),
@@ -1007,7 +1018,7 @@ def build_ws_processors(
                 for p in middle:
                     if type(p).__name__ == "AudioFrameOut":
                         p._on_frame = lambda f, _ref=ec_proc.ref: (
-                            _ref.cut() if isinstance(f, InterruptionFrame) else None
+                            _ref.cut() if isinstance(f, (InterruptionFrame, CancelFrame, EndFrame)) else None
                         )
                 def _on_audio_out(raw: bytes, sr: int, _ref=ec_proc.ref, _mon=monitor) -> None:
                     _ref.write(raw, sr)
