@@ -4348,3 +4348,18 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 891.8 ms, `pipecat_ws`: 13.8 ms, `whisper_loop`: 4.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 52.0 ms).
 - **Honest scope note**: Cycle 602 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.6% < 90%; not pushed).
+
+### Cycle 603 (20261225T011230Z) — Re-entrant Stop Guard & Callback Error Isolation in `LiveMicStream`
+- **Gaps fixed**:
+  1. `LiveMicStream.startInternal()` in `src/lib/mind/voice-live/mic-stream.ts` threw directly when `navigator.mediaDevices.getUserMedia` was unavailable without notifying `handlers.onError`, breaking parity with `getUserMedia()` rejection and `AudioContext` setup failure paths; additionally, a throwing `onError` callback could mask the original start rejection.
+  2. `processor.onaudioprocess` in `src/lib/mind/voice-live/mic-stream.ts` did not re-check `this.running` / `this.runGen` after calling `handlers.onLevel(level)`, allowing a re-entrant `stop()` triggered from `onLevel` to still emit a stale PCM16 frame to `handlers.onPcm16`.
+  3. Uncaught exceptions from `handlers.onLevel` previously aborted the audio-process callback before `handlers.onPcm16` received the PCM16 frame, and uncaught exceptions from `handlers.onPcm16` or `onTrackEnded`'s `onError` escaped unhandled.
+- **Files changed**:
+  1. **`src/lib/mind/voice-live/mic-stream.ts`**: notified `handlers.onError` when `getUserMedia` is unavailable, wrapped `onError` / `onLevel` / `onPcm16` invocations in `try/catch`, and re-checked `!this.running || this.runGen !== myGen || this.muted` after `onLevel` before emitting PCM16.
+- **Tests**:
+  - Added 2 regression tests in `src/lib/mind/voice-live/mic-stream.test.ts` covering missing-`getUserMedia` `onError` delivery + throwing `onError` isolation, and re-entrant `stop()` inside `onLevel` + throwing `onLevel`/`onPcm16` isolation.
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.84 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts src/components/mind/live-voice-bar/*.test.ts`: **176/176 passed in 69.79 s** (23 suites including local `ws_server.py` loopback; 0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 391.7 ms, `pipecat_ws`: 10.4 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.4 ms).
+- **Honest scope note**: Cycle 603 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 31.8% < 90%; not pushed).

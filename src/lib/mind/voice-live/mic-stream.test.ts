@@ -300,4 +300,116 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
     mic.setSampleRate(384_001);
     assert.equal(mic.targetSampleRate, 384_000);
   });
+
+  it("notifies onError when getUserMedia is unavailable and isolates throwing onError callbacks", async () => {
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const errors: unknown[] = [];
+      const mic1 = new LiveMicStream({ onError: (e) => errors.push(e) });
+      await assert.rejects(() => mic1.start(), /No microphone API/i);
+      assert.equal(errors.length, 1);
+      assert.equal((errors[0] as { name?: string }).name, "NotFoundError");
+
+      // A throwing onError handler must not mask the original rejection.
+      const mic2 = new LiveMicStream({
+        onError: () => {
+          throw new Error("handler boom");
+        },
+      });
+      await assert.rejects(() => mic2.start(), /No microphone API/i);
+    } finally {
+      if (origNavigator) {
+        Object.defineProperty(globalThis, "navigator", origNavigator);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    }
+  });
+
+  it("guards onaudioprocess against re-entrant stop() in onLevel and isolates throwing callbacks", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    let capturedOnAudioProcess: null | ((ev: { inputBuffer: { getChannelData: (c: number) => Float32Array } }) => void) = null;
+
+    class FakeAudioContext {
+      state: AudioContextState = "running";
+      sampleRate = 24_000;
+      destination = {};
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createScriptProcessor() {
+        return {
+          get onaudioprocess() {
+            return capturedOnAudioProcess;
+          },
+          set onaudioprocess(fn: typeof capturedOnAudioProcess) {
+            capturedOnAudioProcess = fn;
+          },
+          connect() {},
+          disconnect() {},
+        };
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect() {}, disconnect() {} };
+      }
+      async close() {
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    try {
+      // 1. Re-entrant stop() inside onLevel suppresses PCM16 emission for that frame.
+      const pcmAfterStop: ArrayBuffer[] = [];
+      let mic1!: LiveMicStream;
+      mic1 = new LiveMicStream(
+        {
+          onLevel: (lvl) => {
+            if (lvl > 0) mic1.stop();
+          },
+          onPcm16: (b) => pcmAfterStop.push(b),
+        },
+        { sampleRate: 24_000, getUserMediaImpl: async () => makeFakeStream(makeFakeTrack()) },
+      );
+      await mic1.start();
+      assert.ok(capturedOnAudioProcess);
+      capturedOnAudioProcess({
+        inputBuffer: { getChannelData: () => new Float32Array([0.5, 0.5, 0.5, 0.5]) },
+      });
+      assert.equal(mic1.isRunning, false);
+      assert.equal(pcmAfterStop.length, 0);
+
+      // 2. Throwing onLevel does not drop PCM16 delivery, and throwing onPcm16 does not escape.
+      const pcmDelivered: ArrayBuffer[] = [];
+      const mic2 = new LiveMicStream(
+        {
+          onLevel: () => {
+            throw new Error("meter boom");
+          },
+          onPcm16: (b) => {
+            pcmDelivered.push(b);
+            throw new Error("sink boom");
+          },
+        },
+        { sampleRate: 24_000, getUserMediaImpl: async () => makeFakeStream(makeFakeTrack()) },
+      );
+      await mic2.start();
+      assert.ok(capturedOnAudioProcess);
+      assert.doesNotThrow(() => {
+        capturedOnAudioProcess!({
+          inputBuffer: { getChannelData: () => new Float32Array([0.25, -0.25, 0.5, -0.5]) },
+        });
+      });
+      assert.equal(pcmDelivered.length, 1);
+      assert.equal(pcmDelivered[0]!.byteLength, 8);
+      mic2.stop();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

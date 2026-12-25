@@ -134,7 +134,17 @@ export class LiveMicStream {
     const gum =
       this.getUserMediaImpl ??
       (typeof navigator !== "undefined" ? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices) : undefined);
-    if (!gum) throw Object.assign(new Error("No microphone API in this environment."), { name: "NotFoundError" });
+    if (!gum) {
+      const err = Object.assign(new Error("No microphone API in this environment."), { name: "NotFoundError" });
+      if (this.runGen === myGen) {
+        try {
+          this.handlers.onError?.(err);
+        } catch {
+          /* ignore */
+        }
+      }
+      throw err;
+    }
     let media: MediaStream;
     try {
       media = await gum({
@@ -147,7 +157,11 @@ export class LiveMicStream {
       });
     } catch (err) {
       if (this.runGen === myGen) {
-        this.handlers.onError?.(err);
+        try {
+          this.handlers.onError?.(err);
+        } catch {
+          /* ignore */
+        }
       }
       throw err;
     }
@@ -196,8 +210,12 @@ export class LiveMicStream {
         if (!this.running || this.runGen !== myGen) return;
         const input = ev.inputBuffer.getChannelData(0);
         const level = rmsFromFloatSamples(input);
-        this.handlers.onLevel?.(level);
-        if (this.muted) return;
+        try {
+          this.handlers.onLevel?.(level);
+        } catch {
+          /* ignore */
+        }
+        if (!this.running || this.runGen !== myGen || this.muted) return;
         const fromRate = this.audioCtx?.sampleRate ?? this.sampleRate;
         const down = downsample(input, fromRate, this.sampleRate);
         if (down.length === 0) return;
@@ -205,7 +223,11 @@ export class LiveMicStream {
         this.appendedBytes += pcm.byteLength;
         // Cap accounting so a 30-minute session does not grow counters unboundedly in tests/metrics.
         if (this.appendedBytes > LiveMicStream.MAX_APPENDED_BYTES_HINT * 30) this.appendedBytes = 0;
-        this.handlers.onPcm16?.(pcm);
+        try {
+          this.handlers.onPcm16?.(pcm);
+        } catch {
+          /* ignore */
+        }
       };
       source.connect(processor);
       // Keep processor alive without audible feedback loop.
@@ -224,9 +246,13 @@ export class LiveMicStream {
       const onTrackEnded = () => {
         if (this.runGen !== myGen || !this.running) return;
         this.stop();
-        this.handlers.onError?.(
-          Object.assign(new Error("Microphone track ended unexpectedly."), { name: "NotReadableError" }),
-        );
+        try {
+          this.handlers.onError?.(
+            Object.assign(new Error("Microphone track ended unexpectedly."), { name: "NotReadableError" }),
+          );
+        } catch {
+          /* ignore */
+        }
       };
       for (const track of tracks) {
         if (typeof track.addEventListener === "function") {
@@ -270,7 +296,11 @@ export class LiveMicStream {
         void ctx.close().catch(() => undefined);
       }
       if (this.runGen === myGen) {
-        this.handlers.onError?.(err);
+        try {
+          this.handlers.onError?.(err);
+        } catch {
+          /* ignore */
+        }
       }
       throw err;
     }
