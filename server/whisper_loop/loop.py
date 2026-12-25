@@ -169,6 +169,8 @@ def make_stt() -> FrameProcessor:
             return FasterWhisperSTT()
         except Exception as exc:
             _note_fallback("stt", f"{type(exc).__name__}: {exc}")
+            return StubWhisperSTT()
+    FALLBACKS.pop("stt", None)
     return StubWhisperSTT()
 
 
@@ -187,6 +189,8 @@ def make_tts() -> FrameProcessor:
             _note_fallback("tts", "piper voice file not found")
         except Exception as exc:
             _note_fallback("tts", f"{type(exc).__name__}: {exc}")
+        return StubTTS()
+    FALLBACKS.pop("tts", None)
     return StubTTS()
 
 
@@ -206,6 +210,8 @@ def make_llm() -> FrameProcessor:
             _note_fallback("llm", "GGUF model file not found")
         except Exception as exc:
             _note_fallback("llm", f"{type(exc).__name__}: {exc}")
+        return StubLLM()
+    FALLBACKS.pop("llm", None)
     return StubLLM()
 
 
@@ -277,6 +283,8 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, InterimTranscriptionFrame):
             await self.push_frame(frame, direction)
+            if direction != FrameDirection.DOWNSTREAM:
+                return
             raw_text = getattr(frame, "text", None)
             if (not self._early_reply_live()
                     and (fid is None or fid >= self.cut_below_id)
@@ -288,6 +296,8 @@ class StubLLM(FrameProcessor):
             return
         if isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
+            if direction != FrameDirection.DOWNSTREAM:
+                return
             if fid is not None and fid < self.cut_below_id:
                 self.dropped_turns += 1
                 self.early_src_id = None
@@ -296,7 +306,7 @@ class StubLLM(FrameProcessor):
                 await self.push_frame(_reply(frame), direction)
             self.early_src_id = None  # turn ends at final
             return
-        if isinstance(frame, TextFrame):
+        if isinstance(frame, TextFrame) and direction == FrameDirection.DOWNSTREAM:
             meta = getattr(frame, "metadata", None)
             src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
             if (
@@ -362,8 +372,10 @@ class StubTTS(FrameProcessor):
                 self.cut_below_id = fid
             await self.push_frame(frame, direction)
             return
-        if isinstance(frame, TextFrame) and not isinstance(
-            frame, (InterimTranscriptionFrame, TranscriptionFrame)
+        if (
+            isinstance(frame, TextFrame)
+            and direction == FrameDirection.DOWNSTREAM
+            and not isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))
         ):
             meta = getattr(frame, "metadata", None)
             src = _valid_cut_id(meta.get(TURN_SRC_KEY)) if isinstance(meta, dict) else None
@@ -401,6 +413,7 @@ def make_vad() -> FrameProcessor | None:
     stop_secs (default 0.2, pipecat's VAD_STOP_SECS). Silero runs at 8/16 kHz: the analyzer
     takes the pipeline audio_in_sample_rate (16000 by default), so feed 16 kHz audio."""
     if setting("VS_VAD").strip().lower() != "silero":
+        FALLBACKS.pop("vad", None)
         return None
     try:
         from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -535,7 +548,6 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
     import time
     from concurrent.futures import ThreadPoolExecutor
 
-    warmup_ms: dict[str, float] = {}
     jobs = {}
     if (os.environ.get("VS_WHISPER_STT") or "").strip().lower() == "faster":
         def _stt():
@@ -543,27 +555,30 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
             model_name = (os.environ.get("VS_WHISPER_MODEL") or "").strip() or "tiny.en"
             load_model(model_name)
             if warmup:
-                warmup_ms["stt"] = warmup_model(model_name)
+                return _finite_nonneg_float(warmup_model(model_name))
+            return None
         jobs["stt"] = _stt
     if (os.environ.get("VS_WHISPER_TTS") or "").strip().lower() == "piper":
         def _tts():
             from piper_tts import load_voice
             load_voice()
+            return None
         jobs["tts"] = _tts
     if (os.environ.get("VS_WHISPER_LLM") or "").strip().lower() == "llama":
         def _llm():
             from local_llm import load_llm
             load_llm()
+            return None
         jobs["llm"] = _llm
 
     def timed(item):
         name, fn = item
         t0 = time.perf_counter()
         try:
-            fn()
-            return name, round(max(0.0, time.perf_counter() - t0) * 1000.0, 1), None
+            w_ms = fn()
+            return name, round(max(0.0, time.perf_counter() - t0) * 1000.0, 1), w_ms, None
         except Exception as exc:
-            return name, None, f"{type(exc).__name__}: {exc}"
+            return name, None, None, f"{type(exc).__name__}: {exc}"
 
     t0 = time.perf_counter()
     if parallel and len(jobs) > 1:
@@ -575,16 +590,18 @@ def preload_models(parallel: bool = True, warmup: bool = False) -> dict[str, Any
         "parallel": parallel,
         "warmup": warmup,
         "load_ms": {},
-        "warmup_ms": warmup_ms,
+        "warmup_ms": {},
         "errors": {},
     }
-    for name, ms, err in results:
+    for name, ms, w_ms, err in results:
         if err:
             out["errors"][name] = err
             _note_fallback(name, f"preload failed: {err}")
         else:
             FALLBACKS.pop(name, None)
             out["load_ms"][name] = ms
+            if w_ms is not None:
+                out["warmup_ms"][name] = w_ms
     out["wall_ms"] = round(max(0.0, time.perf_counter() - t0) * 1000.0, 1)
     return out
 
@@ -735,8 +752,9 @@ async def run_file(pcm_path: str, sample_rate: int = 24000, paced: bool = True,
         audio_bytes = _audio_byte_len(frame.audio) if isinstance(frame, TTSAudioRawFrame) else 0
         if sim_ref is not None and sim_own:
             if isinstance(frame, TTSAudioRawFrame):
-                if audio_bytes > 0:
-                    sim_ref.write(frame.audio, frame.sample_rate)
+                _sr = getattr(frame, "sample_rate", None)
+                if audio_bytes > 0 and isinstance(_sr, int) and not isinstance(_sr, bool) and _sr > 0:
+                    sim_ref.write(frame.audio, _sr)
             elif isinstance(frame, CancelFrame):
                 sim_ref.reset()
             elif isinstance(frame, InterruptionFrame):

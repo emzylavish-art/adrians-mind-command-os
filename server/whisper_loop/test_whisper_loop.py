@@ -531,3 +531,80 @@ def test_cycle677_whisper_loop_guards_validation_and_pcm_alignment(monkeypatch, 
     assert isinstance(stt, wl.StubWhisperSTT)
     assert "stt" in wl.FALLBACKS
     wl.FALLBACKS.clear()
+
+def test_cycle687_whisper_loop_direction_fallbacks_and_preload_guards(monkeypatch):
+    """Cycle 687: StubLLM and StubTTS ignore upstream transcription/TextFrame without
+    generating replies or flipping speaking, make_* clears stale FALLBACKS when switched
+    back to stub/disabled, and preload_models returns finite warmup_ms cleanly from workers."""
+    import asyncio
+    import json
+    import loop as wl
+    from pipecat.frames.frames import (
+        InterimTranscriptionFrame,
+        TextFrame,
+        TranscriptionFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+
+    async def check_upstream():
+        llm = wl.StubLLM()
+        out = []
+
+        async def _push(f, d=FrameDirection.DOWNSTREAM):
+            out.append((f, d))
+
+        llm.push_frame = _push
+
+        up_it = InterimTranscriptionFrame(text="one two three four", user_id="u", timestamp="")
+        up_it.id = 99
+        up_tf = TranscriptionFrame(text="upstream text frame", user_id="u", timestamp="")
+        up_tf.id = 100
+        up_txt = TextFrame(text="upstream plain text")
+        up_txt.id = 101
+        await llm.process_frame(up_it, FrameDirection.UPSTREAM)
+        await llm.process_frame(up_tf, FrameDirection.UPSTREAM)
+        await llm.process_frame(up_txt, FrameDirection.UPSTREAM)
+        assert out == [
+            (up_it, FrameDirection.UPSTREAM),
+            (up_tf, FrameDirection.UPSTREAM),
+            (up_txt, FrameDirection.UPSTREAM),
+        ]
+        assert llm.early_src_id is None
+
+        tts = wl.StubTTS()
+        tts_out = []
+
+        async def _push_tts(f, d=FrameDirection.DOWNSTREAM):
+            tts_out.append((f, d))
+
+        tts.push_frame = _push_tts
+        await tts.process_frame(up_txt, FrameDirection.UPSTREAM)
+        assert tts.speaking is False
+        assert tts_out == [(up_txt, FrameDirection.UPSTREAM)]
+
+    asyncio.run(check_upstream())
+
+    # make_stt / make_tts / make_llm / make_vad clear stale FALLBACKS when switched back to stub/disabled
+    wl.FALLBACKS.update({"stt": "old", "tts": "old", "llm": "old", "vad": "old"})
+    for k in ("VS_WHISPER_STT", "VS_WHISPER_TTS", "VS_WHISPER_LLM", "VS_VAD"):
+        monkeypatch.delenv(k, raising=False)
+    assert isinstance(wl.make_stt(), wl.StubWhisperSTT)
+    assert isinstance(wl.make_tts(), wl.StubTTS)
+    assert isinstance(wl.make_llm(), wl.StubLLM)
+    assert wl.make_vad() is None
+    assert wl.FALLBACKS == {}
+
+    # preload_models ignores non-finite warmup_model output so JSON serialization never crashes
+    monkeypatch.setenv("VS_WHISPER_STT", "faster")
+    import whisper_stt
+
+    monkeypatch.setattr(whisper_stt, "load_model", lambda *a, **k: object())
+    monkeypatch.setattr(whisper_stt, "warmup_model", lambda *a, **k: float("nan"))
+    res = wl.preload_models(parallel=True, warmup=True)
+    assert res["errors"] == {}
+    assert "stt" not in res["warmup_ms"]
+    json.dumps(res, allow_nan=False)
+
+    monkeypatch.setattr(whisper_stt, "warmup_model", lambda *a, **k: 12.5)
+    res2 = wl.preload_models(parallel=True, warmup=True)
+    assert res2["warmup_ms"]["stt"] == 12.5

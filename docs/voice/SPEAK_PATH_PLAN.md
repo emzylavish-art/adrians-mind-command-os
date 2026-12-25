@@ -5277,3 +5277,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/pipecat/test_ws_server.py server/pipecat/test_pipecat_streaming.py`: **80 passed** (0 failures, 49.05 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 418.0 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 49.0 ms).
 - **Honest scope note**: Cycle 686 verification ran locally on Python/pytest unit/loopback suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 49.8% < 90%; not pushed).
+
+### Cycle 687 — Harden whisper_loop Upstream Frame Direction, Stale FALLBACKS & Preload Warmup Guards (2026-12-25)
+- **Changes**:
+  - **Whisper loop (`server/whisper_loop/loop.py`)**:
+    - In `StubLLM.process_frame()`, guarded `InterimTranscriptionFrame`, `TranscriptionFrame`, and `TextFrame` reply generation to `direction == FrameDirection.DOWNSTREAM` so upstream frames are forwarded unchanged without generating spurious replies.
+    - In `StubTTS.process_frame()`, guarded `TextFrame` speech-output handling to `direction == FrameDirection.DOWNSTREAM` so upstream text frames do not flip `speaking = True` or get dropped.
+    - In `make_stt()`, `make_tts()`, `make_llm()`, and `make_vad()`, cleared stale `FALLBACKS` entries when switched back to stub/disabled mode so `FALLBACKS` reflects only active fallbacks from the current build.
+    - In `preload_models()`, returned `warmup_ms` from each worker result tuple (avoiding shared-dict mutation from threadpool workers) and validated `warmup_model()` output with `_finite_nonneg_float()` so non-finite values cannot crash `json.dumps(..., allow_nan=False)`.
+    - In `run_file()` `on_out()`, validated `sample_rate` is a positive non-bool `int` before calling `sim_ref.write(frame.audio, _sr)`.
+- **Tests & verification**:
+  - Added `test_cycle687_whisper_loop_direction_fallbacks_and_preload_guards` in `server/whisper_loop/test_whisper_loop.py`.
+  - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_preload.py server/whisper_loop/test_loop_profile.py server/whisper_loop/test_run_file.py server/whisper_loop/test_streaming.py`: **43 passed** (0 failures, 2.34 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 413.7 ms, `pipecat_ws`: 10.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 51.7 ms).
+- **Honest scope note**: Cycle 687 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50% < 90%; not pushed).
