@@ -1,0 +1,148 @@
+import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export function redactSecret(s) {
+  return String(s ?? "")
+    .replace(/xai-client-secret\.[^\s'",}\]]+/gi, "xai-client-secret.[REDACTED]")
+    .replace(/Bearer\s+[^\s'",}\]]+/gi, "Bearer [REDACTED]")
+    .replace(/\b(?:xai-(?!client-secret\.)|sk-)[A-Za-z0-9_-]{8,}/g, "[REDACTED]")
+    .replace(/\bgh[po]_[A-Za-z0-9_]{8,}/g, "[REDACTED]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
+}
+
+export function parseEnvSecret(content, varName = "XAI_VOICE_API_KEY") {
+  const escaped = varName.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^\\s*(?:export\\s+)?${escaped}\\s*=\\s*(.*)$`);
+  for (const rawLine of String(content ?? "").split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const m = rawLine.match(re);
+    if (!m) continue;
+    let val = m[1].trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+      (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+    ) {
+      val = val.slice(1, -1).trim();
+    }
+    if (val) return val;
+  }
+  return null;
+}
+
+export function loadVoiceKey({
+  env = process.env,
+  paths = ["/home/box/.secrets/xai_voice.env"],
+  varName = "XAI_VOICE_API_KEY",
+} = {}) {
+  const fromEnv = typeof env?.[varName] === "string" ? env[varName].trim() : "";
+  if (fromEnv) return fromEnv;
+  for (const p of paths) {
+    if (p && existsSync(p)) {
+      const found = parseEnvSecret(readFileSync(p, "utf8"), varName);
+      if (found) return found;
+    }
+  }
+  throw new Error(`${varName} not set and missing from secrets files`);
+}
+
+export function pcm16ToWav(pcmBuf, sampleRate) {
+  if (!(pcmBuf instanceof Uint8Array)) {
+    throw new TypeError("pcmBuf must be a Buffer or Uint8Array");
+  }
+  if (pcmBuf.length % 2 !== 0) {
+    throw new RangeError(`pcm16 byte length must be even, got ${pcmBuf.length}`);
+  }
+  if (!Number.isInteger(sampleRate) || sampleRate <= 0) {
+    throw new RangeError(`sampleRate must be a positive integer, got ${sampleRate}`);
+  }
+  const pcm = Buffer.isBuffer(pcmBuf) ? pcmBuf : Buffer.from(pcmBuf.buffer, pcmBuf.byteOffset, pcmBuf.byteLength);
+  const dataSize = pcm.length;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataSize, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataSize, 40);
+  pcm.copy(buf, 44);
+  return buf;
+}
+
+export function wavToPcm16(bufOrPath, defaultRate = 24000) {
+  const buf = typeof bufOrPath === "string" ? readFileSync(bufOrPath) : Buffer.from(bufOrPath);
+  if (buf.length < 12 || buf.toString("utf8", 0, 4) !== "RIFF" || buf.toString("utf8", 8, 12) !== "WAVE") {
+    throw new Error(`Not a valid RIFF/WAVE file${typeof bufOrPath === "string" ? `: ${bufOrPath}` : ""}`);
+  }
+  let offset = 12;
+  let dataOffset = -1;
+  let dataSize = 0;
+  let rate = defaultRate;
+  while (offset + 8 <= buf.length) {
+    const id = buf.toString("utf8", offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    offset += 8;
+    if (id === "fmt ") {
+      if (size < 8 || offset + 8 > buf.length) {
+        throw new Error("WAV fmt chunk truncated");
+      }
+      rate = buf.readUInt32LE(offset + 4);
+      if (!Number.isInteger(rate) || rate <= 0) {
+        throw new Error(`WAV invalid sample rate: ${rate}`);
+      }
+    } else if (id === "data") {
+      dataOffset = offset;
+      dataSize = Math.min(size, buf.length - offset);
+      break;
+    }
+    const advance = size + (size % 2);
+    if (advance <= 0 && size !== 0) break;
+    offset += advance;
+  }
+  if (dataOffset < 0 || dataSize <= 0) {
+    throw new Error("WAV missing non-empty data chunk");
+  }
+  return { pcm: buf.subarray(dataOffset, dataOffset + dataSize), rate };
+}
+
+export function chunkPcm(pcm, bytesPerChunk) {
+  if (!(pcm instanceof Uint8Array)) {
+    throw new TypeError("pcm must be a Buffer or Uint8Array");
+  }
+  if (!Number.isInteger(bytesPerChunk) || bytesPerChunk <= 0) {
+    throw new RangeError(`bytesPerChunk must be a positive integer, got ${bytesPerChunk}`);
+  }
+  const buf = Buffer.isBuffer(pcm) ? pcm : Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const chunks = [];
+  for (let i = 0; i < buf.length; i += bytesPerChunk) {
+    chunks.push(buf.subarray(i, Math.min(buf.length, i + bytesPerChunk)));
+  }
+  return chunks;
+}
+
+export function chunkBase64(pcm, bytesPerChunk) {
+  return chunkPcm(pcm, bytesPerChunk).map((c) => c.toString("base64"));
+}
+
+export function safeWsSend(ws, obj) {
+  if (!ws || ws.readyState !== 1) return false;
+  ws.send(JSON.stringify(obj));
+  return true;
+}
+
+export function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    return resolve(fileURLToPath(metaUrl)) === resolve(process.argv[1]);
+  } catch {
+    return false;
+  }
+}

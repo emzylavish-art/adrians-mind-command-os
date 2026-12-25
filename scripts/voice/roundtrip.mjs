@@ -9,14 +9,26 @@
  * - https://docs.x.ai/developers/rest-api-reference/inference/voice
  * - https://docs.x.ai/developers/management-api-guide
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import {
+  chunkBase64,
+  isMainModule,
+  loadVoiceKey,
+  pcm16ToWav,
+  redactSecret,
+  safeWsSend,
+} from './_harness_utils.mjs';
 
 const require = createRequire(import.meta.url);
-const WebSocket = require('ws');
+let _WebSocket;
+function getWebSocket() {
+  if (!_WebSocket) _WebSocket = require('ws');
+  return _WebSocket;
+}
 
 const ENDPOINT = 'wss://api.x.ai/v1/realtime?model=grok-voice-latest';
 const MODEL = 'grok-voice-latest';
@@ -27,49 +39,14 @@ const PROMPT_WAV = join(OUT_DIR, 'prompt.wav');
 const PROMPT_PCM = join(OUT_DIR, 'prompt.pcm');
 const METRICS_JSON = join(OUT_DIR, 'roundtrip-metrics.json');
 
-function loadVoiceKey() {
-  if (process.env.XAI_VOICE_API_KEY) return process.env.XAI_VOICE_API_KEY;
-  const p = '/home/box/.secrets/xai_voice.env';
-  if (existsSync(p)) {
-    for (const line of readFileSync(p, 'utf8').split(/\n/)) {
-      const m = line.match(/^XAI_VOICE_API_KEY=(.*)$/);
-      if (m) return m[1].trim();
-    }
-  }
-  throw new Error('XAI_VOICE_API_KEY not set and secrets file missing');
-}
-
-function pcm16ToWav(pcmBuf, sampleRate) {
-  const dataSize = pcmBuf.length;
-  const buf = Buffer.alloc(44 + dataSize);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + dataSize, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(dataSize, 40);
-  pcmBuf.copy(buf, 44);
-  return buf;
-}
-
-function redact(s) {
-  return String(s).replace(/xai-[A-Za-z0-9_-]{8,}/g, '[REDACTED]');
-}
-
-async function synthesizePromptPcm(apiKey, text) {
+export async function synthesizePromptPcm(apiKey, text) {
   const ttsRes = await fetch('https://api.x.ai/v1/tts', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({
       text,
       voice_id: 'eve',
@@ -79,13 +56,13 @@ async function synthesizePromptPcm(apiKey, text) {
   });
   if (!ttsRes.ok) {
     const errText = await ttsRes.text();
-    throw new Error(`TTS failed HTTP ${ttsRes.status}: ${redact(errText).slice(0, 400)}`);
+    throw new Error(`TTS failed HTTP ${ttsRes.status}: ${redactSecret(errText).slice(0, 400)}`);
   }
   const contentType = ttsRes.headers.get('content-type') || '';
   let wavBytes;
   if (contentType.includes('application/json')) {
     const j = await ttsRes.json();
-    if (!j.audio) throw new Error('TTS JSON missing audio field');
+    if (typeof j?.audio !== 'string' || !j.audio) throw new Error('TTS JSON missing audio field');
     wavBytes = Buffer.from(j.audio, 'base64');
   } else {
     wavBytes = Buffer.from(await ttsRes.arrayBuffer());
@@ -96,25 +73,20 @@ async function synthesizePromptPcm(apiKey, text) {
   const ff = spawnSync(
     'ffmpeg',
     ['-y', '-i', rawTts, '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', PROMPT_PCM],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', timeout: 30_000 },
   );
+  if (ff.error) {
+    throw new Error(`ffmpeg spawn failed: ${redactSecret(ff.error.message || ff.error)}`);
+  }
   if (ff.status !== 0) {
-    throw new Error(`ffmpeg decode failed: ${redact((ff.stderr || '').slice(-400))}`);
+    throw new Error(`ffmpeg decode failed: ${redactSecret((ff.stderr || '').slice(-400))}`);
   }
   const pcm = readFileSync(PROMPT_PCM);
   writeFileSync(PROMPT_WAV, pcm16ToWav(pcm, SAMPLE_RATE));
   return pcm;
 }
 
-function chunkBase64(pcm, bytesPerChunk) {
-  const out = [];
-  for (let i = 0; i < pcm.length; i += bytesPerChunk) {
-    out.push(pcm.subarray(i, i + bytesPerChunk).toString('base64'));
-  }
-  return out;
-}
-
-async function run() {
+export async function run() {
   const apiKey = loadVoiceKey();
   mkdirSync(OUT_DIR, { recursive: true });
 
@@ -139,27 +111,41 @@ async function run() {
   let audioSent = false;
 
   await new Promise((resolve, reject) => {
-    const ws = new WebSocket(ENDPOINT, {
+    let settled = false;
+    const finishResolve = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve();
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(err);
+    };
+
+    const ws = new (getWebSocket())(ENDPOINT, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
     const timeout = setTimeout(() => {
       try { ws.close(); } catch { /* ignore */ }
-      reject(new Error(`roundtrip timeout 45000ms events=${eventTypes.join(',')}`));
+      finishReject(new Error(`roundtrip timeout 45000ms events=${eventTypes.join(',')}`));
     }, 45000);
 
-    const send = (obj) => ws.send(JSON.stringify(obj));
+    const send = (obj) => safeWsSend(ws, obj);
 
     const sendAudioTurn = () => {
       if (audioSent) return;
       audioSent = true;
       for (const delta of chunks) {
-        send({ type: 'input_audio_buffer.append', audio: delta });
+        if (!send({ type: 'input_audio_buffer.append', audio: delta })) return;
       }
       for (const delta of silenceChunks) {
-        send({ type: 'input_audio_buffer.append', audio: delta });
+        if (!send({ type: 'input_audio_buffer.append', audio: delta })) return;
       }
-      send({ type: 'input_audio_buffer.commit' });
-      send({ type: 'response.create' });
+      if (!send({ type: 'input_audio_buffer.commit' })) return;
+      if (!send({ type: 'response.create' })) return;
       eventTypes.push('client.audio_committed');
     };
 
@@ -169,8 +155,11 @@ async function run() {
 
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
-        if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
-        audioParts.push(Buffer.from(data));
+        const buf = Buffer.from(data);
+        if (buf.length > 0) {
+          if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
+          audioParts.push(buf);
+        }
         return;
       }
       let event;
@@ -178,7 +167,10 @@ async function run() {
       eventTypes.push(event.type);
 
       if (event.type === 'error') {
-        errEvent = { code: event.error?.code || event.code, message: event.error?.message || event.message };
+        errEvent = {
+          code: event.error?.code || event.code || null,
+          message: redactSecret(event.error?.message || event.message || 'realtime error'),
+        };
       }
 
       if (event.type === 'session.created') {
@@ -202,8 +194,13 @@ async function run() {
       }
 
       if (event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') {
-        if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
-        if (event.delta) audioParts.push(Buffer.from(event.delta, 'base64'));
+        if (event.delta) {
+          const decoded = Buffer.from(event.delta, 'base64');
+          if (decoded.length > 0) {
+            if (tFirstAudioByte == null) tFirstAudioByte = performance.now();
+            audioParts.push(decoded);
+          }
+        }
       }
       if (event.type === 'response.output_audio_transcript.delta' || event.type === 'response.audio_transcript.delta') {
         outputTranscript += event.delta || '';
@@ -213,22 +210,22 @@ async function run() {
       }
       if (event.type === 'response.done') {
         tResponseDone = performance.now();
-        clearTimeout(timeout);
         try { ws.close(); } catch { /* ignore */ }
-        resolve();
+        finishResolve();
       }
     });
 
     ws.on('error', (e) => {
-      clearTimeout(timeout);
-      reject(new Error(e.message || 'websocket error'));
+      finishReject(new Error(redactSecret(e?.message || e || 'websocket error')));
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code, reason) => {
       if (tResponseDone == null && audioParts.length) {
         tResponseDone = performance.now();
-        clearTimeout(timeout);
-        resolve();
+        finishResolve();
+      } else if (!settled) {
+        const why = redactSecret(reason ? String(reason) : '');
+        finishReject(new Error(`websocket closed early code=${code} reason=${why} events=${eventTypes.join(',')}`));
       }
     });
   });
@@ -267,7 +264,9 @@ async function run() {
   console.log(JSON.stringify({ step: 'done', ...metrics }, null, 2));
 }
 
-run().catch((e) => {
-  console.error(JSON.stringify({ step: 'failed', error: redact(e.message) }));
-  process.exit(1);
-});
+if (isMainModule(import.meta.url)) {
+  run().catch((e) => {
+    console.error(JSON.stringify({ step: 'failed', error: redactSecret(e?.message || e) }));
+    process.exit(1);
+  });
+}

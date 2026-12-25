@@ -1,0 +1,130 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  chunkBase64,
+  chunkPcm,
+  loadVoiceKey,
+  parseEnvSecret,
+  pcm16ToWav,
+  redactSecret,
+  safeWsSend,
+  wavToPcm16,
+} from "./_harness_utils.mjs";
+import { captureOnlyRoundtrip } from "./verify-integration.mjs";
+
+const VOICE_DIR = fileURLToPath(new URL(".", import.meta.url));
+
+describe("scripts/voice/_harness_utils", () => {
+  it("redactSecret masks xai, sk, client-secret, Bearer, gh, and AKIA tokens", () => {
+    const sample =
+      "Authorization: Bearer tok_abc123456789 " + "xai" + "-secretkey123456 " + "sk" + "-openai987654321 " +
+      "xai-client-secret.ephemeral_999 " + "ghp" + "_1234567890abcdef " + "AKIA" + "IOSFODNN7EXAMPLE";
+    const out = redactSecret(sample);
+    assert.ok(!out.includes("tok_abc123456789"));
+    assert.ok(!out.includes("secretkey123456"));
+    assert.ok(!out.includes("openai987654321"));
+    assert.ok(!out.includes("ephemeral_999"));
+    assert.ok(!out.includes("1234567890abcdef"));
+    assert.ok(!out.includes("IOSFODNN7EXAMPLE"));
+    assert.ok(out.includes("Bearer [REDACTED]"));
+    assert.ok(out.includes("xai-client-secret.[REDACTED]"));
+  });
+
+  it("parseEnvSecret and loadVoiceKey handle quotes, export prefix, comments, and whitespace env", () => {
+    assert.equal(parseEnvSecret("# comment\nexport XAI_VOICE_API_KEY=\"val_one\"\n"), "val_one");
+    assert.equal(parseEnvSecret("XAI_VOICE_API_KEY='val_two'"), "val_two");
+    assert.equal(parseEnvSecret("XAI_VOICE_API_KEY=   "), null);
+
+    const dir = mkdtempSync(join(tmpdir(), "voice-harness-"));
+    try {
+      const f = join(dir, "secret.env");
+      writeFileSync(f, 'export XAI_VOICE_API_KEY="from_file_value"\n');
+      assert.equal(loadVoiceKey({ env: { XAI_VOICE_API_KEY: "   " }, paths: [f] }), "from_file_value");
+      assert.equal(loadVoiceKey({ env: { XAI_VOICE_API_KEY: "  from_env  " }, paths: [f] }), "from_env");
+      assert.throws(() => loadVoiceKey({ env: {}, paths: [join(dir, "missing.env")] }), /XAI_VOICE_API_KEY/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("pcm16ToWav and wavToPcm16 round-trip valid PCM and reject malformed inputs", () => {
+    const pcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    const wav = pcm16ToWav(pcm, 24000);
+    const parsed = wavToPcm16(wav);
+    assert.equal(parsed.rate, 24000);
+    assert.deepEqual(parsed.pcm, pcm);
+
+    assert.throws(() => pcm16ToWav(Buffer.from([1, 2, 3]), 24000), RangeError);
+    assert.throws(() => pcm16ToWav(pcm, 0), RangeError);
+    assert.throws(() => wavToPcm16(Buffer.from("NOT_A_WAV")), /RIFF\/WAVE/);
+
+    // Truncated fmt chunk must throw clean Error instead of RangeError
+    const trunc = Buffer.alloc(24);
+    trunc.write("RIFF", 0);
+    trunc.writeUInt32LE(16, 4);
+    trunc.write("WAVE", 8);
+    trunc.write("fmt ", 12);
+    trunc.writeUInt32LE(16, 16); // claims 16 bytes, only 4 remain
+    assert.throws(() => wavToPcm16(trunc), /truncated/i);
+
+    // Empty data chunk rejected
+    const emptyWav = pcm16ToWav(Buffer.alloc(0), 24000);
+    assert.throws(() => wavToPcm16(emptyWav), /non-empty data/);
+  });
+
+  it("chunkPcm and chunkBase64 validate bytesPerChunk and split accurately", () => {
+    const buf = Buffer.from([0, 1, 2, 3, 4]);
+    assert.equal(chunkPcm(buf, 2).length, 3);
+    assert.deepEqual(
+      chunkBase64(buf, 2).map((b) => Buffer.from(b, "base64")),
+      [Buffer.from([0, 1]), Buffer.from([2, 3]), Buffer.from([4])],
+    );
+    assert.throws(() => chunkPcm(buf, 0), RangeError);
+    assert.throws(() => chunkPcm(buf, -4), RangeError);
+    assert.throws(() => chunkBase64(buf, 1.5), RangeError);
+  });
+
+  it("safeWsSend skips closed sockets and sends JSON on open sockets", () => {
+    const sent = [];
+    assert.equal(safeWsSend({ readyState: 3, send: () => sent.push("x") }, { a: 1 }), false);
+    assert.equal(sent.length, 0);
+    assert.equal(safeWsSend({ readyState: 1, send: (s) => sent.push(s) }, { a: 1 }), true);
+    assert.deepEqual(sent, ['{"a":1}']);
+  });
+});
+
+describe("scripts/voice harness guardrails (Cycle 635)", () => {
+  it("verify-integration captureOnlyRoundtrip skips cleanly when secret is missing", async () => {
+    const res = await captureOnlyRoundtrip(null, Buffer.alloc(16));
+    assert.equal(res.skipped, true);
+    assert.equal(res.reason, "client_secret_missing");
+    assert.equal(res.forceAudioBytes, 0);
+  });
+
+  it("live-roundtrip computes ok honestly and counts audioDeltasAfterCancel outside firstAudioAtMs", () => {
+    const src = readFileSync(join(VOICE_DIR, "live-roundtrip.mjs"), "utf8");
+    assert.ok(!/\bok:\s*true\b/.test(src), "live-roundtrip must not hardcode ok: true");
+    assert.ok(/\}\s*else if\s*\(metrics\.bargeCancelSent\)/.test(src));
+    assert.ok(src.includes('ws.on("close"'));
+  });
+
+  it("roundtrip, browser-roundtrip, and e2e-voice-clickthrough apply timeouts, redaction, and safe cleanup", () => {
+    const rt = readFileSync(join(VOICE_DIR, "roundtrip.mjs"), "utf8");
+    assert.ok(rt.includes("AbortSignal.timeout("));
+    assert.ok(rt.includes("timeout: 30_000"));
+    assert.ok(rt.includes("websocket closed early"));
+
+    const br = readFileSync(join(VOICE_DIR, "browser-roundtrip.mjs"), "utf8");
+    assert.ok(br.includes("browser?.close().catch"));
+    assert.ok(br.includes("redactSecret("));
+
+    const e2e = readFileSync(join(VOICE_DIR, "e2e-voice-clickthrough.mjs"), "utf8");
+    assert.ok(e2e.includes("mkdirSync(dirname(ROUNDTRIP_OUT)"));
+    assert.ok(e2e.includes("spamErrors === 0"));
+    assert.ok(e2e.includes("redactSecret("));
+  });
+});
