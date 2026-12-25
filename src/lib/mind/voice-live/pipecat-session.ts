@@ -720,11 +720,12 @@ export class PipecatVoiceSession {
     const bargeId = id ?? `bi-${++this.bargeInSeq}`;
     this.playback?.interrupt();
     this.assistantSpeakingStartedAt = null;
+    this.activeUtteranceId = null;
+    this.audioEpoch += 1;
     if (!this.safeSend(JSON.stringify({ type: "bargein", id: bargeId }))) {
       return null;
     }
     this.dropAudioUntilNextTurn = true;
-    this.audioEpoch += 1;
     if (this.pendingBargeIns.size >= MAX_PENDING_BARGE_INS && !this.pendingBargeIns.has(bargeId)) {
       const oldest = this.pendingBargeIns.keys().next().value;
       if (oldest !== undefined) this.pendingBargeIns.delete(oldest);
@@ -901,7 +902,10 @@ export class PipecatVoiceSession {
           typeof ev.latency_ms === "number" && Number.isFinite(ev.latency_ms) && ev.latency_ms >= 0
             ? ev.latency_ms
             : null;
-        if (this.phase === "listening" || this.phase === "interrupted") {
+        if (
+          this.pendingBargeIns.size === 0 &&
+          (this.phase === "listening" || this.phase === "interrupted")
+        ) {
           this.setPhase("user_speaking");
         }
         this.handlers.onPartialTranscript?.(text, lat);
@@ -913,11 +917,18 @@ export class PipecatVoiceSession {
           typeof ev.latency_ms === "number" && Number.isFinite(ev.latency_ms) && ev.latency_ms >= 0
             ? ev.latency_ms
             : null;
-        this.setPhase("thinking");
+        if (this.pendingBargeIns.size === 0) {
+          this.setPhase("thinking");
+        }
         this.handlers.onUserTranscript?.(text, lat);
         break;
       }
       case "tts.start": {
+        if (this.pendingBargeIns.size > 0) {
+          // Ignore stale in-flight tts.start from before an explicit barge-in
+          // until the server acknowledges the pending barge-in(s) with interrupted.
+          break;
+        }
         this.dropAudioUntilNextTurn = false;
         this.activeUtteranceId =
           typeof ev.utterance_id === "string" ? ev.utterance_id : null;

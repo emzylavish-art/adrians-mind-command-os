@@ -144,6 +144,7 @@ export class LiveVoiceSession {
   private open = false;
   private generation = 0;
   private conductorSeq = 0;
+  private dropCancelledResponseOutput = false;
 
   constructor(handlers: LiveSessionHandlers = {}, deps: LiveSessionDeps) {
     this.handlers = handlers;
@@ -416,6 +417,7 @@ export class LiveVoiceSession {
     this.playback.interrupt();
     this.assistantPlaying = false;
     this.speakingStartedAtMs = null;
+    this.dropCancelledResponseOutput = false;
     this.mic?.stop();
     this.mic = null;
     if (closeWs) {
@@ -729,6 +731,7 @@ export class LiveVoiceSession {
     this.conductorSeq += 1;
     this.playback.interrupt();
     if (decision.sendCancel) this.send({ type: "response.cancel" });
+    this.dropCancelledResponseOutput = true;
     this.assistantPlaying = false;
     this.speakingStartedAtMs = null;
     this.pendingAssistantText = "";
@@ -789,7 +792,12 @@ export class LiveVoiceSession {
       void this.handleUserTranscript(text);
       return;
     }
+    if (type === "response.created") {
+      this.dropCancelledResponseOutput = false;
+      return;
+    }
     if (type === "response.output_audio.delta" || type === "response.audio.delta") {
+      if (this.dropCancelledResponseOutput) return;
       if (typeof msg.delta === "string" && msg.delta) {
         this.assistantPlaying = true;
         if (this.speakingStartedAtMs == null) this.speakingStartedAtMs = this.deps.now?.() ?? Date.now();
@@ -803,6 +811,7 @@ export class LiveVoiceSession {
       type === "response.audio_transcript.delta" ||
       type === "response.output_text.delta"
     ) {
+      if (this.dropCancelledResponseOutput) return;
       const piece =
         typeof msg.delta === "string"
           ? msg.delta
@@ -819,6 +828,10 @@ export class LiveVoiceSession {
       type === "response.output_audio_transcript.done" ||
       type === "response.audio_transcript.done"
     ) {
+      if (this.dropCancelledResponseOutput) {
+        this.pendingAssistantText = "";
+        return;
+      }
       const rawTranscript =
         typeof msg.transcript === "string" && msg.transcript
           ? msg.transcript
@@ -829,15 +842,17 @@ export class LiveVoiceSession {
       return;
     }
     if (type === "response.done" || type === "response.cancelled") {
+      const wasDroppingCancelled = this.dropCancelledResponseOutput;
+      this.dropCancelledResponseOutput = false;
       const leftover = this.pendingAssistantText.trim();
       this.pendingAssistantText = "";
-      if (type === "response.done" && leftover) {
+      if (type === "response.done" && !wasDroppingCancelled && leftover) {
         this.handlers.onAssistantTranscript?.(leftover);
       }
       this.assistantPlaying = false;
       this.speakingStartedAtMs = null;
       const preserveUserTurn =
-        type === "response.cancelled" &&
+        (type === "response.cancelled" || wasDroppingCancelled) &&
         (this.phase === "user_speaking" || this.phase === "interrupted");
       if (!preserveUserTurn && this.phase !== "off" && this.phase !== "error") {
         this.setPhase(this.muted ? "muted" : "listening");

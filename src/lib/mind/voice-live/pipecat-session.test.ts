@@ -2509,4 +2509,62 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     session.stop();
     setLiveVoiceOccupied(false);
   });
+
+  it("ignores stale in-flight tts.start, stt.partial, and stt.final phase clobbers while explicit barge-in ack is pending (cycle 619)", async () => {
+    setLiveVoiceOccupied(false);
+    let wsRef: FakePipecatSocket | null = null;
+    const pb = makeFakePlayback();
+    const audioChunks: ArrayBuffer[] = [];
+
+    const session = new PipecatVoiceSession(
+      {
+        onAudioChunk: (pcm) => audioChunks.push(pcm),
+      },
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: pb.playback,
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.ok(wsRef);
+
+    // Assistant starts speaking, then user triggers explicit barge-in.
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "u-old-1" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    const bargeId = session.sendBargeIn("bi-619");
+    assert.equal(bargeId, "bi-619");
+    assert.equal(session.currentPhase, "interrupted");
+
+    // Stale in-flight tts.start + binary PCM16 + stt.partial + stt.final arriving before interrupted ack
+    // must NOT re-open audio playback or clobber phase out of interrupted.
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "u-old-2" });
+    assert.equal(session.currentPhase, "interrupted");
+    wsRef!.emitBinary(new Uint8Array([1, 2, 3, 4]).buffer);
+    assert.equal(audioChunks.length, 0);
+    assert.equal(pb.deltas.length, 0);
+
+    wsRef!.emitJson({ type: "stt.partial", text: "stale partial" });
+    assert.equal(session.currentPhase, "interrupted");
+    wsRef!.emitJson({ type: "stt.final", text: "stale final" });
+    assert.equal(session.currentPhase, "interrupted");
+
+    // Once server acknowledges the explicit barge-in, the next turn's tts.start + audio flow normally.
+    wsRef!.emitJson({ type: "interrupted", id: "bi-619" });
+    assert.equal(session.currentPhase, "listening");
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "u-fresh" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    wsRef!.emitBinary(new Uint8Array([5, 6, 7, 8]).buffer);
+    assert.equal(audioChunks.length, 1);
+    assert.equal(pb.deltas.length, 1);
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
 });

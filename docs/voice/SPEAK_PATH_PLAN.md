@@ -4590,3 +4590,19 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 419.0 ms, `pipecat_ws`: 17.1 ms, `whisper_loop`: 5.1 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 59.6 ms).
   - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.75 s** (38 suites, 0 failures, 0 skips).
 - **Honest scope note**: Cycle 618 verification ran locally on Python pytest suites, Node `--test` suites, and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35% < 90%; not pushed).
+
+### Cycle 619 — `pipecat-session.ts` & `live-session.ts` Post-Barge-In Stale Event & Audio Guards (2026-12-25)
+- **Changes**:
+  - `src/lib/mind/voice-live/pipecat-session.ts`:
+    - Guarded `tts.start` in `handleServerEvent()` while `pendingBargeIns.size > 0` so stale in-flight `tts.start` frames from before an explicit client `bargein` cannot clear `dropAudioUntilNextTurn` or flip phase back to `assistant_speaking` before the server's `interrupted` ack arrives.
+    - Guarded `stt.partial` and `stt.final` phase transitions while `pendingBargeIns.size > 0` so stale pre-barge-in STT events cannot clobber `interrupted` into `user_speaking` or `thinking`.
+    - Cleared `activeUtteranceId` and bumped `audioEpoch` immediately alongside `playback?.interrupt()` in `sendBargeIn()` even if `safeSend()` fails, preventing in-flight async `Blob` audio decodes from playing after local cut.
+  - `src/lib/mind/voice-live/live-session.ts`:
+    - Added `dropCancelledResponseOutput` gate set in `bargeIn()` and cleared on `response.created`, `response.done`, `response.cancelled`, and `teardownMedia()` so stale in-flight `response.output_audio.delta`, `response.audio.delta`, and assistant transcript deltas/completions from a cancelled xAI Realtime response cannot resurrect playback, leak cancelled transcripts, or clobber the user's active `interrupted`/`user_speaking` phase (including when `response.done` races with `response.cancel`).
+- **Tests & verification**:
+  - Added regression tests in `src/lib/mind/voice-live/pipecat-session.test.ts` and `src/lib/mind/voice-live/live-session.test.ts`.
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/live-session.test.ts`: **20/20 passed in 0.36 s**.
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/pipecat-session.test.ts`: **33/33 passed in 13.13 s** (includes live WebSocket loopback against `server/pipecat/ws_server.py`).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.77 s** (38 suites, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 389.7 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.5 ms, `whisper_loop_fast`: 49.7 ms).
+- **Honest scope note**: Cycle 619 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker); live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 35.3% < 90%; not pushed).

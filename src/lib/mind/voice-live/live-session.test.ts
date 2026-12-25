@@ -875,4 +875,66 @@ describe("LiveVoiceSession", () => {
     session.end();
     setLiveVoiceOccupied(false);
   });
+
+  it("drops stale in-flight audio deltas and transcripts after barge-in until response.cancelled/done or response.created (cycle 619)", async () => {
+    setLiveVoiceOccupied(false);
+    let created: FakeSocket | undefined;
+    const phases: string[] = [];
+    const assistantTranscripts: string[] = [];
+    let now = 40_000;
+
+    const session = new LiveVoiceSession(
+      {
+        onState: (s) => phases.push(s.phase),
+        onAssistantTranscript: (t) => assistantTranscripts.push(t),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "realtime",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        now: () => now,
+        socketFactory: () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      },
+    );
+
+    await session.start();
+    const audioB64 = Buffer.alloc(320).toString("base64");
+    created!.emitMessage({ type: "response.output_audio.delta", delta: audioB64 });
+    assert.equal(phases.at(-1), "assistant_speaking");
+
+    // Trigger barge-in past echo guard.
+    now += 1000;
+    created!.emitMessage({ type: "input_audio_buffer.speech_started" });
+    assert.equal(phases.at(-1), "interrupted");
+    assert.ok(created!.sent.some((line) => line.includes("response.cancel")));
+
+    // Stale in-flight audio delta + transcript from the cancelled response must be dropped.
+    created!.emitMessage({ type: "response.output_audio.delta", delta: audioB64 });
+    created!.emitMessage({ type: "response.output_audio_transcript.delta", delta: "stale cancelled words" });
+    created!.emitMessage({ type: "response.output_audio_transcript.done", transcript: "stale cancelled words" });
+    assert.equal(phases.at(-1), "interrupted");
+    assert.deepEqual(assistantTranscripts, []);
+
+    // Even if response.done races with response.cancel, stale leftover is suppressed and user phase is preserved.
+    created!.emitMessage({ type: "response.done" });
+    assert.equal(phases.at(-1), "interrupted");
+    assert.deepEqual(assistantTranscripts, []);
+
+    // Next response plays and emits transcript normally.
+    created!.emitMessage({ type: "response.created" });
+    created!.emitMessage({ type: "response.output_audio.delta", delta: audioB64 });
+    created!.emitMessage({ type: "response.output_audio_transcript.done", transcript: "fresh reply" });
+    assert.equal(phases.at(-1), "assistant_speaking");
+    assert.deepEqual(assistantTranscripts, ["fresh reply"]);
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
 });
