@@ -4883,3 +4883,23 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **88 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 398.7 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 49.1 ms).
 - **Honest scope note**: Cycle 635 verification ran locally on Node unit/guardrail tests, pytest suites, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 38.8% < 90%; not pushed).
+
+### Cycle 636 (20261225T092811Z) — Harden Voice Shell Scripts (`scripts/voice/*.sh`) & Add Shell Test Suite
+- **Scope**: Audited and hardened all 4 bash wrapper/helper scripts under `scripts/voice/` and added a Node-driven integration/guardrail test suite:
+  - `scripts/voice/dev-preview.sh`:
+    - Added `--dry-run` and `--help`, validated `MODE` (`dev`|`preview`) and `PORT` (integer `1..65535`), and verified `scripts/with-app-env.mjs` exists before `exec`.
+    - Unset both `XAI_API_KEY` and `XAI_VOICE_API_KEY` before sourcing env files, rejected blank/whitespace-only keys, and checked management-key collision against both `XAI_MANAGEMENT_KEY` and `XAI_MANAGEMENT_API_KEY` for both chat and voice keys.
+    - Deduplicated prior `--max-old-space-size=*` flags in `NODE_OPTIONS` and added `--strictPort` to `vite dev` to match `vite preview`.
+  - `scripts/voice/preview-serve.sh`:
+    - Added `--port=PORT`, `--skip-build`, `--dry-run`, and `--help` with strict port validation.
+    - Scoped `NODE_OPTIONS="... --max-old-space-size=2048"` strictly to `npm run build` so it never leaks into `dev-preview.sh`'s 256 MB preview cap, printed the actual port instead of hardcoded `:8095`, and forwarded `--port`/`--dry-run`.
+  - `scripts/voice/preview-supervise.sh`:
+    - Switched to `set -euo pipefail` (with controlled `set +e` around child wait), validated `PORT` and numeric supervisor knobs, added `INT`/`TERM` signal trap to terminate the child cleanly, replaced `rg` with portable `grep -Eq` for `ss -tln`, reset backoff after healthy runs (`VOICE_PREVIEW_HEALTHY_SECS`, default 60s), fast-failed on child exit code 2 (config/usage error), passed `--port` explicitly, and added `VOICE_PREVIEW_MAX_RESTARTS` / `VOICE_PREVIEW_CMD` for bounded testing.
+  - `scripts/voice/make_probe_clip.sh`:
+    - Added `--help`, `PROBE_CLIP_OUT` override, positive-number validation for `seconds`, input readability check, `ffmpeg`/`curl` availability checks, `EXIT` trap cleanup for temp download/output files (fixing temp-file leak), atomic `mktemp` + `mv -f` output write with non-empty check, and portable `wc -c` byte count.
+- **Tests & verification**:
+  - Added `scripts/voice/voice-shell-scripts.test.mjs` (5 tests covering `bash -n`, secret/port/mode/heap guards, supervisor exit-code-2 fast-fail & bounded restarts, and real `ffmpeg` 24 kHz PCM16 mono conversion).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py server/speak_state/`: **128 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 410.7 ms, `pipecat_ws`: 13.3 ms, `whisper_loop`: 2.3 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 60.7 ms).
+- **Honest scope note**: Cycle 636 verification ran locally on bash/Node tests (including local `ffmpeg` PCM conversion), pytest suites, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.1% < 90%; not pushed).

@@ -3,6 +3,7 @@
 # Usage:
 #   ./scripts/voice/dev-preview.sh              # vite dev (heavy)
 #   ./scripts/voice/dev-preview.sh --preview    # vite preview after build (low RSS)
+#   ./scripts/voice/dev-preview.sh --dry-run    # validate config & secret hygiene only
 #   VOICE_PREVIEW_MODE=preview ./scripts/voice/dev-preview.sh
 set -euo pipefail
 
@@ -13,12 +14,18 @@ INFERENCE_ENV="${XAI_INFERENCE_ENV_FILE:-/home/box/.secrets/xai_inference.env}"
 VOICE_ENV="${XAI_VOICE_ENV_FILE:-/home/box/.secrets/xai_voice.env}"
 PORT="${VOICE_PREVIEW_PORT:-8095}"
 MODE="${VOICE_PREVIEW_MODE:-dev}"
+DRY_RUN=0
 
 for arg in "$@"; do
   case "$arg" in
     --preview|--serve) MODE=preview ;;
     --dev) MODE=dev ;;
     --port=*) PORT="${arg#--port=}" ;;
+    --dry-run) DRY_RUN=1 ;;
+    -h|--help)
+      echo "Usage: dev-preview.sh [--dev|--preview|--serve] [--port=PORT] [--dry-run]"
+      exit 0
+      ;;
     *)
       echo "dev-preview: unknown arg: $arg" >&2
       exit 2
@@ -26,17 +33,28 @@ for arg in "$@"; do
   esac
 done
 
-if [[ ! -f "$INFERENCE_ENV" ]]; then
-  echo "dev-preview: missing inference secrets file (path redacted)" >&2
+if [[ "$MODE" != "dev" && "$MODE" != "preview" ]]; then
+  echo "dev-preview: invalid mode '${MODE}' (expected dev or preview)" >&2
+  exit 2
+fi
+
+if [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+  echo "dev-preview: invalid port '${PORT}' (expected 1..65535)" >&2
+  exit 2
+fi
+PORT="$((10#$PORT))"
+
+if [[ ! -f "$INFERENCE_ENV" || ! -r "$INFERENCE_ENV" ]]; then
+  echo "dev-preview: missing or unreadable inference secrets file (path redacted)" >&2
   exit 1
 fi
-if [[ ! -f "$VOICE_ENV" ]]; then
-  echo "dev-preview: missing voice secrets file (path redacted)" >&2
+if [[ ! -f "$VOICE_ENV" || ! -r "$VOICE_ENV" ]]; then
+  echo "dev-preview: missing or unreadable voice secrets file (path redacted)" >&2
   exit 1
 fi
 
-# Drop any inherited management/chat mix so XAI_API_KEY cannot stay as the management token.
-unset XAI_API_KEY || true
+# Drop any inherited keys so stale/management tokens cannot linger if an env file omits them.
+unset XAI_API_KEY XAI_VOICE_API_KEY || true
 
 # shellcheck disable=SC1090
 set -a
@@ -44,28 +62,57 @@ source "$INFERENCE_ENV"
 source "$VOICE_ENV"
 set +a
 
-if [[ -z "${XAI_API_KEY:-}" ]]; then
-  echo "dev-preview: XAI_API_KEY not set after sourcing inference env" >&2
+if [[ -z "${XAI_API_KEY:-}" || -z "${XAI_API_KEY//[[:space:]]/}" ]]; then
+  echo "dev-preview: XAI_API_KEY not set or blank after sourcing inference env" >&2
   exit 1
 fi
-if [[ -z "${XAI_VOICE_API_KEY:-}" ]]; then
-  echo "dev-preview: XAI_VOICE_API_KEY not set after sourcing voice env" >&2
+if [[ -z "${XAI_VOICE_API_KEY:-}" || -z "${XAI_VOICE_API_KEY//[[:space:]]/}" ]]; then
+  echo "dev-preview: XAI_VOICE_API_KEY not set or blank after sourcing voice env" >&2
   exit 1
 fi
 
-if [[ -n "${XAI_MANAGEMENT_KEY:-}" && "${XAI_API_KEY}" == "${XAI_MANAGEMENT_KEY}" ]]; then
-  echo "dev-preview: refusing to start — XAI_API_KEY matches XAI_MANAGEMENT_KEY" >&2
-  exit 1
-fi
+for mgmt_var in XAI_MANAGEMENT_KEY XAI_MANAGEMENT_API_KEY; do
+  mgmt_val="${!mgmt_var:-}"
+  if [[ -n "$mgmt_val" && "$XAI_API_KEY" == "$mgmt_val" ]]; then
+    echo "dev-preview: refusing to start — XAI_API_KEY matches ${mgmt_var}" >&2
+    exit 1
+  fi
+  if [[ -n "$mgmt_val" && "$XAI_VOICE_API_KEY" == "$mgmt_val" ]]; then
+    echo "dev-preview: refusing to start — XAI_VOICE_API_KEY matches ${mgmt_var}" >&2
+    exit 1
+  fi
+done
 
 echo "dev-preview: mode=${MODE} chat_key_len=${#XAI_API_KEY} voice_key_len=${#XAI_VOICE_API_KEY} port=${PORT} cwd=${ROOT}"
 
+if [[ ! -f "$ROOT/scripts/with-app-env.mjs" ]]; then
+  echo "dev-preview: missing scripts/with-app-env.mjs" >&2
+  exit 1
+fi
+
+# Strip any prior --max-old-space-size flag before applying our mode-specific V8 heap cap.
+CLEAN_NODE_OPTS=""
+for opt in ${NODE_OPTIONS:-}; do
+  case "$opt" in
+    --max-old-space-size=*) ;;
+    *) CLEAN_NODE_OPTS="${CLEAN_NODE_OPTS:+${CLEAN_NODE_OPTS} }${opt}" ;;
+  esac
+done
+
 export PATH="$ROOT/node_modules/.bin:$PATH"
-# Cap V8 heap so preview stays friendly on a crowded box (does not affect other bots).
 if [[ "$MODE" == "preview" ]]; then
-  export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=256"
+  export NODE_OPTIONS="${CLEAN_NODE_OPTS:+${CLEAN_NODE_OPTS} }--max-old-space-size=256"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "dev-preview: dry-run ok (NODE_OPTIONS=${NODE_OPTIONS})"
+    exit 0
+  fi
   exec node scripts/with-app-env.mjs vite preview --host 0.0.0.0 --port "$PORT" --strictPort
 fi
-export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=512"
 
-exec node scripts/with-app-env.mjs vite dev --host 0.0.0.0 --port "$PORT"
+export NODE_OPTIONS="${CLEAN_NODE_OPTS:+${CLEAN_NODE_OPTS} }--max-old-space-size=512"
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "dev-preview: dry-run ok (NODE_OPTIONS=${NODE_OPTIONS})"
+  exit 0
+fi
+
+exec node scripts/with-app-env.mjs vite dev --host 0.0.0.0 --port "$PORT" --strictPort

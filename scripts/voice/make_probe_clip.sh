@@ -3,14 +3,59 @@
 # Default source: whisper.cpp samples/jfk.wav (JFK inaugural address, 1961, US public domain),
 # trimmed to the first 4.5 s. Override: make_probe_clip.sh <input-audio> [seconds].
 set -euo pipefail
-here="$(cd "$(dirname "$0")/../.." && pwd)"
-out="$here/fixtures/audio/probe_clip_24k.pcm"
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  echo "Usage: make_probe_clip.sh [input-audio] [seconds]"
+  exit 0
+fi
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out="${PROBE_CLIP_OUT:-$here/fixtures/audio/probe_clip_24k.pcm}"
 src="${1:-}"
 secs="${2:-4.5}"
-if [ -z "$src" ]; then
-  src="$(mktemp --suffix=.wav)"
-  curl -fsSL -o "$src" https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
+
+if [[ ! "$secs" =~ ^[0-9]+([.][0-9]+)?$ ]] || ! awk -v s="$secs" 'BEGIN { exit !(s > 0) }'; then
+  echo "make_probe_clip: invalid seconds '${secs}' (expected positive number)" >&2
+  exit 2
 fi
+
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "make_probe_clip: ffmpeg not found in PATH" >&2
+  exit 1
+fi
+
+tmp_src=""
+tmp_out=""
+cleanup() {
+  rm -f "${tmp_src:-}" "${tmp_out:-}"
+}
+trap cleanup EXIT
+
+if [[ -z "$src" ]]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "make_probe_clip: curl not found in PATH" >&2
+    exit 1
+  fi
+  tmp_src="$(mktemp --suffix=.wav)"
+  curl -fsSL --max-time 30 -o "$tmp_src" https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
+  src="$tmp_src"
+else
+  if [[ ! -f "$src" || ! -r "$src" ]]; then
+    echo "make_probe_clip: input audio not found or unreadable: ${src}" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$(dirname "$out")"
-ffmpeg -v error -y -i "$src" -t "$secs" -ac 1 -ar 24000 -f s16le -acodec pcm_s16le "$out"
-echo "$out $(stat -c %s "$out") bytes"
+tmp_out="$(mktemp "$(dirname "$out")/.probe_clip_tmp.XXXXXX")"
+ffmpeg -v error -y -i "$src" -t "$secs" -ac 1 -ar 24000 -f s16le -acodec pcm_s16le "$tmp_out"
+
+if [[ ! -s "$tmp_out" ]]; then
+  echo "make_probe_clip: ffmpeg produced empty output" >&2
+  exit 1
+fi
+
+mv -f "$tmp_out" "$out"
+tmp_out=""
+bytes="$(wc -c < "$out" | tr -d '[:space:]')"
+echo "$out $bytes bytes"
