@@ -175,7 +175,15 @@ export class PipecatVoiceSession {
   }
 
   private now(): number {
-    return this.deps.now ? this.deps.now() : performance.now();
+    if (typeof this.deps.now === "function") {
+      try {
+        const value = this.deps.now();
+        if (typeof value === "number" && Number.isFinite(value)) return value;
+      } catch {
+        /* fall back to performance.now() */
+      }
+    }
+    return performance.now();
   }
 
   get wireSampleRate(): number {
@@ -268,7 +276,11 @@ export class PipecatVoiceSession {
     try {
       const ws = this.createSocket(url);
       localWs = ws;
-      ws.binaryType = "arraybuffer";
+      try {
+        ws.binaryType = "arraybuffer";
+      } catch {
+        /* ignore read-only binaryType on custom socket implementations */
+      }
       this.ws = ws;
       ws.addEventListener("message", (event) => {
         if (this.stopped || this.ws !== ws || ws.readyState !== 1) return;
@@ -314,11 +326,7 @@ export class PipecatVoiceSession {
                 }
               }
               try {
-                try {
-      this.playback?.interrupt();
-    } catch {
-      /* ignore */
-    }
+                this.playback?.interrupt();
               } catch {
                 /* ignore */
               }
@@ -652,12 +660,19 @@ export class PipecatVoiceSession {
       this.muted ||
       this.phase === "off" ||
       this.phase === "error" ||
-      !pcm ||
-      pcm.byteLength === 0
+      !(pcm instanceof ArrayBuffer || pcm instanceof Uint8Array) ||
+      pcm.byteLength < 2
     ) {
       return false;
     }
-    return this.safeSend(pcm);
+    const alignedLen = pcm.byteLength & ~1;
+    const payload =
+      alignedLen === pcm.byteLength
+        ? pcm
+        : pcm instanceof Uint8Array
+          ? pcm.subarray(0, alignedLen)
+          : pcm.slice(0, alignedLen);
+    return this.safeSend(payload);
   }
 
   /** Inject a text turn (ws_server.py converts to TranscriptionFrame). */
@@ -907,7 +922,11 @@ export class PipecatVoiceSession {
         return;
       }
     }
-    if (!pcm || pcm.byteLength === 0) return;
+    if (!pcm || pcm.byteLength < 2) return;
+    const alignedLen = pcm.byteLength & ~1;
+    if (alignedLen !== pcm.byteLength) {
+      pcm = pcm.slice(0, alignedLen);
+    }
 
     if (
       this.dropAudioUntilNextTurn ||
@@ -924,15 +943,27 @@ export class PipecatVoiceSession {
     }
 
     this.handlers.onAudioChunk?.(pcm, this.wireSampleRate);
+    if (this.stopped || this.ws !== ws || this.phase === "off" || this.phase === "error") {
+      return;
+    }
     if (this.playback) {
-      void this.playback.playDeltaBase64(bufferToBase64(pcm), this.wireSampleRate).catch(() => {
-        /* ignore playback failures when audio output is unavailable/blocked */
-      });
+      try {
+        void Promise.resolve(
+          this.playback.playDeltaBase64(bufferToBase64(pcm), this.wireSampleRate),
+        ).catch(() => {
+          /* ignore playback failures when audio output is unavailable/blocked */
+        });
+      } catch {
+        /* ignore synchronous playback errors */
+      }
     }
   }
 
   private handleServerEvent(ev: PipecatServerEvent) {
     this.handlers.onServerEvent?.(ev);
+    if (this.stopped || this.phase === "off" || this.phase === "error") {
+      return;
+    }
     switch (ev.type) {
       case "pipeline.mode": {
         if (isPipelineMode(ev.mode)) {
@@ -998,7 +1029,9 @@ export class PipecatVoiceSession {
         }
         this.dropAudioUntilNextTurn = false;
         this.activeUtteranceId =
-          typeof ev.utterance_id === "string" ? ev.utterance_id : null;
+          typeof ev.utterance_id === "string" && ev.utterance_id.length > 0
+            ? ev.utterance_id
+            : null;
         this.assistantSpeakingStartedAt = this.now();
         this.setPhase("assistant_speaking");
         break;

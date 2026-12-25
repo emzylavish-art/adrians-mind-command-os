@@ -2722,4 +2722,106 @@ describe("PipecatVoiceSession (live loopback against server/pipecat/ws_server.py
     throwingPlaybackSession.stop();
     setLiveVoiceOccupied(false);
   });
+  it("guards PCM16 alignment, re-entrant stop(), sync-throwing playback, empty utterance_id, hostile binaryType & bad clock (cycle 688)", async () => {
+    setLiveVoiceOccupied(false);
+
+    let wsRef: FakePipecatSocket | null = null;
+    const chunks: ArrayBuffer[] = [];
+    const pb = makeFakePlayback();
+    let syncThrow = true;
+    const played: Array<{ b64: string; sr: number | undefined }> = [];
+    pb.playback.playDeltaBase64 = (b64: string, sr?: number) => {
+      if (syncThrow) {
+        throw new Error("sync playback failure");
+      }
+      played.push({ b64, sr });
+      return Promise.resolve();
+    };
+
+    let badClock = true;
+    let stopOnNextAudio = false;
+    let stopOnNextEvent = false;
+    const session = new PipecatVoiceSession(
+      {
+        onAudioChunk: (buf) => {
+          chunks.push(buf);
+          if (stopOnNextAudio) {
+            stopOnNextAudio = false;
+            session.stop();
+          }
+        },
+        onServerEvent: () => {
+          if (stopOnNextEvent) {
+            stopOnNextEvent = false;
+            session.stop();
+          }
+        },
+      },
+      {
+        url: "ws://127.0.0.1:1/ws",
+        skipMic: true,
+        playback: pb.playback,
+        now: () => {
+          if (badClock) return Number.NaN;
+          throw new Error("clock exploded");
+        },
+        socketFactory: () => {
+          wsRef = new FakePipecatSocket();
+          Object.defineProperty(wsRef, "binaryType", {
+            get: () => "arraybuffer",
+            set: () => {
+              throw new Error("read-only binaryType");
+            },
+            configurable: true,
+          });
+          queueMicrotask(() => wsRef!.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    assert.equal(await session.start(), true);
+    assert.equal(session.currentPhase, "listening");
+
+    // Outbound sendPcm16: rejects <2 bytes & invalid types, trims odd byteLength to even PCM16 boundary.
+    assert.equal(session.sendPcm16(new Uint8Array([0x01])), false);
+    assert.equal(session.sendPcm16(new ArrayBuffer(1)), false);
+    assert.equal(session.sendPcm16("not-pcm" as unknown as ArrayBuffer), false);
+    assert.equal(wsRef!.sentBinary.length, 0);
+    assert.equal(session.sendPcm16(new Uint8Array([1, 2, 3, 4, 5])), true);
+    assert.equal(wsRef!.sentBinary[0]!.byteLength, 4);
+    assert.equal(session.sendPcm16(new ArrayBuffer(7)), true);
+    assert.equal(wsRef!.sentBinary[1]!.byteLength, 6);
+
+    // Inbound binary: drops 1-byte frame, trims odd 5-byte frame to 4 bytes, survives sync-throwing playback & NaN clock.
+    wsRef!.emitBinary(new Uint8Array([0xaa]).buffer);
+    assert.equal(chunks.length, 0);
+    wsRef!.emitBinary(new Uint8Array([10, 20, 30, 40, 50]).buffer);
+    assert.equal(chunks.length, 1);
+    assert.equal(chunks[0]!.byteLength, 4);
+    assert.equal(session.currentPhase, "assistant_speaking");
+
+    // Empty utterance_id in tts.start normalizes to null so a subsequent tts.end with non-empty id still ends speaking.
+    badClock = false; // now() throws -> falls back to performance.now()
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "" });
+    assert.equal(session.currentPhase, "assistant_speaking");
+    wsRef!.emitJson({ type: "tts.end", utterance_id: "u-real" });
+    assert.equal(session.currentPhase, "listening");
+
+    // Re-entrant stop() inside onAudioChunk must prevent playback from being called after stop().
+    syncThrow = false;
+    stopOnNextAudio = true;
+    wsRef!.emitBinary(new Uint8Array([1, 2, 3, 4]).buffer);
+    assert.equal(session.currentPhase, "off");
+    assert.equal(played.length, 0);
+
+    // Restart and verify re-entrant stop() inside onServerEvent does not resurrect phase to assistant_speaking.
+    assert.equal(await session.start(), true);
+    stopOnNextEvent = true;
+    wsRef!.emitJson({ type: "tts.start", utterance_id: "u-2" });
+    assert.equal(session.currentPhase, "off");
+
+    session.stop();
+    setLiveVoiceOccupied(false);
+  });
 });

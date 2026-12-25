@@ -5291,3 +5291,17 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/python -m pytest -q server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_preload.py server/whisper_loop/test_loop_profile.py server/whisper_loop/test_run_file.py server/whisper_loop/test_streaming.py`: **43 passed** (0 failures, 2.34 s).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 413.7 ms, `pipecat_ws`: 10.9 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 51.7 ms).
 - **Honest scope note**: Cycle 687 verification ran locally on Python/pytest unit suites and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50% < 90%; not pushed).
+
+### Cycle 688 — Harden PipecatVoiceSession PCM16 Alignment, Re-entrant Stop, Playback & Clock Guards (2026-12-25)
+- **Changes**:
+  - **Pipecat browser WebSocket session (`src/lib/mind/voice-live/pipecat-session.ts`)**:
+    - In `sendPcm16()`, enforced runtime `ArrayBuffer | Uint8Array` validation, rejected payloads `< 2` bytes, and trimmed odd-byte payloads to even 2-byte PCM16 sample boundaries (`byteLength & ~1`) before sending over binary WebSocket.
+    - In `handleMessage()`, dropped inbound binary frames `< 2` bytes, trimmed odd-byte inbound PCM16 frames to even sample boundaries, added a re-entrant `stop()` guard after `onAudioChunk` so externally owned playback is not invoked after teardown, and wrapped `playback.playDeltaBase64()` in `try { Promise.resolve(...).catch(...) } catch {}` so synchronous throws or non-Promise returns cannot cause unhandled rejections.
+    - In `handleServerEvent()`, added a re-entrant `stop()` guard immediately after `onServerEvent` so a callback calling `stop()` cannot be resurrected into `thinking` / `assistant_speaking` / `user_speaking` or re-acquire occupancy; normalized empty `utterance_id` in `tts.start` to `null` (matching `tts.end`).
+    - In `now()`, guarded custom `deps.now()` against thrown errors and non-finite values (falling back to `performance.now()`).
+    - In `start()`, guarded `ws.binaryType = "arraybuffer"` against read-only custom socket implementations and flattened a redundant nested `try/catch` around `playback.interrupt()`.
+- **Tests & verification**:
+  - `node --test src/lib/mind/voice-live/*.test.ts` (pre-edit baseline): **206 passed** (22 suites, 0 failures, 90.69 s).
+  - Added Cycle 688 unit test in `src/lib/mind/voice-live/pipecat-session.test.ts` and ran `node --test src/lib/mind/voice-live/pipecat-session.test.ts`: **37 passed** (2 suites including live `ws_server.py` loopback, 0 failures, 12.91 s).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 404.6 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.3 ms).
+- **Honest scope note**: Cycle 688 verification ran locally on Node test suites (including live `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 50.2% < 90%; not pushed).
