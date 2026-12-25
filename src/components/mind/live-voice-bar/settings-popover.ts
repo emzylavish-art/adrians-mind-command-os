@@ -248,6 +248,7 @@ export type AsyncRequestToken = {
 export type WsConfigGuard = {
   beginHealthCheck: () => AsyncRequestToken;
   invalidateHealthChecks: () => void;
+  invalidatePending: () => void;
   beginUrlSave: () => AsyncRequestToken;
   rearm: () => void;
   dispose: () => void;
@@ -275,6 +276,10 @@ export function createWsConfigGuard(): WsConfigGuard {
     },
     invalidateHealthChecks() {
       healthSeq += 1;
+    },
+    invalidatePending() {
+      healthSeq += 1;
+      saveSeq += 1;
     },
     beginUrlSave() {
       saveSeq += 1;

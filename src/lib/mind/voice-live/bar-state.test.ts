@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { barRootStyle, clampLiveLevel, muteButtonAria } from "./bar-state.ts";
+import { barRootStyle, clampLiveLevel, muteButtonAria, shouldEndLiveSessionOnEscape } from "./bar-state.ts";
 import { phaseToUiAttr } from "./types.ts";
 
 describe("live-voice bar state mapping", () => {
@@ -33,5 +33,53 @@ describe("live-voice bar state mapping", () => {
     assert.equal(clampLiveLevel(null), 0);
     assert.equal(barRootStyle(Number.POSITIVE_INFINITY)["--live-level"], "0");
     assert.equal(barRootStyle(undefined)["--live-level"], "0");
+  });
+
+  it("shouldEndLiveSessionOnEscape yields to any open modal dialog even when focus is outside it", () => {
+    assert.equal(
+      shouldEndLiveSessionOnEscape({
+        key: "Escape",
+        sessionActive: true,
+        targetInsideDialog: false,
+        hasOpenModalDialog: false,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldEndLiveSessionOnEscape({
+        key: "Escape",
+        sessionActive: true,
+        targetInsideDialog: false,
+        hasOpenModalDialog: true,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldEndLiveSessionOnEscape({
+        key: "Escape",
+        sessionActive: true,
+        targetInsideDialog: true,
+        hasOpenModalDialog: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldEndLiveSessionOnEscape({
+        key: "Escape",
+        sessionActive: false,
+        targetInsideDialog: false,
+        hasOpenModalDialog: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldEndLiveSessionOnEscape({
+        key: "Enter",
+        sessionActive: true,
+        targetInsideDialog: false,
+        hasOpenModalDialog: false,
+      }),
+      false,
+    );
   });
 });

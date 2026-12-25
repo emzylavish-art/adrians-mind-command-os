@@ -27,6 +27,7 @@ import {
 } from "./transport-selector.ts";
 import { phaseToLabel, phaseToUiAttr, type LiveVoicePublicState } from "./types.ts";
 import { isLiveVoiceOccupied } from "./occupancy.ts";
+import { shouldEndLiveSessionOnEscape } from "./bar-state.ts";
 import { readStoredVolume } from "./speaker-gain.ts";
 
 function getSafeLocalStorage(): Storage | null {
@@ -313,10 +314,22 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (!sessionRef.current?.isActive && !isLiveVoiceOccupied()) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest?.('[role="dialog"], [aria-modal="true"], dialog')) return;
+      const hasOpenModalDialog = Boolean(
+        document.querySelector?.('[role="dialog"], [aria-modal="true"], dialog[open]'),
+      );
+      if (
+        !shouldEndLiveSessionOnEscape({
+          key: event.key,
+          sessionActive: Boolean(sessionRef.current?.isActive || isLiveVoiceOccupied()),
+          targetInsideDialog: Boolean(
+            target?.closest?.('[role="dialog"], [aria-modal="true"], dialog'),
+          ),
+          hasOpenModalDialog,
+        })
+      ) {
+        return;
+      }
       event.preventDefault();
       end();
     };
@@ -329,7 +342,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
     configCoordinatorRef.current = createSessionConfigCoordinator();
     const onVis = () => {
       if (document.visibilityState === "hidden" && sessionRef.current?.isActive) {
-        sessionRef.current.end();
+        end();
       }
     };
     document.addEventListener("visibilitychange", onVis);
@@ -340,7 +353,7 @@ export function useLiveVoiceSession(options: UseLiveVoiceSessionOptions = {}) {
       sessionRef.current?.dispose();
       sessionRef.current = null;
     };
-  }, []);
+  }, [end]);
 
   return {
     state,

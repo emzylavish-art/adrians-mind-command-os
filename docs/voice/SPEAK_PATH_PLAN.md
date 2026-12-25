@@ -4392,3 +4392,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
 - **Verification**:
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 426.5 ms, `pipecat_ws`: 11.3 ms, `whisper_loop`: 1.9 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.8 ms).
 - **Honest scope note**: Cycle 605 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 32.2% < 90%; not pushed).
+
+### Cycle 606 (20261225T015913Z) — Modal-Escape Race, Visibility Teardown Parity & WS-URL Save Guard Hardening
+- **Gaps fixed**:
+  1. `useLiveVoiceSession` (`src/lib/mind/voice-live/use-live-voice-session.ts`) registered its capture-phase `Escape` listener on mount before `LiveVoiceBar`'s settings-popover `Escape` listener, and only checked `target.closest('[role="dialog"], ...')`. Pressing `Escape` to close the settings popover while focus remained on the Settings button outside the dialog killed the active live-voice call.
+  2. `useLiveVoiceSession`'s `visibilitychange` handler called `sessionRef.current.end()` directly instead of `end()`, leaving `speaker.setMuted`, `speakerMuted` React state, and `negotiatedWireSampleRate` stale across tab switches.
+  3. `LiveVoiceBar` (`src/components/mind/live-voice-bar/live-voice-bar.tsx`) only invalidated health checks on WS URL edits (`onChange`) and skipped invalidation on invalid URL saves, allowing an in-flight `setPipecatWsUrl` promise to clobber newly typed `wsUrlDraft` text or flash a stale error; it also accessed `localStorage` without `try/catch`.
+- **Files changed**:
+  1. **`src/lib/mind/voice-live/bar-state.ts`**: added pure predicate `shouldEndLiveSessionOnEscape`.
+  2. **`src/lib/mind/voice-live/use-live-voice-session.ts`**: routed `Escape` handling through `shouldEndLiveSessionOnEscape` (also checking `document.querySelector('[role="dialog"], [aria-modal="true"], dialog[open]')`) and routed `visibilitychange` hidden teardown through `end()`.
+  3. **`src/components/mind/live-voice-bar/settings-popover.ts`**: added `invalidatePending()` to `WsConfigGuard` to invalidate both in-flight URL saves and health checks together.
+  4. **`src/components/mind/live-voice-bar/live-voice-bar.tsx`**: called `wsConfigGuardRef.current.invalidatePending()` in WS URL `onChange` and invalid-URL `onSaveWsUrl` paths, and added `getSafeLocalStorage()` for `readStoredVoiceChoice` / `writeStoredVoiceChoice`.
+- **Tests**:
+  - Added 2 regression tests (`src/lib/mind/voice-live/bar-state.test.ts` and `src/components/mind/live-voice-bar/settings-popover.test.ts`).
+  - `node --experimental-strip-types --test src/lib/mind/voice/*.test.ts`: **226/226 passed in 0.81 s** (38 suites, 0 failures, 0 skips).
+  - `node --experimental-strip-types --test src/lib/mind/voice-live/*.test.ts src/components/mind/live-voice-bar/*.test.ts`: **184/184 passed in 92.11 s** (23 suites including local `ws_server.py` loopback; 0 failures, 0 skips).
+- **Verification**:
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **5/5 modes ok** (`pipecat`: 510.4 ms, `pipecat_ws`: 15.4 ms, `whisper_loop`: 5.1 ms, `xai_realtime`: 0.8 ms, `whisper_loop_fast`: 51.2 ms).
+- **Honest scope note**: Cycle 606 verification ran locally on Node `--test` suites (including local `ws_server.py` loopback) and `dry_construct_all.py` (no live xAI WebSocket or hardware mic/speaker; `typescript`/`tsc` is not installed in `node_modules` on this box); live xAI Realtime remains blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 32.4% < 90%; not pushed).

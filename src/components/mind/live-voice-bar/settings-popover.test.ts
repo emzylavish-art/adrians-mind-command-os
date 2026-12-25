@@ -332,4 +332,23 @@ describe("live-voice settings popover", () => {
       assert.equal(status.negotiationLabel, "Negotiating...");
     }
   });
+
+  it("createWsConfigGuard.invalidatePending cancels both in-flight URL saves and health checks", () => {
+    const guard = createWsConfigGuard();
+    const saveToken = guard.beginUrlSave();
+    const healthToken = guard.beginHealthCheck();
+    assert.equal(saveToken.isCurrent(), true);
+    assert.equal(healthToken.isCurrent(), true);
+
+    // User edits WS URL draft or triggers invalid save while an older save/check is in flight
+    guard.invalidatePending();
+    assert.equal(saveToken.isCurrent(), false);
+    assert.equal(healthToken.isCurrent(), false);
+
+    // Subsequent save/check tokens remain valid
+    const nextSave = guard.beginUrlSave();
+    const nextHealth = guard.beginHealthCheck();
+    assert.equal(nextSave.isCurrent(), true);
+    assert.equal(nextHealth.isCurrent(), true);
+  });
 });

@@ -78,6 +78,14 @@ function speakAttr(ui: LiveVoiceUiAttr): LiveVoiceUiAttr {
   return ui || "off";
 }
 
+function getSafeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const live = useLiveVoiceSession({
     isOverlayMicOpen: props.isOverlayMicOpen,
@@ -107,7 +115,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const [wsUrlError, setWsUrlError] = useState<string | null>(null);
   const [wsHealth, setWsHealth] = useState<PipecatHealthUiState>({ status: "idle" });
   const [voiceChoice, setVoiceChoice] = useState<XaiBuiltinVoice>(() =>
-    readStoredVoiceChoice(typeof localStorage === "undefined" ? null : localStorage),
+    readStoredVoiceChoice(getSafeLocalStorage()),
   );
 
   const liveStateRef = useRef({
@@ -462,6 +470,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
   const onSaveWsUrl = async () => {
     const validated = validatePipecatWsUrl(wsUrlDraft);
     if (!validated.ok) {
+      wsConfigGuardRef.current.invalidatePending();
       setWsUrlError(validated.error);
       return;
     }
@@ -583,7 +592,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
               type="url"
               value={wsUrlDraft}
               onChange={(e) => {
-                wsConfigGuardRef.current.invalidateHealthChecks();
+                wsConfigGuardRef.current.invalidatePending();
                 setWsUrlDraft(e.target.value);
                 if (wsUrlError) setWsUrlError(null);
                 if (wsHealth.status !== "idle") setWsHealth({ status: "idle" });
@@ -684,7 +693,7 @@ export function LiveVoiceBar(props: LiveVoiceBarProps) {
           value={voiceChoice}
           onChange={(v) => {
             setVoiceChoice(v);
-            writeStoredVoiceChoice(v, typeof localStorage === "undefined" ? null : localStorage);
+            writeStoredVoiceChoice(v, getSafeLocalStorage());
           }}
         />
       </div>

@@ -22,3 +22,16 @@ export function muteButtonAria(active: boolean, muted: boolean): {
 export function barRootStyle(level: number | undefined | null): Record<string, string> {
   return { ["--live-level"]: String(clampLiveLevel(level)) };
 }
+
+export function shouldEndLiveSessionOnEscape(options: {
+  key: string;
+  sessionActive: boolean;
+  targetInsideDialog: boolean;
+  hasOpenModalDialog: boolean;
+}): boolean {
+  if (options.key !== "Escape") return false;
+  if (!options.sessionActive) return false;
+  if (options.targetInsideDialog) return false;
+  if (options.hasOpenModalDialog) return false;
+  return true;
+}
