@@ -8,6 +8,7 @@ import { parseCustomProviderChoice, validateCustomAgentProviderSelection } from 
 import { createAgentReadOnlyTools, createAgentWorkspaceReadTools, selectRelevantConnectedTools } from "./agent-connected-tools.server.ts";
 import { createAgentResearchTools } from "./agent-research-tool.server.ts";
 import { createAgentAccountReadTools } from "./agent-account-read-tools.server.ts";
+import { createAgentGithubReadTools } from "./agent-github-read.server.ts";
 import { refreshVerifiedFreePricing } from "./financial-policy.server.ts";
 import { resolveModelTier } from "./model-tiers";
 import { AGENT_TIMEOUT_REPLY, agentRunTimeoutMs, boundAbortSignal, isTimeoutAbort } from "./turn-timeouts";
@@ -171,7 +172,8 @@ export async function handleAgentRun(request: Request): Promise<Response> {
       // Owner-authorized local reads remain available; no unverified connector tools are advertised.
     }
   }
-  const extraTools = skillModelRoute ? [] : selectRelevantConnectedTools([...workspaceTools, ...researchTools, ...accountTools, ...connectedTools], goal);
+  const githubTools = !skillModelRoute && /\b(github|repo|repository)\b/i.test(goal) ? await createAgentGithubReadTools(userId).catch(() => []) : [];
+  const extraTools = skillModelRoute ? [] : selectRelevantConnectedTools([...workspaceTools, ...researchTools, ...accountTools, ...connectedTools, ...githubTools], goal);
   const bound = boundAbortSignal(request.signal, agentRunTimeoutMs());
   const budgetProvider = savedProviderRoute ? agentProviderForConnection(savedProviderRoute.providerId) : agentProvider;
   const budgeted = createBudgetedAgentModel({
