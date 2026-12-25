@@ -140,8 +140,14 @@ export class SharedAudioOutput {
     const sampleRate = normalizeSampleRate(format);
     const ctx = this.ensureCtx(sampleRate);
     const myGen = this.generation;
-    if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
-    if (this.stopped || myGen !== this.generation) return;
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      try {
+        await ctx.resume();
+      } catch {
+        /* ignore autoplay/resume errors */
+      }
+    }
+    if (this.stopped || myGen !== this.generation || ctx.state === "closed") return;
 
     const samples = new Int16Array(aligned.buffer, aligned.byteOffset, sampleCount);
     const buffer = ctx.createBuffer(1, samples.length, sampleRate);
@@ -273,8 +279,20 @@ export class SharedAudioOutput {
       try {
         audio.onended = null;
         audio.onerror = null;
+      } catch {
+        /* ignore */
+      }
+      try {
         audio.pause();
+      } catch {
+        /* ignore */
+      }
+      try {
         audio.removeAttribute("src");
+      } catch {
+        /* ignore */
+      }
+      try {
         audio.load();
       } catch {
         /* ignore */

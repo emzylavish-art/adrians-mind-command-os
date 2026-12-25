@@ -712,4 +712,112 @@ describe("RealtimeVoiceSession", () => {
       else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
     }
   });
+
+  it("connect() cleans up handshake timer, partial listeners, and status when addEventListener throws", async () => {
+    const statuses: string[] = [];
+    let closedCount = 0;
+    let removedCount = 0;
+    const throwingWs = {
+      readyState: 0,
+      send() {},
+      close() { closedCount++; },
+      addEventListener(type: string) {
+        if (type === "message") throw new Error("listener boom");
+      },
+      removeEventListener() { removedCount++; },
+    };
+    const session = new RealtimeVoiceSession(
+      { onStatus: (s) => statuses.push(s) },
+      new SharedAudioOutput(),
+      () => throwingWs,
+    );
+    await assert.rejects(() => session.connect("ephemeral-test"), /listener boom/);
+    assert.equal(session.isOpen, false);
+    assert.equal(closedCount, 1);
+    assert.ok(removedCount > 0);
+    assert.deepEqual(statuses, ["connecting", "closed"]);
+  });
+
+  it("startCapture() isolates synchronous audioCtx.resume() throws and onMessage isolates sync output throws", async () => {
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const prevAudio = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+    const prevRaf = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+    const prevCancelRaf = Object.getOwnPropertyDescriptor(globalThis, "cancelAnimationFrame");
+
+    const fakeTrack = { stop() {} };
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: async () => ({ getTracks: () => [fakeTrack] }),
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      value: class SyncThrowResumeAudioContext {
+        state = "suspended";
+        destination = {};
+        resume() {
+          throw new Error("sync resume boom");
+        }
+        createMediaStreamSource() {
+          return { connect() {}, disconnect() {} };
+        }
+        createAnalyser() {
+          return { fftSize: 2048, getByteTimeDomainData() {}, disconnect() {} };
+        }
+        createScriptProcessor() {
+          return { onaudioprocess: null, connect() {}, disconnect() {} };
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 1 });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
+
+    try {
+      const statuses: string[] = [];
+      const throwingOutput = {
+        playPcm16Base64() {
+          throw new Error("sync output boom");
+        },
+        interrupt() {},
+      } as unknown as SharedAudioOutput;
+
+      let wsRef: FakeSocket | null = null;
+      const session = new RealtimeVoiceSession(
+        { onStatus: (s) => statuses.push(s) },
+        throwingOutput,
+        () => {
+          const ws = new FakeSocket();
+          wsRef = ws;
+          queueMicrotask(() => ws.openNow());
+          return ws;
+        },
+      );
+      await session.connect("ephemeral-test");
+      await session.startCapture();
+      assert.equal(session.isCapturing, true);
+
+      // Synchronous throw from output.playPcm16Base64 must not crash onMessage.
+      assert.doesNotThrow(() => {
+        wsRef!.emitMessage({ type: "response.output_audio.delta", delta: "AAAA" });
+      });
+      assert.ok(statuses.includes("speaking"));
+
+      session.close();
+    } finally {
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      if (prevAudio) Object.defineProperty(globalThis, "AudioContext", prevAudio);
+      else delete (globalThis as Record<string, unknown>).AudioContext;
+      if (prevRaf) Object.defineProperty(globalThis, "requestAnimationFrame", prevRaf);
+      else delete (globalThis as Record<string, unknown>).requestAnimationFrame;
+      if (prevCancelRaf) Object.defineProperty(globalThis, "cancelAnimationFrame", prevCancelRaf);
+      else delete (globalThis as Record<string, unknown>).cancelAnimationFrame;
+    }
+  });
 });

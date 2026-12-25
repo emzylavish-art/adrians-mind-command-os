@@ -298,10 +298,14 @@ export class RealtimeVoiceSession {
         safeCall(() => this.handlers.onStatus?.("closed"));
         if (unexpected) safeCall(() => this.handlers.onUnexpectedClose?.());
       };
-      ws.addEventListener("open", onOpen);
-      ws.addEventListener("error", onError);
-      ws.addEventListener("message", onMessageEvent);
-      ws.addEventListener("close", onCloseEvent);
+      try {
+        ws.addEventListener("open", onOpen);
+        ws.addEventListener("error", onError);
+        ws.addEventListener("message", onMessageEvent);
+        ws.addEventListener("close", onCloseEvent);
+      } catch (err) {
+        failHandshake(err instanceof Error ? err : new Error(String(err)), true);
+      }
     });
     if (this.connectToken !== myToken || !this.open || this.ws !== ws) return;
     this.send({
@@ -393,7 +397,14 @@ export class RealtimeVoiceSession {
       if (delta && delta.length <= MAX_AUDIO_DELTA_BASE64_CHARS) {
         safeCall(() => this.handlers.onStatus?.("speaking"));
         if (!this.open) return;
-        void this.output.playPcm16Base64(delta, { sampleRate: REALTIME_SAMPLE_RATE }).catch(() => undefined);
+        try {
+          const res = this.output.playPcm16Base64(delta, { sampleRate: REALTIME_SAMPLE_RATE });
+          if (res && typeof (res as Promise<unknown>).catch === "function") {
+            void (res as Promise<unknown>).catch(() => undefined);
+          }
+        } catch {
+          /* ignore sync audio output errors */
+        }
       }
       return;
     }
@@ -457,7 +468,14 @@ export class RealtimeVoiceSession {
       if (!Ctx) throw new Error("Web Audio API is not supported in this environment.");
       audioCtx = new Ctx({ sampleRate: REALTIME_SAMPLE_RATE });
       if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
-        void Promise.resolve(audioCtx.resume()).catch(() => undefined);
+        try {
+          const res = audioCtx.resume();
+          if (res && typeof (res as Promise<unknown>).catch === "function") {
+            void (res as Promise<unknown>).catch(() => undefined);
+          }
+        } catch {
+          /* ignore sync resume errors */
+        }
       }
       source = audioCtx.createMediaStreamSource(media);
       analyser = audioCtx.createAnalyser();

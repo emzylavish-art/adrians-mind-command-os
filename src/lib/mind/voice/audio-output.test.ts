@@ -513,4 +513,96 @@ describe("SharedAudioOutput", () => {
       g.AudioContext = prevCtx;
     }
   });
+
+  it("playPcm16 isolates synchronous ctx.resume() throws and aborts if ctx closes during resume", async () => {
+    let resumeBehavior: "throw" | "close" = "throw";
+    let createBufferCalls = 0;
+    let lastSource: { onended: (() => void) | null } | null = null;
+    const FakeCtx = class {
+      state = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume() {
+        if (resumeBehavior === "throw") {
+          throw new Error("sync resume boom");
+        }
+        this.state = "closed";
+        return Promise.resolve();
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        createBufferCalls++;
+        return { duration: len / sr, getChannelData: () => new Float32Array(len) };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null,
+          onended: null as (() => void) | null,
+          connect() {},
+          disconnect() {},
+          start() {},
+          stop() {},
+        };
+        lastSource = src;
+        return src;
+      }
+      close() {
+        this.state = "closed";
+        return Promise.resolve();
+      }
+    };
+    const g = globalThis as unknown as { AudioContext?: unknown };
+    const prevCtx = g.AudioContext;
+    g.AudioContext = FakeCtx;
+    try {
+      const out = new SharedAudioOutput();
+      // Sync throw from ctx.resume() should not reject playPcm16; playback still proceeds.
+      const p1 = out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      await Promise.resolve();
+      assert.equal(createBufferCalls, 1);
+      assert.equal(out.isPlaying, true);
+      lastSource!.onended?.();
+      await p1;
+      assert.equal(out.isPlaying, false);
+
+      // If ctx becomes closed during resume, playPcm16 aborts cleanly before createBuffer.
+      resumeBehavior = "close";
+      await out.playPcm16(new Uint8Array([0, 0, 1, 0]));
+      assert.equal(createBufferCalls, 1);
+      assert.equal(out.isPlaying, false);
+    } finally {
+      g.AudioContext = prevCtx;
+    }
+  });
+
+  it("stopHtmlAudio still clears src and calls load() when audio.pause() throws", async () => {
+    let removedSrc = false;
+    let loadCalls = 0;
+    const prevAudio = globalThis.Audio;
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => "blob:throwing-pause";
+    URL.revokeObjectURL = () => {};
+    (globalThis as unknown as { Audio: unknown }).Audio = class {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play() { return Promise.resolve(); }
+      pause() { throw new Error("pause boom"); }
+      removeAttribute(attr: string) { if (attr === "src") removedSrc = true; }
+      load() { loadCalls++; }
+    };
+    try {
+      const out = new SharedAudioOutput();
+      const pending = out.playMpegBase64("AAAA");
+      assert.equal(out.isPlaying, true);
+      out.stopHtmlAudio();
+      await pending;
+      assert.equal(out.isPlaying, false);
+      assert.equal(removedSrc, true);
+      assert.equal(loadCalls, 1);
+    } finally {
+      globalThis.Audio = prevAudio;
+      URL.createObjectURL = prevCreate;
+      URL.revokeObjectURL = prevRevoke;
+    }
+  });
 });
