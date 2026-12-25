@@ -399,3 +399,68 @@ def test_cycle612_cancelled_response_drops_trailing_audio_and_clears_speech_end(
     assert ev == []
     assert a.utterance_id is None
     assert a.cancelled_audio_drops == 2
+
+
+def test_cycle617_stale_response_done_and_untagged_cancelled_audio_guards():
+    ev: list[dict] = []
+    t = [1000.0]
+    a = XaiRealtimeAdapter(emit=ev.append, clock_ms=lambda: t[0])
+
+    # 1. Stale response.cancelled / response.done (top-level or nested response.id) for resp-1
+    #    must NOT kill active resp-2 or clobber a pending turn's v2v clock.
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    t[0] = 1150.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "AAA=", "response_id": "resp-1"})
+    assert a.utterance_id == "resp-1"
+    t[0] = 1600.0
+    assert a.on_speak_event({"type": "bargein", "tts_utterance_id": "resp-1"}) == [{"type": "response.cancel"}]
+    assert a.utterance_id is None
+
+    # Turn 2 speech_stopped starts v2v clock before delayed response.cancelled for resp-1 arrives
+    t[0] = 1700.0
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    ev.clear()
+    a.on_server_message({"type": "response.cancelled", "response": {"id": "resp-1"}})
+    assert ev == []
+    assert a.speech_end_ms == 1700.0 and a._await_first_audio is True
+
+    # Turn 2 resp-2 starts playing and records valid v2v latency (1950 - 1700 = 250 ms)
+    t[0] = 1950.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "BBB=", "response_id": "resp-2"})
+    assert a.utterance_id == "resp-2"
+    assert a.v2v_ms[-1] == 250
+    ev.clear()
+
+    # Delayed response.done for resp-1 must NOT kill active resp-2
+    a.on_server_message({"type": "response.done", "response": {"id": "resp-1"}})
+    assert ev == []
+    assert a.utterance_id == "resp-2"
+
+    # Matching response.done for resp-2 ends resp-2 cleanly
+    a.on_server_message({"type": "response.done", "response": {"id": "resp-2"}})
+    assert ev == [{"type": "tts.end", "utterance_id": "resp-2"}]
+    assert a.utterance_id is None
+
+    # 2. Untagged audio delta after barge-in on an untagged stream must be dropped until new turn/response
+    ev.clear()
+    t[0] = 3000.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "CCC="})
+    assert a.utterance_id is not None
+    untagged_id = a.utterance_id
+    t[0] = 3600.0
+    assert a.on_server_message({"type": "input_audio_buffer.speech_started"}) == [{"type": "response.cancel"}]
+    ev.clear()
+    drops_before = a.cancelled_audio_drops
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "DDD="})
+    assert ev == []
+    assert a.utterance_id is None
+    assert a.cancelled_audio_drops == drops_before + 1
+    assert untagged_id.startswith("utt-")
+
+    # Once a new turn starts (speech_stopped), untagged audio plays normally again
+    t[0] = 3900.0
+    a.on_server_message({"type": "input_audio_buffer.speech_stopped"})
+    t[0] = 4100.0
+    a.on_server_message({"type": "response.output_audio.delta", "delta": "EEE="})
+    assert a.utterance_id is not None and a.utterance_id != untagged_id
+    assert [e["type"] for e in ev] == ["tts.start", "tts.chunk_played"]

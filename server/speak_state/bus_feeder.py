@@ -178,10 +178,11 @@ class SpeakStateBusFeeder:
                 continue
             gen = self._reset_gen
             res = self.bridge.handle_speak_event(ev)
-            if bool(await res) if inspect.isawaitable(res) else bool(res):
-                self.interrupts += 1
+            interrupted = bool(await res) if inspect.isawaitable(res) else bool(res)
             self.handled += 1
             if self._reset_gen == gen:
+                if interrupted:
+                    self.interrupts += 1
                 t_enq = _to_finite_float(ev.get("t_enq"))
                 if t_enq is not None:
                     now = _safe_clock(self.clock)

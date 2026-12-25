@@ -49,6 +49,18 @@ def _is_finite_number(value: Any) -> bool:
     return _to_finite_float(value) is not None
 
 
+def _extract_response_id(msg: dict[str, Any]) -> Optional[str]:
+    raw_rid = msg.get("response_id")
+    if isinstance(raw_rid, str) and raw_rid.strip():
+        return raw_rid.strip()
+    resp = msg.get("response")
+    if isinstance(resp, dict):
+        nested = resp.get("id")
+        if isinstance(nested, str) and nested.strip():
+            return nested.strip()
+    return None
+
+
 def decide_barge_in_cutoff(
     assistant_playing: bool,
     speaking_started_at_ms: Optional[float],
@@ -196,14 +208,12 @@ class XaiRealtimeAdapter:
         elif t in AUDIO_DELTA:
             delta = msg.get("delta")
             if isinstance(delta, str) and delta.strip():
-                raw_rid = msg.get("response_id")
-                rid = raw_rid.strip() if isinstance(raw_rid, str) and raw_rid.strip() else None
+                rid = _extract_response_id(msg)
                 if self._cancelled_response_id is not None:
-                    if rid is not None and rid == self._cancelled_response_id:
+                    if rid is None or rid == self._cancelled_response_id:
                         self.cancelled_audio_drops += 1
                         return out
-                    if rid is not None:
-                        self._cancelled_response_id = None
+                    self._cancelled_response_id = None
                 if self.utterance_id is not None and rid is not None and rid != self.utterance_id:
                     self._end_utterance()
                 if self.utterance_id is None:
@@ -222,10 +232,24 @@ class XaiRealtimeAdapter:
                     self._await_first_audio = False
                 self.emit({"type": "tts.chunk_played", "utterance_id": self.utterance_id})
         elif t in ("response.done", "response.cancelled"):
-            self._end_utterance()
-            self.speech_end_ms = None
-            self._await_first_audio = False
-            self._cancelled_response_id = None
+            rid = _extract_response_id(msg)
+            if rid is not None:
+                if self.utterance_id is not None and rid != self.utterance_id:
+                    if rid == self._cancelled_response_id:
+                        self._cancelled_response_id = None
+                elif self.utterance_id is None:
+                    if rid == self._cancelled_response_id:
+                        self._cancelled_response_id = None
+                else:
+                    self._end_utterance()
+                    self.speech_end_ms = None
+                    self._await_first_audio = False
+                    self._cancelled_response_id = None
+            else:
+                self._end_utterance()
+                self.speech_end_ms = None
+                self._await_first_audio = False
+                self._cancelled_response_id = None
         return out
 
     def on_speak_event(self, event: dict[str, Any]) -> list[dict[str, Any]]:

@@ -80,9 +80,11 @@ class SpeakModeRouter:
         target = self.targets[mode]
         handler = getattr(target, "handle_speak_event", None)
         if callable(handler):
+            gen = self._reset_gen
             self.routed[mode] += 1
             r = handler(event)
-            return bool(await r) if inspect.isawaitable(r) else bool(r)
+            res = bool(await r) if inspect.isawaitable(r) else bool(r)
+            return False if self._reset_gen != gen else res
         on_ev = getattr(target, "on_speak_event", None)
         if not callable(on_ev):
             raise ValueError(

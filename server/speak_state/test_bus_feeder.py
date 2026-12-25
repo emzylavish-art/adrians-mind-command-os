@@ -378,3 +378,34 @@ def test_cycle613_reset_watermark_drops_escaped_stale_event_and_skips_stale_late
         assert feeder2.latencies_ms == []
 
     asyncio.run(main())
+
+
+def test_cycle617_mid_handler_reset_skips_stale_interrupt_count():
+    class SlowInterruptBridge:
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def handle_speak_event(self, ev):
+            self.started.set()
+            await self.release.wait()
+            return True
+
+        def reset(self):
+            pass
+
+    async def main():
+        sb = SlowInterruptBridge()
+        feeder = SpeakStateBusFeeder(sb)
+        feeder.publish({"type": "bargein"})
+        feeder.close()
+        runner = asyncio.create_task(feeder.run())
+        await asyncio.wait_for(sb.started.wait(), timeout=1.0)
+        feeder.reset(reset_bridge=False)
+        sb.release.set()
+        await asyncio.wait_for(runner, timeout=1.0)
+        assert feeder.handled == 1
+        assert feeder.interrupts == 0
+        assert feeder.latencies_ms == []
+
+    asyncio.run(main())

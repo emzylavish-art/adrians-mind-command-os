@@ -409,3 +409,30 @@ def test_cycle613_reset_watermark_stops_stale_adapter_send_loop():
         assert sent == [{"type": "response.cancel"}]
 
     asyncio.run(go())
+
+
+def test_cycle617_reset_watermark_returns_false_for_stale_handle_speak_event():
+    class SlowBridge:
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def handle_speak_event(self, ev):
+            self.started.set()
+            await self.release.wait()
+            return True
+
+        def reset(self):
+            pass
+
+    async def go():
+        b = SlowBridge()
+        r = SpeakModeRouter({"pipecat": b}, "pipecat")
+        task = asyncio.create_task(r.handle({"type": "bargein"}))
+        await asyncio.wait_for(b.started.wait(), timeout=1.0)
+        r.reset()
+        b.release.set()
+        res = await asyncio.wait_for(task, timeout=1.0)
+        assert res is False
+
+    asyncio.run(go())
