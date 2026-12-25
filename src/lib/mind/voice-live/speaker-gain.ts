@@ -78,8 +78,57 @@ export class LiveSpeakerGain {
     return this.volume;
   }
 
+  private clearDeadContextState() {
+    this.playGen++;
+    this.nextStartTime = 0;
+    this.playing = false;
+    const oldGain = this.gain;
+    this.gain = null;
+    this.ctx = null;
+    if (oldGain) {
+      try {
+        oldGain.disconnect?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    const staleSources = this.sources;
+    this.sources = [];
+    for (const source of staleSources) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        /* ignore */
+      }
+      try {
+        source.disconnect?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    const staleResolvers = [...this.pendingResolvers];
+    this.pendingResolvers.clear();
+    for (const resolve of staleResolvers) {
+      try {
+        resolve();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   private ensure() {
     if (this.ctx && this.ctx.state !== "closed" && this.gain) return { ctx: this.ctx, gain: this.gain };
+    if (
+      this.ctx ||
+      this.gain ||
+      this.sources.length > 0 ||
+      this.pendingResolvers.size > 0 ||
+      this.nextStartTime !== 0
+    ) {
+      this.clearDeadContextState();
+    }
     const Ctx =
       (globalThis as unknown as { AudioContext?: typeof AudioContext }).AudioContext ??
       (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -152,8 +201,8 @@ export class LiveSpeakerGain {
     if (typeof b64 !== "string" || !b64) return;
     const bytes = decodeBase64(b64);
     if (!bytes || bytes.byteLength < 2) return;
-    const myGen = this.playGen;
     const { ctx, gain } = this.ensure();
+    const myGen = this.playGen;
     if (ctx.state === "suspended") {
       await ctx.resume().catch(() => undefined);
     }
@@ -206,7 +255,7 @@ export class LiveSpeakerGain {
       try {
         const now = (ctx as { currentTime?: unknown }).currentTime;
         if (typeof now === "number" && Number.isFinite(now)) {
-          const startAt = Math.max(now, this.nextStartTime);
+          const startAt = Math.max(0, now, this.nextStartTime);
           const rawDur = (buffer as { duration?: unknown }).duration;
           const duration =
             typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0

@@ -412,4 +412,97 @@ describe("LiveMicStream lifecycle and teardown hardening", () => {
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("releases audio nodes, tracks, and AudioContext before invoking onLevel(0) in stop() (cycle 621)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    const events: string[] = [];
+    const tracks: FakeTrack[] = [];
+
+    class OrderTrackingAudioContext {
+      state: AudioContextState = "running";
+      sampleRate = 24_000;
+      destination = {};
+      createMediaStreamSource() {
+        return {
+          connect() {},
+          disconnect() {
+            events.push("source.disconnect");
+          },
+        };
+      }
+      createScriptProcessor() {
+        return {
+          onaudioprocess: null as null | ((ev: unknown) => void),
+          connect() {},
+          disconnect() {
+            events.push("processor.disconnect");
+          },
+        };
+      }
+      createGain() {
+        return {
+          gain: { value: 1 },
+          connect() {},
+          disconnect() {
+            events.push("silentGain.disconnect");
+          },
+        };
+      }
+      async close() {
+        this.state = "closed";
+        events.push("ctx.close");
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = OrderTrackingAudioContext;
+    try {
+      let restarted = false;
+      let restartPromise: Promise<void> | null = null;
+      let mic!: LiveMicStream;
+      mic = new LiveMicStream(
+        {
+          onLevel: (lvl) => {
+            events.push(`onLevel:${lvl}`);
+            if (lvl === 0 && !restarted) {
+              restarted = true;
+              restartPromise = mic.start();
+            }
+          },
+        },
+        {
+          sampleRate: 24_000,
+          getUserMediaImpl: async () => {
+            const t = makeFakeTrack();
+            tracks.push(t);
+            return makeFakeStream(t);
+          },
+        },
+      );
+
+      await mic.start();
+      assert.equal(tracks.length, 1);
+      mic.stop();
+
+      // Teardown of old resources must precede onLevel(0)
+      const levelIdx = events.indexOf("onLevel:0");
+      assert.ok(levelIdx > 0, `expected teardown before onLevel:0, got ${JSON.stringify(events)}`);
+      assert.ok(events.indexOf("processor.disconnect") < levelIdx);
+      assert.ok(events.indexOf("source.disconnect") < levelIdx);
+      assert.ok(events.indexOf("silentGain.disconnect") < levelIdx);
+      assert.ok(events.indexOf("ctx.close") < levelIdx);
+      assert.equal(tracks[0]!.stopped, true);
+
+      // Re-entrant start() triggered inside onLevel(0) must survive with a live second track
+      assert.ok(restartPromise);
+      await restartPromise;
+      assert.equal(mic.isRunning, true);
+      assert.equal(tracks.length, 2);
+      assert.equal(tracks[1]!.stopped, false);
+
+      mic.stop();
+      assert.equal(tracks[1]!.stopped, true);
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });

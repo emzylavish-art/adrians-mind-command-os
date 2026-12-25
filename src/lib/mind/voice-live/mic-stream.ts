@@ -312,11 +312,6 @@ export class LiveMicStream {
     this.running = false;
     this.muted = false;
     this.appendedBytes = 0;
-    try {
-      this.handlers.onLevel?.(0);
-    } catch {
-      /* ignore */
-    }
     const cleanups = this.trackCleanups;
     this.trackCleanups = [];
     for (const cleanup of cleanups) cleanup();
@@ -352,6 +347,11 @@ export class LiveMicStream {
     this.audioCtx = null;
     if (ctx && ctx.state !== "closed") {
       void ctx.close().catch(() => undefined);
+    }
+    try {
+      this.handlers.onLevel?.(0);
+    } catch {
+      /* ignore */
     }
   }
 }

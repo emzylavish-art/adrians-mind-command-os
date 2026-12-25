@@ -353,4 +353,94 @@ describe("LiveSpeakerGain sample-rate propagation and barge-in hardening", () =>
       (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
     }
   });
+
+  it("resets nextStartTime, disconnects stale gain, and resolves pending sources when AudioContext closes externally (cycle 621)", async () => {
+    const origCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    const contexts: FakeExternalCloseCtx[] = [];
+    let gainDisconnects = 0;
+    const startTimesByCtx: number[][] = [];
+
+    class FakeExternalCloseCtx {
+      state: AudioContextState = "running";
+      currentTime: number;
+      destination = {};
+      idx: number;
+      sources: Array<{ onended: null | (() => void); stopped: boolean }> = [];
+      constructor() {
+        this.idx = contexts.length;
+        this.currentTime = this.idx === 0 ? 120.5 : 0.25;
+        contexts.push(this);
+        startTimesByCtx.push([]);
+      }
+      createGain() {
+        return {
+          gain: { value: 1 },
+          connect() {},
+          disconnect() {
+            gainDisconnects++;
+          },
+        };
+      }
+      createBuffer(_ch: number, len: number, sr: number) {
+        const data = new Float32Array(len);
+        return { duration: len / sr, getChannelData: () => data };
+      }
+      createBufferSource() {
+        const src = {
+          buffer: null as unknown,
+          onended: null as null | (() => void),
+          stopped: false,
+          connect() {},
+          disconnect() {},
+          start: (when = 0) => {
+            startTimesByCtx[this.idx]!.push(when);
+          },
+          stop() {
+            src.stopped = true;
+          },
+        };
+        this.sources.push(src);
+        return src;
+      }
+      async close() {
+        this.state = "closed";
+      }
+    }
+
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeExternalCloseCtx;
+    try {
+      const sp = new LiveSpeakerGain(1);
+      const pcm = Buffer.from(new Int16Array(2400).buffer).toString("base64"); // 0.1 s @ 24 kHz
+
+      // Start playback on context 0 (currentTime = 120.5 -> nextStartTime = 120.6)
+      const pOld = sp.playPcm16Base64(pcm, 24_000);
+      await Promise.resolve();
+      assert.equal(contexts.length, 1);
+      assert.equal(sp.isPlaying, true);
+      assert.ok(Math.abs(startTimesByCtx[0]![0]! - 120.5) < 1e-6);
+
+      // Simulate browser/OS externally closing context 0 while playback is in flight
+      contexts[0]!.state = "closed";
+
+      // Next playback must construct context 1, resolve pOld, disconnect old gain,
+      // and schedule immediately at context 1's currentTime (0.25), NOT stale 120.6.
+      const pNew = sp.playPcm16Base64(pcm, 24_000);
+      await pOld;
+      assert.equal(contexts.length, 2);
+      assert.equal(contexts[0]!.sources[0]!.stopped, true);
+      assert.equal(gainDisconnects, 1);
+      assert.equal(startTimesByCtx[1]!.length, 1);
+      assert.ok(
+        Math.abs(startTimesByCtx[1]![0]! - 0.25) < 1e-6,
+        `expected immediate start at 0.25 on fresh ctx, got ${startTimesByCtx[1]![0]}`,
+      );
+
+      contexts[1]!.sources[0]!.onended?.();
+      await pNew;
+      assert.equal(sp.isPlaying, false);
+      sp.dispose();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origCtx;
+    }
+  });
 });
