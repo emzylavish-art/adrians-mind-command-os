@@ -32,6 +32,9 @@ class FakeSocket {
     this.readyState = 1;
     for (const listener of this.listeners.get("open") ?? []) listener(new Event("open"));
   }
+  errorNow() {
+    for (const listener of this.listeners.get("error") ?? []) listener(new Event("error"));
+  }
   emitMessage(payload: unknown) {
     const event = { data: JSON.stringify(payload) } as MessageEvent;
     for (const listener of this.listeners.get("message") ?? []) listener(event);
@@ -642,6 +645,234 @@ describe("LiveVoiceSession", () => {
     await ownedSession.start();
     ownedSession.end();
     assert.equal(ownedDisposes, 1, "LiveVoiceSession.end() must dispose its owned default speaker");
+    setLiveVoiceOccupied(false);
+  });
+
+  it("isolates pre-open error+close and close-without-error from onSocketClose/reconnecting", async () => {
+    setLiveVoiceOccupied(false);
+    const phases1: string[] = [];
+    const errors1: string[] = [];
+    const notices1: string[] = [];
+    let closedCount1 = 0;
+    const s1 = new LiveVoiceSession(
+      {
+        onState: (st) => phases1.push(st.phase),
+        onError: (e) => errors1.push(e),
+        onNotice: (n) => notices1.push(n),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        socketFactory: () => {
+          const ws = new FakeSocket();
+          const origClose = ws.close.bind(ws);
+          ws.close = () => {
+            closedCount1 += 1;
+            origClose();
+          };
+          queueMicrotask(() => {
+            ws.errorNow();
+            ws.close();
+          });
+          return ws;
+        },
+      },
+    );
+
+    await s1.start();
+    assert.ok(errors1.length >= 1, "expected pre-open error callback");
+    assert.ok(!phases1.includes("reconnecting"), `must not enter reconnecting on pre-open error+close: ${phases1.join(",")}`);
+    assert.ok(!notices1.some((n) => n.includes("Reconnecting")), "must not schedule reconnect notice on pre-open failure");
+    assert.ok(closedCount1 >= 1, "fail() must close/detach the failed socket");
+    s1.end();
+
+    // Pre-open close without an error event must reject immediately instead of timing out or reconnecting.
+    const phases2: string[] = [];
+    const errors2: string[] = [];
+    const s2 = new LiveVoiceSession(
+      {
+        onState: (st) => phases2.push(st.phase),
+        onError: (e) => errors2.push(e),
+      },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        socketFactory: () => {
+          const ws = new FakeSocket();
+          queueMicrotask(() => ws.close());
+          return ws;
+        },
+      },
+    );
+
+    await s2.start();
+    assert.ok(errors2.length >= 1, "expected error callback on pre-open close");
+    assert.ok(!phases2.includes("reconnecting"), `must not enter reconnecting on pre-open close: ${phases2.join(",")}`);
+    s2.end();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("handles WebSocket close during in-flight mic.start() without transitioning to listening", async () => {
+    setLiveVoiceOccupied(false);
+    const phases: string[] = [];
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    let wsRef: FakeSocket | undefined;
+    let resolveMic: ((s: unknown) => void) | undefined;
+    let trackStopped = 0;
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          getUserMedia: () =>
+            new Promise((resolve) => {
+              resolveMic = resolve;
+              queueMicrotask(() => wsRef?.close());
+            }),
+        },
+      },
+    });
+
+    const session = new LiveVoiceSession(
+      { onState: (st) => phases.push(st.phase) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: false,
+        probeMic: okProbe,
+        socketFactory: () => {
+          wsRef = new FakeSocket();
+          queueMicrotask(() => wsRef?.openNow());
+          return wsRef;
+        },
+      },
+    );
+
+    try {
+      await session.start();
+      assert.ok(phases.includes("reconnecting"), `expected reconnecting after mid-mic close, got: ${phases.join(",")}`);
+      assert.ok(!phases.includes("listening"), `must not transition to listening on a dead socket: ${phases.join(",")}`);
+      // Even if getUserMedia resolves late, session must stay out of listening.
+      resolveMic?.({
+        getTracks: () => [{ stop: () => { trackStopped += 1; } }],
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.ok(!phases.includes("listening"));
+    } finally {
+      session.end();
+      if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
+      else delete (globalThis as Record<string, unknown>).navigator;
+      setLiveVoiceOccupied(false);
+    }
+    void trackStopped;
+  });
+
+  it("preserves user speaking phase when response.cancelled arrives during active barge-in", async () => {
+    setLiveVoiceOccupied(false);
+    let created: FakeSocket | undefined;
+    const phases: string[] = [];
+    let now = 20_000;
+
+    const session = new LiveVoiceSession(
+      { onState: (st) => phases.push(st.phase) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "direct",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        now: () => now,
+        socketFactory: () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      },
+    );
+
+    await session.start();
+    created!.emitMessage({ type: "response.output_audio.delta", delta: Buffer.alloc(320).toString("base64") });
+    now += 1000; // past BARGE_IN_ECHO_GUARD_MS
+    created!.emitMessage({ type: "input_audio_buffer.speech_started" });
+    assert.equal(phases.at(-1), "interrupted");
+
+    // Server ack for cancelled response must NOT clobber interrupted -> listening.
+    created!.emitMessage({ type: "response.cancelled" });
+    assert.equal(phases.at(-1), "interrupted");
+
+    // Subsequent speech_stopped must still transition into thinking.
+    created!.emitMessage({ type: "input_audio_buffer.speech_stopped" });
+    assert.equal(phases.at(-1), "thinking");
+
+    session.end();
+    setLiveVoiceOccupied(false);
+  });
+
+  it("drops stale orchestrator runConductor completions superseded by a newer transcript", async () => {
+    setLiveVoiceOccupied(false);
+    let created: FakeSocket | undefined;
+    const assistantTranscripts: string[] = [];
+    const resolvers: Array<(v: { ok: true; text: string }) => void> = [];
+    let now = 30_000;
+
+    const session = new LiveVoiceSession(
+      { onAssistantTranscript: (t) => assistantTranscripts.push(t) },
+      {
+        mintSecret: async () => ({ ok: true, value: "ek_test", expiresAt: Date.now() + 60_000 }),
+        isOverlayMicOpen: () => false,
+        getMode: () => "orchestrator",
+        getVoiceId: () => "eve",
+        skipMic: true,
+        probeMic: okProbe,
+        now: () => now,
+        runConductor: () =>
+          new Promise((resolve) => {
+            resolvers.push(resolve);
+          }),
+        socketFactory: () => {
+          created = new FakeSocket();
+          queueMicrotask(() => created?.openNow());
+          return created;
+        },
+      },
+    );
+
+    await session.start();
+    created!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "first question",
+    });
+    now += 5000;
+    created!.emitMessage({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "second question",
+    });
+    assert.equal(resolvers.length, 2);
+
+    // Resolve the newer call second, older call first — older must be dropped.
+    resolvers[0]!({ ok: true, text: "stale first answer" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(assistantTranscripts, []);
+
+    resolvers[1]!({ ok: true, text: "fresh second answer" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(assistantTranscripts, ["fresh second answer"]);
+    const forceMsgs = created!.sent.filter((line) => line.includes("force_message"));
+    assert.equal(forceMsgs.length, 1);
+    assert.ok(forceMsgs[0]!.includes("fresh second answer"));
+
+    session.end();
     setLiveVoiceOccupied(false);
   });
 });

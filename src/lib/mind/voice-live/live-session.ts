@@ -143,6 +143,7 @@ export class LiveVoiceSession {
   private lastUserTranscript = "";
   private open = false;
   private generation = 0;
+  private conductorSeq = 0;
 
   constructor(handlers: LiveSessionHandlers = {}, deps: LiveSessionDeps) {
     this.handlers = handlers;
@@ -198,9 +199,10 @@ export class LiveVoiceSession {
 
   private fail(message: string) {
     this.clearErrorSettle();
+    this.clearReconnect();
     this.error = message;
     this.handlers.onError?.(message);
-    this.teardownMedia(false);
+    this.teardownMedia(true);
     this.setPhase("error");
     // Settle to off so the button can restart; keep error text visible via handlers.
     this.errorSettleTimer = setTimeout(() => {
@@ -363,6 +365,7 @@ export class LiveVoiceSession {
   end(notice?: string) {
     this.intentionalClose = true;
     this.generation += 1;
+    this.conductorSeq += 1;
     this.clearErrorSettle();
     this.clearReconnect();
     this.connectAbort?.abort();
@@ -405,6 +408,7 @@ export class LiveVoiceSession {
   }
 
   private teardownMedia(closeWs: boolean) {
+    this.conductorSeq += 1;
     if (this.interruptTimer) {
       clearTimeout(this.interruptTimer);
       this.interruptTimer = null;
@@ -477,15 +481,39 @@ export class LiveVoiceSession {
     const ws = factory(REALTIME_ENDPOINT, [`xai-client-secret.${secret.value}`]);
     this.ws = ws;
 
+    let opened = false;
+    let startingMic = false;
+    let closedDuringMicStart = false;
+    let micAbort: AbortController | null = null;
+
     try {
       await withTimeout(
         new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const cleanupOpenSignals = () => {
+            outerSignal?.removeEventListener("abort", onAbort);
+            mintAbort.signal.removeEventListener("abort", onAbort);
+          };
           const onOpen = () => {
+            if (settled) return;
+            settled = true;
+            opened = true;
+            cleanupOpenSignals();
             this.open = true;
             resolve();
           };
-          const onError = () => reject(new Error("Live voice connection failed."));
-          const onAbort = () => reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
+          const onError = () => {
+            if (settled) return;
+            settled = true;
+            cleanupOpenSignals();
+            reject(new Error("Live voice connection failed."));
+          };
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanupOpenSignals();
+            reject(Object.assign(new Error("Live voice start was canceled."), { name: "AbortError" }));
+          };
           ws.addEventListener("open", onOpen);
           ws.addEventListener("error", onError);
           ws.addEventListener("message", (event) => {
@@ -494,6 +522,20 @@ export class LiveVoiceSession {
           });
           ws.addEventListener("close", () => {
             if (this.ws !== ws) return;
+            if (!opened) {
+              if (!settled) {
+                settled = true;
+                cleanupOpenSignals();
+                reject(new Error("Live voice connection closed before opening."));
+              }
+              return;
+            }
+            if (startingMic) {
+              closedDuringMicStart = true;
+              this.open = false;
+              micAbort?.abort();
+              return;
+            }
             this.onSocketClose();
           });
           if (outerSignal?.aborted || mintAbort.signal.aborted) onAbort();
@@ -570,15 +612,32 @@ export class LiveVoiceSession {
         { sampleRate: REALTIME_SAMPLE_RATE },
       );
 
+      micAbort = new AbortController();
+      const parentSignal = outerSignal ?? this.connectAbort?.signal ?? null;
+      const onParentAbort = () => micAbort?.abort();
+      if (parentSignal?.aborted) {
+        micAbort.abort();
+      } else {
+        parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+      }
+      startingMic = true;
       try {
         await withTimeout(
           this.mic.start(),
           MIC_START_TIMEOUT_MS,
           "mic-start",
           "Microphone start timed out. Check permissions or connect a mic, then try again.",
-          outerSignal ?? this.connectAbort?.signal ?? null,
+          micAbort.signal,
         );
       } catch (err) {
+        startingMic = false;
+        parentSignal?.removeEventListener("abort", onParentAbort);
+        if (closedDuringMicStart && !this.intentionalClose) {
+          this.mic?.stop();
+          this.mic = null;
+          this.onSocketClose();
+          return;
+        }
         if (this.intentionalClose || isAbortError(err) || outerSignal?.aborted) {
           this.teardownMedia(true);
           return;
@@ -591,6 +650,19 @@ export class LiveVoiceSession {
         this.fail(mic || formatVoiceClientError(err));
         return;
       }
+      startingMic = false;
+      parentSignal?.removeEventListener("abort", onParentAbort);
+      if (closedDuringMicStart) {
+        this.mic?.stop();
+        this.mic = null;
+        if (!this.intentionalClose) this.onSocketClose();
+        return;
+      }
+    }
+
+    if (this.ws !== ws || !this.open || this.intentionalClose) {
+      this.teardownMedia(true);
+      return;
     }
 
     this.reconnectAttempt = 0;
@@ -654,6 +726,7 @@ export class LiveVoiceSession {
       cancelAllowed: () => allowCancel(this.cancelBudget, now),
     });
     if (!decision.cut) return;
+    this.conductorSeq += 1;
     this.playback.interrupt();
     if (decision.sendCancel) this.send({ type: "response.cancel" });
     this.assistantPlaying = false;
@@ -763,7 +836,10 @@ export class LiveVoiceSession {
       }
       this.assistantPlaying = false;
       this.speakingStartedAtMs = null;
-      if (this.phase !== "off" && this.phase !== "error") {
+      const preserveUserTurn =
+        type === "response.cancelled" &&
+        (this.phase === "user_speaking" || this.phase === "interrupted");
+      if (!preserveUserTurn && this.phase !== "off" && this.phase !== "error") {
         this.setPhase(this.muted ? "muted" : "listening");
       }
     }
@@ -786,6 +862,8 @@ export class LiveVoiceSession {
     }
 
     // Orchestrator: cancel any native audio, run local Ollama, speak via force_message.
+    const seq = ++this.conductorSeq;
+    const gen = this.generation;
     this.playback.interrupt();
     this.send({ type: "response.cancel" });
     this.setPhase("thinking");
@@ -803,7 +881,17 @@ export class LiveVoiceSession {
       baseUrl: storedBase,
       model: storedModel,
     });
-    if (this.intentionalClose || this.phase === "off") return;
+    if (
+      this.intentionalClose ||
+      this.phase === "off" ||
+      this.phase === "error" ||
+      this.phase === "reconnecting" ||
+      !this.open ||
+      this.generation !== gen ||
+      this.conductorSeq !== seq
+    ) {
+      return;
+    }
     if (!result.ok) {
       this.handlers.onNotice?.(result.error || OLLAMA_UNREACHABLE);
       // Keep session alive; send nothing to a cloud model.
