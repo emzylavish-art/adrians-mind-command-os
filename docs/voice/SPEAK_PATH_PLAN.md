@@ -4753,3 +4753,21 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **41 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 411.8 ms, `pipecat_ws`: 10.3 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 68.3 ms).
 - **Honest scope note**: Cycle 628 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.3% < 90%; not pushed).
+
+### Cycle 629 (20261225T074406Z) — Restore `pipecat_ws_phone_probe.py` `main()` Tail & Harden `multiturn` / `hybrid` Barge-in Probes
+- **Root-cause fixes**:
+  - `scripts/voice/probes/pipecat_ws_phone_probe.py`:
+    - Restored the accidentally truncated end of `main()` (`out_path.write_text`, `print(rendered)`, `return 0 if all(...) else 1`) and the `if __name__ == "__main__": raise SystemExit(main())` entrypoint lost during Cycle 628.
+  - `scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py`:
+    - Validated `name` (non-empty `str`) and `seed` (`int`, not `bool`) in `run_multiturn_profile()`.
+    - Caught `websockets.exceptions.ConnectionClosed` cleanly in `_stream_pcm()` and wired `recv_done` into `_sender()` so early socket closure exits cleanly instead of crashing or hanging 10 s on `bargein_sent_ev.wait()`.
+    - Rolled back `bargein_sent_t` / `local_muted` on `_fire_bargein()` failure, deferred `bargein_sent_ev.set()` until after `ws.send()` succeeds, and propagated unexpected `bargein_task` exceptions in `_receiver()`'s `finally` block instead of swallowing them.
+  - `scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py`:
+    - Validated `name` (non-empty `str`) and `seed` (`int`, not `bool`) in `run_hybrid_bargein_profile()` and `seed` in `_StreamingEchoPath.__init__()`.
+    - Rolled back `explicit1_send_t` and `overlap_send_t` on `ConnectionClosed` or send failure, and propagated unexpected `overlap_task` exceptions in `_receiver()`'s `finally` block instead of swallowing them.
+- **Tests & verification**:
+  - Added `test_cycle629_multiturn_hybrid_and_phone_main_hardening` in `scripts/voice/probes/test_dry_construct_and_ws_probes.py`.
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_dry_construct_and_ws_probes.py`: **16 passed** (standalone, 0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/pytest -q scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py server/xai_realtime/test_adapter.py`: **41 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 386.6 ms, `pipecat_ws`: 10.1 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 65.4 ms).
+- **Honest scope note**: Cycle 629 verification ran locally on pytest suites (in-process fake WS harness, no network) and `dry_construct_all.py`; live xAI Realtime / STT / TTS probes remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 37.4% < 90%; not pushed).

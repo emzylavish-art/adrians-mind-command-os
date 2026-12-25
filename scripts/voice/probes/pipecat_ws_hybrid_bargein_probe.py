@@ -146,6 +146,8 @@ class _StreamingEchoPath:
     """Deterministic streaming reverberant room echo simulator (delay + exponential RIR)."""
 
     def __init__(self, sr: int, echo_db: float, delay_ms: float, rt60_ms: float, seed: int = 193):
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError(f"seed must be an int, got {seed!r}")
         _validate_pos_int(sr, "sr")
         _validate_finite(echo_db, "echo_db")
         _validate_finite(delay_ms, "delay_ms", min_val=0.0)
@@ -220,6 +222,10 @@ async def run_hybrid_bargein_profile(
     echo_delay_ms: float = 40.0,
     rt60_ms: float = 400.0,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty str, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError(f"seed must be an int, got {seed!r}")
     _validate_pos_int(wire_sr, "wire_sr")
     _validate_finite(one_way_ms, "one_way_ms", min_val=0.0)
     _validate_finite(jitter_ms, "jitter_ms", min_val=0.0)
@@ -363,7 +369,10 @@ async def run_hybrid_bargein_profile(
                 try:
                     await ws.send(json.dumps({"type": "bargein", "id": "explicit-t2-overlap"}))
                 except websockets.exceptions.ConnectionClosed:
-                    pass
+                    overlap_send_t = None
+                except BaseException:
+                    overlap_send_t = None
+                    raise
 
             overlap_task: asyncio.Task | None = None
 
@@ -420,7 +429,11 @@ async def run_hybrid_bargein_profile(
                     try:
                         await ws.send(json.dumps({"type": "bargein", "id": "explicit-t1"}))
                     except websockets.exceptions.ConnectionClosed:
+                        explicit1_send_t = None
                         return
+                    except BaseException:
+                        explicit1_send_t = None
+                        raise
                     # Wait briefly (up to 500 ms) for explicit-t1 ack while keeping mic cadence
                     ack_deadline = time.perf_counter() + 0.5
                     while not explicit1_acked.is_set() and time.perf_counter() < ack_deadline:
@@ -460,6 +473,7 @@ async def run_hybrid_bargein_profile(
                 nonlocal post_t3_interrupted_msgs, overlap_task
 
                 deadline = time.perf_counter() + 50.0
+                recv_exc = False
                 try:
                     while time.perf_counter() < deadline:
                         try:
@@ -542,12 +556,21 @@ async def run_hybrid_bargein_profile(
                                 t3_last_audio_t = now
                                 t3_audio_bytes += len(raw_bytes)
                                 t3_audio_frames += 1
+                except BaseException:
+                    recv_exc = True
+                    raise
                 finally:
+                    recv_done.set()
                     if overlap_task is not None:
                         if not overlap_task.done():
                             overlap_task.cancel()
-                        await asyncio.gather(overlap_task, return_exceptions=True)
-                    recv_done.set()
+                        results = await asyncio.gather(overlap_task, return_exceptions=True)
+                        if not recv_exc and results:
+                            err = results[0]
+                            if isinstance(err, BaseException) and not isinstance(
+                                err, (asyncio.CancelledError, websockets.exceptions.ConnectionClosed)
+                            ):
+                                raise err
 
             sender_task = asyncio.create_task(_sender())
             recv_task = asyncio.create_task(_receiver())

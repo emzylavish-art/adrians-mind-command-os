@@ -1004,3 +1004,148 @@ def test_cycle628_loopback_and_phone_probe_bargein_error_cadence_and_validation(
     # 4 chunks at 20 ms cadence -> span between 1st and 4th chunk is ~60 ms, NOT 60 + 3*80 = 240 ms
     span_ms = (ws_lb_cadence.sent_times[-1] - ws_lb_cadence.sent_times[0]) * 1000.0
     assert span_ms < 140.0, f"sim_one_way_ms stretched chunk cadence: span_ms={span_ms:.1f}"
+
+
+def test_cycle629_multiturn_hybrid_and_phone_main_hardening(tmp_path, monkeypatch):
+    """Verify phone probe main() tail restoration, and multiturn + hybrid barge-in probes
+    input validation, ConnectionClosed handling, timestamp rollback, and task error propagation."""
+    import json
+
+    ph_src = (ROOT / "scripts/voice/probes/pipecat_ws_phone_probe.py").read_text(encoding="utf-8")
+    assert 'if __name__ == "__main__":' in ph_src
+    assert r'out_path.write_text(rendered + "\n")' in ph_src
+    assert 'return 0 if all(v["ok"] for v in results.values()) else 1' in ph_src
+
+    mt = _load_mod("test_ws_multiturn_629", "scripts/voice/probes/pipecat_ws_multiturn_bargein_probe.py")
+    hy = _load_mod("test_ws_hybrid_629", "scripts/voice/probes/pipecat_ws_hybrid_bargein_probe.py")
+
+    clip = tmp_path / "clip.pcm"
+    # 3.0 s of 24 kHz PCM16 so slice bounds [0.0, 2.15] and [0.32, 2.40] are non-empty
+    clip.write_bytes(np.zeros(24000 * 3, dtype=np.int16).tobytes())
+
+    # 1) Input validation: name & seed in multiturn, hybrid, and _StreamingEchoPath
+    for bad_name in ("", "   ", 123):
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(mt.run_multiturn_profile(bad_name, clip, clip, 8000, 0.0, 0.0, 0.0))  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="name"):
+            asyncio.run(hy.run_hybrid_bargein_profile(bad_name, clip, clip, 8000, 0.0, 0.0, 0.0))  # type: ignore[arg-type]
+    for bad_seed in (True, 1.5, "42"):
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(mt.run_multiturn_profile("ok", clip, clip, 8000, 0.0, 0.0, 0.0, seed=bad_seed))  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="seed"):
+            asyncio.run(hy.run_hybrid_bargein_profile("ok", clip, clip, 8000, 0.0, 0.0, 0.0, seed=bad_seed))  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="seed"):
+            hy._StreamingEchoPath(8000, -12.0, 40.0, 300.0, seed=bad_seed)  # type: ignore[arg-type]
+
+    class _FakeTransport:
+        def __init__(self):
+            self.cb = None
+
+        def event_handler(self, name):
+            def _dec(fn):
+                if name == "on_websocket_ready":
+                    self.cb = fn
+                return fn
+            return _dec
+
+    class _FakeWorker:
+        def __init__(self, end_ev):
+            self._end_ev = end_ev
+
+        async def queue_frame(self, _frame):
+            self._end_ev.set()
+
+    class _FakeRunner:
+        def __init__(self, transport, end_ev):
+            self._transport = transport
+            self._end_ev = end_ev
+
+        async def add_workers(self, _w):
+            return None
+
+        async def run(self):
+            if self._transport.cb is not None:
+                await self._transport.cb(self._transport)
+            await self._end_ev.wait()
+
+    class _FakeWS:
+        def __init__(self, frames, *, bargein_send_exc=None, audio_send_exc=None, close_after=True):
+            self._frames = list(frames)
+            self._bargein_send_exc = bargein_send_exc
+            self._audio_send_exc = audio_send_exc
+            self._close_after = close_after
+            self.sent = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, payload):
+            self.sent.append(payload)
+            if isinstance(payload, str) and self._bargein_send_exc is not None:
+                raise self._bargein_send_exc
+            if isinstance(payload, (bytes, bytearray, memoryview)) and self._audio_send_exc is not None:
+                raise self._audio_send_exc
+
+        async def recv(self):
+            if self._frames:
+                return self._frames.pop(0)
+            if self._close_after:
+                await asyncio.sleep(0.03)
+                raise mt.websockets.exceptions.ConnectionClosed(None, None)
+            await asyncio.sleep(60.0)
+
+    def _patch(mod, ws_inst):
+        end_ev = asyncio.Event()
+        tr = _FakeTransport()
+        wk = _FakeWorker(end_ev)
+        rn = _FakeRunner(tr, end_ev)
+        monkeypatch.setattr(mod, "build_ws_worker", lambda **_kw: (tr, None, wk))
+        monkeypatch.setattr(mod, "WorkerRunner", lambda **_kw: rn)
+        monkeypatch.setattr(mod.websockets, "connect", lambda *_a, **_kw: ws_inst)
+
+    # 2) Multiturn: ConnectionClosed during _stream_pcm exits cleanly without crashing or 10s hang
+    ws_mt_closed = _FakeWS(
+        [],
+        audio_send_exc=mt.websockets.exceptions.ConnectionClosed(None, None),
+        close_after=True,
+    )
+    _patch(mt, ws_mt_closed)
+    res_mt_closed = asyncio.run(
+        mt.run_multiturn_profile("mt-closed", clip, clip, 8000, 0.0, 0.0, 0.0, bargein_after_ms=0.0)
+    )
+    assert res_mt_closed["ok"] is False
+    assert res_mt_closed["bargein"]["bargein_ack_ms"] is None
+
+    # 3) Multiturn: unexpected error in _fire_bargein ws.send() propagates instead of being swallowed
+    ws_mt_err = _FakeWS(
+        [b"\x00\x01" * 160],
+        bargein_send_exc=RuntimeError("multiturn bargein boom"),
+        close_after=True,
+    )
+    _patch(mt, ws_mt_err)
+    with pytest.raises(RuntimeError, match="multiturn bargein boom"):
+        asyncio.run(
+            mt.run_multiturn_profile("mt-err", clip, clip, 8000, 0.0, 0.0, 0.0, bargein_after_ms=0.0)
+        )
+
+    # 4) Hybrid: unexpected error in _send_overlap_once ws.send() propagates instead of being swallowed
+    ws_hy_err = _FakeWS(
+        [
+            json.dumps({"type": "stt.final", "text": "turn one"}),
+            json.dumps({"type": "stt.final", "text": "turn two"}),
+            json.dumps({"type": "interrupted", "source": "acoustic"}),
+        ],
+        bargein_send_exc=RuntimeError("hybrid overlap boom"),
+        audio_send_exc=hy.websockets.exceptions.ConnectionClosed(None, None),
+        close_after=True,
+    )
+    _patch(hy, ws_hy_err)
+    with pytest.raises(RuntimeError, match="hybrid overlap boom"):
+        asyncio.run(
+            hy.run_hybrid_bargein_profile(
+                "hy-err", clip, clip, 8000, 0.0, 0.0, 0.0, bargein_after_ms=0.0, overlap_delay_ms=0.0
+            )
+        )

@@ -420,3 +420,10 @@ def main() -> int:
     out_path = ROOT / "probe-results" / "pipecat_ws_phone_cycle143.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(payload, indent=2, allow_nan=False)
+    out_path.write_text(rendered + "\n")
+    print(rendered)
+    return 0 if all(v["ok"] for v in results.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

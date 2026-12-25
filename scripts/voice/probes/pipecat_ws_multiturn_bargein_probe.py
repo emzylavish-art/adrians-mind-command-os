@@ -126,6 +126,10 @@ async def run_multiturn_profile(
     turn2_delay_after_bargein_ms: float = 50.0,
     seed: int = 144,
 ) -> dict:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"name must be a non-empty str, got {name!r}")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError(f"seed must be an int, got {seed!r}")
     _validate_pos_int(wire_sr, "wire_sr")
     _validate_finite(one_way_ms, "one_way_ms", min_val=0.0)
     _validate_finite(jitter_ms, "jitter_ms", min_val=0.0)
@@ -172,6 +176,7 @@ async def run_multiturn_profile(
     bargein_id = f"bi-{name}-t1"
     bargein_sent_ev = asyncio.Event()
     turn2_send_done = asyncio.Event()
+    recv_done = asyncio.Event()
 
     t1_first_audio_t: float | None = None
     bargein_sent_t: float | None = None
@@ -198,7 +203,7 @@ async def run_multiturn_profile(
     try:
         await asyncio.wait_for(ready.wait(), timeout=10.0)
         async with websockets.connect(f"ws://127.0.0.1:{port}", max_size=None) as ws:
-            async def _stream_pcm(pcm: bytes, is_turn2: bool) -> int:
+            async def _stream_pcm(pcm: bytes, is_turn2: bool) -> tuple[int, bool]:
                 dropped = 0
                 t0 = time.perf_counter()
                 for idx, off in enumerate(range(0, len(pcm), chunk_bytes)):
@@ -214,17 +219,40 @@ async def run_multiturn_profile(
                         continue
                     if one_way_ms > 0 and idx == 0:
                         await asyncio.sleep(one_way_ms / 1000.0)
-                    await ws.send(chunk)
-                return dropped
+                    try:
+                        await ws.send(chunk)
+                    except websockets.exceptions.ConnectionClosed:
+                        return dropped, False
+                return dropped, True
 
             async def _sender():
                 nonlocal t1_chunks_dropped, t2_chunks_dropped
                 try:
-                    t1_chunks_dropped = await _stream_pcm(pcm1, is_turn2=False)
-                    # Wait until barge-in has been fired on Turn 1
-                    await asyncio.wait_for(bargein_sent_ev.wait(), timeout=10.0)
+                    t1_chunks_dropped, ok1 = await _stream_pcm(pcm1, is_turn2=False)
+                    if not ok1 or recv_done.is_set():
+                        return
+                    # Wait until barge-in has been fired on Turn 1 (or receiver exits)
+                    wait_bargein = asyncio.create_task(bargein_sent_ev.wait())
+                    wait_recv_done = asyncio.create_task(recv_done.wait())
+                    try:
+                        done, pending = await asyncio.wait(
+                            {wait_bargein, wait_recv_done},
+                            timeout=10.0,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        for p in pending:
+                            p.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    finally:
+                        for t in (wait_bargein, wait_recv_done):
+                            if not t.done():
+                                t.cancel()
+                    if not bargein_sent_ev.is_set() or recv_done.is_set():
+                        return
                     await asyncio.sleep(turn2_delay_after_bargein_ms / 1000.0)
-                    t2_chunks_dropped = await _stream_pcm(pcm2, is_turn2=True)
+                    if recv_done.is_set():
+                        return
+                    t2_chunks_dropped, _ = await _stream_pcm(pcm2, is_turn2=True)
                 finally:
                     turn2_send_done.set()
 
@@ -243,13 +271,19 @@ async def run_multiturn_profile(
                     await asyncio.sleep(bargein_after_ms / 1000.0)
                     bargein_sent_t = time.perf_counter()
                     local_muted = True
+                    try:
+                        if one_way_ms > 0:
+                            sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
+                            await asyncio.sleep(sim_d / 1000.0)
+                        await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
+                    except BaseException:
+                        bargein_sent_t = None
+                        local_muted = False
+                        raise
                     bargein_sent_ev.set()
-                    if one_way_ms > 0:
-                        sim_d = max(0.0, one_way_ms + rng.uniform(-jitter_ms, jitter_ms))
-                        await asyncio.sleep(sim_d / 1000.0)
-                    await ws.send(json.dumps({"type": "bargein", "id": bargein_id}))
 
                 deadline = time.perf_counter() + 28.0
+                recv_exc = False
                 try:
                     while time.perf_counter() < deadline:
                         try:
@@ -306,11 +340,21 @@ async def run_multiturn_profile(
                                     interrupted_recv_t = time.perf_counter()
                                     interrupted_ack_id = msg.get("id")
                                     local_muted = False
+                except BaseException:
+                    recv_exc = True
+                    raise
                 finally:
+                    recv_done.set()
                     if bargein_task is not None:
                         if not bargein_task.done():
                             bargein_task.cancel()
-                        await asyncio.gather(bargein_task, return_exceptions=True)
+                        results = await asyncio.gather(bargein_task, return_exceptions=True)
+                        if not recv_exc and results:
+                            err = results[0]
+                            if isinstance(err, BaseException) and not isinstance(
+                                err, (asyncio.CancelledError, websockets.exceptions.ConnectionClosed)
+                            ):
+                                raise err
 
             sender_task = asyncio.create_task(_sender())
             recv_task = asyncio.create_task(_receiver())
