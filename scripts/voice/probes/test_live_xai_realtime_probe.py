@@ -422,3 +422,61 @@ def test_cycle626_adapter_v2v_list_post_audio_speech_stopped_closed_send_and_mai
     out2 = json.loads(capsys.readouterr().out)
     assert out2["status"] == "FAIL"
     assert "ended before voice-to-voice" in out2["error"]
+
+
+def test_cycle653_live_xai_pcm_cap_ws_endpoint_and_timing_guards(monkeypatch, tmp_path, capsys):
+    """Cycle 653: live_xai_realtime_probe endpoint chars/fragment, ws guard, PCM size cap, and timing validation."""
+    import pytest
+    # 1. _resolve_endpoint rejects control chars, embedded whitespace, and fragments
+    for bad in (
+        "wss://api.x.ai/v1/realtime\t?model=grok",
+        "wss://api.x.ai/v1/realtime model",
+        "wss://api.x.ai/v1/realtime#frag",
+        "wss://api.x.ai/v1/realtime\x00",
+    ):
+        with pytest.raises(ValueError):
+            probe._resolve_endpoint(bad)
+
+    # 2. run_session rejects ws objects missing callable send/recv
+    with pytest.raises(ValueError, match="callable send and recv"):
+        asyncio.run(probe.run_session(object(), b"\x00\x00"))
+
+    # 3. _validate_pcm and _live reject PCM exceeding MAX_PCM_BYTES before opening a websocket
+    monkeypatch.setattr(probe, "MAX_PCM_BYTES", 8)
+    with pytest.raises(ValueError, match="MAX_PCM_BYTES"):
+        probe._validate_pcm(b"\x00" * 10)
+    with pytest.raises(ValueError, match="MAX_PCM_BYTES"):
+        asyncio.run(probe._live(b"\x00" * 10))
+
+    # 4. main() rejects oversized PCM file before reading all of it, and fails cleanly on negative/NaN timings
+    big_clip = tmp_path / "big.pcm"
+    big_clip.write_bytes(b"\x00" * 10)
+    monkeypatch.setenv("XAI_VOICE_API_KEY", "test-placeholder-not-real")
+    monkeypatch.setenv("VS_PROBE_PCM", str(big_clip))
+    monkeypatch.delenv("XAI_REALTIME_URL", raising=False)
+    assert probe.main() == 1
+    out_big = json.loads(capsys.readouterr().out)
+    assert out_big["status"] == "FAIL"
+    assert "MAX_PCM_BYTES" in out_big["error"]
+
+    ok_clip = tmp_path / "small.pcm"
+    ok_clip.write_bytes(b"\x00" * 8)
+    monkeypatch.setenv("VS_PROBE_PCM", str(ok_clip))
+
+    async def fake_live_neg(_pcm, endpoint=None):
+        return {"v2v_ms": -5.0, "adapter_v2v_ms": []}
+
+    monkeypatch.setattr(probe, "_live", fake_live_neg)
+    assert probe.main() == 1
+    out_neg = json.loads(capsys.readouterr().out)
+    assert out_neg["status"] == "FAIL"
+    assert "invalid v2v_ms" in out_neg["error"]
+
+    async def fake_live_nan(_pcm, endpoint=None):
+        return {"v2v_ms": float("nan"), "adapter_v2v_ms": []}
+
+    monkeypatch.setattr(probe, "_live", fake_live_nan)
+    assert probe.main() == 1
+    out_nan = json.loads(capsys.readouterr().out)
+    assert out_nan["status"] == "FAIL"
+    assert "invalid v2v_ms" in out_nan["error"]

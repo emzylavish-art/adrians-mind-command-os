@@ -30,7 +30,7 @@ import time
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import KEY_ENV, auth_headers, fail, key_present, ok, skip  # noqa: E402
+from _common import KEY_ENV, _has_bad_url_chars, auth_headers, fail, key_present, ok, skip  # noqa: E402
 
 _ADAPTER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "server", "xai_realtime"))
 sys.path.insert(0, _ADAPTER_DIR)
@@ -43,6 +43,7 @@ CHUNK_MS = 20
 TAIL_SILENCE_MS = 1200
 BARGE_AFTER_AUDIO_MS = 300  # let the reply play this long before barging in
 TIMEOUT_S = 20.0
+MAX_PCM_BYTES = RATE * 2 * 600  # 10 minutes of 24 kHz PCM16 mono
 DEFAULT_CLIP = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..",
                                             "fixtures", "audio", "probe_clip_24k.pcm"))
 
@@ -102,14 +103,18 @@ def _resolve_endpoint(url: str | None = None) -> str:
         return DEFAULT_ENDPOINT
     if not isinstance(raw, str):
         raise ValueError(f"XAI_REALTIME_URL must be a string, got {raw!r}")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw):
+        raise ValueError(f"XAI_REALTIME_URL must not contain control characters, got {raw!r}")
     cleaned = raw.strip()
     if not cleaned:
         return DEFAULT_ENDPOINT
-    if any(c in cleaned for c in ("\r", "\n")):
-        raise ValueError(f"XAI_REALTIME_URL must not contain CR/LF characters, got {cleaned!r}")
+    if _has_bad_url_chars(cleaned):
+        raise ValueError(f"XAI_REALTIME_URL must not contain control or whitespace characters, got {cleaned!r}")
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
         raise ValueError(f"XAI_REALTIME_URL must be a valid ws:// or wss:// URL, got {cleaned!r}")
+    if parsed.fragment:
+        raise ValueError(f"XAI_REALTIME_URL must not contain a URL fragment, got {cleaned!r}")
     try:
         port = parsed.port
     except ValueError as e:
@@ -119,14 +124,23 @@ def _resolve_endpoint(url: str | None = None) -> str:
     return cleaned
 
 
-async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True) -> dict:
-    """Drive one turn plus a barge-in over an open websocket-like object
-    (async send(str), async recv() -> str). Returns raw measurements."""
+def _validate_pcm(pcm: object) -> bytes:
     if not isinstance(pcm, (bytes, bytearray, memoryview)):
         raise ValueError(f"pcm must be bytes-like, got {type(pcm).__name__}")
     pcm_bytes = bytes(pcm)
     if len(pcm_bytes) == 0 or len(pcm_bytes) % 2 != 0:
         raise ValueError(f"pcm must be non-empty even-length PCM16 bytes, got {len(pcm_bytes)} bytes")
+    if len(pcm_bytes) > MAX_PCM_BYTES:
+        raise ValueError(f"pcm exceeds MAX_PCM_BYTES ({MAX_PCM_BYTES}), got {len(pcm_bytes)} bytes")
+    return pcm_bytes
+
+
+async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True) -> dict:
+    """Drive one turn plus a barge-in over an open websocket-like object
+    (async send(str), async recv() -> str). Returns raw measurements."""
+    if not callable(getattr(ws, "send", None)) or not callable(getattr(ws, "recv", None)):
+        raise ValueError("ws must provide callable send and recv methods")
+    pcm_bytes = _validate_pcm(pcm)
     if not callable(clock):
         raise ValueError("clock must be callable")
     if not isinstance(pace, bool):
@@ -283,10 +297,11 @@ async def run_session(ws, pcm: bytes, clock=time.perf_counter, pace: bool = True
 
 
 async def _live(pcm: bytes, endpoint: str | None = None) -> dict:
-    import websockets
-
+    pcm_bytes = _validate_pcm(pcm)
     resolved = _resolve_endpoint(endpoint)
     headers = {"Authorization": auth_headers()["Authorization"]}
+    import websockets
+
     t0 = time.perf_counter()
     try:
         ws = await websockets.connect(resolved, additional_headers=headers, open_timeout=10)
@@ -294,7 +309,7 @@ async def _live(pcm: bytes, endpoint: str | None = None) -> dict:
         ws = await websockets.connect(resolved, extra_headers=headers, open_timeout=10)
     connect_ms = _safe_round(max(0.0, (time.perf_counter() - t0) * 1000.0), 1)
     try:
-        m = await run_session(ws, pcm)
+        m = await run_session(ws, pcm_bytes)
     finally:
         try:
             await ws.close()
@@ -318,18 +333,25 @@ def main() -> int:
     if not clip or not os.path.isfile(clip):
         return skip(PROBE, "VS_PROBE_PCM (raw PCM16 mono 24 kHz speech clip) not provided — live session not opened", base)
     try:
+        clip_size = os.path.getsize(clip)
+        if clip_size > MAX_PCM_BYTES:
+            return fail(PROBE, f"VS_PROBE_PCM exceeds MAX_PCM_BYTES ({MAX_PCM_BYTES}), got {clip_size} bytes")
         with open(clip, "rb") as f:
-            pcm = f.read()
+            pcm = f.read(MAX_PCM_BYTES + 1)
     except OSError as e:
         return fail(PROBE, f"OSError: {e}")
+    if len(pcm) > MAX_PCM_BYTES:
+        return fail(PROBE, f"VS_PROBE_PCM exceeds MAX_PCM_BYTES ({MAX_PCM_BYTES}), got >{MAX_PCM_BYTES} bytes")
     if len(pcm) == 0 or len(pcm) % 2 != 0:
         return fail(PROBE, f"VS_PROBE_PCM must be non-empty even-length PCM16 bytes, got {len(pcm)} bytes")
     try:
         m = asyncio.run(_live(pcm, endpoint=endpoint))
     except Exception as e:
         return fail(PROBE, f"{type(e).__name__}: {e}")
+    if not isinstance(m, dict):
+        return fail(PROBE, f"invalid live session result: {type(m).__name__}")
     if "error" in m:
-        return fail(PROBE, m["error"])
+        return fail(PROBE, str(m["error"]))
     if "v2v_ms" not in m:
         if m.get("closed_early"):
             return fail(PROBE, "websocket closed before voice-to-voice measurement completed")
@@ -338,8 +360,9 @@ def main() -> int:
     for k in ("connect_ms", "v2v_ms", "bargein_to_cancel_sent_ms", "cancel_to_done_ms"):
         if k in m:
             val = _safe_round(m[k], 4)
-            if val is not None:
-                timings[k] = val
+            if val is None or val < 0:
+                return fail(PROBE, f"invalid {k} measurement: {m[k]!r}")
+            timings[k] = val
     return ok(PROBE, timings, {**base, "kind": "LIVE (real socket, recorded clip)", "detail": m})
 
 

@@ -7,7 +7,6 @@ but full authenticated path is SKIPPED without the key.
 
 from __future__ import annotations
 
-import json
 import os
 import socket
 import ssl
@@ -16,18 +15,32 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _common import _is_finite_number, auth_headers, fail, key_present, ok, partial, redact_secret, timed_http, voice_base  # noqa: E402
+from _common import (  # noqa: E402
+    MAX_TIMEOUT_S,
+    _has_bad_url_chars,
+    _is_finite_number,
+    auth_headers,
+    fail,
+    key_present,
+    ok,
+    partial,
+    redact_secret,
+    timed_http,
+    voice_base,
+)
 
 
 PROBE = "network_latency"
 
 
 def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
-    if not _is_finite_number(timeout) or timeout <= 0:
+    if not _is_finite_number(timeout) or timeout <= 0 or float(timeout) > MAX_TIMEOUT_S:
         raise ValueError(f"invalid timeout: {timeout!r}")
-    if not isinstance(url, str) or not url.strip() or any(c in url for c in ("\r", "\n")):
+    if not isinstance(url, str) or not url.strip() or any(ord(c) < 0x20 or ord(c) == 0x7F for c in url):
         raise ValueError(f"TLS probe requires an https URL string: {url!r}")
     url = url.strip()
+    if _has_bad_url_chars(url):
+        raise ValueError(f"TLS probe requires an https URL string: {url!r}")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"TLS probe requires an https URL with hostname: {url!r}")
@@ -43,7 +56,7 @@ def tls_rtt_ms(url: str, timeout: float = 10.0) -> float:
         raise ValueError(f"invalid TLS probe URL port 0: {url!r}")
     ctx = ssl.create_default_context()
     t0 = time.perf_counter()
-    with socket.create_connection((host, port), timeout=timeout) as sock:
+    with socket.create_connection((host, port), timeout=float(timeout)) as sock:
         with ctx.wrap_socket(sock, server_hostname=host) as ssock:
             ssock.do_handshake()
     return max(0.0, (time.perf_counter() - t0) * 1000.0)

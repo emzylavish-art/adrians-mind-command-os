@@ -19,11 +19,15 @@ from _common import fail, key_present, ok, skip  # noqa: E402
 
 PROBE = "barge_in"
 TARGET_MS = 150.0
+MAX_ITERATIONS = 100_000
+MAX_RUNS = 1_000
 
 
-def _require_pos_int(value: int, name: str) -> int:
+def _require_pos_int(value: int, name: str, max_value: int | None = None) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"{name} must be a positive int, got {value!r}")
+    if max_value is not None and value > max_value:
+        raise ValueError(f"{name} must be <= {max_value}, got {value!r}")
     return value
 
 
@@ -41,7 +45,7 @@ def _safe_round(value: object, ndigits: int = 4) -> float:
 
 def local_cancel_loop_ms(iterations: int = 1000) -> float:
     """Measure pure in-process cancel flag flip cost (not end-to-end barge-in)."""
-    iterations = _require_pos_int(iterations, "iterations")
+    iterations = _require_pos_int(iterations, "iterations", MAX_ITERATIONS)
     flag = {"speaking": True}
 
     def cancel():
@@ -65,7 +69,7 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
     Checks echo-guard decisions and times in-process handling of speech_started -> response.cancel.
     SCRIPTED: not voice-to-mute latency.
     """
-    iterations = _require_pos_int(iterations, "iterations")
+    iterations = _require_pos_int(iterations, "iterations", MAX_ITERATIONS)
     adapter_abs = os.path.abspath(_ADAPTER_DIR)
     if adapter_abs not in sys.path:
         sys.path.insert(0, adapter_abs)
@@ -104,7 +108,7 @@ def scripted_adapter_timeline(iterations: int = 500) -> dict:
 def bus_xai_realtime_timing(iterations: int = 500) -> dict:
     """Time XaiRealtimeAdapter.on_speak_event(bargein) -> response.cancel returned
     while a reply is playing. SCRIPTED: in-process, no socket, no audio."""
-    iterations = _require_pos_int(iterations, "iterations")
+    iterations = _require_pos_int(iterations, "iterations", MAX_ITERATIONS)
     adapter_abs = os.path.abspath(_ADAPTER_DIR)
     if adapter_abs not in sys.path:
         sys.path.insert(0, adapter_abs)
@@ -141,7 +145,7 @@ def bus_feeder_pipeline_timing(runs: int = 20, mode: str = "pipecat") -> dict:
     IN-PROCESS: stub pipeline, no network, no audio, 0.5 ms poll granularity.
     Needs pipecat (server/pipecat/.venv); reports unavailable otherwise.
     """
-    runs = _require_pos_int(runs, "runs")
+    runs = _require_pos_int(runs, "runs", MAX_RUNS)
     if not isinstance(mode, str) or mode not in _MODE_DIRS:
         raise ValueError(f"unsupported mode: {mode!r} (expected one of {sorted(_MODE_DIRS)})")
     mode_dir, mod_name = _MODE_DIRS[mode]
@@ -229,7 +233,7 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
     publish -> outgoing pipecat StubTTS stopped and (b) the next bargein publish ->
     incoming whisper_loop StubTTS stopped. IN-PROCESS: no network, no audio, 0.5 ms poll.
     """
-    runs = _require_pos_int(runs, "runs")
+    runs = _require_pos_int(runs, "runs", MAX_RUNS)
     import importlib.util
 
     for d in ("server/speak_state", "server/pipecat"):
@@ -338,12 +342,15 @@ def mode_switch_router_timing(runs: int = 20) -> dict:
 
 
 def main() -> int:
-    local_ms = _safe_round(local_cancel_loop_ms(), 4)
-    scripted = scripted_adapter_timeline()
-    bus = bus_feeder_pipeline_timing(mode="pipecat")
-    bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")
-    bus_xai = bus_xai_realtime_timing()
-    router_switch = mode_switch_router_timing()
+    try:
+        local_ms = _safe_round(local_cancel_loop_ms(), 4)
+        scripted = scripted_adapter_timeline()
+        bus = bus_feeder_pipeline_timing(mode="pipecat")
+        bus_wl = bus_feeder_pipeline_timing(mode="whisper_loop")
+        bus_xai = bus_xai_realtime_timing()
+        router_switch = mode_switch_router_timing()
+    except Exception as e:
+        return fail(PROBE, f"{type(e).__name__}: {e}")
     common_extra = {
         "target_ms": TARGET_MS,
         "local_cancel_flag_ms": local_ms,

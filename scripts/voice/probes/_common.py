@@ -14,16 +14,24 @@ from typing import Any, Iterable
 
 KEY_ENV = "XAI_VOICE_API_KEY"
 DEFAULT_VOICE_BASE_URL = "https://api.x.ai"
+MAX_TIMEOUT_S = 300.0
+
+
+def _has_bad_url_chars(url: str) -> bool:
+    return any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in url)
 
 
 def voice_base(raw: str | None = None) -> str:
     """Return validated, trailing-slash-free voice API base URL."""
     if raw is not None and not isinstance(raw, str):
         raise ValueError(f"invalid XAI_VOICE_BASE URL: {raw!r}")
-    val = (os.environ.get("XAI_VOICE_BASE", "") if raw is None else raw).strip()
+    raw_val = os.environ.get("XAI_VOICE_BASE", "") if raw is None else raw
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw_val):
+        raise ValueError(f"invalid XAI_VOICE_BASE URL: {raw_val!r}")
+    val = raw_val.strip()
     if not val:
         return DEFAULT_VOICE_BASE_URL
-    if any(c in val for c in ("\r", "\n")):
+    if _has_bad_url_chars(val):
         raise ValueError(f"invalid XAI_VOICE_BASE URL: {val!r}")
     parsed = urllib.parse.urlparse(val)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -226,11 +234,13 @@ def timed_http(
     if not isinstance(method, str) or not method.strip() or any(c.isspace() for c in method.strip()):
         raise ValueError(f"invalid HTTP method: {method!r}")
     method = method.strip().upper()
-    if not _is_finite_number(timeout) or timeout <= 0:
+    if not _is_finite_number(timeout) or timeout <= 0 or float(timeout) > MAX_TIMEOUT_S:
         raise ValueError(f"invalid timeout: {timeout!r}")
-    if not isinstance(url, str) or not url.strip() or any(c in url for c in ("\r", "\n")):
+    if not isinstance(url, str) or not url.strip() or any(ord(c) < 0x20 or ord(c) == 0x7F for c in url):
         raise ValueError(f"invalid HTTP URL: {url!r}")
     url = url.strip()
+    if _has_bad_url_chars(url):
+        raise ValueError(f"invalid HTTP URL: {url!r}")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"invalid HTTP URL: {url!r}")

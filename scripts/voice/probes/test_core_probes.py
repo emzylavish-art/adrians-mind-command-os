@@ -621,3 +621,43 @@ def test_cycle644_common_redacts_dict_keys_and_preslice_body(monkeypatch, capsys
     assert secret not in snippet
     assert "xai-cycle644" not in snippet
     assert snippet.endswith("[REDACTED]")
+
+
+def test_cycle653_core_probe_url_timeout_and_bargein_bounds(monkeypatch, capsys):
+    """Cycle 653: control/whitespace URL guards, MAX_TIMEOUT_S cap, and barge-in iteration/run/main guards."""
+    # 1. _common.voice_base & timed_http reject control chars, embedded whitespace, and huge timeouts
+    for bad_url in (
+        "https://api.x.ai/v1\tmodels",
+        "https://api.x.ai/v1 models",
+        "https://api.x.ai/v1\x00models",
+    ):
+        with pytest.raises(ValueError):
+            _common.voice_base(bad_url)
+        with pytest.raises(ValueError):
+            _common.timed_http("GET", bad_url)
+        with pytest.raises(ValueError):
+            network_latency_probe.tls_rtt_ms(bad_url)
+
+    with pytest.raises(ValueError):
+        _common.timed_http("GET", "https://api.x.ai/v1/models", timeout=_common.MAX_TIMEOUT_S + 1.0)
+    with pytest.raises(ValueError):
+        network_latency_probe.tls_rtt_ms("https://api.x.ai", timeout=_common.MAX_TIMEOUT_S + 1.0)
+
+    # 2. barge_in_probe caps iterations and runs to prevent unbounded loops
+    with pytest.raises(ValueError):
+        barge_in_probe.local_cancel_loop_ms(iterations=barge_in_probe.MAX_ITERATIONS + 1)
+    with pytest.raises(ValueError):
+        barge_in_probe.scripted_adapter_timeline(iterations=barge_in_probe.MAX_ITERATIONS + 1)
+    with pytest.raises(ValueError):
+        barge_in_probe.bus_xai_realtime_timing(iterations=barge_in_probe.MAX_ITERATIONS + 1)
+    with pytest.raises(ValueError):
+        barge_in_probe.bus_feeder_pipeline_timing(runs=barge_in_probe.MAX_RUNS + 1)
+    with pytest.raises(ValueError):
+        barge_in_probe.mode_switch_router_timing(runs=barge_in_probe.MAX_RUNS + 1)
+
+    # 3. barge_in_probe.main catches unexpected benchmark errors and emits structured FAIL JSON
+    monkeypatch.setattr(barge_in_probe, "local_cancel_loop_ms", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert barge_in_probe.main() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "FAIL"
+    assert "RuntimeError: boom" in out["error"]
