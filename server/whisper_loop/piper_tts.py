@@ -48,9 +48,10 @@ def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool):
         return None
     if isinstance(val, int):
-        return val
+        return val if val >= 0 else None
     if isinstance(val, float) and math.isfinite(val):
-        return int(val)
+        iv = int(val)
+        return iv if iv >= 0 else None
     return None
 
 

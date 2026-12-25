@@ -854,3 +854,75 @@ def test_cycle616_whisper_stt_resets_and_retires_jobs_on_end_frame():
         await asyncio.gather(j_prefix, j_spec, return_exceptions=True)
 
     asyncio.run(_run())
+
+
+def test_cycle640_whisper_stt_early_supersede_skips_tail_and_validates_turn_src_id():
+    """Cycle 640: superseded turn after prefix jobs skips tail transcription, and invalid stop frame.id is not stamped."""
+    import asyncio
+    from pipecat.frames.frames import (
+        InputAudioRawFrame,
+        TranscriptionFrame,
+        VADUserStartedSpeakingFrame,
+        VADUserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameDirection
+    from whisper_stt import TURN_SRC_KEY, _valid_cut_id
+
+    assert _valid_cut_id(-1) is None
+    assert _valid_cut_id(-4.2) is None
+    assert _valid_cut_id(True) is None
+    assert _valid_cut_id(0) == 0
+    assert _valid_cut_id(77) == 77
+
+    async def _run():
+        # Part 1: Turn superseded during prefix gather must NOT run tail _transcribe
+        stt = FasterWhisperSTT(prefix=False)
+        pushed = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        stt.push_frame = _capture  # type: ignore[method-assign]
+        speech = (np.ones(8000, dtype=np.int16) * 2000).tobytes()
+        await stt.process_frame(InputAudioRawFrame(audio=speech, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+
+        gate = asyncio.Event()
+        async def _fake_prefix_job():
+            await gate.wait()
+            return "prefix"
+
+        stt._jobs.append(asyncio.create_task(_fake_prefix_job()))
+        transcribe_calls = []
+
+        def _should_not_run(audio):
+            transcribe_calls.append(len(audio))
+            return "tail"
+
+        with patch.object(stt, "_transcribe", side_effect=_should_not_run):
+            stop_task = asyncio.create_task(
+                stt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            )
+            await asyncio.sleep(0)
+            # Barge-in arrives while prefix job is still awaiting
+            await stt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+            gate.set()
+            await stop_task
+
+        assert transcribe_calls == [], f"tail _transcribe ran despite superseded turn: {transcribe_calls}"
+        assert stt.superseded_turns == 1
+        assert not any(isinstance(f, TranscriptionFrame) for f in pushed)
+
+        # Part 2: Negative/invalid stop_frame.id must not be stamped into TURN_SRC_KEY
+        pushed.clear()
+        await stt.process_frame(InputAudioRawFrame(audio=speech, sample_rate=16000, num_channels=1), FrameDirection.DOWNSTREAM)
+        bad_stop = VADUserStoppedSpeakingFrame()
+        bad_stop.id = -5
+        with patch.object(stt, "_transcribe", return_value="clean text"):
+            await stt.process_frame(bad_stop, FrameDirection.DOWNSTREAM)
+
+        tfs = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+        assert len(tfs) == 1
+        assert TURN_SRC_KEY not in tfs[0].metadata
+        await stt.cleanup()
+
+    asyncio.run(_run())

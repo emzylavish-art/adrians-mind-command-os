@@ -94,9 +94,10 @@ def _valid_cut_id(val: object) -> int | None:
     if isinstance(val, bool):
         return None
     if isinstance(val, int):
-        return val
+        return val if val >= 0 else None
     if isinstance(val, float) and math.isfinite(val):
-        return int(val)
+        iv = int(val)
+        return iv if iv >= 0 else None
     return None
 
 
@@ -299,6 +300,7 @@ class LocalLLM(FrameProcessor):
                 if self._stop is not None:
                     self._stop.set()
                 self._gen += 1
+                self._wake_queues()
                 stop = threading.Event()
                 self._stop = stop
                 task = asyncio.create_task(self._generate(text, turn_id, self._gen, direction, stop))

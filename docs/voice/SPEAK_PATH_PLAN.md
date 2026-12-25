@@ -4955,3 +4955,20 @@ STT p50 325.7 ms and Piper first audio p50 75.4 ms in the cache-reused runs. Run
   - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
   - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 392.8 ms, `pipecat_ws`: 10.5 ms, `whisper_loop`: 2.4 ms, `xai_realtime`: 0.4 ms, `whisper_loop_fast`: 47.6 ms).
 - **Honest scope note**: Cycle 639 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 39.7% < 90%; not pushed).
+
+### Cycle 640 (20261225T103104Z) — Harden `server/whisper_loop/whisper_stt.py`, `local_llm.py` & `piper_tts.py`
+- **Scope**: Audited and hardened `server/whisper_loop/whisper_stt.py`, `server/whisper_loop/local_llm.py`, and `server/whisper_loop/piper_tts.py`, and added 3 Cycle 640 unit tests:
+  - `server/whisper_loop/local_llm.py`:
+    - Hardened `_valid_cut_id()` to reject negative ints/floats (`< 0`), matching `server/whisper_loop/loop.py`.
+    - Added `self._wake_queues()` when a new `TranscriptionFrame` supersedes an in-flight generation so the prior `_generate()` coroutine wakes from `await q.get()` and exits immediately instead of waiting on the serialized worker lock.
+  - `server/whisper_loop/piper_tts.py`:
+    - Hardened `_valid_cut_id()` to reject negative ints/floats (`< 0`), matching `loop.py` and `local_llm.py`.
+  - `server/whisper_loop/whisper_stt.py`:
+    - Added `_valid_cut_id()` (rejecting bool, non-finite float, and negative values) and guarded `tf.metadata[TURN_SRC_KEY]` stamping so invalid/negative stop-frame IDs are never written to metadata.
+    - Added an early `self._turn_gen != gen` check right after `await asyncio.gather(*jobs)` in `process_frame()` (retiring any pending `spec[2]` job and returning immediately) so a turn already superseded by barge-in or disconnect skips wasted CPU tail transcription.
+- **Tests & verification**:
+  - Added 3 Cycle 640 unit tests in `server/whisper_loop/test_local_llm.py`, `server/whisper_loop/test_piper_tts.py`, and `server/whisper_loop/test_whisper_stt_guard.py`.
+  - `server/pipecat/.venv/bin/pytest -q server/whisper_loop/test_local_llm.py server/whisper_loop/test_piper_tts.py server/whisper_loop/test_whisper_stt_guard.py server/whisper_loop/test_whisper_loop.py server/whisper_loop/test_run_file.py server/pipecat/test_pipecat_streaming.py server/pipecat/test_ws_server.py server/xai_realtime/test_adapter.py server/speak_state/ scripts/voice/probes/test_echo_probes.py scripts/voice/probes/test_standalone_probes.py scripts/voice/probes/test_whisper_loop_and_local_stt_probes.py scripts/voice/probes/test_dry_construct_and_ws_probes.py scripts/voice/probes/test_core_probes.py scripts/voice/probes/test_live_xai_realtime_probe.py`: **283 passed** (0 failures, 0 skips, 70.04s).
+  - `node --test scripts/voice/voice-shell-scripts.test.mjs scripts/voice/voice-scripts.test.mjs`: **13 passed** (0 failures, 0 skips).
+  - `server/pipecat/.venv/bin/python scripts/voice/dry_construct_all.py`: **exit 0, 5/5 modes ok** (`pipecat`: 400.8 ms, `pipecat_ws`: 10.2 ms, `whisper_loop`: 1.8 ms, `xai_realtime`: 0.3 ms, `whisper_loop_fast`: 48.1 ms).
+- **Honest scope note**: Cycle 640 verification ran locally on pytest suites (including local WebSocket loopback tests), Node tests, and `dry_construct_all.py` (no live network); live xAI Realtime / STT / TTS / browser round-trip runs remain blocked on `XAI_VOICE_API_KEY` + xAI credit top-up. Local commit only (weekly usage 40% < 90%; not pushed).

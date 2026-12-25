@@ -526,3 +526,47 @@ def test_cycle614_local_llm_end_frame_resets_and_wakes_blocked_queue():
         await llm.cleanup()
 
     asyncio.run(run())
+
+
+def test_cycle640_local_llm_rejects_negative_cut_id_and_wakes_superseded_queues(monkeypatch):
+    """Cycle 640: _valid_cut_id rejects negatives; superseding TranscriptionFrame wakes old _generate queues immediately."""
+    import local_llm
+    from pipecat.processors.frame_processor import FrameDirection
+
+    assert local_llm._valid_cut_id(-1) is None
+    assert local_llm._valid_cut_id(-3.5) is None
+    assert local_llm._valid_cut_id(0) == 0
+    assert local_llm._valid_cut_id(42) == 42
+
+    class _FastLLM:
+        def create_chat_completion(self, messages, max_tokens, stream, temperature):
+            yield {"choices": [{"delta": {"content": "second reply."}}]}
+
+    monkeypatch.setattr(local_llm, "load_llm", lambda _p=None: _FastLLM())
+
+    async def _run():
+        llm = LocalLLM()
+        out = []
+
+        async def _capture(frame, direction=FrameDirection.DOWNSTREAM):
+            out.append(frame)
+
+        llm.push_frame = _capture
+        # Simulate an older _generate coroutine blocked on q.get()
+        stale_q: asyncio.Queue = asyncio.Queue()
+        llm._queues.add(stale_q)
+
+        # Negative TURN_SRC_KEY must be ignored (fallback to valid frame.id)
+        tf = TranscriptionFrame(text="hello", user_id="u", timestamp="0")
+        tf.metadata[TURN_SRC_KEY] = -99
+        await llm.process_frame(tf, FrameDirection.DOWNSTREAM)
+        # Superseding TranscriptionFrame must wake stale_q immediately with None sentinel
+        assert stale_q.get_nowait() is None
+        if llm._task is not None:
+            await llm._task
+        replies = [f for f in out if isinstance(f, TextFrame) and not isinstance(f, TranscriptionFrame)]
+        assert len(replies) == 1
+        assert replies[0].metadata.get(TURN_SRC_KEY) == tf.id
+        await llm.cleanup()
+
+    asyncio.run(_run())

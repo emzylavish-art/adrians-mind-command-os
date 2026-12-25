@@ -451,3 +451,17 @@ def test_cycle614_piper_tts_end_frame_resets_and_drops_untagged_id_none_text():
         assert not any(isinstance(f, (TTSStartedFrame, TTSAudioRawFrame)) for f in pushed)
 
     asyncio.run(run())
+
+
+def test_cycle640_piper_tts_rejects_negative_cut_id():
+    """Cycle 640: PiperTTS _valid_cut_id rejects negative ints/floats and ignores negative reset watermarks."""
+    import piper_tts
+
+    assert piper_tts._valid_cut_id(-1) is None
+    assert piper_tts._valid_cut_id(-2.7) is None
+    assert piper_tts._valid_cut_id(0) == 0
+    assert piper_tts._valid_cut_id(15) == 15
+
+    tts = PiperTTS()
+    tts.reset(cut_below_id=-10)
+    assert tts.cut_below_id == 0

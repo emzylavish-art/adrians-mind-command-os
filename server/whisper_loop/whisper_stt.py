@@ -70,6 +70,24 @@ def _opt_finite_metric(val: object) -> float | None:
     return x if math.isfinite(x) else None
 
 
+def _valid_cut_id(val: object) -> int | None:
+    if isinstance(val, (bool, np.bool_)):
+        return None
+    if isinstance(val, (int, np.integer)):
+        iv = int(val)
+        return iv if iv >= 0 else None
+    if isinstance(val, (float, np.floating)):
+        try:
+            f = float(val)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(f):
+            return None
+        iv = int(f)
+        return iv if iv >= 0 else None
+    return None
+
+
 def _valid_sample_rate(val: object) -> int | None:
     if isinstance(val, (bool, np.bool_)):
         return None
@@ -648,6 +666,11 @@ class FasterWhisperSTT(FrameProcessor):
                 self._buf.clear()
                 self._commit, self._silent_ms, self._voiced, self._voiced_ms = 0, 0.0, False, 0.0
                 parts = [t for t in await asyncio.gather(*jobs)] if jobs else []
+                if self._turn_gen != gen:
+                    if spec is not None:
+                        self._retire(spec[2])
+                    self.superseded_turns += 1
+                    return
                 t1 = time.perf_counter()
                 tail_full = len(tail)
                 if self.trim_tail and jobs and tail:
@@ -683,7 +706,9 @@ class FasterWhisperSTT(FrameProcessor):
                     # Stamp the triggering VADUserStoppedSpeakingFrame id so downstream LocalLLM/PiperTTS
                     # can reject this transcript if a newer VADUserStartedSpeakingFrame arrived while STT
                     # was still running in a worker thread (tf.id itself is allocated after to_thread returns).
-                    tf.metadata[TURN_SRC_KEY] = frame.id
+                    src_id = _valid_cut_id(getattr(frame, "id", None))
+                    if src_id is not None:
+                        tf.metadata[TURN_SRC_KEY] = src_id
                     await self.push_frame(tf, direction)
                     self.last_latency_ms = max(0.0, (time.perf_counter() - t0) * 1000.0)
                     self.transcripts.append(text)
